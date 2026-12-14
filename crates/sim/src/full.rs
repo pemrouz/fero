@@ -43,7 +43,7 @@
 
 use crate::exec::{Chaos, Out, World};
 use crate::full_drive::{digest_raft, jitter_seed, Copy, Disks, Made, RaftFact, TailEntry};
-use crate::full_journal::Journal;
+use crate::full_journal::{Journal, Rot};
 use crate::full_monitor::{Monitor, Role, Seen};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
@@ -397,6 +397,9 @@ pub struct FullWorld {
     /// The buffer a take or a read fills: it only grows, and is never
     /// cleared, so a call's room costs nothing until it is filled.
     room: Vec<u8>,
+    /// The fault seed's dial: one batch gone bad on a server's disk
+    /// (spec/RECORDER.md 2.7, as built at R5).
+    rot: Rot,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -434,6 +437,7 @@ impl FullWorld {
             every: Some(1),
             readers: BTreeMap::new(),
             room: Vec::new(),
+            rot: Rot::default(),
         };
         w.reset(0);
         w
@@ -460,6 +464,12 @@ impl FullWorld {
     /// Switches one rule off before each Node step, from now on.
     pub fn set_plant(&mut self, plant: Option<&'static str>) {
         self.plant = plant;
+    }
+
+    /// The server whose disk has one batch go bad in each seed to come, or
+    /// none: the fault seed's dial (spec/RECORDER.md 2.7, as built at R5).
+    pub fn set_rot(&mut self, server: Option<u32>) {
+        self.rot.set(server);
     }
 
     #[must_use]
@@ -574,13 +584,9 @@ impl FullWorld {
     fn new_life(&mut self, server: u32) {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
-        s.life_seed = mix(mix(self.seed ^ (u64::from(server) << 40)) ^ u64::from(s.life));
-        let mut seed16 = [0u8; 16];
-        seed16[..8].copy_from_slice(&s.life_seed.to_le_bytes());
-        seed16[8..].copy_from_slice(&mix(s.life_seed).to_le_bytes());
-        let members: Vec<Member<'static>> = (0..self.cfg.servers)
-            .map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] })
-            .collect();
+        let seed16;
+        (s.life_seed, seed16) = life_seed_of(self.seed, server, s.life);
+        let members = members(self.cfg.servers);
         let opts = NodeOpts {
             project: PROJECT,
             member: member_id(server),
@@ -859,12 +865,15 @@ impl FullWorld {
             RaftFact::Appended { index, term } => (Fact::Appended { index: *index, term: *term }, 64),
             RaftFact::Committed { index } => (Fact::Committed { index: *index }, 64),
             RaftFact::Apply { entry, first } => {
-                let e = Entry { index: entry.index, term: entry.term, data: &entry.data };
+                let at = (entry.term, *first, entry.data.as_slice());
+                let bad = self.rot.apply(server, (resource, group), at, &mut self.journals[ix(server)]);
+                let e = Entry { index: entry.index, term: entry.term, data: bad.as_deref().unwrap_or(&entry.data) };
                 let room = 128 + len64(&entry.data);
                 self.node_step(server, raft_in(resource, group, Fact::Apply { entry: e, first: *first }), room, out);
                 return;
             }
             RaftFact::Gained { term, tail, first } => {
+                self.rot.gained(server, resource, group, *term);
                 let t = tail_of(tail);
                 let room = tail_room(tail);
                 self.node_step(
@@ -1576,6 +1585,26 @@ pub fn member_id(server: u32) -> [u8; 16] {
     [u8::try_from(server + 1).expect("a server number fits a byte"); 16]
 }
 
+/// A server life's seed, from the run's seed, the server and the life, and
+/// the 16 bytes Node takes from it (`NodeOpts::seed`). The world's life
+/// start and a replay both make Node with it (spec/RECORDER.md 2.7, as
+/// built at R5).
+#[must_use]
+pub fn life_seed_of(seed: u64, server: u32, life: u32) -> (u64, [u8; 16]) {
+    let life_seed = mix(mix(seed ^ (u64::from(server) << 40)) ^ u64::from(life));
+    let mut seed16 = [0u8; 16];
+    seed16[..8].copy_from_slice(&life_seed.to_le_bytes());
+    seed16[8..].copy_from_slice(&mix(life_seed).to_le_bytes());
+    (life_seed, seed16)
+}
+
+/// The cluster of `servers` servers, as every Node of the world is given it
+/// (`NodeOpts::members`), in server order.
+#[must_use]
+pub fn members(servers: u32) -> Vec<Member<'static>> {
+    (0..servers).map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] }).collect()
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, for
 /// the caller writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
@@ -1713,6 +1742,7 @@ impl World for FullWorld {
         self.monitor.reset(self.dials.past_cap);
         self.readers.clear();
         self.counters = Counters::default();
+        self.rot.reset();
         for t in &mut self.trap {
             *t = 0;
         }

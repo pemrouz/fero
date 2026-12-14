@@ -65,5 +65,6 @@ pub mod net;
 pub mod num;
 pub mod p2;
 pub mod payload;
+pub mod replay;
 pub mod rng;
 pub mod trace;

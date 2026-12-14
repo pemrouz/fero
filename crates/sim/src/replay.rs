@@ -1,0 +1,512 @@
+//! Replay of a tape (spec/RECORDER.md 2.7, as built at R5): a fresh Node
+//! fed one server's tapes, its effects compared with the ones recorded.
+//!
+//! It is one function on bytes, so the runner calls it through WASM on the
+//! tapes and the journal it read (`full_replay`), and a test calls it
+//! natively on the world's own. For each life of the server, in order:
+//! 1. a fresh Node, made as the world makes it in that life
+//!    ([`crate::full::life_seed_of`], [`crate::full::members`]), and a fresh
+//!    tape with the recorded tape's header and the run's `every`;
+//! 2. each input event becomes the `NodeIn` it was, a fact's batches read
+//!    from the journal by their pointer, and Node steps on it, with the rule
+//!    the run switched off switched off again;
+//! 3. after each step the bytes the replay's tape gained must be the
+//!    recorded tape's next bytes: the input's event (its record), then, each
+//!    `every` inputs, the digest (its effects). The first difference stops
+//!    the replay and is named.
+//!
+//! A panic is not caught here: the crate has no `std`. Before each step the
+//! replay writes where it is into four words its caller owns ([`At`]), as
+//! the tape is the caller's, so after a native unwind or a WASM trap the
+//! caller names the input that faulted.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use kernel::flow::Dials;
+use kernel::{Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use wire::file::MAGIC;
+use wire::tape::{self, fact, kind, Event, Pointer};
+use wire::Reader;
+
+use crate::full::{life_seed_of, member_id, members, PROJECT};
+use crate::num::{ix64, len64};
+
+/// What a replay makes each life's Node with: the run's settings, as a
+/// trace's `run.txt` names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opts {
+    /// The cluster's size: the configuration's servers.
+    pub servers: u32,
+    /// The run's seed.
+    pub seed: u64,
+    /// The server whose tapes these are.
+    pub server: u32,
+    /// The tapes' digest spacing.
+    pub every: u32,
+    /// `flow`'s ring cap, or none for `flow`'s own.
+    pub ring_cap: Option<u64>,
+    /// The rule the run switched off in the Rust half, if any.
+    pub plant: Option<&'static str>,
+}
+
+/// Where a replay is, written before each step: the life, the input
+/// (counted from 1, as a digest counts them), the event (counted from 0
+/// after the header) and its kind. The caller owns it, so a panic leaves
+/// it readable.
+pub type At = [u64; 4];
+
+/// The journal's rows, by chain number: `rows[c - 1]`, each a batch's bytes.
+type Rows<'j> = Vec<&'j [u8]>;
+
+/// Replays one server's tapes, life `first` first (1 for a whole trace),
+/// against its stand-in journal. Gives the inputs replayed when every life
+/// replays the same.
+///
+/// # Errors
+/// The first difference, in words, naming the life: `differs at input <n>
+/// (event <e>, kind <k>): its record`, `: its effects`, or `: no digest
+/// after it on the tape, and the replay went on`; or what does not read.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_server(o: &Opts, first: u32, tapes: &[&[u8]], journal: &[u8], at: &mut At) -> Result<u64, String> {
+    assert!(o.every > 0 && first > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = read_rows(journal)?;
+    let mut inputs = 0;
+    for (life, t) in (first..).zip(tapes) {
+        inputs += replay_life(o, life, t, &rows, at).map_err(|e| format!("life {life}: {e}"))?;
+    }
+    Ok(inputs)
+}
+
+/// The journal's rows, one segment a life, by chain number. Their bodies
+/// are not read: a fault seed holds a bad batch on purpose.
+fn read_rows(journal: &[u8]) -> Result<Rows<'_>, String> {
+    let mut r = Reader::new(journal);
+    let mut rows = Vec::new();
+    while !r.is_done() {
+        let at = len64(journal) - r.left();
+        r.journal_segment().map_err(|b| format!("the journal's segment at byte {at} does not read: {b:?}"))?;
+        while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
+            let at = len64(journal) - r.left();
+            let row = r.journal_row().map_err(|b| format!("the journal's row at byte {at} does not read: {b:?}"))?;
+            rows.push(row.body);
+        }
+    }
+    Ok(rows)
+}
+
+/// The rows a pointer names, in order.
+fn named<'j>(p: Pointer, rows: &Rows<'j>, n: u64) -> Result<Vec<&'j [u8]>, String> {
+    (p.first..p.first.saturating_add(p.count))
+        .map(|c| {
+            c.checked_sub(1)
+                .and_then(|k| rows.get(ix64(k)).copied())
+                .ok_or_else(|| format!("input {n} names chain {c}, which the journal does not hold"))
+        })
+        .collect()
+}
+
+/// The term a batch's head holds (SHAPES 5.3 field 3, after the length and
+/// field 2's resource and group), read without its checksum: the kernel
+/// reads the bytes itself. 0 for bytes too short to hold it.
+fn head_term(batch: &[u8]) -> u64 {
+    batch.get(22..30).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+}
+
+/// A gain's or a drop's tail, one entry an index from `first`: those
+/// `no_batch` names with their term and no bytes, the others the rows in
+/// order, each with its batch's term.
+fn tail<'j>(first: u64, batches: &[&'j [u8]], no_batch: &[u8], n: u64) -> Result<Vec<Entry<'j>>, String> {
+    let own: Vec<(u64, u64)> = tape::no_batch(no_batch).collect();
+    let mut out = Vec::new();
+    let (mut b, mut k) = (batches.iter(), own.iter().peekable());
+    for index in (first..).take(batches.len() + own.len()) {
+        match k.peek() {
+            Some(&&(i, term)) if i == index => {
+                k.next();
+                out.push(Entry { index, term, data: &[] });
+            }
+            _ => {
+                let data =
+                    b.next().ok_or_else(|| format!("input {n}: a tail whose entries with no batch do not fit"))?;
+                out.push(Entry { index, term: head_term(data), data });
+            }
+        }
+    }
+    if k.next().is_some() || b.next().is_some() {
+        return Err(format!("input {n}: a tail whose entries with no batch do not fit"));
+    }
+    Ok(out)
+}
+
+/// A server number plus one, 0 for none, as a fact's target holds it.
+fn server_of(target: u64, n: u64) -> Result<Option<u32>, String> {
+    target
+        .checked_sub(1)
+        .map(|t| u32::try_from(t).map_err(|_| format!("input {n}: a target past the servers")))
+        .transpose()
+}
+
+/// One life's replay. Gives its inputs.
+fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> Result<u64, String> {
+    let read = tape::read(t).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
+    if read.torn != 0 {
+        return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
+    }
+    let (_, seed) = life_seed_of(o.seed, o.server, life);
+    let cluster = members(o.servers);
+    let dials = o.ring_cap.map_or_else(Dials::default, |ring_cap| Dials { ring_cap, ..Dials::default() });
+    let opts = NodeOpts { project: PROJECT, member: member_id(o.server), seed, members: &cluster, dials };
+    let mut node = Node::new(&opts);
+    let mut mine = Tape::new(&read.header, o.every);
+    let mut out = NodeOut::default();
+    // A take's or a read's buffer: it only grows, as the world's does.
+    let mut room: Vec<u8> = Vec::new();
+    let mut tail_buf: Vec<Entry<'_>>;
+    let mut cut: Vec<(u16, u64)> = Vec::new();
+    match o.plant {
+        Some(id) => rule::switch_off(id),
+        None => rule::switch_all_on(),
+    }
+    let (mut n, mut e) = (0u64, 0u64);
+    loop {
+        let pos = mine.buf.len();
+        let Some(rest) = t.get(pos..).filter(|r| !r.is_empty()) else { return Ok(n) };
+        let mut r = Reader::new(rest);
+        let ev = r.tape_event().map_err(|b| format!("event {e} does not read: {b:?}"))?;
+        let span = rest.len() - ix64(r.left());
+        let k = rest[0];
+        if let Event::Digest { .. } = ev {
+            return Err(format!("differs at input {n} (event {e}, kind {}): its effects", kind::DIGEST));
+        }
+        n += 1;
+        let input = match ev {
+            Event::Frame { link, frame } => NodeIn::Frame { link, bytes: frame },
+            Event::Tick { steady_ns, wall_ms } => NodeIn::Tick { steady_ns, wall_ms },
+            Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
+            Event::LinkDown { link } => NodeIn::LinkDown { link },
+            Event::Sent { link, count } => NodeIn::Sent { link, count },
+            Event::HandIn(b) => NodeIn::Line(LineCall::HandIn(b)),
+            Event::Take { room: size } => NodeIn::Line(LineCall::Take(grown(&mut room, size))),
+            Event::Listen { resource, on, fields } => NodeIn::Line(LineCall::Listen { resource, on, fields }),
+            Event::Read { resource, room: size, form, operands } => {
+                NodeIn::Line(LineCall::Read { resource, form, operands, buf: grown(&mut room, size) })
+            }
+            Event::Open { name, options } => NodeIn::Line(LineCall::Open { name, options }),
+            Event::Close { resource } => NodeIn::Line(LineCall::Close { resource }),
+            Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
+            Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
+            Event::Raft { group, fact: code, index, term, target, entries, no_batch } => {
+                let batches = named(entries, rows, n)?;
+                let first = entries.first;
+                let f = match code {
+                    fact::APPENDED => Fact::Appended { index, term },
+                    fact::COMMITTED => Fact::Committed { index },
+                    fact::APPLY => {
+                        let data = batches.first().copied().unwrap_or_default();
+                        Fact::Apply { entry: Entry { index, term, data }, first }
+                    }
+                    fact::GAINED => {
+                        tail_buf = tail(index, &batches, no_batch, n)?;
+                        Fact::Gained { term, tail: &tail_buf, first }
+                    }
+                    fact::DROPPED => {
+                        tail_buf = tail(index, &batches, no_batch, n)?;
+                        Fact::Dropped { target: server_of(target, n)?, tail: &tail_buf, first }
+                    }
+                    fact::LOST => Fact::Lost,
+                    fact::CUT => Fact::Cut { from: index },
+                    fact::LEADER => Fact::Leader { term, leader: server_of(target, n)? },
+                    _ => return Err(format!("input {n}: a Raft fact of code {code}")),
+                };
+                NodeIn::Raft { resource: group.resource, group: group.group, fact: f }
+            }
+            Event::LogFrom { link, sub, first, cut: c } => {
+                cut.clear();
+                cut.extend(tape::cut(c));
+                NodeIn::Log { link, sub, read: LogRead::From { first, cut: &cut } }
+            }
+            Event::Past { link, sub, index, entry } => {
+                let batch = named(entry, rows, n)?.first().copied().unwrap_or_default();
+                NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain: entry.first } }
+            }
+            _ => return Err(format!("input {n} (event {e}) is of kind {k}, which slice 1a never writes")),
+        };
+        *at = [u64::from(life), n, e, u64::from(k)];
+        node.step(input, &mut mine, &mut out);
+        let gained = &mine.buf[pos..];
+        let said = format!("differs at input {n} (event {e}, kind {k})");
+        if gained.get(..span) != rest.get(..span) {
+            return Err(format!("{said}: its record"));
+        }
+        let effects = &gained[span..];
+        if !effects.is_empty() {
+            match rest.get(span..span + effects.len()) {
+                Some(want) if want == effects => e += 1,
+                _ if rest.len() == span => {
+                    return Err(format!("{said}: no digest after it on the tape, and the replay went on"));
+                }
+                _ => return Err(format!("{said}: its effects")),
+            }
+        }
+        e += 1;
+    }
+}
+
+/// The first `n` bytes of a buffer that only grows: its old bytes stay, as
+/// in the world's, for Node writes each byte it fills.
+fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
+    if len64(buf) < n {
+        buf.resize(ix64(n), 0);
+    }
+    &mut buf[..ix64(n)]
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::{replay_server, At, Opts};
+    use crate::exec::Exec;
+    use crate::full::{FullConfig, FullWorld};
+    use crate::full_client::{run_full_seed, Driver};
+    use crate::num::ix64;
+    use crate::rng::mix;
+    use alloc::borrow::ToOwned;
+    use alloc::string::{String, ToString};
+    use alloc::vec::Vec;
+    use core::panic::AssertUnwindSafe;
+    use std::panic::catch_unwind;
+    use wire::file::{Header, HEADER};
+    use wire::journal::{kind, put_row, put_segment, Row, Segment};
+    use wire::tape::{put_event, put_header, Event, Group};
+
+    /// One server's trace: its tapes, life 1 first, and its journal.
+    type Server = (Vec<Vec<u8>>, Vec<u8>);
+
+    fn world(cfg: FullConfig, readers: bool) -> (Exec<FullWorld>, Driver) {
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        if readers {
+            e.world_mut().set_ring_cap(1);
+            d.set_readers(true);
+        }
+        (e, d)
+    }
+
+    fn trace(w: &FullWorld) -> Vec<Server> {
+        (0..w.config().servers)
+            .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l).to_vec()).collect(), w.journal(s).bytes().to_vec()))
+            .collect()
+    }
+
+    fn opts(cfg: FullConfig, seed: u64, server: u32, readers: bool) -> Opts {
+        Opts { servers: cfg.servers, seed, server, every: 1, ring_cap: readers.then_some(1), plant: None }
+    }
+
+    fn replay(o: &Opts, first: u32, tapes: &[Vec<u8>], journal: &[u8]) -> (Result<Result<u64, String>, String>, At) {
+        let mut at: At = [0; 4];
+        let t: Vec<&[u8]> = tapes.iter().map(Vec::as_slice).collect();
+        let r = catch_unwind(AssertUnwindSafe(|| replay_server(o, first, &t, journal, &mut at)));
+        (r.map_err(|p| text(p.as_ref())), at)
+    }
+
+    fn text(p: &(dyn core::any::Any + Send)) -> String {
+        p.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default()
+    }
+
+    /// Each event's start, length and kind, after the header.
+    fn spans(t: &[u8]) -> Vec<(usize, usize, u8)> {
+        let mut out = Vec::new();
+        let mut at = HEADER as usize;
+        while at < t.len() {
+            let mut r = wire::Reader::new(&t[at..]);
+            let _ = r.tape_event().expect("an event");
+            let len = t.len() - at - ix64(r.left());
+            out.push((at, len, t[at]));
+            at += len;
+        }
+        out
+    }
+
+    #[test]
+    fn every_tape_of_twenty_seeds_replays_the_same() {
+        for (cfg, readers, seeds) in
+            [(FullConfig::BASE, false, 20), (FullConfig::SOLO, false, 20), (FullConfig::BASE, true, 10)]
+        {
+            let (mut e, mut d) = world(cfg, readers);
+            for seed in 1..=seeds {
+                run_full_seed(&mut e, &mut d, seed);
+                let mut inputs = 0;
+                for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+                    let (r, _) = replay(&opts(cfg, seed, s, readers), 1, &tapes, &journal);
+                    let n = r.expect("no fault").unwrap_or_else(|w| panic!("{} seed {seed} server {s}: {w}", cfg.name));
+                    inputs += n;
+                }
+                assert_eq!(inputs, e.world().counters.node_steps, "{} seed {seed}: every step replayed", cfg.name);
+            }
+        }
+    }
+
+    /// The fault seed natively (spec/RECORDER.md 2.5 and 2.7, as built at
+    /// R5): a batch gone bad on server 1's disk faults its apply, the tape's
+    /// last event is that input, and the replay faults there with the same
+    /// text; every other server's tapes replay the same.
+    #[test]
+    fn the_fault_seed_replays_to_its_fault() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        e.world_mut().set_rot(Some(1));
+        let run = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, 1)));
+        let said = text(run.expect_err("the seed faults").as_ref());
+        assert!(said.starts_with("batch-checksum.1: entry "), "{said}");
+        let mut faulted = 0;
+        for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+            let (r, at) = replay(&opts(cfg, 1, s, false), 1, &tapes, &journal);
+            match r {
+                Ok(r) => assert!(r.is_ok(), "server {s}: {r:?}"),
+                Err(fault) => {
+                    faulted += 1;
+                    assert_eq!(fault, said, "server {s} faults with the run's text");
+                    let last = tapes.last().expect("a tape");
+                    let sp = spans(last);
+                    let &(_, _, k) = sp.last().expect("an event");
+                    let inputs = sp.iter().filter(|x| x.2 != 17).count() as u64;
+                    assert_eq!(k, 18, "the tape's last event is a Raft fact");
+                    assert_eq!(at, [tapes.len() as u64, inputs, sp.len() as u64 - 1, 18], "at its last input");
+                }
+            }
+        }
+        assert_eq!(faulted, 1, "one server faults");
+    }
+
+    /// The input events of a tape, by their spans, with two neighbours
+    /// swapped and the digests left where they are.
+    fn swapped(t: &[u8], k: usize) -> Vec<u8> {
+        let sp = spans(t);
+        let inputs: Vec<(usize, usize, u8)> = sp.iter().copied().filter(|x| x.2 != 17).collect();
+        let (a, b) = (inputs[k], inputs[k + 1]);
+        let mut out = t[..HEADER as usize].to_vec();
+        for &(at, len, kind) in &sp {
+            let from = if kind == 17 {
+                at
+            } else if at == a.0 {
+                b.0
+            } else if at == b.0 {
+                a.0
+            } else {
+                at
+            };
+            let len = if kind == 17 {
+                len
+            } else if at == a.0 {
+                b.1
+            } else if at == b.0 {
+                a.1
+            } else {
+                len
+            };
+            out.extend_from_slice(&t[from..from + len]);
+        }
+        out
+    }
+
+    /// RP9's native twin (spec/RECORDER.md 2.7, as built at R5): on 100
+    /// tapes of `base`, two neighbouring inputs swapped; at least one replay
+    /// differs.
+    #[test]
+    fn rp9_a_swap_of_two_neighbouring_inputs_differs() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        let (mut tapes, mut differ) = (0u64, 0u64);
+        let mut seed = 0;
+        while tapes < 100 {
+            seed += 1;
+            run_full_seed(&mut e, &mut d, seed);
+            for (s, (lives, journal)) in (0..).zip(trace(e.world())) {
+                for (l, t) in (1u32..).zip(&lives) {
+                    let n = u64::try_from(spans(t).iter().filter(|x| x.2 != 17).count()).expect("fits");
+                    if tapes == 100 || n < 2 {
+                        continue;
+                    }
+                    tapes += 1;
+                    let k = ix64(mix(tapes) % (n - 1));
+                    let (r, _) = replay(&opts(cfg, seed, s, false), l, &[swapped(t, k)], &journal);
+                    if !matches!(r, Ok(Ok(_))) {
+                        differ += 1;
+                    }
+                }
+            }
+        }
+        assert!(differ >= 1, "no swap of 100 differs");
+    }
+
+    /// One life's hand-made tape: the header, then the events.
+    fn tape_of(events: &[Event<'_>]) -> Vec<u8> {
+        let mut t = Vec::new();
+        put_header(&mut t, &Header { epoch: 1, member: crate::full::member_id(0) });
+        for e in events {
+            put_event(&mut t, e);
+        }
+        t
+    }
+
+    #[test]
+    fn each_difference_is_named() {
+        let cfg = FullConfig::SOLO;
+        let (mut e, mut d) = world(cfg, false);
+        run_full_seed(&mut e, &mut d, 1);
+        let (tapes, journal) = trace(e.world()).remove(0);
+        let o = opts(cfg, 1, 0, false);
+        let t = &tapes[0];
+        let sp = spans(t);
+        // A digest's byte changed: its effects.
+        let (at, len, _) = sp[1];
+        let mut bad = t.clone();
+        bad[at + len - 1] ^= 1;
+        let (r, _) = replay(&o, 1, &[bad], &journal);
+        let want = alloc::format!("life 1: differs at input 1 (event 0, kind {}): its effects", sp[0].2);
+        assert_eq!(r, Ok(Err(want)));
+        // The tape cut after an input's event: the replay went on.
+        let (at, len, k) = sp[4];
+        let (r, _) = replay(&o, 1, &[t[..at + len].to_vec()], &journal);
+        assert_eq!(
+            r,
+            Ok(Err(alloc::format!(
+                "life 1: differs at input 3 (event 4, kind {k}): no digest after it on the tape, and the replay went on"
+            )))
+        );
+        // A pointer past the journal.
+        let mut empty = Vec::new();
+        put_segment(
+            &mut empty,
+            &Segment { header: Header { epoch: 1, member: crate::full::member_id(0) }, first: 1, reserve: false },
+        );
+        let (r, _) = replay(&o, 1, &tapes, &empty);
+        let r = r.expect("no fault").expect_err("a pointer past the journal");
+        assert!(r.starts_with("life 1: input "), "{r}");
+        assert!(r.ends_with("which the journal does not hold"), "{r}");
+        // An event that does not come back as it was: its record. A log
+        // read's batch whose row is empty goes on again as no batch.
+        let mut j = Vec::new();
+        put_segment(
+            &mut j,
+            &Segment { header: Header { epoch: 1, member: crate::full::member_id(0) }, first: 1, reserve: false },
+        );
+        put_row(&mut j, &Row { kind: kind::BATCH, chain: 1, group: Group { resource: [1; 16], group: 0 }, body: &[] });
+        let past = tape_of(&[Event::Past { link: 0, sub: 1, index: 5, entry: (1, 1).into() }]);
+        let (r, _) = replay(&o, 1, &[past], &j);
+        assert_eq!(r, Ok(Err("life 1: differs at input 1 (event 0, kind 21): its record".to_string())));
+        // A tape that does not read: its header's checksum.
+        let mut odd = tape_of(&[]);
+        odd[HEADER as usize - 1] ^= 1;
+        let (r, _) = replay(&o, 1, &[odd], &journal);
+        assert_eq!(r, Ok(Err("life 1: the tape does not read at byte 0: HeaderCrc".to_string())));
+    }
+}
