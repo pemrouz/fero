@@ -156,9 +156,10 @@ export const isTake = (r: Rec): boolean => r.record.body.kind === 'outcome' && r
 
 /**
  * F-02's call half (C8's pick 3), over each group's committed log: a call told `done` or `threw`
- * has exactly one take record in its slot under its stream and number; one with no copy on its
- * client's frames has none; any other at most one, which the walk above holds. A root call, which
- * no group judges, has none whatever its end: no take record under its stream with number 0.
+ * has a copy on its client's frames and exactly one take record in its slot under its stream and
+ * number; one with no copy has none; any other at most one, which the walk above holds. A root
+ * call, which no group judges, has none whatever its end: no take record under its stream with
+ * number 0; told `done` or `threw`, it too has a copy on the frames.
  */
 const f02Calls = (v: SeedView): void => {
   if (v.history.calls.length === 0) return
@@ -180,17 +181,21 @@ const f02Calls = (v: SeedView): void => {
     const all = c.stream === null ? [] : (takes.get(`${c.resource}/${c.stream}/${c.slot === null ? 0n : c.number}`) ?? [])
     const found = c.slot === null ? all : all.filter((r) => r.slot === c.slot)
     const end = a.ok ? 'told done' : `told ${a.code}`
+    const ran = a.ok || a.code === 'threw'
     const where = (r: Rec | undefined): string => (r === undefined ? '' : `, at ${c.resource} group ${r.group} record ${r.at}`)
+    const trips = c.stream === null || c.call === null ? undefined : v.watches.find((w) => w.process === c.process)?.calls.get(callKey(c.stream, c.call))
+    const sent = (trips?.copies.length ?? 0) > 0
+    // A call a server ran left the client first: one told so with no copy out was never sent.
+    if (ran && !sent) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} sent no copy on its client's frames`)
     if (c.slot === null) {
       if (found.length > 0) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)}, a root call ${end}, has a take record${where(found[0])}`)
       continue
     }
-    const trips = c.stream === null || c.call === null ? undefined : v.watches.find((w) => w.process === c.process)?.calls.get(callKey(c.stream, c.call))
-    if ((trips?.copies.length ?? 0) === 0) {
+    if (!sent) {
       if (found.length > 0) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} sent no copy, and has a take record${where(found[0])}`)
       continue
     }
-    if ((a.ok || a.code === 'threw') && found.length !== 1) {
+    if (ran && found.length !== 1) {
       throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} has ${found.length} take records in slot ${c.slot} under its stream and number${where(found[1])}`)
     }
   }

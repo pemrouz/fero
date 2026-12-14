@@ -535,13 +535,19 @@ test('M-finish: a call with two reactions, a call with none', () => {
   red(callSeed({ history: (h) => { h.invokeCall({ process: PROCESS, resource: 'totals', row: 'p0', slot: P0, method: 'stamp', arg: 5, stream: S1, number: 1n, call: 4 }) } }), 'M-finish', /call stamp\(5\) on totals\.p0 had 0 reactions/)
 })
 
-test('F-02\'s call half: a done call with no take record, a threw call with two, one with no copy out taken, a root call taken, a take record applied again', () => {
+test('F-02\'s call half: a done call with no take record, a threw call with two, one with no copy out taken, a done call never sent, a root call taken, a take record applied again', () => {
   // stamp's take record in another slot: none in its own.
   red(callSeed({ takes: [{ time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p0')], group: 1 }, T0[1] as BatchIn] }), 'F-02', /call stamp\(1\) on totals\.p3 told done has 0 take records in slot/)
   // boom's take record under another number.
   red(callSeed({ takes: [T0[0] as BatchIn, { time: 1010, resource: OTHER, records: [take(1, S1, 2, 'p4')] }] }), 'F-02', /call boom\(2\) on totals\.p4 told threw has 0 take records/)
-  // stamp's ASK never sent, but taken.
-  red(callSeed({ frames: (w, h) => { h.at = 30; w.sent(2, frame(callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(2, THREW), answer(3, 0))) } }), 'F-02', /call stamp\(1\) on totals\.p3 told done sent no copy, and has a take record/)
+  // stamp's ASK never sent and the call told unknown, but taken.
+  const unknown = (h: History): void => { const c = h.calls[0]; if (c !== undefined) c.answer = { ok: false, code: 'unknown', outcome: 'unknown' } }
+  red(callSeed({ history: unknown, frames: (w, h) => { h.at = 30; w.sent(2, frame(callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(2, THREW), answer(3, 0))) } }), 'F-02', /call stamp\(1\) on totals\.p3 told unknown sent no copy, and has a take record/)
+  // stamp and fan told done, with no copy on the frames and no take record: neither was sent.
+  const noStamp = (w: Watch, h: History): void => { h.at = 30; w.sent(2, frame(callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(2, THREW), answer(3, 0))) }
+  red(callSeed({ frames: noStamp, takes: [T0[1] as BatchIn] }), 'F-02', /call stamp\(1\) on totals\.p3 told done sent no copy on its client's frames/)
+  const noFan = (w: Watch, h: History): void => { h.at = 30; w.sent(2, frame(callAsk(1, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'))); h.at = 32; w.handed(2, frame(answer(1, 0), answer(2, THREW))) }
+  red(callSeed({ frames: noFan }), 'F-02', /call fan\(3\) on totals told done sent no copy on its client's frames/)
   // The root call's number 0 taken in a slot.
   red(callSeed({ takes: [...T0, { time: 1020, resource: OTHER, records: [take(2, S1, 0, 'p3')] }] }), 'F-02', /call fan\(3\) on totals, a root call told done, has a take record/)
   // stamp taken twice: the log's own walk names it.
