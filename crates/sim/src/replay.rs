@@ -19,6 +19,17 @@
 //! replay writes where it is into four words its caller owns ([`At`]), as
 //! the tape is the caller's, so after a native unwind or a WASM trap the
 //! caller names the input that faulted.
+//!
+//! Since R9 (spec/RECORDER.md 2.8, as built at R9) a replay of one life
+//! can also give its line view ([`replay_lines`]): for each line call, what
+//! Node gave the main thread, so the runner can run a method call's handler
+//! again on what the replayed kernel hands up.
+//!
+//! Since R7 (spec/RECORDER.md 2.10, as built at R7) it can give its sent
+//! view instead ([`replay_sent`]): for each input, the frames Node handed
+//! out and the batches it proposed, the effects a trace never stores, so
+//! the viewer can follow a write through its seal, its `ANSWER` and its
+//! `DELTA`s.
 
 use alloc::format;
 use alloc::string::String;
@@ -76,9 +87,77 @@ pub fn replay_server(o: &Opts, first: u32, tapes: &[&[u8]], journal: &[u8], at: 
     let rows = read_rows(journal)?;
     let mut inputs = 0;
     for (life, t) in (first..).zip(tapes) {
-        inputs += replay_life(o, life, t, &rows, at).map_err(|e| format!("life {life}: {e}"))?;
+        inputs += replay_life(o, life, t, &rows, at, None).map_err(|e| format!("life {life}: {e}"))?;
     }
     Ok(inputs)
+}
+
+/// Replays one life's tape, life `life`, as [`replay_server`] does, and
+/// puts its line view into `view`: for each line call, in the tape's order,
+/// a `u8` the event's kind, a `u32` the input's number in the life (from 1,
+/// as a digest counts them), a `u64` what the call gave (`NodeOut::line`),
+/// and for a take or a read that many bytes of its buffer, what Node put
+/// there. Gives the inputs replayed when the life replays the same.
+///
+/// # Errors
+/// As [`replay_server`]'s, for this life.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_lines(
+    o: &Opts,
+    life: u32,
+    tape: &[u8],
+    journal: &[u8],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = read_rows(journal)?;
+    view.clear();
+    replay_life(o, life, tape, &rows, at, Some(View::Lines(view))).map_err(|e| format!("life {life}: {e}"))
+}
+
+/// A sent view's record of a frame: `u8` 1, the input's `u32` number, the
+/// link `u32`, then the frame's `u32` length and its bytes.
+pub const SENT_FRAME: u8 = 1;
+
+/// A sent view's record of a batch proposed: `u8` 2, the input's `u32`
+/// number, the resource id's 16 bytes, the group `u16`, then the batch's
+/// `u32` length and its bytes.
+pub const SENT_BATCH: u8 = 2;
+
+/// Replays one life's tape, life `life`, as [`replay_server`] does, and
+/// puts its sent view into `view`: for each input, in the tape's order,
+/// each frame Node handed out ([`SENT_FRAME`]), then each batch it
+/// proposed to a group's Raft ([`SENT_BATCH`]). Numbers are little-endian.
+/// Gives the inputs replayed when the life replays the same.
+///
+/// # Errors
+/// As [`replay_server`]'s, for this life.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_sent(
+    o: &Opts,
+    life: u32,
+    tape: &[u8],
+    journal: &[u8],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = read_rows(journal)?;
+    view.clear();
+    replay_life(o, life, tape, &rows, at, Some(View::Sent(view))).map_err(|e| format!("life {life}: {e}"))
+}
+
+/// What a replay of one life puts in a view as it goes.
+enum View<'v> {
+    /// R9's line view ([`replay_lines`]).
+    Lines(&'v mut Vec<u8>),
+    /// R7's sent view ([`replay_sent`]).
+    Sent(&'v mut Vec<u8>),
 }
 
 /// The journal's rows, one segment a life, by chain number. Their bodies
@@ -150,8 +229,16 @@ fn server_of(target: u64, n: u64) -> Result<Option<u32>, String> {
         .transpose()
 }
 
-/// One life's replay. Gives its inputs.
-fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> Result<u64, String> {
+/// One life's replay, its line view put into `view` when given. Gives its
+/// inputs.
+fn replay_life(
+    o: &Opts,
+    life: u32,
+    t: &[u8],
+    rows: &Rows<'_>,
+    at: &mut At,
+    mut view: Option<View<'_>>,
+) -> Result<u64, String> {
     let read = tape::read(t).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
         return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
@@ -237,6 +324,11 @@ fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> R
         };
         *at = [u64::from(life), n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
+        match view.as_mut() {
+            Some(View::Lines(v)) => line_record(v, k, n, out.line, &room),
+            Some(View::Sent(v)) => sent_records(v, n, &out),
+            None => {}
+        }
         let gained = &mine.buf[pos..];
         let said = format!("differs at input {n} (event {e}, kind {k})");
         if gained.get(..span) != rest.get(..span) {
@@ -256,6 +348,43 @@ fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> R
     }
 }
 
+/// One record of a line view (see [`replay_lines`]), for an input of kind
+/// `k`, number `n`, that gave `line`: nothing for an input not a line call.
+fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
+    if !matches!(k, kind::HAND_IN | kind::TAKE | kind::LISTEN | kind::READ | kind::OPEN | kind::DRAIN | kind::SUB) {
+        return;
+    }
+    view.push(k);
+    view.extend_from_slice(&u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes());
+    view.extend_from_slice(&line.to_le_bytes());
+    if matches!(k, kind::TAKE | kind::READ) {
+        view.extend_from_slice(room.get(..ix64(line)).expect("a take or a read gave no more than its room"));
+    }
+}
+
+/// The records of a sent view (see [`replay_sent`]) for input `n`: each
+/// frame Node handed out, then each batch it proposed.
+fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
+    let n = u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes();
+    let bytes = |view: &mut Vec<u8>, b: &[u8]| {
+        view.extend_from_slice(&u32::try_from(b.len()).expect("a frame or a batch fits 32 bits").to_le_bytes());
+        view.extend_from_slice(b);
+    };
+    for (link, frame) in &out.frames {
+        view.push(SENT_FRAME);
+        view.extend_from_slice(&n);
+        view.extend_from_slice(&link.to_le_bytes());
+        bytes(view, frame);
+    }
+    for (resource, group, batch) in &out.proposals {
+        view.push(SENT_BATCH);
+        view.extend_from_slice(&n);
+        view.extend_from_slice(resource);
+        view.extend_from_slice(&group.to_le_bytes());
+        bytes(view, batch);
+    }
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, as
 /// in the world's, for Node writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
@@ -269,7 +398,7 @@ fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
 mod tests {
     extern crate std;
 
-    use super::{replay_server, At, Opts};
+    use super::{replay_lines, replay_sent, replay_server, At, Opts, SENT_BATCH, SENT_FRAME};
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld};
     use crate::full_client::{run_full_seed, Driver};
@@ -352,6 +481,139 @@ mod tests {
                 assert_eq!(inputs, e.world().counters.node_steps, "{} seed {seed}: every step replayed", cfg.name);
             }
         }
+    }
+
+    /// R9's line view (spec/RECORDER.md 2.8, as built at R9): one record a
+    /// line call, in the tape's order, each with its input's number; each
+    /// take's bytes read whole as items of the kinds Node gives; and the
+    /// life replays the same with it as without.
+    #[test]
+    fn the_line_view_names_each_line_call() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        let (mut calls, mut items) = (0, 0);
+        for seed in 1..=5 {
+            run_full_seed(&mut e, &mut d, seed);
+            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+                for (life, t) in (1..).zip(&tapes) {
+                    let mut at: At = [0; 4];
+                    let mut view = Vec::new();
+                    let o = opts(cfg, seed, s, false);
+                    let n = replay_lines(&o, life, t, &journal, &mut at, &mut view)
+                        .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
+                    assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
+                    // The tape's line calls, each with its input's number.
+                    let mut want = Vec::new();
+                    let mut input = 0u32;
+                    for (_, _, k) in spans(t) {
+                        if k == 17 {
+                            continue;
+                        }
+                        input += 1;
+                        if [8, 11, 12, 13, 14, 15, 19].contains(&k) {
+                            want.push((k, input));
+                        }
+                    }
+                    let mut got = Vec::new();
+                    let mut at = 0;
+                    while at < view.len() {
+                        let k = view[at];
+                        let n = u32::from_le_bytes(view[at + 1..at + 5].try_into().expect("four bytes"));
+                        let line = u64::from_le_bytes(view[at + 5..at + 13].try_into().expect("eight bytes"));
+                        at += 13;
+                        if k == 11 || k == 13 {
+                            let body = &view[at..at + ix64(line)];
+                            at += ix64(line);
+                            let mut i = 0;
+                            while i < body.len() {
+                                assert!([1, 2, 3, 7, 9, 10, 11].contains(&body[i]), "an item of kind {}", body[i]);
+                                let len = u32::from_le_bytes(body[i + 1..i + 5].try_into().expect("four bytes"));
+                                i += 5 + ix64(u64::from(len));
+                                items += 1;
+                            }
+                            assert_eq!(i, body.len(), "a take's items end at its end");
+                        }
+                        got.push((k, n));
+                    }
+                    calls += got.len();
+                    assert_eq!(got, want, "seed {seed} server {s} life {life}: one record a line call");
+                }
+            }
+        }
+        assert!(calls > 1000 && items > 1000, "{calls} line calls, {items} items");
+    }
+
+    /// R7's sent view (spec/RECORDER.md 2.10, as built at R7): each record
+    /// a whole frame or a batch proposed, its input's number rising within
+    /// the inputs replayed; the life replays the same with it as without;
+    /// and every batch a server's journal keeps is one some server's Node
+    /// proposed, byte for byte.
+    #[test]
+    fn the_sent_view_holds_each_frame_and_each_batch_proposed() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        let (mut frames, mut kept) = (0, 0);
+        for seed in 1..=3 {
+            run_full_seed(&mut e, &mut d, seed);
+            let mut proposed: Vec<Vec<u8>> = Vec::new();
+            let servers = trace(e.world());
+            for (s, (tapes, journal)) in (0..).zip(&servers) {
+                for (life, t) in (1..).zip(tapes) {
+                    let mut at: At = [0; 4];
+                    let mut view = Vec::new();
+                    let o = opts(cfg, seed, s, false);
+                    let n = replay_sent(&o, life, t, journal, &mut at, &mut view)
+                        .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), journal);
+                    assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
+                    let (mut i, mut last) = (0, 0);
+                    let word = |i: usize| u32::from_le_bytes(view[i..i + 4].try_into().expect("four bytes"));
+                    while i < view.len() {
+                        let input = word(i + 1);
+                        assert!(
+                            input >= last && u64::from(input) <= n,
+                            "seed {seed} server {s} life {life}: input {input}"
+                        );
+                        last = input;
+                        match view[i] {
+                            SENT_FRAME => {
+                                let len = ix64(u64::from(word(i + 9)));
+                                let f = &view[i + 13..i + 13 + len];
+                                let body = ix64(u64::from(u32::from_le_bytes(f[4..8].try_into().expect("four bytes"))));
+                                assert_eq!((f[0], f.len()), (0xf5, 12 + body), "a whole frame");
+                                frames += 1;
+                                i += 13 + len;
+                            }
+                            SENT_BATCH => {
+                                let len = ix64(u64::from(word(i + 23)));
+                                proposed.push(view[i + 27..i + 27 + len].to_vec());
+                                i += 27 + len;
+                            }
+                            k => panic!("a record of kind {k}"),
+                        }
+                    }
+                }
+            }
+            for (s, (_, journal)) in (0..).zip(&servers) {
+                let mut r = wire::Reader::new(journal);
+                while !r.is_done() {
+                    r.journal_segment().expect("a segment");
+                    while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
+                        let row = r.journal_row().expect("a row");
+                        if row.kind == kind::BATCH {
+                            assert!(
+                                proposed.iter().any(|p| p == row.body),
+                                "seed {seed} server {s}: chain {} was proposed",
+                                row.chain
+                            );
+                            kept += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(frames > 1000 && kept > 100, "{frames} frames, {kept} batches kept");
     }
 
     /// The fault seed natively (spec/RECORDER.md 2.5 and 2.7, as built at

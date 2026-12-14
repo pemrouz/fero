@@ -14,8 +14,9 @@
 //     fresh.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
 // is written to a folder (`<config>-<seed>/s<k>/tape-<life>-0` and `journal-<life>-<first
-// chain>`, `seed.txt`, and since R5 `run.txt`, what its Node was made with) and read back from
-// one, and `firstDifference` names where two traces part. With `--every off` the tapes record
+// chain>`, `seed.txt`, since R5 `run.txt`, what its Node was made with, and since R7
+// `history.jsonl`, the seed's history) and read back from one, and `firstDifference` names where
+// two traces part. With `--every off` the tapes record
 // nothing, and none of this runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -36,8 +37,11 @@ const TRAP_ROW = 4
 
 /** One server's trace: each life's tape, life 1 first, and its stand-in journal. */
 export interface ServerTrace { tapes: Uint8Array[], journal: Uint8Array }
-/** A seed's trace: one entry a server, in server order, and since R5 what its Node was made with. */
-export type SeedTrace = ServerTrace[] & { run?: RunInfo }
+/**
+ * A seed's trace: one entry a server, in server order, since R5 what its Node was made with, and
+ * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10, as built at R7).
+ */
+export type SeedTrace = ServerTrace[] & { run?: RunInfo, history?: string }
 
 /** One line call as the runner made it: its tape kind and its input's bytes. */
 export interface Call { kind: number, body: Uint8Array }
@@ -364,6 +368,7 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   mkdirSync(at, { recursive: true })
   writeFileSync(path.join(at, 'seed.txt'), `${text}\n`)
   if (trace?.run !== undefined) writeFileSync(path.join(at, 'run.txt'), `${runText(trace.run)}\n`)
+  if (trace?.history !== undefined) writeFileSync(path.join(at, HISTORY), trace.history)
   for (const [k, t] of (trace ?? []).entries()) {
     const s = path.join(at, `s${k}`)
     mkdirSync(s)
@@ -373,7 +378,10 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   return at
 }
 
-/** A seed's trace read back from its folder, as `writeTrace` wrote it; its `seed.txt`, and its `run.txt` when it has one. */
+/** A trace folder's history file, since R7: the seed's history as JSON lines. */
+export const HISTORY = 'history.jsonl'
+
+/** A seed's trace read back from its folder, as `writeTrace` wrote it; its `seed.txt`, and its `run.txt` and history when it has them. */
 export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
   const text = readFileSync(path.join(at, 'seed.txt'), 'utf8').trimEnd()
   const runFile = path.join(at, 'run.txt')
@@ -388,7 +396,9 @@ export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
       .map((x) => new Uint8Array(readFileSync(path.join(at, dir, x.f))))
     return { tapes: byLife(/^tape-(\d+)-0$/), journal: concat(byLife(/^journal-(\d+)-\d+$/)) }
   })
-  return { text, trace: run === undefined ? trace : Object.assign(trace, { run }) }
+  const historyFile = path.join(at, HISTORY)
+  const history = existsSync(historyFile) ? readFileSync(historyFile, 'utf8') : undefined
+  return { text, trace: Object.assign(trace, run === undefined ? {} : { run }, history === undefined ? {} : { history }) }
 }
 
 /**

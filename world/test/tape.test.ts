@@ -2,7 +2,7 @@
 // seed's trace is read whole, written to a folder and read back the same; its segments and events
 // walk its bytes to their end; `tape-calls` bites on a call the tape does not hold or holds
 // otherwise; a trap's trace is read through the trap table; the options; and the command's
-// `--keep` and `--digests`, and a red seed's trace.
+// `--keep` and `--digests`, and a red seed's trace, with the seed's history since R7.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -176,19 +176,26 @@ test('readArgs: --every, --keep and --digests, and what goes not together', () =
 
 test('the command: --keep\'s folders, --digests\' lines, and a red seed\'s trace', (t) => {
   const dir = scratch(t)
-  let r = cli(['--config', 'solo', '--seeds', '1..2', '--keep', dir, '--digests'])
+  const histories = scratch(t)
+  let r = cli(['--config', 'solo', '--seeds', '1..2', '--keep', dir, '--digests', '--history', histories])
   assert.equal(r.code, 0, r.out + r.err)
   assert.match(r.out, /^ok world: solo seeds 1\.\.2, 2 green, typescript clients$/m)
   assert.match(r.out, /^solo 1 [^\n]*\ntrace solo 1 [0-9a-f]{16}\nsolo 2 [^\n]*\ntrace solo 2 [0-9a-f]{16}\n/)
   assert.match(r.err, /^tape solo: 2 seeds read; a seed: line calls [\d.]+, call events [\d.]+, /m)
   assert.deepEqual(readdirSync(dir).sort(), ['solo-1', 'solo-2'])
   assert.equal(readFileSync(path.join(dir, 'solo-1', 'seed.txt'), 'utf8'), `${r.out.split('\n')[0]}\n`)
+  // R7: a kept trace holds the seed's history, the lines `--history` writes (RECORDER 2.10).
+  const history = readFileSync(path.join(dir, 'solo-1', 'history.jsonl'), 'utf8')
+  assert.ok(history.split('\n').length > 10, 'the history has its lines')
+  assert.equal(history, readFileSync(path.join(histories, 'solo-1.jsonl'), 'utf8'))
+  assert.equal(readTrace(path.join(dir, 'solo-1')).trace.history, history)
   // A red seed: tape-read names it, and its trace is kept where `--keep` says.
   r = cli(['--plant', 'solo', '--seeds', '1..1', '--keep', dir], { RULE_OFF: 'input-recorder.2:rust' })
   assert.equal(r.code, 0, r.out + r.err)
   assert.match(r.out, /^ok plant input-recorder\.2: red on solo seed 1, monitor: tape-read: server 0 life 1: /m)
   assert.match(r.err, new RegExp(`^trace: ${path.join(dir, 'solo-1').replace(/[.]/g, '\\.')}$`, 'm'))
   assert.match(readFileSync(path.join(dir, 'solo-1', 'seed.txt'), 'utf8'), /tape-read/)
+  assert.match(readFileSync(path.join(dir, 'solo-1', 'history.jsonl'), 'utf8'), /"type":"invoke"/, 'a red seed\'s trace holds its history to the red')
   // With the tapes off no trace is read, and the error stream says so.
   r = cli(['--config', 'solo', '--seeds', '1..1', '--every', 'off'])
   assert.equal(r.code, 0, r.out + r.err)

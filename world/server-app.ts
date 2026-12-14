@@ -91,7 +91,7 @@ export const UNBOUND = 'nowhere'
 export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan'] as const
 
 /** A lens as a handler writes and calls through it. */
-interface At {
+export interface At {
   set(v: unknown): Handle<Ack>
   relay(v: unknown): PromiseLike<unknown>
   stamp(v: unknown): PromiseLike<unknown>
@@ -105,6 +105,43 @@ const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== gro
 
 /** The row a lens's path names: its text's second step. */
 const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
+
+/**
+ * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
+ * makes through `write`. A life's table watches each write for `run-writes`; R9's replay of a call
+ * (world/calls.ts) makes a table of its own for each call it replays, so a handler runs alone.
+ */
+export const methodTable = (write: (at: At, v: number) => Handle<Ack>): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> => ({
+  stamp: (v, ctx) => {
+    write(ctx.at as At, v)
+    return String(ctx.at)
+  },
+  twice: async (v, ctx) => {
+    await write(ctx.at as At, v)
+    write(ctx.at as At, v + 1)
+    return String(ctx.at)
+  },
+  boom: (v, ctx) => {
+    write(ctx.at as At, v)
+    throw new Error('boom')
+  },
+  spread: (v, ctx) => {
+    const root = ctx.data as Record<string, At>
+    const w = write(root[otherOf(rowOfLens(ctx.at))] as At, v)
+    const out = { at: String(ctx.at), ended: false }
+    const mark = (): void => { out.ended = true }
+    w.then(mark, mark)
+    return out
+  },
+  chain: async (v, ctx) => await (ctx.at as At).relay(v),
+  relay: async (v, ctx) => await (ctx.at as At).stamp(v),
+  fan: async (v, ctx) => {
+    const root = ctx.data as Record<string, At>
+    const p = PARTS[v % PARTS.length] as string
+    write(root[otherOf(p)] as At, v)
+    return await (root[p] as At).stamp(v)
+  },
+})
 
 /** One write a handler made: its row, whether it was refused at issue, and what it came to. */
 interface RunWrite {
@@ -166,39 +203,9 @@ export class ServerApp {
     this.methods = methods ? new Set(METHODS) : null
   }
 
-  /** The handlers of `totals` on `methods`, each on the row it is called on. */
+  /** The handlers of `totals` on `methods`, each on the row it is called on, each write watched. */
   #table(): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> {
-    return {
-      stamp: (v, ctx) => {
-        this.#runWrite(ctx.at as At, v)
-        return String(ctx.at)
-      },
-      twice: async (v, ctx) => {
-        await this.#runWrite(ctx.at as At, v)
-        this.#runWrite(ctx.at as At, v + 1)
-        return String(ctx.at)
-      },
-      boom: (v, ctx) => {
-        this.#runWrite(ctx.at as At, v)
-        throw new Error('boom')
-      },
-      spread: (v, ctx) => {
-        const root = ctx.data as Record<string, At>
-        const w = this.#runWrite(root[otherOf(rowOfLens(ctx.at))] as At, v)
-        const out = { at: String(ctx.at), ended: false }
-        const mark = (): void => { out.ended = true }
-        w.then(mark, mark)
-        return out
-      },
-      chain: async (v, ctx) => await (ctx.at as At).relay(v),
-      relay: async (v, ctx) => await (ctx.at as At).stamp(v),
-      fan: async (v, ctx) => {
-        const root = ctx.data as Record<string, At>
-        const p = PARTS[v % PARTS.length] as string
-        this.#runWrite(root[otherOf(p)] as At, v)
-        return await (root[p] as At).stamp(v)
-      },
-    }
+    return methodTable((at, v) => this.#runWrite(at, v))
   }
 
   /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
