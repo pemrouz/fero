@@ -513,7 +513,8 @@ pub extern "C" fn full_hash_hi() -> u32 {
 /// One count of the last seed, as the native seed line prints them: 0 the
 /// heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains;
 /// and the deriver's R4c reach counts, 5 crashes of a `totals` leader with
-/// a marked record past its commit, 6 `Past`s of `orders` given to local readers.
+/// a marked record past its commit, 6 `Past`s of `orders` given to local readers;
+/// and since S5c the fresh points, 7 asked, 8 reached, 9 not reached.
 // SAFETY: the name `full_count` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -528,6 +529,9 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             4 => c.gains,
             5 => c.marked_tail_kills,
             6 => c.pasts,
+            7 => c.fresh_asked,
+            8 => c.fresh_reached,
+            9 => c.fresh_not,
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")

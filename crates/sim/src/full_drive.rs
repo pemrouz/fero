@@ -159,6 +159,12 @@ pub enum RaftFact {
         term: u64,
         leader: Option<u32>,
     },
+    /// Fact 9: a read index Raft gave, and the fresh point it answers
+    /// (server/DESIGN.md 2.13, as built at S5c).
+    Read {
+        index: u64,
+        point: u64,
+    },
 }
 
 /// The election jitter of one copy: its own seeded stream.
@@ -336,6 +342,14 @@ impl Copy {
         self.drain_into(made, journal);
     }
 
+    /// A read index for fresh point `point`: Raft's `ReadIndex`, with the
+    /// point's 8 bytes, low byte first, as its context. Its read state
+    /// comes in a later ready, or none when Raft drops it.
+    pub fn read_index(&mut self, point: u64, journal: &mut Journal, made: &mut Made) {
+        self.node.read_index(Some(point.to_le_bytes().to_vec()));
+        self.drain_into(made, journal);
+    }
+
     /// A batch Node sealed. Raft takes it, and it shows in the log in the
     /// drain, or drops it: `Dropped`, with Raft's transfer target and the
     /// tail past the applied index.
@@ -435,6 +449,13 @@ impl Copy {
                     if entry.data.is_empty() { 0 } else { journal.chain_of(self.resource, self.group, entry.index) };
                 self.applied = entry.index;
                 made.facts.push(RaftFact::Apply { entry, first });
+            }
+            // Read states after the entries applied, so one already applied
+            // is reached at once (S5c, pick 4).
+            for rs in &rd.read_states {
+                let ctx: [u8; 8] =
+                    rs.request_ctx.as_slice().try_into().expect("a read index's context is a point's 8 bytes");
+                made.facts.push(RaftFact::Read { index: rs.index, point: u64::from_le_bytes(ctx) });
             }
             self.node.advance(rd);
         }

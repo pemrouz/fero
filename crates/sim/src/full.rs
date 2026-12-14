@@ -96,6 +96,9 @@ const T_CLIENT_IN: u8 = 0x64;
 const T_CLIENT_OUT: u8 = 0x65;
 /// A copy starts: server, group, the disk's last index.
 const T_COPY: u8 = 0x66;
+/// A read index asked for a fresh point: server, group, the point (since
+/// S5c).
+const T_READ: u8 = 0x67;
 
 /// How long a Node's fresh point waits, in milliseconds: two election
 /// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13, as built at S5c).
@@ -110,6 +113,8 @@ const ITEM_BATCH: u8 = 1;
 const ITEM_ENDED: u8 = 11;
 /// SHAPES 10.3's kind 9: the answer to an own ask (since S5a).
 const ITEM_ANSWERS: u8 = 9;
+/// SHAPES 10.3's kind 12: a fresh point ended (since S5c).
+const ITEM_FRESH: u8 = 12;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
 #[derive(Clone, Copy, Debug)]
@@ -393,6 +398,11 @@ pub struct Counters {
     /// `Past`s of `orders` given to local readers' feeds (count i of R4c's
     /// pick 8).
     pub pasts: u64,
+    /// Fresh points asked, and ended reached and not (server/DESIGN.md
+    /// 2.13, as built at S5c, pick 5).
+    pub fresh_asked: u64,
+    pub fresh_reached: u64,
+    pub fresh_not: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -453,6 +463,10 @@ pub struct FullWorld {
     /// The fault seed's dial: one batch gone bad on a server's disk
     /// (spec/RECORDER.md 2.7, as built at R5).
     rot: Rot,
+    /// The `fresh` monitor's record of each fresh point not yet ended, by
+    /// its server and number: its resource's number, and a group the
+    /// highest commit index on any server's disk at the call (S5c, pick 5).
+    fresh: BTreeMap<(u32, u64), (u64, [u64; 2])>,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -492,6 +506,7 @@ impl FullWorld {
             readers: BTreeMap::new(),
             room: Vec::new(),
             rot: Rot::default(),
+            fresh: BTreeMap::new(),
         };
         w.reset(0);
         w
@@ -651,6 +666,8 @@ impl FullWorld {
             fresh_ms: FRESH_MS,
         };
         s.node = Some(Node::new(&opts));
+        // A life numbers its points from 1: the last life's are gone.
+        self.fresh.retain(|&(at, _), _| at != server);
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
         s.tapes.push(self.every.map_or_else(Tape::off, |every| Tape::new(&header, every)));
         self.journals[ix(server)].segment(u64::from(s.life), member_id(server));
@@ -767,6 +784,23 @@ impl FullWorld {
                 .find(|c| c.group() == (resource, group))
                 .expect("a proposal for a group this life opened");
             c.propose(batch, journal, &mut made);
+            self.take_made(server, resource, group, made, out);
+        }
+        // A fresh point's read indexes, after the proposals (S5c, pick 4).
+        for (resource, group, point) in o.reads.drain(..) {
+            out.trace.u8(T_READ);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(u64::from(group));
+            out.trace.varint(point);
+            let mut made = Made::default();
+            let s = &mut self.servers[ix(server)];
+            let journal = &mut self.journals[ix(server)];
+            let c = s
+                .copies
+                .iter_mut()
+                .find(|c| c.group() == (resource, group))
+                .expect("a read index for a group this life opened");
+            c.read_index(point, journal, &mut made);
             self.take_made(server, resource, group, made, out);
         }
         self.servers[ix(server)].out = o;
@@ -970,6 +1004,7 @@ impl FullWorld {
             }
             RaftFact::Cut { from } => (Fact::Cut { from: *from }, 64),
             RaftFact::Leader { term, leader } => (Fact::Leader { term: *term, leader: *leader }, 64),
+            RaftFact::Read { index, point } => (Fact::Read { index: *index, point: *point }, 64),
         };
         self.node_step(server, raft_in(resource, group, fact), room, out);
     }
@@ -1225,8 +1260,10 @@ impl FullWorld {
             Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
             Event::Open { name, options } => LineCall::Open { name, options },
             Event::Close { resource } => LineCall::Close { resource },
+            Event::Fresh { resource } => LineCall::Fresh { resource },
             _ => return Err(Refusal::Bytes(String::from("not a line call"))),
         };
+        let fresh = if let LineCall::Fresh { resource } = &call { Some(self.commits(server, *resource)) } else { None };
         let opened = if let LineCall::Open { name, .. } = &call { Some(String::from(*name)) } else { None };
         let closed = if let LineCall::Close { resource } = &call { Some(*resource) } else { None };
         let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
@@ -1237,6 +1274,11 @@ impl FullWorld {
         }
         self.node_step(server, NodeIn::Line(call), room_for(len64(event)), out);
         let result = self.servers[ix(server)].out.line;
+        if let Some(want) = fresh {
+            self.counters.fresh_asked += 1;
+            let old = self.fresh.insert((server, result), want);
+            assert!(old.is_none(), "monitor: fresh: server {server} gave point {result} twice in a life");
+        }
         buf.clear();
         if filled {
             buf.extend_from_slice(&fill[..ix64(result)]);
@@ -1266,6 +1308,57 @@ impl FullWorld {
         }
         self.pump(server, out);
         Ok(result)
+    }
+
+    /// The `fresh` monitor at a call 9 of `server` on resource `number`:
+    /// the resource's number, and for each of its groups the highest commit
+    /// index on any server's disk, which a reached point's copy must have
+    /// applied (server/DESIGN.md 2.13, as built at S5c, pick 5). A resource
+    /// not open is Node's to refuse: it gives no groups.
+    fn commits(&self, server: u32, number: u64) -> (u64, [u64; 2]) {
+        let mut want = [0; 2];
+        let Some(&id) = self.servers[ix(server)].numbers.get(&number) else { return (number, want) };
+        for (g, w) in (0u16..).zip(&mut want) {
+            for s in 0..self.cfg.servers {
+                if let Some(d) = self.disks.get(s, id, g) {
+                    *w = (*w).max(d.hard().1);
+                }
+            }
+        }
+        (number, want)
+    }
+
+    /// The `fresh` monitor at a take's kind 12 item: the point was asked
+    /// and not ended before, and, when reached, the server's copy of each
+    /// group of its resource has applied what the call saw committed.
+    fn fresh_ended(&mut self, server: u32, body: &[u8]) {
+        let mut b = wire::num::Reader::new(body);
+        let point = b.varint().expect("monitor: fresh: a kind 12 item names its point");
+        let state = b.u8().expect("monitor: fresh: a kind 12 item says whether it was reached");
+        assert!(
+            b.is_done() && state <= 1,
+            "monitor: fresh: server {server}'s kind 12 item for point {point} is not one form"
+        );
+        let (number, want) = self.fresh.remove(&(server, point)).unwrap_or_else(|| {
+            panic!("monitor: fresh: server {server} ended point {point}, not asked or ended before")
+        });
+        if state == 1 {
+            self.counters.fresh_not += 1;
+            return;
+        }
+        self.counters.fresh_reached += 1;
+        let node = self.servers[ix(server)].node.as_ref().expect("a server that took has a Node");
+        for (g, w) in (0u16..).zip(want) {
+            let (group, _) = node.group(number, g).unwrap_or_else(|| {
+                panic!("monitor: fresh: server {server} reached point {point} of a resource not open")
+            });
+            assert!(
+                group.applied() >= w,
+                "monitor: fresh: server {server} reached point {point} with group {g} applied to {}, below the commit \
+                 index {w} a copy held at the call",
+                group.applied()
+            );
+        }
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -1308,6 +1401,10 @@ impl FullWorld {
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
                 let number = b.varint().expect("monitor: node-asks: a kind 9 item names its number in a run");
                 self.monitor.took_answer(server, link, ask, number);
+                continue;
+            }
+            if kind == ITEM_FRESH {
+                self.fresh_ended(server, body);
                 continue;
             }
             if kind != ITEM_BATCH && kind != ITEM_ENDED {
@@ -1955,6 +2052,7 @@ impl World for FullWorld {
         self.clients.resize_with(ix(self.cfg.clients), Cli::default);
         self.monitor.reset(self.dials.past_cap);
         self.readers.clear();
+        self.fresh.clear();
         self.counters = Counters::default();
         self.rot.reset();
         for t in &mut self.trap {
