@@ -4,7 +4,9 @@
 //! one it reads (`full_out_ptr`, `full_out_len`).
 //!
 //! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
-//!   `solo`. One world a configuration is kept and reset in place.
+//!   `solo`, and since the deriver's R4b 2 `derive`, 3 `crash`, 4 `two`,
+//!   and since S7a 5 `methods`. One world a configuration is kept and reset
+//!   in place.
 //! - `full_step() -> kind | endpoint << 8`: the next outside step (0 `End`,
 //!   1 `Start`, 2 `Turn`, 3 `Deliver`, 4 `ClientTick`).
 //! - `full_stand_in()` runs the Rust driver on the last outside step.
@@ -52,6 +54,12 @@
 //!   the input buffer: each its resource's name (a text), its row key
 //!   (SHAPES 5.1's list) and its version (a position), back to back; bytes
 //!   that do not read so trap. `full_begin` forgets them.
+//! - The deriver's R4b (server/derive/DESIGN.md 6.4), for the seed under
+//!   way: `full_due(server, tick)`, the tick a main thread in JavaScript
+//!   asks to step at, or `0xffffffff` for none; phase 8 gives the server a
+//!   turn then, as for a wake. `full_woke(server) -> 1 | 0`: whether Node
+//!   woke the main thread for the turn just given, or it only fell due.
+//!   `full_begin`'s configurations are `FullConfig::ALL`'s, by index.
 //!
 //! - R4's (spec/RECORDER.md 5.1, as built at R4): `full_journal(server) ->
 //!   len` puts the server's stand-in journal whole in the output buffer, in
@@ -85,8 +93,9 @@ struct One {
 /// The state behind the exports.
 #[derive(Debug)]
 struct Full {
-    /// One world a configuration, by its index, made when first begun.
-    worlds: [Option<One>; 3],
+    /// One world a configuration, by its index in `FullConfig::ALL`, made
+    /// when first begun.
+    worlds: [Option<One>; 6],
     /// The configuration in use: the world that holds the trap table.
     current: usize,
     /// The last outside step, for `full_stand_in`.
@@ -112,14 +121,15 @@ impl Full {
     /// trap table moves to it, so its address stays the instance's.
     fn take_up(&mut self, config: u32) -> &mut One {
         let k = usize::try_from(config).expect("a configuration index fits");
-        assert!(k < 3, "full: a configuration index is 0 (base), 1 (solo) or 2 (methods), not {config}");
+        let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
         if self.worlds[k].is_none() {
-            let cfg = [FullConfig::BASE, FullConfig::SOLO, FullConfig::METHODS][k];
+            let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
             let mut one = One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) };
             self.dial(&mut one);
             self.worlds[k] = Some(one);
         }
         if k != self.current {
+            // The trap table moves from the world in use to this one.
             let (lo, hi) = self.worlds.split_at_mut(k.max(self.current));
             if let (Some(a), Some(b)) = (&mut lo[k.min(self.current)], &mut hi[0]) {
                 a.exec.world_mut().swap_trap(b.exec.world_mut());
@@ -161,7 +171,7 @@ impl Full {
 
 thread_local! {
     static FULL: RefCell<Full> = const { RefCell::new(Full {
-        worlds: [None, None, None],
+        worlds: [None, None, None, None, None, None],
         current: 0,
         last: None,
         healed: None,
@@ -594,6 +604,28 @@ pub extern "C" fn full_reader_due(server: u32, tick: u32) {
         let due = (tick != u32::MAX).then_some(tick);
         f.one().driver.set_reader_due(server, due);
     });
+}
+
+/// The tick a server's main thread in JavaScript asks to step at, or
+/// `0xffffffff` for none: phase 8 gives it a turn then (the deriver's page
+/// 6.4, R4b's pick 5).
+// SAFETY: the name `full_due` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_due(server: u32, tick: u32) {
+    with(|f| {
+        let due = (tick != u32::MAX).then_some(tick);
+        f.one().exec.world_mut().set_due(server, due);
+    });
+}
+
+/// Whether Node woke the main thread of `server` for the turn phase 8 just
+/// gave it: 1, or 0 for a turn that only fell due.
+// SAFETY: the name `full_woke` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_woke(server: u32) -> u32 {
+    with(|f| u32::from(f.one().exec.world().turn_woke(server)))
 }
 
 /// Writes a client in JavaScript was told are `done`, for `finish`, from

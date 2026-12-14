@@ -43,6 +43,10 @@ pub type RowVisit<'f> = dyn FnMut(&[u8], Version, &[u8]) + 'f;
 /// bytes, its version and its value's bytes.
 pub type NumberedVisit<'f> = dyn FnMut(u32, &[u8], Version, &[u8]) + 'f;
 
+/// What [`Group::read_pass_from`] calls for each row, as
+/// [`NumberedVisit`]: false when it takes no more.
+pub type PassVisit<'f> = dyn FnMut(u32, &[u8], Version, &[u8]) -> bool + 'f;
+
 /// One fact of the applied tables: the slot sequences, the stream table
 /// and writer time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -259,18 +263,33 @@ impl Group {
     /// version and value's bytes, in the order places were given. Cold
     /// code: it unpacks each row into buffers of its own.
     pub fn read_pass(&self, c: &Chunks, f: &mut NumberedVisit<'_>) {
+        self.read_pass_from(c, 0, &mut |row, key, version, value| {
+            f(row, key, version, value);
+            true
+        });
+    }
+
+    /// [`Group::read_pass`] from the place `from` in the order places were
+    /// given, until `f` says no more by giving false: the place of the row
+    /// it refused, or none once every place given was passed (SHAPES 10.1
+    /// call 6, form 3). Places are counted from 0.
+    pub fn read_pass_from(&self, c: &Chunks, from: u32, f: &mut PassVisit<'_>) -> Option<u32> {
         let (mut key, mut value) = (Vec::new(), Vec::new());
-        for k in 0..self.share.given() {
+        for k in from..self.share.given() {
             let Some(row) = self.share.row(k) else { break };
             let p = c.place(row);
-            match self.window.then(p) {
+            let more = match self.window.then(p) {
                 Then::Now if p.here_applied() => {
                     f(row, p.key(&self.big, &mut key), p.applied(), p.value(&self.big, &mut value))
                 }
                 Then::Saved(s) if s.here => f(row, p.key(&self.big, &mut key), s.version, self.window.bytes_of(&s)),
-                Then::Now | Then::Saved(_) | Then::Not => {}
+                Then::Now | Then::Saved(_) | Then::Not => true,
+            };
+            if !more {
+                return Some(k);
             }
         }
+        None
     }
 
     /// A row's key by its row number, as of the last take: the key of a

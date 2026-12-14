@@ -167,6 +167,12 @@ export class Issuer {
   readonly #outs = new Map<number, Map<number, Out>>()
   /** Per source slot, the newest record queued, for `derive-loop.5`'s off form. */
   readonly #queued = new Map<number, number>()
+  /** Per source slot, the last record this life ran of it: what a caught-up pass names there. */
+  readonly #ran = new Map<number, number>()
+  /** The source slots run since their last caught-up pass: the next caught-up pass covers them. */
+  readonly #behind = new Set<number>()
+  /** Whether the reader was caught up when the last record ran: an out gone idle then gets its bare mark. */
+  #caughtUp = false
   #rec: Rec | null = null
   /** The error the life ended with, once it has. */
   #stopped: { e: unknown } | null = null
@@ -333,9 +339,27 @@ export class Issuer {
     this.counts.writes++
     out.open++
     h.then(
-      (ack) => { out.open--; e.handle.end(true, ack) },
-      (err: unknown) => { out.open--; this.#answered(e, err) },
+      (ack) => { out.open--; e.handle.end(true, ack); this.#idle(out) },
+      (err: unknown) => { out.open--; this.#answered(e, err); this.#idle(out) },
     )
+  }
+
+  /**
+   * `(s, o)`'s last write was answered. If the reader was caught up at the last record run, no
+   * record may come to pass again, so the pass for `s` runs now (amended at R4b: a pass skips an
+   * out with a write open, and once caught up nothing else would name it).
+   */
+  #idle(out: Out): void {
+    if (this.#stopped !== null || out.open > 0) return
+    const q = this.#ran.get(out.s)
+    if (q === undefined) return
+    // Behind, the next caught-up pass covers its slot.
+    if (!this.#caughtUp) {
+      this.#behind.add(out.s)
+      return
+    }
+    // Off, no bare marks.
+    rule('derive-loop.4', () => { this.#pass(out.s, q, true) })
   }
 
   /**
@@ -356,7 +380,10 @@ export class Issuer {
 
   /**
    * Record `q` of source slot `s` has run: `fn` settled and its joins were answered. A pass then
-   * sends the bare marks it is due (2.5; pick 9 of 6.1).
+   * sends the bare marks it is due (2.5; pick 9 of 6.1): for `s`, and once the reader is caught
+   * up, for every source slot this life ran a record of, each at the last record it ran (amended
+   * at R4b: 2.5 says per `(s, o)`, so a slot whose last record ran while behind is marked too;
+   * and an out whose write was open at the pass is passed again at its answer, by `#idle`).
    */
   ran(s: number, q: number, caughtUp: boolean): void {
     if (this.#stopped !== null) return
@@ -365,8 +392,20 @@ export class Issuer {
       if (out.wrote === q) out.since = 0
       else out.since++
     }
+    this.#ran.set(s, q)
+    this.#caughtUp = caughtUp
     // Off, no bare marks.
-    rule('derive-loop.4', () => { this.#pass(s, q, caughtUp) })
+    rule('derive-loop.4', () => {
+      this.#pass(s, q, caughtUp)
+      if (!caughtUp) {
+        this.#behind.add(s)
+        return
+      }
+      // A slot passed caught up needs no pass again until it runs a record or an output goes idle.
+      this.#behind.delete(s)
+      for (const t of this.#behind) this.#pass(t, this.#ran.get(t) as number, true)
+      this.#behind.clear()
+    })
   }
 
   /** The bare marks due for source slot `s` after record `q`. */

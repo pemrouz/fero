@@ -3,7 +3,7 @@
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. Since S5a a hand-in is read as
 // Node reads it, own asks each a local link and a whole ASK, and gives their count; since S7a
 // also a run's hand-ins, each verb 0 and SHAPES 10.2's bytes, read strictly here.
-import { installLine, uninstallLine, type Line } from '../line.ts'
+import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
@@ -19,6 +19,7 @@ import type { Step } from '../../client/src/codec/change.ts'
 export type Call =
   | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number }
+  | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'other', name: string }
 
 export const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -88,7 +89,12 @@ export class Script implements Line {
   #next = 1
   /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
   short = 0
+  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 6.4, R4a); none by default. */
+  answer: (res: number, q: ReadQuery) => Uint8Array = () => new Uint8Array(0)
+  /** Called at each call before anything else: a test sets it to refuse a call outside a server's step, as the world does. */
+  guard: (call: string) => void = () => {}
   handIn(buf: Uint8Array, len: number): number {
+    this.guard('handIn')
     const { own, hands } = entries(buf.subarray(0, len))
     this.calls.push({ call: 'handIn', len, own, hands })
     return own.length + hands.length - this.short
@@ -98,25 +104,33 @@ export class Script implements Line {
   /** The runs' hand-ins of every call 1, in order. */
   hands(): Hand[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])) }
   take(buf: Uint8Array): number {
+    this.guard('take')
     this.calls.push({ call: 'take' })
     const t = this.takes.shift()
     if (t === undefined) return 0
     buf.set(t)
     return t.length
   }
-  sub(body: Uint8Array): number { this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
+  sub(body: Uint8Array): number { this.guard('sub'); this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
   drainTape(): number { this.calls.push({ call: 'other', name: 'drainTape' }); return 0 }
-  read(): number { this.calls.push({ call: 'other', name: 'read' }); return 0 }
-  listen(): void { this.calls.push({ call: 'other', name: 'listen' }) }
-  open(name: string, opts: Uint8Array): number { this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
-  close(res: number): void { this.calls.push({ call: 'close', res }) }
+  read(res: number, q: ReadQuery, buf: Uint8Array): number {
+    this.guard('read')
+    this.calls.push({ call: 'read', res, q })
+    const b = this.answer(res, q)
+    if (b.length > buf.length) return 0
+    buf.set(b)
+    return b.length
+  }
+  listen(res: number, on: boolean, fields: FieldList | null): void { this.guard('listen'); this.calls.push({ call: 'listen', res, on, fields }) }
+  open(name: string, opts: Uint8Array): number { this.guard('open'); this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
+  close(res: number): void { this.guard('close'); this.calls.push({ call: 'close', res }) }
   /** The names of the calls taken, in order. */
   names(): string[] { return this.calls.map((c) => c.call) }
 }
 
 /** Puts a world binding `bound` and a scripted line in place; gives the line and what takes them away. */
-export const scripted = (bound: (name: string) => boolean = () => true): { line: Script, done: () => void } => {
-  install({ now: () => 1_700_000_000_000, fill: seeded(1n), binds: bound })
+export const scripted = (bound: (name: string) => boolean = () => true, now: () => number = () => 1_700_000_000_000): { line: Script, done: () => void } => {
+  install({ now, fill: seeded(1n), binds: bound })
   const line = new Script()
   installLine(line)
   return { line, done: () => { uninstallLine(); uninstall() } }

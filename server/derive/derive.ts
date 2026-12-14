@@ -131,14 +131,17 @@ export class Loop implements Runner {
 
   get lag(): number { return this.#reader?.lag ?? 0 }
 
-  /** The shell's tick: the pause ends at the first tick at or past its end. */
-  tick(now: number): void {
+  /** The shell's tick: the pause ends at the first tick at or past its end. Gives whether it ended one. */
+  tick(now: number): boolean {
     const p = this.#pause
-    if (p !== null && now >= p.until) {
-      this.#pause = null
-      p.go()
-    }
+    if (p === null || now < p.until) return false
+    this.#pause = null
+    p.go()
+    return true
   }
+
+  /** When the pause ends, for a shell that steps a server only when it needs one; null with no pause. */
+  get due(): number | null { return this.#pause?.until ?? null }
 
   stop(): Promise<void> {
     this.#stopping = true

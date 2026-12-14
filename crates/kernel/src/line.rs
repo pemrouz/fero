@@ -12,8 +12,10 @@
 //! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
 //! the last take; a listen switches both groups' notices; an open makes a
 //! resource's two groups, and a close forgets them. Node does nothing with
-//! a drain, since the caller copies the tape. A read's forms 3 to 5 panic
-//! after their record, naming the step that builds them. Since S3f a local subscription goes to `flow` on its local link
+//! a drain, since the caller copies the tape. A read's forms 4 and 3 over
+//! the whole resource panic after their record, naming the step that
+//! builds them; since the deriver's R4, form 3 passes over one partition
+//! and form 5 gives a name part's marks. Since S3f a local subscription goes to `flow` on its local link
 //! (`live.rs`), and a take gathers its batches and ends, kinds 1 and 11,
 //! after the notices.
 //!
@@ -38,7 +40,7 @@ use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
-use wire::num::{ix, ix64, len64, put_u16, put_u32, put_varint};
+use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::tape::Event;
 use wire::version::put_position;
 use wire::Reader;
@@ -64,6 +66,10 @@ const HAND_IN: u8 = 0;
 
 /// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
 const MASK: u16 = 4095;
+
+/// The room a pass keeps for its end: the 0, and the place to go on from,
+/// a `u32` as a `varint` of 5 bytes at most (SHAPES 10.1 call 6, form 3).
+const PASS_END: u64 = 6;
 
 /// One call over the line: calls 1 to 3 and 5 to 8 of SHAPES 10.1. Call 4,
 /// read health, is 1b's.
@@ -315,8 +321,9 @@ impl Node {
         }
     }
 
-    /// Call 6, a read, as of the last take, in forms 1 and 2; the bytes it
-    /// filled in `buf`, or 0 when they do not fit.
+    /// Call 6, a read, as of the last take, in forms 1, 2 and 3 over one
+    /// partition, and in form 5 as the marks stand; the bytes it filled in
+    /// `buf`, or 0 when they do not fit.
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let r = self
             .resources
@@ -376,8 +383,73 @@ impl Node {
                     }
                 }
             }
-            3 | 4 => not_built("Read in forms 3 and 4", "S6"),
-            5 => not_built("Read in form 5", "M2"),
+            // A pass over one partition, from a place: per row of the
+            // partition, 1, its key, row number, version and bytes; then 0
+            // and the place to go on from, 0 once done. The whole
+            // resource's pass is S6's.
+            3 => {
+                let from = rd.varint().expect(bad);
+                if rd.u8().expect(bad) == 0 {
+                    not_built("Read in form 3 over the whole resource", "S6");
+                }
+                let part = rd.steps().expect(bad);
+                assert!(
+                    part.left() == 1,
+                    "kernel: a pass over a partition of {} steps is the caller's fault",
+                    part.left()
+                );
+                // The partition's step as written: a row's key holds it
+                // first, after its count, and steps end themselves.
+                let step = &part.bytes()[ix(varint_len(1))..];
+                let slot = part.slot(MASK).expect("kernel: a partition has its step");
+                let h = &r.groups[ix(u32::from(u32::from(slot) >= SPLIT))];
+                let mut gave = false;
+                // A place past a u32 is past every place given.
+                let next = u32::try_from(from).ok().and_then(|from| {
+                    h.g.read_pass_from(&r.chunks, from, &mut |row, key, version, bytes| {
+                        let mut k = Reader::new(key);
+                        let count = k.varint().expect("kernel: a row's key reads");
+                        if count == 0 || !k.rest().starts_with(step) {
+                            return true;
+                        }
+                        let at = o.len();
+                        o.push(1);
+                        o.extend_from_slice(key);
+                        put_varint(&mut o, u64::from(row));
+                        put_position(&mut o, version);
+                        o.extend_from_slice(bytes);
+                        if len64(&o) + PASS_END > len64(buf) {
+                            o.truncate(at);
+                            return false;
+                        }
+                        gave = true;
+                        true
+                    })
+                });
+                match next {
+                    // Not even the first row fits: nothing is filled.
+                    Some(_) if !gave => {}
+                    Some(k) => {
+                        o.push(0);
+                        put_varint(&mut o, u64::from(k));
+                    }
+                    None => o.extend_from_slice(&[0, 0]),
+                }
+            }
+            4 => not_built("Read in form 4", "S6"),
+            // Marks: per stream of the name part with an applied mark, its
+            // output slot, the stream and the mark, as they stand now.
+            5 => {
+                let name = rd.u64().expect(bad);
+                assert!(name < 1 << 51, "kernel: a name part of {name}, past 51 bits, is the caller's fault");
+                for h in &r.groups {
+                    h.g.marks(name, &mut |slot, stream, mark| {
+                        put_u16(&mut o, slot);
+                        put_u64(&mut o, stream);
+                        put_varint(&mut o, mark);
+                    });
+                }
+            }
             _ => panic!("kernel: a read in form {form} is the caller's fault (SHAPES 10.1 call 6)"),
         }
         assert!(rd.is_done(), "{bad}");

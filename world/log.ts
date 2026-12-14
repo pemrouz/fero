@@ -6,10 +6,11 @@
 // slice 1 raises no epoch (client DESIGN 2.9), and its slot sequence.
 //
 // The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
-// a remove at a key of one step. Any other change throws, so a later app cannot pass unread.
+// a remove at a key of one step, since the deriver's R4b marked or not. Any other change throws,
+// so a later app cannot pass unread.
 // "The fold at a place" is each row at its last version at or below its slot's position there.
 import { readBatch } from '../client/src/codec/batch.ts'
-import { type LogRecord, isMarkStream } from '../client/src/codec/record.ts'
+import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts } from '../client/src/codec/version.ts'
 
@@ -112,7 +113,6 @@ const recOf = (resource: string, group: number, at: number, batch: number, time:
       if (c.type === 'insert' || c.at !== null || (c.type === 'update' && c.value === undefined)) {
         throw new LogFault(`${what}: a change of type ${c.type}${c.at === null ? '' : ' at a place'}, which the plain fold does not read`)
       }
-      if (isMarkStream(body.numbers.stream)) throw new LogFault(`${what}: a marked write, which the world's apps never make`)
       const row = rowOf(c.rows, c.path, what)
       return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, value: c.type === 'remove' ? undefined : c.value, refusal: null }
     }
