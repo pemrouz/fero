@@ -428,14 +428,14 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
     // 11.7's blocks, as the page lists them, name by name.
     let names: [&[u8]; 7] = [
         &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26],
-        &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
+        &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60],
         &[70, 71, 72, 73, 74, 75],
         &[90, 91, 92, 93],
         &[100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
         &[120, 121, 122, 123, 124, 125, 126, 127, 128],
         &[140, 141, 142, 143, 144, 145, 146],
     ];
-    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 72);
+    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 73);
     for code in 0..=u8::MAX {
         let named = code == 0 || names.iter().any(|b| b.contains(&code));
         assert_eq!(answer::is_named(code), named, "code {code}");

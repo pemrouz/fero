@@ -684,7 +684,7 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         bent += 1;
         // A refusal with a code SHAPES 11.7 does not name, and no change:
         // past a block's last name, and past every block.
-        for code in [27, 60, 147, 255] {
+        for code in [27, 61, 147, 255] {
             let b = HandIn { turn: Turn::Refused(code, Value::Null), changes: Vec::new(), ..h.clone() };
             refused(&b, Refused::BadHand, &name);
         }
@@ -765,7 +765,7 @@ fn the_refusal_codes_are_the_ones_shapes_11_7_names() {
         blocks += 1;
     }
     assert_eq!(blocks, 7, "SHAPES 11.7 has seven blocks");
-    assert!(section.contains("72 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
+    assert!(section.contains("73 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
     let list: Vec<(u8, String)> = CODES.iter().map(|(number, name)| (*number, (*name).to_string())).collect();
     assert_eq!(list, named, "the plain codec's codes are not SHAPES 11.7's");
     // The numbers rise, so no code is there twice, and 0 is no refusal.

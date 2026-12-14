@@ -1,7 +1,7 @@
 // Errors (client DESIGN 2.3 step 6; API 8): every failure an app sees is a FeroError, with a
 // code, an outcome and a hint that names the next call to make (`error-shape.1`).
 //
-// The code is one of SHAPES 11.7's 72 names. A refusal on the wire is its number (an ANSWER's
+// The code is one of SHAPES 11.7's 73 names. A refusal on the wire is its number (an ANSWER's
 // field 3); this file names it. The outcome says whether the attempt may have committed:
 // `refused`, no and never; `unknown`, maybe. It is `refused` but for block 90's codes once a
 // copy left the client (the caller says which). A code of block 140 is fero's own (`no-leader`,
@@ -28,7 +28,7 @@ const NAMES: Readonly<Record<number, string>> = {
   14: 'no-rows', 15: 'absent-row', 16: 'absent-path', 17: 'sparse-hole', 18: 'schema', 19: 'invalid', 20: 'methods-only',
   21: 'forbidden', 22: 'no-such-method', 23: 'derived', 24: 'too-many-outputs', 25: 'stale-client', 26: 'no-undo',
   50: 'conflict', 51: 'fenced', 52: 'rule', 53: 'rule-threw', 54: 'rule-timeout', 55: 'call-diverged', 56: 'threw',
-  57: 'locked', 58: 'limited', 59: 'no-answerer',
+  57: 'locked', 58: 'limited', 59: 'no-answerer', 60: 'lapsed',
   70: 'read-only', 71: 'disk-full', 72: 'backpressure', 73: 'too-many-views', 74: 'too-many-keys', 75: 'busy',
   90: 'timeout', 91: 'unknown', 92: 'destroyed', 93: 'restored',
   100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',

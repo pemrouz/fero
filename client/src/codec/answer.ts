@@ -18,8 +18,8 @@
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
 // form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1
 // never with wrong-cluster (124), since a failed check is answered with it clear. Flags that do
-// not fit are refused BadFlags. The code is 0 or one of the 72 refusal codes 11.7 names (0 to
-// 26, 50 to 59, 70 to 75, 90 to 93, 100 to 109, 120 to 128, 140 to 146), checked before the
+// not fit are refused BadFlags. The code is 0 or one of the 73 refusal codes 11.7 names (0 to
+// 26, 50 to 60, 70 to 75, 90 to 93, 100 to 109, 120 to 128, 140 to 146), checked before the
 // flags, so an unnamed code is BadCode: the client never reads a refusal it cannot name.
 //
 // **Field 12**, in order: the resource id (id16); the protocol version (u8); the home group's
@@ -66,7 +66,7 @@ export const WRONG_CLUSTER = 124
 
 /** Whether a code is 0, done, or one of the refusal codes SHAPES 11.7 names. */
 export const isNamed = (code: number): boolean =>
-  (code >= 0 && code <= 26) || (code >= 50 && code <= 59) || (code >= 70 && code <= 75) || (code >= 90 && code <= 93)
+  (code >= 0 && code <= 26) || (code >= 50 && code <= 60) || (code >= 70 && code <= 75) || (code >= 90 && code <= 93)
   || (code >= 100 && code <= 109) || (code >= 120 && code <= 128) || (code >= 140 && code <= 146)
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255

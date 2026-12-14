@@ -421,7 +421,7 @@ const ELEVEN_SEVEN: Record<number, string> = {
   15: 'absent-row', 16: 'absent-path', 17: 'sparse-hole', 18: 'schema', 19: 'invalid', 20: 'methods-only', 21: 'forbidden',
   22: 'no-such-method', 23: 'derived', 24: 'too-many-outputs', 25: 'stale-client', 26: 'no-undo',
   50: 'conflict', 51: 'fenced', 52: 'rule', 53: 'rule-threw', 54: 'rule-timeout', 55: 'call-diverged', 56: 'threw', 57: 'locked',
-  58: 'limited', 59: 'no-answerer',
+  58: 'limited', 59: 'no-answerer', 60: 'lapsed',
   70: 'read-only', 71: 'disk-full', 72: 'backpressure', 73: 'too-many-views', 74: 'too-many-keys', 75: 'busy',
   90: 'timeout', 91: 'unknown', 92: 'destroyed', 93: 'restored',
   100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
@@ -443,7 +443,7 @@ const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason', (code: number
 }
 
 test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
-  assert.equal(Object.keys(ELEVEN_SEVEN).length, 72)
+  assert.equal(Object.keys(ELEVEN_SEVEN).length, 73)
   const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
   const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no' }
   const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
@@ -472,7 +472,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
       putRefuses(putAnswer, { ...a, [f]: carried.includes(f) ? null : given[f] }, 'Unencodable', `code ${code}: ${f}`)
     }
   }
-  assert.equal(named, 73)
+  assert.equal(named, 74)
 })
 
 test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
