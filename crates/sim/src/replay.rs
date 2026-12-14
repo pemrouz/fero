@@ -19,6 +19,11 @@
 //! replay writes where it is into four words its caller owns ([`At`]), as
 //! the tape is the caller's, so after a native unwind or a WASM trap the
 //! caller names the input that faulted.
+//!
+//! Since R9 (spec/RECORDER.md 2.8, as built at R9) a replay of one life
+//! can also give its line view ([`replay_lines`]): for each line call, what
+//! Node gave the main thread, so the runner can run a method call's handler
+//! again on what the replayed kernel hands up.
 
 use alloc::format;
 use alloc::string::String;
@@ -76,9 +81,35 @@ pub fn replay_server(o: &Opts, first: u32, tapes: &[&[u8]], journal: &[u8], at: 
     let rows = read_rows(journal)?;
     let mut inputs = 0;
     for (life, t) in (first..).zip(tapes) {
-        inputs += replay_life(o, life, t, &rows, at).map_err(|e| format!("life {life}: {e}"))?;
+        inputs += replay_life(o, life, t, &rows, at, None).map_err(|e| format!("life {life}: {e}"))?;
     }
     Ok(inputs)
+}
+
+/// Replays one life's tape, life `life`, as [`replay_server`] does, and
+/// puts its line view into `view`: for each line call, in the tape's order,
+/// a `u8` the event's kind, a `u32` the input's number in the life (from 1,
+/// as a digest counts them), a `u64` what the call gave (`NodeOut::line`),
+/// and for a take or a read that many bytes of its buffer, what Node put
+/// there. Gives the inputs replayed when the life replays the same.
+///
+/// # Errors
+/// As [`replay_server`]'s, for this life.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_lines(
+    o: &Opts,
+    life: u32,
+    tape: &[u8],
+    journal: &[u8],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = read_rows(journal)?;
+    view.clear();
+    replay_life(o, life, tape, &rows, at, Some(view)).map_err(|e| format!("life {life}: {e}"))
 }
 
 /// The journal's rows, one segment a life, by chain number. Their bodies
@@ -150,8 +181,16 @@ fn server_of(target: u64, n: u64) -> Result<Option<u32>, String> {
         .transpose()
 }
 
-/// One life's replay. Gives its inputs.
-fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> Result<u64, String> {
+/// One life's replay, its line view put into `view` when given. Gives its
+/// inputs.
+fn replay_life(
+    o: &Opts,
+    life: u32,
+    t: &[u8],
+    rows: &Rows<'_>,
+    at: &mut At,
+    mut view: Option<&mut Vec<u8>>,
+) -> Result<u64, String> {
     let read = tape::read(t).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
         return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
@@ -237,6 +276,9 @@ fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> R
         };
         *at = [u64::from(life), n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
+        if let Some(v) = view.as_deref_mut() {
+            line_record(v, k, n, out.line, &room);
+        }
         let gained = &mine.buf[pos..];
         let said = format!("differs at input {n} (event {e}, kind {k})");
         if gained.get(..span) != rest.get(..span) {
@@ -256,6 +298,20 @@ fn replay_life(o: &Opts, life: u32, t: &[u8], rows: &Rows<'_>, at: &mut At) -> R
     }
 }
 
+/// One record of a line view (see [`replay_lines`]), for an input of kind
+/// `k`, number `n`, that gave `line`: nothing for an input not a line call.
+fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
+    if !matches!(k, kind::HAND_IN | kind::TAKE | kind::LISTEN | kind::READ | kind::OPEN | kind::DRAIN | kind::SUB) {
+        return;
+    }
+    view.push(k);
+    view.extend_from_slice(&u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes());
+    view.extend_from_slice(&line.to_le_bytes());
+    if matches!(k, kind::TAKE | kind::READ) {
+        view.extend_from_slice(room.get(..ix64(line)).expect("a take or a read gave no more than its room"));
+    }
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, as
 /// in the world's, for Node writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
@@ -269,7 +325,7 @@ fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
 mod tests {
     extern crate std;
 
-    use super::{replay_server, At, Opts};
+    use super::{replay_lines, replay_server, At, Opts};
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld};
     use crate::full_client::{run_full_seed, Driver};
@@ -352,6 +408,67 @@ mod tests {
                 assert_eq!(inputs, e.world().counters.node_steps, "{} seed {seed}: every step replayed", cfg.name);
             }
         }
+    }
+
+    /// R9's line view (spec/RECORDER.md 2.8, as built at R9): one record a
+    /// line call, in the tape's order, each with its input's number; each
+    /// take's bytes read whole as items of the kinds Node gives; and the
+    /// life replays the same with it as without.
+    #[test]
+    fn the_line_view_names_each_line_call() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        let (mut calls, mut items) = (0, 0);
+        for seed in 1..=5 {
+            run_full_seed(&mut e, &mut d, seed);
+            for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+                for (life, t) in (1..).zip(&tapes) {
+                    let mut at: At = [0; 4];
+                    let mut view = Vec::new();
+                    let o = opts(cfg, seed, s, false);
+                    let n = replay_lines(&o, life, t, &journal, &mut at, &mut view)
+                        .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
+                    assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
+                    // The tape's line calls, each with its input's number.
+                    let mut want = Vec::new();
+                    let mut input = 0u32;
+                    for (_, _, k) in spans(t) {
+                        if k == 17 {
+                            continue;
+                        }
+                        input += 1;
+                        if [8, 11, 12, 13, 14, 15, 19].contains(&k) {
+                            want.push((k, input));
+                        }
+                    }
+                    let mut got = Vec::new();
+                    let mut at = 0;
+                    while at < view.len() {
+                        let k = view[at];
+                        let n = u32::from_le_bytes(view[at + 1..at + 5].try_into().expect("four bytes"));
+                        let line = u64::from_le_bytes(view[at + 5..at + 13].try_into().expect("eight bytes"));
+                        at += 13;
+                        if k == 11 || k == 13 {
+                            let body = &view[at..at + ix64(line)];
+                            at += ix64(line);
+                            let mut i = 0;
+                            while i < body.len() {
+                                assert!([1, 2, 3, 7, 9, 10, 11].contains(&body[i]), "an item of kind {}", body[i]);
+                                let len = u32::from_le_bytes(body[i + 1..i + 5].try_into().expect("four bytes"));
+                                i += 5 + ix64(u64::from(len));
+                                items += 1;
+                            }
+                            assert_eq!(i, body.len(), "a take's items end at its end");
+                        }
+                        got.push((k, n));
+                    }
+                    calls += got.len();
+                    assert_eq!(got, want, "seed {seed} server {s} life {life}: one record a line call");
+                }
+            }
+        }
+        assert!(calls > 1000 && items > 1000, "{calls} line calls, {items} items");
     }
 
     /// The fault seed natively (spec/RECORDER.md 2.5 and 2.7, as built at

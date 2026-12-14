@@ -122,6 +122,7 @@ interface Exports {
   full_log(len: number, group: number): number
   full_replay(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, first: number, lives: number, len: number): number
   full_replay_at(): number
+  full_replay_lines(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
@@ -310,6 +311,16 @@ export class Sim {
     const out = this.output()
     if (n !== 0) return new TextDecoder().decode(out)
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
+  }
+  /**
+   * R9's (spec/RECORDER.md 2.8, as built at R9): one life's tape replayed, `bytes` that tape then
+   * the server's journal in `full_trace`'s layout, and its line view, copied; or the text of the
+   * first difference. A fault in Node traps: read `replayAt` then.
+   */
+  replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
+    const n = this.x.full_replay_lines(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, life, this.input(bytes))
+    const out = this.output()
+    return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /** The address of a replay's four words: read after a trap with no call (`replayAt`). */
   replayCell(): number { return this.x.full_replay_at() >>> 0 }

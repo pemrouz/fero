@@ -49,6 +49,7 @@
 //! `unsafe` here is only what an export and an import need. Each use says
 //! why it is sound.
 
+mod calls;
 mod full;
 mod replay;
 

@@ -25,8 +25,9 @@ use sim::replay::{replay_server, At, Opts};
 use std::cell::RefCell;
 
 thread_local! {
-    /// Where a replay is. Boxed, so its address stays the instance's.
-    static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
+    /// Where a replay is. Boxed, so its address stays the instance's. R9's
+    /// line view (`calls.rs`) writes here too.
+    pub(crate) static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
 }
 
 fn ix(n: u32) -> usize {
@@ -35,7 +36,7 @@ fn ix(n: u32) -> usize {
 
 /// `full_trace`'s layout: `lives` tapes, each a `u32` length then its
 /// bytes, then the journal.
-fn split(bytes: &[u8], lives: u32) -> (Vec<&[u8]>, &[u8]) {
+pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<&[u8]>, &[u8]) {
     let mut tapes = Vec::new();
     let mut at = 0usize;
     for _ in 0..lives {
