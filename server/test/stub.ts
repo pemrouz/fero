@@ -2,7 +2,7 @@
 // keeps every call, gives each open the next resource number, and gives the takes queued for
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. Since S5a a hand-in is read as
 // Node reads it, own asks each a local link and a whole ASK, and gives their count.
-import { installLine, uninstallLine, type Line } from '../line.ts'
+import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
@@ -15,6 +15,7 @@ import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 export type Call =
   | { call: 'take' } | { call: 'handIn', len: number, own: Own[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number }
+  | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'other', name: string }
 
 export const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -42,6 +43,8 @@ export class Script implements Line {
   #next = 1
   /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
   short = 0
+  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 6.4, R4a); none by default. */
+  answer: (res: number, q: ReadQuery) => Uint8Array = () => new Uint8Array(0)
   handIn(buf: Uint8Array, len: number): number {
     const own = ownAsks(buf.subarray(0, len))
     this.calls.push({ call: 'handIn', len, own })
@@ -58,8 +61,14 @@ export class Script implements Line {
   }
   sub(body: Uint8Array): number { this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
   drainTape(): number { this.calls.push({ call: 'other', name: 'drainTape' }); return 0 }
-  read(): number { this.calls.push({ call: 'other', name: 'read' }); return 0 }
-  listen(): void { this.calls.push({ call: 'other', name: 'listen' }) }
+  read(res: number, q: ReadQuery, buf: Uint8Array): number {
+    this.calls.push({ call: 'read', res, q })
+    const b = this.answer(res, q)
+    if (b.length > buf.length) return 0
+    buf.set(b)
+    return b.length
+  }
+  listen(res: number, on: boolean, fields: FieldList | null): void { this.calls.push({ call: 'listen', res, on, fields }) }
   open(name: string, opts: Uint8Array): number { this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
   close(res: number): void { this.calls.push({ call: 'close', res }) }
   /** The names of the calls taken, in order. */

@@ -27,7 +27,7 @@ import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { type End, readSub } from '../client/src/codec/flow.ts'
+import { ENDED as END_ENDED, type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
 
@@ -72,6 +72,8 @@ interface Res {
   readonly opened: Promise<void>
   readonly done: () => void
   ready: boolean
+  /** Its id, from kind 10; null until then. */
+  id: Uint8Array | null
   /** Handles given out and not destroyed. */
   handles: number
 }
@@ -101,13 +103,26 @@ export class Main {
   readonly counts = { handIns: 0, asks: 0, answers: 0 }
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
+  /** The highest sub number made in this life, and the subs this life closed (the deriver page's 6.4, R4a pick 3). */
+  #lastSub = 0
+  readonly #closed = new Set<number>()
+  /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
+  #takers: (() => void)[] = []
+  /** What each `finish()` ticks with the step's time: each deriver's runner. */
+  readonly #tickers = new Set<(now: number) => void>()
+  /** One line for the deriver's prints; the shell's, else the error stream. */
+  readonly say: (line: string) => void
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, say?: (line: string) => void }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     this.founding = o.founding
     this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
     this.#maker = o.client ?? null
+    this.say = o.say ?? ((line) => { console.error(line) })
   }
+
+  /** The fault printer app code's throws go to. */
+  get print(): Printer { return this.#print }
 
   /**
    * The life's client for its own asks: made at the first call, on the line, or null when the
@@ -134,9 +149,11 @@ export class Main {
    * left own asks; the main thread then waits for its wake.
    */
   finish(): void {
+    const now = mono()
+    for (const t of this.#tickers) t(now)
     const c = this.#client
     if (c !== null) {
-      c.tick(mono())
+      c.tick(now)
       if (this.#drain) {
         this.#drain = false
         const d = c.drain()
@@ -176,9 +193,16 @@ export class Main {
 
   #takeAll(): void {
     const l = line()
+    let took = false
     for (let n = l.take(this.#room); n > 0; n = l.take(this.#room)) {
+      took = true
       for (const it of readItems(this.#room, n)) this.#item(it)
     }
+    if (!took || this.#takers.length === 0) return
+    const t = this.#takers
+    this.#takers = []
+    for (const f of t) f()
+    this.#reacting = true
   }
 
   #item(it: Item): void {
@@ -206,6 +230,8 @@ export class Main {
         return
       }
       case BATCH: {
+        // A sub this life closed: a take made before its close may still name it (R4a pick 3).
+        if (this.#closed.has(it.sub)) return
         const held = this.#readers.get(it.sub)
         if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
         // A local reader serves one group: a batch of another is Node's fault (2.10, as built at S5).
@@ -216,6 +242,7 @@ export class Main {
         return
       }
       case ENDED: {
+        if (this.#closed.has(it.sub)) return
         const held = this.#readers.get(it.sub)
         if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
         this.#readers.delete(it.sub)
@@ -227,6 +254,7 @@ export class Main {
         if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
         if (r.ready) throw new Error(`fero: resource ${it.number} opened twice`)
         r.ready = true
+        r.id = it.id.slice()
         this.#reacting = true
         r.done()
         return
@@ -270,7 +298,7 @@ export class Main {
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0 }
+    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null }
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
@@ -278,6 +306,37 @@ export class Main {
 
   /** The number call 8 gave `name`, while it is open. */
   number(name: string): number | undefined { return this.#byName.get(name)?.number }
+
+  /** `name`'s id, once kind 10 named it, while it is open. */
+  idOf(name: string): Uint8Array | undefined { return this.#byName.get(name)?.id ?? undefined }
+
+  /** Turns listening to `name` on or off (call 7), for the whole row. */
+  listen(name: string, on: boolean): void {
+    const r = this.#byName.get(name)
+    if (r === undefined) throw new Error(`fero: a listen to ${name}, which is not open`)
+    line().listen(r.number, on, null)
+  }
+
+  /** Settles at the end of the next turn whose takes gave bytes. */
+  nextTake(): Promise<void> { return new Promise((ok) => { this.#takers.push(ok) }) }
+
+  /** Ticks `t` at each `finish()` with the step's time, until the function given back is called. */
+  ticker(t: (now: number) => void): () => void {
+    this.#tickers.add(t)
+    return () => { this.#tickers.delete(t) }
+  }
+
+  /** A sub number no subscription of this life holds: one above the highest made. */
+  fresh(): number { return this.#lastSub + 1 }
+
+  /** Closes local reader `sub` (call 3, an END of code `ended`); anything that still names it is dropped. */
+  unsub(sub: number): void {
+    if (!this.#readers.delete(sub)) return
+    this.#closed.add(sub)
+    const w = new Writer(16)
+    putEnd(w, { sub, code: END_ENDED, where: null, earliest: null })
+    line().sub(w.copy())
+  }
 
   /** A handle of `name` given out. */
   hold(name: string): void {
@@ -311,8 +370,10 @@ export class Main {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
     const s = readSub(message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
+    if (this.#closed.has(s.sub)) throw new Error(`fero: sub ${s.sub} was closed in this life`)
     line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
+    if (s.sub > this.#lastSub) this.#lastSub = s.sub
     return s.sub
   }
 }
