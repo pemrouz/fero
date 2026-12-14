@@ -90,10 +90,10 @@
 //!   `where` and answer `unknown` at the deadline (`route-forward.2`,
 //!   `.3`); the Raft facts into groups, a seal at each step's end, the take
 //!   and its items, reads as of the last take, the listen, the open and
-//!   the close; and the wake (`main-wake.1`). A hand-in and a read in
-//!   forms 3 to 5 panic after their record, naming the step that builds
-//!   them; since S3f a local subscription goes to `flow` on its local
-//!   link (`live.rs`).
+//!   the close; and the wake (`main-wake.1`). A read in forms 3 to 5
+//!   panics after its record, naming the step that builds it; since S3f
+//!   a local subscription goes to `flow` on its local link (`live.rs`),
+//!   and since S5a call 1 takes a server's own asks (`line.rs`).
 //!
 //! Every input of the group's door ([`Group::step`]) is built. Node's
 //! line does not take everything yet: since S5a its call 1 takes a
