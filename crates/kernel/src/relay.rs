@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::{answer as read_answer, Answer as Said};
-use wire::ask::{ask as read_ask, begin_ask, put_item, Ask, AskHead, NO_PATH};
+use wire::ask::{ask as read_ask, begin_ask, put_call, put_item, Ask, AskHead, AskKind, NO_PATH};
 use wire::frame::end_message;
 use wire::num::ix64;
 
@@ -103,7 +103,16 @@ impl Node {
         group: u16,
         out: &mut NodeOut,
     ) -> bool {
-        let Some(item) = a.item else { return false };
+        // A write carries its item; a call its path and its method and
+        // argument, as they came (since S7a).
+        let mut path: Vec<u8> = Vec::new();
+        if a.kind == AskKind::Call {
+            path.extend_from_slice(a.rows.bytes());
+            path.extend_from_slice(a.path.bytes());
+        }
+        if a.item.is_none() && a.call.is_none() {
+            return false;
+        }
         let id = self.resources[&resource].id;
         let n = self.relays.next.get(&to).copied().unwrap_or(0);
         self.msg.clear();
@@ -120,11 +129,16 @@ impl Node {
             time_left: a.time_left,
             before: a.before,
             stage: a.stage,
-            path: NO_PATH,
+            path: if path.is_empty() { NO_PATH } else { &path },
             count: a.count,
         };
         let at = begin_ask(&mut self.msg, &head);
-        put_item(&mut self.msg, &item);
+        if let Some(item) = a.item {
+            put_item(&mut self.msg, &item);
+        }
+        if let Some(c) = a.call {
+            put_call(&mut self.msg, c.method, c.arg);
+        }
         end_message(&mut self.msg, at, 0).expect("kernel: a forwarded ask's length fits its field");
         if !fits(&self.msg) {
             return false;

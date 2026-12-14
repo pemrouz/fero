@@ -18,8 +18,9 @@
 //! - N-route: a hint and a write whose check passed get field 12; a check
 //!   that fails gets `wrong-cluster` alone; a write at the leader is judged
 //!   there, its batch proposed at the step's end and its answer sent at its
-//!   commit; each write goes to the group its slot names; a call is
-//!   dropped, and a bare mark goes by the slot it carries (since S5a).
+//!   commit; each write goes to the group its slot names; a root call is
+//!   dropped (until S7b), and a bare mark goes by the slot it carries
+//!   (since S5a).
 //! - N-relay: a client's write to a group another server leads is
 //!   forwarded once on that server's member link, and its answer comes
 //!   back under the client's own ask number; a relayed `moved` keeps its
@@ -72,6 +73,16 @@
 //!   `unknown` as kind 9; a take's order, kind 9 between the notices and
 //!   kind 10, and the wake for one; a bare mark from the line by its slot;
 //!   and call 1's caller's faults, each a panic after its record.
+//! - N-call (as built at S7a): a path call at the leader taken and handed
+//!   up once as kind 2, the link and the whole `ASK`, after its resource's
+//!   kind 10; a run's hand-ins in call 1, each write answered as kind 9
+//!   with its number in the run, and the call's end on its link at its
+//!   commit, with its value or its reason; a late hand-in's writes
+//!   `unknown`; no leader known, refused at once; a loss before the take,
+//!   `unknown` and no kind 2; a write before a call in one frame judged
+//!   first; a call forwarded once with its path and method, its end
+//!   relayed back; an own ask and a hand-in in one call 1; and the
+//!   hand-in's faults, each a panic after its record.
 //!
 //! Each of N1 to N11, N17 and N18 is switched off in a copy of this test
 //! binary, which must fail (the kernel's DESIGN 5.4, gate 10); N1 and N5
@@ -96,6 +107,7 @@ use wire::ask::{
 };
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
@@ -1106,7 +1118,7 @@ fn n_route_each_write_goes_to_the_group_its_slot_names() {
     t.done();
 }
 
-/// A call is dropped until S7. Since S5a a bare mark goes by the output
+/// A root call is dropped until S7b. Since S5a a bare mark goes by the output
 /// slot it carries, as a write by its partition's: judged in the group its
 /// slot names when this copy leads it, refused at once when no leader is
 /// known, and forwarded once when another is (server/DESIGN.md 2.10, as
@@ -3168,8 +3180,9 @@ impl T {
     }
 
     /// A take's kind 9 items, each read as a row reads an answer on its
-    /// local link: the local link, the ask number, then one whole `ANSWER`
-    /// message to the item's end, whose ask number is the item's.
+    /// local link: the local link, the ask number, the number 0 (since
+    /// S7a), then one whole `ANSWER` message to the item's end, whose ask
+    /// number is the item's.
     fn own(&mut self) -> Vec<Sent> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
@@ -3180,6 +3193,7 @@ impl T {
             let mut r = wire::Reader::new(&body);
             let link = r.u32().unwrap();
             let ask = r.varint().unwrap();
+            assert_eq!(r.varint().unwrap(), 0, "an own ask's number in a run is 0 (since S7a)");
             assert_eq!(r.u8().unwrap(), ANSWER, "a kind 9 item holds an ANSWER message");
             let flags = r.u8().unwrap();
             let len = r.u32().unwrap();
@@ -3391,4 +3405,417 @@ fn n1_route_forward_1_off_bites_an_own_ask() {
 #[test]
 fn n5_slot_table_3_off_bites_an_own_ask() {
     bites("slot-table.3", "n_own_the_judge_s_refusals_go_up_as_kind_9");
+}
+
+// N-call (server/DESIGN.md 2.9, as built at S7): a path call judged at the
+// leader and handed up as kind 2, hand-ins in call 1, a handed-in write's
+// answer as kind 9 with its number in the run, and the call's end.
+
+/// A path call of method `m`, its argument the int 7, on
+/// `["<a partition of group g>", "r"]`: ask `ask` on its link, number
+/// `number` in stream 5, with a check that passes. The whole `ASK` message.
+fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
+    let p = part(g);
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name: NAME, version: 1, incarnation: 0 }),
+        stream: 5,
+        number,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: number - 1,
+        stage: 0,
+        path: &path,
+        count: 0,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(&mut out, "m", &v);
+    end_message(&mut out, at, 0).unwrap();
+    wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("a row's call reads strictly");
+    out
+}
+
+/// One hand-in for the call of `link` and `ask` in group `g`: `outcome`,
+/// then each of `numbers` a whole-row set of `["<a partition of g>",
+/// "h<n>"]` to the int n.
+fn hand_in(g: u16, link: u32, ask: u64, outcome: Outcome<'_>, numbers: &[u64]) -> Vec<u8> {
+    let mut b = Vec::new();
+    let head = Head { resource: id(), group: g, link, ask };
+    put_hand_in(&mut b, &head, outcome, u64::try_from(numbers.len()).unwrap());
+    let p = part(g);
+    for &n in numbers {
+        put_number(&mut b, n);
+        let row = format!("h{n}");
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
+        put_ask_write(&mut b, Type::Update, &[Step::Text(&p), Step::Text(&row)], &[], None, Some(&v), Guard::None);
+    }
+    b
+}
+
+/// A hand-in's entry in call 1: local link 0, verb 0, flags 0, its length,
+/// then its bytes.
+fn hand_entry(bytes: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(bytes.len()).unwrap().to_le_bytes();
+    [&0u32.to_le_bytes()[..], &[0, 0], &len, bytes].concat()
+}
+
+/// An int's value bytes.
+fn int(n: i32) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(n));
+    v
+}
+
+/// A text's value bytes.
+fn text(s: &str) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Text(s.into()));
+    v
+}
+
+/// An item a take gave, as the main thread reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Up {
+    /// Kind 2: the link, then the whole `ASK` message.
+    Call(u32, Vec<u8>),
+    /// Kind 9 of a handed-in write: the call's link and ask number, the
+    /// write's number in the run, and its answer.
+    Hand(u32, u64, u64, A),
+    /// Kind 9 of an own ask: number 0.
+    Own(A),
+    /// Any other kind.
+    Kind(u8),
+}
+
+/// A call's end as it went on a link: its link, ask, code, value and
+/// reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct End {
+    link: u32,
+    ask: u64,
+    code: u8,
+    result: Option<Vec<u8>>,
+    reason: Option<String>,
+}
+
+impl T {
+    /// One call 1 of `b`: the count Node took.
+    fn line1(&mut self, b: &[u8]) -> u64 {
+        self.step(NodeIn::Line(LineCall::HandIn(b)));
+        self.out.line
+    }
+
+    /// Both groups of `NAME` held and applied, and a take that hands the
+    /// kind 10: the main thread knows the resource.
+    fn held(&mut self) {
+        self.fact(0, Fact::Committed { index: 0 });
+        self.fact(1, Fact::Committed { index: 0 });
+        assert!(items(&self.take(1 << 16)).iter().any(|i| i.0 == 10));
+    }
+
+    /// A take's items, as the main thread reads them.
+    fn ups(&mut self) -> Vec<Up> {
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for (kind, body) in items(&self.take(1 << 16)) {
+            let mut r = wire::Reader::new(&body);
+            match kind {
+                2 => {
+                    let link = r.u32().unwrap();
+                    out.push(Up::Call(link, body[4..].to_vec()));
+                }
+                9 => {
+                    let link = r.u32().unwrap();
+                    let ask = r.varint().unwrap();
+                    let number = r.varint().unwrap();
+                    assert_eq!(r.u8().unwrap(), ANSWER);
+                    let flags = r.u8().unwrap();
+                    let len = r.u32().unwrap();
+                    let a = read_a(link, flags, r.take(u64::from(len)).unwrap(), &mut keys);
+                    assert!(r.is_done(), "the message ends the item");
+                    assert_eq!(a.ask, ask, "the item's ask number is its answer's");
+                    out.push(if number == 0 { Up::Own(a) } else { Up::Hand(link, ask, number, a) });
+                }
+                k => out.push(Up::Kind(k)),
+            }
+        }
+        out
+    }
+
+    /// The last step's `ANSWER`s, each with its value and its reason.
+    fn ends(&self) -> Vec<End> {
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for (link, f) in &self.out.frames {
+            let read = frame::read(f, frame::CAP).unwrap();
+            for m in read.messages().filter(|m| m.verb == ANSWER) {
+                let a = wire::answer::answer(m.flags, m.body, &mut keys).unwrap();
+                out.push(End {
+                    link: *link,
+                    ask: a.ask,
+                    code: a.code,
+                    result: a.result.map(<[u8]>::to_vec),
+                    reason: a.reason.map(String::from),
+                });
+            }
+        }
+        out
+    }
+
+    /// The last step's one batch, of group `g`, placed at `index` in term
+    /// 1 and committed: the answers that commit sent.
+    fn place(&mut self, g: u16, index: u64) -> Vec<End> {
+        let batch = self.proposed();
+        assert_eq!(batch.len(), 1, "one batch proposed");
+        assert_eq!(batch[0].0, g);
+        self.raft(g, Fact::Appended { index, term: 1 });
+        self.raft(g, Fact::Committed { index });
+        self.ends()
+    }
+}
+
+/// A call's end, done, with its value.
+fn ended(link: u32, ask: u64, value: Vec<u8>) -> End {
+    End { link, ask, code: DONE, result: Some(value), reason: None }
+}
+
+#[test]
+fn n_call_at_the_leader_goes_up_once_as_kind_2_and_ends_at_its_commit() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.client(9);
+    let c = call(0, 0, 1);
+    assert_eq!(t.messages(9, &c), [], "a call taken is answered at its end, not at once");
+    assert!(t.out.wake, "a call taken waits for a take: the main thread is woken");
+    // Its take record is the group's batch.
+    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.ups(), [Up::Call(9, c.clone())], "the link, then the whole ASK message");
+    assert_eq!(t.ups(), [], "a call goes up once");
+    // The run's hand-in: outcome 1, the value 8, and one write.
+    let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
+    assert_eq!(t.line1(&hand_entry(&h)), 1);
+    assert_eq!(t.ends(), [], "nothing answers before the commit");
+    assert_eq!(t.place(0, 2), [ended(9, 0, int(8))], "the call's end at the commit, with its value");
+    assert_eq!(t.ups(), [Up::Hand(9, 0, 1, a(9, 0, DONE).version(2))], "the write's answer, numbered, on no link");
+    t.done();
+}
+
+#[test]
+fn n_call_a_run_s_hand_ins_a_throw_and_a_late_hand_in() {
+    let mut t = T::cluster();
+    t.gain(1, 1);
+    t.held();
+    t.client(9);
+    assert_eq!(t.messages(9, &call(0, 1, 1)), []);
+    assert_eq!(t.place(1, 1), []);
+    assert_eq!(t.ups().len(), 1);
+    // A yield: outcome 0 and two writes, answered at their commit.
+    assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, Outcome::Goes, &[1, 2]))), 1);
+    assert_eq!(t.place(1, 2), []);
+    let hands = [Up::Hand(9, 0, 1, a(9, 0, DONE).version(2)), Up::Hand(9, 0, 2, a(9, 0, DONE).version(3))];
+    assert_eq!(t.ups(), hands);
+    // A throw: `threw`, its reason a text, with the write made since.
+    let threw = Outcome::Refused { code: 56, reason: &text("boom") };
+    assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, threw, &[3]))), 1);
+    let end = End { link: 9, ask: 0, code: 56, result: None, reason: Some("boom".into()) };
+    assert_eq!(t.place(1, 3), [end]);
+    assert_eq!(t.ups(), [Up::Hand(9, 0, 3, a(9, 0, DONE).version(4))]);
+    // A hand-in for the call, ended: late, each change `unknown` at once.
+    assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, Outcome::Goes, &[4]))), 1);
+    assert_eq!(t.proposed(), []);
+    assert_eq!(t.ups(), [Up::Hand(9, 0, 4, a(9, 0, UNKNOWN))]);
+    t.done();
+}
+
+/// A reason that is not a text goes as an empty text; a code with no
+/// reason field carries none.
+#[test]
+fn n_call_a_reason_that_is_no_text() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.client(9);
+    for (ask, code, reason, said) in [(0, 56, int(3), Some("")), (1, 22, text("m"), None)] {
+        assert_eq!(t.messages(9, &call(ask, 0, ask + 1)), []);
+        assert_eq!(t.place(0, ask + 1), []);
+        assert_eq!(t.ups().len(), 1);
+        let refused = Outcome::Refused { code, reason: &reason };
+        assert_eq!(t.line1(&hand_entry(&hand_in(0, 9, ask, refused, &[]))), 1);
+        // An end that logs nothing waits for the take record alone, which
+        // committed: it goes in the hand-in's own step.
+        let end = End { link: 9, ask, code, result: None, reason: said.map(String::from) };
+        assert_eq!(t.ends(), [end]);
+        assert_eq!(t.proposed(), []);
+    }
+    t.done();
+}
+
+#[test]
+fn n_call_with_no_leader_is_refused_and_a_loss_before_the_take_sends_no_kind_2() {
+    let mut t = T::cluster();
+    t.held();
+    t.client(9);
+    let none = t.messages(9, &call(0, 0, 1));
+    assert_eq!(none, [a(9, 0, NO_LEADER).hints(NONE).sent()], "no leader known: refused at once");
+    t.gain(0, 1);
+    assert_eq!(t.messages(9, &call(1, 0, 1)), []);
+    assert_eq!(t.fact(0, Fact::Lost), [a(9, 1, UNKNOWN).hints(NONE).sent()]);
+    assert_eq!(t.ups(), [Up::Kind(3), Up::Kind(3)], "the gain and the loss, and no call");
+    t.done();
+}
+
+#[test]
+fn n_call_a_write_before_a_call_in_one_frame_is_judged_first() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.client(9);
+    let both = [w(0, 0, 1).bytes(), call(1, 0, 2)].concat();
+    assert_eq!(t.messages(9, &both), [], "no gap: the write came first and is judged first");
+    assert_eq!(t.place(0, 1), [ended_write(9, 0, 1)]);
+    assert_eq!(t.ups().len(), 1, "the call goes up");
+    t.done();
+}
+
+/// A write's done answer on `link`, with field 12, as a row reads it.
+fn ended_write(link: u32, ask: u64, seq: u64) -> End {
+    let _ = seq;
+    End { link, ask, code: DONE, result: None, reason: None }
+}
+
+#[test]
+fn n_call_waits_for_its_resource_s_kind_10() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.fact(0, Fact::Committed { index: 0 });
+    t.client(9);
+    let c = call(0, 0, 1);
+    assert_eq!(t.messages(9, &c), []);
+    assert_eq!(t.ups(), [Up::Kind(3)], "no kind 10 yet: the call waits in Node");
+    assert_eq!(t.tick(1), []);
+    assert!(!t.out.wake, "a call that waits for its kind 10 is no item yet");
+    t.fact(1, Fact::Committed { index: 0 });
+    assert!(t.out.wake, "the resource is held and applied: its kind 10 and the call go");
+    assert_eq!(t.ups(), [Up::Kind(10), Up::Call(9, c)], "kind 10 before kind 2");
+    t.done();
+}
+
+#[test]
+fn n_call_forwarded_once_with_its_path_and_method_and_its_end_relayed_back() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    assert_eq!(t.tick(5), []);
+    let c = call(4, 0, 2);
+    t.messages(9, &c);
+    let (link, f) = t.out.frames[0].clone();
+    assert_eq!(link, 2);
+    let read = frame::read(&f, frame::CAP).unwrap();
+    let m = read.messages().next().unwrap();
+    let mut keys = Keys::new();
+    let q = wire::ask::ask(m.flags, m.body, &mut keys).unwrap();
+    let mine = wire::ask::ask(c[1], &c[6..], &mut keys).unwrap();
+    assert_eq!((q.kind, q.ask, q.resource, q.check.is_none()), (AskKind::Call, 0, id(), true));
+    assert_eq!((q.rows.bytes(), q.path.bytes()), (mine.rows.bytes(), mine.path.bytes()), "its path as it came");
+    assert_eq!(q.call, mine.call, "its method and argument as they came");
+    assert_eq!((q.stream, q.number, q.before, q.call_id), (5, 2, 1, 1));
+    // The leader's end, with its value, back under the client's ask number.
+    let said = wire::answer::Answer { result: Some(&int(8)), ..answer_said(0, DONE) };
+    let mut msg = Vec::new();
+    wire::answer::put_answer(&mut msg, &said).unwrap();
+    t.messages(2, &msg);
+    let back = t.ends();
+    assert_eq!(back.len(), 1);
+    assert_eq!((back[0].link, back[0].ask, back[0].code, back[0].result.clone()), (9, 4, DONE, Some(int(8))));
+    t.done();
+}
+
+/// An `ANSWER` of `code` to `ask`, every other field empty.
+fn answer_said(ask: u64, code: u8) -> wire::answer::Answer<'static> {
+    wire::answer::Answer {
+        ask,
+        stage: 0,
+        code,
+        version: None,
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+    }
+}
+
+#[test]
+fn n_call_an_own_ask_and_a_hand_in_in_one_call_1() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.client(9);
+    assert_eq!(t.messages(9, &call(0, 0, 1)), []);
+    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.ups().len(), 1);
+    let b = [
+        entry(0, &W { stream: 6, ..w(3, 0, 1).plain() }),
+        hand_entry(&hand_in(0, 9, 0, Outcome::Ended(&int(1)), &[1])),
+    ]
+    .concat();
+    assert_eq!(t.line1(&b), 2, "an own ask and a hand-in, each counted");
+    assert_eq!(t.place(0, 2), [ended(9, 0, int(1))]);
+    let got = t.ups();
+    assert_eq!(got.len(), 2);
+    assert!(got.contains(&Up::Own(a(0, 3, DONE).version(2))), "{got:?}");
+    assert!(got.contains(&Up::Hand(9, 0, 1, a(9, 0, DONE).version(3))), "{got:?}");
+    t.done();
+}
+
+/// Call 1's faults since S7a: a hand-in naming a resource not open, group
+/// 2, flags that are not 0, and group "none" until S7b. Each panics after
+/// its record, the input whole as the step's one event.
+#[test]
+fn n_call_a_hand_in_s_faults_panic_after_their_record() {
+    let other = {
+        let mut b = hand_in(0, 9, 0, Outcome::Goes, &[]);
+        b[..16].copy_from_slice(&[7; 16]);
+        b
+    };
+    let two = {
+        let mut b = hand_in(0, 9, 0, Outcome::Goes, &[]);
+        b[16] = 2;
+        b
+    };
+    let none = {
+        let mut b = Vec::new();
+        put_hand_in(&mut b, &Head::of_no_group(9, 0), Outcome::Ended(&int(1)), 0);
+        b
+    };
+    let mut flagged = hand_entry(&hand_in(0, 9, 0, Outcome::Goes, &[]));
+    flagged[5] = 1;
+    let rows: [(Vec<u8>, &str); 4] = [
+        (hand_entry(&other), "a resource not open"),
+        (hand_entry(&two), "group 2"),
+        (hand_entry(&none), "S7b"),
+        (flagged, "flags 0x1"),
+    ];
+    for (n, (bad, says)) in rows.iter().enumerate() {
+        let mut t = T::cluster();
+        let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::HandIn(bad)));
+        assert!(said.contains(says), "row {n}: {said}");
+        let mut want = Vec::new();
+        tape::put_event(&mut want, &tape::Event::HandIn(bad));
+        assert_eq!(grew, want, "row {n}: the step's one event is the hand-in, whole");
+    }
 }

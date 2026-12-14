@@ -150,6 +150,12 @@ impl Calls {
         cap(&self.runs) + values + cap(&self.names)
     }
 
+    /// How many calls taken since the last take are still running.
+    #[inline]
+    pub(crate) fn fresh(&self) -> u32 {
+        self.fresh
+    }
+
     /// Whether no call runs.
     #[inline]
     pub(crate) fn none(&self) -> bool {

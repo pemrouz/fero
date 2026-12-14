@@ -24,6 +24,13 @@
 //! from call 1, are routed here as a client's, on local link 0, which Node
 //! names with bit 31 set ([`LOCAL`]); an answer to one goes up as a kind 9
 //! item, not on a link. A bare mark is routed by the slot it carries.
+//!
+//! Since S7a (server/DESIGN.md 2.9, as built at S7) a call is routed by its
+//! path's slot: judged alone at the leader, after the asks that came
+//! before it, its `ASK` kept until a take hands it up as kind 2; forwarded
+//! once or refused as a write is. A root call is dropped until S7b. A
+//! handed-in write's answer goes up as kind 9 with its number in the run,
+//! never on a link, and a call's end carries its value or its reason.
 
 use alloc::vec::Vec;
 
@@ -31,14 +38,15 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
-use wire::frame::{self, ANSWER, CAP, END, HEAD, SUB};
+use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
 use wire::link::Role;
-use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
+use wire::value::TEXT;
 use wire::Reader;
 
 use crate::effect::Reply;
-use crate::input::{Ask as Judged, Input};
+use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::{item, ANSWERS};
@@ -124,30 +132,38 @@ impl Node {
             return;
         };
         let owed = a.check.is_some();
-        // 2. A hint: done, with field 12. 3. A call: dropped until S7.
-        match a.kind {
-            AskKind::Hint => {
-                self.answer_code(link, a.ask, DONE, owed.then_some(number), out);
-                return;
-            }
-            AskKind::Call => return,
-            AskKind::Write => {}
+        // 2. A hint: done, with field 12.
+        if a.kind == AskKind::Hint {
+            self.answer_code(link, a.ask, DONE, owed.then_some(number), out);
+            return;
         }
         // 3. A bare mark goes by the output slot it carries, as a write by
         // its partition's slot (since S5a); the judge takes one since stage
-        // M's M2.
-        let Some(parts) = a.parts() else { return };
-        let slot = match &parts.item {
-            Item::Write(w) => w.change.slot(MASK),
-            Item::Mark(slot) => *slot,
+        // M's M2. A call goes by its path's slot, its row key's first step
+        // (since S7a); a root call, with no row step, is dropped until S7b.
+        let parts = a.parts();
+        let slot = match (a.kind, &parts) {
+            (AskKind::Call, _) => match a.rows.slot(MASK) {
+                Some(slot) => slot,
+                None => return,
+            },
+            (_, Some(p)) => match &p.item {
+                Item::Write(w) => w.change.slot(MASK),
+                Item::Mark(slot) => *slot,
+            },
+            (_, None) => return,
         };
         // 4. The slot and its group.
         let group = u16::from(u32::from(slot) >= SPLIT);
         let h = &self.resources[&number].groups[ix(u32::from(group))];
-        // 5. This copy leads: the judge.
+        // 5. This copy leads: the judge, a write with the frame's other
+        // asks, a call alone.
         if h.term.is_some() {
             let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };
-            judge.push((number, group, Judged { reply, parts }));
+            match parts {
+                Some(parts) => judge.push((number, group, Judged { reply, parts })),
+                None => self.take_call(number, group, reply, flags, body, a, judge, out),
+            }
             return;
         }
         let leader = h.leader.filter(|&l| l != self.me);
@@ -175,14 +191,64 @@ impl Node {
         self.answer_with(link, &said, owed.then_some(number), out);
     }
 
+    /// A call for group `group` of resource `number`, which this copy
+    /// leads (server/DESIGN.md 2.9, as built at S7, "In Node", item 2):
+    /// the asks routed before it are judged first, in the order they came,
+    /// then the call alone. Its whole `ASK` message is kept by its link and
+    /// ask number until a take hands it up or an answer to it leaves.
+    #[allow(clippy::too_many_arguments)]
+    fn take_call<'b>(
+        &mut self,
+        number: u64,
+        group: u16,
+        reply: Reply,
+        flags: u8,
+        body: &[u8],
+        a: &Ask<'_>,
+        judge: &mut Vec<(u64, u16, Judged<'b>)>,
+        out: &mut NodeOut,
+    ) {
+        self.judge(judge, out);
+        judge.clear();
+        let mut msg = Vec::with_capacity(body.len() + 6);
+        msg.push(ASK);
+        msg.push(flags);
+        put_u32(&mut msg, len32(body).expect("kernel: an ask's body fits its length field"));
+        msg.extend_from_slice(body);
+        self.ups.insert((reply.link, reply.ask), (number, msg));
+        let call = CallAsk {
+            reply,
+            stream: a.stream,
+            number: a.number,
+            floor: a.floor,
+            copy: a.copy,
+            before: a.before,
+            rows: a.rows,
+        };
+        let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+        r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Call(call), &mut self.fx);
+        self.answers(number, out);
+    }
+
     /// The answers the last group step of resource `number` gave, out:
-    /// each on its reply's link.
+    /// each on its reply's link; a handed-in write's up as a kind 9 item
+    /// with its number in the run, and a call's end with its value or its
+    /// reason (since S7a).
     pub(crate) fn answers(&mut self, number: u64, out: &mut NodeOut) {
         if self.fx.answers.is_empty() {
             return;
         }
         let mut answers = core::mem::take(&mut self.fx.answers);
-        for a in &answers {
+        let hands = core::mem::take(&mut self.fx.hands);
+        let ends = core::mem::take(&mut self.fx.ends);
+        let results = core::mem::take(&mut self.fx.results);
+        for (i, a) in (0u32..).zip(&answers) {
+            let hand = hands.iter().find(|h| h.answer == i).map(|h| h.number);
+            // A call answered before a take handed it up goes up no more.
+            if hand.is_none() {
+                self.ups.remove(&(a.reply.link, a.reply.ask));
+                self.going.retain(|g| (g.1, g.2) != (a.reply.link, a.reply.ask));
+            }
             // `slot-table.3`: a refusal a leader gives goes as an answer.
             // Off, it is not sent (N5).
             if rule!("slot-table.3", false, off = a.code != DONE) {
@@ -200,18 +266,49 @@ impl Node {
                 (c, _) => (c, None),
             };
             let address = server.map(|n| self.cluster[ix(n)].address.clone());
+            // A call's end: its return value with done, its reason, a text,
+            // with a refusal (2.9, as built at S7, "In Node", item 7).
+            let value =
+                ends.iter().find(|e| e.answer == i).map(|e| &results[ix(e.value.at)..ix(e.value.at + e.value.len)]);
             let said = Said {
                 version: a.version,
                 current: a.current,
                 skipped: a.skipped,
                 moved_to: address.as_deref(),
+                result: value.filter(|_| code == DONE),
+                reason: value.filter(|_| code != DONE).map(reason),
                 ..said(a.reply.ask, code)
             };
-            let owed = (a.reply.tag & OWED != 0).then_some(number);
-            self.answer_with(a.reply.link, &said, owed, out);
+            match hand {
+                Some(n) => self.hand_answer(a.reply.link, a.reply.ask, n, &said),
+                None => {
+                    let owed = (a.reply.tag & OWED != 0).then_some(number);
+                    self.answer_with(a.reply.link, &said, owed, out);
+                }
+            }
         }
         answers.clear();
         self.fx.answers = answers;
+        self.fx.hands = hands;
+        self.fx.ends = ends;
+        self.fx.results = results;
+    }
+
+    /// A handed-in write's answer, up as a kind 9 item, never on a link:
+    /// the call's link as kind 2 gave it, its ask number, the write's
+    /// number in the run, then the whole `ANSWER` message (2.9, as built at
+    /// S7, "In Node", item 6). It carries no field 12.
+    fn hand_answer(&mut self, link: u32, ask: u64, number: u64, said: &Said<'_>) {
+        let mut msg = core::mem::take(&mut self.msg);
+        msg.clear();
+        put_answer(&mut msg, said).expect("kernel: an answer fits a message");
+        item(&mut self.answered, ANSWERS, |b| {
+            put_u32(b, link);
+            put_varint(b, ask);
+            put_varint(b, number);
+            b.extend_from_slice(&msg);
+        });
+        self.msg = msg;
     }
 
     /// An answer of `code` alone to ask `ask` on `link`, with field 12 for
@@ -252,9 +349,12 @@ impl Node {
                 .expect("kernel: an answer fits a message");
         }
         if local {
+            // An own ask's number in a run is 0, which no handed-in write's
+            // is (since S7a).
             item(&mut self.answered, ANSWERS, |b| {
                 put_u32(b, link & !LOCAL);
                 put_varint(b, a.ask);
+                put_varint(b, 0);
                 b.extend_from_slice(&msg);
             });
         } else {
@@ -325,6 +425,16 @@ impl Node {
 /// at most the cap (SHAPES 7.1).
 pub(crate) fn fits(msg: &[u8]) -> bool {
     len64(msg) <= u64::from(CAP)
+}
+
+/// A hand-in's reason, a value, as an `ANSWER`'s field 9, a text: its text
+/// when it is one, else an empty text (2.9, as built at S7, "In Node", item
+/// 7). The value was read strictly by the hand-in's reader.
+fn reason(value: &[u8]) -> &str {
+    match value.split_first() {
+        Some((&TEXT, rest)) => Reader::new(rest).text().unwrap_or(""),
+        _ => "",
+    }
 }
 
 /// The layout of every resource in 1a: group 0 holds slots 0 to 2,047,

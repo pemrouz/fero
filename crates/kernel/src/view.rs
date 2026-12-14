@@ -110,6 +110,14 @@ impl Group {
         self.taken
     }
 
+    /// How many calls taken since the last take are still running: the
+    /// next take hands each up (the server page's 2.9, as built at S7,
+    /// "In Node", item 4). Node reads it to know it holds an item.
+    #[must_use]
+    pub fn fresh_calls(&self) -> u32 {
+        self.calls.fresh()
+    }
+
     /// Each row there, applied: its key's bytes (SHAPES 5.1's row-key
     /// list, its count first), its version and its value's bytes. Rows
     /// come in the order their places were given. Cold code: it unpacks

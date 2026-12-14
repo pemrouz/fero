@@ -21,6 +21,11 @@
 //! a local link `u32`, then one whole `ASK` message, read strictly and
 //! routed as a client's ask (`route.rs`); their answers come up at a take
 //! as kind 9 items, after the notices and before the local readers' items.
+//!
+//! As built at S7a (server/DESIGN.md 2.9, as built at S7): call 1 also
+//! holds hand-ins, each an entry of verb 0, flags 0, its length and SHAPES
+//! 10.2's bytes, each into the group it names; and a take hands each call
+//! a group took up as kind 2, last, once its resource's kind 10 has gone.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -38,6 +43,7 @@ use crate::node::{made, resource_id, Node, NodeOut, Resource, LOCAL, SPLIT};
 use crate::route::LAYOUT;
 
 /// SHAPES 10.3's item kinds Node makes at S3b, and kind 9 since S5a.
+const CALL: u8 = 2;
 const LEADERSHIP: u8 = 3;
 const NOTICES: u8 = 7;
 pub(crate) const ANSWERS: u8 = 9;
@@ -46,6 +52,10 @@ const OPENED: u8 = 10;
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
 
+/// The verb of a hand-in's entry in call 1: no link message has verb 0
+/// (server/DESIGN.md 2.9, as built at S7, "In Node", item 5; a draft).
+const HAND_IN: u8 = 0;
+
 /// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
 const MASK: u16 = 4095;
 
@@ -53,11 +63,12 @@ const MASK: u16 = 4095;
 /// read health, is 1b's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
-    /// Call 1: the writes of runs and own asks. Since S5a it holds own
-    /// asks alone, back to back, each a local link `u32`, which must be 0,
-    /// then one whole `ASK` message, as SHAPES 7.2 draws it (a draft:
-    /// server/DESIGN.md 2.10, as built at S5a). Hand-ins of SHAPES 10.2
-    /// come with S7.
+    /// Call 1: the writes of runs and own asks, back to back, each a
+    /// local link `u32`, which must be 0, then a message's head and body:
+    /// one whole `ASK` message, as SHAPES 7.2 draws it, an own ask (a
+    /// draft: server/DESIGN.md 2.10, as built at S5a); or, since S7a, verb
+    /// 0, flags 0 and a length, then one hand-in of SHAPES 10.2 (2.9, as
+    /// built at S7).
     HandIn(&'a [u8]),
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
@@ -154,14 +165,16 @@ impl Node {
         }
     }
 
-    /// Call 1, a hand-in of own asks: each read strictly and routed as a
-    /// client's ask from local link 0, then each group with asks judges
-    /// them; the count of asks taken (server/DESIGN.md 2.10, as built at
-    /// S5a). Node does not encode an ask again: the line's codec writes
+    /// Call 1: own asks and hand-ins, in order. Each own ask is read
+    /// strictly and routed as a client's ask from local link 0 (server/
+    /// DESIGN.md 2.10, as built at S5a); each hand-in goes to the group it
+    /// names, after the own asks routed before it are judged (2.9, as built
+    /// at S7). Then each group with asks judges them. The count of entries
+    /// taken. Node does not encode an ask again: the line's codec writes
     /// the legal form, and the strict read refuses any other.
     fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
-        let bad = "kernel: a hand-in that does not read as own asks, each a local link, then one whole ASK message, \
-                   is the caller's fault (server/DESIGN.md 2.10, as built at S5a)";
+        let bad = "kernel: a hand-in that does not read as own asks and hand-ins, each a local link, then a message, \
+                   is the caller's fault (server/DESIGN.md 2.10, as built at S5a; 2.9, as built at S7)";
         let mut rd = Reader::new(buf);
         let mut judge = Vec::new();
         let mut count = 0;
@@ -173,8 +186,18 @@ impl Node {
                  (server/DESIGN.md 2.10, as built at S5a)"
             );
             let verb = rd.u8().expect(bad);
-            assert!(verb == ASK, "{bad}: verb {verb:#x}");
+            assert!(verb == ASK || verb == HAND_IN, "{bad}: verb {verb:#x}");
             let flags = rd.u8().expect(bad);
+            if verb == HAND_IN {
+                assert!(flags == 0, "{bad}: a hand-in's flags {flags:#x}");
+                let len = rd.u32().expect(bad);
+                let bytes = rd.take(u64::from(len)).expect(bad);
+                self.judge(&judge, out);
+                judge.clear();
+                self.hand(bytes, out);
+                count += 1;
+                continue;
+            }
             assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
             let len = rd.u32().expect(bad);
             let body = rd.take(u64::from(len)).expect(bad);
@@ -187,6 +210,27 @@ impl Node {
         }
         self.judge(&judge, out);
         count
+    }
+
+    /// One hand-in, into the group its field 1 names (2.9, as built at S7,
+    /// "In Node", item 5). The group's door reads it whole and strictly.
+    fn hand(&mut self, bytes: &[u8], out: &mut NodeOut) {
+        let short = "kernel: a hand-in shorter than its group's 18 bytes is the caller's fault (SHAPES 10.2)";
+        let id: [u8; 16] = bytes.get(..16).and_then(|b| b.try_into().ok()).expect(short);
+        let group = u16::from_le_bytes(bytes.get(16..18).and_then(|b| b.try_into().ok()).expect(short));
+        if id == [0; 16] && group == 0 {
+            not_built("HandIn of group \"none\", a root call's end,", "S7b");
+        }
+        let number = *self.ids.get(&id).expect(
+            "kernel: a hand-in naming a resource not open is the caller's fault (server/DESIGN.md 2.9, as built at S7)",
+        );
+        assert!(
+            group < 2,
+            "kernel: a hand-in for group {group} is the caller's fault: a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
+        );
+        let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
+        r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::HandIn(bytes), &mut self.fx);
+        self.answers(number, out);
     }
 
     /// Call 8, an open: the resource's number, made the first time its
@@ -220,6 +264,8 @@ impl Node {
         self.names.remove(&r.name);
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
+        self.ups.retain(|_, (n, _)| *n != number);
+        self.going.retain(|g| g.0 != number);
         self.flow_close(number);
     }
 
@@ -343,11 +389,12 @@ impl Node {
         at - start
     }
 
-    /// Gathers the items a take hands (pick 16's order): the leadership
-    /// events, then each group's notices, in resource number and group
-    /// order, then the answers to own asks, then each local reader's
-    /// batches and ends, in the order made, then each resource held and
-    /// applied since.
+    /// Gathers the items a take hands (pick 16's order, as amended at S7a):
+    /// the leadership events, then each group's notices, in resource number
+    /// and group order, then the answers to own asks and handed-in writes,
+    /// then each local reader's batches and ends, in the order made, then
+    /// each resource held and applied since, then the calls taken, each
+    /// once its resource's kind 10 has gone.
     fn gather(&mut self) {
         let mut items = core::mem::take(&mut self.items);
         items.clear();
@@ -360,10 +407,17 @@ impl Node {
                 put_varint(b, l.term);
             });
         }
-        for r in self.resources.values_mut() {
+        for (&number, r) in &mut self.resources {
             for h in &mut r.groups {
                 h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
                 h.made = false;
+                for c in &self.fx.calls {
+                    let (_, msg) = self
+                        .ups
+                        .remove(&(c.reply.link, c.reply.ask))
+                        .expect("kernel: a call a take hands up is one Node kept");
+                    self.going.push((number, c.reply.link, c.reply.ask, msg));
+                }
                 let fx = &self.fx;
                 if fx.notices.is_empty() {
                     continue;
@@ -407,6 +461,20 @@ impl Node {
                 put_varint(b, rows);
             });
         }
+        // Kind 2: each call whose resource's kind 10 has gone, the link as
+        // Node names it, then the whole `ASK` message (since S7a).
+        let mut going = core::mem::take(&mut self.going);
+        going.retain(|(number, link, _, msg)| {
+            if !self.resources.get(number).is_some_and(|r| r.opened) {
+                return true;
+            }
+            item(&mut items, CALL, |b| {
+                put_u32(b, *link);
+                b.extend_from_slice(msg);
+            });
+            false
+        });
+        self.going = going;
         self.items = items;
     }
 }
