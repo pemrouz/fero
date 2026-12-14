@@ -320,6 +320,17 @@ The deriver's `issue.ts` issues through this page's step object (the deriver pag
 
 Seeds: `base` and `solo` 1 to 400, green, twice with the same lines (gate 16); the longest heal is 2,290 calm ticks. Gate 17's plants of S4b, each run again with C6 (`--plant base`, `:rust`), are red each by its row's monitor: N1 on seed 3, N4 on seed 2, N5, N6, N8 to N11 and `writer-judging.10` on seed 1, and `subscribe.6` with readers on seed 1. The seeds moved since S4b's reading (N1's seed 2, `writer-judging.10`'s 4), as C6's reads and partition link change every seed's frames. `world/test/monitor.test.ts` is pick 11's table: 13 tests, each monitor green on one hand-made seed and red, by its name, on each planted fault.
 
+### 2.17 C8's picks
+
+**C8's picks**, written before its code and its first run. The server page's S7a and S7b built the call through the stack and the `methods` configuration, where each TypeScript client calls `totals`' methods, with the server's own monitors (`call-ends`, `run-writes`). What C8 adds is the client's side of those seeds: its calls in the history and the client's monitors, and CL7. Each pick is the builder's (V5-40).
+
+1. *Scope.* No product code is planned to change. A monitor that finds a bug in the client gets its fix with a test that fails on the old code, as any fix. The server's monitors and plants on `methods` stay as S7 wrote them.
+2. *Calls in the history* (5.2). Each call the app makes adds an `invoke` line, `f: 'call'`, `key` the path it names (`totals/<p>`), `value` the method and its argument; and its end: `ok` with the value returned, `fail` with its code when its outcome is `refused`, `info` when `unknown`. `stream` and `number` name its last attempt as a write's do, `null` when no copy left; `slot` is its path's.
+3. *F-02's call half*, at the seed's end, over each group's committed log as C6 reads it: a call told `done` or `threw` has exactly one take record in its group's log, under its stream and number; a call that ended with no copy out has none; any other call has at most one. A take record is the record with no change that a call's take writes on its row (the kernel's DESIGN 2.5). If C6's reader meets a record on `methods` it cannot place, that is a finding, written here before the reader changes.
+4. *CL7, trips per call in a still world, 1* (5.5). A call is still when its link to its server stays up from its first copy to its end, and its first answer ends it (`done`, `threw` or a refusal that is final, 2.4). Each still call sends one `ASK` and reads one `ANSWER`: the count is of the `ASK` copies of the call on its client's frames (`watch.ts`). A still call with more than one copy turns the seed red, `monitor: CL7: ...`. The drain line gains the counts of calls, still calls and their copies; a `methods` run of 200 seeds that counts no still call fails as empty, so the pin cannot pass by reading nothing.
+5. *Plants.* Each new check is red on a fault planted in its unit test (`world/test/monitor.test.ts`), as C6's are. 5.4's plants in the world are C9's.
+6. *Done when*: 200 seeds of `methods` green twice with the same lines, with the client's monitors over calls and CL7 counted; `base` and `solo` give the lines they gave before C8; the TypeScript tests, type checks, walls and clock lint; one review.
+
 ## 3. Bytes
 
 ### 3.1 What the client writes and reads
