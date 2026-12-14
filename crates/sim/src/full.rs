@@ -172,8 +172,24 @@ impl FullConfig {
         scripted: false,
     };
 
-    /// The configurations, by name.
-    pub const ALL: [&'static str; 2] = ["base", "solo"];
+    /// `derive`: `base`, where server 0's lives run a deriver outside Rust
+    /// (the deriver's page 6.4, R4b's pick 2). `base` keeps its lines, and
+    /// its planted copies (RP7, RP8) theirs.
+    pub const DERIVE: FullConfig = FullConfig { name: "derive", ..FullConfig::BASE };
+
+    /// `crash`: `derive` with crashes three times as likely, so the
+    /// deriver's server dies and comes back in nearly every seed (the
+    /// deriver's page, 5.1 and 6.4, R4b's pick 8). Its servers' lives run
+    /// the deriver only outside Rust.
+    pub const CRASH: FullConfig =
+        FullConfig { name: "crash", chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos }, ..FullConfig::BASE };
+
+    /// `two`: `base`, where two servers' lives each run a deriver under
+    /// one name outside Rust (the deriver's page, 5.1).
+    pub const TWO: FullConfig = FullConfig { name: "two", ..FullConfig::BASE };
+
+    /// The configurations, by name, in the WASM build's order.
+    pub const ALL: [&'static str; 5] = ["base", "solo", "derive", "crash", "two"];
 
     /// A configuration by its name.
     #[must_use]
@@ -181,6 +197,9 @@ impl FullConfig {
         match name {
             "base" => Some(FullConfig::BASE),
             "solo" => Some(FullConfig::SOLO),
+            "derive" => Some(FullConfig::DERIVE),
+            "crash" => Some(FullConfig::CRASH),
+            "two" => Some(FullConfig::TWO),
             _ => None,
         }
     }
@@ -292,6 +311,11 @@ struct Srv {
     sent: BTreeMap<u32, u64>,
     queue: VecDeque<In>,
     woke: bool,
+    /// The tick the main thread asked to step at, outside Rust: a
+    /// deriver's pause ends then (the deriver's page 6.4, R4b's pick 5).
+    due: Option<u32>,
+    /// Whether Node woke the main thread for the last turn phase 8 gave.
+    turn_woke: bool,
     /// Bytes of `Past` given in a row.
     past_run: u64,
     cut_until: u32,
@@ -497,6 +521,21 @@ impl FullWorld {
         &t[ix64(from)..]
     }
 
+    /// The tick a server's main thread asks to step at, outside Rust, or
+    /// none: phase 8 gives it a turn at the first tick at or past it, then
+    /// forgets it, as a life's start does (the deriver's page 6.4, R4b's
+    /// pick 5).
+    pub fn set_due(&mut self, server: u32, due: Option<u32>) {
+        self.servers[ix(server)].due = due;
+    }
+
+    /// Whether Node woke the main thread of `server` for the last turn
+    /// phase 8 gave it; false for a turn that only fell due.
+    #[must_use]
+    pub fn turn_woke(&self, server: u32) -> bool {
+        self.servers[ix(server)].turn_woke
+    }
+
     /// Gives this world's trap table to `other`, and takes `other`'s: the
     /// WASM module keeps one world a configuration, and one table for the
     /// instance, at one address, in the world in use. A `Vec` moved keeps
@@ -548,6 +587,7 @@ impl FullWorld {
         self.journals[ix(server)].segment(u64::from(s.life), member_id(server));
         s.read.push(0);
         s.up = true;
+        s.due = None;
         // The trap table names the new life's tape at once, with no step
         // under way: an empty room, so a trap before its first step reads
         // none of the old life's tape as this one's.
@@ -1803,9 +1843,17 @@ impl World for FullWorld {
     }
 
     fn woken(&mut self, server: u32) -> bool {
-        let woken = core::mem::take(&mut self.servers[ix(server)].woke);
+        let s = &mut self.servers[ix(server)];
+        let woken = core::mem::take(&mut s.woke);
+        // A step the main thread asked for, at or past its tick, is a turn
+        // too; the monitor reads Node's wakes alone.
+        let due = s.due.is_some_and(|d| d <= self.now);
+        if due {
+            s.due = None;
+        }
+        s.turn_woke = woken;
         self.monitor.asked(server, woken, self.now);
-        woken
+        woken || due
     }
 
     fn dropped(&mut self, _from: u32, _to: u32, msg: Msg) {
