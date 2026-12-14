@@ -235,6 +235,11 @@ pub(crate) const SLOTS: u32 = 4096;
 /// below, group 1 the rest (server/DESIGN.md 2.4).
 pub(crate) const SPLIT: u32 = 2048;
 
+/// Bit 31 of a link's number inside Node: a local link, the line's, whose
+/// answers go up as kind 9 items, not on a socket (server/DESIGN.md 2.10,
+/// as built at S5a). A socket's link is numbered below it.
+pub(crate) const LOCAL: u32 = 1 << 31;
+
 /// One server of the cluster, as Node keeps it.
 #[derive(Debug)]
 pub(crate) struct Server {
@@ -359,6 +364,9 @@ pub struct Node {
     pub(crate) faults: Vec<FlowFault>,
     /// The items of kinds 1 and 11 waiting for a take, in the order made.
     pub(crate) local: Vec<u8>,
+    /// The kind 9 items waiting for a take, the answers to own asks, in the
+    /// order made (since S5a).
+    pub(crate) answered: Vec<u8>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
@@ -421,6 +429,7 @@ impl Node {
             feeds: BTreeMap::new(),
             faults: Vec::new(),
             local: Vec::new(),
+            answered: Vec::new(),
             later: Vec::new(),
             outs: BTreeMap::new(),
         }
@@ -438,9 +447,10 @@ impl Node {
     /// fact for a group not open, or one the kernel's door refuses; a
     /// leader fact naming a server past the cluster's list, or whose term
     /// falls; a take too small for the next item; a call 3 that names a
-    /// link other than local link 0, or whose message does not read. On an
-    /// input whose code is not built yet, after its record, naming its
-    /// step.
+    /// link other than local link 0, or whose message does not read; a
+    /// `LinkUp` whose link has bit 31 set; a call 1 whose buffer does not
+    /// read as own asks on local link 0. On an input whose code is not
+    /// built yet, after its record, naming its step.
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;
@@ -639,12 +649,13 @@ impl Node {
     }
 
     /// Whether Node holds an item for the main thread: one gathered and
-    /// not taken, a leadership event, a notice since the last take, or a
-    /// resource held and applied.
+    /// not taken, a leadership event, a notice since the last take, an
+    /// answer to an own ask, or a resource held and applied.
     fn holds(&self) -> bool {
         wire::num::len64(&self.items) > self.handed
             || !self.leads.is_empty()
             || !self.local.is_empty()
+            || !self.answered.is_empty()
             || !self.later.is_empty()
             || self.resources.values().any(|r| r.ready() || r.groups.iter().any(|h| h.made))
     }
