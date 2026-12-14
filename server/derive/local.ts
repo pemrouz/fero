@@ -6,8 +6,9 @@
 //                 applied mark varint, to the end of the bytes; as they stand at the call
 //   row(p, row)   form 1 on `#groups`, key [p, row]: u8 1, the row number varint, the version
 //                 and the value; or u8 0; as of the last take
-//   rows(p)       form 3 on `#groups` over partition p: per row its key as a row-key list, then
-//                 the row as form 1 gives it; then the cursor to go on from, 0 once done
+//   rows(p)       form 3 on `#groups` over partition p: per row u8 1, its key as a row-key list,
+//                 the row number varint, the version and the value; then u8 0 and the cursor to
+//                 go on from, 0 once done
 //   taken()       the end of the next turn whose takes gave bytes
 //
 // Each read goes into a room of 1 MiB, the main thread's take room (a dial). Node gives 0 for a
@@ -56,16 +57,14 @@ export const readOne = (b: Uint8Array): GroupRow | null => {
 export const readPass = (b: Uint8Array): { rows: { key: unknown[], row: GroupRow }[], cursor: number } => {
   const r = new Reader(b)
   const rows: { key: unknown[], row: GroupRow }[] = []
-  for (;;) {
-    // The cursor is the last varint: what is left after it is nothing.
-    const at = r.at
-    const cursor = r.varint()
-    if (r.done()) return { rows, cursor }
-    r.at = at
+  for (let more = r.u8(); more !== 0; more = r.u8()) {
+    if (more !== 1) throw new Error(`fero: a pass that gave ${more} before a row`)
     const key = readSteps(r)
-    if (r.u8() !== 1) throw new Error('fero: a pass that gave a key with no row')
     rows.push({ key, row: rowAt(r) })
   }
+  const cursor = r.varint()
+  if (!r.done()) throw new Error('fero: a pass that gave more after its cursor')
+  return { rows, cursor }
 }
 
 /** R2's reads over this server's copies of `target` and `#groups`. */

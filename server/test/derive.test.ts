@@ -15,7 +15,7 @@ import { FeroError } from '../../client/src/error.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
-import { putSteps, readSteps } from '../../client/src/codec/change.ts'
+import { putSteps, readSteps, type Step } from '../../client/src/codec/change.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { END, MESSAGE_HEAD } from '../../client/src/codec/frame.ts'
 import { ENDED as END_ENDED, LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
@@ -65,6 +65,21 @@ const row = (w: Writer, n: number, seq: number, value: unknown): void => {
   putValue(w, value)
 }
 
+/** One row as form 3 gives it: 1, its key, its row number, its version and its value. */
+const passRow = (w: Writer, key: readonly Step[], n: number, seq: number, value: unknown): void => {
+  w.u8(1)
+  putSteps(w, key)
+  w.varint(n)
+  putPosition(w, 0, seq)
+  putValue(w, value)
+}
+
+/** A pass's end: 0, then the cursor to go on from. */
+const passEnd = (w: Writer, cursor: number): void => {
+  w.u8(0)
+  w.varint(cursor)
+}
+
 /** A row key's bytes. */
 const keyOf = (...steps: string[]): Uint8Array => {
   const w = new Writer(32)
@@ -96,20 +111,20 @@ test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'
   assert.throws(() => readOne(Uint8Array.of(2)))
   assert.throws(() => readOne(Uint8Array.of(0, 0)), 'two answers for one key')
   const pass = new Writer(64)
-  putSteps(pass, ['p', 'j:1:2'])
-  row(pass, 3, 1, { s: 1 })
-  putSteps(pass, ['p', 'j:1:9'])
-  row(pass, 4, 2, { s: 1 })
-  pass.varint(17)
+  passRow(pass, ['p', 'j:1:2'], 3, 1, { s: 1 })
+  passRow(pass, ['p', 'j:1:9'], 4, 2, { s: 1 })
+  passEnd(pass, 17)
   const got = readPass(pass.copy())
   assert.deepEqual(got.rows.map((x) => [x.key, x.row.value]), [[['p', 'j:1:2'], { s: 1 }], [['p', 'j:1:9'], { s: 1 }]])
   assert.equal(got.cursor, 17)
-  assert.deepEqual(readPass(Uint8Array.of(0)), { rows: [], cursor: 0 })
+  assert.deepEqual(readPass(Uint8Array.of(0, 0)), { rows: [], cursor: 0 })
+  assert.throws(() => readPass(Uint8Array.of(0)), 'a pass with no cursor')
+  assert.throws(() => readPass(Uint8Array.of(0, 0, 0)), /after its cursor/, 'more after the cursor')
   const noRow = new Writer(64)
+  noRow.u8(2)
   putSteps(noRow, ['p', 'j:1:2'])
-  noRow.u8(0)
-  noRow.varint(0)
-  assert.throws(() => readPass(noRow.copy()), /no row/, 'a pass gives rows, never a key with none')
+  passEnd(noRow, 0)
+  assert.throws(() => readPass(noRow.copy()), /gave 2 before a row/, 'each row starts with 1')
 })
 
 test('Local reads marks on the target, a row by key and a partition pass after pass on #groups; a read past its room throws (pick 4)', async () => {
@@ -123,9 +138,8 @@ test('Local reads marks on the target, a row by key and a partition pass after p
       if (q.form === 'key') row(w, 1, 2, { slot: 3 })
       if (q.form === 'pass') {
         passes.push(q.cursor)
-        putSteps(w, ['part', `j:${q.cursor}:1`])
-        row(w, 1, 1, { n: q.cursor })
-        w.varint(q.cursor < 2 ? q.cursor + 1 : 0)
+        passRow(w, ['part', `j:${q.cursor}:1`], 1, 1, { n: q.cursor })
+        passEnd(w, q.cursor < 2 ? q.cursor + 1 : 0)
       }
       assert.equal(res, q.form === 'marks' ? 1 : 2, 'marks on the target, rows on #groups')
       return w.copy()
@@ -146,7 +160,7 @@ test('Local reads marks on the target, a row by key and a partition pass after p
     assert.throws(() => [...l.rows('part')], /past its room/)
     // A pass that names another partition's row is refused.
     for (const key of [['other', 'j:1:1'], ['part'], ['part', 'j:1:1', 'x']]) {
-      line.answer = () => { const w = new Writer(64); putSteps(w, key); row(w, 1, 1, 1); w.varint(0); return w.copy() }
+      line.answer = () => { const w = new Writer(64); passRow(w, key, 1, 1, 1); passEnd(w, 0); return w.copy() }
       assert.throws(() => [...l.rows('part')], /gave the key/, JSON.stringify(key))
     }
   })
@@ -298,10 +312,9 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
         for (const [k, x] of rows) {
           const [kp, kr] = k.split('\n') as [string, string]
           if (kp !== p || x.seq > visible) continue
-          putSteps(w, [kp, kr])
-          row(w, 1, x.seq, x.value)
+          passRow(w, [kp, kr], 1, x.seq, x.value)
         }
-        w.varint(0)
+        passEnd(w, 0)
       }
       return w.copy()
     }
