@@ -12,7 +12,7 @@ import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { ENDED, type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
@@ -630,4 +630,21 @@ test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes t
   red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of undefined told done/)
   // A read from that floor that gives a value no version of p4 holds.
   red(removes([0, 0], 5), 'M-mono', /read of orders row p4 gave 5/)
+})
+
+// CL3's count of SUBs (client DESIGN 5.5; C9a), on the client's frames at the seed's end.
+test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole ended in the same turn as the row\'s SUB frees it', () => {
+  const after = (put: (w: Watch, h: History) => void) => (w: Watch, h: History): void => { seedFrames(w, h); put(w, h) }
+  red(seed({ frames: after((w, h) => { h.at = 30; w.sent(1, frame(part(5, 'p3'))) }) }), 'CL3', /a SUB of row p3 on link 1, sub 5, inside the ready whole sub 1 on link 1/)
+  red(seed({ frames: after((w, h) => { h.at = 30; w.sent(2, frame(sub(5, 0))) }) }), 'CL3', /a second SUB of a whole on link 2, sub 5, while sub 1 on link 1 is open/)
+  // The client ends its whole and the row subscribes on another link in one turn, its SUB's frame
+  // drained first (seen on `churn` seed 80): green.
+  const turn = after((w, h) => {
+    h.at = 30
+    w.sent(2, frame(part(5, 'p3', [at(P3, 2)])))
+    w.sent(1, frame(end(1, ENDED)))
+    h.at = 31
+    w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)])))
+  })
+  checkSeed(seed({ frames: turn }))
 })

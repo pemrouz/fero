@@ -14,7 +14,7 @@ import { Writer } from '../client/src/codec/num.ts'
 import { codeName } from '../client/src/error.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
 import { type CallbackOp, type CallOp, type History, type Place, type WriteOp } from './history.ts'
-import { type CallTrips, type Subscription, type Watch, callKey, isStill } from './watch.ts'
+import { type CallTrips, type Subscription, type Watch, callKey, cl3Of, isStill } from './watch.ts'
 
 /** A red: its monitor, the tick it names where it has one, and its text. */
 export class MonitorRed extends Error {
@@ -482,8 +482,10 @@ const equalBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.len
 export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string | null => {
   let lag: string | null = null
   const p = w.process
-  // The watch's CL3 count is red by its own name (C9a); any other fault of the watch is M-flow's.
-  if (w.fault !== null) throw w.fault.startsWith('CL3: ') ? new MonitorRed('CL3', p, null, w.fault.slice(5)) : new MonitorRed('M-flow', p, null, w.fault)
+  if (w.fault !== null) throw new MonitorRed('M-flow', p, null, w.fault)
+  // CL3's count of SUBs, by its own name (C9a).
+  const cl3 = cl3Of(w)
+  if (cl3 !== null) throw new MonitorRed('CL3', p, null, cl3)
   const scratch = new Writer(256)
   for (const s of w.subs) {
     const where = `link ${s.link} sub ${s.sub}`

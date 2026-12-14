@@ -123,14 +123,6 @@ export class Watch {
       const was = this.#open.get(id)
       if (was !== undefined) was.fault ??= `sub ${s.sub} on link ${link} named again by a SUB while it was open`
       const key = s.key === null ? null : String(s.key[0])
-      // CL3 (client DESIGN 5.5; C9a): one SUB a group with no fault. A whole's SUB while the
-      // client's whole of that group is open, or a partition's while it is open and ready.
-      const same = (x: Subscription): boolean => x.selector === WHOLE && x.group === s.group && x.resource.every((b, k) => b === s.resource[k])
-      for (const x of this.#open.values()) {
-        if (!same(x) || x.mode !== s.mode) continue
-        if (s.selector === WHOLE) this.fault ??= `CL3: a second SUB of a whole on link ${link}, sub ${s.sub}, while sub ${x.sub} on link ${x.link} is open`
-        else if (s.selector === PARTITION && x.pictures.length > 0) this.fault ??= `CL3: a SUB of row ${key} on link ${link}, sub ${s.sub}, inside the ready whole sub ${x.sub} on link ${x.link}`
-      }
       const sub: Subscription = {
         process: this.process, link, sub: s.sub, resource: s.resource, group: s.group, selector: s.selector, mode: s.mode, key,
         cursor: placeOf(s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,
@@ -280,4 +272,24 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
     }
   }
   return r
+}
+
+/**
+ * CL3's count of `SUB`s (client DESIGN 5.5; C9a), on one client's frames at the seed's end: one
+ * `SUB` a group with no fault. No `SUB` of a whole while the client's whole of that group is open,
+ * and none of a row while that whole is open and ready. A whole the client ended in the same turn
+ * no longer holds it, so the frames of a turn are judged together: an end at the `SUB`'s tick
+ * frees it. Gives the first breach, or null.
+ */
+export const cl3Of = (w: Watch): string | null => {
+  for (const x of w.subs) {
+    for (const s of w.subs) {
+      if (s === x || s.selector !== WHOLE || s.group !== x.group || s.mode !== x.mode || !s.resource.every((b, k) => b === x.resource[k])) continue
+      if (s.at > x.at || (s.at === x.at && w.subs.indexOf(s) > w.subs.indexOf(x)) || (s.end !== null && s.end.at <= x.at)) continue
+      if (x.selector === WHOLE) return `a second SUB of a whole on link ${x.link}, sub ${x.sub}, while sub ${s.sub} on link ${s.link} is open`
+      const ready = s.pictures[0]
+      if (x.selector === PARTITION && ready !== undefined && ready.at <= x.at) return `a SUB of row ${x.key} on link ${x.link}, sub ${x.sub}, inside the ready whole sub ${s.sub} on link ${s.link}`
+    }
+  }
+  return null
 }
