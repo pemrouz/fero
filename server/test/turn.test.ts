@@ -10,6 +10,14 @@ import { Main } from '../main.ts'
 import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED } from '../items.ts'
 import { ID, batch, ended, leadership, notices, opened, scripted, settle, subMessage, take } from './stub.ts'
 import { RETRY } from '../../client/src/codec/flow.ts'
+import { Writer } from '../../client/src/codec/num.ts'
+
+/** A body made by hand. */
+const bytes = (fill: (w: Writer) => void): Uint8Array => {
+  const w = new Writer(64)
+  fill(w)
+  return w.copy()
+}
 
 const quiet = (lines: string[] = []) => (where: string, e: unknown): void => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }
 
@@ -133,6 +141,9 @@ test('a take that does not read, or names what this main thread never made, thro
     turn(Uint8Array.of(LEADERSHIP, 1, 0), /a head cut short/)
     turn(take([LEADERSHIP, leadership(0, true, 1)]).subarray(0, 12), /past the take's end/)
     turn(take([LEADERSHIP, Uint8Array.from([...leadership(0, true, 1), 0])]), /bytes after the term/)
+    turn(take([LEADERSHIP, bytes((w) => { w.raw(ID); w.u16(0); w.u8(2); w.varint(1) })]), /a gained flag of 2/)
+    turn(take([OPENED, Uint8Array.from([...opened(1), 0])]), /bytes after the row count/)
+    turn(take([OPENED, bytes((w) => { w.varint(1); w.raw(ID); w.varint(1); w.u16(0); w.varint(2048); w.u16(0); w.u32(0); w.varint(0) })]), /a layout that ends at slot 2048/)
     turn(take([2, leadership(0, true, 1)]), /kind 2: not taken until S7/)
     turn(take([8, leadership(0, true, 1)]), /kind 8: not taken until S6/)
     turn(take([9, leadership(0, true, 1)]), /kind 9: not taken until S5a/)
