@@ -16,9 +16,10 @@
 # says the goal never comes, so a failure shows that it does. A variant
 # must end "violated" too: the design with one of its parts changed must
 # break. DONE is TLC's deadlock check, so a run that ends "deadlock"
-# fails DONE. w-derive and w-derive-cut are TLC's random simulation, at
-# fixed seeds (1 and 2), TRACES traces of at most 120 steps each, one
-# worker.
+# fails DONE. w-derive, w-derive-cut, d-twice-tail and d-tail-gc3 are TLC's
+# random simulation, at fixed seeds (1 to 4), TRACES traces of at most 120
+# steps each, one worker: the last two are bounds whose exhaustive search
+# did not end in an hour on a 4-core box (README, "Results").
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${TLA_JAR:?set TLA_JAR to the path of tla2tools.jar}"
@@ -57,6 +58,8 @@ for item in $LIST; do
   case $cfg in
     w-derive) mode="-simulate num=$TRACES -depth 120 -seed 1"; workers=1 ;;
     w-derive-cut) mode="-simulate num=$TRACES -depth 120 -seed 2"; workers=1 ;;
+    d-twice-tail) mode="-simulate num=$TRACES -depth 120 -seed 3"; workers=1 ;;
+    d-tail-gc3) mode="-simulate num=$TRACES -depth 120 -seed 4"; workers=1 ;;
     *) mode=""; workers=$WORKERS ;;
   esac
   t0=$(date +%s)
@@ -64,9 +67,12 @@ for item in $LIST; do
       -cp "$TLA_JAR" tlc2.TLC -noGenerateSpecTE -workers "$workers" $mode \
       -metadir "$dir/meta" -config "$cfg.cfg" Derive.tla) > "$dir/out.txt" 2>&1
   t1=$(date +%s)
-  if grep -q "No error has been found" "$dir/out.txt"; then got=pass
-  elif grep -q "is violated" "$dir/out.txt"; then got=violated
+  if grep -q "is violated" "$dir/out.txt"; then got=violated
   elif grep -q "Deadlock reached" "$dir/out.txt"; then got=deadlock
+  elif grep -q "No error has been found" "$dir/out.txt"; then got=pass
+  # A seeded run that ends with no error says no more than its count.
+  elif [ -n "$mode" ] && grep -q "^Finished in" "$dir/out.txt" &&
+       ! grep -q -i "error" "$dir/out.txt"; then got=pass
   else got=error; fi
   note=""
   inv=$(grep -m 1 -E "Invariant [A-Za-z]+ is violated" "$dir/out.txt" | sed -E 's/.*Invariant ([A-Za-z]+) is violated.*/\1/')
