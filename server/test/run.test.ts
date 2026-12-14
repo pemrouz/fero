@@ -451,6 +451,26 @@ test('a method call from a handler is an own ask in the run\'s stream, and its v
   })
 })
 
+test('a nested call the handler fires and does not await holds the run\'s end until it has ended (writer-judging.10)', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      fire(v: unknown, ctx: Ctx) {
+        void (ctx.at as { relay(v: unknown): PromiseLike<unknown> }).relay(v)
+        return 'done'
+      },
+    })
+    await call(line, m, 0, 'fire', 5, P0, ['n'])
+    const first = step(line, m)
+    assert.deepEqual(first.hands, [], 'the handler has returned, but its call is out: no end yet')
+    await answerOwn(line, m, first.own)
+    const { hands, own } = step(line, m)
+    assert.deepEqual(hands, [], 'still no end while the call is open')
+    assert.deepEqual(own.map((o) => o.ask.kind), ['call'])
+    await answerOwn(line, m, own, 'x')
+    assert.deepEqual(step(line, m).hands.map(brief), [[['ended', 'done'], []]], 'the end goes once the call has ended')
+  })
+})
+
 test('a root call runs with no group: each write an own ask, one stream a run, no loss ends it, its end of group "none" (S7b, E3)', async () => {
   await withMain(async (line, m) => {
     const seen: string[] = []
