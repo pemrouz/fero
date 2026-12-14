@@ -40,4 +40,4 @@ The pages say that a deriver stops for good after a log cut past an idle slot's 
 
 ## Answer
 
-(open)
+**A**, the owner's choice, 2026-12-14 ([V5-53](../../docs/DECISIONS.md)). The bug stays on STATUS's open list and gate 28's `cut` count is owed; the restart rule is fixed in R5, checked by the deriver's model before it is relied on, and the `cut` count must then be met.

@@ -497,3 +497,19 @@ Consequences:
 - The kernel's DESIGN 7.3 item 16 and STATUS's open point close when the run made by this passes.
 - A written condition changed after its run, by this answer only. Both counts stay printed in every run.
 - No rule's text, no budget and no byte changes. No line of the kernel changes.
+
+## V5-53 — A deriver's restart past a cut of its source's log is kept as a known bug now, and its restart rule is fixed in the deriver's last step, with its model checks (2026-12-14; card 0014; server/derive/DESIGN.md 6.4, R4c's amendment 2; the owner's answer, option A)
+
+Context: step R4c's world found that a deriver restarted after a cut of its source's log stops for good once the cut passes an idle slot's last record. A life runs again the record its lowest mark names, so a slot's cursor sits one below its last record even when every write of that record has landed. A cut past that record leaves every reader's cursor below the cut, so each `END expired` finds its marks below the cut and stops; a jump needs a later record some life has run. In the world, `cut` stopped on 229 restarts in 200 seeds and never jumped, so gate 28's `cut` count of jumps reads 0. From slice 1b on, when the journal is cut, a deriver restarted past an idle slot would stop for good. Card 0014 put three ways to the owner: keep it as a known bug and fix the restart rule in R5 with the deriver's model checks (A), fix it in R4c (B), or accept it as how slice 1 works (C).
+
+Decision:
+1. **The bug stays on STATUS's open list**, and gate 28's `cut` count is read as owed until R5. R4c merged with that line marked owed.
+2. **R5 fixes the restart rule**: a record counts as done once a mark says that all of its writes have landed, so a restart can pass a cut record. The rule is checked by the deriver's model before the code relies on it, and is built once. Gate 28's `cut` count must then be met.
+
+REJECTED:
+- B, the fix in R4c: the rule would be built before the model that checks it, and R5 might change it again.
+- C, the stop accepted: from slice 1b on, the journal's cuts would stop derivers that had done all their work, and one started again under a new name reads its source from the start.
+
+Consequences:
+- The deriver page's R5 row gains the restart rule's fix and gate 28's `cut` count; its 6.4 note on R4c's amendment 2 points here.
+- No rule's text, no budget and no byte changes by this answer.
