@@ -108,7 +108,9 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
         }
         case ENDED: {
           const number = r.varint()
-          readEnd(body.subarray(r.at))
+          const end = readEnd(body.subarray(r.at))
+          // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6).
+          if (end.sub !== number) fail(at, kind, `sub ${number} with an END body for sub ${end.sub}`)
           items.push({ kind, number })
           continue
         }

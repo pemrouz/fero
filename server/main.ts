@@ -61,13 +61,15 @@ interface Res {
 /** A group's key in the leadership table. */
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
+const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
+
 export class Main {
   readonly founding: Founding
   readonly #print: Printer
   readonly #room = new Uint8Array(TAKE_ROOM)
   readonly #byName = new Map<string, Res>()
   readonly #byNumber = new Map<number, Res>()
-  readonly #readers = new Map<number, LocalReader>()
+  readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
   readonly #leads = new Map<string, { leads: boolean, term: number }>()
   /** The step's writes for its hand-in (SHAPES 10.2, and own asks): S5a's. */
   readonly #out = new Writer(0)
@@ -117,16 +119,20 @@ export class Main {
         // Nothing listens before S6's backing: the notices are passed over by their length.
         return
       case BATCH: {
-        const r = this.#readers.get(it.sub)
-        if (r === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
-        this.#guard('local reader', () => r.batch(it.group, it.batch))
+        const held = this.#readers.get(it.sub)
+        if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
+        // A local reader serves one group: a batch of another is Node's fault (2.10, as built at S5).
+        if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
+          throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
+        }
+        this.#guard('local reader', () => held.reader.batch(it.group, it.batch))
         return
       }
       case ENDED: {
-        const r = this.#readers.get(it.sub)
-        if (r === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
+        const held = this.#readers.get(it.sub)
+        if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
         this.#readers.delete(it.sub)
-        this.#guard('local reader', () => r.end(it.end))
+        this.#guard('local reader', () => held.reader.end(it.end))
         return
       }
       case OPENED: {
@@ -219,7 +225,7 @@ export class Main {
     const s = readSub(message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
     line().sub(message)
-    this.#readers.set(s.sub, reader)
+    this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
     return s.sub
   }
 }
