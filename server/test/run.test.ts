@@ -290,6 +290,67 @@ test('methods is checked at the open: an object of functions, given once a life'
   })
 })
 
+test('a kind 9 goes to the write it numbers, and one answer ends one write only', async () => {
+  await withMain(async (line, m) => {
+    const ws: PromiseLike<Ack>[] = []
+    await open(line, m, {
+      two(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { set(v: unknown): PromiseLike<Ack> }
+        ws.push(at.set(1), at.set(2))
+        return new Promise(() => {})
+      },
+    })
+    await call(line, m, 0, 'two', null)
+    assert.equal(finish(line, m)[0]?.changes.length, 2)
+    await answerWrite(line, m, 0, 2, DONE, 7)
+    assert.equal(await outcome(ws[0]!), 'waiting', 'write 1 is not the one answered')
+    assert.equal(((await outcome(ws[1]!)) as Ack).version, versionText(0, 7))
+    // The same number again: the run holds no such write now, though it holds write 1.
+    line.takes.push(take([ANSWERS, answerItem(9, answer(0, DONE, { version: { epoch: 0, seq: 8 } }), 0, 2)]))
+    assert.throws(() => m.turn(), /answer to write 2 of the call 0 on link 9, which no run of this life holds/)
+    assert.equal(await outcome(ws[0]!), 'waiting', 'the refused answer ended nothing')
+  })
+})
+
+test('a close ends the writes a run handed in: unknown, as their group goes with it', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    const o = await open(line, m, {
+      hold(_v: unknown, ctx: Ctx) {
+        w = (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(1)
+        return new Promise(() => {})
+      },
+    })
+    await call(line, m, 0, 'hold', null)
+    assert.equal(finish(line, m).length, 1)
+    assert.equal(await outcome(w!), 'waiting')
+    assert.equal(await o.destroy(), true)
+    assert.equal(code(await outcome(w!)), 'unknown unknown')
+  })
+})
+
+test('a gain in a later term ends a run whose write still waits; a gain in its own term does not', async () => {
+  await withMain(async (line, m) => {
+    const ws: PromiseLike<Ack>[] = []
+    await open(line, m, {
+      hold(_v: unknown, ctx: Ctx) {
+        ws.push((ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(1))
+        return new Promise(() => {})
+      },
+    })
+    await call(line, m, 0, 'hold', null)
+    // A gain of the run's own term (a repeat) leaves it alone; its write is still waiting.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)]))
+    m.turn()
+    assert.equal(await outcome(ws[0]!), 'waiting')
+    // A gain of a later term ends it, the write waiting never sent.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 2)]))
+    m.turn()
+    assert.equal(code(await outcome(ws[0]!)), 'unknown refused')
+    assert.deepEqual(finish(line, m), [], 'nothing of an ended run goes down')
+  })
+})
+
 test('a kind 2 for a resource this life closed is passed over, not a call to a resource never opened', async () => {
   await withMain(async (line, m) => {
     const o = await open(line, m, { a() { return 1 } })
