@@ -125,7 +125,7 @@ export class Loop implements Runner {
     this.#o = o
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#h = namePart(o.name)
-    this.#streams = new Streams(o.client, this.#h)
+    this.#streams = Streams.of(o.client, this.#h)
     this.done = this.#run()
   }
 

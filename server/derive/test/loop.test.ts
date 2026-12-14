@@ -597,3 +597,24 @@ test('a SUB that throws closes the life\'s SUBs already open before the throw go
   assert.throws(() => new Reader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
   assert.deepEqual(closed, [1], 'the first SUB is closed, the one that threw is not')
 })
+
+// R4c's amendment (pick 4 of 6.1): each runner made its own streams, so a deriver stopped and
+// started again under its name on the same client found its streams' ids held by the first
+// runner's, and every life of the second ended there.
+test('a deriver stopped, then started again under its name on the same client, takes its streams again (pick 4)', async () => {
+  const w = await world((e, x) => { x.t.set([OUT], 1, { from: e }).then(undefined, () => undefined) }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  await go(w, 10)
+  assert.deepEqual(writes(w.s).map(([, n]) => n), [256n])
+  assert.ok(await settled(w.loop.stop()))
+  w.src.commit(0, [set(A0, 2)])
+  const again = start({
+    client: w.s.client, target: w.s.client.resource(TARGET, ['a']), groups: w.s.client.resource(GROUPS, ['a']), local: w.g.local,
+    source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e) => { w.t.set([OUT], 2, { from: e }).then(undefined, () => undefined) }, name: NAME,
+    print: (_where, e) => { w.printed.push(e) }, say: (line) => { w.said.push(line) },
+  })
+  await go(w, 12)
+  assert.deepEqual(w.said, [], 'no life of the second runner ended')
+  assert.equal(again.counts.lives, 1)
+  assert.equal(writes(w.s).at(-1)?.[1], 512n, 'record 2 ran, on the stream the first runner made')
+  assert.ok(await settled(again.stop()))
+})
