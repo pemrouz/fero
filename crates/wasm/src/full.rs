@@ -86,7 +86,7 @@ struct One {
 #[derive(Debug)]
 struct Full {
     /// One world a configuration, by its index, made when first begun.
-    worlds: [Option<One>; 2],
+    worlds: [Option<One>; 3],
     /// The configuration in use: the world that holds the trap table.
     current: usize,
     /// The last outside step, for `full_stand_in`.
@@ -112,15 +112,16 @@ impl Full {
     /// trap table moves to it, so its address stays the instance's.
     fn take_up(&mut self, config: u32) -> &mut One {
         let k = usize::try_from(config).expect("a configuration index fits");
-        assert!(k < 2, "full: a configuration index is 0 (base) or 1 (solo), not {config}");
+        assert!(k < 3, "full: a configuration index is 0 (base), 1 (solo) or 2 (methods), not {config}");
         if self.worlds[k].is_none() {
-            let cfg = if k == 0 { FullConfig::BASE } else { FullConfig::SOLO };
+            let cfg = [FullConfig::BASE, FullConfig::SOLO, FullConfig::METHODS][k];
             let mut one = One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) };
             self.dial(&mut one);
             self.worlds[k] = Some(one);
         }
         if k != self.current {
-            if let [Some(a), Some(b)] = &mut self.worlds {
+            let (lo, hi) = self.worlds.split_at_mut(k.max(self.current));
+            if let (Some(a), Some(b)) = (&mut lo[k.min(self.current)], &mut hi[0]) {
                 a.exec.world_mut().swap_trap(b.exec.world_mut());
             }
             self.current = k;
@@ -160,7 +161,7 @@ impl Full {
 
 thread_local! {
     static FULL: RefCell<Full> = const { RefCell::new(Full {
-        worlds: [None, None],
+        worlds: [None, None, None],
         current: 0,
         last: None,
         healed: None,

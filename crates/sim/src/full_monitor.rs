@@ -57,6 +57,10 @@ use wire::{Keys, Refused};
 /// SHAPES 11.7's `moved`.
 const MOVED: u8 = 141;
 
+/// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, as built
+/// at S7, "In Node", item 5).
+const HAND_IN: u8 = 0;
+
 /// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
 /// it (server/DESIGN.md 2.10, as built at S5a). The world numbers its links
 /// below it.
@@ -104,6 +108,10 @@ struct Life {
     /// The last tick a wake of Node's was owed a turn in this life: the
     /// tick it was set, or a server tick that found it still owed.
     last_owed: Option<u32>,
+    /// The writes a run handed in by call 1, each its call's link and ask
+    /// number and its number in the run, until the main thread takes its
+    /// kind 9 item (since S7a).
+    hands: BTreeSet<(u32, u64, u64)>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -190,6 +198,10 @@ pub struct Counts {
     /// Own asks read by call 1, and kind 9 items taken for them.
     pub own_asks: u64,
     pub own_answers: u64,
+    /// Writes a run handed in by call 1, and kind 9 items taken for them
+    /// (since S7a).
+    pub hand_writes: u64,
+    pub hand_answers: u64,
     pub forwards: u64,
     pub refused_frames: u64,
     pub legal_again: u64,
@@ -445,9 +457,19 @@ impl Monitor {
     }
 
     /// One kind 9 item a server's main thread took: the answer to own ask
-    /// `ask` on local link `link` (`node-asks`).
-    pub fn took_answer(&mut self, server: u32, link: u32, ask: u64) {
+    /// `ask` on local link `link`, its number 0, or, since S7a, to the
+    /// write numbered `number` that a run of the call `ask` on `link`
+    /// handed in (`node-asks`).
+    pub fn took_answer(&mut self, server: u32, link: u32, ask: u64, number: u64) {
         let life = self.lives.entry(server).or_default();
+        if number > 0 {
+            assert!(
+                life.hands.remove(&(link, ask, number)),
+                "monitor: node-asks: server {server} answered write {number} of the run of call {ask} on link {link}, which no hand-in holds open"
+            );
+            self.counts.hand_answers += 1;
+            return;
+        }
         assert!(
             life.open.remove(&(LOCAL | link, ask)).is_some(),
             "monitor: node-asks: server {server} answered own ask {ask} on local link {link}, which is not open"
@@ -459,7 +481,10 @@ impl Monitor {
     /// own ask's link with bit 31 set.
     #[must_use]
     pub fn open_asks(&self, server: u32) -> Vec<(u32, u64)> {
-        self.lives.get(&server).map(|l| l.open.keys().copied().collect()).unwrap_or_default()
+        let Some(l) = self.lives.get(&server) else { return Vec::new() };
+        // A handed-in write not yet answered keeps its call's ask open
+        // (since S7a).
+        l.open.keys().copied().chain(l.hands.iter().map(|h| (h.0, h.1))).collect()
     }
 
     /// Checks one Node step. `role` gives a link's role, none for a link the
@@ -553,11 +578,16 @@ impl Monitor {
                         }
                         let a = wire::ask::ask(flags, body, &mut self.keys).expect("an ask taken reads");
                         match r {
-                            Role::Member if a.kind == AskKind::Write => {
+                            Role::Member if matches!(a.kind, AskKind::Write | AskKind::Call) => {
                                 life.hops.insert(key_of(&a));
                             }
                             Role::Member => {}
-                            Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint) => {
+                            // A path call is open as a write is (since
+                            // S7a); a root call is dropped until S7b.
+                            Role::Client
+                                if matches!(a.kind, AskKind::Write | AskKind::Hint)
+                                    || (a.kind == AskKind::Call && a.rows.slot(4095).is_some()) =>
+                            {
                                 read_now.push((l, a.ask, key_of(&a)));
                                 let o = Open { time_left: a.time_left, forwarded: None };
                                 assert!(
@@ -604,10 +634,27 @@ impl Monitor {
                 let mut r = wire::num::Reader::new(bytes);
                 while !r.is_done() {
                     let link = r.u32().expect("a hand-in Node took reads");
-                    let _verb = r.u8().expect("a hand-in Node took reads");
+                    let verb = r.u8().expect("a hand-in Node took reads");
                     let flags = r.u8().expect("a hand-in Node took reads");
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
+                    if verb == HAND_IN {
+                        // A run's hand-in (since S7a): each write is open
+                        // until its kind 9 item.
+                        let h = wire::hand::read(body, &mut self.keys).expect("a run's hand-in Node took reads");
+                        let head = h.head();
+                        for w in h.writes() {
+                            assert!(
+                                life.hands.insert((head.link, head.ask, w.number)),
+                                "monitor: node-asks: server {server} took write {} of the run of call {} on link {} twice",
+                                w.number,
+                                head.ask,
+                                head.link
+                            );
+                            self.counts.hand_writes += 1;
+                        }
+                        continue;
+                    }
                     let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");
                     if matches!(a.kind, AskKind::Write | AskKind::Hint) {
                         let o = Open { time_left: a.time_left, forwarded: None };
@@ -660,7 +707,7 @@ impl Monitor {
                         let a = wire::ask::ask(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {
                             panic!("monitor: frames: server {server} sent an ASK that does not read: {e:?}")
                         });
-                        if r == Some(Role::Member) && a.kind == AskKind::Write {
+                        if r == Some(Role::Member) && matches!(a.kind, AskKind::Write | AskKind::Call) {
                             let k = key_of(&a);
                             assert!(
                                 !life.hops.contains(&k),
@@ -988,7 +1035,7 @@ mod tests {
         assert_eq!(m.open_asks(0), [(LOCAL, 3), (LOCAL, 4)]);
         // Its deadline's tick does not end it: its answer waits for a take.
         step(&mut m, 0, &Seen::Tick { ms: 1000 }, Vec::new());
-        m.took_answer(0, 0, 4);
+        m.took_answer(0, 0, 4, 0);
         assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
         assert_eq!((m.counts.own_asks, m.counts.own_answers), (2, 1));
     }
@@ -1000,7 +1047,56 @@ mod tests {
         let mut m = Monitor::default();
         let hand = own(3);
         step(&mut m, 0, &Seen::HandIn { bytes: &hand }, Vec::new());
-        m.took_answer(0, 0, 3);
-        m.took_answer(0, 0, 3);
+        m.took_answer(0, 0, 3, 0);
+        m.took_answer(0, 0, 3, 0);
+    }
+
+    /// A run's hand-in's entry in call 1 (since S7a): local link 0, verb 0,
+    /// flags 0, then the hand-in, of the call `ask` on client link 9, with
+    /// one write numbered each of `numbers`.
+    fn hand(ask: u64, numbers: &[u64]) -> Vec<u8> {
+        let mut b = Vec::new();
+        let head = wire::hand::Head { resource: [7; 16], group: 0, link: 9, ask };
+        wire::hand::put_hand_in(&mut b, &head, wire::hand::Outcome::Goes, crate::num::len64(numbers));
+        for &n in numbers {
+            wire::hand::put_number(&mut b, n);
+            let row = [wire::change::Step::Text("p0"), wire::change::Step::Text("r")];
+            let mut v = Vec::new();
+            wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+            let none = wire::ask::Guard::None;
+            wire::ask::put_ask_write(&mut b, wire::change::Type::Update, &row, &[], None, Some(&v), none);
+        }
+        let len = u32::try_from(b.len()).expect("a small hand-in").to_le_bytes();
+        [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &b].concat()
+    }
+
+    /// `node-asks` on a run's writes (since S7a): each is open from its
+    /// hand-in until its kind 9 item, numbered, is taken, and keeps its
+    /// call's ask in `open_asks`; an own ask beside it in one call 1 is
+    /// read as before.
+    #[test]
+    fn node_asks_holds_a_run_s_write_open_until_its_numbered_kind_9() {
+        let mut m = Monitor::default();
+        let call1 = [own(3), hand(5, &[1, 2])].concat();
+        step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
+        assert_eq!(m.open_asks(0), [(LOCAL, 3), (9, 5), (9, 5)]);
+        m.took_answer(0, 9, 5, 2);
+        m.took_answer(0, 0, 3, 0);
+        assert_eq!(m.open_asks(0), [(9, 5)]);
+        assert_eq!((m.counts.hand_writes, m.counts.hand_answers, m.counts.own_asks), (2, 1, 1));
+    }
+
+    /// `node-asks`: a numbered kind 9 item for a write no hand-in holds
+    /// open fails the seed.
+    #[test]
+    #[should_panic(
+        expected = "monitor: node-asks: server 0 answered write 1 of the run of call 5 on link 9, which no hand-in holds open"
+    )]
+    fn node_asks_fails_a_kind_9_for_a_run_s_write_not_open() {
+        let mut m = Monitor::default();
+        let call1 = hand(5, &[1]);
+        step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
+        m.took_answer(0, 9, 5, 1);
+        m.took_answer(0, 9, 5, 1);
     }
 }

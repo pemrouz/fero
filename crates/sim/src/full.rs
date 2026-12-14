@@ -173,7 +173,13 @@ impl FullConfig {
     };
 
     /// The configurations, by name.
-    pub const ALL: [&'static str; 2] = ["base", "solo"];
+    pub const ALL: [&'static str; 3] = ["base", "solo", "methods"];
+
+    /// `methods` (server/DESIGN.md 2.9, as built at S7): `base`'s world
+    /// with no scripted frames, where the TypeScript clients call the
+    /// methods of `totals`. The Rust driver's clients make no call, so it
+    /// runs here as `base` would with no scripted frames.
+    pub const METHODS: FullConfig = FullConfig { name: "methods", scripted: false, ..FullConfig::BASE };
 
     /// A configuration by its name.
     #[must_use]
@@ -181,6 +187,7 @@ impl FullConfig {
         match name {
             "base" => Some(FullConfig::BASE),
             "solo" => Some(FullConfig::SOLO),
+            "methods" => Some(FullConfig::METHODS),
             _ => None,
         }
     }
@@ -1161,7 +1168,8 @@ impl FullWorld {
     /// The `flow` monitor on a take's items of kinds 1 and 11: each batch a
     /// local reader gets is a later batch of its group's log on this
     /// server's disk, and one from 0 skips none; an end ends its watch.
-    /// And `node-asks` on its kind 9 items, each the answer to an own ask.
+    /// And `node-asks` on its kind 9 items, each the answer to an own ask
+    /// or, since S7a, to a write a run handed in.
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
         while !r.is_done() {
@@ -1173,7 +1181,8 @@ impl FullWorld {
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
-                self.monitor.took_answer(server, link, ask);
+                let number = b.varint().expect("monitor: node-asks: a kind 9 item names its number in a run");
+                self.monitor.took_answer(server, link, ask, number);
                 continue;
             }
             if kind != ITEM_BATCH && kind != ITEM_ENDED {
