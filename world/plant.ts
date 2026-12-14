@@ -9,14 +9,24 @@
 //        globalThis['Da' + 'te'], which the clock lint cannot see. Two processes must give lines
 //        that differ, and `--again` must be red by `same-bytes`.
 //
-//   node world/plant.ts RP7|RP8
+//
+// RP9 and RP5's 1a twin (spec/RECORDER.md 2.7, as built at R5), replay's own:
+//   RP9: 100 tapes of `base` seeds from 1 on, each with two neighbouring inputs swapped and its
+//        digests left in place, each replayed (world/replay.ts); at least one must differ, and
+//        the share is printed. No copy of the tree.
+//   RP5: a copy of the tree in which world/tape.ts, reading a trace after a trap, drops the step
+//        under way's record. The copy's `world/replay.ts --fault` must be red by `the trace
+//        replays with no fault`, and this tree's green.
+//
+//   node world/plant.ts RP5|RP7|RP8|RP9
 //       ends `ok plant <RP>: ...`, or `FAIL plant <RP>: ...` with the copy kept; exit 0 or 1,
 //       2 for a command it cannot run.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
-import { ROOT, modulePath } from './wasm.ts'
+import { rp9 } from './replay.ts'
+import { ROOT, loadModule, modulePath } from './wasm.ts'
 
 /** The site: the handle's `set`, as server/open.ts has it. */
 const SITE = "    set: (path, value, opts) => write(path, 'update', value, opts),\n"
@@ -34,22 +44,48 @@ const PLANTS: Readonly<Record<string, { set: string, top: string, twoSame: boole
 }
 const SEEDS = ['--config', 'base', '--seeds', '1..3']
 
+/** RP5's site: world/tape.ts reads the step under way's record from the room after a trap. */
+const RP5_SITE = '      if (room > before && mem[at + before] !== 0) {\n'
+const RP5 = { set: '      // RP5, planted: the step under way\'s record dropped.\n      if (room > before && mem[at + before] !== 0 && room < 0) {\n', top: '' }
+
 /**
  * A copy of the tree in the system's temporary folder: client/, server/, world/ and the ledger,
- * with `node_modules` linked, and the handle's `set` in server/open.ts made `plant.set`, with
- * `plant.top` at the file's end. Gives its folder.
+ * with `node_modules` linked, and the site in `file` (the handle's `set` in server/open.ts unless
+ * named) made `plant.set`, with `plant.top` at the file's end. Gives its folder.
  */
-export const copy = (name: string, plant: { set: string, top: string }): string => {
+export const copy = (name: string, plant: { set: string, top: string }, file = path.join('server', 'open.ts'), site = SITE): string => {
   const at = mkdtempSync(path.join(os.tmpdir(), `fero-${name}-`))
   for (const dir of ['client', 'server', 'world']) cpSync(path.join(ROOT, dir), path.join(at, dir), { recursive: true })
   mkdirSync(path.join(at, 'spec'))
   cpSync(path.join(ROOT, 'spec', 'ledger.json'), path.join(at, 'spec', 'ledger.json'))
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(at, 'node_modules'), 'dir')
-  const file = path.join(at, 'server', 'open.ts')
-  const text = readFileSync(file, 'utf8')
-  if (text.split(SITE).length !== 2) throw new Error(`the site is not once in server/open.ts: ${SITE.trim()}`)
-  writeFileSync(file, text.replace(SITE, plant.set) + plant.top)
+  const into = path.join(at, file)
+  const text = readFileSync(into, 'utf8')
+  if (text.split(site).length !== 2) throw new Error(`the site is not once in ${file}: ${site.trim()}`)
+  writeFileSync(into, text.replace(site, plant.set) + plant.top)
   return at
+}
+
+/** RP5's twin: the copy's fault check red with no fault, this tree's green. */
+const rp5 = (wasm: string): number => {
+  const at = copy('RP5', RP5, path.join('world', 'tape.ts'), RP5_SITE)
+  const fault = (root: string): { code: number | null, out: string } => {
+    const r = spawnSync(process.execPath, [path.join(root, 'world', 'replay.ts'), '--fault'], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
+    return { code: r.status, out: r.stdout + r.stderr }
+  }
+  const planted = fault(at), clean = fault(ROOT)
+  const red = planted.out.split('\n').find((l) => l.startsWith('FAIL replay fault: '))
+  if (planted.code !== 1 || red === undefined || !red.startsWith('FAIL replay fault: the trace replays with no fault')) {
+    console.log(`FAIL plant RP5: the copy's fault check was not red by a trace that replays with no fault: ${planted.out}; the copy is kept at ${at}`)
+    return 1
+  }
+  if (clean.code !== 0) {
+    console.log(`FAIL plant RP5: this tree's fault check is not green: ${clean.out}`)
+    return 1
+  }
+  rmSync(at, { recursive: true, force: true })
+  console.log(`ok plant RP5: the copy's fault check red, ${red.slice('FAIL replay fault: '.length).replace(/; trace: .*$/, '')}; this tree's green`)
+  return 0
 }
 
 /** The copy's runner, in a process of its own. */
@@ -60,14 +96,25 @@ export const run = (at: string, wasm: string, args: string[]): { code: number | 
 
 const seedLines = (out: string): string => out.split('\n').filter((l) => /^base \d+ /.test(l)).join('\n')
 
-export const main = (argv: readonly string[]): number => {
+export const main = async (argv: readonly string[]): Promise<number> => {
   const rp = argv[0] ?? ''
   const plant = PLANTS[rp]
-  if (plant === undefined || argv.length !== 1) {
-    process.stderr.write(`usage: node world/plant.ts ${Object.keys(PLANTS).join('|')}\n`)
+  if ((plant === undefined && rp !== 'RP5' && rp !== 'RP9') || argv.length !== 1) {
+    process.stderr.write(`usage: node world/plant.ts RP5|${Object.keys(PLANTS).join('|')}|RP9\n`)
     return 2
   }
   const wasm = modulePath()
+  if (rp === 'RP5') return rp5(wasm)
+  if (rp === 'RP9') {
+    const r = await rp9(loadModule(wasm))
+    if (r.differ === 0) {
+      console.log(`FAIL plant RP9: no replay of ${r.tapes} tapes with two neighbouring inputs swapped differs`)
+      return 1
+    }
+    console.log(`ok plant RP9: ${r.differ} of ${r.tapes} tapes differ (${r.faults} by a fault), from ${r.seeds} seeds of base`)
+    return 0
+  }
+  if (plant === undefined) return 2
   const at = copy(rp, plant)
   const fail = (why: string): number => {
     console.log(`FAIL plant ${rp}: ${why}; the copy is kept at ${at}`)
@@ -90,5 +137,5 @@ export const main = (argv: readonly string[]): number => {
 }
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(ROOT, 'world', 'plant.ts')) {
-  process.exitCode = main(process.argv.slice(2))
+  process.exitCode = await main(process.argv.slice(2))
 }
