@@ -167,6 +167,8 @@ export class Issuer {
   readonly #outs = new Map<number, Map<number, Out>>()
   /** Per source slot, the newest record queued, for `derive-loop.5`'s off form. */
   readonly #queued = new Map<number, number>()
+  /** Per source slot, the last record this life ran of it: what a caught-up pass names there. */
+  readonly #ran = new Map<number, number>()
   #rec: Rec | null = null
   /** The error the life ended with, once it has. */
   #stopped: { e: unknown } | null = null
@@ -356,7 +358,9 @@ export class Issuer {
 
   /**
    * Record `q` of source slot `s` has run: `fn` settled and its joins were answered. A pass then
-   * sends the bare marks it is due (2.5; pick 9 of 6.1).
+   * sends the bare marks it is due (2.5; pick 9 of 6.1): for `s`, and once the reader is caught
+   * up, for every source slot this life ran a record of, each at the last record it ran (amended
+   * at R4b: 2.5 says per `(s, o)`, so a slot whose last record ran while behind is marked too).
    */
   ran(s: number, q: number, caughtUp: boolean): void {
     if (this.#stopped !== null) return
@@ -365,8 +369,12 @@ export class Issuer {
       if (out.wrote === q) out.since = 0
       else out.since++
     }
+    this.#ran.set(s, q)
     // Off, no bare marks.
-    rule('derive-loop.4', () => { this.#pass(s, q, caughtUp) })
+    rule('derive-loop.4', () => {
+      this.#pass(s, q, caughtUp)
+      if (caughtUp) for (const [t, r] of this.#ran) if (t !== s) this.#pass(t, r, true)
+    })
   }
 
   /** The bare marks due for source slot `s` after record `q`. */

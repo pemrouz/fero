@@ -494,6 +494,22 @@ test('caught up, a record that wrote nothing to a joined slot or home gives each
   assert.deepEqual(l.ends, [])
 })
 
+test('once caught up, every source slot this life ran gets its bare marks, each at its last record, not the last record\'s slot alone (derive-loop.4; 2.5)', async () => {
+  const l = await life({ joined: [[1, O0], [2, O1]] })
+  // Slot 1's last record runs while the reader is behind: nothing is due yet.
+  l.iss.ran(1, 3, false)
+  await go(l.s)
+  assert.deepEqual(sent(l.s), [])
+  // Slot 2's record runs with the queue empty: both slots' idle outputs get their marks.
+  l.iss.ran(2, 5, true)
+  await go(l.s)
+  const got = sent(l.s).map((x) => [x[0], x[1], x[2], x[3]])
+  const want = [['bare', HOME, 5n * 256n + 255n, sid(H, 2)], ['bare', O1, 5n * 256n + 255n, sid(H, 2)], ['bare', HOME, 3n * 256n + 255n, sid(H, 1)], ['bare', O0, 3n * 256n + 255n, sid(H, 1)]]
+  const key = (x: unknown[]): string => x.map(String).join()
+  assert.deepEqual(got.map(key).sort(), want.map(key).sort())
+  assert.deepEqual(l.ends, [])
+})
+
 test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4; pick 9)', async () => {
   const l = await life({ joined: [[1, O0]] })
   for (let q = 1; q < BARE_EVERY; q++) l.iss.ran(1, q, false)
