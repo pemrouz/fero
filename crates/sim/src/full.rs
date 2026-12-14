@@ -119,6 +119,8 @@ pub struct FullConfig {
     pub heal_ticks: u32,
     /// Whether client 1 sends the scripted frames once a seed.
     pub scripted: bool,
+    /// `flow`'s ring cap, in bytes, unless a dial sets another.
+    pub ring_cap: u64,
 }
 
 impl FullConfig {
@@ -145,6 +147,7 @@ impl FullConfig {
         },
         heal_ticks: 300,
         scripted: true,
+        ring_cap: kernel::flow::RING_CAP,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -170,6 +173,7 @@ impl FullConfig {
         },
         heal_ticks: 300,
         scripted: false,
+        ring_cap: kernel::flow::RING_CAP,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -188,8 +192,26 @@ impl FullConfig {
     /// one name outside Rust (the deriver's page, 5.1).
     pub const TWO: FullConfig = FullConfig { name: "two", ..FullConfig::BASE };
 
+    /// `behind`, `cut` and `cut-one`: `derive` with `flow`'s ring at 8 KB,
+    /// where the deriver pauses past the ring outside Rust; in the two cut
+    /// rows the runner has the world cut the source's log (the deriver's
+    /// page 5.1, R4c's picks 2 to 4).
+    pub const BEHIND: FullConfig = FullConfig { name: "behind", ring_cap: 8 << 10, ..FullConfig::BASE };
+    /// See [`FullConfig::BEHIND`].
+    pub const CUT: FullConfig = FullConfig { name: "cut", ring_cap: 8 << 10, ..FullConfig::BASE };
+    /// See [`FullConfig::BEHIND`].
+    /// `cut-one` crashes as `crash` does, so its lives run records again
+    /// (R4c's amendment 1: at `derive`'s rate no write was told
+    /// `skipped`).
+    pub const CUT_ONE: FullConfig = FullConfig {
+        name: "cut-one",
+        ring_cap: 8 << 10,
+        chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos },
+        ..FullConfig::BASE
+    };
+
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 5] = ["base", "solo", "derive", "crash", "two"];
+    pub const ALL: [&'static str; 8] = ["base", "solo", "derive", "crash", "two", "behind", "cut", "cut-one"];
 
     /// A configuration by its name.
     #[must_use]
@@ -200,6 +222,9 @@ impl FullConfig {
             "derive" => Some(FullConfig::DERIVE),
             "crash" => Some(FullConfig::CRASH),
             "two" => Some(FullConfig::TWO),
+            "behind" => Some(FullConfig::BEHIND),
+            "cut" => Some(FullConfig::CUT),
+            "cut-one" => Some(FullConfig::CUT_ONE),
             _ => None,
         }
     }
@@ -283,7 +308,7 @@ enum In {
     LinkDown { link: u32 },
     Frame { link: u32, bytes: Vec<u8> },
     Raft { resource: [u8; 16], group: u16, fact: RaftFact },
-    LogFrom { link: u32, sub: u64, first: u64 },
+    LogFrom { link: u32, sub: u64, first: u64, cut: Vec<(u16, u64)> },
     Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64 },
 }
 
@@ -348,6 +373,13 @@ pub struct Counters {
     pub local_batches: u64,
     pub local_ends: u64,
     pub heal: u64,
+    /// Crashes of a server whose copy of a `totals` group led with a
+    /// marked record on its disk past its commit index (the deriver's R4c
+    /// pick 8, count a).
+    pub marked_tail_kills: u64,
+    /// `Past`s of `orders` given to local readers' feeds (count i of R4c's
+    /// pick 8).
+    pub pasts: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -359,6 +391,18 @@ pub enum Refusal {
     Bytes(String),
 }
 
+/// One group's cut of its log by the world (the deriver's R4c pick 4): a
+/// reader below the ring is fed from the index after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogCut {
+    /// The group's number.
+    pub group: u16,
+    /// The last index cut.
+    pub index: u64,
+    /// Each slot's last sequence among the records up to `index`, by slot.
+    pub at: Vec<(u16, u64)>,
+}
+
 /// The world.
 #[derive(Debug)]
 pub struct FullWorld {
@@ -368,6 +412,9 @@ pub struct FullWorld {
     servers: Vec<Srv>,
     journals: Vec<Journal>,
     disks: Disks,
+    /// The world's cuts of logs, by resource and group (the deriver's R4c
+    /// pick 4).
+    cuts: BTreeMap<([u8; 16], u16), LogCut>,
     links: BTreeMap<u32, Link>,
     next_link: u32,
     clients: Vec<Cli>,
@@ -416,12 +463,13 @@ impl FullWorld {
             servers: Vec::new(),
             journals: Vec::new(),
             disks: Disks::default(),
+            cuts: BTreeMap::new(),
             links: BTreeMap::new(),
             next_link: 0,
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: Dials::default(),
+            dials: Dials { ring_cap: cfg.ring_cap, ..Dials::default() },
             plant: None,
             trap: vec![0; ix(TRAP_ROW * MAX_SERVERS)],
             every: Some(1),
@@ -735,6 +783,11 @@ impl FullWorld {
                 Some(i) => {
                     if let In::Past { batch, .. } = &i {
                         self.servers[ix(server)].past_run += len64(batch);
+                        let mut keys = wire::value::Keys::default();
+                        let orders = resource_id(PROJECT, "orders");
+                        if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
+                            self.counters.pasts += 1;
+                        }
                     }
                     self.counters.feeds += 1;
                     i
@@ -761,7 +814,13 @@ impl FullWorld {
         let node = s.node.as_ref()?;
         for f in node.feeds() {
             if f.owed {
-                return Some(In::LogFrom { link: f.link, sub: f.sub, first: 1 });
+                // The world's cut of the group's log, if any (the deriver's R4c pick 4).
+                let (first, cut) = s
+                    .numbers
+                    .get(&f.resource)
+                    .and_then(|id| self.cuts.get(&(*id, f.group)))
+                    .map_or((1, Vec::new()), |c| (c.index + 1, c.at.clone()));
+                return Some(In::LogFrom { link: f.link, sub: f.sub, first, cut });
             }
             let Some(next) = f.next.filter(|n| *n < f.to) else { continue };
             let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
@@ -785,9 +844,11 @@ impl FullWorld {
                 self.node_step(server, NodeIn::Frame { link, bytes: &bytes }, room_for(len64(&bytes)), out);
             }
             In::Raft { resource, group, fact } => self.fact(server, resource, group, &fact, out),
-            In::LogFrom { link, sub, first } => {
-                let read = LogRead::From { first, cut: &[] };
-                self.node_step(server, NodeIn::Log { link, sub, read }, 64, out);
+            In::LogFrom { link, sub, first, cut } => {
+                // A cut's positions go on the tape with it: a slot and a sequence each.
+                let room = 64 + 16 * u64::try_from(cut.len()).expect("a count fits 64 bits");
+                let read = LogRead::From { first, cut: &cut };
+                self.node_step(server, NodeIn::Log { link, sub, read }, room, out);
             }
             In::Past { link, sub, index, batch, chain } => {
                 let read = LogRead::Past { index, batch: &batch, chain };
@@ -1554,10 +1615,146 @@ impl FullWorld {
         Ok(())
     }
 
+    /// Cuts the log of each group of resource `name` as a reader below the
+    /// ring sees it (the deriver's R4c pick 4): at the lowest applied index
+    /// over the copies that are up, with each slot's last sequence among
+    /// the records up to it. Every `LogFrom` the world gives a feed of the
+    /// group from then on names the index after it and those positions;
+    /// Raft's log and the disks keep their entries. A group's cut never
+    /// moves down. Gives each group's cut: its number, its cut index and
+    /// its positions.
+    ///
+    /// # Errors
+    /// What is missing, in words: no copy of the resource up, or an entry
+    /// at or below the cut its disk lacks or that does not read.
+    pub fn cut_log(&mut self, name: &str) -> Result<Vec<LogCut>, String> {
+        let id = resource_id(PROJECT, name);
+        let mut low: BTreeMap<u16, (u64, u32)> = BTreeMap::new();
+        for (k, s) in self.servers.iter().enumerate() {
+            for c in &s.copies {
+                let (r, g) = c.group();
+                if r != id {
+                    continue;
+                }
+                let server = u32::try_from(k).expect("a server number fits 32 bits");
+                let e = low.entry(g).or_insert((c.applied(), server));
+                if c.applied() < e.0 {
+                    *e = (c.applied(), server);
+                }
+            }
+        }
+        if low.is_empty() {
+            return Err(format!("no copy of {name} is up"));
+        }
+        let mut made = Vec::new();
+        for (g, (index, server)) in low {
+            // A copy back from a crash may have applied less: the cut it had stays.
+            if let Some(had) = self.cuts.get(&(id, g)).filter(|c| c.index >= index) {
+                made.push(had.clone());
+                continue;
+            }
+            let disk = self.disks.get(server, id, g).ok_or_else(|| format!("group {g} of {name} has no disk"))?;
+            let mut at: BTreeMap<u16, u64> = BTreeMap::new();
+            let mut keys = wire::value::Keys::default();
+            for i in 1..=index {
+                let e = disk.entry(i).ok_or_else(|| format!("group {g} of {name}: the disk lacks index {i}"))?;
+                if e.data.is_empty() {
+                    continue;
+                }
+                let b = wire::batch::read(&e.data, &mut keys)
+                    .map_err(|r| format!("group {g} of {name}: index {i} does not read: {r:?}"))?;
+                for r in b.records() {
+                    if let Some(slot) = record_slot(&r) {
+                        at.insert(slot, r.seq);
+                    }
+                }
+            }
+            let cut = LogCut { group: g, index, at: at.into_iter().collect() };
+            self.cuts.insert((id, g), cut.clone());
+            made.push(cut);
+        }
+        Ok(made)
+    }
+
+    /// The committed entries of group `group` of resource `name` from
+    /// index `from`, as the copy whose disk holds the highest commit index
+    /// has them (the deriver's R4c pick 5): each batch's bytes into `out`,
+    /// cleared first. Gives that commit index; entries past it are not
+    /// given.
+    ///
+    /// # Errors
+    /// What is missing, in words: no disk of the group, or an entry at or
+    /// below the commit index its disk lacks.
+    pub fn committed(&self, name: &str, group: u16, from: u64, out: &mut Vec<u8>) -> Result<u64, String> {
+        out.clear();
+        let id = resource_id(PROJECT, name);
+        let mut best: Option<(u64, u32)> = None;
+        for server in 0..self.cfg.servers {
+            if let Some(d) = self.disks.get(server, id, group) {
+                let (_, commit) = d.hard();
+                if best.is_none_or(|(c, _)| commit > c) {
+                    best = Some((commit, server));
+                }
+            }
+        }
+        let Some((commit, server)) = best else { return Ok(0) };
+        let disk = self.disks.get(server, id, group).ok_or_else(|| format!("group {group} of {name} has no disk"))?;
+        for index in from.max(1)..=commit {
+            let e =
+                disk.entry(index).ok_or_else(|| format!("group {group} of {name}: the disk lacks index {index}"))?;
+            out.extend_from_slice(&e.data);
+        }
+        Ok(commit)
+    }
+
+    /// Whether a copy of a `totals` group on `server` leads with a marked
+    /// record on its disk past its commit index (count a of R4c's pick 8).
+    fn marked_tail(&self, server: u32) -> bool {
+        let id = resource_id(PROJECT, "totals");
+        let mut keys = wire::value::Keys::default();
+        for c in &self.servers[ix(server)].copies {
+            let (r, g) = c.group();
+            if r != id || !c.leads() {
+                continue;
+            }
+            let Some(disk) = self.disks.get(server, id, g) else { continue };
+            let (_, commit) = disk.hard();
+            for e in disk.entries_from(commit + 1) {
+                let Ok(b) = wire::batch::read(&e.data, &mut keys) else { continue };
+                if b.records().any(|r| record_marked(&r)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The open asks the monitors still hold, for the end of a seed.
     #[must_use]
     pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {
         (0..self.cfg.servers).flat_map(|s| self.monitor.open_asks(s).into_iter().map(move |(l, n)| (s, l, n))).collect()
+    }
+}
+
+/// A record's slot: its key's, or a bare mark's output slot; none for a
+/// kind a reader skips.
+fn record_slot(r: &wire::record::Record<'_>) -> Option<u16> {
+    use wire::record::Body;
+    match r.body {
+        Body::Change { change, .. } => Some(change.slot(wire::slot::SLOT_MASK)),
+        Body::Outcome { row, .. } => row.slot(wire::slot::SLOT_MASK),
+        Body::Mark { slot, .. } => Some(slot),
+        Body::Skipped { .. } => None,
+    }
+}
+
+/// Whether a record is on a deriver reader's stream: a marked write's, a
+/// marked refusal's or a bare mark.
+fn record_marked(r: &wire::record::Record<'_>) -> bool {
+    use wire::record::Body;
+    match r.body {
+        Body::Change { numbers, .. } | Body::Outcome { numbers, .. } | Body::Mark { numbers, .. } => numbers.is_mark(),
+        Body::Skipped { .. } => false,
     }
 }
 
@@ -1697,6 +1894,7 @@ impl World for FullWorld {
         self.journals.clear();
         self.journals.resize_with(ix(self.cfg.servers), Journal::default);
         self.disks.clear();
+        self.cuts.clear();
         self.links.clear();
         self.next_link = 0;
         self.clients.clear();
@@ -1797,6 +1995,9 @@ impl World for FullWorld {
 
     fn crash(&mut self, server: u32) {
         self.counters.crashes += 1;
+        if self.marked_tail(server) {
+            self.counters.marked_tail_kills += 1;
+        }
         // A client hears at once; a peer only after `HALF_OPEN_TICKS`, so a
         // restart that dials again finds the old link still up there.
         let mine: Vec<u32> = self
@@ -2385,5 +2586,57 @@ mod tests {
         let t = w.tape(0, w.life(0));
         let header = len64(t);
         assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
+    }
+
+    /// The deriver's R4c pick 4 and 5: a cut sits at or below every copy
+    /// up, its positions are the last sequences of the committed entries up
+    /// to it, a second cut never moves it down, and the committed read
+    /// gives the entries the cut covers.
+    #[test]
+    fn a_cut_sits_below_every_copy_up_and_never_moves_down() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(3, cfg.chaos);
+        d.reset(3);
+        d.run_to_end(&mut e);
+        heal(&mut e, &mut d);
+        let id = resource_id(PROJECT, "orders");
+        let cuts = e.world_mut().cut_log("orders").expect("a cut of orders");
+        assert_eq!(cuts.iter().map(|c| c.group).collect::<Vec<_>>(), [0, 1], "a cut of each group");
+        for c in &cuts {
+            assert!(c.index > 0, "group {}: the seed committed entries", c.group);
+            for s in &e.world().servers {
+                for copy in s.copies.iter().filter(|x| x.group() == (id, c.group)) {
+                    assert!(copy.applied() >= c.index, "group {}: a copy up below the cut", c.group);
+                }
+            }
+            let mut out = Vec::new();
+            let commit = e.world().committed("orders", c.group, 1, &mut out).expect("its committed entries");
+            assert!(commit >= c.index);
+            // Healed, every copy has applied the commit: the cut is at it, and
+            // its positions are those of every committed record.
+            assert_eq!(commit, c.index, "group {}: healed, the cut is at the commit", c.group);
+            let mut at = BTreeMap::new();
+            let (mut keys, mut rest) = (wire::value::Keys::default(), &out[..]);
+            while !rest.is_empty() {
+                let len =
+                    usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("4 bytes"))).expect("a length");
+                let b = wire::batch::read(&rest[..len], &mut keys).expect("a batch reads");
+                for r in b.records() {
+                    if let Some(slot) = record_slot(&r) {
+                        at.insert(slot, r.seq);
+                    }
+                }
+                rest = &rest[len..];
+            }
+            assert!(!c.at.is_empty(), "group {}: its cut names positions", c.group);
+            assert_eq!(c.at, at.into_iter().collect::<Vec<_>>(), "group {}: the cut's positions", c.group);
+        }
+        assert_eq!(e.world_mut().cut_log("orders").expect("again"), cuts, "a second cut of a world that has not moved");
+        let low = cuts[0].index;
+        e.world_mut().cuts.insert((id, 0), LogCut { group: 0, index: low + 1_000, at: vec![(7, 9)] });
+        let again = e.world_mut().cut_log("orders").expect("again");
+        assert_eq!(again[0], LogCut { group: 0, index: low + 1_000, at: vec![(7, 9)] }, "a cut never moves down");
     }
 }
