@@ -5,7 +5,8 @@
 // A line is `{ process, type, f, key, value, version, stream, slot, number, at }`: `process` the
 // client's endpoint, `key` the row, `at` the world's tick. A write is `invoke` when its handle
 // is made, with its attempt's stream (16 hex digits), slot and number, `value` the value set and
-// `version` its guard's; `f` is `cas` with a guard, else `write`. Then `ok` with its version, or
+// `version` its guard's; `f` is `remove` for a remove (`churn`, value null), `cas` with a guard,
+// else `write`. Then `ok` with its version, or
 // `fail` (outcome `refused`) or `info` (outcome `unknown`) with the code, when the app's
 // reaction reads it. A read is `f: 'read'`, its `ok` with the value. A callback is `{ process,
 // type: 'commit', positions, at }`, `positions` the slots its run moved, each with its epoch and
@@ -72,7 +73,8 @@ export interface WriteOp {
   readonly resource: string
   readonly row: string
   readonly slot: number
-  readonly value: number
+  /** The value set, or undefined for a remove (`churn`, C9a's pick 2). */
+  readonly value: number | undefined
   /** Its guard's version, as text, or null with none. */
   readonly guard: string | null
   /** Its attempt's stream and number; null when it was refused at issue and no attempt was made. */
@@ -149,6 +151,9 @@ const valueOf = (x: unknown): unknown => (typeof x === 'number' && Number.isNaN(
 
 const hex = (n: bigint): string => n.toString(16).padStart(16, '0')
 
+/** A write's `f`: `remove`, else `cas` with a guard, else `write`. */
+const fOf = (op: WriteOp): string => (op.value === undefined ? 'remove' : op.guard === null ? 'write' : 'cas')
+
 /** A call's line, in a write's order of fields: its path as the key, the method and argument or its end as the value. */
 const callLine = (op: CallOp, type: string, value: unknown, at: number): Line => ({
   process: op.process, type, f: 'call', key: op.row === null ? op.resource : `${op.resource}/${op.row}`, value, version: null,
@@ -185,7 +190,7 @@ export class History {
     const op: WriteOp = { ...w, invoked: this.at, answer: null, answered: null, reactions: 0 }
     this.writes.push(op)
     this.#lines.push({
-      process: op.process, type: 'invoke', f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, value: valueOf(op.value),
+      process: op.process, type: 'invoke', f: fOf(op), key: `${op.resource}/${op.row}`, value: valueOf(op.value),
       version: op.guard, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: op.invoked,
     })
     return op
@@ -196,7 +201,7 @@ export class History {
     if (op.answer !== null) return
     op.answer = answer
     op.answered = this.at
-    const base = { process: op.process, f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
+    const base = { process: op.process, f: fOf(op), key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
     if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), version: answer.text })
     else this.#lines.push({ ...base, type: answer.outcome === 'unknown' ? 'info' : 'fail', value: answer.code, version: null })
   }

@@ -13,7 +13,7 @@ import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { codeName } from '../client/src/error.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
-import { type CallbackOp, type CallOp, type History, type Place } from './history.ts'
+import { type CallbackOp, type CallOp, type History, type Place, type WriteOp } from './history.ts'
 import { type CallTrips, type Subscription, type Watch, callKey, isStill } from './watch.ts'
 
 /** A red: its monitor, the tick it names where it has one, and its text. */
@@ -118,8 +118,9 @@ const f02 = (v: SeedView): void => {
         if (r.kind !== 'change' && r.kind !== 'outcome') continue
         const id = `${r.stream}/${r.slot}/${big(r.number)}`
         const what = `${res} group ${log.group} record ${r.at}`
-        // A call's take record applies its attempt as a change does (C8's pick 3).
-        if (r.kind === 'change' || isTake(r)) {
+        // A call's take record applies its attempt as a change does (C8's pick 3), and so does a
+        // remove of nothing's record (`judged-writes.4`; C9a's `churn`).
+        if (r.kind === 'change' || isTake(r) || isNothing(r)) {
           const was = changed.get(id)
           if (was !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
           const no = refused.get(id)
@@ -140,7 +141,7 @@ const f02 = (v: SeedView): void => {
     if (a.done) {
       const r = a.version.epoch === 0 ? fold.at(w.slot, a.version.seq) : undefined
       const holds = r !== undefined && r.kind === 'change' && r.stream === w.stream && big(r.number) === w.number && r.row === w.row && same(r.value, w.value)
-      if (!holds) {
+      if (!holds && !(w.value === undefined && removedNothing(fold, w, a.version))) {
         const there = r === undefined ? 'no record' : `a ${r.kind} of row ${r.row} to ${show(r.value)} (stream ${r.stream?.toString(16)}, number ${r.number})`
         throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} of ${w.value} told done at ${a.text}, where the log holds ${there}`)
       }
@@ -153,6 +154,24 @@ const f02 = (v: SeedView): void => {
 
 /** Whether a record is a call's take record: an outcome with no change, the call taken (the kernel's DESIGN 2.5). */
 export const isTake = (r: Rec): boolean => r.record.body.kind === 'outcome' && r.record.body.outcome.kind === 'call-taken'
+
+/** A remove of nothing's record: an outcome with no change, logged so its writer's numbers hold (`judged-writes.4`). */
+const isNothing = (r: Rec): boolean => r.record.body.kind === 'outcome' && r.record.body.outcome.kind === 'nothing'
+
+/**
+ * F-02 for a remove told `done` with no change at its version (C9a, `churn`): a remove of a row
+ * not there is logged as a record with no change and answered with the row's version as it stood
+ * (the kernel's judge, `judged-writes.4`). So its attempt has that record, and the version told is
+ * that of the row's last change before it, or 0 when it had none.
+ */
+const removedNothing = (fold: Fold, w: WriteOp, v: Parts): boolean => {
+  const recs = fold.bySlot.get(w.slot) ?? []
+  const at = recs.find((x) => isNothing(x) && x.stream === w.stream && big(x.number) === w.number && x.row === w.row)
+  if (at === undefined) return false
+  let seq = 0
+  for (const x of recs) if (x.seq < at.seq && x.kind === 'change' && x.row === w.row) seq = x.seq
+  return v.epoch === 0 && v.seq === seq
+}
 
 /**
  * F-02's call half (C8's pick 3), over each group's committed log: a call told `done` or `threw`
@@ -391,7 +410,7 @@ export const behindOf = (fold: Fold, f: Final): string | null => {
   return null
 }
 
-/** TEST-13's fast check: of two writes to a row told `done`, one answered before the other was invoked has the lower version. */
+/** TEST-13's fast check: of two writes to a row told `done`, one answered before the other was invoked has the lower version, or, both removes, the same. */
 const realTime = (v: SeedView): void => {
   const rows = new Map<string, typeof v.history.writes>()
   for (const w of v.history.writes) {
@@ -406,7 +425,10 @@ const realTime = (v: SeedView): void => {
       for (const b of list) {
         if (a === b || a.answered === null || !(a.answered < b.invoked)) continue
         const va = (a.answer as { version: Parts, text: string }), vb = (b.answer as { version: Parts, text: string })
-        if (!past(vb.version, va.version)) {
+        // A remove of nothing is told the version the row stood at (`judged-writes.4`), so a remove
+        // after a remove may be told the same one (C9a, `churn`).
+        const nothing = a.value === undefined && b.value === undefined && vb.version.epoch === va.version.epoch && vb.version.seq === va.version.seq
+        if (!past(vb.version, va.version) && !nothing) {
           throw new MonitorRed('TEST-13', b.process, b.answered, `a write to ${b.resource} row ${b.row} invoked at tick ${b.invoked} is done at ${vb.text}, not past ${va.text}, told at tick ${a.answered} to client ${a.process}`)
         }
       }
@@ -421,8 +443,12 @@ const mono = (v: SeedView): void => {
     const fold = foldOf(v, r.resource)
     const value = r.answer.value
     const floor = r.floor
-    const vs = (fold.rows.get(r.row) ?? []).filter((x) => floor === null || x.seq >= floor.seq)
-    const fits = (floor === null && value === undefined) || vs.some((x) => same(x.value, value))
+    const all = fold.rows.get(r.row) ?? []
+    const vs = all.filter((x) => floor === null || x.seq >= floor.seq)
+    // The row as it stood at the floor counts too: a remove of nothing tells the version the row
+    // stood at, 0 before its first change, where it is absent (`judged-writes.4`; C9a, `churn`).
+    const at = floor === null ? undefined : all.filter((x) => x.seq <= floor.seq).at(-1)
+    const fits = (floor === null ? value === undefined : same(at?.value, value)) || vs.some((x) => same(x.value, value))
     if (!fits) {
       throw new MonitorRed('M-mono', r.process, r.answered, `a read of ${r.resource} row ${r.row} gave ${show(value)}, which no version at or past ${floor === null ? 'the start' : `sequence ${floor.seq}`} holds`)
     }

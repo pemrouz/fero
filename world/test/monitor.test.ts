@@ -40,6 +40,11 @@ const refusal = (seq: number, stream: bigint, number: number, row: string, code:
   body: { kind: 'outcome', numbers: { stream, number, floor: 0 }, rows: [row], outcome: { kind: 'refusal', code } },
 })
 
+const nothing = (seq: number, stream: bigint, number: number, row: string): LogRecord => ({
+  seq, more: NONE, tail: NONE,
+  body: { kind: 'outcome', numbers: { stream, number, floor: 0 }, rows: [row], outcome: { kind: 'nothing' } },
+})
+
 interface BatchIn { base?: number, time: number, records: LogRecord[], group?: number, resource?: Uint8Array }
 
 /** One group's committed batches as `full_log` gives them, one after another. */
@@ -588,4 +593,41 @@ test('CL7: a still call with two copies is red; one answered retry first, or who
   assert.deepEqual(checkSeed(callSeed({ frames: lost })), { calls: 3, still: 2, copies: 2 })
   // A link down after the answer leaves it still.
   assert.deepEqual(checkSeed(callSeed({ frames: (w, h) => { callFrames(w, h); w.down(2) } })), { calls: 3, still: 3, copies: 3 })
+})
+
+// C9a's `churn` (client DESIGN 2.18): a remove of a row not there is logged as a record with no
+// change and told done at the row's version as it stood (`judged-writes.4`), 0 before its first
+// change. Two such removes of p4, then a read of p4 from that floor, absent.
+const S3 = 0x0abc_def0_1234n
+const NOTHING: BatchIn = { time: 1030, records: [nothing(1, S3, 1, 'p4'), nothing(2, S3, 2, 'p4')] }
+const removes = (told: [number, number] = [0, 0], read: unknown = undefined, g0: BatchIn[] = [...G0, NOTHING]): SeedView => seed({
+  g0,
+  frames: (w, h) => {
+    seedFrames(w, h)
+    h.at = 30
+    w.handed(1, frame(delta(1, [at(P4, 2)], [{ timeStep: 20, records: NOTHING.records }])))
+  },
+  history: (h) => {
+    h.at = 24
+    const a = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p4', slot: P4, value: undefined, guard: null, stream: S3, number: 1n })
+    h.at = 26
+    h.answerWrite(a, { done: true, version: parts(told[0]), text: v(told[0]) })
+    h.at = 27
+    const b = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p4', slot: P4, value: undefined, guard: null, stream: S3, number: 2n })
+    const r = h.invokeRead({ process: PROCESS, resource: 'orders', row: 'p4', slot: P4, floor: parts(told[0]) })
+    h.at = 30
+    h.answerWrite(b, { done: true, version: parts(told[1]), text: v(told[1]) })
+    h.at = 31
+    h.answerRead(r, { ok: true, value: read })
+  },
+  finals: [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt({ [P3]: 2, [P0]: 2, [P4]: 2 }) }],
+})
+
+test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes two at one version, M-mono reads the row absent at version 0', () => {
+  checkSeed(removes())
+  // Told a version the row never stood at; or with no record of its own in the log.
+  red(removes([1, 1]), 'F-02', /row p4 of undefined told done at .*, where the log holds a outcome of row p4/)
+  red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of undefined told done/)
+  // A read from that floor that gives a value no version of p4 holds.
+  red(removes([0, 0], 5), 'M-mono', /read of orders row p4 gave 5/)
 })
