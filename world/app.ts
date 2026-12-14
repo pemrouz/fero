@@ -18,15 +18,15 @@ import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/write.ts'
-import { Reader, Writer } from '../client/src/codec/num.ts'
+import { type Writer } from '../client/src/codec/num.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putText } from '../client/src/codec/text.ts'
-import { FORMAT } from '../client/src/codec/cursor.ts'
-import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
-import { type Parts, putPosition, readPosition, readVersionText } from '../client/src/codec/version.ts'
+import { slotOfText } from '../client/src/codec/slot.ts'
+import { type Parts, putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { seeded } from '../client/src/world.ts'
-import { type History, Place, type ReadOp, type WriteOp } from './history.ts'
+import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
 import { past } from './log.ts'
+import { type Final, insideFault, rywFault } from './monitor.ts'
 import { PARTS } from './wasm.ts'
 
 /** A seeded draw of whole numbers. */
@@ -58,36 +58,15 @@ interface Write {
 /** The row of client 1's partition link on `orders`: `p3`, in group 0. */
 const PART_LINK = 'p3'
 
-/** The block of codes fero acts on by itself, which never reach app code (M-inside). */
-const INSIDE = new Set(['no-leader', 'moved', 'retry', 'end', 'gap', 'stale-attempt', 'empty'])
-
-/**
- * A cursor's text read as a place: each slot's position. It reads SHAPES 3.3's fields one by one
- * with the codec's own readers, strictly, as `readCursor` does, but puts each position straight
- * in the place: a whole link's cursor names 4,096 slots at each callback.
- */
-export const placeOfCursor = (text: string): Place => {
-  const bytes = new Uint8Array(Buffer.from(text, 'base64url'))
-  const r = new Reader(bytes)
-  if (r.u8() !== FORMAT) throw new Error('a cursor of a format other than 1')
-  r.take(16)
-  r.varintOrBig()
-  const count = r.varintOrBig()
-  if (count > SLOTS) throw new Error(`a cursor of ${count} slots`)
-  const m = new Place()
-  const at: Parts = { epoch: 0, seq: 0 }
-  let last = -1
-  for (let k = 0; k < count; k++) {
-    const slot = r.u16()
-    if (slot >= SLOTS || slot <= last) throw new Error(`a cursor's slot ${slot} after ${last}`)
-    last = slot
-    m.set(slot, readPosition(r, at))
-  }
-  if (r.at !== bytes.length) throw new Error('a cursor with bytes after its slots')
-  return m
+/** A link's value as rows: a whole link's object, or a partition's row, absent when undefined. */
+const rowsOf = (part: string | null, value: unknown): Map<string, unknown> => {
+  if (part !== null) return value === undefined ? new Map() : new Map([[part, value]])
+  const rows = new Map<string, unknown>()
+  for (const k of Object.keys(value as object)) rows.set(k, (value as Record<string, unknown>)[k])
+  return rows
 }
 
-/** What the app reads of a whole link's handle. */
+/** What the app reads of a link's handle. */
 interface Link { readonly value: unknown, readonly cursor: string }
 
 /** A commit as a callback is handed it (client/src/fold.ts's `Commit`). */
@@ -134,6 +113,8 @@ export class App {
 
   /** Client 0's connect to `orders`: none yet, made and its first call not yet come, or called. */
   #connect: 'none' | 'made' | 'called' = 'none'
+  /** Client 1's connect to its partition: none yet, made and its first call not yet come, or called. */
+  #partConnect: 'none' | 'made' | 'called' = 'none'
 
   constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History) {
     this.#index = index
@@ -235,48 +216,53 @@ export class App {
    * `refused` or `unknown`, its hint a text that is not empty. Gives whether it is one.
    */
   #inside(e: unknown, what: string): boolean {
-    if (!(e instanceof FeroError)) {
-      this.fault ??= `monitor: M-inside: client ${this.#process}: ${what} failed with no FeroError: ${String(e)}`
-      return false
-    }
-    if (INSIDE.has(e.code) || (e.outcome !== 'refused' && e.outcome !== 'unknown') || typeof e.hint !== 'string' || e.hint === '') {
-      this.fault ??= `monitor: M-inside: client ${this.#process}: ${what} failed with code ${e.code}, outcome ${e.outcome}, hint ${JSON.stringify(e.hint)}`
-    }
-    return true
+    const fe = e instanceof FeroError ? e : null
+    const red = insideFault(this.#process, { isFeroError: fe !== null, code: fe?.code, outcome: fe?.outcome, hint: fe?.hint, text: String(e) }, what)
+    if (red !== null) this.fault ??= red
+    return fe !== null
   }
 
   /**
    * M-ryw: a write told `done` where a selection here holds its row finds that selection's place
-   * at or past its version, and the whole link's cursor too, as app code reads it.
+   * at or past its version, and the cursor of the link app code holds over the row too (client
+   * 0's whole link, or client 1's partition link on its row), as app code reads it.
    */
   #ryw(name: string, key: string, v: Parts, text: string): void {
     const slot = slotOfText(key)
-    const held = this.#client.reads.heldAt(name, slot, key)
-    if (held === null || held.at === null) return
-    if (past(v, held.at)) {
-      this.fault ??= `monitor: M-ryw: client ${this.#process}: a write to ${name} row ${key} told done at ${text}, where the selection holding it is at sequence ${held.at.seq}`
-      return
+    const held = this.#client.reads.heldAt(name, slot, key)?.at ?? null
+    const over = name !== 'orders' ? null : this.#index === 0 ? this.#link : key === PART_LINK ? this.#part : null
+    let link: { what: string, at: Parts | undefined } | null = null
+    if (held !== null && over !== null) {
+      const what = this.#index === 0 ? 'the whole link' : 'the partition link'
+      try {
+        link = { what, at: placeOfCursor(over.cursor).get(slot) }
+      } catch (e) {
+        this.fault ??= `monitor: M-ryw: client ${this.#process}: ${what}'s cursor does not read: ${e instanceof Error ? e.message : String(e)}`
+        return
+      }
     }
-    if (name !== 'orders' || this.#link === null) return
-    let place: Place
-    try {
-      place = placeOfCursor(this.#link.cursor)
-    } catch {
-      return
-    }
-    const at = place.get(slot)
-    if (at === undefined || past(v, at)) {
-      this.fault ??= `monitor: M-ryw: client ${this.#process}: a write to ${name} row ${key} told done at ${text}, where the whole link's cursor is at ${at === undefined ? 'no place' : `sequence ${at.seq}`}`
-    }
+    const red = rywFault(this.#process, `a write to ${name} row ${key}`, v, text, held, link)
+    if (red !== null) this.fault ??= red
   }
 
-  /** A callback of client 0's whole link: its rows, diff, time and place, in the history. */
-  #callback(name: string, value: unknown, c: Commit): void {
-    const rows = new Map<string, unknown>()
-    for (const k of Object.keys(value as object)) rows.set(k, (value as Record<string, unknown>)[k])
+  /**
+   * A callback of client 0's whole link or client 1's partition link: its rows, diff, time and
+   * place, in the history.
+   */
+  #callback(name: string, part: string | null, value: unknown, c: Commit): void {
     const diff = c.diff.map((e) => ({ type: e.type, key: e.key, row: e.row, prev: e.prev, version: e.version }))
-    this.#history.callback({ process: this.#process, resource: name, first: c.first, time: c.time, place: placeOfCursor(c.cursor), rows, diff })
+    this.#history.callback({ process: this.#process, resource: name, part, first: c.first, time: c.time, place: placeOfCursor(c.cursor), rows: rowsOf(part, value), diff })
     for (const e of c.diff) if (e.version !== undefined) this.#saw(name, e.key, e.version)
+  }
+
+  /** Each link's last state, after the heal, for M-rows (2.16, as built). */
+  finals(): Final[] {
+    const out: Final[] = []
+    for (const [link, part] of [[this.#link, null], [this.#part, PART_LINK]] as const) {
+      if (link === null) continue
+      out.push({ process: this.#process, resource: 'orders', part, rows: rowsOf(part, link.value), place: placeOfCursor(link.cursor) })
+    }
+    return out
   }
 
   #open(name: string): void {
@@ -288,10 +274,15 @@ export class App {
         this.#connect = 'made'
         this.#link = (f.data as { connect(fn: (value: unknown, c: Commit) => void): Link }).connect((value, c) => {
           this.#connect = 'called'
-          this.#history.timed(() => this.#callback(name, value, c))
+          this.#history.timed(() => this.#callback(name, null, value, c))
         })
       } else if (this.#index === 1 && name === 'orders') {
-        this.#part = (f.data as Record<string, { connect(): Link }>)[PART_LINK]?.connect() ?? null
+        const row = (f.data as Record<string, { connect(fn: (value: unknown, c: Commit) => void): Link }>)[PART_LINK]
+        this.#partConnect = 'made'
+        this.#part = row?.connect((value, c) => {
+          this.#partConnect = 'called'
+          this.#history.timed(() => this.#callback(name, PART_LINK, value, c))
+        }) ?? null
       }
     }, (e: unknown) => {
       this.#opening--
@@ -318,7 +309,7 @@ export class App {
    * connect's first call, which the client queues as a microtask once its picture is in.
    */
   started(): boolean {
-    return this.#opening > 0 || this.#connect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled)
+    return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled)
   }
 
   /**

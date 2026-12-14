@@ -12,16 +12,18 @@ import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { type Row, type Run, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog } from '../log.ts'
-import { type DiffEntry, History, Place } from '../history.ts'
+import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch } from '../watch.ts'
-import { MonitorRed, type SeedView, checkSeed } from '../monitor.ts'
+import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 const OTHER = Uint8Array.from({ length: 16 }, (_, k) => 99 - k)
 const P3 = slotOfStep('p3') // group 0
 const P0 = slotOfStep('p0') // group 1
+const P4 = slotOfStep('p4') // group 0
 const S1 = 0x0123_4567_89abn
 const S2 = 0x0fed_cba9_8765n
 const PROCESS = 3
@@ -36,14 +38,14 @@ const refusal = (seq: number, stream: bigint, number: number, row: string, code:
   body: { kind: 'outcome', numbers: { stream, number, floor: 0 }, rows: [row], outcome: { kind: 'refusal', code } },
 })
 
-interface BatchIn { base?: number, time: number, records: LogRecord[], group?: number }
+interface BatchIn { base?: number, time: number, records: LogRecord[], group?: number, resource?: Uint8Array }
 
 /** One group's committed batches as `full_log` gives them, one after another. */
 const logBytes = (group: number, batches: readonly BatchIn[]): Uint8Array => {
   const w = new Writer(256)
-  let base = 0
+  let base = 1
   for (const b of batches) {
-    putBatch(w, { resource: ID, group: b.group ?? group, term: 1, base: b.base ?? base, time: b.time }, b.records)
+    putBatch(w, { resource: b.resource ?? ID, group: b.group ?? group, term: 1, base: b.base ?? base, time: b.time }, b.records)
     base = (b.base ?? base) + b.records.length
   }
   return w.copy()
@@ -60,7 +62,7 @@ const G1: BatchIn[] = [
 ]
 
 const foldOf = (g0: readonly BatchIn[] = G0, g1: readonly BatchIn[] = G1): Fold =>
-  new Fold([readLog('orders', 0, logBytes(0, g0)), readLog('orders', 1, logBytes(1, g1))])
+  new Fold([readLog('orders', ID, 0, logBytes(0, g0)), readLog('orders', ID, 1, logBytes(1, g1))])
 
 /** A whole link's place: every slot at sequence 0 but those given. */
 const placeAt = (at: Record<number, number>): Place => {
@@ -81,6 +83,7 @@ const frame = (...put: ((w: Writer) => void)[]): Uint8Array => {
   return w.copy()
 }
 const sub = (n: number, group: number, cursor: SlotAt[] = []) => (w: Writer) => putSub(w, { sub: n, resource: ID, selector: WHOLE, mode: STATE, group, cursor, key: null })
+const part = (n: number, key: string, cursor: SlotAt[] = []) => (w: Writer) => putSub(w, { sub: n, resource: ID, selector: PARTITION, mode: STATE, group: P0 === slotOfStep(key) ? 1 : 0, cursor, key: [key] })
 const snap = (n: number, rows: Row[], place: SlotAt[]) => (w: Writer) => putSnap(w, { sub: n, first: true, last: true, place, rows })
 const delta = (n: number, touched: SlotAt[], runs: Run[]) => (w: Writer) => putDelta(w, { sub: n, touched, runs })
 const end = (n: number, code: number) => (w: Writer) => putEnd(w, { sub: n, code, where: null, earliest: null })
@@ -95,6 +98,8 @@ interface Plant {
   /** The frames, in place of the seed's. */
   frames?: (w: Watch, h: History) => void
   notReady?: SeedView['notReady']
+  /** The links' last states, in place of the seed's. */
+  finals?: Final[]
   /** Changes to the callbacks: the first and second, as `seed` makes them. */
   first?: Partial<{ time: number | undefined, place: Place, rows: Map<string, unknown>, diff: DiffEntry[] }>
   second?: Partial<{ time: number | undefined, place: Place, rows: Map<string, unknown>, diff: DiffEntry[] }>
@@ -125,7 +130,7 @@ const seed = (plant: Plant = {}): SeedView => {
   h.answerWrite(a, { done: true, version: parts(1), text: v(1) })
   h.answerWrite(b, { done: true, version: parts(1), text: v(1) })
   h.callback({
-    process: PROCESS, resource: 'orders', first: true, time: undefined, place: placeAt({ [P3]: 1, [P0]: 1 }),
+    process: PROCESS, resource: 'orders', part: null, first: true, time: undefined, place: placeAt({ [P3]: 1, [P0]: 1 }),
     rows: new Map<string, unknown>([['p3', 5], ['p0', 2]]),
     diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }, { type: 'add', key: 'p0', row: 2, prev: undefined, version: v(1) }],
     ...plant.first,
@@ -137,7 +142,7 @@ const seed = (plant: Plant = {}): SeedView => {
   h.at = 12
   h.answerWrite(c, { done: true, version: parts(2), text: v(2) })
   h.callback({
-    process: PROCESS, resource: 'orders', first: false, time: 1010, place: placeAt({ [P3]: 2, [P0]: 1 }),
+    process: PROCESS, resource: 'orders', part: null, first: false, time: 1010, place: placeAt({ [P3]: 2, [P0]: 1 }),
     rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]),
     diff: [{ type: 'update', key: 'p3', row: 7, prev: 5, version: v(2) }],
     ...plant.second,
@@ -153,6 +158,8 @@ const seed = (plant: Plant = {}): SeedView => {
     watches: [w],
     nameOf: (id) => (id.every((x, k) => x === ID[k]) ? 'orders' : null),
     notReady: plant.notReady ?? [],
+    // The whole link after the heal: the log's end, p0's refusal record included.
+    finals: plant.finals ?? [{ process: PROCESS, resource: 'orders', part: null, rows: new Map<string, unknown>([['p3', 7], ['p0', 2]]), place: placeAt({ [P3]: 2, [P0]: 2 }) }],
   }
 }
 
@@ -201,8 +208,16 @@ test('M-cover, F-04, M-rows, total and M-time at each callback', () => {
   red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 5, version: v(2) }, { type: 'update', key: 'p0', row: 2, prev: 2, version: v(1) }] } }), 'F-04', /entry for orders row p0, whose version did not move/)
   red(seed({ second: { diff: [] } }), 'F-04', /row p3 went from 5 to 7 with no entry/)
   red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 5, version: v(1) }] } }), 'F-04', /row p3 at version .*, the fold's at sequence 2/)
-  // An entry's prev is read by nothing but the running total.
-  red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 4, version: v(2) }] } }), 'total', /rows sum to 9, the entries kept 10, the fold sums to 9/)
+  red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 4, version: v(2) }] } }), 'F-04', /row p3 whose prev is 4, the fold's 5 at the callback before/)
+  red(seed({ second: { diff: [{ type: 'add', key: 'p3', row: 7, prev: 5, version: v(2) }] } }), 'F-04', /an entry of type add for orders row p3, which went from 5 to 7/)
+  red(seed({ second: { diff: [{ type: 'remove', key: 'p3', row: undefined, prev: 5, version: undefined }] } }), 'F-04', /type remove for orders row p3, which went from 5 to 7/)
+  red(seed({ second: { diff: [{ type: 'update', key: 'p3', row: 8, prev: 5, version: v(2) }] } }), 'F-04', /row p3 of 8, the fold's 7/)
+  red(seed({ second: { rows: new Map<string, unknown>([['p3', 7], ['p0', 2], ['p9', 1]]) } }), 'M-rows', /holds row p9 at 1, which the fold at its place does not hold/)
+  // `total` alone reads a row's type: the world's rows are numbers, and a NaN counts as 0.
+  const text = [{ time: 1000, records: [change(1, S1, 1, 'p3', 'five')] }, G0[1] as BatchIn]
+  red(seed({ g0: text, frames: () => {}, history: (h) => { h.writes.length = 0; h.reads.length = 0 }, first: { rows: new Map<string, unknown>([['p3', 'five'], ['p0', 2]]), diff: [{ type: 'add', key: 'p3', row: 'five', prev: undefined, version: v(1) }, { type: 'add', key: 'p0', row: 2, prev: undefined, version: v(1) }] }, second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: 'five', version: v(2) }] } }), 'total', /row p3 is "five", not a number/)
+  const nan = [{ time: 1000, records: [change(1, S1, 1, 'p3', Number.NaN)] }, G0[1] as BatchIn]
+  checkSeed(seed({ g0: nan, frames: () => {}, history: (h) => { h.writes.length = 0; h.reads.length = 0 }, first: { rows: new Map<string, unknown>([['p3', Number.NaN], ['p0', 2]]), diff: [{ type: 'add', key: 'p3', row: Number.NaN, prev: undefined, version: v(1) }, { type: 'add', key: 'p0', row: 2, prev: undefined, version: v(1) }] }, second: { diff: [{ type: 'update', key: 'p3', row: 7, prev: Number.NaN, version: v(2) }] } }))
   red(seed({ second: { time: 1011 } }), 'M-time', /has time 1011, its batch's writer time is 1010/)
   // The first callback's two entries are of two batches, one in each group: a commit is one run.
   red(seed({ first: { time: 1000 } }), 'M-time', /has entries of 2 batches/)
@@ -261,20 +276,27 @@ test('the watch: a frame it cannot read, a run for a sub never named, one after 
 })
 
 test('the log is read strictly: another group, a gap in the offsets, bytes after the last batch, a change the plain fold does not read, a slot\'s sequence that falls', () => {
-  assert.throws(() => readLog('orders', 0, logBytes(0, [{ ...(G0[0] as BatchIn), group: 1 }])), (e: unknown) => e instanceof LogFault && /batch 0 names group 1/.test(e.message))
-  assert.throws(() => readLog('orders', 0, logBytes(0, [G0[0] as BatchIn, { ...(G0[1] as BatchIn), base: 2 }])), (e: unknown) => e instanceof LogFault && /starts at offset 2, after one that ends at 1/.test(e.message))
+  const fault = (bytes: Uint8Array, text: RegExp): void => {
+    assert.throws(() => readLog('orders', ID, 0, bytes), (e: unknown) => e instanceof LogFault && text.test(e.message))
+  }
+  fault(logBytes(0, [{ ...(G0[0] as BatchIn), group: 1 }]), /batch 0 names group 1/)
+  fault(logBytes(0, [G0[0] as BatchIn, { ...(G0[1] as BatchIn), base: 3 }]), /starts at offset 3, after one that ends at 2/)
+  fault(logBytes(0, [{ ...(G0[0] as BatchIn), base: 0 }]), /batch 0 starts at offset 0, not 1/)
+  fault(logBytes(0, [G0[0] as BatchIn, { ...(G0[1] as BatchIn), resource: OTHER }]), /batch 1 names another resource's id/)
+  fault(logBytes(0, [G0[0] as BatchIn, { time: 1020, records: [] }]), /batch 1 holds no record/)
+  fault(logBytes(0, [G0[0] as BatchIn, { ...(G0[1] as BatchIn), time: 999 }]), /batch 1's writer time 999 is before 1000/)
   const b = logBytes(0, G0)
   const longer = new Uint8Array(b.length + 2)
   longer.set(b)
-  assert.throws(() => readLog('orders', 0, longer), (e: unknown) => e instanceof LogFault && /2 bytes after the last batch/.test(e.message))
+  assert.throws(() => readLog('orders', ID, 0, longer), (e: unknown) => e instanceof LogFault && /2 bytes after the last batch/.test(e.message))
   const flipped = b.slice()
   flipped[20] = (flipped[20] as number) ^ 1
-  assert.throws(() => readLog('orders', 0, flipped), (e: unknown) => e instanceof LogFault && /batch 0 does not read/.test(e.message))
+  assert.throws(() => readLog('orders', ID, 0, flipped), (e: unknown) => e instanceof LogFault && /batch 0 does not read/.test(e.message))
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
-  assert.throws(() => readLog('orders', 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a'], at: null, value: 5 } }
-  assert.throws(() => readLog('orders', 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /0 field steps|1 field steps/.test(e.message))
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /0 field steps|1 field steps/.test(e.message))
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
 })
 
@@ -310,4 +332,119 @@ test('a place\'s moved slots: those it names whose position differs, all with no
   const e = new Place()
   e.set(5, { epoch: 1, seq: 2 })
   assert.deepEqual(e.moved(a), [5])
+})
+
+test('F-02, field by field: a done write whose record has another row, value, stream or number; a refusal after the attempt applied', () => {
+  const edit = (f: (w: { row: string, value: number, stream: bigint | null, number: bigint | null }) => void) => (h: History) => {
+    const w = h.writes[2]
+    if (w !== undefined) f(w as unknown as { row: string, value: number, stream: bigint | null, number: bigint | null })
+  }
+  red(seed({ history: edit((w) => { w.row = 'p9' }) }), 'F-02', /row p9 of 7 told done/)
+  red(seed({ history: edit((w) => { w.value = 8 }) }), 'F-02', /row p3 of 8 told done/)
+  red(seed({ history: edit((w) => { w.stream = S2 }) }), 'F-02', /row p3 of 7 told done .* \(stream 123456789ab, number 2\)/)
+  red(seed({ history: edit((w) => { w.number = 3n }) }), 'F-02', /row p3 of 7 told done/)
+  red(seed({ g0: [...G0, { time: 1030, records: [refusal(3, S1, 2, 'p3', 61)] }] }), 'F-02', /record 2 refuses the attempt record 1 applied/)
+})
+
+test('a picture\'s row at another version than the fold\'s, with the right value', () => {
+  red(seed({ frames: (w) => { w.sent(1, frame(sub(1, 0))); w.handed(1, frame(snap(1, [row('p3', 2, 5)], [at(P3, 1)]))) } }), 'M-flow', /picture's row p3 is 5 at sequence 2, the fold's 5 at sequence 1/)
+})
+
+test('M-flow reads each record\'s bytes, its group, its row on a partition, and a resume\'s records before its start', () => {
+  const run = (timeStep: number, ...records: LogRecord[]): Run => ({ timeStep, records })
+  const whole = (w: Watch, cursor: SlotAt[], ...runs: Run[]): void => {
+    w.sent(1, frame(sub(1, 0, cursor)))
+    w.handed(1, frame(delta(1, [at(P3, 2)], runs)))
+  }
+  // At p3's slot and sequence 2, another stream, number and value than the log's.
+  red(seed({ frames: (w) => whole(w, [], run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S2, 9, 'p3', 99))) }), 'M-flow', /slot 1876 sequence 2 is not the log's record there \(group 0 record 1\)/)
+  red(seed({ frames: (w) => whole(w, [], run(1005, change(1, S2, 1, 'p0', 2))) }), 'M-flow', /a record of slot 3181 sequence 1 the group's log does not hold/)
+  // A resume from p3 at 1: sequence 1 may come again in the run that joins, never after.
+  checkSeed(seed({ frames: (w) => whole(w, [at(P3, 1)], run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S1, 2, 'p3', 7))) }))
+  red(seed({ frames: (w) => whole(w, [at(P3, 1)], run(1010, change(2, S1, 2, 'p3', 7)), run(0, change(1, S1, 1, 'p3', 5))) }), 'M-flow', /sequence 1, from before its start, in a run after one past it/)
+  // A partition's link: its row's records alone; p4 has none in the log.
+  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)]))) } }))
+  red(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p4'))); w.handed(1, frame(snap(1, [], [at(P4, 0)]))); w.handed(1, frame(delta(1, [at(P3, 1)], [run(1000, change(1, S1, 1, 'p3', 5))]))) } }), 'M-flow', /a record of row p3 on a link of row p4/)
+  checkSeed(seed({ frames: (w) => { w.sent(1, frame(part(1, 'p3'))); w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)]))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1010, change(2, S1, 2, 'p3', 7))]))) } }))
+})
+
+test('after the heal a subscription still open has every record of its log after its start; one ended need not', () => {
+  const pic = (w: Watch): void => {
+    w.sent(1, frame(sub(1, 0)))
+    w.handed(1, frame(snap(1, [row('p3', 1, 5)], [at(P3, 1)])))
+  }
+  red(seed({ frames: pic }), 'M-flow', /after the heal, link 1 sub 1, open, has 0 of the 1 records of orders group 0 after its start, the next slot 1876 sequence 2/)
+  checkSeed(seed({ frames: (w) => { pic(w); w.handed(1, frame(end(1, 143))) } }))
+  checkSeed(seed({ frames: (w) => { pic(w); w.sent(1, frame(end(1, 143))) } }))
+  checkSeed(seed({ frames: (w) => { pic(w); w.down(1) } }))
+})
+
+test('M-rows on each link\'s last state: its place at the log\'s last record of each slot, its rows the fold\'s there', () => {
+  const final = (rows: [string, unknown][], place: Place, partOf: string | null = null): Final[] => [{ process: PROCESS, resource: 'orders', part: partOf, rows: new Map(rows), place }]
+  red(seed({ finals: final([['p3', 7], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 1 })) }), 'M-rows', /orders ends at sequence 1 in slot 3181, where the log's last record is at 2/)
+  red(seed({ finals: final([['p3', 5], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 2 })) }), 'M-rows', /orders, after the heal, row p3 is 5, the fold's 7/)
+  checkSeed(seed({ finals: final([['p3', 7]], Place.of([at(P3, 2)]), 'p3') }))
+  red(seed({ finals: final([['p3', 5]], Place.of([at(P3, 1)]), 'p3') }), 'M-rows', /orders row p3 ends at sequence 1 in slot 1876/)
+})
+
+test('a partition\'s callbacks: its one slot, its row', () => {
+  const cb = (h: History, place: Place, rows: [string, unknown][], diff: DiffEntry[]): void => {
+    h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first: true, time: undefined, place, rows: new Map(rows), diff })
+  }
+  checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
+  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders row p3 has a place of 2 slots/)
+  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders row p3 holds row p0/)
+})
+
+test('TEST-13 orders only a write answered strictly before another is invoked, and wants a later version, not an equal one', () => {
+  // p3's first write invoked at the tick its second is told done: not ordered, so green.
+  checkSeed(seed({ history: (h) => { const [a, , c] = h.writes; if (a !== undefined && c !== undefined) { (a as { invoked: number }).invoked = 12; c.answered = 12 } } }))
+  // A second op of p3's second attempt, invoked after the first was told done, told done at the same version.
+  red(seed({
+    history: (h) => {
+      h.at = 13
+      const twin = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p3', slot: P3, value: 7, guard: v(1), stream: S1, number: 2n })
+      h.at = 15
+      h.answerWrite(twin, { done: true, version: parts(2), text: v(2) })
+    },
+  }), 'TEST-13', /invoked at tick 13 is done at .*, not past .*, told at tick 12/)
+})
+
+test('M-ryw and M-inside, as the app calls them', () => {
+  const w = 'a write to orders row p3'
+  assert.equal(rywFault(1, w, parts(2), v(2), null, null), null)
+  assert.equal(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the whole link', at: parts(3) }), null)
+  assert.match(rywFault(1, w, parts(2), v(2), parts(1), null) ?? '', /^monitor: M-ryw: client 1: a write to orders row p3 told done at .*, where the selection holding it is at sequence 1$/)
+  assert.match(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the whole link', at: parts(1) }) ?? '', /where the whole link's cursor is at sequence 1$/)
+  assert.match(rywFault(1, w, parts(2), v(2), parts(2), { what: 'the partition link', at: undefined }) ?? '', /where the partition link's cursor is at no place$/)
+  const fe = (code: unknown, outcome: unknown = 'refused', hint: unknown = 'Read it again.') => ({ isFeroError: true, code, outcome, hint, text: '' })
+  assert.equal(insideFault(1, fe('conflict'), w), null)
+  assert.equal(insideFault(1, fe('timeout', 'unknown'), w), null)
+  assert.match(insideFault(1, { isFeroError: false, code: undefined, outcome: undefined, hint: undefined, text: 'Error: x' }, w) ?? '', /^monitor: M-inside: client 1: a write to orders row p3 failed with no FeroError: Error: x$/)
+  for (const code of ['no-leader', 'moved', 'empty', 'code 147', 'code 159']) assert.match(insideFault(1, fe(code), w) ?? '', /failed with code/, code)
+  assert.equal(insideFault(1, fe('code 160'), w), null)
+  assert.match(insideFault(1, fe('conflict', 'done'), w) ?? '', /outcome done/)
+  assert.match(insideFault(1, fe('conflict', 'refused', ''), w) ?? '', /hint ""/)
+})
+
+test('a cursor\'s text is read strictly: its one base64url form, a slot at least, no byte after', () => {
+  const text = (slots: SlotAt[], extra: number[] = []): string => {
+    const w = new Writer(64)
+    w.u8(1); w.raw(ID); w.varint(0); w.varint(slots.length)
+    for (const s of slots) { w.u16(s.slot); w.varint(s.at.epoch); w.varint(s.at.seq) }
+    for (const b of extra) w.u8(b)
+    return Buffer.from(w.copy()).toString('base64url')
+  }
+  const good = Buffer.from((() => { const w = new Writer(64); putCursor(w, { resource: ID, incarnation: 0, slots: [at(5, 2), at(9, 3)] }); return w.copy() })()).toString('base64url')
+  assert.deepEqual([...placeOfCursor(good).moved(undefined)], [5, 9])
+  assert.equal(placeOfCursor(good).get(9)?.seq, 3)
+  assert.throws(() => placeOfCursor(`${good}=`), /one base64url form/)
+  // Node's reader takes the standard alphabet too: a 0xfb byte is `+` there, `-` in base64url.
+  let seq = 0
+  while (!text([at(5, seq)]).includes('-')) seq++
+  const plus = text([at(5, seq)])
+  assert.throws(() => placeOfCursor(plus.replace(/-/g, '+')), /one base64url form/)
+  assert.throws(() => placeOfCursor(text([])), /a cursor of 0 slots/)
+  assert.throws(() => placeOfCursor(text([at(9, 1), at(5, 1)])), /slot 5 after 9/)
+  assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
 })

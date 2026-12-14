@@ -65,8 +65,12 @@ const rowOf = (rows: readonly (string | number)[], path: readonly (string | numb
   return rows[0]
 }
 
-/** Reads one group's committed batches, given one after another; each must read whole. */
-export const readLog = (resource: string, group: number, bytes: Uint8Array): GroupLog => {
+/**
+ * Reads one group's committed batches, given one after another: each must read whole, name the
+ * resource's id and the group, hold a record, start where the one before ended (the first at
+ * offset 1) and have a writer time no earlier than the one before.
+ */
+export const readLog = (resource: string, id: Uint8Array, group: number, bytes: Uint8Array): GroupLog => {
   const records: Rec[] = []
   const times: number[] = []
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -81,8 +85,13 @@ export const readLog = (resource: string, group: number, bytes: Uint8Array): Gro
     } catch (e) {
       throw new LogFault(`${resource} group ${group}: batch ${times.length} does not read: ${e instanceof Error ? e.message : String(e)}`)
     }
-    if (b.head.group !== group) throw new LogFault(`${resource} group ${group}: batch ${times.length} names group ${b.head.group}`)
-    if (next !== null && b.head.base !== next) throw new LogFault(`${resource} group ${group}: batch ${times.length} starts at offset ${b.head.base}, after one that ends at ${next}`)
+    const n = times.length
+    if (b.head.group !== group) throw new LogFault(`${resource} group ${group}: batch ${n} names group ${b.head.group}`)
+    if (!b.head.resource.every((x, k) => x === id[k])) throw new LogFault(`${resource} group ${group}: batch ${n} names another resource's id`)
+    if (b.records.length === 0) throw new LogFault(`${resource} group ${group}: batch ${n} holds no record`)
+    if (b.head.base !== (next ?? 1)) throw new LogFault(`${resource} group ${group}: batch ${n} starts at offset ${b.head.base}, ${next === null ? 'not 1' : `after one that ends at ${next}`}`)
+    const before = times[n - 1]
+    if (before !== undefined && b.head.time < before) throw new LogFault(`${resource} group ${group}: batch ${n}'s writer time ${b.head.time} is before ${before}`)
     next = b.head.base + b.records.length
     const batch = times.length
     times.push(b.head.time)

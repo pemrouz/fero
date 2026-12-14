@@ -1,14 +1,16 @@
 // The client's monitors in the full-stack world (client DESIGN 5.1; 2.16 picks 6 to 9), run at
 // a seed's end over its history, its watches and each group's committed log: M-finish, F-02,
-// M-order, F-04 with M-rows, `total`, M-cover and M-time at each callback, TEST-13's fast check,
-// M-mono, and M-flow with M-time over the frames. M-ryw and M-inside run inline, in the app.
-// Each red is `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where
-// it has one.
+// M-order, F-04 with M-rows, `total`, M-cover and M-time at each callback, M-rows again on each
+// link's last state, TEST-13's fast check, M-mono, and M-flow with M-time over the frames.
+// M-ryw and M-inside run inline, in the app, through `rywFault` and `insideFault` here. Each red
+// is `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { WHOLE } from '../client/src/codec/flow.ts'
-import { type LogRecord } from '../client/src/codec/record.ts'
-import { type Fold, type Rec, type Version, past } from './log.ts'
+import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
+import { Writer } from '../client/src/codec/num.ts'
+import { codeName } from '../client/src/error.ts'
+import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
 import { type CallbackOp, type History, type Place } from './history.ts'
 import { type Subscription, type Watch } from './watch.ts'
 
@@ -23,6 +25,16 @@ export class MonitorRed extends Error {
   }
 }
 
+/** A link's last state after the heal: its rows and its place, as app code reads them. */
+export interface Final {
+  readonly process: number
+  readonly resource: string
+  /** The partition's row, or null for a whole link. */
+  readonly part: string | null
+  readonly rows: ReadonlyMap<string, unknown>
+  readonly place: Place
+}
+
 /** What the monitors read of one seed. */
 export interface SeedView {
   /** Each resource's plain fold over its two groups' logs. */
@@ -31,8 +43,10 @@ export interface SeedView {
   readonly watches: readonly Watch[]
   /** A resource's name by its id, or null for an id the world does not open. */
   readonly nameOf: (id: Uint8Array) => string | null
-  /** The whole links that are not ready after the heal, each in words with its client. */
+  /** The links that are not ready after the heal, each in words with its client. */
   readonly notReady: readonly { process: number, what: string }[]
+  /** Each link's last state after the heal. */
+  readonly finals: readonly Final[]
 }
 
 /** A value as the monitors compare it: the world's rows are numbers, so `Object.is` but for objects. */
@@ -40,7 +54,7 @@ export const same = (a: unknown, b: unknown): boolean =>
   Object.is(a, b) || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b))
 
 const seqText = (v: Version | undefined): string => (v === undefined ? 'no version' : `sequence ${v.seq}`)
-const show = (x: unknown): string => (x === undefined ? 'absent' : JSON.stringify(x))
+const show = (x: unknown): string => (x === undefined ? 'absent' : typeof x === 'number' && !Number.isFinite(x) ? String(x) : JSON.stringify(x))
 const big = (n: number | bigint | null): bigint | null => (n === null ? null : BigInt(n))
 
 /** The group of a slot: two groups split at slot 2,048 (the server page 2.4). */
@@ -52,9 +66,13 @@ export const checkSeed = (v: SeedView): void => {
   f02(v)
   order(v)
   callbacks(v)
+  finals(v)
   realTime(v)
   mono(v)
-  for (const w of v.watches) flowOf(v, w)
+  for (const w of v.watches) {
+    const lag = flowOf(v, w)
+    if (lag !== null) throw new MonitorRed('M-flow', w.process, null, `after the heal, ${lag}`)
+  }
 }
 
 /** M-finish: every write and read had one reaction, and every whole link is ready. */
@@ -146,11 +164,37 @@ const num = (x: unknown, process: number, at: number, what: string): number => {
   return x
 }
 
-/** F-04, M-rows, `total`, M-cover and M-time at each callback of each whole link. */
+/** The rows a link holds at a place by the plain fold: every row, or the partition's alone. */
+const wantAt = (fold: Fold, place: Place, part: string | null): Map<string, Version> => {
+  const all = fold.rowsAt(place, slotOfStep)
+  if (part === null) return all
+  const w = all.get(part)
+  return w === undefined ? new Map() : new Map([[part, w]])
+}
+
+/** A link's name in a red. */
+const linkOf = (resource: string, part: string | null): string => (part === null ? resource : `${resource} row ${part}`)
+
+/** M-rows: a link's rows are the plain fold's at its place. */
+const rowsAre = (rows: ReadonlyMap<string, unknown>, want: ReadonlyMap<string, Version>, p: number, at: number | null, what: string): void => {
+  for (const [row, value] of rows) {
+    const w = want.get(row)
+    if (w === undefined) throw new MonitorRed('M-rows', p, at, `${what} holds row ${row} at ${show(value)}, which the fold at its place does not hold`)
+    if (!same(value, w.value)) throw new MonitorRed('M-rows', p, at, `${what} row ${row} is ${show(value)}, the fold's ${show(w.value)} at ${seqText(w)}`)
+  }
+  for (const [row, w] of want) {
+    if (!rows.has(row)) throw new MonitorRed('M-rows', p, at, `${what} lacks row ${row}, which the fold holds at ${seqText(w)}`)
+  }
+}
+
+/**
+ * F-04, M-rows, `total`, M-cover and M-time at each callback of each link: client 0's whole
+ * link, and on `base` client 1's partition link, whose place names its one slot.
+ */
 const callbacks = (v: SeedView): void => {
   const links = new Map<string, CallbackOp[]>()
   for (const c of v.history.callbacks) {
-    const id = `${c.process}/${c.resource}`
+    const id = `${c.process}/${c.resource}/${c.part ?? ''}`
     const list = links.get(id)
     if (list === undefined) links.set(id, [c])
     else list.push(c)
@@ -161,7 +205,11 @@ const callbacks = (v: SeedView): void => {
     for (const c of list) {
       const p = c.process
       const fold = foldOf(v, c.resource)
-      if (c.place.size !== SLOTS) throw new MonitorRed('M-cover', p, c.at, `a callback's place names ${c.place.size} of ${SLOTS} slots`)
+      const what = linkOf(c.resource, c.part)
+      if (c.part === null && c.place.size !== SLOTS) throw new MonitorRed('M-cover', p, c.at, `a callback's place names ${c.place.size} of ${SLOTS} slots`)
+      if (c.part !== null && (c.place.size !== 1 || c.place.get(slotOfStep(c.part)) === undefined)) {
+        throw new MonitorRed('M-cover', p, c.at, `a callback of ${what} has a place of ${c.place.size} slots, not its row's one`)
+      }
       if (prev !== null) {
         for (const slot of c.place.moved(prev.place)) {
           const was = prev.place.get(slot)
@@ -169,40 +217,34 @@ const callbacks = (v: SeedView): void => {
           if (was !== undefined && past(was, at)) throw new MonitorRed('F-04', p, c.at, `slot ${slot}'s place went back from sequence ${was.seq} to ${at.seq}`)
         }
       }
-      const want = fold.rowsAt(c.place, slotOfStep)
-      for (const [row, value] of c.rows) {
-        const w = want.get(row)
-        if (w === undefined) throw new MonitorRed('M-rows', p, c.at, `${c.resource} holds row ${row} at ${show(value)}, which the fold at its place does not hold`)
-        if (!same(value, w.value)) throw new MonitorRed('M-rows', p, c.at, `${c.resource} row ${row} is ${show(value)}, the fold's ${show(w.value)} at ${seqText(w)}`)
-      }
-      for (const [row, w] of want) {
-        if (!c.rows.has(row)) throw new MonitorRed('M-rows', p, c.at, `${c.resource} lacks row ${row}, which the fold holds at ${seqText(w)}`)
-      }
+      const want = wantAt(fold, c.place, c.part)
+      rowsAre(c.rows, want, p, c.at, what)
+      // Each row's value at the callback before: absent at the first.
+      const before = (row: string): unknown => (prev === null ? undefined : fold.rowAt(row, prev.place.get(slotOfStep(row)))?.value)
+      const was = (row: string): number | undefined => (prev === null ? undefined : fold.rowAt(row, prev.place.get(slotOfStep(row)))?.seq)
       // The rows whose version moved since the callback before; all, at the first.
       const moved = new Set<string>()
       for (const row of fold.rows.keys()) {
-        const slot = slotOfStep(row)
-        const now = fold.rowAt(row, c.place.get(slot))
-        const was = prev === null ? undefined : fold.rowAt(row, prev.place.get(slot))
-        if (now?.seq !== was?.seq) moved.add(row)
+        if (c.part !== null && row !== c.part) continue
+        const now = fold.rowAt(row, c.place.get(slotOfStep(row)))
+        if (now?.seq !== was(row)) moved.add(row)
       }
       for (const e of c.diff) {
         const w = want.get(e.key)
-        if (prev !== null && !moved.has(e.key)) throw new MonitorRed('F-04', p, c.at, `an entry for ${c.resource} row ${e.key}, whose version did not move`)
-        if (e.type === 'remove') {
-          if (w !== undefined) throw new MonitorRed('F-04', p, c.at, `a remove of ${c.resource} row ${e.key}, which the fold holds at ${seqText(w)}`)
-          continue
-        }
-        if (w === undefined) throw new MonitorRed('F-04', p, c.at, `an entry for ${c.resource} row ${e.key}, which the fold at the place does not hold`)
+        if (prev !== null && !moved.has(e.key)) throw new MonitorRed('F-04', p, c.at, `an entry for ${what} row ${e.key}, whose version did not move`)
+        const b = before(e.key)
+        if (!same(e.prev, b)) throw new MonitorRed('F-04', p, c.at, `an entry for ${what} row ${e.key} whose prev is ${show(e.prev)}, the fold's ${show(b)} at the callback before`)
+        const type = b === undefined ? 'add' : w === undefined ? 'remove' : 'update'
+        if (e.type !== type) throw new MonitorRed('F-04', p, c.at, `an entry of type ${e.type} for ${what} row ${e.key}, which went from ${show(b)} to ${show(w?.value)}`)
+        if (e.type === 'remove') continue
+        if (w === undefined) throw new MonitorRed('F-04', p, c.at, `an entry for ${what} row ${e.key}, which the fold at the place does not hold`)
         const ver = e.version === undefined ? null : readVersionText(e.version)
-        if (ver === null || ver.epoch !== 0 || ver.seq !== w.seq) throw new MonitorRed('F-04', p, c.at, `an entry for ${c.resource} row ${e.key} at version ${e.version}, the fold's at ${seqText(w)}`)
-        if (!same(e.row, w.value)) throw new MonitorRed('F-04', p, c.at, `an entry for ${c.resource} row ${e.key} of ${show(e.row)}, the fold's ${show(w.value)}`)
+        if (ver === null || ver.epoch !== 0 || ver.seq !== w.seq) throw new MonitorRed('F-04', p, c.at, `an entry for ${what} row ${e.key} at version ${e.version}, the fold's at ${seqText(w)}`)
+        if (!same(e.row, w.value)) throw new MonitorRed('F-04', p, c.at, `an entry for ${what} row ${e.key} of ${show(e.row)}, the fold's ${show(w.value)}`)
       }
       for (const row of moved) {
-        const slot = slotOfStep(row)
-        const before = prev === null ? undefined : fold.rowAt(row, prev.place.get(slot))?.value
         const now = want.get(row)?.value
-        if (!same(before, now) && !c.diff.some((e) => e.key === row)) throw new MonitorRed('F-04', p, c.at, `${c.resource} row ${row} went from ${show(before)} to ${show(now)} with no entry`)
+        if (!same(before(row), now) && !c.diff.some((e) => e.key === row)) throw new MonitorRed('F-04', p, c.at, `${what} row ${row} went from ${show(before(row))} to ${show(now)} with no entry`)
       }
       // `total`: the rows' sum, the total kept from the entries, the fold's sum.
       let rows = 0
@@ -210,7 +252,7 @@ const callbacks = (v: SeedView): void => {
       for (const e of c.diff) total += num(e.row, p, c.at, `an entry's row ${e.key}`) - num(e.prev, p, c.at, `an entry's prev of ${e.key}`)
       let folded = 0
       for (const [row, w] of want) folded += num(w.value, p, c.at, `the fold's row ${row}`)
-      if (rows !== total || total !== folded) throw new MonitorRed('total', p, c.at, `${c.resource}: the rows sum to ${rows}, the entries kept ${total}, the fold sums to ${folded}`)
+      if (rows !== total || total !== folded) throw new MonitorRed('total', p, c.at, `${what}: the rows sum to ${rows}, the entries kept ${total}, the fold sums to ${folded}`)
       // M-time: a commit's entries are one run's, of one batch, and its time is that batch's
       // writer time. A run with no row changed (a refusal's record alone) makes no commit, so the
       // place may move past other batches' records too.
@@ -224,14 +266,35 @@ const callbacks = (v: SeedView): void => {
         }
         if (batches.size > 1) {
           const which = [...batches.values()].map((r) => `group ${r.group} batch ${r.batch} (time ${r.time})`).join(', ')
-          throw new MonitorRed('M-time', p, c.at, `one commit of ${c.resource}, time ${c.time}, has entries of ${batches.size} batches: ${which}`)
+          throw new MonitorRed('M-time', p, c.at, `one commit of ${what}, time ${c.time}, has entries of ${batches.size} batches: ${which}`)
         }
         for (const r of batches.values()) {
-          if (r.time !== c.time) throw new MonitorRed('M-time', p, c.at, `a commit of ${c.resource} has time ${c.time}, its batch's writer time is ${r.time}`)
+          if (r.time !== c.time) throw new MonitorRed('M-time', p, c.at, `a commit of ${what} has time ${c.time}, its batch's writer time is ${r.time}`)
         }
       }
       prev = c
     }
+  }
+}
+
+/**
+ * M-rows on each link's last state, after the heal: its place has reached each slot's last
+ * record in the log (each slot of its own for a partition), and its rows are the fold's there.
+ * A run a client took and never folded, or folded and never called back, is red here.
+ */
+const finals = (v: SeedView): void => {
+  for (const f of v.finals) {
+    const fold = foldOf(v, f.resource)
+    const what = linkOf(f.resource, f.part)
+    for (const [slot, list] of fold.bySlot) {
+      if (f.part !== null && slot !== slotOfStep(f.part)) continue
+      const last = list[list.length - 1] as Rec
+      const at = f.place.get(slot)
+      if (at === undefined || at.seq < last.seq) {
+        throw new MonitorRed('M-rows', f.process, null, `${what} ends at ${at === undefined ? 'no place' : `sequence ${at.seq}`} in slot ${slot}, where the log's last record is at ${last.seq}`)
+      }
+    }
+    rowsAre(f.rows, wantAt(fold, f.place, f.part), f.process, null, `${what}, after the heal,`)
   }
 }
 
@@ -282,25 +345,42 @@ const slotOfRecord = (rec: LogRecord): number | null => {
   return null
 }
 
-/** M-flow and M-time over one client's frames. */
-const flowOf = (v: SeedView, w: Watch): void => {
+/** A record's bytes, as the log and a `DELTA` both carry them (`subscribe.32`). */
+const bytesOf = (rec: LogRecord, w: Writer): Uint8Array => {
+  w.clear()
+  putRecord(w, rec)
+  return w.copy()
+}
+
+const equalBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
+
+/**
+ * M-flow and M-time over one client's frames, as far as the records go. Gives the first
+ * subscription still open that lacks records of its group's log after its start (its row's
+ * alone on a partition's link), in words, or null: the heal waits until there is none, and
+ * after it one is red.
+ */
+export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string | null => {
+  let lag: string | null = null
   const p = w.process
   if (w.fault !== null) throw new MonitorRed('M-flow', p, null, w.fault)
+  const scratch = new Writer(256)
   for (const s of w.subs) {
     const where = `link ${s.link} sub ${s.sub}`
     if (s.fault !== null) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.fault}`)
     const name = v.nameOf(s.resource)
     if (name === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of a resource the world does not open`)
-    const fold = foldOf(v, name)
-    const log = fold.logs[s.group]
+    const fold = v.folds.get(name)
+    if (fold === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of ${name}, whose log the monitors do not read`)
+    const log: GroupLog | undefined = fold.logs[s.group]
     if (log === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of group ${s.group} of ${name}`)
+    if (s.selector !== WHOLE && s.key === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a selector ${s.selector} with no key`)
     const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row === s.key)
     if (s.pictures.length > 1) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.pictures.length} pictures on one subscription`)
     const pic = s.pictures[0]
     for (const pi of s.pictures) picture(s, pi, fold, where, mine)
     const before = s.runs.filter((r) => !r.afterPicture)
     if (pic !== undefined && before.length > 0) throw new MonitorRed('M-flow', p, before[0]?.at ?? s.at, `${where}: a run before its picture`)
-    if (s.selector !== WHOLE && s.key === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a selector ${s.selector} with no key`)
     const start: Place = pic === undefined ? s.cursor : pic.place
     const expected = log.records.filter((r) => mine(r.row) && r.seq > (start.get(r.slot)?.seq ?? 0))
     let next = 0
@@ -309,6 +389,9 @@ const flowOf = (v: SeedView, w: Watch): void => {
     for (const { run, at } of s.runs) {
       time = firstRun ? run.timeStep : time + run.timeStep
       firstRun = false
+      // A resume starts at the batch holding a record past its cursor, so records at or below
+      // the start may come in the runs up to and with the first new record, and never after.
+      const joined = next > 0
       const batches = new Map<number, Rec>()
       for (const rec of run.records) {
         const slot = slotOfRecord(rec)
@@ -316,10 +399,13 @@ const flowOf = (v: SeedView, w: Watch): void => {
         if (slot === null || r === undefined || r.group !== s.group) {
           throw new MonitorRed('M-flow', p, at, `${where}: a record of slot ${slot} sequence ${rec.seq} the group's log does not hold`)
         }
+        if (!equalBytes(bytesOf(rec, scratch), bytesOf(r.record, scratch))) {
+          throw new MonitorRed('M-flow', p, at, `${where}: slot ${slot} sequence ${rec.seq} is not the log's record there (group ${r.group} record ${r.at})`)
+        }
         batches.set(r.batch, r)
         if (!mine(r.row)) throw new MonitorRed('M-flow', p, at, `${where}: a record of row ${r.row} on a link of row ${s.key}`)
         if (r.seq <= (start.get(slot)?.seq ?? 0)) {
-          if (next > 0) throw new MonitorRed('M-flow', p, at, `${where}: slot ${slot} sequence ${r.seq}, from before its start, after a record past it`)
+          if (joined) throw new MonitorRed('M-flow', p, at, `${where}: slot ${slot} sequence ${r.seq}, from before its start, in a run after one past it`)
           continue
         }
         const want = expected[next]
@@ -334,7 +420,12 @@ const flowOf = (v: SeedView, w: Watch): void => {
         if (r.time !== time) throw new MonitorRed('M-time', p, at, `${where}: a run's time is ${time}, its batch's writer time ${r.time}`)
       }
     }
+    if (s.end === null && next < expected.length && lag === null) {
+      const want = expected[next] as Rec
+      lag = `${where}, open, has ${next} of the ${expected.length} records of ${name} group ${s.group} after its start, the next slot ${want.slot} sequence ${want.seq}`
+    }
   }
+  return lag
 }
 
 /** A picture's rows are the plain fold's at its place: the group's rows, or the key's row. */
@@ -357,4 +448,45 @@ const picture = (s: Subscription, pic: NonNullable<Subscription['pictures'][numb
   for (const [row, w] of want) {
     if (!got.has(row)) throw new MonitorRed('M-flow', p, pic.at, `${where}: a picture lacks row ${row}, which the fold holds at ${seqText(w)}`)
   }
+}
+
+/** Whether a code is of block 140 (140 to 159), fero's own, by its name or as `code <n>`. */
+const insideCode = (code: string): boolean => {
+  const bare = /^code (\d+)$/.exec(code)
+  if (bare !== null) return Number(bare[1]) >= 140 && Number(bare[1]) < 160
+  for (let n = 140; n < 160; n++) if (codeName(n) === code) return true
+  return false
+}
+
+/** What M-inside reads of a rejection: its type, code, outcome and hint. */
+export interface Rejection { readonly isFeroError: boolean, readonly code: unknown, readonly outcome: unknown, readonly hint: unknown, readonly text: string }
+
+/**
+ * M-inside, at a reaction: a rejection app code reads is a FeroError whose code is not of block
+ * 140, whose outcome is `refused` or `unknown`, and whose hint is a text that is not empty. Gives
+ * the red's text, or null.
+ */
+export const insideFault = (process: number, e: Rejection, what: string): string | null => {
+  if (!e.isFeroError) return `monitor: M-inside: client ${process}: ${what} failed with no FeroError: ${e.text}`
+  if (typeof e.code !== 'string' || insideCode(e.code) || (e.outcome !== 'refused' && e.outcome !== 'unknown') || typeof e.hint !== 'string' || e.hint === '') {
+    return `monitor: M-inside: client ${process}: ${what} failed with code ${String(e.code)}, outcome ${String(e.outcome)}, hint ${JSON.stringify(e.hint)}`
+  }
+  return null
+}
+
+/**
+ * M-ryw, at a `done` reaction: where a selection holds the write's row, its place there is at or
+ * past the write's version, and so is the cursor of the link app code holds over that row.
+ * `held` is the selection's place in the row's slot, or null where none holds it; `link` the
+ * link's position in the slot read from its cursor's text, or null where app code holds no link
+ * over the row. Gives the red's text, or null.
+ */
+export const rywFault = (process: number, write: string, v: Parts, text: string, held: Parts | null, link: { what: string, at: Parts | undefined } | null): string | null => {
+  if (held === null) return null
+  if (past(v, held)) return `monitor: M-ryw: client ${process}: ${write} told done at ${text}, where the selection holding it is at sequence ${held.seq}`
+  if (link === null) return null
+  if (link.at === undefined || past(v, link.at)) {
+    return `monitor: M-ryw: client ${process}: ${write} told done at ${text}, where ${link.what}'s cursor is at ${link.at === undefined ? 'no place' : `sequence ${link.at.seq}`}`
+  }
+  return null
 }

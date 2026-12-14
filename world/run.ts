@@ -37,7 +37,7 @@ import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { Fold, LogFault, readLog } from './log.ts'
-import { MonitorRed, checkSeed } from './monitor.ts'
+import { type Final, MonitorRed, checkSeed, flowOf } from './monitor.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -155,6 +155,12 @@ export const resourceId = (project: string, name: string): Uint8Array => {
   return id
 }
 
+/** A resource's name by its id, among those a configuration opens and `#sessions`, or null. */
+const nameOf = (config: ConfigName): ((id: Uint8Array) => string | null) => {
+  const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
+  return (id) => ids.find((x) => x.id.every((b, k) => b === id[k]))?.name ?? null
+}
+
 /** A fault's text, whatever was thrown. */
 const textOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e))
 
@@ -214,6 +220,8 @@ export class Runner {
   #step: Step | null = null
   /** The seed's history, which the TypeScript clients' apps write. */
   #history = new History()
+  /** What the heal waited on at its last calm tick: a subscription still behind the log. */
+  #lag: string | null = null
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
@@ -331,6 +339,7 @@ export class Runner {
     this.#tick = 0
     this.#healing = false
     this.#history = new History()
+    this.#lag = null
     try {
       return await this.#seed(config, BigInt(seed))
     } catch (e) {
@@ -344,6 +353,7 @@ export class Runner {
           text += `${text.endsWith(': ') ? '' : '; '}client ${p.at}: ${open}`
           break
         }
+        if (this.#lag !== null && this.#endpoints.every((p) => p.app.unsettled() === null)) text += `${text.endsWith(': ') ? '' : '; '}${this.#lag}`
       }
       const tick = e instanceof Red ? e.tick : `${this.#inStep ? 'after tick' : 'tick'} ${this.#tick}`
       // A trap leaves the instance spent; a red from here leaves the seed half run.
@@ -427,23 +437,16 @@ export class Runner {
    * frames. A red names the tick of the line it read, or the seed's last.
    */
   #monitors(config: ConfigName): void {
-    const names = CONFIG[config].resources
-    const folds = new Map<string, Fold>()
-    try {
-      for (const name of names) folds.set(name, new Fold([0, 1].map((g) => readLog(name, g, this.sim.log(name, g)))))
-    } catch (e) {
-      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
-      throw e
-    }
-    const ids = [...names, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
-    const nameOf = (id: Uint8Array): string | null => ids.find((x) => x.id.every((b, k) => b === id[k]))?.name ?? null
+    const folds = this.#folds(config)
     const notReady: { process: number, what: string }[] = []
+    const finals: Final[] = []
     for (const p of this.#endpoints) {
       const what = p.app.notReady()
       if (what !== null) notReady.push({ process: p.at, what })
+      else finals.push(...p.app.finals())
     }
     try {
-      checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf, notReady })
+      checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
@@ -460,7 +463,48 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
-    return this.#endpoints.every((p) => p.app.settled()) && this.sim.openAsks() === 0
+    if (!(this.#endpoints.every((p) => p.app.settled()) && this.sim.openAsks() === 0)) return false
+    this.#lag = this.#history.timed(() => this.#lagging())
+    return this.#lag === null
+  }
+
+  /**
+   * Each resource's plain fold over its groups' logs as server 0 holds them now (client DESIGN
+   * 2.16 pick 3); a log that does not read is red. Read only once the world has settled, when
+   * every server is up, has opened every resource and holds each group at one index.
+   */
+  #folds(config: ConfigName): Map<string, Fold> {
+    const folds = new Map<string, Fold>()
+    try {
+      for (const name of CONFIG[config].resources) {
+        const id = resourceId(PROJECT, name)
+        folds.set(name, new Fold([0, 1].map((g) => readLog(name, id, g, this.sim.log(name, g)))))
+      }
+    } catch (e) {
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
+    return folds
+  }
+
+  /**
+   * The first client subscription still open that lacks records of its group's log, in words, or
+   * null (2.16, as built): the heal waits for the frames on their way, so that after it each
+   * link holds the log's end. M-flow's checks run here too, as far as the records go.
+   */
+  #lagging(): string | null {
+    const v = { folds: this.#folds(this.#config), nameOf: nameOf(this.#config) }
+    for (const p of this.#endpoints) {
+      let lag: string | null
+      try {
+        lag = flowOf(v, p.watch)
+      } catch (e) {
+        if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
+        throw e
+      }
+      if (lag !== null) return `client ${p.at}: ${lag}`
+    }
+    return null
   }
 
   /** Steps to `End`. */

@@ -10,8 +10,10 @@
 // reaction reads it. A read is `f: 'read'`, its `ok` with the value. A callback is `{ process,
 // type: 'commit', positions, at }`, `positions` the slots its run moved, each with its epoch and
 // sequence. The records below keep more than the lines: a callback's rows, diff, time and place.
-import { type Parts } from '../client/src/codec/version.ts'
+import { type Parts, readPosition } from '../client/src/codec/version.ts'
 import { SLOTS } from '../client/src/codec/slot.ts'
+import { Reader, SAFE_END } from '../client/src/codec/num.ts'
+import { FORMAT } from '../client/src/codec/cursor.ts'
 
 /** What a place gives: a slot's position, or undefined where it names none. */
 export interface PlaceLike { get(slot: number): Parts | undefined }
@@ -101,10 +103,12 @@ export interface ReadOp {
 /** One changed row of a callback's commit, as the app was handed it. */
 export interface DiffEntry { readonly type: string, readonly key: string, readonly row: unknown, readonly prev: unknown, readonly version: string | undefined }
 
-/** One callback of a whole link. */
+/** One callback of a whole link, or of a partition's link. */
 export interface CallbackOp {
   readonly process: number
   readonly resource: string
+  /** The partition's row, for a partition's link; null for a whole link. */
+  readonly part: string | null
   readonly at: number
   readonly first: boolean
   readonly time: number | undefined
@@ -117,6 +121,9 @@ export interface CallbackOp {
 
 /** A line as JSON takes it. */
 type Line = Record<string, string | number | boolean | null | unknown[]>
+
+/** A row's value in a line: JSON has no NaN, which `base`'s scripted frames write, so it is the text `NaN`. */
+const valueOf = (x: unknown): string | number | null => (typeof x === 'number' && Number.isNaN(x) ? 'NaN' : x === undefined ? null : x as number)
 
 const hex = (n: bigint): string => n.toString(16).padStart(16, '0')
 
@@ -149,7 +156,7 @@ export class History {
     const op: WriteOp = { ...w, invoked: this.at, answer: null, answered: null, reactions: 0 }
     this.writes.push(op)
     this.#lines.push({
-      process: op.process, type: 'invoke', f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, value: op.value,
+      process: op.process, type: 'invoke', f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, value: valueOf(op.value),
       version: op.guard, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: op.invoked,
     })
     return op
@@ -161,7 +168,7 @@ export class History {
     op.answer = answer
     op.answered = this.at
     const base = { process: op.process, f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
-    if (answer.done) this.#lines.push({ ...base, type: 'ok', value: op.value, version: answer.text })
+    if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), version: answer.text })
     else this.#lines.push({ ...base, type: answer.outcome === 'unknown' ? 'info' : 'fail', value: answer.code, version: null })
   }
 
@@ -178,7 +185,7 @@ export class History {
     op.answer = answer
     op.answered = this.at
     const base = { process: op.process, f: 'read', key: `${op.resource}/${op.row}`, version: null, stream: null, slot: op.slot, number: null, at: this.at }
-    if (answer.ok) this.#lines.push({ ...base, type: 'ok', value: answer.value === undefined ? null : answer.value as number })
+    if (answer.ok) this.#lines.push({ ...base, type: 'ok', value: valueOf(answer.value) })
     else this.#lines.push({ ...base, type: 'fail', value: answer.code })
   }
 
@@ -188,7 +195,7 @@ export class History {
     let last: CallbackOp | undefined
     for (let k = this.callbacks.length - 1; k >= 0; k--) {
       const x = this.callbacks[k] as CallbackOp
-      if (x.process === op.process && x.resource === op.resource) { last = x; break }
+      if (x.process === op.process && x.resource === op.resource && x.part === op.part) { last = x; break }
     }
     this.callbacks.push(op)
     const positions: unknown[] = []
@@ -201,4 +208,34 @@ export class History {
 
   /** The history as JSON lines. */
   text(): string { return this.#lines.map((l) => JSON.stringify(l)).join('\n') + (this.#lines.length === 0 ? '' : '\n') }
+}
+
+/**
+ * A cursor's text read as a place: each slot's position. It reads SHAPES 3.3's fields one by one
+ * with the codec's own readers and puts each position straight in the place, since a whole
+ * link's cursor names 4,096 slots at each callback. It is as strict as the client's `readCursor`
+ * and its text: the text must be the bytes' one base64url form (Node's reader takes padding and
+ * other letters too), with at least one slot, slots rising, each position in bounds, an
+ * incarnation below 2^53 and no byte after the last slot.
+ */
+export const placeOfCursor = (text: string): Place => {
+  const bytes = new Uint8Array(Buffer.from(text, 'base64url'))
+  if (Buffer.from(bytes).toString('base64url') !== text) throw new Error('a cursor\'s text that is not its bytes\' one base64url form')
+  const r = new Reader(bytes)
+  if (r.u8() !== FORMAT) throw new Error('a cursor of a format other than 1')
+  r.take(16)
+  if (!(r.varintOrBig() < SAFE_END)) throw new Error('a cursor of an incarnation of 2^53 or more')
+  const count = r.varintOrBig()
+  if (count === 0 || count > SLOTS) throw new Error(`a cursor of ${count} slots`)
+  const m = new Place()
+  const at: Parts = { epoch: 0, seq: 0 }
+  let last = -1
+  for (let k = 0; k < count; k++) {
+    const slot = r.u16()
+    if (slot >= SLOTS || slot <= last) throw new Error(`a cursor's slot ${slot} after ${last}`)
+    last = slot
+    m.set(slot, readPosition(r, at))
+  }
+  if (r.at !== bytes.length) throw new Error('a cursor with bytes after its slots')
+  return m
 }
