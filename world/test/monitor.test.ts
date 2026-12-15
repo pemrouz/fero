@@ -352,7 +352,13 @@ test('a field write (C9c\'s pick 7): the fold sets the field as data 5 does; F-0
   assert.deepEqual(f.at(P3, 3)?.path, ['n'])
   assert.equal(f.at(P3, 3)?.value, 9)
   assert.deepEqual(withField(Number.NaN, ['n'], 1), { n: 1 })
-  assert.deepEqual(withField([1], ['n'], 1), { n: 1 })
+  // As `data` 5's `pathCopy` (C9c's review): an array stays an array, a string spreads its characters.
+  const list = withField([1], ['n'], 1) as unknown[] & { n?: number }
+  assert.ok(Array.isArray(list))
+  assert.equal(list[0], 1)
+  assert.equal(list.n, 1)
+  assert.deepEqual(withField('ab', ['n'], 1), { 0: 'a', 1: 'b', n: 1 })
+  assert.deepEqual(withField({ m: 'x' }, ['n', 'k'], 1), { m: 'x', n: { k: 1 } })
   // F-02: a field write told done holds its record's field steps; a whole write of the same value at that record does not.
   const writes = (path: readonly string[] | undefined) => (h: History): void => {
     h.at = 30

@@ -73,16 +73,26 @@ const rowOf = (rows: readonly (string | number)[], path: readonly (string | numb
 }
 
 /**
- * A row after a field write, as `data` 5 makes it (its clause 10, `pathCopy`): a copy of the row
- * with the field set, where a row that is absent or not a plain object becomes a clean object.
+ * A row after a field write, as `data` 5 makes it (its clause 10, `pathCopy`): the root copied
+ * shallowly (an array stays an array, anything else is spread into an object, so a string's
+ * characters become its keys and an absent row or a number a clean object), each step between
+ * copied the same way or, if it is not an object, made a clean object, and the field set.
  */
 export const withField = (row: unknown, path: readonly string[], value: unknown): unknown => {
   if (path.length === 0) return value
-  const plain = typeof row === 'object' && row !== null && !Array.isArray(row)
-  const out: Record<string, unknown> = plain ? { ...(row as Record<string, unknown>) } : {}
-  const [first, ...rest] = path as [string, ...string[]]
-  out[first] = withField(out[first], rest, value)
-  return out
+  const copy = (v: unknown): Record<string, unknown> => (Array.isArray(v) ? v.slice() : { ...(v as object) }) as Record<string, unknown>
+  const root = copy(row)
+  let from: unknown = row
+  let to = root
+  for (const step of path.slice(0, -1)) {
+    const cur = from === null || from === undefined ? undefined : (from as Record<string, unknown>)[step]
+    const next = cur === null || typeof cur !== 'object' ? {} : copy(cur)
+    to[step] = next
+    from = cur
+    to = next
+  }
+  to[path[path.length - 1] as string] = value
+  return root
 }
 
 /**
