@@ -292,17 +292,18 @@ const cl7 = (v: SeedView): Trips => {
  * the group's members, the client cannot have cleared its record, so a `SUB` back to the server
  * it just left is red; once the bound holds them all, the selection is not held to it again.
  * A SUB after the app ended its last link on the selection starts a new one, held to nothing
- * before it.
+ * before it; the end is placed among the SUBs by how many the client had sent, not by its tick.
  */
 const move = (w: Watch): void => {
-  const subs = w.subs.filter((s) => s.selector !== ONE_READ)
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
   const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
-  /** Each selection as it stands: its last SUB, the bound on the servers left, and whether the client may have cleared its record. */
-  const seen = new Map<string, { last: Subscription, left: Set<string>, open: boolean }>()
-  // The app ended its last link on the selection between two SUBs: the second starts a new one.
-  const anew = (s: Subscription, from: number): boolean =>
-    w.appEnds.some((e) => e.at >= from && e.at <= s.at && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key))
+  /** Each selection as it stands: its last SUB and where it is in the frames, the bound on the servers left, and whether the client may have cleared its record. */
+  const seen = new Map<string, { last: Subscription, index: number, left: Set<string>, open: boolean }>()
+  const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key
+  // The app ended its last link on the selection between two SUBs, the `index`th and the `i`th of
+  // the frames: the second starts a new one. Ordered by the SUBs sent, not by tick, since the app
+  // ends a link and connects it again in one tick (C9c's review).
+  const anew = (s: Subscription, i: number, index: number): boolean => w.appEnds.some((e) => e.subs > index && e.subs <= i && ends(s, e))
   /** The servers of the links lost from `from` to `to`, both in. */
   const lost = (into: Set<string>, from: number, to: number): void => {
     for (const d of w.downs) {
@@ -310,20 +311,22 @@ const move = (w: Watch): void => {
       if (a !== null && d.at >= from && d.at <= to) into.add(a)
     }
   }
-  for (const s of subs) {
+  for (const [i, s] of w.subs.entries()) {
+    if (s.selector === ONE_READ) continue
     const key = keyOf(s)
     let was = seen.get(key)
-    if (was !== undefined && anew(s, was.last.at)) was = undefined
+    if (was !== undefined && anew(s, i, was.index)) was = undefined
     if (was === undefined) {
       // A new selection: before its first SUB it may have waited on any link lost since the seed's start.
       const left = new Set<string>()
-      const from = w.appEnds.filter((e) => e.at <= s.at && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key)).at(-1)?.at ?? 0
+      const from = w.appEnds.filter((e) => e.subs <= i && ends(s, e)).at(-1)?.at ?? 0
       lost(left, from, s.at)
-      seen.set(key, { last: s, left, open: left.size < w.members })
+      seen.set(key, { last: s, index: i, left, open: left.size < w.members })
       continue
     }
     const last = was.last
     was.last = s
+    was.index = i
     if (last.end === null || last.end.at > s.at) continue
     const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
     if (sent && last.pictures.length > 0 && s.cursor.size === 0) {

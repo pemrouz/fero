@@ -823,6 +823,36 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   red(seed({ frames: lostBack('a', 3) }), 'M-move', /sub 3 went back to a, whose link it lost under sub 1, while 2 member\(s\) were not left/)
   notRed(seed({ frames: lostBack('b', 3) }), 'M-move', 'a lost link, then another server')
   notRed(seed({ frames: lostBack('a', 1) }), 'M-move', 'a lost link with one member')
+  // C9c's review: client 1 ends its row link and connects it again in one tick, so the app's end
+  // and the new selection's first SUB share a tick. Placed by tick, the end began a new selection
+  // at the next SUB too: green here only by the bound it lost, and here red only once placed among
+  // the SUBs. (1) A correct client told retry three times goes back to the last server once it has
+  // left all three.
+  const cycled = after((w, h) => {
+    w.addresses.set(3, 'c')
+    h.at = 30
+    w.appEnded(null)
+    w.sent(1, frame(end(1, ENDED), sub(5, 0)))
+    h.at = 32; w.handed(1, frame(end(5, 142)))
+    h.at = 33; w.sent(2, frame(sub(6, 0, [at(P3, 2)])))
+    h.at = 35; w.handed(2, frame(end(6, 142)))
+    h.at = 36; w.sent(3, frame(sub(7, 0, [at(P3, 2)])))
+    h.at = 38; w.handed(3, frame(end(7, 142)))
+    h.at = 39; w.sent(3, frame(sub(8, 0, [at(P3, 2)])))
+    h.at = 40; w.sent(3, frame(end(8, ENDED)))
+  })
+  notRed(seed({ frames: cycled }), 'M-move', 'an app end in the tick of the next SUB')
+  // (2) After that first SUB its link is lost, and the next SUB goes back to the same server.
+  const cycledBack = after((w, h) => {
+    w.addresses.set(4, 'a')
+    h.at = 30
+    w.appEnded(null)
+    w.sent(1, frame(end(1, ENDED), sub(5, 0)))
+    h.at = 32; w.down(1)
+    h.at = 33; w.sent(4, frame(sub(6, 0)))
+    h.at = 40; w.sent(4, frame(end(6, ENDED)))
+  })
+  red(seed({ frames: cycledBack }), 'M-move', /sub 6 went back to a, whose link it lost under sub 5, while 2 member\(s\) were not left/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })
