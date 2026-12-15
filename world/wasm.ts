@@ -52,8 +52,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
-  // `flow`'s part cap and frame budget of its own (`Sim.flowDial`).
-  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
+  // `flow`'s part cap and frame budget of its own (`Sim.flowDial`), and a 1 KB ring, which a run
+  // names in its trace as the others' (`ringCap`).
+  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], ringCap: 1024 },
   // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
   // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },

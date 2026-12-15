@@ -249,11 +249,14 @@ impl FullConfig {
     /// `base`'s world with `flow`'s part cap at 24 bytes, above the world's
     /// largest row and below two, so a picture of two rows or more comes in
     /// parts and no row is cut, and its frame budget at 4 KiB, so each
-    /// whole picture, its place 8 KB, goes in a frame of its own. It keeps
+    /// whole picture, its place 8 KB, goes in a frame of its own; and a
+    /// 1 KB ring, about two batches, so a client away for longer takes a
+    /// picture again on its resume. It keeps
     /// `flow`'s own queue cap: one just above two pictures held a whole for
     /// ever (the page's 7.2 item 22). Its TypeScript clients churn; the Rust
     /// driver's clients run here as on `base`.
-    pub const CHURN: FullConfig = FullConfig { name: "churn", part_cap: 24, frame_budget: 4 << 10, ..FullConfig::BASE };
+    pub const CHURN: FullConfig =
+        FullConfig { name: "churn", ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10, ..FullConfig::BASE };
 
     /// `flow`'s dials as this configuration sets them; the past cap is
     /// always `flow`'s own. A replay makes each Node with them.
