@@ -196,6 +196,9 @@ export class Endpoint {
   finish(): void {
     if (!this.#woken) return
     this.#woken = false
+    // C9b's pick 2: each lease write's first step among the open attempts is when it was made; a
+    // write made wakes the client, since its copy is to go.
+    for (const a of this.client.open) if (a.resource === SESSIONS && a.kind === 'write') this.watch.leaseMade(a.name.stream, a.number)
     const d = this.client.drain()
     for (const x of d.dial) this.#sim.dial(this.at, x.link, x.address)
     // CL1 (client DESIGN 5.5; C9a): one frame a link a turn.
