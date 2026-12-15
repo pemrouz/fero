@@ -46,3 +46,7 @@ m28 ; barrier.wait ; IF Barrier THEN ps[p].hpos ELSE 0 ; IF Barrier THEN ps[p].h
 # the start, so every life starts at record 1, only repeats, and a cut makes it read again and jump). It is not
 # harmless: the life a jump starts reads no marks either, so it expires again, and so on without end. ENDS sees it now.
 m29 ; marks.first ; IF Order = "marks" THEN MarksAt(a) ELSE @ ; @ ; no marks read at a life's start, so every life starts at record 1, and after a cut a jump starts a life that expires again
+# Written with R5's done stream (the page's 6.5, pick 3), before their run.
+m30 ; done.run ; (d < s.cur - 1 \/ s.pj = {}) ; TRUE ; a done mark goes before its record's joins are answered, while writes wait for them
+m31 ; done.landed ; it.n \div K <= d ; it.n \div K < d ; a done mark goes before its own record's writes are answered
+m32 ; done.read ; DoneOf(mk) ; IF mk["H"] % K = BARE THEN mk["H"] \div K ELSE 0 ; the done mark is read from home's slot on the reader's stream, not from the done stream

@@ -36,10 +36,11 @@ fi
 
 LIST="d-short:pass d-two:pass d-bare:pass d-refuse:pass d-tail:pass d-drop:pass
 d-cut:pass d-tail-gc:pass d-tail-gc3:pass d-twice:pass d-twice-tail:pass d-lag:pass d-lag-two:pass
+d-full:pass d-home:pass
 reach-jump:violated reach-stop:violated reach-fail:violated reach-drop:violated
 reach-both:violated reach-goal:violated
 v-joins-first:violated v-no-barrier:violated v-cursor-r:violated
-v-refuse-unlogged:violated v-lag-stale:violated
+v-refuse-unlogged:violated v-lag-stale:violated v-cut-back:violated v-home:violated
 w-derive:pass w-derive-cut:pass"
 if [ $# -gt 0 ]; then
   PICK=""

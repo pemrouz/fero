@@ -13,9 +13,16 @@
    of each group, which may lag; the home row and its barrier; the joined
    set J read from `#groups`, and the marks read before it; a join before a
    record's first write to a new slot, with a bare mark for the record
-   before; bare marks to idle joined slots; the cursor r - 1; a refusal on
+   before; bare marks to idle joined slots; the cursor; a refusal on
    the row logged on its first send; failures that end a life; and the
    source's floor, `expired`, the jump and the stop.
+
+   R5 (the page's 6.5, picks 2 and 3): K is a constant; slot D is the done
+   stream, which holds only bare marks, each sent once its record has run
+   and each write of it and of the life's records before it is answered;
+   the cursor is the higher of r - 1 under the lowest mark and the record
+   the done stream names (Rule "done"), and the committed restart point,
+   to which cuts go, is read by that rule in every bound.
 
    A group is P5's: a log, a commit point, and an uncommitted tail a leader
    change may drop in part and bring back.  Copies may be lost.  Lines
@@ -35,7 +42,9 @@ CONSTANTS Procs,    \* the processes under the one name
           Cut,      \* "none", "restart" (to the committed restart point) or "any"
           Order,    \* "marks" (the design) or "joins" (J read first, a variant)
           Barrier,  \* the barrier on (the design) or off (a variant)
-          AtR,      \* the cursor at r (a variant), not r - 1
+          K,        \* numbers a record has at one slot; its last, K - 1, is a bare mark's
+          Rule,     \* the cursor: "done" (the design), "back" (r - 1 always) or "at" (r always)
+          DoneSlot, \* where done marks go: "D", a stream of their own (the design), or "H"
           LogFirst, \* a refusal logged on its first send (the design)
           Lag,      \* the marks read from a copy that may lag (else from the commit point)
           Catch     \* at `expired`, the marks read once each copy has its group's commit point
@@ -45,15 +54,16 @@ VARIABLES log, ci, alt, net, flag, floor, ps, refd, bad, seen,
 vars == <<log, ci, alt, net, flag, floor, ps, refd, bad, seen,
           crashes, lost, downs, flips, calm, ext>>
 
-K    == 4
 BARE == K - 1
 G     == {"b0", "b1", "gc"}
 Outs  == {"P", "Q"}
-Slots == {"P", "Q", "H"}
+\* H is home's slot on the reader's stream; D, the done stream (R5).
+Slots == {"P", "Q", "H", "D"}
 GroupOf(o) == IF o = "Q" THEN "b1" ELSE "b0"
 
 SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : y <= x
 SetMin(S) == CHOOSE x \in S : \A y \in S : x <= y
+Max2(a, b) == IF a >= b THEN a ELSE b
 
 (* ---- what fn writes: for record q, its writes in order, each to a slot,
    with or without a condition on the row ---- *)
@@ -67,12 +77,17 @@ Table(q) ==
     [] World = "w"      -> CASE q = 1 -> <<Wr("P"), Wr("Q")>>
                              [] q = 2 -> <<Wr("Q")>>
                              [] OTHER -> <<Wc("P"), Wr("P")>>
+    \* Home's rows written K times on the reader's stream (v-home).
+    [] World = "home"   -> <<Wr("P")>> \o [i \in 1..K |-> Wr("H")]
 
 Count(q, o) == Cardinality({i \in 1..Len(Table(q)) : Table(q)[i].o = o})
 WroteTo(q, o) == Count(q, o) > 0
 \* Record q's numbers at slot o, in the order fn makes them.
 WSeq(q, o) == [i \in 1..Count(q, o) |-> q * K + i - 1]                  \* @rule number.write
-Writes(q) == UNION {{[o |-> o, n |-> q * K + w] : w \in 0..(Count(q, o) - 1)} : o \in Outs}
+Writes(q) == UNION {{[o |-> o, n |-> q * K + w] : w \in 0..(Count(q, o) - 1)} : o \in Slots}
+\* Whether number n at slot o is a write (else a bare mark): a record's K-th
+\* write at a slot has a bare mark's number.
+IsW(o, n) == n % K < Count(n \div K, o)
 AllOuts == UNION {Writes(q) : q \in 1..R}
 \* Whether the write numbered n at slot o has a condition on the row.
 CondOf(o, n) == LET q == n \div K
@@ -93,10 +108,15 @@ HasJ(L, o) == \E i \in DOMAIN L : L[i].t = "j" /\ L[i].o = o
 (* ---- marks, J and the cursor, read from a prefix of each group ---- *)
 CommittedPre == [g \in G |-> CL(g)]
 JFrom(pre) == {o \in Outs : HasJ(pre["gc"], o)} \cup {"H"}             \* @rule joined.home
+\* The done stream's mark names record d: every record up to d is done.
+DoneOf(mk) == IF mk[DoneSlot] % K = BARE THEN mk[DoneSlot] \div K ELSE 0
 Cursor(mk, J) ==
     LET M == SetMin({mk[o] : o \in J})                                  \* @rule marks.lowest
         r == M \div K
-    IN  IF M = 0 THEN 0 ELSE IF AtR THEN r ELSE r - 1                   \* @rule cursor.again
+        d == DoneOf(mk)                                                 \* @rule done.read
+    IN  CASE Rule = "at"   -> IF M = 0 THEN 0 ELSE r
+          [] Rule = "back" -> IF M = 0 THEN 0 ELSE r - 1
+          [] OTHER         -> Max2(IF M = 0 THEN 0 ELSE r - 1, d)       \* @rule cursor.again
 \* The marks are read from the process's own copies of P's and Q's groups.
 \* With Lag, a copy's applied point is taken at the read, anywhere from the
 \* point of the process's last read (0 after a crash) to the commit point,
@@ -113,8 +133,11 @@ MarksAt(a) == [o \in Slots |-> Hi(SubSeq(log[GroupOf(o)], 1, a[GroupOf(o)]), o)]
 KeepAp(a) == IF Lag THEN a ELSE [b0 |-> 0, b1 |-> 0]
 JAt(a) == JFrom([g \in G |-> SubSeq(log[g], 1, a)])
 \* The committed restart point: the cursor a life would compute from every
-\* group's committed state.
-CRP == Cursor(MarksAt([b0 |-> ci.b0, b1 |-> ci.b1]), JFrom(CommittedPre))
+\* group's committed state, by the design's rule in every bound and variant
+\* (so a variant's cursor is judged against the cuts the design allows).
+CRP == LET mk == MarksAt([b0 |-> ci.b0, b1 |-> ci.b1])
+           M == SetMin({mk[o] : o \in JFrom(CommittedPre)})
+       IN  Max2(IF M = 0 THEN 0 ELSE M \div K - 1, DoneOf(mk))
 
 (* ---- what is done ---- *)
 OutDone(x) == Has(CL(GroupOf(x.o)), x.o, x.n) \/ x \in refd
@@ -204,7 +227,7 @@ Rec(p) ==
     LET s == ps[p]
         q == s.cur
         NJ == {o \in Outs : WroteTo(q, o) /\ o \notin s.J}
-        sq == [o \in Slots |-> IF o \in Outs /\ o \notin NJ THEN WSeq(q, o) ELSE <<>>]
+        sq == [o \in Slots |-> IF o \notin NJ THEN WSeq(q, o) ELSE <<>>]
     IN
     /\ s.st = "run" /\ s.pj = {} /\ q <= R /\ q >= floor                \* @rule record.joined
     /\ ps' = [ps EXCEPT ![p] = [AfterSend(s, sq) EXCEPT
@@ -236,7 +259,7 @@ BareMark(p) ==
     LET s == ps[p]
         r == s.cur - 1
         n == r * K + BARE
-        Idle == {o \in s.J : ~WroteTo(r, o) /\ s.pv[o] < n}             \* @rule bare.idle
+        Idle == {o \in s.J : ~WroteTo(r, o) /\ s.pv[o] < n /\ o # DoneSlot}  \* @rule bare.idle
         sq == [o \in Slots |-> IF o \in Idle THEN <<n>> ELSE <<>>]
     IN
     /\ s.st = "run" /\ s.pj = {} /\ r >= 1 /\ Idle # {}                 \* @rule bare.after
@@ -328,7 +351,7 @@ Answered(m) ==
 DeliverX(m) ==
     LET g == GroupOf(m.o)
         hi == Hi(log[g], m.o)                                           \* @rule read.logend
-        t == IF m.n % K = BARE THEN "b"
+        t == IF ~IsW(m.o, m.n) THEN "b"
              ELSE IF CondOf(m.o, m.n) /\ ~flag THEN "r" ELSE "w"
     IN
     /\ m \in net /\ m.k = "x"
@@ -353,7 +376,7 @@ DeliverX(m) ==
           \* is committed.  HANDLED: no write (a bare mark may) is skipped.
           /\ LET kept == Has(log[g], m.o, m.n) IN                       \* @rule repeat.kept
              bad' = bad \cup (IF kept /\ ~Has(CL(g), m.o, m.n) THEN {"ANSWER"} ELSE {})
-                        \cup (IF ~kept /\ m.n % K # BARE THEN {"HANDLED"} ELSE {})
+                        \cup (IF ~kept /\ IsW(m.o, m.n) THEN {"HANDLED"} ELSE {})
           /\ ps' = Answered(m)
           /\ UNCHANGED <<log, ci, refd>>
        \/ /\ m.b > hi                                                   \* a gap: not taken
@@ -369,6 +392,25 @@ DeliverG(m) ==
            ELSE Append1("gc", e)
     /\ net' = net \ {m}
     /\ UNCHANGED <<alt, flag, floor, ps, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
+
+\* A done mark (R5): the latest record d of p's life that has run, its joins
+\* answered, with each write of it and of the life's records before it
+\* answered (records at or below the life's cursor were done when it began).
+\* A bare mark for d goes on the done stream.  Two reductions: the mark is
+\* taken, or not, in the step that sends it, and that step comes before any
+\* other once the mark is due (Next).  A mark taken later, or never, only
+\* leaves a cursor and the restart point lower; a mark is true when sent,
+\* so its chain adds nothing the take rule judges here.
+Landed(p) ==
+    LET s == ps[p]
+        Ok(d) == /\ (d < s.cur - 1 \/ s.pj = {})                          \* @rule done.run
+                 /\ ~\E it \in s.out : IsW(it.o, it.n) /\ it.n \div K <= d  \* @rule done.landed
+    IN  IF s.st = "run" THEN SetMax({d \in 1..(s.cur - 1) : Ok(d)}) ELSE 0
+DoneDue(p) == Landed(p) > 0 /\ Hi(log[GroupOf(DoneSlot)], DoneSlot) < Landed(p) * K + BARE
+DoneMark(p) ==
+    /\ DoneDue(p)
+    /\ Append1(GroupOf(DoneSlot), [t |-> "b", o |-> DoneSlot, n |-> Landed(p) * K + BARE])
+    /\ UNCHANGED <<alt, net, flag, floor, ps, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
 
 (* ---- groups ---- *)
 \* An entry commits; each process's item with its number is answered (the
@@ -439,12 +481,14 @@ CalmNext ==
 Ended == (Goal \/ (Cut = "any" /\ \A p \in Procs : ps[p].st = "stopped"))
 Rest == calm /\ Ended /\ UNCHANGED vars
 
+\* A done mark that is due goes before any other step (a reduction, above).
 Next ==
-    \/ CalmNext \/ Rest
-    \/ \E m \in net : Lose(m)
-    \/ \E g \in G : Crash(g) \/ Revive(g)
-    \/ \E p \in Procs : Down(p)
-    \/ Flip \/ CutLog \/ GoCalm
+    IF \E p \in Procs : DoneDue(p) THEN \E p \in Procs : DoneMark(p)
+    ELSE \/ CalmNext \/ Rest
+         \/ \E m \in net : Lose(m)
+         \/ \E g \in G : Crash(g) \/ Revive(g)
+         \/ \E p \in Procs : Down(p)
+         \/ Flip \/ CutLog \/ GoCalm
 
 Spec == Init /\ [][Next]_vars
 
