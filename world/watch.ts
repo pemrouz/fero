@@ -10,6 +10,9 @@
 // stream's own row in `#sessions`: the tick it was made, its first copy's tick and the answer the
 // client took, for M-lease.
 //
+// Since the client's C9c (its page's 2.21 pick 4) it also keeps every other write's answers, each
+// with its tick and whether it came to the copy that was then the write's latest, for `taken`.
+//
 // Since the client's C8 (its page's 2.17 pick 4) it also keeps each call's trips for CL7: every
 // `ASK` of a call the client sends, by its stream and call id (field 19), and the first `ANSWER`
 // handed to any of them, matched by link and ask number; and whether a link that held a copy with
@@ -56,8 +59,13 @@ export interface CallTrips {
   readonly stream: bigint
   /** Its call id in its stream's life (field 19). */
   readonly call: number
-  /** Each `ASK` copy the client sent: its link, its ask number there and the tick. */
-  readonly copies: { link: number, ask: number, at: number }[]
+  /** Whether it is a call on a row's path, not on the root (C9c's pick 5). */
+  readonly path: boolean
+  /**
+   * Each `ASK` copy the client sent: its link, its ask number there and the tick; and, since C9c's
+   * pick 5, the server its link goes to and the one the client's routes named for it as it went.
+   */
+  readonly copies: { link: number, ask: number, at: number, to: string | null, target: string | null }[]
   /** The first `ANSWER` handed to any of its copies: its code and tick. */
   first: { code: number, at: number } | null
   /** Whether a link that held a copy with no answer went down before the first answer. */
@@ -82,6 +90,23 @@ export interface LeaseTrip {
 
 /** SHAPES 11.7's block 140, whose codes send a write again rather than end it. */
 const AGAIN_FROM = 140
+
+/** A write as the frames show it (C9c's pick 4): its latest copy, and each answer handed to any copy. */
+export interface WriteTrip {
+  readonly resource: Uint8Array
+  /** Its row's one step, as text. */
+  readonly row: string
+  readonly stream: bigint
+  readonly number: number
+  /** Its latest copy: its link and ask number. */
+  last: string
+  /** Each answer to one of its copies: its code, its tick, and whether that copy was then the latest. */
+  readonly answers: { code: number, at: number, latest: boolean }[]
+}
+
+/** A write's key among the watch's writes (C9c): its resource id and row, its stream in 16 hex digits and its number. */
+export const writeTripKey = (resource: Uint8Array, row: string, stream: bigint, number: number | bigint): string =>
+  `${[...resource].map((b) => b.toString(16).padStart(2, '0')).join('')}/${row}/${leaseTripKey(stream, number)}`
 
 /** A lease write's key among the watch's lease writes: its stream in 16 hex digits, a dash, its number. */
 export const leaseTripKey = (stream: bigint, number: number | bigint): string => `${stream.toString(16).padStart(16, '0')}-${String(number)}`
@@ -122,6 +147,18 @@ export class Watch {
   readonly leases = new Map<string, LeaseTrip>()
   /** The copies of lease writes with no answer yet, by link and ask number. */
   readonly #leaseAsks = new Map<string, LeaseTrip>()
+  /** Each link's server, as the client dialed it (C9c's pick 5). */
+  readonly addresses = new Map<number, string>()
+  /** Each link the client lost, with the tick, in order (C9c's pick 6). */
+  readonly downs: { link: number, at: number }[] = []
+  /** How many servers a group has in this world: M-move reads a move as possible only with two or more (C9c's pick 6). */
+  members = 0
+  /** For each call open as the turn's drain began, where its routes named its copy to go, by its key. */
+  targets: ReadonlyMap<string, string> = new Map()
+  /** Every other write but a marked one (C9c), by `writeTripKey`: numbers are a resource's slot's, so the resource and row join them. */
+  readonly writes = new Map<string, WriteTrip>()
+  /** The copies of those writes with no answer yet, by link and ask number. */
+  readonly #writeAsks = new Map<string, WriteTrip>()
   /** Each lease write's first tick among the client's open attempts (C9b's pick 2), by stream and number. */
   readonly leasesMade = new Map<string, { stream: bigint, at: number }>()
 
@@ -159,14 +196,26 @@ export class Watch {
         this.#leaseAsks.set(t.last, t)
         return
       }
+      if (a.item?.kind === 'write' && a.numbers.mark !== true) {
+        const row = String(key[0])
+        const id = writeTripKey(a.resource, row, a.numbers.stream, a.numbers.number)
+        let t = this.writes.get(id)
+        if (t === undefined) {
+          t = { resource: a.resource, row, stream: a.numbers.stream, number: a.numbers.number, last: '', answers: [] }
+          this.writes.set(id, t)
+        }
+        t.last = `${link}/${a.ask}`
+        this.#writeAsks.set(t.last, t)
+        return
+      }
       if (a.kind !== 'call') return
       const id = callKey(a.numbers.stream, a.callId)
       let t = this.calls.get(id)
       if (t === undefined) {
-        t = { stream: a.numbers.stream, call: a.callId, copies: [], first: null, lost: false }
+        t = { stream: a.numbers.stream, call: a.callId, path: a.rows.length > 0, copies: [], first: null, lost: false }
         this.calls.set(id, t)
       }
-      t.copies.push({ link, ask: a.ask, at: this.#now() })
+      t.copies.push({ link, ask: a.ask, at: this.#now(), to: this.addresses.get(link) ?? null, target: this.targets.get(id) ?? null })
       this.#asks.set(`${link}/${a.ask}`, t)
     } else if (m.verb === SUB) {
       const s = readSub(m.body)
@@ -204,6 +253,12 @@ export class Watch {
       if (l !== undefined) {
         this.#leaseAsks.delete(key)
         if (key === l.last && a.code < AGAIN_FROM) l.taken ??= { code: a.code, at: this.#now() }
+        return
+      }
+      const w = this.#writeAsks.get(key)
+      if (w !== undefined) {
+        this.#writeAsks.delete(key)
+        w.answers.push({ code: a.code, at: this.#now(), latest: key === w.last })
         return
       }
       const t = this.#asks.get(`${link}/${a.ask}`)
@@ -255,7 +310,9 @@ export class Watch {
 
   /** The link ends: each subscription on it ends with it, and each call's copy on it with no answer is lost. */
   down(link: number): void {
+    this.downs.push({ link, at: this.#now() })
     for (const id of this.#leaseAsks.keys()) if (id.startsWith(`${link}/`)) this.#leaseAsks.delete(id)
+    for (const id of this.#writeAsks.keys()) if (id.startsWith(`${link}/`)) this.#writeAsks.delete(id)
     for (const [id, t] of this.#asks) {
       if (!id.startsWith(`${link}/`)) continue
       if (t.first === null) t.lost = true

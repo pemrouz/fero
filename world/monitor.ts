@@ -4,17 +4,19 @@
 // link's last state, TEST-13's fast check, M-mono, and M-flow with M-time over the frames.
 // M-ryw and M-inside run inline, in the app, through `rywFault` and `insideFault` here. Since the
 // client's C8 (its page's 2.17) F-02 has its call half, M-finish holds each call to one reaction,
-// and CL7 counts each call's trips on its client's frames. Each red is
+// and CL7 counts each call's trips on its client's frames. Since the client's C9c (its page's
+// 2.21 picks 4 to 6), `taken` holds each write's answer to its latest copy's, CL7 a still path
+// call to the server its routes named, and M-move a subscription sent away to what it held. Each red is
 // `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { WHOLE } from '../client/src/codec/flow.ts'
+import { BACKPRESSURE, MOVED, ONE_READ, RETRY, WHOLE } from '../client/src/codec/flow.ts'
 import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer } from '../client/src/codec/num.ts'
-import { codeName } from '../client/src/error.ts'
+import { codeName, codeNumber } from '../client/src/error.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
 import { type CallbackOp, type CallOp, type History, type Place, type WriteOp } from './history.ts'
-import { type CallTrips, type Subscription, type Watch, callKey, cl3Of, isStill } from './watch.ts'
+import { type CallTrips, type Subscription, type Watch, type WriteTrip, callKey, cl3Of, isStill } from './watch.ts'
 
 /** A red: its monitor, the tick it names where it has one, and its text. */
 export class MonitorRed extends Error {
@@ -70,7 +72,9 @@ export const checkSeed = (v: SeedView): Trips => {
   finish(v)
   f02(v)
   f02Calls(v)
+  taken(v)
   order(v)
+  for (const w of v.watches) move(w)
   callbacks(v)
   finals(v)
   realTime(v)
@@ -94,6 +98,31 @@ const finish = (v: SeedView): void => {
     if (c.answer === null || c.reactions !== 1) throw new MonitorRed('M-finish', c.process, c.invoked, `${callText(c)} had ${c.reactions} reactions after the heal`)
   }
   for (const n of v.notReady) throw new MonitorRed('M-finish', n.process, null, n.what)
+}
+
+/**
+ * `taken` (client DESIGN 2.21 pick 4; `client-sessions.1`): a write's answer is its latest copy's.
+ * For each write the history holds an answer of with a stream, whose code some copy of the write
+ * was handed (one the server gave, not one the client made: `destroyed`, or an end with no answer),
+ * one copy that was then the write's latest was handed that code at or before the history's answer.
+ * A write told `done` may wait for its selection after its answer (`subscribe.25`), so the tick is
+ * a bound, not an equal.
+ */
+const taken = (v: SeedView): void => {
+  // Each watch's writes by resource name, row, stream and number.
+  const trips = new Map<string, WriteTrip>()
+  for (const x of v.watches) for (const t of x.writes.values()) trips.set(`${x.process}/${v.nameOf(t.resource)}/${t.row}/${t.stream}/${t.number}`, t)
+  for (const w of v.history.writes) {
+    if (w.answer === null || w.answered === null || w.stream === null || w.number === null) continue
+    const t = trips.get(`${w.process}/${w.resource}/${w.row}/${w.stream}/${w.number}`)
+    if (t === undefined) continue
+    const code = w.answer.done ? 0 : codeNumber(w.answer.code)
+    const handed = t.answers.filter((a) => a.code === code)
+    if (handed.length === 0) continue
+    if (handed.some((a) => a.latest && a.at <= (w.answered as number))) continue
+    const first = handed[0] as WriteTrip['answers'][number]
+    throw new MonitorRed('taken', w.process, w.answered, `a write to ${w.resource} row ${w.row} was told ${w.answer.done ? 'done' : w.answer.code} at ${w.answered}, an answer no copy then its latest had by then (first handed at ${first.at}, ${first.latest ? 'its latest' : 'an older copy'})`)
+  }
 }
 
 /** A call in words: its method and argument, and its path. */
@@ -225,7 +254,8 @@ const f02Calls = (v: SeedView): void => {
 
 /**
  * CL7 (C8's pick 4): a still call sends one `ASK`. Each call on a client's frames is counted, and
- * each still one with its copies; a still call with more than one copy is red.
+ * each still one with its copies; a still call with more than one copy is red. Since C9c's pick 5
+ * a still path call's copy that went elsewhere than its routes named is red too (`methods.1`).
  */
 const cl7 = (v: SeedView): Trips => {
   const n: Trips = { calls: 0, still: 0, copies: 0 }
@@ -236,9 +266,52 @@ const cl7 = (v: SeedView): Trips => {
       n.still++
       n.copies += t.copies.length
       if (t.copies.length !== 1) throw new MonitorRed('CL7', w.process, (t.copies[1] as CallTrips['copies'][number]).at, `a still call (stream ${t.stream.toString(16)}, call ${t.call}, answered ${t.first?.code}) sent ${t.copies.length} copies`)
+      // C9c's pick 5: a path call's one copy goes where the client's routes named, its group's leader as the client knew it.
+      const c = t.copies[0] as CallTrips['copies'][number]
+      if (t.path && c.to !== null && c.target !== null && c.to !== c.target) throw new MonitorRed('CL7', w.process, c.at, `a still path call (stream ${t.stream.toString(16)}, call ${t.call}) went to ${c.to}, where its routes named ${c.target}`)
     }
   }
   return n
+}
+
+/**
+ * M-move (client DESIGN 2.21 pick 6; `subscribe.18`, `.20`), on one client's frames: a selection's
+ * `SUB` after its subscription was sent away goes on with what it held. A selection is a
+ * resource's group, selector, mode and key; one-time reads are left out, since their cursor is the
+ * floor. (`.20`) After a subscription of it that had a picture ended by `END retry`, `backpressure`
+ * or `moved`, or by its link's loss, the selection's next `SUB` carries a cursor: its places stay.
+ * (`.18`) After one ended by `END retry` on a server, its next `SUB` goes to another, unless every
+ * member of the group is among the servers it may have left: those of every subscription of it
+ * the server or the client ended, and of every link the client lost since its first `SUB`. That
+ * set holds every server the client's own record of left ones can hold, so a red is sure.
+ */
+const move = (w: Watch): void => {
+  const subs = w.subs.filter((s) => s.selector !== ONE_READ)
+  const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
+  const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
+  const seen = new Map<string, Subscription[]>()
+  for (const s of subs) {
+    const key = keyOf(s)
+    const before = seen.get(key) ?? []
+    const last = before.at(-1)
+    if (last !== undefined && last.end !== null && last.end.at <= s.at) {
+      const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
+      if (sent && last.pictures.length > 0 && s.cursor.size === 0) {
+        throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which had a picture, was sent away (${last.end.by} ${last.end.code})`)
+      }
+      const from = addressOf(last.link)
+      if (last.end.by === 'server' && last.end.code === RETRY && from !== null && addressOf(s.link) === from && w.members > 1) {
+        const first = (before[0] as Subscription).at
+        const left = new Set<string>()
+        for (const b of before) if (b.end !== null && b.end.by !== 'link') left.add(addressOf(b.link) ?? '?')
+        for (const d of w.downs) if (d.at >= first && d.at <= s.at) left.add(addressOf(d.link) ?? '?')
+        left.delete('?')
+        if (left.size < w.members) throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} went back to ${from}, which ended sub ${last.sub} with END retry, while ${w.members - left.size} member(s) were not left`)
+      }
+    }
+    before.push(s)
+    seen.set(key, before)
+  }
 }
 
 /** M-order: each stream's change records in one slot have rising numbers, in log order. */

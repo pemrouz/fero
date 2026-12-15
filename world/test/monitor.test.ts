@@ -661,3 +661,71 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
   })
   checkSeed(seed({ frames: turn }))
 })
+
+// C9c's checks (client DESIGN 2.21 picks 4 to 6), each red on its planted fault.
+const writeAsk = (n: number, copy: number) => (w: Writer) => putAsk(w, {
+  ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number: 1, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
+  rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
+})
+const writeAnswer = (n: number) => (w: Writer) => putAnswer(w, {
+  ask: n, stage: 0, code: 0, version: parts(1), skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+})
+
+test('taken: a write told done by an older copy\'s answer is red; by its latest copy\'s, or before a later copy\'s answer it waited for, green', () => {
+  // Write p3 to 5 (stream S1, number 1) goes as ask 10, then again as ask 11; it is told done at 3.
+  const copies = (answered: number) => (w: Watch, h: History): void => {
+    seedFrames(w, h)
+    h.at = 1
+    w.sent(5, frame(writeAsk(10, 0)))
+    h.at = 2
+    w.sent(5, frame(writeAsk(11, 1)))
+    h.at = 3
+    w.handed(5, frame(writeAnswer(answered)))
+  }
+  red(seed({ frames: copies(10) }), 'taken', /write to orders row p3 was told done at 3, an answer no copy then its latest had by then \(first handed at 3, an older copy\)/)
+  checkSeed(seed({ frames: copies(11) }))
+  // The latest copy's done came at 3 and the history's at 3: green; its done only at 4, after the history's: red.
+  const late = (w: Watch, h: History): void => { copies(10)(w, h); h.at = 4; w.handed(5, frame(writeAnswer(11))) }
+  red(seed({ frames: late }), 'taken', /told done at 3/)
+})
+
+test('CL7: a still path call whose copy went elsewhere than its routes named is red; a root call is not held so', () => {
+  const routed = (target: string) => (w: Watch, h: History): void => {
+    w.addresses.set(2, 'b')
+    w.targets = new Map([[callKey(S1, 1), target], [callKey(S1, 3), 'c']])
+    callFrames(w, h)
+  }
+  red(callSeed({ frames: routed('a') }), 'CL7', /a still path call \(stream 123456789ab, call 1\) went to b, where its routes named a/)
+  assert.deepEqual(checkSeed(callSeed({ frames: routed('b') })), { calls: 3, still: 3, copies: 3 })
+})
+
+/** The seed is not red by `monitor`: green, or red by another. */
+const notRed = (view: SeedView, monitor: string, what: string): void => {
+  try {
+    checkSeed(view)
+  } catch (e) {
+    assert.ok(e instanceof MonitorRed && e.monitor !== monitor, `${what}: ${String(e)}`)
+  }
+}
+
+test('M-move: after a subscription with a picture was sent away, a SUB with no cursor; after END retry, a SUB back to that server', () => {
+  const after = (put: (w: Watch, h: History) => void) => (w: Watch, h: History): void => {
+    w.members = 3
+    w.addresses.set(1, 'a')
+    w.addresses.set(2, 'b')
+    seedFrames(w, h)
+    put(w, h)
+    // The new SUB ends, so nothing is left open after the heal.
+    h.at = 40
+    w.sent(2, frame(end(3, ENDED)))
+    w.sent(1, frame(end(3, ENDED)))
+  }
+  const lost = (cursor: SlotAt[]) => after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.sent(2, frame(sub(3, 0, cursor))) })
+  red(seed({ frames: lost([]) }), 'M-move', /sub 3 on link 2 went with no cursor after sub 1, which had a picture, was sent away \(link 0\)/)
+  notRed(seed({ frames: lost([at(P3, 2)]) }), 'M-move', 'a cursor')
+  const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, [at(P3, 2)]))) })
+  red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
+  for (const [link, members] of [[2, 3], [1, 1]] as const) {
+    notRed(seed({ frames: back(link, members) }), 'M-move', `link ${link}, members ${members}`)
+  }
+})

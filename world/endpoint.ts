@@ -13,7 +13,7 @@ import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
 import { App, Draw } from './app.ts'
 import { type History } from './history.ts'
-import { Watch } from './watch.ts'
+import { Watch, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
@@ -91,6 +91,7 @@ export class Endpoint {
     this.#sim = sim
     this.#history = history
     this.watch = new Watch(this.at, () => history.at)
+    this.watch.members = CONFIG[config].servers
     const own = lifeSeedOf(seed, this.at, 1)
     this.fill = seeded(own)
     const draw = new Draw(mix(own))
@@ -203,8 +204,20 @@ export class Endpoint {
       // Its own lease row only (C9b's review): a write of another row is no renew.
       if (a.resource === SESSIONS && a.kind === 'write' && a.key.length === 1 && a.key[0] === leaseKey(a.name.stream)) this.watch.leaseMade(a.name.stream, a.number)
     }
+    // C9c's pick 5: where each path call's copy is to go, as the client's routes name it now; the
+    // drain puts the copies and changes no route.
+    const targets = new Map<string, string>()
+    for (const a of this.client.open) {
+      if (a.kind !== 'call' || a.slot === null) continue
+      const routes = this.client.resource(a.resource, []).routes
+      if (routes !== null) targets.set(callKey(a.name.stream, a.name.call), routes.target(routes.groupOf(a.slot)))
+    }
+    this.watch.targets = targets
     const d = this.client.drain()
-    for (const x of d.dial) this.#sim.dial(this.at, x.link, x.address)
+    for (const x of d.dial) {
+      this.watch.addresses.set(x.link, x.address)
+      this.#sim.dial(this.at, x.link, x.address)
+    }
     // CL1 (client DESIGN 5.5; C9a): one frame a link a turn.
     const links = new Set<number>()
     for (const x of d.frames) {
