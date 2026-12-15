@@ -130,11 +130,21 @@ const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 20, id: OTHER, address: "other:3" },
 ];
 
-const OPTS: NodeOpts<'static> =
-    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS, fresh_ms: FRESH_MS };
+const OPTS: NodeOpts<'static> = NodeOpts {
+    project: "shop",
+    member: [1; 16],
+    seed: [7; 16],
+    members: &MEMBERS,
+    dials: DIALS,
+    fresh_ms: FRESH_MS,
+    session_ms: SESSION_MS,
+    election_ms: ELECTION_MS,
+};
 
 /// How long a fresh point waits, as the world gives it.
 const FRESH_MS: u64 = 20;
+const SESSION_MS: u64 = 1_500;
+const ELECTION_MS: u64 = 10;
 
 /// `flow`'s own dials, as the world gives them.
 const DIALS: Dials = Dials {

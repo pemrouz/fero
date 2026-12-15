@@ -49,8 +49,16 @@ const HEADER_LEN: usize = 36;
 /// A cluster of one: this server.
 const MEMBERS: [Member<'static>; 1] = [Member { peer: 1, id: [1; 16], address: "me:1" }];
 
-const OPTS: NodeOpts<'static> =
-    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS, fresh_ms: 20 };
+const OPTS: NodeOpts<'static> = NodeOpts {
+    project: "shop",
+    member: [1; 16],
+    seed: [7; 16],
+    members: &MEMBERS,
+    dials: DIALS,
+    fresh_ms: 20,
+    session_ms: 1_500,
+    election_ms: 10,
+};
 
 /// `flow`'s own dials, as the world gives them.
 const DIALS: flow::Dials = flow::Dials {

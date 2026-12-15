@@ -41,7 +41,7 @@ use wire::file::MAGIC;
 use wire::tape::{self, fact, kind, Event, Pointer};
 use wire::Reader;
 
-use crate::full::{life_seed_of, member_id, members, FRESH_MS, PROJECT};
+use crate::full::{life_seed_of, member_id, members, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS};
 use crate::num::{ix64, len64};
 
 /// What a replay makes each life's Node with: the run's settings, as a
@@ -246,8 +246,16 @@ fn replay_life(
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
     let dials = o.ring_cap.map_or_else(Dials::default, |ring_cap| Dials { ring_cap, ..Dials::default() });
-    let opts =
-        NodeOpts { project: PROJECT, member: member_id(o.server), seed, members: &cluster, dials, fresh_ms: FRESH_MS };
+    let opts = NodeOpts {
+        project: PROJECT,
+        member: member_id(o.server),
+        seed,
+        members: &cluster,
+        dials,
+        fresh_ms: FRESH_MS,
+        session_ms: SESSION_MS,
+        election_ms: ELECTION_MS,
+    };
     let mut node = Node::new(&opts);
     let mut mine = Tape::new(&read.header, o.every);
     let mut out = NodeOut::default();

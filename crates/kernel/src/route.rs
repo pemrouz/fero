@@ -59,6 +59,7 @@ use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::{item, ANSWERS};
 use crate::link::{self, BAD_SHAPE, VERSION};
 use crate::node::{Held, Node, NodeOut, LOCAL, SLOTS, SPLIT};
+use crate::sessions::LAPSE_LINK;
 
 /// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
 const MASK: u16 = 4095;
@@ -260,6 +261,11 @@ impl Node {
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);
         for (i, a) in (0u32..).zip(&answers) {
+            // The lapse writer's own answers go to it alone (S5b's pick 7).
+            if a.reply.link == LAPSE_LINK {
+                self.lapse_answer(a);
+                continue;
+            }
             let hand = hands.iter().find(|h| h.answer == i).map(|h| h.number);
             // A call answered before a take handed it up goes up no more.
             if hand.is_none() {

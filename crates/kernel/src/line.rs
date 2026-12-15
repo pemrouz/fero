@@ -297,6 +297,7 @@ impl Node {
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.flow_open(number);
+        self.sessions_opened(number, name);
         number
     }
 
@@ -317,6 +318,7 @@ impl Node {
         self.drop_hand_answers(number);
         self.fresh_closed(number);
         self.flow_close(number);
+        self.sessions_closed(number);
     }
 
     /// Call 7, a listen: both groups' notices switch at the next take.

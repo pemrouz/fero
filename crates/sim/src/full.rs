@@ -104,6 +104,14 @@ const T_READ: u8 = 0x67;
 /// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13, as built at S5c).
 pub const FRESH_MS: u64 = 20;
 
+/// How long a lease in `#sessions` lasts past its writer time: the span the
+/// world's clients take (server/DESIGN.md 2.12, S5b's pick 4).
+pub const SESSION_MS: u64 = 1_500;
+
+/// How long a new leader of a `#sessions` group waits before its first
+/// lapse: the world's Raft election timeout, 10 ticks of 1 ms.
+pub const ELECTION_MS: u64 = 10;
+
 /// The ticks a peer takes to hear its member link's server crashed.
 const HALF_OPEN_TICKS: u32 = 20;
 
@@ -666,6 +674,8 @@ impl FullWorld {
             members: &members,
             dials: self.dials,
             fresh_ms: FRESH_MS,
+            session_ms: SESSION_MS,
+            election_ms: ELECTION_MS,
         };
         s.node = Some(Node::new(&opts));
         // A life numbers its points from 1: the last life's are gone.

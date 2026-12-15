@@ -32,6 +32,7 @@ use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
 use crate::live::{Feed, FlowFault, Out};
 use crate::relay::Relays;
+use crate::sessions::Sessions;
 use crate::tape::Tape;
 
 /// What Node is, given once when it is made.
@@ -56,6 +57,13 @@ pub struct NodeOpts<'a> {
     /// milliseconds of the steady clock (server/DESIGN.md 2.13, as built at
     /// S5c): the world gives 20, two election timeouts.
     pub fresh_ms: u64,
+    /// How long a lease in `#sessions` lasts past its writer time, and how
+    /// long a new leader of a `#sessions` group waits before its first
+    /// lapse, in milliseconds (server/DESIGN.md 2.12, S5b's pick 4): the
+    /// world gives 1,500, its clients' span, and 10, its Raft's election
+    /// timeout.
+    pub session_ms: u64,
+    pub election_ms: u64,
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event
@@ -415,6 +423,9 @@ pub struct Node {
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
+    /// `#sessions`' leader half: the lease tables, the lapse writer and
+    /// the sessions lapsed (since S5b).
+    pub(crate) sessions: Sessions,
 }
 
 impl Node {
@@ -484,6 +495,7 @@ impl Node {
             point_next: 1,
             ended: Vec::new(),
             fresh_ms: o.fresh_ms,
+            sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
         }
     }
 
@@ -571,9 +583,11 @@ impl Node {
                 if !self.ticked {
                     self.ticked = true;
                     self.relays.clocked(self.now);
+                    self.sessions_clocked();
                 }
                 self.deadlines(out);
                 self.fresh_deadlines();
+                self.lapse_writer(out);
             }
             NodeIn::Raft { resource, group, fact } => self.fact(resource, *group, fact, out),
             NodeIn::Line(call) => {
@@ -675,16 +689,25 @@ impl Node {
                 }
             }
         }
+        let mut lapsed = Vec::new();
         match *fact {
             Fact::Apply { entry, .. } => {
                 self.applied(number, group, entry.data, entry.index);
                 self.reach(number, group);
+                lapsed = self.sessions_applied(number, group, entry.data);
             }
             Fact::Read { index, point } => self.read_index(number, group, index, point),
             Fact::Committed { .. } => self.load(number, group),
+            Fact::Gained { .. } => self.sessions_lead(number, group, true),
+            Fact::Lost => self.sessions_lead(number, group, false),
             _ => {}
         }
         self.answers(number, out);
+        // A lapse applied in `#sessions` is fed to every other group once
+        // the apply's answers have gone (S5b's pick 8).
+        for session in lapsed {
+            self.feed(session);
+        }
     }
 
     /// At the step's end, each group this copy leads whose sealed batch
