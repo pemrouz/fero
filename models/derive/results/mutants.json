@@ -4,55 +4,13 @@
   "rule": "number.write",
   "note": "a record's writes to one slot share one number",
   "caught": true,
-  "by": "DONE fails (a deadlock) (d-two)",
+  "by": "Invariant Lost is violated. (d-two)",
   "runs": [
-   {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 18
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 36
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 35
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 40
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 44
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 47
-   },
    {
     "bound": "d-two",
     "verdict": "violated",
-    "what": "DONE fails (a deadlock)",
-    "secs": 2
+    "what": "Invariant Lost is violated.",
+    "secs": 3
    }
   ]
  },
@@ -64,22 +22,10 @@
   "by": "Invariant Handled is violated. (d-drop)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 16
-   },
-   {
     "bound": "d-drop",
     "verdict": "violated",
     "what": "Invariant Handled is violated.",
-    "secs": 1
+    "secs": 2
    }
   ]
  },
@@ -91,22 +37,10 @@
   "by": "Invariant Handled is violated. (d-drop)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 17
-   },
-   {
     "bound": "d-drop",
     "verdict": "violated",
     "what": "Invariant Handled is violated.",
-    "secs": 1
+    "secs": 2
    }
   ]
  },
@@ -118,22 +52,10 @@
   "by": "Invariant Lost is violated. (d-drop)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 34
-   },
-   {
     "bound": "d-drop",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 2
+    "secs": 5
    }
   ]
  },
@@ -145,16 +67,10 @@
   "by": "Invariant Lost is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 1
+    "secs": 3
    }
   ]
  },
@@ -163,18 +79,24 @@
   "rule": "cursor.again",
   "note": "the cursor is r, so record r counts as run (E-61's K09)",
   "caught": true,
-  "by": "Invariant NoStop is violated. (d-bare)",
+  "by": "Invariant Lost is violated. (d-home)",
   "runs": [
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 230
+   },
    {
     "bound": "d-tail-gc",
     "verdict": "pass",
     "what": "",
-    "secs": 1
+    "secs": 5
    },
    {
-    "bound": "d-bare",
+    "bound": "d-home",
     "verdict": "violated",
-    "what": "Invariant NoStop is violated.",
+    "what": "Invariant Lost is violated.",
     "secs": 1
    }
   ]
@@ -187,58 +109,10 @@
   "by": "Invariant NoStop is violated. (d-tail)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 19
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 40
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 40
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 133
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 37
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 44
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 65
-   },
-   {
     "bound": "d-tail",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 4
+    "secs": 12
    }
   ]
  },
@@ -250,64 +124,10 @@
   "by": "Invariant Lost is violated. (d-twice)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 18
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 33
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 45
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 129
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 41
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 50
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 80
-   },
-   {
-    "bound": "d-tail",
-    "verdict": "pass",
-    "what": "",
-    "secs": 91
-   },
-   {
     "bound": "d-twice",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 2
+    "secs": 3
    }
   ]
  },
@@ -319,16 +139,10 @@
   "by": "Invariant Lost is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 15
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 2
+    "secs": 4
    }
   ]
  },
@@ -442,13 +256,13 @@
   "rule": "record.joined",
   "note": "the next record runs before the last one's joins are answered",
   "caught": true,
-  "by": "DONE fails (a deadlock) (d-tail-gc)",
+  "by": "Invariant Lost is violated. (d-tail-gc)",
   "runs": [
    {
     "bound": "d-tail-gc",
     "verdict": "violated",
-    "what": "DONE fails (a deadlock)",
-    "secs": 1
+    "what": "Invariant Lost is violated.",
+    "secs": 2
    }
   ]
  },
@@ -463,7 +277,7 @@
     "bound": "d-tail-gc",
     "verdict": "violated",
     "what": "Invariant Handled is violated.",
-    "secs": 1
+    "secs": 2
    }
   ]
  },
@@ -475,64 +289,10 @@
   "by": "Invariant Lost is violated. (d-tail-gc3)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 3
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 22
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 39
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 46
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 51
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 50
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 61
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 87
-   },
-   {
-    "bound": "d-tail",
-    "verdict": "pass",
-    "what": "",
-    "secs": 109
-   },
-   {
     "bound": "d-tail-gc3",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 4
+    "secs": 9
    }
   ]
  },
@@ -544,16 +304,10 @@
   "by": "Invariant NoStop is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 6
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 2
+    "secs": 6
    }
   ]
  },
@@ -568,7 +322,7 @@
     "bound": "d-tail-gc",
     "verdict": "violated",
     "what": "DONE fails (a deadlock)",
-    "secs": 0
+    "secs": 1
    }
   ]
  },
@@ -580,28 +334,10 @@
   "by": "DONE fails (a deadlock) (d-cut)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 20
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 36
-   },
-   {
     "bound": "d-cut",
     "verdict": "violated",
     "what": "DONE fails (a deadlock)",
-    "secs": 0
+    "secs": 2
    }
   ]
  },
@@ -613,16 +349,10 @@
   "by": "Invariant NoStop is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 3
+    "secs": 8
    }
   ]
  },
@@ -634,16 +364,10 @@
   "by": "Invariant NoStop is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 3
+    "secs": 7
    }
   ]
  },
@@ -655,16 +379,10 @@
   "by": "Invariant NoStop is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 3
+    "secs": 8
    }
   ]
  },
@@ -676,34 +394,10 @@
   "by": "Invariant NoStop is violated. (d-lag)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 21
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 35
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 47
-   },
-   {
     "bound": "d-lag",
     "verdict": "violated",
     "what": "Invariant NoStop is violated.",
-    "secs": 7
+    "secs": 5
    }
   ]
  },
@@ -715,58 +409,10 @@
   "by": "Invariant Once is violated. (d-tail)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 28
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 49
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 53
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 61
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 59
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 63
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 106
-   },
-   {
     "bound": "d-tail",
     "verdict": "violated",
     "what": "Invariant Once is violated.",
-    "secs": 3
+    "secs": 5
    }
   ]
  },
@@ -778,22 +424,10 @@
   "by": "Invariant Handled is violated. (d-drop)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 26
-   },
-   {
     "bound": "d-drop",
     "verdict": "violated",
     "what": "Invariant Handled is violated.",
-    "secs": 1
+    "secs": 2
    }
   ]
  },
@@ -808,7 +442,7 @@
     "bound": "d-tail-gc",
     "verdict": "violated",
     "what": "Invariant Once is violated.",
-    "secs": 1
+    "secs": 2
    }
   ]
  },
@@ -820,46 +454,10 @@
   "by": "Invariant Stand is violated. (d-refuse)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 29
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 53
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 61
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 52
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 46
-   },
-   {
     "bound": "d-refuse",
     "verdict": "violated",
     "what": "Invariant Stand is violated.",
-    "secs": 2
+    "secs": 6
    }
   ]
  },
@@ -871,58 +469,10 @@
   "by": "DONE fails (a deadlock) (d-tail)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 20
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 38
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 40
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 45
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 44
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 52
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 76
-   },
-   {
     "bound": "d-tail",
     "verdict": "violated",
     "what": "DONE fails (a deadlock)",
-    "secs": 1
+    "secs": 4
    }
   ]
  },
@@ -934,58 +484,10 @@
   "by": "Invariant Answer is violated. (d-tail)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 17
-   },
-   {
-    "bound": "d-drop",
-    "verdict": "pass",
-    "what": "",
-    "secs": 32
-   },
-   {
-    "bound": "d-cut",
-    "verdict": "pass",
-    "what": "",
-    "secs": 33
-   },
-   {
-    "bound": "d-lag",
-    "verdict": "pass",
-    "what": "",
-    "secs": 37
-   },
-   {
-    "bound": "d-short",
-    "verdict": "pass",
-    "what": "",
-    "secs": 39
-   },
-   {
-    "bound": "d-refuse",
-    "verdict": "pass",
-    "what": "",
-    "secs": 48
-   },
-   {
-    "bound": "d-two",
-    "verdict": "pass",
-    "what": "",
-    "secs": 66
-   },
-   {
     "bound": "d-tail",
     "verdict": "violated",
     "what": "Invariant Answer is violated.",
-    "secs": 2
+    "secs": 4
    }
   ]
  },
@@ -1000,7 +502,7 @@
     "bound": "d-tail-gc",
     "verdict": "violated",
     "what": "Invariant Answer is violated.",
-    "secs": 1
+    "secs": 3
    }
   ]
  },
@@ -1012,22 +514,10 @@
   "by": "Invariant Lost is violated. (d-drop)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 2
-   },
-   {
-    "bound": "d-bare",
-    "verdict": "pass",
-    "what": "",
-    "secs": 51
-   },
-   {
     "bound": "d-drop",
     "verdict": "violated",
     "what": "Invariant Lost is violated.",
-    "secs": 2
+    "secs": 6
    }
   ]
  },
@@ -1039,16 +529,55 @@
   "by": "Invariant Ends is violated. (d-bare)",
   "runs": [
    {
-    "bound": "d-tail-gc",
-    "verdict": "pass",
-    "what": "",
-    "secs": 1
-   },
-   {
     "bound": "d-bare",
     "verdict": "violated",
     "what": "Invariant Ends is violated.",
-    "secs": 7
+    "secs": 70
+   }
+  ]
+ },
+ {
+  "id": "m30",
+  "rule": "done.run",
+  "note": "a done mark goes before its record's joins are answered, while writes wait for them",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m31",
+  "rule": "done.landed",
+  "note": "a done mark goes before its own record's writes are answered",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m32",
+  "rule": "done.read",
+  "note": "the done mark is read from home's slot on the reader's stream, not from the done stream",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
    }
   ]
  },
