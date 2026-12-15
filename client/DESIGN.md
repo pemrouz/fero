@@ -364,6 +364,14 @@ Seeds: `base` and `solo` 1 to 400, green, twice with the same lines (gate 16); t
 12. *Done when*: the rows above hold and go red with each id off; the client's tests, type check and bite are green; the world's configurations with TypeScript clients end `ok world` twice with the same lines.
 13. *The option* (*amended after the first run of the client's tests with the lease on, before C7's rows*). The step object takes `lease`, on unless false, and `sessionMs`; the line has no lease. The scripted server makes its client with the lease off unless a row asks for it, so the rows before C7 see the asks they saw; C7's rows turn it on. The world's clients keep it on (pick 10).
 
+*Amended at C7's review*, before its fixes, each with a row that fails on the code before it:
+
+- *A lease write that ends with no `done` and no lapse does not stop the lease* (picks 4 and 6). Pick 4 read the not-now codes as going again as any write, but a write ends at them (2.4), and `timeout` and `wrong-cluster` end one too; the first code then stopped the lease for good, so under S5b its session would lapse with no renew left to meet `conflict`, and every later write would meet `lapsed`. Now the lease goes on: a span after that end, a renew with the count plus 1 and the same guard, the last `done`'s version. A `conflict` on it is the lapse. A renew that ended `unknown` but had committed makes that lapse falsely, which costs a new session and nothing else, since under V5-54 the old session's writes still end at their groups' answers. A register that ends with no `done` is followed, a span later, by a new session's register (next point).
+- *A register always names a session never registered before.* The first code registered the same session again at the next first open after a destroy (pick 9), by a plain write. A session that had lapsed meanwhile was so written alive again while its groups had ended it, so every write of it met `lapsed` and no `conflict` would come. So a register on a session already registered takes a new session first, as a lapse does, telling no attempt anything.
+- *At pick 9's destroy, a lease write still out ends `destroyed`*, as an app's write does at its resource's last handle, and goes no further. The first code left it open with its links gone, asking for a drain at every tick, and sent it again at the next open.
+- *Pick 5's let-go is built*: a past session's id leaves the client's set of ids once no attempt of it is open.
+- *A `done` with no version* keeps the last version. *`sessionMs`* must be a whole number of at least 3, else making the client throws `RangeError`.
+
 ## 3. Bytes
 
 ### 3.1 What the client writes and reads
