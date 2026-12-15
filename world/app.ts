@@ -104,14 +104,17 @@ export const keepOf = (history: History): Keep => {
 interface Write {
   readonly resource: string
   readonly part: number
-  /** The value set, or undefined for a remove. */
-  readonly value: number | undefined
+  /** The value set, or undefined for a remove: on `churn` a row `{ n }`, or a field write's `n` (C9c's pick 7). */
+  readonly value: unknown
   readonly handle: { readonly settled: boolean }
   /** Its answer, once its handle's reaction ran: the version of a `done`, or the error's code. */
   answer: { done: true, version: string } | { done: false, code: string } | null
   /** Its line in the history. */
   readonly op: WriteOp
 }
+
+/** The field a row holds on `churn`, which its field writes set (C9c's pick 7). */
+const FIELD = 'n'
 
 /** The row of client 1's partition link on `orders`: `p3`, in group 0. */
 const PART_LINK = 'p3'
@@ -308,9 +311,14 @@ export class App {
       const known = this.#known.get(row)
       guard = (this.#draw.chance(100) ? known?.before : known?.last) ?? null
     }
-    const value = remove ? undefined : this.#draw.below(1000)
+    const n = remove ? undefined : this.#draw.below(1000)
     const key = PARTS[part] as string
-    const handle = value === undefined ? f.remove([key]) : f.set([key], value, guard === null ? undefined : { if: { version: guard } })
+    // On `churn` a row is an object, `{ n }`, and a write drawn from its own draws is a field
+    // write of `n` alone (C9c's pick 7); elsewhere a row is a number, as before.
+    const path = n !== undefined && (this.#churn?.chance(300) ?? false) ? [FIELD] : []
+    const value = n === undefined || path.length > 0 || this.#churn === null ? n : { [FIELD]: n }
+    const opts = guard === null ? undefined : { if: { version: guard } }
+    const handle = value === undefined ? f.remove([key]) : f.set([key, ...path], value, opts)
     // Its attempt, made as the handle was: the last of the client's open attempts, unless the
     // write was refused at issue and made none.
     const a = handle.settled ? undefined : this.#client.open.at(-1)
@@ -318,7 +326,7 @@ export class App {
       this.fault ??= `world: the write to ${name} row ${key} has no open attempt of its own`
     }
     const op = this.#history.invokeWrite({
-      process: this.#process, resource: name, row: key, slot: slotOfText(key), value, guard,
+      process: this.#process, resource: name, row: key, path, slot: slotOfText(key), value, guard,
       stream: a === undefined ? null : a.stream.id, number: a === undefined ? null : a.number,
     })
     const w: Write = { resource: name, part, value, handle, answer: null, op }

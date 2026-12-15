@@ -16,7 +16,7 @@ import { ENDED, type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, p
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
-import { Fold, LogFault, readLog } from '../log.ts'
+import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
 import { Watch, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
@@ -329,9 +329,40 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a'], at: null, value: 5 } }
-  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /0 field steps|1 field steps/.test(e.message))
+  // One field step reads (C9c's pick 7); two do not, nor a number step, nor a field's remove.
+  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b'], at: null, value: 5 } }
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /2 field steps/.test(e.message))
+  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /1 field steps/.test(e.message))
+  deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'remove', rows: ['p3'], path: ['a'], at: null, value: undefined } }
+  assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /a field's remove/.test(e.message))
   assert.throws(() => foldOf([{ time: 1, records: [change(2, S1, 1, 'p3', 5), change(2, S1, 2, 'p3', 6)] }]), (e: unknown) => e instanceof LogFault && /sequence 2 after 2/.test(e.message))
+})
+
+test('a field write (C9c\'s pick 7): the fold sets the field as data 5 does; F-02 holds the record\'s field steps', () => {
+  const field = (seq: number, number: number, value: unknown): LogRecord => ({
+    seq, more: NONE, tail: NONE,
+    body: { kind: 'change', numbers: { stream: S1, number, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['n'], at: null, value } },
+  })
+  // Onto a number, a clean object; onto an object, the field set beside the others; after a remove, a clean object.
+  const f = foldOf([...G0, { time: 1030, records: [field(3, 3, 9)] }, { time: 1040, records: [change(4, S1, 4, 'p3', { n: 1, m: 2 }), field(5, 5, 8)] }, { time: 1050, records: [change(6, S1, 6, 'p3', undefined), field(7, 7, 4)] }])
+  assert.deepEqual(f.rowAt('p3', parts(3))?.value, { n: 9 })
+  assert.deepEqual(f.rowAt('p3', parts(5))?.value, { n: 8, m: 2 })
+  assert.deepEqual(f.rowAt('p3', parts(7))?.value, { n: 4 })
+  assert.deepEqual(f.at(P3, 3)?.path, ['n'])
+  assert.equal(f.at(P3, 3)?.value, 9)
+  assert.deepEqual(withField(Number.NaN, ['n'], 1), { n: 1 })
+  assert.deepEqual(withField([1], ['n'], 1), { n: 1 })
+  // F-02: a field write told done holds its record's field steps; a whole write of the same value at that record does not.
+  const writes = (path: readonly string[] | undefined) => (h: History): void => {
+    h.at = 30
+    const op = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p3', slot: P3, value: 9, ...(path === undefined ? {} : { path }), guard: null, stream: S1, number: 3n })
+    h.at = 31
+    h.answerWrite(op, { done: true, version: parts(3), text: v(3) })
+  }
+  const g0 = [...G0, { time: 1030, records: [field(3, 3, 9)] }]
+  notRed(seed({ g0, history: writes(['n']) }), 'F-02', 'a field write')
+  red(seed({ g0, history: writes(undefined) }), 'F-02', /row p3 of 9 told done at .*, where the log holds a change of row p3 field n to 9/)
 })
 
 test('the fold at a place: a row\'s last version at or below its slot\'s position; a remove leaves it out', () => {
@@ -660,13 +691,13 @@ const removes = (told: [number, number] = [0, 0], read: unknown = undefined, g0:
 test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes two at one version, M-mono reads the row absent at version 0', () => {
   checkSeed(removes())
   // Told a version the row never stood at; or with no record of its own in the log.
-  red(removes([1, 1]), 'F-02', /row p4 of undefined told done at .*, where the log holds a outcome of row p4/)
-  red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of undefined told done/)
+  red(removes([1, 1]), 'F-02', /row p4 of absent told done at .*, where the log holds a outcome of row p4/)
+  red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of absent told done/)
   // A read from that floor that gives a value no version of p4 holds.
   red(removes([0, 0], 5), 'M-mono', /read of orders row p4 gave 5/)
   // C9a's review: a record with no change for a row that was there (set to 5 at sequence 1).
   const S4 = 0x0444_4444_4444n
-  red(removes([1, 1], undefined, [...G0, { time: 1030, records: [change(1, S4, 1, 'p4', 5), nothing(2, S3, 1, 'p4'), nothing(3, S3, 2, 'p4')] }]), 'F-02', /row p4 of undefined told done at .*, where the log holds a change of row p4 to 5/)
+  red(removes([1, 1], undefined, [...G0, { time: 1030, records: [change(1, S4, 1, 'p4', 5), nothing(2, S3, 1, 'p4'), nothing(3, S3, 2, 'p4')] }]), 'F-02', /row p4 of absent told done at .*, where the log holds a change of row p4 to 5/)
   // A remove told refused whose attempt has its record with no change.
   red(seed({
     g0: [...G0, NOTHING],

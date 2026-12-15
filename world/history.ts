@@ -73,8 +73,13 @@ export interface WriteOp {
   readonly resource: string
   readonly row: string
   readonly slot: number
-  /** The value set, or undefined for a remove (`churn`, C9a's pick 2). */
-  readonly value: number | undefined
+  /**
+   * The value set, or undefined for a remove (`churn`, C9a's pick 2); on `churn` since C9c a row
+   * is an object, `{ n }`, and a field write's value is its field's (pick 7).
+   */
+  readonly value: unknown
+  /** Its field steps, `['n']` for a field write (C9c's pick 7); none, or left out, for a whole row. */
+  readonly path?: readonly string[]
   /** Its guard's version, as text, or null with none. */
   readonly guard: string | null
   /** Its attempt's stream and number; null when it was refused at issue and no attempt was made. */
@@ -151,6 +156,9 @@ const valueOf = (x: unknown): unknown => (typeof x === 'number' && Number.isNaN(
 
 const hex = (n: bigint): string => n.toString(16).padStart(16, '0')
 
+/** A field write's steps on its line, beside its value; a whole row's line has none. */
+const pathOf = (op: WriteOp): { path?: readonly string[] } => (op.path === undefined || op.path.length === 0 ? {} : { path: op.path })
+
 /** A write's `f`: `remove`, else `cas` with a guard, else `write`. */
 const fOf = (op: WriteOp): string => (op.value === undefined ? 'remove' : op.guard === null ? 'write' : 'cas')
 
@@ -190,7 +198,7 @@ export class History {
     const op: WriteOp = { ...w, invoked: this.at, answer: null, answered: null, reactions: 0 }
     this.writes.push(op)
     this.#lines.push({
-      process: op.process, type: 'invoke', f: fOf(op), key: `${op.resource}/${op.row}`, value: valueOf(op.value),
+      process: op.process, type: 'invoke', f: fOf(op), key: `${op.resource}/${op.row}`, value: valueOf(op.value), ...pathOf(op),
       version: op.guard, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: op.invoked,
     })
     return op
@@ -202,7 +210,7 @@ export class History {
     op.answer = answer
     op.answered = this.at
     const base = { process: op.process, f: fOf(op), key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
-    if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), version: answer.text })
+    if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), ...pathOf(op), version: answer.text })
     else this.#lines.push({ ...base, type: answer.outcome === 'unknown' ? 'info' : 'fail', value: answer.code, version: null })
   }
 

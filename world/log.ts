@@ -34,8 +34,10 @@ export interface Rec {
   readonly number: number | bigint | null
   /** Its row, for a change or an outcome: the key's one step, as text. */
   readonly row: string | null
-  /** A change's value after it: the value set, or undefined for a remove. */
+  /** A change's value: the value set, or undefined for a remove; for a field write, the field's. */
   readonly value: unknown
+  /** A change's field steps: none for a whole row, one for a field write (`churn`, C9c's pick 7). */
+  readonly path: readonly string[]
   /** An outcome's refusal code, or null. */
   readonly refusal: number | null
   readonly record: LogRecord
@@ -58,12 +60,29 @@ export interface PlaceLike { get(slot: number): Parts | undefined }
 /** Whether position `a` is past `b`. */
 export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
 
-/** A row key's one step as the fold names it; a key of another shape throws. */
-const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): string => {
-  if (rows.length !== 1 || path.length !== 0 || typeof rows[0] !== 'string') {
-    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step`)
+/**
+ * A row key's one step as the fold names it, with its field steps: none, or one text step for a
+ * field write (`churn`, C9c's pick 7); a key of another shape throws.
+ */
+const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): { row: string, path: string[] } => {
+  const row = rows[0]
+  if (rows.length !== 1 || typeof row !== 'string' || path.length > 1 || path.some((p) => typeof p !== 'string')) {
+    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step, or one field of it`)
   }
-  return rows[0]
+  return { row, path: path as string[] }
+}
+
+/**
+ * A row after a field write, as `data` 5 makes it (its clause 10, `pathCopy`): a copy of the row
+ * with the field set, where a row that is absent or not a plain object becomes a clean object.
+ */
+export const withField = (row: unknown, path: readonly string[], value: unknown): unknown => {
+  if (path.length === 0) return value
+  const plain = typeof row === 'object' && row !== null && !Array.isArray(row)
+  const out: Record<string, unknown> = plain ? { ...(row as Record<string, unknown>) } : {}
+  const [first, ...rest] = path as [string, ...string[]]
+  out[first] = withField(out[first], rest, value)
+  return out
 }
 
 /**
@@ -113,16 +132,17 @@ const recOf = (resource: string, group: number, at: number, batch: number, time:
       if (c.type === 'insert' || c.at !== null || (c.type === 'update' && c.value === undefined)) {
         throw new LogFault(`${what}: a change of type ${c.type}${c.at === null ? '' : ' at a place'}, which the plain fold does not read`)
       }
-      const row = rowOf(c.rows, c.path, what)
-      return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, value: c.type === 'remove' ? undefined : c.value, refusal: null }
+      const { row, path } = rowOf(c.rows, c.path, what)
+      if (c.type === 'remove' && path.length > 0) throw new LogFault(`${what}: a field's remove, which the world's apps never make`)
+      return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, path, value: c.type === 'remove' ? undefined : c.value, refusal: null }
     }
     case 'outcome': {
-      const row = rowOf(body.rows, [], what)
+      const { row } = rowOf(body.rows, [], what)
       const refusal = body.outcome.kind === 'refusal' ? body.outcome.code : null
-      return { ...base, kind: 'outcome', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, value: undefined, refusal }
+      return { ...base, kind: 'outcome', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, path: [], value: undefined, refusal }
     }
     case 'mark':
-      return { ...base, kind: 'mark', slot: body.slot, stream: body.numbers.stream, number: body.numbers.number, row: null, value: undefined, refusal: null }
+      return { ...base, kind: 'mark', slot: body.slot, stream: body.numbers.stream, number: body.numbers.number, row: null, path: [], value: undefined, refusal: null }
     case 'skipped':
       throw new LogFault(`${what}: a record of kind ${body.code} a reader may skip, which no slice 1 writer makes`)
   }
@@ -130,7 +150,7 @@ const recOf = (resource: string, group: number, at: number, batch: number, time:
 
 /**
  * The plain fold over one resource's logs: each row's versions in order, and the records of each
- * slot. A row holds the value of its last change; a remove leaves it absent.
+ * slot. A row holds the value of its last change, a field write the row before with its field set; a remove leaves it absent.
  */
 export class Fold {
   readonly logs: readonly GroupLog[]
@@ -153,7 +173,9 @@ export class Fold {
         if (r.kind !== 'change') continue
         const row = r.row as string
         const vs = this.rows.get(row)
-        const v = { seq: r.seq, value: r.value, rec: r }
+        // A field write's row is the row before it with the field set (C9c's pick 7).
+        const value = r.path.length === 0 ? r.value : withField(vs?.at(-1)?.value, r.path, r.value)
+        const v = { seq: r.seq, value, rec: r }
         if (vs === undefined) this.rows.set(row, [v])
         else vs.push(v)
       }

@@ -169,10 +169,13 @@ const f02 = (v: SeedView): void => {
     const fold = foldOf(v, w.resource)
     if (a.done) {
       const r = a.version.epoch === 0 ? fold.at(w.slot, a.version.seq) : undefined
-      const holds = r !== undefined && r.kind === 'change' && r.stream === w.stream && big(r.number) === w.number && r.row === w.row && same(r.value, w.value)
+      // A field write's record holds its field's steps and value (C9c's pick 7).
+      const holds = r !== undefined && r.kind === 'change' && r.stream === w.stream && big(r.number) === w.number && r.row === w.row &&
+        r.path.join('/') === (w.path ?? []).join('/') && same(r.value, w.value)
       if (!holds && !(w.value === undefined && removedNothing(fold, w, a.version))) {
-        const there = r === undefined ? 'no record' : `a ${r.kind} of row ${r.row} to ${show(r.value)} (stream ${r.stream?.toString(16)}, number ${r.number})`
-        throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} of ${w.value} told done at ${a.text}, where the log holds ${there}`)
+        const field = (path: readonly string[] | undefined): string => (path === undefined || path.length === 0 ? '' : ` field ${path.join('.')}`)
+        const there = r === undefined ? 'no record' : `a ${r.kind} of row ${r.row}${field(r.path)} to ${show(r.value)} (stream ${r.stream?.toString(16)}, number ${r.number})`
+        throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row}${field(w.path)} of ${show(w.value)} told done at ${a.text}, where the log holds ${there}`)
       }
     } else if (a.outcome === 'refused' && w.stream !== null) {
       // A remove of nothing's record applies its attempt too (C9a's review).
@@ -359,6 +362,8 @@ const order = (v: SeedView): void => {
  */
 const num = (x: unknown, process: number, at: number, what: string): number => {
   if (x === undefined || Number.isNaN(x)) return 0
+  // On `churn` a row is an object, `{ n }` (C9c's pick 7): its number is its field's.
+  if (typeof x === 'object' && x !== null && !Array.isArray(x) && Object.keys(x).length === 1 && 'n' in x) return num((x as { n: unknown }).n, process, at, `${what}'s field n`)
   if (typeof x !== 'number' || !Number.isFinite(x)) throw new MonitorRed('total', process, at, `${what} is ${show(x)}, not a number`)
   return x
 }
