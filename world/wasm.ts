@@ -33,7 +33,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, world?: ConfigName, points?: boolean }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean }> = {
   // `points` (server/DESIGN.md 2.13, as built at S5c, pick 6): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -44,17 +44,15 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
-  // a replay needs to make each Node as it was made: `ringCap`);
-  // `cut` with server 1's deriver too.
-  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', ringCap: 8192 },
-  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192, points: true },
+  // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
+  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
+  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
-  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
+  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
-  // `flow`'s part cap and frame budget of its own (`Sim.flowDial`), and a 1 KB ring, which a run
-  // names in its trace as the others' (`ringCap`).
-  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], ringCap: 1024 },
+  // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
+  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
   // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
@@ -233,10 +231,12 @@ export class Sim {
     this.x.full_begin(rustIndex(config), lo(seed), hi(seed))
     this.#run.config = config
     this.#run.seed = seed
-    // The cap each Node of the seed is made with: the dial's, else the config's own (the Rust half
-    // makes `behind`, `cut` and `cut-one` with 8 KB), else flow's, which is none here. A trace's
-    // run.txt then holds it, and a replay needs nothing else to make each Node again.
-    this.#run.ringCap = this.#ring ?? CONFIG[config].ringCap ?? null
+    // The cap each Node of the seed is made with: the dial's, else the configuration's own, as the
+    // module gives it (8 KB on `behind`, `cut` and `cut-one`, 1 KB on `churn`), else flow's, which is
+    // none here. A trace's run.txt then holds it; a replay makes each Node with its configuration's
+    // dials and a ring cap run.txt names.
+    const own = this.flowDial(config, 0)
+    this.#run.ringCap = this.#ring ?? (own === this.flowDial('base', 0) ? null : own)
   }
   /** The next outside step: its kind and its endpoint. */
   step(): { kind: number, at: number } {

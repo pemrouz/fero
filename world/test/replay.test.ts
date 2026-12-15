@@ -12,7 +12,7 @@ import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { FAULT, SEEDS, faultSeed, replayTrace, swapped, traceFolders } from '../replay.ts'
 import { type SeedTrace, type ServerTrace, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
-import { CONFIG, ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 
@@ -166,31 +166,25 @@ test('a kept seed the code has outrun fails by saying it is out of date, and how
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
 })
 
-test('a kept trace of a cut seed replays with its configuration\'s dials from the module, whatever the table holds; a ring cap its run.txt names is used', async (t) => {
+test('a kept trace of a cut seed names the ring the module gives its configuration, and replays from the module\'s dials; a ring cap its run.txt names is used', async (t) => {
   const r = new Runner(module, readArgs(['--config', 'cut'], {}))
-  const table = CONFIG.cut
-  const cap = table.ringCap
-  assert.equal(cap, 8192)
   try {
     await r.load()
+    // The world's TypeScript keeps no copy of a configuration's dials (C9c's review): the run info's ring is the module's.
+    assert.equal(r.sim.flowDial('cut', 0), 8192)
     const line = await r.seed('cut', 1)
     const trace = r.tapes.trace as SeedTrace
     assert.equal(trace.run?.ringCap, 8192, 'the run info names the config\'s ring cap')
     const at = writeTrace(scratch(t), 'cut', 1, line, trace)
     assert.match(readFileSync(path.join(at, 'run.txt'), 'utf8'), /^config cut seed 1 every 1 ring-cap 8192 /)
-    // Take the cap out of the table and the run.txt: the folder still replays, from the
-    // configuration's own dials in the module (since the client's C9c).
-    delete table.ringCap
-    try {
-      assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
-      writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap 8192', 'ring-cap none'))
-      assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
-      // A ring cap the run.txt names is the one used, and it matters: another one differs.
-      writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap none', 'ring-cap 1'))
-      assert.match(replayTrace(module, readTrace(at).trace), /differs|fault/)
-    } finally {
-      table.ringCap = cap
-    }
+    assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
+    // Take the cap out of the run.txt: the folder still replays, from the configuration's own dials
+    // in the module (since the client's C9c).
+    writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap 8192', 'ring-cap none'))
+    assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
+    // A ring cap the run.txt names is the one used, and it matters: another one differs.
+    writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap none', 'ring-cap 1'))
+    assert.match(replayTrace(module, readTrace(at).trace), /differs|fault/)
   } finally {
     r.close()
   }
