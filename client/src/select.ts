@@ -601,6 +601,8 @@ export class Selections {
     const floor = reads.positions.at(slot)
     const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
     if (answersHere(held)) return Promise.resolve(valueHere(reads.store, key, path))
+    // CL6's count (C9c's pick 3): a trip for a row held is one too many.
+    if (held) net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
       const read: Read = { kind: 'read', reads, key, slot, path, sub: null as unknown as Sub, done: false, ok, err }
       read.sub = new Sub(read, routes.groupOf(slot))
@@ -1091,13 +1093,13 @@ export class Selections {
     const w = reads.whole
     if (w !== null && w.ready && !w.done) {
       w.commits++
-      deliver(w.links, () => commit(net.tally, false, entries, time, undefined, this.#cursorNow(w)), net.print)
+      deliver(net.tally, w.links, () => commit(net.tally, false, entries, time, undefined, this.#cursorNow(w)), net.print)
     }
     for (const e of entries) {
       const p = reads.parts.get(e.key)
       if (p === undefined || !p.ready || p.done) continue
       p.commits++
-      deliver(p.links, () => commit(net.tally, false, [e], time, e.version, this.#cursorNow(p)), net.print)
+      deliver(net.tally, p.links, () => commit(net.tally, false, [e], time, e.version, this.#cursorNow(p)), net.print)
     }
   }
 

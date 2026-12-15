@@ -78,7 +78,13 @@ export const storedText = (store: Store, key: string): string | undefined => {
 }
 
 /** The counts the pins read: `lane()` calls and commit objects made. */
-export interface FoldTally { lanes: number, commits: number }
+/**
+ * The selections' counts for CL3 and CL6 (5.5; C9c's picks 2 and 3): `lane()` calls, and the
+ * runs folded, one for each write with records; commit objects made; in `deliver`, the calls
+ * that called a link and the objects they made; and each `get` that made a trip while its row
+ * was held. CL3 holds `lanes` to `runs` and `made` to `delivered`, and CL6 `heldTrips` to 0.
+ */
+export interface FoldTally { lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number }
 
 /** What a fold writes to and tells. */
 export interface Folder {
@@ -140,6 +146,7 @@ export const fold = (f: Folder, w: Write): Entry[] => {
     if (!prev.has(key)) prev.set(key, f.store.row(key))
     last.set(key, w.texts[i])
   })
+  f.tally.runs++
   // Off, the run is folded twice.
   const times = rule('subscribe.15', () => 1, 2)
   for (let i = 0; i < times; i++) {
@@ -215,9 +222,13 @@ export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[],
 /**
  * Hands one commit to every link of a selection that has had its first call (`connect.3`): one
  * object, shared (`commit-object.1`). A link on a field is called only when its value is not
- * the last it gave (API 3.10). Gives how many calls were made.
+ * the last it gave (API 3.10). Gives how many calls were made, and counts them for CL3.
  */
-export const deliver = (sinks: Iterable<Sink>, make: () => Commit, print: Printer): number => {
+export const deliver = (tally: FoldTally, sinks: Iterable<Sink>, made: () => Commit, print: Printer): number => {
+  const make = (): Commit => {
+    tally.made++
+    return made()
+  }
   let shared: Commit | null = null
   let calls = 0
   for (const s of sinks) {
@@ -232,5 +243,6 @@ export const deliver = (sinks: Iterable<Sink>, make: () => Commit, print: Printe
     call(s, v, c, print)
     calls++
   }
+  if (calls > 0) tally.delivered++
   return calls
 }
