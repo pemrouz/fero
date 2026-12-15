@@ -31,6 +31,7 @@ use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
 use wire::record::{put_outcome_record, Body, Numbers, Outcome, HAS_MARK, MARK_STREAM};
+use wire::slot::slot_of;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
@@ -63,13 +64,14 @@ fn group(o: &GroupOpts) -> Group {
     g
 }
 
-/// One attempt: a whole-row set of 7 on `["p", row]`, or a call on that
+/// One attempt: a whole-row set of 7 on `[part, row]`, or a call on that
 /// path; its stream, number, number before and copy. `marked`: a deriver's
 /// marked write, bit 6 of its kind byte set.
 #[derive(Clone, Copy, Debug)]
 struct A {
     call: bool,
     marked: bool,
+    part: &'static str,
     row: &'static str,
     stream: u64,
     number: u64,
@@ -78,7 +80,7 @@ struct A {
 }
 
 fn set(row: &'static str, number: u64) -> A {
-    A { call: false, marked: false, row, stream: S, number, before: number - 1, copy: 0 }
+    A { call: false, marked: false, part: "p", row, stream: S, number, before: number - 1, copy: 0 }
 }
 
 fn call(row: &'static str, number: u64) -> A {
@@ -98,12 +100,15 @@ impl A {
     fn marked(self) -> A {
         A { marked: true, ..self }
     }
+    fn part(self, part: &'static str) -> A {
+        A { part, ..self }
+    }
     fn reply(&self) -> Reply {
         Reply { link: 3, tag: 4, ask: self.number, session: 1 }
     }
     fn rows(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        put_steps(&mut out, &[Step::Text("p"), Step::Text(self.row)]);
+        put_steps(&mut out, &[Step::Text(self.part), Step::Text(self.row)]);
         out
     }
 }
@@ -156,47 +161,58 @@ impl T {
 
     /// Gives `a` through the door: the answers that went at once.
     fn judge(&mut self, a: A) -> Vec<Said> {
+        if !a.call {
+            return self.judge_all(&[a]);
+        }
         let rows = a.rows();
-        if a.call {
-            let ask = CallAsk {
-                reply: a.reply(),
-                stream: a.stream,
-                number: a.number,
-                floor: 0,
-                copy: a.copy,
-                before: a.before,
-                rows: Reader::new(&rows).steps().unwrap(),
-            };
-            self.step(Input::Call(ask));
-            return self.now();
-        }
-        let mut value = Vec::new();
-        put_value(&mut value, &Value::Int(7));
-        let mut bytes = Vec::new();
-        put_ask_write(
-            &mut bytes,
-            Type::Update,
-            &[Step::Text("p"), Step::Text(a.row)],
-            &[],
-            None,
-            Some(&value),
-            Guard::None,
-        );
-        if a.marked {
-            bytes[0] |= HAS_MARK;
-        }
-        let mut keys = Keys::new();
-        let write = Reader::new(&bytes).ask_write(&mut keys).unwrap();
-        let parts = AskParts {
+        let ask = CallAsk {
+            reply: a.reply(),
             stream: a.stream,
             number: a.number,
             floor: 0,
             copy: a.copy,
             before: a.before,
-            count: 1,
-            item: Item::Write(write),
+            rows: Reader::new(&rows).steps().unwrap(),
         };
-        let list = [kernel::Ask { reply: a.reply(), parts }];
+        self.step(Input::Call(ask));
+        self.now()
+    }
+
+    /// Gives the writes `asks` through the door in one step: the answers
+    /// that went at once.
+    fn judge_all(&mut self, asks: &[A]) -> Vec<Said> {
+        let mut value = Vec::new();
+        put_value(&mut value, &Value::Int(7));
+        let all: Vec<Vec<u8>> = asks
+            .iter()
+            .map(|a| {
+                let mut bytes = Vec::new();
+                let rows = [Step::Text(a.part), Step::Text(a.row)];
+                put_ask_write(&mut bytes, Type::Update, &rows, &[], None, Some(&value), Guard::None);
+                if a.marked {
+                    bytes[0] |= HAS_MARK;
+                }
+                bytes
+            })
+            .collect();
+        let mut keys = Keys::new();
+        let list: Vec<kernel::Ask<'_>> = asks
+            .iter()
+            .zip(&all)
+            .map(|(a, bytes)| {
+                let write = Reader::new(bytes).ask_write(&mut keys).unwrap();
+                let parts = AskParts {
+                    stream: a.stream,
+                    number: a.number,
+                    floor: 0,
+                    copy: a.copy,
+                    before: a.before,
+                    count: 1,
+                    item: Item::Write(write),
+                };
+                kernel::Ask { reply: a.reply(), parts }
+            })
+            .collect();
         self.step(Input::Asks(&list));
         self.now()
     }
@@ -407,6 +423,58 @@ fn a_feed_of_the_slot_leaders_own_stream_panics() {
     t.feed(0);
 }
 
+/// A session's streams in every slot of the group are one session (L1's
+/// pick 2): an end in one slot ends its attempts in the other.
+#[test]
+fn an_end_in_one_slot_ends_the_session_in_every_slot() {
+    let home = slot_of(b"p", 1);
+    let far = ["q", "r", "s", "t", "u", "v"].into_iter().find(|p| slot_of(p.as_bytes(), 1) != home).unwrap();
+    let mut t = T::new();
+    t.feed(S);
+    let end = set("x", 1);
+    assert_eq!(t.judge(end), []);
+    let there = set("x", 2).part(far);
+    assert_eq!(t.judge(there), []);
+    assert_eq!((t.records(), t.waiting()), (1, vec![lapsed(end), lapsed(there)]), "no second end in the other slot");
+}
+
+/// Several asks in one step are judged as if one at a time: the end, then
+/// another session's take, then a later attempt of the ended session.
+#[test]
+fn asks_in_one_step_meet_the_check_in_order() {
+    let mut t = T::new();
+    t.feed(S);
+    let (end, other, later) = (set("x", 1), set("x", 1).stream(OTHER), set("y", 2));
+    assert_eq!(t.judge_all(&[end, other, later]), []);
+    assert_eq!(t.records(), 2, "the end and the other session's take");
+    let want = vec![lapsed(end), done(other), lapsed(later)];
+    assert_eq!(t.waiting(), want);
+    let i = t.seal_append();
+    assert_eq!(t.commit(i), want);
+}
+
+/// A drop folds the tail again: an end in an earlier batch, appended and
+/// not committed, is found again, so no second end is logged.
+#[test]
+fn a_drop_folds_an_end_in_an_earlier_batch_again() {
+    let mut t = T::new();
+    t.feed(S);
+    let end = set("x", 1);
+    t.judge(end);
+    let i = t.seal_append();
+    let other = set("x", 1).stream(OTHER);
+    t.judge(other);
+    t.seal();
+    let tail = t.log.clone();
+    let entries: Vec<Entry<'_>> = tail.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
+    t.step(Input::Dropped { target: None, tail: &entries });
+    assert_eq!(t.now(), [(1, 0, NO_LEADER, false)], "the other session's take went with its batch");
+    let later = set("x", 2);
+    assert_eq!(t.judge(later), []);
+    assert_eq!((t.records(), t.waiting()), (0, vec![lapsed(end), lapsed(later)]));
+    assert_eq!(t.commit(i), [lapsed(end), lapsed(later)]);
+}
+
 #[test]
 fn a_follower_that_applies_the_end_refuses_once_it_leads() {
     let mut a = T::new();
@@ -484,6 +552,8 @@ fn a_gain_folds_an_end_still_in_the_tail() {
     assert_eq!(b.commit(i), [lapsed(below)]);
 }
 
+/// The loss half cannot tell the loss's reset from the next gain's, which
+/// empties the log end's layer too: it holds the two together.
 #[test]
 fn a_loss_and_a_drop_forget_an_end_that_never_committed() {
     let mut t = T::new();
