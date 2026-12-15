@@ -49,7 +49,9 @@ const files = (a: Args, config: string, i: number): { out: string, err: string }
 }
 
 /** A shard is done when its file holds the runner's last word for it. */
-const done = (file: string): boolean => existsSync(file) && /^(ok world|FAIL world)/m.test(readFileSync(file, 'utf8'))
+/** A kept shard file is reused under `--resume` only if it ended and ran this very range. */
+const done = (file: string, range: string): boolean =>
+  existsSync(file) && readFileSync(file, 'utf8').split('\n').some((l) => /^ok world: \S+ seeds /.test(l) ? l.includes(` seeds ${range}, `) : l.startsWith('FAIL world'))
 
 /** One shard through the runner, its streams straight to its files. */
 const runShard = (a: Args, wasm: string, config: string, i: number): Promise<number> => new Promise((resolve) => {
@@ -83,7 +85,7 @@ const gather = (a: Args, config: string): { green: boolean, lines: string[] } =>
       const m = new RegExp(`^${config} (\\d+) `).exec(line)
       if (m !== null) seeds.push({ seed: Number(m[1]), line })
       else if (line.startsWith('FAIL')) fails.push(line)
-      else if (line.startsWith(`ok world: ${config} `)) oks++
+      else if (line.startsWith(`ok world: ${config} seeds ${a.from}..${a.to}, `)) oks++
     }
     for (const line of (existsSync(f.err) ? readFileSync(f.err, 'utf8') : '').split('\n')) {
       const d = new RegExp(`^drain ${config}: (\\d+) seeds in (\\d+) ms`).exec(line)
@@ -103,7 +105,10 @@ const gather = (a: Args, config: string): { green: boolean, lines: string[] } =>
   }
   seeds.sort((x, y) => x.seed - y.seed)
   const want = a.to - a.from + 1
-  const green = fails.length === 0 && oks === a.shards && seeds.length === want
+  // Each seed of the range once: a count alone would pass a seed twice and another missing.
+  const once = new Set(seeds.map((s) => s.seed))
+  const whole = once.size === seeds.length && seeds.every((s) => s.seed >= a.from && s.seed <= a.to)
+  const green = fails.length === 0 && oks === a.shards && seeds.length === want && whole
   const range = `${a.from}..${a.to}`
   const last = green ? `ok world: ${config} seeds ${range}, ${seeds.length} green, typescript clients, ${a.shards} shards` : fails.join('\n')
   writeFileSync(path.join(a.out, `${config}.txt`), [...seeds.map((s) => s.line), last, ''].join('\n'))
@@ -112,6 +117,7 @@ const gather = (a: Args, config: string): { green: boolean, lines: string[] } =>
     const zero = [...sum].filter(([, n]) => n === 0).map(([k]) => k)
     lines.push(`  ${what}: ${[...sum].map(([k, n]) => `${k} ${n}`).join(', ')}${zero.length === 0 ? '' : `; at 0: ${zero.join(', ')}`}`)
   }
+  if (!whole) lines.push(`  a seed twice, or outside ${range}: ${seeds.length} lines hold ${once.size} seeds`)
   for (const f of fails) lines.push(`  ${f}`)
   return { green, lines }
 }
@@ -127,7 +133,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   mkdirSync(path.join(a.out, 'shards'), { recursive: true })
   const wasm = modulePath()
   const queue: { config: string, i: number }[] = []
-  for (const config of a.configs) for (let i = 0; i < a.shards; i++) if (!a.resume || !done(files(a, config, i).out)) queue.push({ config, i })
+  for (const config of a.configs) for (let i = 0; i < a.shards; i++) if (!a.resume || !done(files(a, config, i).out, `${a.from}..${a.to}`)) queue.push({ config, i })
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < queue.length) {
