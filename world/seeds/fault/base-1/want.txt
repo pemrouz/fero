@@ -1,1 +1,1 @@
-server 0 same (160 inputs, 1 lives); server 1 fault at life 1 input 148 (event 294, kind 18): batch-checksum.1: entry 2 does not read as a batch: BadCrc; server 2 same (146 inputs, 1 lives)
+server 0 same (171 inputs, 1 lives); server 1 fault at life 1 input 143 (event 284, kind 18): batch-checksum.1: entry 2 does not read as a batch: BadCrc; server 2 same (165 inputs, 1 lives)

@@ -8,5 +8,5 @@
 {"process":3,"type":"invoke","f":"write","key":"totals/p3","value":349,"version":null,"stream":"5bdd9937dd60b2ba","slot":1876,"number":"1","at":20}
 {"process":4,"type":"invoke","f":"write","key":"orders/p0","value":14,"version":null,"stream":"1c2791e946dddb22","slot":3181,"number":"1","at":21}
 {"process":4,"type":"invoke","f":"read","key":"orders/p4","value":null,"version":null,"stream":null,"slot":1441,"number":null,"at":23}
+{"process":3,"f":"write","key":"totals/p5","stream":"5bdd9937dd60b2ba","slot":1006,"number":"1","at":24,"type":"ok","value":738,"version":"11"}
 {"process":3,"type":"invoke","f":"read","key":"totals/p3","value":null,"version":null,"stream":null,"slot":1876,"number":null,"at":24}
-{"process":3,"f":"write","key":"totals/p5","stream":"5bdd9937dd60b2ba","slot":1006,"number":"1","at":25,"type":"ok","value":738,"version":"11"}

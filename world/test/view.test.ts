@@ -40,7 +40,7 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive', seed: n
 test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {
   const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
   const sim = new Sim(module)
-  const sum: Counts = { done: 0, own: 0, forwards: 0, shared: 0, delta: 0 }
+  const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0 }
   try {
     await r.load()
     for (const seed of SEEDS) {
@@ -51,7 +51,9 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
       // Every write the runner saw told done is one the viewer found and checked (changed in the
       // build, stricter: an own write forwarded to a server read before its own was missed).
       assert.equal(c.counts.done - c.counts.own, r.counts.tally.done - done0, `base seed ${seed}: client writes done`)
-      assert.equal(c.counts.own, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
+      // The runner counts its apps' own writes; a life's lease writes, since the server's S5b, are
+      // own writes the viewer follows too, counted apart.
+      assert.equal(c.counts.own - c.counts.lease, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
       for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
     }
   } finally {
@@ -59,7 +61,8 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
   }
   // What the seeds must show (R7's picks), each at 1 or more.
   assert.ok(sum.done - sum.own > 0, `client writes done: ${JSON.stringify(sum)}`)
-  assert.ok(sum.own > 0, 'own writes done')
+  assert.ok(sum.own - sum.lease > 0, 'own writes done')
+  assert.ok(sum.lease > 0, 'a lease\'s write done (S5b)')
   assert.ok(sum.forwards > 0, 'a forward')
   assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
   assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')
@@ -182,7 +185,7 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.match(w.label, /^client \d's write \d+, (write|cas) (orders|totals)\/p\d+ = /)
   assert.equal(w.told?.type, 'ok')
   assert.match(pick(tr, '3:2').label, /^client 3's write 2, /)
-  assert.match(pick(tr, 's0:1').label, /^server 0's own write 1, to (orders|totals)$/)
+  assert.match(pick(tr, 's0:1').label, /^server 0's own write 1, to (orders|totals|#sessions)$/)
   assert.throws(() => pick(tr, 'x'), /--write is /)
   assert.throws(() => pick(tr, '3:9999'), /client 3 has no write 9999/)
   const lines = text(tr, follow(tr, w))

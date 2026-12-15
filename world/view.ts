@@ -99,6 +99,8 @@ export interface Write {
   readonly invoked: number
   /** The history's answer: `done` at a version, another end, or none; null for an own write. */
   readonly told: Line | null
+  /** An own write of a life's lease, to `#sessions` (since the server's S5b); absent for a client's. */
+  readonly lease?: boolean
 }
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
@@ -430,7 +432,8 @@ export class Trace {
     for (const [s, own] of this.own.entries()) {
       for (const [k, a] of own.entries()) {
         const [, stream, slot, number] = a.id.split('/') as [string, string, string, string]
-        out.push({ id: a.id, stream: BigInt(`0x${stream}`), slot: Number(slot), number, who: `server ${s}`, process: null, label: `server ${s}'s own write ${k + 1}, to ${this.names.get(a.resource) ?? a.name ?? a.resource}`, invoked: a.t, told: null })
+        const name = this.names.get(a.resource) ?? a.name ?? a.resource
+        out.push({ id: a.id, stream: BigInt(`0x${stream}`), slot: Number(slot), number, who: `server ${s}`, process: null, label: `server ${s}'s own write ${k + 1}, to ${name}`, invoked: a.t, told: null, lease: name === '#sessions' })
       }
     }
     return out
@@ -636,7 +639,7 @@ export const page = (lines: readonly string[]): string => {
 }
 
 /** What TEST-08's check counts over a trace, so it cannot pass by reading nothing. */
-export interface Counts { done: number, own: number, forwards: number, shared: number, delta: number }
+export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number }
 
 /**
  * TEST-08's check on one write answered `done` (2.10, as built at R7): its input, its sealed
@@ -690,7 +693,7 @@ export const isDone = (tr: Trace, path: Path): boolean => (path.w.process === nu
 
 /** TEST-08's check over one trace: the first red, and the counts. */
 export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } => {
-  const counts: Counts = { done: 0, own: 0, forwards: 0, shared: 0, delta: 0 }
+  const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0 }
   if (tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
   if (tr.gaps.length > 0) return { red: `view ${tr.folder}: ${tr.gaps[0]}`, counts }
   // A DELTA or picture whose SUB is not found is red, not passed over with resource 0.
@@ -701,6 +704,7 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     if (!isDone(tr, path)) continue
     counts.done++
     if (w.process === null) counts.own++
+    if (w.lease === true) counts.lease++
     if (path.forwards.length > 0) counts.forwards++
     const l = path.latest
     if (l !== null && tr.answers.some((a) => a.s === l.s && a.l === l.l && a.ask === l.ask && a.link !== l.link)) counts.shared++
