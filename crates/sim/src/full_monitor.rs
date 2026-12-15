@@ -42,17 +42,23 @@
 //! - `journal`: each journal pointer a Raft fact or a log read hands Node
 //!   names the rows of its batches, read on the input Node takes. The
 //!   world's (`full.rs`), since it holds the journals.
+//! - `after-lapse`, Node's half (`full_lapse.rs`): no batch a server
+//!   proposes holds a record of a session judged after its life applied the
+//!   session's lapse, but the session's end, and every end names a session
+//!   whose lapse the life applied.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
+use crate::full::PROJECT;
+use crate::full_lapse::Lapses;
 use crate::lead_monitor::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{Fact, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{resource_id, Fact, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::answer;
 use wire::ask::AskKind;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
@@ -117,6 +123,9 @@ struct Life {
     /// number and its number in the run, until the main thread takes its
     /// kind 9 item (since S7a).
     hands: BTreeSet<(u32, u64, u64)>,
+    /// The lapses this life applied, for `after-lapse`'s Node half
+    /// (`full_lapse.rs`, since S5b2's review).
+    lapses: Lapses,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -191,6 +200,8 @@ pub struct Monitor {
     keys: Keys,
     /// `Dials::past_cap` of the world's Nodes.
     past_cap: u64,
+    /// The id of the resource opened as `#sessions`.
+    sessions: [u8; 16],
     /// Counts for the seed line and the tests.
     pub counts: Counts,
 }
@@ -288,6 +299,7 @@ impl Monitor {
         self.lives.clear();
         self.raft.clear();
         self.past_cap = past_cap;
+        self.sessions = resource_id(PROJECT, "#sessions");
         self.counts = Counts::default();
     }
 
@@ -771,6 +783,7 @@ impl Monitor {
                 panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
             });
         }
+        life.lapses.step(server, self.sessions, input, out, &mut self.keys);
         for (link, _) in &out.closed {
             life.open.retain(|(l, _), _| l != link);
             life.members.remove(link);

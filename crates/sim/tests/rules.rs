@@ -431,17 +431,19 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// The files of `src/` that may name the `kernel` and `wire` crates: the two
 /// the kernel's build adds that drive the kernel (the kernel's design, 1.1),
 /// the three of the full-stack world that do (server/DESIGN.md 2.1, as
-/// built at S4a), the two that read the world's trace in SHAPES's bytes
+/// built at S4a) and its monitor of each batch a server proposes after a
+/// lapse (`full_lapse.rs`, 2.12, as built at S5b2), the two that read the world's trace in SHAPES's bytes
 /// (the stand-in journal and `tape-read`, spec/RECORDER.md 5.1, as built at
 /// R4), the one that replays it (`replay.rs`, 2.7, as built at R5), and no
 /// other. So no other file can hand a plain-side file `wire`'s
 /// or the kernel's code, whatever the manifest says.
-const DRIVES_THE_KERNEL: [&str; 8] = [
+const DRIVES_THE_KERNEL: [&str; 9] = [
     "lead_kernel.rs",
     "kernel_events.rs",
     "full.rs",
     "full_client.rs",
     "full_monitor.rs",
+    "full_lapse.rs",
     "full_journal.rs",
     "full_trace.rs",
     "replay.rs",

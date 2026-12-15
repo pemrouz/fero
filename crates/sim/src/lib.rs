@@ -50,6 +50,7 @@ pub mod full;
 pub mod full_client;
 pub mod full_drive;
 pub mod full_journal;
+pub mod full_lapse;
 pub mod full_monitor;
 pub mod full_trace;
 pub mod kernel_events;
