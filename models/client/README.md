@@ -306,3 +306,5 @@ Each reach goal is reached in each value it applies to (1 to 18 steps): `ReachLa
 | `m13` | the properties hold, 46 s | each goal reached | no fault in its hour (3,607 s) |
 
 The run was made the same day, before the owner's answer, as option A wrote it, and it is the one recorded: it was not run a second time. `results/lapse-mutants-copies2.json` holds its runs; `results/lapse-mutants.*` stay the first reading. The bar is not met on the second reading either, so the card's question stands again.
+
+**Accepted for slice 1a** ([V5-57](../../docs/DECISIONS.md), card 0016's option B). The owner accepted 16 of 20 for slice 1a: the bar of 17 stays missed, with the four and why each was not caught as above, and B's figure, 16 of 17, beside it. A later step that widens the model owes the reading again.

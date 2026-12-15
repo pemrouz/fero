@@ -46,3 +46,5 @@ Cost: about an hour of work. Properties written after seeing which mistakes were
 **The second reading: 16 of 20 again** *(checked, 2026-12-15; [models/client](../../models/client/README.md), "The second reading, at two copies")*. None of the four is caught: each passes the small bound, leaves each goal reachable, and ends its hour on the main bound with no fault. The run was made the same day, before the answer, as A wrote it: the model, the list and the script as on the branch, only the bound's copies and the cap changed. It is the one recorded, and was not run a second time.
 
 So the bar is not met on the second reading either, and the question stands again, with that result: B or C above. *(Open again from 2026-12-15.)*
+
+**B**, the owner's second answer, 2026-12-15 ([V5-57](../../docs/DECISIONS.md)). 16 of 20 is accepted for slice 1a. The bar is recorded as missed, with the four and why each was not caught, and B's figure, 16 of 17, beside it. A later step that widens the model owes the reading again; until then the miss stays in the ledger's open bugs.

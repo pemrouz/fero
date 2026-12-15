@@ -566,3 +566,18 @@ Not taken now: B and C. The bar is not met on the second reading, so card 0016's
 Consequences:
 - models/client's README gains the second reading after the first; `results/lapse-mutants-copies2.json` holds its runs.
 - The open bug on the lapse part's planted mistakes stays, and card 0016 is open again. No rule, budget, bar or byte shape changes.
+
+## V5-57 — The lapse model's planted mistakes: 16 of 20 is accepted for slice 1a (2026-12-15; card 0016; the owner's second answer, option B)
+
+Context: V5-56 ran the lapse part's four missed mistakes again on the main bound as first written. The second reading was 16 of 20 too, so card 0016's question stood again between B, accept 16 of 20 for slice 1a, and C, add properties that catch the four and run them again.
+
+Decision:
+1. **16 of 20 is accepted for slice 1a.** The bar of 17 is recorded as missed, not met.
+2. **The page keeps the four and why each was not caught**: `m04`, `m05` and `m13` change nothing in any state the small bound reaches (`LapseSame.tla`), and need two answers in flight at once, which only the main bound reaches, and it does not end within its hour at either `Copies`; `m06`, the last renew sent again, changes the steps but no property. B's figure, 16 of 17 (94 %), stands beside the count.
+3. **A later step that widens the model owes the reading again.** Until then the miss stays in STATUS's open bugs.
+
+REJECTED:
+- C, add properties after seeing the misses: it would likely catch only `m06`, and a property written to fit the mistakes it must catch says less than one written before the run.
+
+Consequences:
+- models/client's README and card 0016 say the miss is accepted. No rule, budget, bar or byte shape changes.
