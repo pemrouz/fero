@@ -401,6 +401,13 @@ test('a partition\'s callbacks: its one slot, its row', () => {
   checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 slots/)
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
+  // A link made again (C9c's pick 8): its first call starts afresh, its row an add at the version the last link held.
+  const again = (first: boolean) => (h: History): void => {
+    cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }])
+    h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first, time: undefined, place: Place.of([at(P3, 1)]), rows: new Map([['p3', 5]]), diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }] })
+  }
+  checkSeed(seed({ history: again(true) }))
+  red(seed({ history: again(false) }), 'F-04', /an entry for orders \(the link on row p3\) row p3, whose version did not move/)
 })
 
 test('TEST-13 orders only a write answered strictly before another is invoked, and wants a later version, not an equal one', () => {
@@ -725,6 +732,9 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   notRed(seed({ frames: lost([at(P3, 2)]) }), 'M-move', 'a cursor')
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
+  // The app ended its link and made it again (C9c's pick 8): a new selection, held to nothing before it.
+  const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
+  notRed(seed({ frames: remade }), 'M-move', 'a selection made again')
   for (const [link, members] of [[2, 3], [1, 1]] as const) {
     notRed(seed({ frames: back(link, members) }), 'M-move', `link ${link}, members ${members}`)
   }

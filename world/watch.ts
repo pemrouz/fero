@@ -153,6 +153,11 @@ export class Watch {
   readonly downs: { link: number, at: number }[] = []
   /** How many servers a group has in this world: M-move reads a move as possible only with two or more (C9c's pick 6). */
   members = 0
+  /** Each time the app ended its last link on a selection of `orders`, the whole (null) or a row: a new selection starts after it (C9c's pick 6). */
+  readonly appEnds: { key: string | null, at: number }[] = []
+
+  /** The app ended its last link on the whole (null) or on row `key`. */
+  appEnded(key: string | null): void { this.appEnds.push({ key, at: this.#now() }) }
   /** For each call open as the turn's drain began, where its routes named its copy to go, by its key. */
   targets: ReadonlyMap<string, string> = new Map()
   /** Every other write but a marked one (C9c), by `writeTripKey`: numbers are a resource's slot's, so the resource and row join them. */

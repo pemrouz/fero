@@ -117,6 +117,7 @@ export class Endpoint {
     // On `churn`, its removes and second writes draw from a fourth (C9a's pick 2), so `base`'s keep theirs.
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn)
+    this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null

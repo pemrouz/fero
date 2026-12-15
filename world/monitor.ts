@@ -10,7 +10,7 @@
 // `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { BACKPRESSURE, MOVED, ONE_READ, RETRY, WHOLE } from '../client/src/codec/flow.ts'
+import { BACKPRESSURE, MOVED, ONE_READ, PARTITION, RETRY, WHOLE } from '../client/src/codec/flow.ts'
 import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { codeName, codeNumber } from '../client/src/error.ts'
@@ -283,16 +283,21 @@ const cl7 = (v: SeedView): Trips => {
  * (`.18`) After one ended by `END retry` on a server, its next `SUB` goes to another, unless every
  * member of the group is among the servers it may have left: those of every subscription of it
  * the server or the client ended, and of every link the client lost since its first `SUB`. That
- * set holds every server the client's own record of left ones can hold, so a red is sure.
+ * set holds every server the client's own record of left ones can hold, so a red is sure. A SUB
+ * after the app ended its last link on the selection starts a new one, held to nothing before it.
  */
 const move = (w: Watch): void => {
   const subs = w.subs.filter((s) => s.selector !== ONE_READ)
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
   const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
   const seen = new Map<string, Subscription[]>()
+  // The app ended its last link on the selection between two SUBs: the second starts a new one.
+  const anew = (s: Subscription, from: number): boolean =>
+    w.appEnds.some((e) => e.at >= from && e.at <= s.at && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key))
   for (const s of subs) {
     const key = keyOf(s)
-    const before = seen.get(key) ?? []
+    const was = seen.get(key) ?? []
+    const before = was.length > 0 && anew(s, (was.at(-1) as Subscription).at) ? [] : was
     const last = before.at(-1)
     if (last !== undefined && last.end !== null && last.end.at <= s.at) {
       const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
@@ -380,6 +385,11 @@ const callbacks = (v: SeedView): void => {
     let prev: CallbackOp | null = null
     let total = 0
     for (const c of list) {
+      // A link's first call: a link made again (on `churn`, C9c's pick 8) starts afresh.
+      if (c.first) {
+        prev = null
+        total = 0
+      }
       const p = c.process
       const fold = foldOf(v, c.resource)
       const what = linkOf(c.resource, c.part)

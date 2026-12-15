@@ -32,7 +32,8 @@
 // write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
 // chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
 // And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
-// whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4).
+// whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4); since C9c
+// (its 2.21 pick 2) client 0 also holds a second link on row `p3`.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -427,6 +428,8 @@ export class App {
   #second: { link: Link, called: boolean } | 'done' | null = null
   /** On `churn`, whether client 0 disconnected its whole link, leaving its link on row `p3`. */
   #wholeGone = false
+  /** Told when the app ends its last link on a selection of `orders`, the whole (null) or a row, so its next SUB starts it anew (C9c's pick 6). */
+  onEnd: ((part: string | null) => void) | null = null
   /** On `churn`, client 0's second link on row `p3`, beside its first, so a run calls two links of one selection (C9c's pick 2). */
   #twin: Link | null = null
 
@@ -457,6 +460,7 @@ export class App {
       this.#second = 'done'
     } else if (!this.#wholeGone && this.#link !== null && d.chance(20)) {
       ;(this.#link as unknown as { disconnect(): void }).disconnect()
+      this.onEnd?.(null)
       this.#link = null
       this.#wholeGone = true
     }
