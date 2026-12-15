@@ -104,9 +104,9 @@ const finish = (v: SeedView): void => {
  * `taken` (client DESIGN 2.21 pick 4; `client-sessions.1`): a write's answer is its latest copy's.
  * For each write the history holds an answer of with a stream, whose code some copy of the write
  * was handed (one the server gave, not one the client made: `destroyed`, or an end with no answer),
- * one copy that was then the write's latest was handed that code at or before the history's answer.
- * A write told `done` may wait for its selection after its answer (`subscribe.25`), so the tick is
- * a bound, not an equal.
+ * one copy that was then the write's latest was handed that code at the history's answer's tick.
+ * A write told `done` may wait for its selection after its answer (`subscribe.25`), so for `done`
+ * the tick is a bound, not an equal.
  */
 const taken = (v: SeedView): void => {
   // Each watch's writes by resource name, row, stream and number.
@@ -119,7 +119,8 @@ const taken = (v: SeedView): void => {
     const code = w.answer.done ? 0 : codeNumber(w.answer.code)
     const handed = t.answers.filter((a) => a.code === code)
     if (handed.length === 0) continue
-    if (handed.some((a) => a.latest && a.at <= (w.answered as number))) continue
+    const answered = w.answered
+    if (handed.some((a) => a.latest && (code === 0 ? a.at <= answered : a.at === answered))) continue
     const first = handed[0] as WriteTrip['answers'][number]
     throw new MonitorRed('taken', w.process, w.answered, `a write to ${w.resource} row ${w.row} was told ${w.answer.done ? 'done' : w.answer.code} at ${w.answered}, an answer no copy then its latest had by then (first handed at ${first.at}, ${first.latest ? 'its latest' : 'an older copy'})`)
   }

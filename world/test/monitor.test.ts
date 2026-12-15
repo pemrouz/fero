@@ -728,12 +728,12 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
 })
 
 // C9c's checks (client DESIGN 2.21 picks 4 to 6), each red on its planted fault.
-const writeAsk = (n: number, copy: number) => (w: Writer) => putAsk(w, {
-  ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number: 1, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
+const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(w, {
+  ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
 })
-const writeAnswer = (n: number) => (w: Writer) => putAnswer(w, {
-  ask: n, stage: 0, code: 0, version: parts(1), skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+const writeAnswer = (n: number, code = 0) => (w: Writer) => putAnswer(w, {
+  ask: n, stage: 0, code, version: code === 0 ? parts(1) : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
 })
 
 test('taken: a write told done by an older copy\'s answer is red; by its latest copy\'s, or before a later copy\'s answer it waited for, green', () => {
@@ -752,6 +752,20 @@ test('taken: a write told done by an older copy\'s answer is red; by its latest 
   // The latest copy's done came at 3 and the history's at 3: green; its done only at 4, after the history's: red.
   const late = (w: Watch, h: History): void => { copies(10)(w, h); h.at = 4; w.handed(5, frame(writeAnswer(11))) }
   red(seed({ frames: late }), 'taken', /told done at 3/)
+  // C9c's review: an answer other than `done` waits for nothing, so it is held to its copy's tick.
+  // Write p3 to 5 again (stream S1, number 9), ask 12, refused `bad-shape` at 5, told at 5 or 6.
+  const refused = (told: number) => (w: Watch, h: History): void => {
+    seedFrames(w, h)
+    h.at = 4
+    const op = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p3', slot: P3, value: 5, guard: null, stream: S1, number: 9n })
+    w.sent(5, frame(writeAsk(12, 0, 9)))
+    h.at = 5
+    w.handed(5, frame(writeAnswer(12, 5)))
+    h.at = told
+    h.answerWrite(op, { done: false, code: 'bad-shape', outcome: 'refused' })
+  }
+  checkSeed(seed({ frames: refused(5) }))
+  red(seed({ frames: refused(6) }), 'taken', /told bad-shape at 6, an answer no copy then its latest had by then/)
 })
 
 test('CL7: a still path call whose copy went elsewhere than its routes named is red; a root call is not held so', () => {
