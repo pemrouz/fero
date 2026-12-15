@@ -33,7 +33,8 @@ export class Groups {
   get local(): Local {
     return {
       marks: (h) => {
-        this.log.push('marks')
+        // The reader's own marks, or its done streams' (R5): the name part with bit 50 set.
+        this.log.push((h & (1n << 50n)) === 0n ? 'marks' : 'dones')
         return this.marks.filter((m) => (m.stream >> 12n) === ((1n << 51n) | h))
       },
       row: (p, row) => this.applied.get(key(p, row)) ?? null,

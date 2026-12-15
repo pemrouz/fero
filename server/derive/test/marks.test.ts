@@ -10,8 +10,8 @@ import { GROUPS } from '../../../client/src/write.ts'
 import { FeroError } from '../../../client/src/error.ts'
 import { type Parts } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
-import { namePart, partitionOf, sid } from '../issue.ts'
-import { type GroupRow, type Local, type MarkAt, type Restart, claimRow, cursorOf, homeRow, homeSlot, joinOf, lowest, restart } from '../marks.ts'
+import { hid, namePart, partitionOf, sid } from '../issue.ts'
+import { type GroupRow, type Local, type MarkAt, type Restart, claimRow, cursorOf, doneOf, homeRow, homeSlot, joinOf, lowest, restart } from '../marks.ts'
 
 const TARGET = 'totals'
 const NAME = 'by-day'
@@ -24,6 +24,8 @@ const start = (s: Script, g: Groups, name = NAME, h = H): Promise<Restart> =>
 
 /** A source slot's stream's mark at an output slot. */
 const at = (s: number, o: number, q: number, w: number): MarkAt => ({ slot: o, stream: sid(H, s), mark: BigInt(q) * 256n + BigInt(w) })
+/** A done mark of source slot `s` naming record `q` (R5), at home unless `o` says, `w` 255 unless it says. */
+const done = (s: number, q: number, o = HOME, w = 255): MarkAt => ({ slot: o, stream: hid(H, s), mark: BigInt(q) * 256n + BigInt(w) })
 
 /** Why `p` rejected; it must have. */
 const why = async (p: Promise<unknown>): Promise<unknown> => {
@@ -102,7 +104,7 @@ test('restart reads the marks first, then writes home and passes the barrier, th
   const p = start(s, g)
   await drive(s, g, [p])
   const r = await p
-  assert.deepEqual(g.log.filter((x) => x !== 'take'), ['marks', `write ${homeRow(NAME)}`, `write ${claimRow(H)}`])
+  assert.deepEqual(g.log.filter((x) => x !== 'take'), ['marks', 'dones', `write ${homeRow(NAME)}`, `write ${claimRow(H)}`])
   assert.equal(r.home, HOME)
   assert.deepEqual(r.joined, [[1, 100]])
   assert.deepEqual([...r.lowest], [[1, 7n * 256n + 3n]])
@@ -376,4 +378,28 @@ test('the home slot is the slot of the name\'s text; the rows\' keys', () => {
   assert.equal(homeSlot('by-day'), slotOfText('by-day'))
   assert.equal(homeRow('by-day'), 'home:by-day')
   assert.equal(claimRow(0xabcn), 'claim:abc')
+})
+
+// ---- R5's done marks (the page's 6.5, pick 2) ----
+
+test('doneOf: each source slot\'s done mark at home names its record, the highest of two; another stream, slot or w is a fault', () => {
+  assert.deepEqual([...doneOf(H, [done(1, 4), done(1, 9), done(2, 3)], HOME)].sort(), [[1, 9n], [2, 3n]])
+  assert.throws(() => doneOf(H, [done(1, 4, HOME, 3)], HOME), /not a bare mark/)
+  assert.throws(() => doneOf(H, [done(1, 4, (HOME + 1) % 4096)], HOME), /not a bare mark at the home slot/)
+  assert.throws(() => doneOf(H, [at(1, HOME, 4, 255)], HOME), /not a done stream/)
+  assert.deepEqual([...doneOf(H, [done(1, 4)], null)], [], 'no home slot: none read')
+})
+
+test('restart: each cursor is the higher of the lowest mark\'s and the done mark\'s, a slot with a done mark alone too (derive-loop.7; R5, pick 2)', async () => {
+  const { s, g } = await server()
+  // Slot 1: record 7's write taken at 100, its done mark at 9. Slot 2: fn wrote home in record 4,
+  // its done mark at 2, below. Slot 3: a done mark alone.
+  g.marks = [at(1, 100, 7, 3), at(1, HOME, 9, 255), done(1, 9), at(2, HOME, 4, 0), done(2, 2), done(3, 5)]
+  g.put(P, 'j:1:100', { s: 1, o: 100 })
+  g.take()
+  const p = start(s, g)
+  await drive(s, g, [p])
+  const r = await p
+  assert.deepEqual([...r.done].sort(), [[1, 9n], [2, 2n], [3, 5n]])
+  assert.deepEqual([...r.cursors].sort(), [[1, 9n], [2, 3n], [3, 5n]])
 })

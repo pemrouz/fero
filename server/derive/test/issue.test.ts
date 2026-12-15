@@ -10,7 +10,7 @@ import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../../../clien
 import { FeroError } from '../../../client/src/error.ts'
 import { MARK_STREAM } from '../../../client/src/codec/record.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
-import { BARE_EVERY, Issuer, Streams, WRITES_MAX, joinRow, namePart, partitionOf, sid } from '../issue.ts'
+import { BARE_EVERY, DONE_PART, Issuer, Streams, WRITES_MAX, hid, joinRow, namePart, partitionOf, sid } from '../issue.ts'
 
 /** The home slot the tests' lives use. */
 const HOME = 4095
@@ -72,14 +72,14 @@ const go = async (s: Script): Promise<void> => {
 /** The hook record `q` of source slot `s` runs with, as `fn(e)` gets it. */
 const hookOf = (l: Life, s: number, q: number): object => ({ [FROM]: l.iss.begin(s, q) })
 
-/** What one write ask is: a join, a marked write or a bare mark. */
-type Sent = ['join', string, string] | ['write', number, bigint, bigint] | ['bare', number, bigint, bigint]
+/** What one write ask is: a join, a marked write, a bare mark or a done mark (R5). */
+type Sent = ['join', string, string] | ['write', number, bigint, bigint] | ['bare' | 'done', number, bigint, bigint]
 
 const what = (s: Script, g: Got): Sent => {
   const a = g.ask
   const item = a.item
   if (item === null) throw new Error('a write ask with no item')
-  if (item.kind === 'mark') return ['bare', item.slot, a.numbers.number as bigint, a.numbers.stream]
+  if (item.kind === 'mark') return [(a.numbers.stream & (1n << 62n)) === 0n ? 'bare' : 'done', item.slot, a.numbers.number as bigint, a.numbers.stream]
   if (a.numbers.mark !== true) {
     assert.deepEqual(a.resource, s.idOf(GROUPS), 'an unmarked write goes to #groups')
     return ['join', item.write.change.rows[0] as string, item.write.change.rows[1] as string]
@@ -87,8 +87,16 @@ const what = (s: Script, g: Got): Sent => {
   return ['write', slotOfText(item.write.change.rows[0] as string), a.numbers.number, a.numbers.stream]
 }
 
-/** The write asks sent from `from` on. */
-const sent = (s: Script, from = 0): Sent[] => s.got.slice(from).filter((g) => g.ask.kind === 'write').map((g) => what(s, g))
+/** The write asks sent from `from` on, done marks but with `dones`. */
+const sent = (s: Script, from = 0, dones = false): Sent[] => s.got.slice(from).filter((g) => g.ask.kind === 'write').map((g) => what(s, g)).filter((x) => dones || x[0] !== 'done')
+
+/** The done marks sent from `from` on: each its source slot and the record it names (R5). */
+const donesSent = (s: Script, from = 0): [number, bigint][] =>
+  sent(s, from, true).filter((x) => x[0] === 'done').map((x) => {
+    assert.equal(x[1], HOME, 'a done mark goes to the home slot')
+    assert.equal((x[2] as bigint) & 255n, 255n, 'a done mark is a bare mark\'s number')
+    return [Number((x[3] as bigint) & 0xfffn), (x[2] as bigint) >> 8n]
+  })
 
 /** The write asks sent from `from` on, with their numbers before. */
 const befores = (s: Script, from = 0): bigint[] =>
@@ -111,15 +119,26 @@ const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
 
 // ---- R-issue ----
 
-test('the name part is FNV-1a 64 of the UTF-8, its low 51 bits; the partition its lowercase hex (pick 3)', () => {
+test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the partition its lowercase hex (pick 3)', () => {
   // FNV-1a 64 of "a" is af63dc4c8601ec8c; of "" its offset basis, cbf29ce484222325.
-  assert.equal(namePart('a'), 0xaf63dc4c8601ec8cn & ((1n << 51n) - 1n))
-  assert.equal(namePart(''), 0xcbf29ce484222325n & ((1n << 51n) - 1n))
+  assert.equal(namePart('a'), 0xaf63dc4c8601ec8cn & ((1n << 50n) - 1n))
+  assert.equal(namePart(''), 0xcbf29ce484222325n & ((1n << 50n) - 1n))
+  // Of "by-day", 5e6fd6150fce07a7, whose bit 50 is set: the name part leaves it out.
+  assert.equal(namePart('by-day'), 0x5e6fd6150fce07a7n & ((1n << 50n) - 1n))
+  assert.notEqual(namePart('by-day'), 0x5e6fd6150fce07a7n & ((1n << 51n) - 1n))
   assert.notEqual(namePart('é'), namePart('e'), 'over the UTF-8')
   assert.equal(partitionOf('totals', 0x1fn), 'totals/1f')
   assert.equal(partitionOf('totals', 0xabcn), 'totals/abc')
   assert.equal(joinRow(3, 4095), 'j:3:4095')
   assert.throws(() => namePart('\ud800'), 'a name with no UTF-8 form')
+})
+
+test('a done stream is the source slot\'s stream with bit 62 set, which no reader stream has; form 5 reads it with bit 50 of the name part (R5, pick 2)', () => {
+  assert.equal(hid(H, 5), sid(H, 5) | (1n << 62n))
+  const by = namePart('by-day')
+  assert.equal(sid(by, 4095) & (1n << 62n), 0n, 'a reader stream keeps bit 62 clear')
+  assert.equal((hid(by, 7) & ~MARK_STREAM) >> 12n, by | DONE_PART, 'bits 12 to 62 of a done stream are the name part with bit 50 set')
+  assert.throws(() => hid(H, 4096), RangeError)
 })
 
 test('a stream is bit 63, the name part, then the source slot (stream-numbers.1; E-61 key-slot, key-name)', async () => {
@@ -639,5 +658,69 @@ test('a life with no home slot, as joined-slots.2 switched off leaves it, bare-m
   await go(l.s)
   assert.deepEqual(sent(l.s).map((x) => [x[0], x[1], x[2]]), [['bare', O0, 5n * 256n + 255n]], 'no home, and nothing for a source slot with no join')
   assert.equal(none.joined(1, HOME), false)
+  assert.deepEqual(l.ends, [])
+})
+
+// ---- R-done (R5, the page's 6.5 pick 2) ----
+
+test('caught up, a done mark names the last record run once each of its writes is answered, on its done stream at home (derive-loop.1; R5)', async () => {
+  const l = await life({ joined: [[1, O0]], manual: true })
+  l.t.set([K0], 1, { from: hookOf(l, 1, 3) })
+  l.iss.end()
+  await go(l.s)
+  const w = l.s.last()
+  const ga = l.s.got.length
+  l.iss.ran(1, 3, true)
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [], 'record 3\'s write is open: no done mark yet')
+  for (const g of l.s.got.slice(ga)) l.s.reply(g, { code: 0 })
+  l.s.reply(w, { code: 0, version: { epoch: 0, seq: 1 } })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [[1, 3n]], 'at its answer, with no record after it')
+  const done = l.s.got.find((g) => g.ask.numbers.stream === hid(H, 1))
+  assert.equal(done?.ask.numbers.before, 0n, 'a life\'s first done mark names 0 before it')
+  assert.equal(l.iss.counts.dones, 1)
+  assert.deepEqual(l.ends, [])
+})
+
+test('a done mark names the record below the slot\'s lowest record with a write unanswered; a refusal on the row is an answer (derive-loop.1; R5)', async () => {
+  const l = await life({ joined: [[1, O0]], manual: true })
+  l.t.set([K0], 1, { from: hookOf(l, 1, 2) }).then(undefined, () => undefined)
+  l.iss.end()
+  await go(l.s)
+  const w2 = l.s.last()
+  l.iss.ran(1, 2, false)
+  l.t.set([K0], 2, { from: hookOf(l, 1, 3) }).then(undefined, () => undefined)
+  l.iss.end()
+  await go(l.s)
+  const w3 = l.s.last()
+  l.s.reply(w3, { code: 0, version: { epoch: 0, seq: 2 } })
+  l.s.flush()
+  l.iss.ran(1, 3, true)
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [], 'record 2\'s write is open: record 1 at most, which this life did not run, so none')
+  const g0 = l.s.got.length
+  l.s.reply(w2, { code: 50 })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s, g0), [[1, 3n]], 'record 2\'s write refused on the row: records 2 and 3 are done')
+  assert.deepEqual(l.ends, [])
+})
+
+test('behind, a done mark goes once 64 records have run since the last; caught up, every owed slot\'s at once (R5)', async () => {
+  const l = await life()
+  for (let q = 1; q < BARE_EVERY; q++) l.iss.ran(1, q, false)
+  l.iss.ran(2, 5, false)
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [])
+  l.iss.ran(1, BARE_EVERY, false)
+  await go(l.s)
+  assert.deepEqual(donesSent(l.s), [[1, BigInt(BARE_EVERY)]])
+  const g0 = l.s.got.length
+  l.iss.ran(1, BARE_EVERY + 1, true)
+  await go(l.s)
+  const key = (x: [number, bigint]): string => `${x[0]}/${x[1]}`
+  assert.deepEqual(donesSent(l.s, g0).map(key).sort(), [[1, BigInt(BARE_EVERY + 1)], [2, 5n]].map((x) => key(x as [number, bigint])).sort(), 'slot 2 ran behind: its mark goes at the caught-up pass')
   assert.deepEqual(l.ends, [])
 })

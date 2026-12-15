@@ -14,6 +14,10 @@
 // answers or `skipped`, and a write it makes to a slot not yet joined joins it. A bare mark says
 // record `q` wrote nothing there, but the record's 256th write to a slot has a bare mark's number,
 // and may commit while the same record's join to another slot is still out.
+//
+// Since R5 (DESIGN 6.5, pick 2) a source slot's done stream names a record `d` every write of
+// which, and of every record before it, has landed, so the cursor is the higher of the two: a
+// restart passes a record whose writes are all in, a log cut past it among them (V5-53).
 import { rule } from '../../client/src/rule.ts'
 import { type Client, type Resource } from '../../client/src/client.ts'
 import { type Ack, type Handle } from '../../client/src/write.ts'
@@ -21,7 +25,7 @@ import { FeroError, refused } from '../../client/src/error.ts'
 import { type Parts, versionText, readVersionText } from '../../client/src/codec/version.ts'
 import { SLOTS, slotOfText } from '../../client/src/codec/slot.ts'
 import { atOrPast } from '../../client/src/positions.ts'
-import { partitionOf, sid } from './issue.ts'
+import { DONE_PART, hid, partitionOf, sid } from './issue.ts'
 
 /** One of a reader's streams at one output slot, as call 6's marks form gives it: its applied mark. */
 export interface MarkAt { readonly slot: number, readonly stream: bigint, readonly mark: bigint }
@@ -52,6 +56,8 @@ export interface Restart {
   readonly joined: readonly (readonly [number, number])[]
   /** Per source slot, its lowest mark `M(s)`; a source slot with no entry reads 0. */
   readonly lowest: ReadonlyMap<number, bigint>
+  /** Per source slot, the record its done stream names (R5); a source slot with no entry reads 0. */
+  readonly done: ReadonlyMap<number, bigint>
   /** Per source slot, its cursor `c(s)`: records at or below it are done. A slot with no entry reads 0. */
   readonly cursors: ReadonlyMap<number, bigint>
 }
@@ -143,6 +149,24 @@ export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<read
   return out
 }
 
+/**
+ * The record each source slot's done stream names (R5, pick 2): its mark at the home slot, a bare
+ * mark's number. A mark of another stream, at another slot or with another `w` is a fault: no
+ * deriver of this name makes one. With no home slot (`joined-slots.2` switched off) none is read.
+ */
+export const doneOf = (h: bigint, marks: Iterable<MarkAt>, home: number | null): Map<number, bigint> => {
+  const out = new Map<number, bigint>()
+  if (home === null) return out
+  for (const m of marks) {
+    const s = Number(m.stream & 0xfffn)
+    if (m.stream !== hid(h, s)) throw new Error(`fero: a mark of stream ${m.stream.toString(16)}, not a done stream of name part ${h.toString(16)}`)
+    if (m.slot !== home || (m.mark & 255n) !== 255n) throw new Error(`fero: a done mark ${m.mark} at slot ${m.slot}, not a bare mark at the home slot ${home}`)
+    const d = m.mark >> 8n
+    if (d > (out.get(s) ?? 0n)) out.set(s, d)
+  }
+  return out
+}
+
 /** A `j:{s}:{o}` row's two slots; null for a row of another kind (6.2 pick 5). */
 export const joinOf = (row: string): readonly [number, number] | null => {
   if (!row.startsWith('j:')) return null
@@ -170,8 +194,10 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
   // Off, the life has no home slot: no home row, no barrier, and no home in the lowest or in the
   // issuer's bare marks (joined-slots.2; 6.2 pick 3).
   const home = rule('joined-slots.2', () => homeSlot(name), null)
-  // 1. The marks, first: each rests on joins committed before the home row below.
+  // 1. The marks, first: each rests on joins committed before the home row below; and the done
+  // marks, which rest on nothing the start reads after them (R5).
   const marks = [...local.marks(h)]
+  const dones = [...local.marks(h | DONE_PART)]
   // 2. Home and the barrier.
   const barrier = async (): Promise<void> => {
     if (home === null) return
@@ -217,9 +243,12 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
     const pair = joinOf(row)
     if (pair !== null) joined.push(pair)
   }
-  // 4. The lowest, and the cursors.
+  // 4. The lowest, and the cursors: each the higher of the lowest mark's and the done mark's (R5).
   const low = lowest(h, marks, joined, home)
+  // Off, the done marks are not read: a record whose writes all landed runs again.
+  const done = rule('derive-loop.7', () => doneOf(h, dones, home), new Map<number, bigint>())
   const cursors = new Map<number, bigint>()
   for (const [s, m] of low) cursors.set(s, cursorOf(m))
-  return { home, joined, lowest: low, cursors }
+  for (const [s, d] of done) if (d > (cursors.get(s) ?? 0n)) cursors.set(s, d)
+  return { home, joined, lowest: low, done, cursors }
 }

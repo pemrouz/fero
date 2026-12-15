@@ -418,8 +418,8 @@ const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
 }
 
 /** The bare marks sent, as [output slot, number]. */
-const bares = (s: Script): [number, bigint][] =>
-  s.got.filter((g) => g.ask.kind === 'write' && g.ask.item?.kind === 'mark')
+const bares = (s: Script, done = false): [number, bigint][] =>
+  s.got.filter((g) => g.ask.kind === 'write' && g.ask.item?.kind === 'mark' && ((g.ask.numbers.stream & (1n << 62n)) !== 0n) === done)
     .map((g) => [(g.ask.item as { slot: number }).slot, g.ask.numbers.number as bigint])
 
 test('a record\'s joins are answered before the next record runs; its writes are not awaited (pick 6)', async () => {
@@ -617,4 +617,27 @@ test('a deriver stopped, then started again under its name on the same client, t
   assert.equal(again.counts.lives, 1)
   assert.equal(writes(w.s).at(-1)?.[1], 512n, 'record 2 ran, on the stream the first runner made')
   assert.ok(await settled(again.stop()))
+})
+
+// ---- R5: the done stream (the page's 6.5, pick 2) ----
+
+test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them (R5, pick 2)', async () => {
+  const runs: string[] = []
+  const w = await world((e, x) => {
+    runs.push(e.version)
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
+  await go(w, 10)
+  // Record 1's at the caught-up pass after record 2, whose write was open then; record 2's at that write's answer.
+  assert.deepEqual(bares(w.s, true), [[HOME, 1n * 256n + 255n], [HOME, 2n * 256n + 255n]], 'caught up, each once its writes are answered')
+  // A new life: OUT's mark names record 2's write, so the lowest mark alone would run it again.
+  w.src.end(0, { code: RETRY, where: null, earliest: null })
+  await go(w, 4)
+  pause(w)
+  await go(w, 10)
+  assert.equal(w.loop.counts.lives, 2)
+  assert.deepEqual(runs, [versionText(0, 1), versionText(0, 2)], 'record 2 does not run again')
+  const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
+  assert.deepEqual(cursorOf(g0), [[SA0, 2]])
+  await w.loop.stop()
 })

@@ -402,7 +402,8 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const ends = line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] === END)
     assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [FRESH_BASE + 1, FRESH_BASE + 2])
     assert.ok(m.due() !== null, 'the pause asks for a step at its end')
-    const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks').length
+    // The reader's own marks: each start also reads its done streams', with bit 50 of the name part set (R5).
+    const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks' && c.q.name < 2 ** 50).length
     const before = marksReads()
     await steps(2)
     assert.equal(marksReads(), before, 'no life before the pause ends')
