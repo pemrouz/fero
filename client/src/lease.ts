@@ -4,7 +4,8 @@
 // is keyed by the session's id in hex; its value is a count, 0 at the register and n at the
 // n-th renew, so that each renew changes the row and takes the version the next one names
 // (pick 2). A renew answered `conflict` is the session's lapse: the client takes a new session
-// and this lease starts again for it (pick 5). The lease holds no clock and sends nothing: the
+// and this lease starts again for it (pick 5). A write that ends any other way does not stop it:
+// it goes on a span later (C7's review). The lease holds no clock and sends nothing: the
 // client asks it what to write, at its first open and at each tick, and tells it each answer.
 import { rule } from './rule.ts'
 
@@ -33,14 +34,10 @@ export class Lease {
   #due: number | null = null
 
   constructor(sessionMs: number) {
+    // A span under 1 ms would renew at every tick (2.19, C7's review).
+    if (!Number.isSafeInteger(sessionMs) || sessionMs < 3) throw new RangeError(`fero: session.ms must be a whole number of at least 3, not ${String(sessionMs)}`)
     this.span = Math.floor(sessionMs / 3)
   }
-
-  /** Whether a register or a renew is out. */
-  get out(): boolean { return this.#out }
-
-  /** When the next renew goes, or null. */
-  get due(): number | null { return this.#on ? this.#due : null }
 
   /** The register: a plain write of count 0 (pick 3). */
   start(): LeaseWrite {
@@ -52,21 +49,26 @@ export class Lease {
     return { count: 0, version: null }
   }
 
-  /** The register's or a renew's `done`, at `now`: the next renew is due a span later. */
-  done(version: string, now: number): void {
+  /**
+   * The register's or a renew's `done`, at `now`: the next renew is due a span later. A `done`
+   * with no version keeps the last (C7's review): a renew on it may then meet `conflict`, a lapse
+   * that costs a new session only.
+   */
+  done(version: string | undefined, now: number): void {
     this.#out = false
-    this.#version = version
+    if (version !== undefined) this.#version = version
     this.#due = now + this.span
   }
 
   /**
-   * Its write ended with no `done` and no lapse (a refusal at issue, `destroyed`, a final
-   * refusal that is not `conflict`): it renews no more, and the next first open starts it again.
+   * Its write ended at `now` with no `done` and no lapse (a refusal at issue, a not-now code,
+   * `timeout`, `wrong-cluster`, `destroyed`): the lease goes on a span later, unless it was
+   * stopped (C7's review). A renew goes with the same guard; a register never done makes the next
+   * write a new session's register (`tick`).
    */
-  failed(): void {
+  failed(now: number): void {
     this.#out = false
-    this.#on = false
-    this.#due = null
+    this.#due = this.#on ? now + this.span : null
   }
 
   /** The lease ends: no renew goes; one out ends as it does (pick 9). */
@@ -75,13 +77,18 @@ export class Lease {
     this.#due = null
   }
 
-  /** At the client's tick: the renew to write now, if one is due (pick 4). */
+  /**
+   * At the client's tick: the write due now, if one is (pick 4): a renew; or, where no register
+   * of this session got its `done`, a register (`version` null), which the client gives a new
+   * session first, since a register names a session never registered before (C7's review).
+   */
   tick(now: number): LeaseWrite | null {
     if (!this.#on || this.#out || this.#due === null || now < this.#due) return null
     // Off, no renew goes: the session lapses once `session.ms` passes.
     if (!rule('presence-rows.1', () => true, false)) return null
-    this.#out = true
     this.#due = null
+    if (this.#version === null) return { count: 0, version: null }
+    this.#out = true
     this.#count++
     return { count: this.#count, version: this.#version }
   }

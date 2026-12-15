@@ -86,24 +86,45 @@ test('a renew: a span after the last done, the count plus 1, guarded by that don
   // Its done: the next renew a span later names its version.
   await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 77 } })
   const before = leaseAsks(s).length
-  s.tick(1_000)
+  s.tick(999)
+  assert.equal(leaseAsks(s).length, before, 'a renew before its span')
+  s.tick(1)
   const r2 = leaseOf(leaseAsks(s)[before] as Got)
   assert.deepEqual([r2.value, r2.version], [2, versionText(0, 77)])
+  // And so on: its done at once, the next a span after it, never sooner.
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 78 } })
+  for (let k = 0; k < 9; k++) s.tick(100)
+  assert.equal(leaseAsks(s).length, before + 1, 'a renew before its span')
+  s.tick(100)
+  assert.deepEqual([leaseAsks(s).length, leaseOf(leaseAsks(s).at(-1) as Got).value], [before + 2, 3])
+  assert.equal(s.client.leaseWrites, 4)
 })
 
-test('a renew\'s conflict is the lapse: a new session at once, and its register (2.19 pick 5)', async () => {
+test('a renew\'s conflict is the lapse: a new session at once, its register alone, and its own count from 0 (2.19 pick 5)', async () => {
   const { s } = await leased(3_000)
   s.auto.writes = false
   const old = s.client.session
+  // Two renews done, so the old session's count is 2.
+  for (const seq of [5, 6]) {
+    s.tick(1_000)
+    await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq } })
+  }
   s.tick(1_000)
   const renew = leaseAsks(s).at(-1) as Got
-  assert.equal(leaseOf(renew).value, 1)
+  assert.equal(leaseOf(renew).value, 3)
+  const n = leaseAsks(s).length
   await answer(s, renew, { code: 50, current: { epoch: 0, seq: 9 } })
   s.pump()
   assert.notEqual(s.client.session, old)
   assert.notEqual(s.client.session.id, old.id)
+  assert.equal(leaseAsks(s).length, n + 1, 'the lapse writes one lease write: the new session\'s register')
   const reg = leaseOf(leaseAsks(s).at(-1) as Got)
   assert.deepEqual([reg.key, reg.value, reg.version, reg.stream], [leaseKey(s.client.session.id), 0, null, s.client.session.id])
+  // The new session's renews count from its register.
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 10 } })
+  s.tick(1_000)
+  const r = leaseOf(leaseAsks(s).at(-1) as Got)
+  assert.deepEqual([r.key, r.value, r.version], [leaseKey(s.client.session.id), 1, versionText(0, 10)])
 })
 
 test('at a lapse no open write is told anything: each goes again in its old session and ends at its own answer (V5-54; client-sessions.5)', async () => {
@@ -115,9 +136,11 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   s.pump()
   const [ga, gb] = s.got.filter((g) => g.ask.kind === 'write' && !leaseAsks(s).includes(g)) as [Got, Got]
   s.tick(1_000)
+  const ids = s.client.streamIds
   await answer(s, leaseAsks(s).at(-1) as Got, { code: 50, current: { epoch: 0, seq: 9 } })
   s.pump()
   assert.notEqual(s.client.session.id, old)
+  assert.equal(s.client.streamIds, ids + 1, 'the old session is held while its writes are open')
   assert.equal(await settled(a), false, 'a write of the old session ended at the lapse')
   assert.equal(await settled(b), false, 'a write of the old session ended at the lapse')
   // Its copy goes again with the old stream and its number.
@@ -137,6 +160,9 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   assert.deepEqual([e.code, e.outcome], ['lapsed', 'refused'])
   assert.match(e.hint, /lapsed before a server took it/)
   assert.equal(e.attempt, `${streamHex(old)}-${gb.ask.callId}`)
+  // Its last write ended: the old session is let go (2.19 pick 5).
+  s.turn()
+  assert.equal(s.client.streamIds, ids)
   // A write made after the lapse rides the new session.
   f.set([keyIn(0, 1)], 3)
   s.pump()
@@ -144,31 +170,103 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   assert.equal(fresh.ask.numbers.stream, s.client.session.id)
 })
 
-test('a conflict on an app\'s write, or on the register, is no lapse (2.19 pick 6)', async () => {
-  const s = new Script({ lease: true, sessionMs: 3_000 })
+test('a conflict on an app\'s write is no lapse (2.19 pick 6)', async () => {
+  const { s, f } = await leased(3_000)
   s.auto.writes = false
-  const f = await opened(s)
-  s.pump()
   const id = s.client.session.id
-  // The register refused `conflict`: no lapse, and the lease renews no more (`failed`).
-  await answer(s, leaseAsks(s)[0] as Got, { code: 50, current: { epoch: 0, seq: 2 } })
-  assert.equal(s.client.session.id, id)
-  s.tick(5_000)
-  assert.equal(leaseAsks(s).length, 1)
   const w = f.set([keyIn(0)], 1, { if: { version: versionText(0, 1) } })
   s.pump()
   await answer(s, s.got.at(-1) as Got, { code: 50, current: { epoch: 0, seq: 2 } })
   assert.equal((await rejection(w)).code, 'conflict')
   assert.equal(s.client.session.id, id)
+  assert.equal(leaseAsks(s).length, 1)
 })
 
-test('no renew once the last resource is destroyed: the lease stops with #sessions (2.19 pick 9)', async () => {
+test('a register ended with no done is followed, a span later, by a new session\'s register (C7\'s review)', async () => {
+  const s = new Script({ lease: true, sessionMs: 3_000 })
+  s.auto.writes = false
+  await opened(s)
+  s.pump()
+  const id = s.client.session.id
+  // `busy` (75), a not-now code, ends a write; so would `timeout` or `wrong-cluster`.
+  await answer(s, leaseAsks(s)[0] as Got, { code: 75 })
+  assert.equal(s.client.session.id, id, 'no new session before the span')
+  s.tick(999)
+  assert.equal(leaseAsks(s).length, 1)
+  s.tick(1)
+  assert.notEqual(s.client.session.id, id)
+  const reg = leaseOf(leaseAsks(s).at(-1) as Got)
+  assert.deepEqual([leaseAsks(s).length, reg.key, reg.value, reg.version, reg.stream], [2, leaseKey(s.client.session.id), 0, null, s.client.session.id])
+  assert.equal(s.client.leaseWrites, 2)
+})
+
+test('a renew ended by a not-now code goes on a span later, the count plus 1, with the same guard (C7\'s review)', async () => {
+  const { s } = await leased(3_000)
+  s.auto.writes = false
+  const id = s.client.session.id
+  s.tick(1_000)
+  const r1 = leaseOf(leaseAsks(s).at(-1) as Got)
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 75 })
+  s.tick(999)
+  assert.equal(leaseAsks(s).length, 2, 'no renew before the span')
+  s.tick(1)
+  const r2 = leaseOf(leaseAsks(s).at(-1) as Got)
+  assert.deepEqual([leaseAsks(s).length, r2.value, r2.version, r2.stream], [3, 2, r1.version, id])
+  // Its done: the lease goes on as before.
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 40 } })
+  s.tick(1_000)
+  assert.deepEqual([leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [3, versionText(0, 40)])
+  assert.equal(s.client.session.id, id)
+})
+
+test('a renew answered unknown, gap or retry goes again as the same attempt, and its later done counts (pick 4)', async () => {
+  const { s } = await leased(3_000)
+  s.auto.writes = false
+  s.tick(1_000)
+  const first = leaseAsks(s).at(-1) as Got
+  for (const code of [91, 144, 142]) {
+    const n = leaseAsks(s).length
+    await answer(s, leaseAsks(s).at(-1) as Got, { code })
+    s.tick(2_000)
+    const again = leaseAsks(s).slice(n)
+    assert.ok(again.length >= 1, `no copy again after code ${code}`)
+    for (const g of again) assert.deepEqual([g.ask.callId, leaseOf(g).value, leaseOf(g).number], [first.ask.callId, 1, leaseOf(first).number])
+  }
+  await answer(s, leaseAsks(s).at(-1) as Got, { code: 0, version: { epoch: 0, seq: 50 } })
+  const n = leaseAsks(s).length
+  s.tick(1_000)
+  assert.deepEqual([leaseAsks(s).length, leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [n + 1, 2, versionText(0, 50)])
+})
+
+test('a destroy stops the lease and ends a renew out; the next first open registers a new session (2.19 pick 9; C7\'s review)', async () => {
   const { s, f } = await leased(3_000)
+  s.auto.writes = false
+  const id = s.client.session.id
+  s.tick(1_000)
+  const renew = leaseAsks(s).at(-1) as Got
+  assert.equal(leaseOf(renew).value, 1)
   f.destroy()
   s.pump()
   const n = leaseAsks(s).length
-  s.tick(5_000)
+  // No renew and no copy of the one out: it ended `destroyed` with the links.
+  s.tick(20_000)
   assert.equal(leaseAsks(s).length, n)
+  const drains = s.drains.length
+  s.tick(1_000)
+  assert.equal(s.drains.length, drains, 'a tick after the destroy asks for a drain: something still waits')
+  s.auto.writes = true
+  await opened(s, 'items')
+  s.pump()
+  const after = leaseAsks(s).slice(n)
+  assert.equal(after.length, 1, 'only the new register goes')
+  const reg = leaseOf(after[0] as Got)
+  assert.notEqual(s.client.session.id, id, 'a session registered once is registered again')
+  assert.deepEqual([reg.key, reg.value, reg.version, reg.stream], [leaseKey(s.client.session.id), 0, null, s.client.session.id])
+})
+
+test('session.ms is a whole number of at least 3 (C7\'s review)', () => {
+  for (const sessionMs of [0, 2, 2.5, Number.NaN, -3]) assert.throws(() => new Script({ lease: true, sessionMs }), RangeError)
+  assert.doesNotThrow(() => new Script({ lease: true, sessionMs: 3 }))
 })
 
 test('the lease is off on the line and when asked (2.19 picks 8, 13): no write to #sessions', async () => {

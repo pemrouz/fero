@@ -207,10 +207,12 @@ export class Client {
   readonly #line: Link | null
   /** The session's lease (2.7, 2.19); null on the line, which has none until S5b (pick 8). */
   readonly #lease: Lease | null
-  /** The lease's count of starts: an answer to a write of an earlier start is not the lease's now. */
-  #leaseStarts = 0
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0
+  /** The session whose register went last: a register names a session never registered before (C7's review). */
+  #leaseSession: bigint | null = null
+  /** Past sessions, each let go once no attempt of it is open (2.19 pick 5). */
+  #past: Stream[] = []
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -273,7 +275,7 @@ export class Client {
     if (!this.#resources.has(SESSIONS)) {
       this.#register(SESSIONS, seeds)
       // The lease's register, beside `#sessions`' hint (2.19 pick 3).
-      if (this.#lease !== null) this.#leaseWrite(this.#leaseStart())
+      if (this.#lease !== null) this.#leaseRegister()
     }
     this.#poke()
     return res
@@ -552,40 +554,59 @@ export class Client {
 
   // ---- The lease (2.7, 2.19) ----
 
-  /** The lease starts again for the session now: its register. */
-  #leaseStart(): LeaseWrite {
-    this.#leaseStarts++
-    return (this.#lease as Lease).start()
+  /**
+   * The lease starts again: its register, of a session never registered before, so a session
+   * this client registered once is never written alive again after it may have lapsed (C7's
+   * review): a destroy and a new first open, or a register that got no `done`, take a new one.
+   */
+  #leaseRegister(): void {
+    if (this.#leaseSession === this.session.id) this.#newSession()
+    this.#leaseSession = this.session.id
+    this.#leaseWrite((this.#lease as Lease).start())
+  }
+
+  /**
+   * A new session, which every later attempt takes. The old stream stays, with its id, numbers
+   * and holes, while an attempt of it is open, and is let go after (2.19 pick 5). Gives the old.
+   */
+  #newSession(): Stream {
+    const old = this.session
+    this.session = this.#own(new Stream(sessionId(), false))
+    this.#past.push(old)
+    return old
   }
 
   /**
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
-   * renew, guarded by the version of the last `done` (2.19 picks 2 to 4). Its answer is the
-   * lease's while no lapse or stop came between.
+   * renew, guarded by the version of the last `done` (2.19 picks 2 to 4). One is out at a time,
+   * and it ends before the lease writes again: a lapse comes at its own end, and a destroy ends
+   * it (C7's review).
    */
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
     const sessions = this.#resources.get(SESSIONS)
-    const start = this.#leaseStarts
     if (sessions === undefined) {
-      lease.failed()
+      lease.failed(this.#now)
       return
     }
     const told: Told = (ok, value) => {
-      if (start !== this.#leaseStarts) return
       if (ok) {
-        lease.done((value as Ack).version as string, this.#now)
+        lease.done((value as Ack).version, this.#now)
         return
       }
-      // A renew of the session now answered `conflict`: its lapse has committed (pick 5).
+      // A renew of the session now answered `conflict`: its lapse has committed (pick 5). Any
+      // other end goes on a span later (C7's review).
       if (w.count > 0 && value instanceof FeroError && value.code === 'conflict') this.#lapse()
-      else lease.failed()
+      else lease.failed(this.#now)
     }
     const opts = w.version === null ? undefined : { if: { version: w.version } }
     const h = this.write(sessions, [leaseKey(this.session.id)], 'update', w.count, opts, undefined, told)
-    if (h instanceof FeroError) lease.failed()
+    if (h instanceof FeroError) lease.failed(this.#now)
     else this.#leaseWrites++
   }
+
+  /** How many stream ids the client holds apart, past sessions not yet let go among them (2.19 pick 5). */
+  get streamIds(): number { return this.#ids.size }
 
   /** The lease's writes issued so far (2.19 pick 10): each an attempt, encoded once as any. */
   get leaseWrites(): number { return this.#leaseWrites }
@@ -596,8 +617,7 @@ export class Client {
    * each goes on to its group's own answer, `done` or `lapsed` (V5-54).
    */
   #lapse(): void {
-    const old = this.session
-    this.session = this.#own(new Stream(sessionId(), false))
+    const old = this.#newSession()
     // Off, each open attempt of the old session ends `unknown`, as before V5-54.
     if (!rule('client-sessions.5', () => true, false)) {
       for (const a of this.#open) {
@@ -605,7 +625,7 @@ export class Client {
         this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'its session lapsed' }), false)
       }
     }
-    this.#leaseWrite(this.#leaseStart())
+    this.#leaseRegister()
   }
 
   // ---- Handles and destroy (`open.6`'s half) ----
@@ -658,8 +678,14 @@ export class Client {
     this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
     if ([...this.#resources.keys()].every((n) => n === SESSIONS)) {
       this.#resources.delete(SESSIONS)
-      // The lease stops with `#sessions` (2.19 pick 9); the next first open starts it again.
+      // The lease stops with `#sessions` (2.19 pick 9); the next first open starts it again, for
+      // a new session. A lease write still out ends `destroyed`, as an app's does at its
+      // resource's last handle, since its links go now (C7's review).
       this.#lease?.stop()
+      for (const a of this.#open) {
+        if (a.state === 'done' || a.resource !== SESSIONS) continue
+        this.#end(a, false, new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'destroy() while it was in flight' }), true)
+      }
       this.#hints = []
       for (const link of this.#links.values()) {
         // The line never closes: it is no socket.
@@ -719,8 +745,12 @@ export class Client {
   /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
   tick(now: number): void {
     if (now > this.#now) this.#now = now
-    const renew = this.#lease?.tick(this.#now) ?? null
-    if (renew !== null) this.#leaseWrite(renew)
+    const due = this.#lease?.tick(this.#now) ?? null
+    // A renew; or, where no register of the session got its `done`, a new session's register.
+    if (due !== null) {
+      if (due.version === null) this.#leaseRegister()
+      else this.#leaseWrite(due)
+    }
     for (const a of this.#open) {
       if (a.state === 'done') continue
       if (a.kind === 'call') {
@@ -769,6 +799,14 @@ export class Client {
     for (const a of this.#open) if (this.#attemptDue(a)) this.#send(a)
     this.#hints = this.#hints.filter((h) => h.state !== 'done')
     this.#open = this.#open.filter((a) => a.state !== 'done')
+    // A past session with no attempt open is let go (2.19 pick 5).
+    if (this.#past.length > 0) {
+      this.#past = this.#past.filter((st) => {
+        if (this.#open.some((a) => a.stream === st)) return true
+        this.#ids.delete(st.id)
+        return false
+      })
+    }
     const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
     this.#dial = []
     this.#close = []
