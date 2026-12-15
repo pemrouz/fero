@@ -28,6 +28,8 @@ use alloc::vec::Vec;
 use wire::answer::LAPSED;
 use wire::record::{Body, Outcome, MARK_STREAM};
 
+use crate::hand::OWN;
+
 /// The sessions a group was fed and the sessions it ended.
 #[derive(Debug, Default)]
 pub(crate) struct Lapses {
@@ -60,13 +62,15 @@ impl Lapses {
     /// Node fed `session`: `#sessions` committed its lapse.
     ///
     /// # Panics
-    /// On a stream with bit 63 set, a deriver reader's, which has no lease:
+    /// On a stream with bit 63 set, a deriver reader's, or on the slot
+    /// leader's own stream, 0, neither of which a lease binds (L1's pick 2):
     /// Node's fault.
     pub(crate) fn feed(&mut self, session: u64) {
         assert!(
             session & MARK_STREAM == 0,
             "kernel: a lapse fed for stream {session:#x}, a deriver reader's, which has no lease"
         );
+        assert!(session != OWN, "kernel: a lapse fed for stream 0, the slot leader's own, which has no lease");
         self.on = true;
         self.fed.insert(session);
     }
