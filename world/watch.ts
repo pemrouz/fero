@@ -7,8 +7,8 @@
 // bytes and faults first on one it cannot read, so a fault here is the two reads parting.
 //
 // Since the client's C9b (its page's 2.20 pick 2) it also keeps each lease write, a write of its
-// stream's own row in `#sessions`: the tick it was made, its first copy's tick and its first
-// answer, for M-lease.
+// stream's own row in `#sessions`: the tick it was made, its first copy's tick and the answer the
+// client took, for M-lease.
 //
 // Since the client's C8 (its page's 2.17 pick 4) it also keeps each call's trips for CL7: every
 // `ASK` of a call the client sends, by its stream and call id (field 19), and the first `ANSWER`
@@ -70,9 +70,18 @@ export interface LeaseTrip {
   readonly number: number
   /** Its first copy's tick. */
   readonly at: number
-  /** The first `ANSWER` handed to any of its copies: its code and tick. */
-  first: { code: number, at: number } | null
+  /** Its latest copy: its link and ask number. */
+  last: string
+  /**
+   * The answer the client took: the first handed to the copy that was then its latest whose code
+   * ends a write (below block 140's, which send it again; `client-sessions.1` drops an older
+   * copy's). Since C9b's review: the first answer to any copy is often an early copy's `no-leader`.
+   */
+  taken: { code: number, at: number } | null
 }
+
+/** SHAPES 11.7's block 140, whose codes send a write again rather than end it. */
+const AGAIN_FROM = 140
 
 /** A lease write's key among the watch's lease writes: its stream in 16 hex digits, a dash, its number. */
 export const leaseTripKey = (stream: bigint, number: number | bigint): string => `${stream.toString(16).padStart(16, '0')}-${String(number)}`
@@ -143,10 +152,11 @@ export class Watch {
         const id = leaseTripKey(a.numbers.stream, a.numbers.number)
         let t = this.leases.get(id)
         if (t === undefined) {
-          t = { stream: a.numbers.stream, number: a.numbers.number, at: this.#now(), first: null }
+          t = { stream: a.numbers.stream, number: a.numbers.number, at: this.#now(), last: '', taken: null }
           this.leases.set(id, t)
         }
-        this.#leaseAsks.set(`${link}/${a.ask}`, t)
+        t.last = `${link}/${a.ask}`
+        this.#leaseAsks.set(t.last, t)
         return
       }
       if (a.kind !== 'call') return
@@ -189,10 +199,11 @@ export class Watch {
   #handedOne(link: number, m: { verb: number, flags: number, body: Uint8Array }): void {
     if (m.verb === ANSWER) {
       const a = readAnswer(m.flags, m.body)
-      const l = this.#leaseAsks.get(`${link}/${a.ask}`)
+      const key = `${link}/${a.ask}`
+      const l = this.#leaseAsks.get(key)
       if (l !== undefined) {
-        this.#leaseAsks.delete(`${link}/${a.ask}`)
-        l.first ??= { code: a.code, at: this.#now() }
+        this.#leaseAsks.delete(key)
+        if (key === l.last && a.code < AGAIN_FROM) l.taken ??= { code: a.code, at: this.#now() }
         return
       }
       const t = this.#asks.get(`${link}/${a.ask}`)

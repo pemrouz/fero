@@ -7,6 +7,10 @@ import { type History, type WriteOp } from '../history.ts'
 import { LAPSED, LapseRed, checkLapse, checkLease } from '../lapse.ts'
 import { Watch, leaseTripKey } from '../watch.ts'
 import { START_MS } from '../wasm.ts'
+import { Writer } from '../../client/src/codec/num.ts'
+import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
+import { putAsk } from '../../client/src/codec/ask.ts'
+import { putAnswer } from '../../client/src/codec/answer.ts'
 
 const S = 0x1234n
 const ROW = S.toString(16).padStart(16, '0')
@@ -66,10 +70,10 @@ test('after-lapse: a write told lapsed that landed, or with no end in its group,
 const at = (tick: number): number => START_MS + tick
 const leaseLog = (): GroupLog[] => [log('#sessions', 0, [{ ...lease(at(100), { at: 1 }), stream: S, number: 1 }, lease(at(1700), undefined)])]
 
-/** A watch that saw lease write 1 made at 90 and answered `code` at `answered`, and writes made at `made`. */
+/** A watch that saw lease write 1 made at 90, the client taking `code` at `answered`, and writes made at `made`. */
 const watch = (code: number | null, answered: number, made: number[] = []): Watch => {
   const w = new Watch(4, () => 0)
-  w.leases.set(leaseTripKey(S, 1), { stream: S, number: 1, at: 90, first: code === null ? null : { code, at: answered } })
+  w.leases.set(leaseTripKey(S, 1), { stream: S, number: 1, at: 90, last: '0/1', taken: code === null ? null : { code, at: answered } })
   w.leasesMade.set(leaseTripKey(S, 1), { stream: S, at: 90 })
   made.forEach((m, k) => w.leasesMade.set(leaseTripKey(S, k + 2), { stream: S, at: m }))
   return w
@@ -81,13 +85,58 @@ test('M-lease: a lapse with a renew made in time, or an answer too late or not d
   assert.deepEqual(checkLease(leaseLog(), [watch(91, 200)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
   assert.deepEqual(checkLease(leaseLog(), [watch(null, 0)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
   assert.deepEqual(checkLease(leaseLog(), [watch(0, 120)], S, 1500), { lapsed: 1, stopped: 1, renewed: 0, answered: 0, conflicts: 0 })
-  assert.equal(checkLease(leaseLog(), [watch(50, 120)], S, 1500).conflicts, 1)
+})
+
+test('M-lease: a renew taken conflict needs a new session registered at that tick', () => {
+  const w = watch(50, 120)
+  w.leasesMade.set(leaseTripKey(S + 1n, 1), { stream: S + 1n, at: 120 })
+  assert.equal(checkLease(leaseLog(), [w], S, 1500).conflicts, 1)
+  red(() => checkLease(leaseLog(), [watch(50, 120)], S, 1500), /told conflict at 120, and no new session's register was made then/)
+  const late = watch(50, 120)
+  late.leasesMade.set(leaseTripKey(S + 1n, 1), { stream: S + 1n, at: 121 })
+  red(() => checkLease(leaseLog(), [late], S, 1500), /no new session's register/)
+})
+
+/** A frame of one message. */
+const frameOf = (put: (w: Writer) => void): Uint8Array => {
+  const w = new Writer(256)
+  beginFrame(w)
+  put(w)
+  sealFrame(w)
+  return w.copy()
+}
+/** Lease write 1 of session S, a copy as ask `n`. */
+const askFrame = (n: number): Uint8Array => frameOf((w) => putAsk(w, {
+  ask: n, kind: 'write', resource: new Uint8Array(16), check: null, numbers: { stream: S, number: 1, floor: 0, before: 0 }, copy: n - 1, callId: n, timeLeft: 5000, stage: 0,
+  rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: [ROW], path: [], at: null, value: 0 }, guard: { kind: 'none' } } }, call: null,
+}))
+const answerFrame = (n: number, code: number): Uint8Array => frameOf((w) => putAnswer(w, {
+  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === 140 ? 10 : null, where: null, current: null, reason: null, result: null, methods: 0, check: null,
+}))
+
+test('M-lease: the watch takes the first answer to the latest copy that ends a write', () => {
+  let now = 10
+  const ww = new Watch(4, () => now)
+  // Copy 1 on link 0 (ask 1) told no-leader, then copy 2 on link 0 (ask 2) told done at 40;
+  // a late answer to copy 1 is not what the client took.
+  const ask = (n: number): void => { ww.sent(0, askFrame(n)) }
+  ask(1)
+  now = 15
+  ww.handed(0, answerFrame(1, 140))
+  now = 20
+  ask(2)
+  now = 30
+  ww.handed(0, answerFrame(1, 0))
+  now = 40
+  ww.handed(0, answerFrame(2, 0))
+  assert.equal(ww.fault, null)
+  assert.deepEqual(ww.leases.get(leaseTripKey(S, 1))?.taken, { code: 0, at: 40 })
 })
 
 test('M-lease: a lapse with no renew made after a prompt done is red', () => {
   red(() => checkLease(leaseLog(), [watch(0, 120)], null, 1500), /M-lease: session 0000000000001234 lapsed at 1700 with no lease write made after its last at 100/)
-  // A renew made before the last write, or after the remove, is no renew in time.
-  red(() => checkLease(leaseLog(), [watch(0, 120, [95, 1701])], null, 1500), /M-lease/)
+  // A renew made before the last write, or past the lease's end, is no renew in time.
+  red(() => checkLease(leaseLog(), [watch(0, 120, [95, 1601])], null, 1500), /M-lease/)
   // The edge: a done at W + span x 2 less one leaves the client its renew.
   red(() => checkLease(leaseLog(), [watch(0, 1099)], null, 1500), /M-lease/)
 })

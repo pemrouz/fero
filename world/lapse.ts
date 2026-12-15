@@ -19,12 +19,14 @@
 // the lease writes each world client's watch saw: a session lapses only once its client could not
 // have kept it. For each lease row removed whose session a world client wrote, but the session
 // `lapse` stopped, with W the writer time of the row's last write before the remove and T the
-// remove's (world ticks): a lease write of the session was made after W and at or before T
-// (renewed, the world slow to send or commit it), or the write W's record holds had its first answer not
-// `done`, or none, or `done` at or after W + `session.ms` less the span (the client learned too
-// late, or never, that its lease stood). Its counts go on the error stream: `lease <config>:
-// lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews told conflict <n>`, the
-// last the client's reach (f) (2.20 pick 5).
+// remove's (world ticks): a lease write of the session was made after W and at or before both
+// W + `session.ms` and T (renewed in time, the world slow to send or commit it), or the answer
+// the client took of the write W's record holds (the first to its then latest copy that ends a
+// write) was not `done`, or none, or `done` at or after W + `session.ms` less the span (the
+// client learned too late, or never, that its lease stood). And a renew the client took
+// `conflict` is followed at that tick by a new session's register. Its counts go on the error
+// stream: `lease <config>: lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews
+// told conflict <n>`, the last the client's reach (f) (2.20 pick 5).
 import { type GroupLog, type Rec } from './log.ts'
 import { type History } from './history.ts'
 import { type LeaseTrip, type Watch, leaseTripKey } from './watch.ts'
@@ -120,7 +122,14 @@ export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watc
   for (const w of watches) {
     for (const [k, t] of w.leases) {
       trips.set(k, t)
-      if (t.first?.code === CONFLICT) c.conflicts++
+      if (t.taken?.code !== CONFLICT) continue
+      c.conflicts++
+      // A renew told `conflict` is the session's lapse: a new session's register at once (2.19
+      // pick 5; since C9b's review), a lease write of another stream made at the same tick.
+      const at = t.taken.at
+      if (![...w.leasesMade.values()].some((m) => m.stream !== t.stream && m.at === at)) {
+        throw new LapseRed(`monitor: M-lease: client ${w.process}'s renew ${leaseTripKey(t.stream, t.number)} was told conflict at ${at}, and no new session's register was made then`)
+      }
     }
     for (const m of w.leasesMade.values()) {
       const at = made.get(m.stream) ?? []
@@ -150,18 +159,19 @@ export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watc
       if (w === undefined || w.number === null) throw new LapseRed(`monitor: M-lease: session ${hex(s)}'s lease removed with no write of it before in #sessions group ${log.group}`)
       const W = w.time - START_MS
       const T = r.time - START_MS
-      if (ats.some((at) => at > W && at <= T)) {
+      // A renew in time: made after W and by the lease's end (since C9b's review), and by the remove.
+      if (ats.some((at) => at > W && at <= W + sessionMs && at <= T)) {
         c.renewed++
         continue
       }
       const t = trips.get(leaseTripKey(s, w.number))
       // W's record is in the log, so a copy of its write went: the watch saw it.
       if (t === undefined) throw new LapseRed(`monitor: M-lease: session ${hex(s)}'s lease write ${String(w.number)}, its last before its remove, was never seen sent`)
-      if (t.first === null || t.first.code !== DONE || t.first.at >= W + sessionMs - span) {
+      if (t.taken === null || t.taken.code !== DONE || t.taken.at >= W + sessionMs - span) {
         c.answered++
         continue
       }
-      throw new LapseRed(`monitor: M-lease: session ${hex(s)} lapsed at ${T} with no lease write made after its last at ${W}, told done at ${t.first.at}`)
+      throw new LapseRed(`monitor: M-lease: session ${hex(s)} lapsed at ${T} with no lease write made after its last at ${W} and by ${W + sessionMs}, which it took done at ${t.taken.at}`)
     }
   }
   return c
