@@ -295,3 +295,14 @@ Each reach goal is reached in each value it applies to (1 to 18 steps): `ReachLa
 **The planted mistakes** (`results/lapse-mutants.md`). 16 of 20 caught, 80 %, against the bar of 17; the probe `x01`, the wait for a read of `#sessions`, is not caught, as it must not be. Not caught: `m04` and `m05`, a renew's answer matched to the wrong ask (an older session's, an older renew's); `m13`, every waiting answer of `#sessions` sent at a commit; and `m06`, the last renew sent again after its answer.
 
 **B's figure**: 16 of 17, 94 %. `m04`, `m05` and `m13` give the same state graph as the model on `lapse-small`, and `lapse-main` does not end within its hour, so they are set aside as equivalent there. The graphs were not dumped and compared, as written: at 100,000 states a dump is large, so each was checked in a way that shows the same thing, one run of the unplanted model with an invariant that, in every state it reaches, the planted line gives what the line as written gives (`LapseSame.tla`: `E04`, `E05` and `E13` each hold). For `m06` that invariant, `E06`, fails in 8 states, so its graph differs. Each of the three needs two answers in flight at once, two copies of an ask or two asks waiting in `#sessions`, which `lapse-small` cannot hold.
+
+**The second reading, at two copies** ([card 0016](../../spec/cards/0016-lapse-plants-bar.md), option A, [V5-56](../../docs/DECISIONS.md); *checked, 2026-12-15, on the cloud box, 4 cores, TLC 1.8.0*). The four not caught ran again with `lapse-main-group` as the bound was first written, `Copies` 2, each up to an hour (`LIMIT` 3600). The model, the list and `mutate.py` are those above; only the bound's `Copies` and the cap differ. **16 of 20 again: none of the four is caught.**
+
+| id | `lapse-small-group` | the reach checks | `lapse-main-group`, `Copies` 2 |
+|---|---|---|---|
+| `m04` | the properties hold, 34 s | each goal reached | no fault in its hour (3,606 s) |
+| `m05` | the properties hold, 34 s | each goal reached | no fault in its hour (3,606 s) |
+| `m06` | the properties hold, 33 s | each goal reached | no fault in its hour (3,606 s) |
+| `m13` | the properties hold, 46 s | each goal reached | no fault in its hour (3,607 s) |
+
+The run was made the same day, before the owner's answer, as option A wrote it, and it is the one recorded: it was not run a second time. `results/lapse-mutants-copies2.json` holds its runs; `results/lapse-mutants.*` stay the first reading. The bar is not met on the second reading either, so the card's question stands again.

@@ -1,0 +1,236 @@
+{
+ "reading": "second",
+ "bound": "lapse-main-group",
+ "Copies": 2,
+ "limit_secs": 3600,
+ "mutants": [
+  {
+   "id": "m04",
+   "rule": "line:match-renew",
+   "note": "an answer to an ask of an older session is read as this session's",
+   "caught": false,
+   "by": "TIMEOUT on lapse-main-group",
+   "runs": [
+    {
+     "bound": "lapse-small-group",
+     "verdict": "pass",
+     "what": "",
+     "secs": 34
+    },
+    {
+     "bound": "lapse-reach-lapselost",
+     "verdict": "violated",
+     "what": "Invariant ReachLapseLost is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-newlife",
+     "verdict": "violated",
+     "what": "Invariant ReachNewLife is violated.",
+     "secs": 2
+    },
+    {
+     "bound": "lapse-reach-fedunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachFedUnknown is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-replay",
+     "verdict": "violated",
+     "what": "Invariant ReachReplay is violated.",
+     "secs": 0
+    },
+    {
+     "bound": "lapse-reach-renewunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachRenewUnknown is violated.",
+     "secs": 0
+    },
+    {
+     "bound": "lapse-reach-refused",
+     "verdict": "violated",
+     "what": "Invariant ReachRefused is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-main-group",
+     "verdict": "error",
+     "what": "TIMEOUT",
+     "secs": 3606
+    }
+   ]
+  },
+  {
+   "id": "m05",
+   "rule": "line:match-renew",
+   "note": "an answer to an older ask of the session is read as the answer to the ask open now",
+   "caught": false,
+   "by": "TIMEOUT on lapse-main-group",
+   "runs": [
+    {
+     "bound": "lapse-small-group",
+     "verdict": "pass",
+     "what": "",
+     "secs": 34
+    },
+    {
+     "bound": "lapse-reach-lapselost",
+     "verdict": "violated",
+     "what": "Invariant ReachLapseLost is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-newlife",
+     "verdict": "violated",
+     "what": "Invariant ReachNewLife is violated.",
+     "secs": 2
+    },
+    {
+     "bound": "lapse-reach-fedunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachFedUnknown is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-replay",
+     "verdict": "violated",
+     "what": "Invariant ReachReplay is violated.",
+     "secs": 0
+    },
+    {
+     "bound": "lapse-reach-renewunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachRenewUnknown is violated.",
+     "secs": 0
+    },
+    {
+     "bound": "lapse-reach-refused",
+     "verdict": "violated",
+     "what": "Invariant ReachRefused is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-main-group",
+     "verdict": "error",
+     "what": "TIMEOUT",
+     "secs": 3606
+    }
+   ]
+  },
+  {
+   "id": "m06",
+   "rule": "line:renew-next",
+   "note": "after its last renew is answered, the client sends that renew again",
+   "caught": false,
+   "by": "TIMEOUT on lapse-main-group",
+   "runs": [
+    {
+     "bound": "lapse-small-group",
+     "verdict": "pass",
+     "what": "",
+     "secs": 33
+    },
+    {
+     "bound": "lapse-reach-lapselost",
+     "verdict": "violated",
+     "what": "Invariant ReachLapseLost is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-newlife",
+     "verdict": "violated",
+     "what": "Invariant ReachNewLife is violated.",
+     "secs": 2
+    },
+    {
+     "bound": "lapse-reach-fedunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachFedUnknown is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-replay",
+     "verdict": "violated",
+     "what": "Invariant ReachReplay is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-renewunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachRenewUnknown is violated.",
+     "secs": 0
+    },
+    {
+     "bound": "lapse-reach-refused",
+     "verdict": "violated",
+     "what": "Invariant ReachRefused is violated.",
+     "secs": 2
+    },
+    {
+     "bound": "lapse-main-group",
+     "verdict": "error",
+     "what": "TIMEOUT",
+     "secs": 3606
+    }
+   ]
+  },
+  {
+   "id": "m13",
+   "rule": "line:s-commit-answer",
+   "note": "at a commit of #sessions every waiting answer goes, not only those resting on it",
+   "caught": false,
+   "by": "TIMEOUT on lapse-main-group",
+   "runs": [
+    {
+     "bound": "lapse-small-group",
+     "verdict": "pass",
+     "what": "",
+     "secs": 46
+    },
+    {
+     "bound": "lapse-reach-lapselost",
+     "verdict": "violated",
+     "what": "Invariant ReachLapseLost is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-newlife",
+     "verdict": "violated",
+     "what": "Invariant ReachNewLife is violated.",
+     "secs": 3
+    },
+    {
+     "bound": "lapse-reach-fedunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachFedUnknown is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-replay",
+     "verdict": "violated",
+     "what": "Invariant ReachReplay is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-renewunknown",
+     "verdict": "violated",
+     "what": "Invariant ReachRenewUnknown is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-reach-refused",
+     "verdict": "violated",
+     "what": "Invariant ReachRefused is violated.",
+     "secs": 1
+    },
+    {
+     "bound": "lapse-main-group",
+     "verdict": "error",
+     "what": "TIMEOUT",
+     "secs": 3607
+    }
+   ]
+  }
+ ]
+}
