@@ -74,6 +74,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
+use wire::answer::LAPSED;
 use wire::batch::{read, Batch, Head};
 use wire::change::{Change, Steps, Type};
 use wire::edit::FieldPath;
@@ -91,6 +92,7 @@ use crate::group::Group;
 use crate::index::{Hole, Id, Index};
 use crate::input::{Entry, GroupOpts};
 use crate::judge::CONFLICT;
+use crate::lapse::ends;
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
 use crate::streams::{Kept, Side, Streams};
@@ -213,7 +215,7 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, .. } = self;
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
@@ -285,6 +287,12 @@ impl Group {
             let sid = streams.find(slot, numbers.stream);
             touch!(self.tally, seqs, 8);
             touch!(self.tally, streams, 8 + size::<Kept>());
+            // A session's end raises no mark and keeps no answer: the
+            // session is ended here (DESIGN 6, L1's pick 5).
+            if let Some(session) = ends(&rec.body) {
+                lapses.ended_applied(session);
+                continue;
+            }
             note(streams, sid, numbers.floor, kept(&rec.body, numbers.number, v, before, e.index));
             let Some(change) = change else { continue };
             assert!(
@@ -325,7 +333,7 @@ impl Group {
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
     fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, .. } = self;
+        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, .. } = self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
@@ -345,6 +353,12 @@ impl Group {
             };
             touch!(self.tally, seqs, 8);
             touch!(self.tally, streams, 8 + size::<Kept>());
+            // A session's end raises no mark and keeps no answer (DESIGN 6,
+            // L1's pick 5).
+            if r.kind == Kind::Refusal(LAPSED) {
+                lapses.ended_applied(streams.stream_of(r.sid));
+                continue;
+            }
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
             let (ty, bytes) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes),

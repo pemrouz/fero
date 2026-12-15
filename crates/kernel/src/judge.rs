@@ -66,6 +66,7 @@
 //! names its entry. A repeat whose kept answer has not committed waits on
 //! it (`stream-numbers.8`).
 use rule::rule;
+use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{Steps, Type};
 use wire::edit::{leaf_at, names_inherited};
@@ -81,6 +82,7 @@ use crate::end::{after, end_of, logs, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
+use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::{KeyWords, INLINE};
 use crate::streams::{committed, Kept, Side};
@@ -127,6 +129,7 @@ pub(crate) struct Sent {
     pub(crate) copy: u64,
     pub(crate) stream: u64,
     pub(crate) number: u64,
+    pub(crate) floor: u64,
     pub(crate) before: u64,
     pub(crate) call: bool,
 }
@@ -263,6 +266,22 @@ impl Group {
             self.repeat(s, sid, mark, fx);
             return None;
         }
+        // A session's lapse (V5-54; DESIGN 6, stage L), after the repeat
+        // check and before the gap check, so the old session's numbers
+        // never meet `gap`. Off, a fed or ended session's attempt goes on
+        // as before V5-54 (`client-sessions.5`'s kernel half).
+        match rule!("client-sessions.5", self.lapses.of(s.stream), off = Lapse::No) {
+            Lapse::No => {}
+            Lapse::Ended => {
+                self.lapsed(s, fx);
+                judged(fx, Verdict::Refused(LAPSED), None, mark);
+                return None;
+            }
+            Lapse::Fed => {
+                self.end_session(rows, s, slot, sid, fx);
+                return None;
+            }
+        }
         // A number before above the mark: a number between is missing.
         // Off, no gap check.
         if rule!("stream-numbers.6", s.before > mark, off = false) {
@@ -274,6 +293,54 @@ impl Group {
         Some((slot, sid, mark))
     }
 
+    /// An attempt of a session ended at the log end: `lapsed`, with no
+    /// record, its answer resting on the log end as a first send's final
+    /// refusal's does, so it never goes before the end has committed. Off,
+    /// it goes at once (`client-sessions.9`).
+    fn lapsed(&mut self, s: &Sent, fx: &mut Effects) {
+        let a = s.answer(LAPSED, None, None, false);
+        if rule!("client-sessions.9", true, off = false) {
+            self.tail.rest(a, self.open.count, s.call, fx);
+        } else {
+            fx.answers.push(a);
+        }
+    }
+
+    /// The first attempt past its repeats of a fed session the log end has
+    /// not ended: it ends the session in the group's log (L1's pick 4). Its
+    /// record is the refusal outcome with code 60 and the attempt's
+    /// numbers, logged on a first send too. It raises no mark and keeps no
+    /// answer (L1's pick 5). Its answer, `lapsed`, waits for the record's
+    /// commit, as a logged refusal's does; a call's waits as an answer to
+    /// a copy of a call.
+    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, fx: &mut Effects) {
+        let n = Numbers { stream: s.stream, number: s.number, floor: s.floor };
+        let w = self.open.put(&mut self.seq, slot, &n, Put::Outcome(rows, Outcome::Refusal(LAPSED)));
+        touch!(self.tally, seqs, 8);
+        self.lapses.ended_at_end(s.stream);
+        let row = Row {
+            seq: w.seq,
+            number: n.number,
+            floor: n.floor,
+            sid,
+            slot,
+            kind: Kind::Refusal(LAPSED),
+            spot: Spot::None,
+            path: w.path,
+            value: w.value,
+            version: Version::ZERO,
+            reply: None,
+        };
+        let stand = self.tail.stand();
+        self.tail.push(row, s.reply, s.copy, fx);
+        // A call's: an answer to a copy of a call, `unknown` at a drop, as
+        // every other such answer is (2.7's table).
+        if s.call {
+            self.tail.hand(stand, 0);
+        }
+        judged(fx, Verdict::Refused(LAPSED), Some(version_of(w.seq)), s.number);
+    }
+
     /// Judges `ask`, whose item is the write `w`, the `k`th of the step's
     /// asks with a key. `own`: it is a hand-in's write, which the check
     /// for a live run passes over (`run_stream.rs`).
@@ -281,8 +348,15 @@ impl Group {
     fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, k: u32, own: bool, fx: &mut Effects) {
         let p = &ask.parts;
         let ch = w.change;
-        let sent =
-            Sent { reply: ask.reply, copy: p.copy, stream: p.stream, number: p.number, before: p.before, call: false };
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
         let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return };
         if self.behind(|| ch.rows(), &sent, own, mark, fx) {
             return;
@@ -539,8 +613,15 @@ impl Group {
     /// Its answer is done with no version.
     fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
         let p = &ask.parts;
-        let sent =
-            Sent { reply: ask.reply, copy: p.copy, stream: p.stream, number: p.number, before: p.before, call: false };
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
         // A slot the group's resource does not have, or one past the 4,096
         // a record's slot holds, is left out before the stream table, so
         // no stream is made (the deriver's design, 2.9).

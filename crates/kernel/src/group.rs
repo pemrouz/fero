@@ -14,6 +14,7 @@ use crate::effect::Effects;
 use crate::index::Index;
 use crate::input::{GroupOpts, Input};
 use crate::judge::Warm;
+use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
 use crate::streams::Streams;
@@ -76,6 +77,7 @@ pub struct Group {
     /// ended (step D1).
     pub(crate) calls: Calls,
     pub(crate) log: Log,
+    pub(crate) lapses: Lapses,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -120,6 +122,7 @@ impl Group {
             warm: Warm::default(),
             calls: Calls::default(),
             log: Log::default(),
+            lapses: Lapses::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }
@@ -147,6 +150,7 @@ impl Group {
             Input::Cut { from } => self.cut(from),
             Input::Take => self.take(fx),
             Input::Listen(on) => self.listen(on),
+            Input::Lapsed { session } => self.lapses.feed(session),
         }
     }
 

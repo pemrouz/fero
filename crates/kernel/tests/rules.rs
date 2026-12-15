@@ -962,12 +962,12 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ),
     ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 7, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
+    ("judge.rs", "push", 9, "into those lists, the step's answers (a write's, a bare mark's and, with its switch off, a lapsed session's) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
-        6,
-        "four records into the open batch (a take, a logged refusal, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+        7,
+        "five records into the open batch (a take, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
@@ -1393,8 +1393,9 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 10] = [
+const STREAM_WAYS: [(&str, &str, &str); 11] = [
     ("Streams", "get", "1"),
+    ("Streams", "stream_of", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
     ("Streams", "settle", "1"),

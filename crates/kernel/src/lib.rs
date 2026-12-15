@@ -148,6 +148,7 @@ mod hand;
 pub mod index;
 pub mod input;
 pub mod judge;
+mod lapse;
 mod lead;
 pub mod line;
 mod link;

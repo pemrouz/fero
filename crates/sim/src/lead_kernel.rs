@@ -674,7 +674,11 @@ const fn reads(i: &Input<'_>) -> u8 {
         Input::Committed { .. } => ANSWERS | HANDS | ENDS,
         Input::Apply(_) => MADE,
         Input::Take => TAKE,
-        Input::Appended { .. } | Input::Gained { .. } | Input::Cut { .. } | Input::Listen(_) => 0,
+        // No world of the simulator feeds a lapse (the kernel's DESIGN 6,
+        // stage L); one fills nothing.
+        Input::Appended { .. } | Input::Gained { .. } | Input::Cut { .. } | Input::Listen(_) | Input::Lapsed { .. } => {
+            0
+        }
     }
 }
 
@@ -716,6 +720,7 @@ fn input_name(i: &Input<'_>) -> &'static str {
         Input::Cut { .. } => "Cut",
         Input::Take => "Take",
         Input::Listen(_) => "Listen",
+        Input::Lapsed { .. } => "Lapsed",
     }
 }
 

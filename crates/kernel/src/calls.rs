@@ -428,6 +428,7 @@ impl Group {
             copy: call.copy,
             stream: call.stream,
             number: call.number,
+            floor: call.floor,
             before: call.before,
             call: true,
         };

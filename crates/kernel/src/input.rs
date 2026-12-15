@@ -134,4 +134,11 @@ pub enum Input<'a> {
     /// E13: whether something listens to the rows. The notices switch at
     /// the next take.
     Listen(bool),
+    /// A session's lapse has committed in `#sessions` (V5-54; DESIGN 6,
+    /// stage L): Node gives each other group it holds the session's id, a
+    /// stream with bit 63 clear, on applying its lease row's remove (the
+    /// server page's 2.12 item 5). Every copy keeps it; it changes no
+    /// attempt already taken. The first attempt of the session this group's
+    /// leader meets past its repeats ends the session in the group's log.
+    Lapsed { session: u64 },
 }

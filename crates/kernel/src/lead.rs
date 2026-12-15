@@ -74,6 +74,7 @@ use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
 use crate::judge::CONFLICT;
+use crate::lapse::ends;
 use crate::place::KeyWords;
 use crate::streams::Side;
 use crate::tail::{Bytes, Kind, Row, Spot};
@@ -215,7 +216,7 @@ impl Group {
     /// slot's too, as at a gain's start. It counts the tail rows it walks,
     /// and the chunks count the places it reads and writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
-        let Group { overlay, seq, streams, time, tail, .. } = self;
+        let Group { overlay, seq, streams, time, tail, lapses, .. } = self;
         let mut rows = 0u64;
         // Off, the log end stays as it was (the leader-path page's plant
         // M2r).
@@ -224,6 +225,10 @@ impl Group {
                 streams.reset_ends();
                 seq.reset_ends();
             }
+            // The sessions ended past the applied state: a fold of what is
+            // left of the tail puts back those still in it (DESIGN 6, L1's
+            // pick 3).
+            lapses.reset_end();
             for r in tail.every_row() {
                 rows += 1;
                 let place = match r.spot {
@@ -281,7 +286,7 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, log, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, log, lapses, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -349,8 +354,14 @@ impl Group {
                 Err(_) => (Version::ZERO, false, Spot::None),
             };
             let sid = streams.find(slot, numbers.stream);
-            let k = kept(&rec.body, numbers.number, v, before, e.index);
-            streams.note(sid, Side::End, numbers.floor, k, true);
+            // A session's end raises no mark and keeps no answer: the
+            // session is ended at the log end (DESIGN 6, L1's pick 5).
+            if let Some(session) = ends(&rec.body) {
+                lapses.ended_at_end(session);
+            } else {
+                let k = kept(&rec.body, numbers.number, v, before, e.index);
+                streams.note(sid, Side::End, numbers.floor, k, true);
+            }
             let (kind, answer, path, value) = match (change, &rec.body) {
                 (Some(ch), _) => {
                     let remove = match ch.ty() {

@@ -458,6 +458,14 @@ impl Streams {
         &self.list[ix(id)]
     }
 
+    /// The writer's stream id of the stream numbered `id`: a session's end
+    /// applied from its tail row names the session by it (DESIGN 6, stage
+    /// L).
+    pub(crate) fn stream_of(&self, id: u32) -> u64 {
+        self.hand(1);
+        self.list[ix(id)].stream
+    }
+
     /// Notes a record in a layer of the stream numbered `id`
     /// ([`Layer::note`]).
     pub(crate) fn note(&mut self, id: u32, side: Side, floor: u64, k: Kept, raise: bool) {
@@ -749,7 +757,7 @@ mod tests {
         }
         // A way's name, a call of it on stream 2, and the streams it hands out.
         type Way = (&'static str, fn(&mut Streams), u64);
-        let ways: [Way; 11] = [
+        let ways: [Way; 12] = [
             ("note", |s| s.note(2, Side::End, 0, kept(1), true), 1),
             ("kept", |s| assert!(s.kept(2, Side::End, 1).is_some()), 1),
             ("settle", |s| s.settle(2, Side::End, 1, BATCH, 4), 1),
@@ -758,6 +766,7 @@ mod tests {
             ("each, as applied", |s| assert_eq!(s.each(2, Side::Applied).count(), 0), 1),
             ("mark", |s| assert_eq!(s.mark(2), 0), 1),
             ("get, in tests", |s| assert_eq!(s.get(2).slot, 2), 1),
+            ("stream_of", |s| assert_eq!(s.stream_of(2), 7), 1),
             ("all", |s| assert_eq!(s.all().len(), 5), 5),
             ("reset_ends", Streams::reset_ends, 5),
             ("marks_of", |s| s.marks_of(0, &mut |_, _, _| ()), 5),
