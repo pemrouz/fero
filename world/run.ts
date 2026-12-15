@@ -80,9 +80,6 @@ import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, R
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh point's end after the answers (S5c). */
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
-/** `flow`'s own link queue cap, `kernel::flow::QUEUE_CAP`: a configuration's unless it sets one (C9c's pick 9). */
-const QUEUE_CAP = 8 << 20
-const queueCap = (config: ConfigName): number => CONFIG[config].queueCap ?? QUEUE_CAP
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /**
@@ -653,7 +650,7 @@ export class Runner {
     // CL5 (client DESIGN 5.5; 2.21, C9c's pick 9): no link's queue in `flow` held more than its
     // cap, on any life of any server; the count is `flow`'s own, given out through the module.
     this.peak = c(11)
-    const cap = queueCap(config)
+    const cap = this.sim.flowDial(config, 2)
     if (this.peak > cap) throw new Red('at its end', `monitor: CL5: a link's queue in flow held ${this.peak} bytes, past its cap of ${cap}`)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
   }
@@ -1183,7 +1180,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     }
     measure(config, times, performance.now() - started, r.counts, before)
     // CL5's count beside its cap (C9c's pick 9): the most any link's queue held, its seeds' most and median.
-    process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${queueCap(config)}; a picture's row up to ${rowMost} bytes, part cap ${CONFIG[config].partCap ?? 'flow\'s own'}\n`)
+    process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${r.sim.flowDial(config, 2)}; a picture's row up to ${rowMost} bytes, part cap ${r.sim.flowDial(config, 1)}\n`)
     // CL7 cannot pass by reading nothing (C8's pick 4): a `methods` run counts a still call.
     if (config === 'methods' && o.clients === 'typescript' && !red && green > 0 && r.counts.still === before.still) {
       console.log(`FAIL world methods: CL7 counts no still call in ${green} seeds`)
