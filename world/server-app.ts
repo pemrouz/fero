@@ -37,8 +37,8 @@
 //
 // Since R4c (its pick 3), in `behind`, `cut` and `cut-one`: each life of server 0, once its `fn`
 // has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
-// set to `k`, each to end `done`; then in the two cut rows has the world cut `orders`' log, and
-// calls `derive()` again at once.
+// set to `k`, each to end `done` (or, since S5b, `lapsed`, at a lapse of the life's session); then
+// in the two cut rows has the world cut `orders`' log, and calls `derive()` again at once.
 //
 // Since S5c (server/DESIGN.md 2.13, as built at S5c, pick 6), in `base`, `crash` and `cut` with
 // the TypeScript clients: a life asks a fresh point of each resource once its open resolves, and
@@ -391,8 +391,9 @@ export class ServerApp {
       const row = `b${this.at}.${this.#life}.${k}`
       const handle = h.set([row], k)
       this.#track(row, 'done', handle, SOURCE)
-      // A refusal is the open monitor's red, by #track.
-      handle.then(next, () => {})
+      // A refusal is the open monitor's red, by #track; `lapsed`, a life's lapse, is not, and its
+      // row never lands, so the pause goes on (S5b2: `behind` seed 8 waited for ever).
+      handle.then(next, (e: unknown) => { if (e instanceof FeroError && e.code === 'lapsed') next() })
     }
     next()
   }
