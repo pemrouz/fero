@@ -38,7 +38,7 @@ const withMain = async (fn: (line: Script, m: Main, said: string[]) => Promise<v
     founding: { voters: 3 },
     print: () => {},
     say: (s) => { said.push(s) },
-    ...(client ? { client: (o) => new Client({ ...o, project: 'shop' }) } : {}),
+    ...(client ? { client: (o) => new Client({ ...o, project: 'shop', lease: false }) } : {}),
   })
   useMain(m)
   try {
@@ -278,7 +278,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
   const { line, done } = scripted(() => true, () => now)
   const said: string[] = []
   const printed: string[] = []
-  const m = new Main({ founding: { voters: 3 }, print: (where) => { printed.push(where) }, say: (s) => { said.push(s) }, client: (o) => new Client({ ...o, project: 'shop' }) })
+  const m = new Main({ founding: { voters: 3 }, print: (where) => { printed.push(where) }, say: (s) => { said.push(s) }, client: (o) => new Client({ ...o, project: 'shop', lease: false }) })
   useMain(m)
   let inStep = false
   const outside: string[] = []

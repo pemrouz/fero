@@ -31,7 +31,7 @@ const P1 = rowOf(1)
 /** A world, a scripted line and a main thread of three voters, around `fn`. */
 const withMain = async (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => {
   const { line, done } = scripted()
-  const m = new Main({ founding: { voters: 3 }, print: () => {}, client: (o) => new Client({ ...o, project: 'shop' }) })
+  const m = new Main({ founding: { voters: 3 }, print: () => {}, client: (o) => new Client({ ...o, project: 'shop', lease: false }) })
   useMain(m)
   try {
     await fn(line, m)

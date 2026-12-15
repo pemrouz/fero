@@ -431,7 +431,8 @@ export class Derivation {
   behind(source: Fold, target: Fold, groups: readonly Uint8Array[], runners: readonly { runner: Runner, main: Main }[], running = true): string | null {
     for (const { runner, main } of runners) {
       if (runner.lag > 0) return `a deriver holds ${runner.lag} records not run`
-      if (main.due() !== null) return 'a deriver waits for its pause to end'
+      // A ticker's due, not the life's lease's, which is always due (S5b's pick 11).
+      if (main.tickersDue() !== null) return 'a deriver waits for its pause to end'
     }
     // R4c's pick 6: after a stop for good, with no deriver running, nothing is left to wait for.
     if (this.stops > 0 && !running) return null

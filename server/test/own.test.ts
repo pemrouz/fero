@@ -18,13 +18,16 @@ import { DONE, UNKNOWN } from '../../client/src/error.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { layout } from '../../client/test/script.ts'
 
-/** A world, a scripted line and a main thread of three voters that makes its client, around `fn`. */
-const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true): Promise<void> => {
-  const { line, done } = scripted()
+/**
+ * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
+ * Its client holds no lease unless `lease`: the lease's own row holds it (S5b's pick 11).
+ */
+const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number): Promise<void> => {
+  const { line, done } = scripted(undefined, now)
   const m = new Main({
     founding: { voters: 3 },
     print: () => {},
-    ...(client ? { client: (o) => new Client({ ...o, project: 'shop' }) } : {}),
+    ...(client ? { client: (o) => new Client({ ...o, project: 'shop', sessionMs: 1_500, ...(lease ? {} : { lease: false }) }) } : {}),
   })
   useMain(m)
   try {
@@ -224,4 +227,33 @@ test('a hand-in Node takes fewer asks of than were handed in is a fault (E4)', a
     line.short = 1
     assert.throws(() => m.finish(), /Node took 1 entries of the 2 handed in/)
   })
+})
+
+test('a life\'s client holds a lease: its register beside the first own write, and Main.due() its next renew (S5b pick 11)', async () => {
+  let t = 1_000
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    assert.equal(m.due(), null, 'no client yet, no renew due')
+    void h.set(['p0', 'r'], 1)
+    ready(line, m)
+    const at = line.calls.length
+    m.finish()
+    const writes = handed(line, at)
+    assert.equal(writes.length, 2, 'the lease\'s register and the write')
+    assert.ok(writes.every((o) => o.ask.numbers?.stream === (writes[0] as Own).ask.numbers?.stream), 'both in the life\'s session')
+    assert.equal(m.due(), null, 'no renew is due while the register is out')
+    answerAll(line, m, writes)
+    m.finish()
+    assert.equal(m.due(), 1_500, 'a renew is due a third of session.ms after the register\'s done')
+    t = 1_499
+    const before = line.calls.length
+    m.finish()
+    assert.deepEqual(handed(line, before), [], 'not due yet')
+    t = 1_500
+    m.finish()
+    const renews = handed(line, before)
+    assert.equal(renews.length, 1, 'the renew goes at its due time')
+    assert.equal(changeType(renews[0] as Own), 'update')
+    assert.equal(m.due(), null, 'none is due while it is out')
+  }, true, true, () => t)
 })

@@ -187,6 +187,8 @@ export class Main {
     if (this.#client !== null || this.#maker === null) return this.#client
     this.#client = this.#maker({
       line: true,
+      // The life's session holds a lease in `#sessions`, as a client's does (2.12, S5b's pick 11).
+      lease: true,
       wake: () => { this.#drain = true },
       // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
       fault: (_link, e) => { throw e },
@@ -215,8 +217,18 @@ export class Main {
   /** How many tickers tick at each step's start. */
   get ticking(): number { return this.#tickers.size }
 
-  /** The earliest time a ticker wants a step, or null: a shell that steps a server only on a wake gives one then. */
+  /**
+   * The earliest time a ticker or the life's client wants a step, or null: a shell that steps a
+   * server only on a wake gives one then. The client's is its lease's next renew (S5b's pick 11).
+   */
   due(): number | null {
+    const lease = this.#client?.due() ?? null
+    const at = this.tickersDue()
+    return at === null || (lease !== null && lease < at) ? lease : at
+  }
+
+  /** The earliest time a ticker wants a step, or null: `due()` without the client's lease. */
+  tickersDue(): number | null {
     let at: number | null = null
     for (const t of this.#tickers) {
       const d = t.due()
