@@ -838,8 +838,9 @@ export class Runner {
       return h
     }
     const write = c.write.bind(c)
-    c.write = (at, steps, type, value, opts, given) => {
-      const h = write(at, steps, type, value, opts, given)
+    // Every argument goes on: the lease's writes pass a `told` the spy must not drop (S5b2).
+    c.write = (at, steps, type, value, opts, given, told) => {
+      const h = write(at, steps, type, value, opts, given, told)
       // A join is a `j:` row (R4c's review, point 1): not the home row or the claim.
       const join = typeof steps[1] === 'string' && steps[1].startsWith('j:')
       if ((at as { name?: unknown }).name === GROUPS && join && typeof (h as { then?: unknown } | null)?.then === 'function') {
