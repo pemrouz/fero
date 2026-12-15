@@ -55,6 +55,18 @@ test('base seed 355: the clients\' opens resolve after the heal begins, and the 
   }
 })
 
+test('base seed 296: a write told done while client 0\'s whole link has no picture yet reads no cursor of it', async () => {
+  // The 1,000-seed reading (client DESIGN 2.20, C9b): a get's read held the row before the whole
+  // link's first picture, and M-ryw read that link's cursor, which is not-ready then.
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    await r.seed('base', 296)
+  } finally {
+    r.close()
+  }
+})
+
 test('crash seed 4: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
   // S5c's review: points are numbered from 1 in each life and the network carries Raft's
   // messages across a crash, so an answer to the last life's point 1 could reach this life's.
