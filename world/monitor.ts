@@ -281,8 +281,9 @@ const cl7 = (v: SeedView): Trips => {
  * M-move (client DESIGN 2.21 pick 6; `subscribe.18`, `.20`), on one client's frames: a selection's
  * `SUB` after its subscription was sent away goes on with what it held. A selection is a
  * resource's group, selector, mode and key; one-time reads are left out, since their cursor is the
- * floor. (`.20`) After a subscription of it that had a picture ended by `END retry`, `backpressure`
- * or `moved`, or by its link's loss, the selection's next `SUB` carries a cursor: its places stay.
+ * floor. (`.20`) After a subscription of it that had a picture or a run, or carried a cursor, ended
+ * by `END retry`, `backpressure` or `moved`, or by its link's loss, the selection's next `SUB`
+ * carries a cursor: its places stay.
  * (`.18`) After one ended by `END retry` or `backpressure` on a server, or by its link's loss (2.14
  * pick 9; C9c's pick 6 as amended), its next `SUB` goes to another, unless every
  * member of the group may be among the servers the client left for it, a record the client clears
@@ -329,8 +330,10 @@ const move = (w: Watch): void => {
     was.index = i
     if (last.end === null || last.end.at > s.at) continue
     const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
-    if (sent && last.pictures.length > 0 && s.cursor.size === 0) {
-      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which had a picture, was sent away (${last.end.by} ${last.end.code})`)
+    // What the client held a place by: a picture or a run on the subscription, or the cursor it carried.
+    const held = last.pictures.length > 0 ? 'had a picture' : last.runs.length > 0 ? 'had a run' : last.cursor.size > 0 ? 'carried a cursor' : null
+    if (sent && held !== null && s.cursor.size === 0) {
+      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which ${held}, was sent away (${last.end.by} ${last.end.code})`)
     }
     const from = addressOf(last.link)
     if (from !== null) was.left.add(from)

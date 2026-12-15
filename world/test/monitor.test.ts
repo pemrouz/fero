@@ -853,6 +853,15 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 40; w.sent(4, frame(end(6, ENDED)))
   })
   red(seed({ frames: cycledBack }), 'M-move', /sub 6 went back to a, whose link it lost under sub 5, while 2 member\(s\) were not left/)
+  // (`.20`, C9c's review) A subscription that carried a cursor and had nothing yet, sent away: the next SUB keeps a cursor.
+  const carried = after((w, h) => {
+    h.at = 30; w.handed(1, frame(end(1, 142)))
+    h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 32; w.down(2)
+    h.at = 33; w.sent(1, frame(sub(4, 0)))
+    h.at = 40; w.sent(1, frame(end(4, ENDED)))
+  })
+  red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })
