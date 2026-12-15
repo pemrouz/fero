@@ -33,7 +33,8 @@
 // chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
 // And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
 // whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4); since C9c
-// (its 2.21 pick 2) client 0 also holds a second link on row `p3`.
+// (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1 ends its
+// row link and makes it again now and then.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -215,6 +216,7 @@ export class App {
       for (const name of this.#resources) this.#open(name)
     }
     if (this.#churn !== null && this.#index === 0) this.#hold(this.#churn)
+    if (this.#churn !== null && this.#index === 1 && !healing) this.#cycle(this.#churn)
     if (healing && !this.writeInHeal) return
     this.#write()
     if (!healing) this.#read()
@@ -464,6 +466,19 @@ export class App {
       this.#link = null
       this.#wholeGone = true
     }
+  }
+
+  /**
+   * On `churn`, before the heal, client 1's row link on `p3`, once it has called, ended and made
+   * again with a chance of 20 in 1,000 a tick (C9c's pick 8), so more of its SUBs reach a server
+   * whose group is not loaded yet or that cannot serve them yet.
+   */
+  #cycle(d: Draw): void {
+    if (this.#partConnect !== 'called' || !d.chance(20)) return
+    ;(this.#part as unknown as { disconnect(): void }).disconnect()
+    this.onEnd?.(PART_LINK)
+    this.#part = null
+    this.#connectPart(this.#opened.get('orders') as Opened)
   }
 
   /** The link on `orders` row `p3`: client 1's, and on `churn` client 0's inside its whole. */
