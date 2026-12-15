@@ -1,6 +1,6 @@
 # Question 16. The lapse model's planted mistakes: 16 caught of 20, and the bar is 17
 
-**Open from 2026-12-15.** One question, yours under V5-40: a written bar is not met, and its page names no fallback (a miss goes to the owner). Raised by the client model's lapse part on V5-54's design ([models/client](../../models/client/README.md), "Results on V5-54's design").
+**Open from 2026-12-15, and again after its first answer (see Answer).** One question, yours under V5-40: a written bar is not met, and its page names no fallback (a miss goes to the owner). Raised by the client model's lapse part on V5-54's design ([models/client](../../models/client/README.md), "Results on V5-54's design").
 
 When it is due, and what waits:
 - Nothing waits. The model's safety runs pass on V5-54's design, and the kernel's lapse step and the server's `#sessions` half are built on it.
@@ -41,4 +41,8 @@ Cost: about an hour of work. Properties written after seeing which mistakes were
 
 ## Answer
 
-*(Open.)*
+**A**, the owner's choice, 2026-12-15 ([V5-56](../../docs/DECISIONS.md)). The four run again on the main bound as first written, two copies of an ask, each up to an hour, and both readings go on the page, the first first.
+
+**The second reading: 16 of 20 again** *(checked, 2026-12-15; [models/client](../../models/client/README.md), "The second reading, at two copies")*. None of the four is caught: each passes the small bound, leaves each goal reachable, and ends its hour on the main bound with no fault. The run was made the same day, before the answer, as A wrote it: the model, the list and the script as on the branch, only the bound's copies and the cap changed. It is the one recorded, and was not run a second time.
+
+So the bar is not met on the second reading either, and the question stands again, with that result: B or C above. *(Open again from 2026-12-15.)*

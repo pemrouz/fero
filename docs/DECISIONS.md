@@ -550,3 +550,19 @@ Consequences:
 - The server page's 2.9 (as built at S7, main thread item 8), its `call-ends` line and its 7.3 point follow; `server/run.ts` ends such a run `threw`, held by a J-run row.
 - The `methods` world's `call-ends` takes a `chain`, a `fan` or a `twice` told `threw` only with an `unknown` error's message as its reason. A `methods` seed whose nested call was answered `unknown` hands down `threw` where it handed down `unknown`, so its line may move.
 - One rule's text changes. No budget, no byte shape and no code number changes.
+
+## V5-56 — The lapse model's four missed mistakes run again on the main bound as first written (2026-12-15; card 0016; the owner's answer, option A)
+
+Context: the client model's lapse part, on V5-54's design, caught 16 of its 20 planted mistakes, against a bar of 17 written before the run ([models/client](../models/client/README.md), "Results on V5-54's design"). In that run the main bound was cut to one copy of an ask in flight, and each mistake had 20 minutes on it. Three of the four missed need two answers in flight at once, which only the main bound reaches. Card 0016 put three ways to the owner: run the four again on the main bound as first written and count both readings (A); accept 16 of 20 for slice 1a (B); or add properties that catch the four (C).
+
+Decision:
+1. **The four run again** on `lapse-main-group` with `Copies` 2, the bound as first written, each up to an hour; each mistake's other runs as before.
+2. **Both readings go on the page, the first first.** If the second reaches 17, the bar is met on the second reading; if not, card 0016's question stands again, with that result.
+
+Result *(checked, 2026-12-15)*: 16 of 20 again. Each of the four passes `lapse-small-group`, leaves each goal reachable, and ends its hour on `lapse-main-group` with no fault. The run was made the same day, before the answer, as A wrote it, and it is the one recorded; it was not run a second time.
+
+Not taken now: B and C. The bar is not met on the second reading, so card 0016's question stands again between them.
+
+Consequences:
+- models/client's README gains the second reading after the first; `results/lapse-mutants-copies2.json` holds its runs.
+- The open bug on the lapse part's planted mistakes stays, and card 0016 is open again. No rule, budget, bar or byte shape changes.
