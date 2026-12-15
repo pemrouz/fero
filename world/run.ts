@@ -69,7 +69,7 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
-import { LapseRed, type LapseCounts, checkLapse } from './lapse.ts'
+import { LapseRed, type LapseCounts, type LeaseCounts, checkLapse, checkLease } from './lapse.ts'
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
 import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
@@ -269,6 +269,7 @@ interface Counts {
   fresh: number[]
   /** Since S5b: lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12, pick 13). */
   lapse: LapseCounts
+  lease: LeaseCounts
   /** Since S5b: the steps client 0's stop passed over on `lapse`. */
   stopped: number
 }
@@ -295,6 +296,8 @@ export class Runner {
   /** A server life's client maker, with the TypeScript clients; and every server app of the seed. */
   #makeClient: MakeClient | null = null
   #apps: ServerApp[] = []
+  /** The world clients' `session.ms`, for M-lease (C9b), set with the clients. */
+  #sessionMs = 0
   /** The process the runner runs now: its bytes are the world's `fill`. */
   #current: { fill: (into: Uint8Array) => void } | null = null
   /** The server whose step this is: the line's calls go to it. */
@@ -316,7 +319,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, stopped: 0 }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0 }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -478,6 +481,7 @@ export class Runner {
     const { Client } = await import('../client/src/client.ts')
     // A server life's client renews its lease as the world's clients do (S5b's pick 11).
     this.#makeClient = (o) => new Client({ sessionMs: endpoint.SESSION_MS, ...o, project: PROJECT })
+    this.#sessionMs = endpoint.SESSION_MS
   }
 
   /** One seed: its line, or a Red. */
@@ -675,6 +679,9 @@ export class Runner {
       this.counts.lapse.removed += lapse.removed
       this.counts.lapse.ended += lapse.ended
       this.counts.lapse.told += lapse.told
+      // C9b's pick 3: M-lease, over the same logs and each world client's lease writes.
+      const lease = checkLease(sessions, this.#endpoints.map((p) => p.watch), stop?.session ?? null, this.#sessionMs)
+      for (const k of Object.keys(lease) as (keyof LeaseCounts)[]) this.counts.lease[k] += lease[k]
       for (const p of this.#endpoints) this.counts.stopped += p.stopped
       this.counts.trips += trips.calls
       this.counts.still += trips.still
@@ -1052,7 +1059,7 @@ const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   return false
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse } })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse }, lease: { ...c.lease } })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
@@ -1165,6 +1172,14 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     if (o.clients === 'typescript') {
       const l = (k: keyof LapseCounts): number => r.counts.lapse[k] - before.lapse[k]
       process.stderr.write(`lapse ${config}: removed ${l('removed')}, ended ${l('ended')}, told lapsed ${l('told')}\n`)
+      const m = (k: keyof LeaseCounts): number => r.counts.lease[k] - before.lease[k]
+      process.stderr.write(`lease ${config}: lapsed ${m('lapsed')}, stopped ${m('stopped')}, renewed late ${m('renewed')}, answered late ${m('answered')}, renews told conflict ${m('conflicts')}\n`)
+      // C9b's pick 5: the client's reach (f), a renew told `conflict`, fails `lapse` at 0 with `--reach`.
+      if (config === 'lapse' && o.reach && !red && green > 0 && m('conflicts') === 0) {
+        console.log(`FAIL lease ${config}: no renew told conflict in ${green} seeds`)
+        red = true
+        code = 1
+      }
       // S5b's pick 13: with `--reach`, `lapse` fails when it removed no lease or ended no session.
       if (config === 'lapse' && o.reach && !red && green > 0 && (l('removed') === 0 || l('ended') === 0)) {
         console.log(`FAIL lapse ${config}: ${l('removed') === 0 ? 'no lease removed' : 'no session ended'} in ${green} seeds`)

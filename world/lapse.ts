@@ -14,8 +14,21 @@
 //
 // What it counts goes on the error stream: `lapse <config>: removed <n>, ended <n>, told lapsed
 // <n>`.
+//
+// And M-lease (client DESIGN 5.1, drawn again at C9b, its 2.20 pick 3), over `#sessions`' logs and
+// the lease writes each world client's watch saw: a session lapses only once its client could not
+// have kept it. For each lease row removed whose session a world client wrote, but the session
+// `lapse` stopped, with W the writer time of the row's last write before the remove and T the
+// remove's (world ticks): a lease write of the session was made after W and at or before T
+// (renewed, the world slow to send or commit it), or the write W's record holds had its first answer not
+// `done`, or none, or `done` at or after W + `session.ms` less the span (the client learned too
+// late, or never, that its lease stood). Its counts go on the error stream: `lease <config>:
+// lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews told conflict <n>`, the
+// last the client's reach (f) (2.20 pick 5).
 import { type GroupLog, type Rec } from './log.ts'
 import { type History } from './history.ts'
+import { type LeaseTrip, type Watch, leaseTripKey } from './watch.ts'
+import { START_MS } from './wasm.ts'
 
 /** SHAPES 11.7's `lapsed`. */
 export const LAPSED = 60
@@ -87,4 +100,69 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
     if (endsOf.get(`${w.resource}/${group}`)?.has(w.stream) !== true) throw new LapseRed(`monitor: after-lapse: client ${w.process}'s write to ${w.resource}/${w.row} was told lapsed, and group ${group}'s log holds no end of session ${hex(w.stream)}`)
   }
   return { removed: removed.size, ended, told }
+}
+
+/** SHAPES 11.7's `done` and `conflict`. */
+const DONE = 0
+const CONFLICT = 50
+
+/** What M-lease counted on one seed (C9b's pick 3), and the client's reach (f). */
+export interface LeaseCounts { lapsed: number, stopped: number, renewed: number, answered: number, conflicts: number }
+
+/**
+ * M-lease on one seed. `sessions` is `#sessions`' two logs, `watches` each world client's, `stopped`
+ * the session `lapse` stopped client 0 in, or null; `sessionMs` the clients' `session.ms`.
+ */
+export const checkLease = (sessions: readonly GroupLog[], watches: readonly Watch[], stopped: bigint | null, sessionMs: number): LeaseCounts => {
+  const trips = new Map<string, LeaseTrip>()
+  const made = new Map<bigint, number[]>()
+  const c: LeaseCounts = { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }
+  for (const w of watches) {
+    for (const [k, t] of w.leases) {
+      trips.set(k, t)
+      if (t.first?.code === CONFLICT) c.conflicts++
+    }
+    for (const m of w.leasesMade.values()) {
+      const at = made.get(m.stream) ?? []
+      at.push(m.at)
+      made.set(m.stream, at)
+    }
+  }
+  const span = Math.floor(sessionMs / 3)
+  for (const log of sessions) {
+    const last = new Map<bigint, Rec>()
+    for (const r of log.records) {
+      if (r.kind !== 'change') continue
+      const s = sessionOf(r.row)
+      if (s === null) continue
+      if (r.value !== undefined) {
+        last.set(s, r)
+        continue
+      }
+      const ats = made.get(s)
+      if (ats === undefined) continue
+      c.lapsed++
+      if (s === stopped) {
+        c.stopped++
+        continue
+      }
+      const w = last.get(s)
+      if (w === undefined || w.number === null) throw new LapseRed(`monitor: M-lease: session ${hex(s)}'s lease removed with no write of it before in #sessions group ${log.group}`)
+      const W = w.time - START_MS
+      const T = r.time - START_MS
+      if (ats.some((at) => at > W && at <= T)) {
+        c.renewed++
+        continue
+      }
+      const t = trips.get(leaseTripKey(s, w.number))
+      // W's record is in the log, so a copy of its write went: the watch saw it.
+      if (t === undefined) throw new LapseRed(`monitor: M-lease: session ${hex(s)}'s lease write ${String(w.number)}, its last before its remove, was never seen sent`)
+      if (t.first === null || t.first.code !== DONE || t.first.at >= W + sessionMs - span) {
+        c.answered++
+        continue
+      }
+      throw new LapseRed(`monitor: M-lease: session ${hex(s)} lapsed at ${T} with no lease write made after its last at ${W}, told done at ${t.first.at}`)
+    }
+  }
+  return c
 }

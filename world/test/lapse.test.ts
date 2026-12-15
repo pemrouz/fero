@@ -4,7 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type GroupLog, type Rec } from '../log.ts'
 import { type History, type WriteOp } from '../history.ts'
-import { LAPSED, LapseRed, checkLapse } from '../lapse.ts'
+import { LAPSED, LapseRed, checkLapse, checkLease } from '../lapse.ts'
+import { Watch, leaseTripKey } from '../watch.ts'
+import { START_MS } from '../wasm.ts'
 
 const S = 0x1234n
 const ROW = S.toString(16).padStart(16, '0')
@@ -57,4 +59,41 @@ test('after-lapse: a write told lapsed that landed, or with no end in its group,
   const sessions = [log('#sessions', 0, [lease(10, undefined)])]
   red(() => checkLapse(sessions, [log('orders', 0, [write(2), end(10)])], history([told(2n)]), null), /told lapsed and is record 0/)
   red(() => checkLapse(sessions, [log('orders', 0, [write(1)])], history([told(2n)]), null), /holds no end of session/)
+})
+
+// M-lease (client DESIGN 2.20 pick 3): the lease row written at tick 100 (number 1) and removed at
+// tick 1,700, with `session.ms` 1,500 and a span of 500.
+const at = (tick: number): number => START_MS + tick
+const leaseLog = (): GroupLog[] => [log('#sessions', 0, [{ ...lease(at(100), { at: 1 }), stream: S, number: 1 }, lease(at(1700), undefined)])]
+
+/** A watch that saw lease write 1 made at 90 and answered `code` at `answered`, and writes made at `made`. */
+const watch = (code: number | null, answered: number, made: number[] = []): Watch => {
+  const w = new Watch(4, () => 0)
+  w.leases.set(leaseTripKey(S, 1), { stream: S, number: 1, at: 90, first: code === null ? null : { code, at: answered } })
+  w.leasesMade.set(leaseTripKey(S, 1), { stream: S, at: 90 })
+  made.forEach((m, k) => w.leasesMade.set(leaseTripKey(S, k + 2), { stream: S, at: m }))
+  return w
+}
+
+test('M-lease: a lapse with a renew made in time, or an answer too late or not done, is green', () => {
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120, [700])], null, 1500), { lapsed: 1, stopped: 0, renewed: 1, answered: 0, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 1100)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(91, 200)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(null, 0)], null, 1500), { lapsed: 1, stopped: 0, renewed: 0, answered: 1, conflicts: 0 })
+  assert.deepEqual(checkLease(leaseLog(), [watch(0, 120)], S, 1500), { lapsed: 1, stopped: 1, renewed: 0, answered: 0, conflicts: 0 })
+  assert.equal(checkLease(leaseLog(), [watch(50, 120)], S, 1500).conflicts, 1)
+})
+
+test('M-lease: a lapse with no renew made after a prompt done is red', () => {
+  red(() => checkLease(leaseLog(), [watch(0, 120)], null, 1500), /M-lease: session 0000000000001234 lapsed at 1700 with no lease write made after its last at 100/)
+  // A renew made before the last write, or after the remove, is no renew in time.
+  red(() => checkLease(leaseLog(), [watch(0, 120, [95, 1701])], null, 1500), /M-lease/)
+  // The edge: a done at W + span x 2 less one leaves the client its renew.
+  red(() => checkLease(leaseLog(), [watch(0, 1099)], null, 1500), /M-lease/)
+})
+
+test('M-lease: a last lease write the watch never saw is red', () => {
+  const w = watch(0, 120)
+  w.leases.clear()
+  red(() => checkLease(leaseLog(), [w], null, 1500), /never seen sent/)
 })

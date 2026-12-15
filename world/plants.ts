@@ -18,7 +18,7 @@ interface Site { id: string, side: 'ts' | 'rust' | 'both', catch: string, reach?
 const ts = (id: string, c: string, reach?: string): Site => ({ id, side: 'ts', catch: c, ...(reach === undefined ? {} : { reach }) })
 const rust = (id: string, c: string, reach?: string): Site => ({ id, side: 'rust', catch: c, ...(reach === undefined ? {} : { reach }) })
 
-/** 4.2's ids with a seeded catch; `presence-rows.1` (M-lease) is C9b's. */
+/** 4.2's ids with a seeded catch; `presence-rows.1` (M-lease) since C9b (client DESIGN 2.20 pick 4). */
 export const SITES: readonly Site[] = [
   ts('write-surface.2', 'CL2'), ts('subscribe.25', 'M-ryw'), ts('write-surface.13', 'CL1'), ts('error-shape.1', 'M-inside'),
   ts('client-sessions.1', 'F-02'), ts('client-sessions.2', 'F-02'), ts('client-sessions.7', 'M-finish'),
@@ -30,7 +30,7 @@ export const SITES: readonly Site[] = [
   ts('subscribe.11', 'M-rows'), ts('subscribe.13', 'CL3'), ts('subscribe.14', 'F-04'), ts('subscribe.16', 'CL3'),
   ts('subscribe.18', 'M-finish', 'b'), ts('subscribe.20', 'M-finish', 'b'), ts('hold.1', 'CL3'),
   ts('subscribe.15', 'F-04'), ts('commit-object.1', 'CL3'), ts('commit-object.2', 'total'), ts('fold-all.1', 'M-rows'), ts('connect.3', 'CL3'),
-  ts('get.2', 'CL6'),
+  ts('get.2', 'CL6'), ts('presence-rows.1', 'M-lease'),
   rust('subscribe.1', 'F-04', 'a'), rust('subscribe.2', 'F-04', 'a'), rust('subscribe.4', 'F-04', 'a'), rust('subscribe.5', 'F-04', 'a'),
   rust('subscribe.7', 'M-finish', 'a'), rust('positions.1', 'CL3'), rust('subscribe.6', 'M-flow'), rust('subscribe.32', 'CL4'), rust('subscribe.31', 'CL5'),
   { id: 'subscribe.37', side: 'both', catch: 'M-cover', reach: 'd' }, { id: 'subscribe.41', side: 'both', catch: 'M-time' },
@@ -40,8 +40,12 @@ export const SITES: readonly Site[] = [
 const SITES_ALL = 62
 const BAR = 39
 
-/** A call's ids run on `methods` alone. */
-const configsOf = (id: string): string[] => (id === 'methods.1' || id === 'stream-numbers.14' ? ['methods'] : ['base', 'churn', 'solo'])
+/** A call's ids run on `methods` alone, and the lease's renew on `lapse` first (C9b's pick 4). */
+const configsOf = (id: string): string[] => {
+  if (id === 'methods.1' || id === 'stream-numbers.14') return ['methods']
+  if (id === 'presence-rows.1') return ['lapse', 'base', 'churn']
+  return ['base', 'churn', 'solo']
+}
 
 interface Got { config: string | null, line: string, reached: string }
 
