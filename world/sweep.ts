@@ -1,14 +1,14 @@
 // The sweep (server/DESIGN.md 6, S8's picks 2 to 4): each configuration's seeds in shards
 // through the runner (`world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, V5-32), at
 // most `--jobs` processes at once, configuration after configuration. Each shard's seed lines
-// and its error stream go to files of their own under `<out>/shards/`, and a shard whose file
-// already holds its `ok world` or `FAIL world` line is not run again, so a restart loses only the
-// shards under way (delete a shard's files to run it again). Then, a configuration a file,
-// `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL`
+// and its error stream go to files of their own under `<out>/shards/`; with `--resume` a shard
+// whose file already holds its `ok world` or `FAIL world` line is not run again, so a restart
+// loses only the shards under way (never by default, since the code may have moved). Then, a
+// configuration a file, `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL`
 // lines; and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed)
 // and its reach lines summed over its shards, each count still at 0 named.
 //
-//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--out <dir>]
+//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--out <dir>] [--resume]
 //       ends `ok sweep: <n> configurations, <m> seeds green`, or `FAIL sweep: ...`.
 //       `--out` is `target/world/sweep/` when none is named.
 import { spawn } from 'node:child_process'
@@ -16,13 +16,16 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import path from 'node:path'
 import { CONFIGS, ROOT, modulePath } from './wasm.ts'
 
-interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, out: string }
+interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, out: string, resume: boolean }
 
 const readArgs = (argv: readonly string[]): Args => {
-  const a: Args = { configs: [...CONFIGS], from: 1, to: 1000, shards: 10, jobs: 2, out: path.join(ROOT, 'target', 'world', 'sweep') }
+  const a: Args = { configs: [...CONFIGS], from: 1, to: 1000, shards: 10, jobs: 2, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
   for (let k = 0; k < argv.length; k += 2) {
     const v = argv[k + 1] ?? ''
-    if (argv[k] === '--configs') {
+    if (argv[k] === '--resume') {
+      a.resume = true
+      k--
+    } else if (argv[k] === '--configs') {
       a.configs = v.split(',')
       for (const c of a.configs) if (!(CONFIGS as readonly string[]).includes(c)) throw new Error(`no configuration ${c}`)
     } else if (argv[k] === '--seeds') {
@@ -124,7 +127,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   mkdirSync(path.join(a.out, 'shards'), { recursive: true })
   const wasm = modulePath()
   const queue: { config: string, i: number }[] = []
-  for (const config of a.configs) for (let i = 0; i < a.shards; i++) if (!done(files(a, config, i).out)) queue.push({ config, i })
+  for (const config of a.configs) for (let i = 0; i < a.shards; i++) if (!a.resume || !done(files(a, config, i).out)) queue.push({ config, i })
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < queue.length) {

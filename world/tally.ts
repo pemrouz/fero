@@ -9,10 +9,10 @@
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's 33 by
 //   `sim-run lead-plants --path kernel --option kag-c0`, in its own leader-path world.
-// Each run's output is kept in `<out>/` and read again when there, so a restart loses little
-// (delete a file to run that part again). The bars are the page's, fixed before the first run.
+// Each run's output is kept in `<out>/`; with `--resume` a file already there is read again in
+// place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
-//   node world/tally.ts [--out <dir>] [--jobs 2] [--tables]
+//   node world/tally.ts [--out <dir>] [--jobs 2] [--tables] [--resume]
 //       a line an id, a line a page, then `ok tally: <n> of 136 caught, bar 116, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
 //       `--tables` runs no world plant: the named tests and the kernel's lead-plants alone.
@@ -70,10 +70,13 @@ const SEEDED: Readonly<Record<string, readonly string[]>> = {
 
 type Half = 'rust' | 'ts'
 
-/** A process's output, kept in `<out>/<key>.txt` and read again when there. */
+/** Whether a kept output is read again (`--resume`): never by default, since the code may have moved. */
+let resume = false
+
+/** A process's output, kept in `<out>/<key>.txt`, and with `--resume` read again when there. */
 const cached = async (out: string, key: string, run: () => Promise<string>): Promise<string> => {
   const file = path.join(out, `${key.replace(/[^a-z0-9.,:+-]/gi, '_')}.txt`)
-  if (existsSync(file)) return readFileSync(file, 'utf8')
+  if (resume && existsSync(file)) return readFileSync(file, 'utf8')
   const text = await run()
   writeFileSync(file, text)
   return text
@@ -100,8 +103,9 @@ const main = async (argv: readonly string[]): Promise<number> => {
   let out = path.join(ROOT, 'target', 'world', 'tally')
   let jobs = 2, tables = false
   for (let k = 0; k < argv.length; k += 2) {
-    if (argv[k] === '--tables') {
-      tables = true
+    if (argv[k] === '--tables' || argv[k] === '--resume') {
+      if (argv[k] === '--tables') tables = true
+      else resume = true
       k--
     } else if (argv[k] === '--out' && argv[k + 1] !== undefined) out = path.resolve(argv[k + 1] as string)
     else if (argv[k] === '--jobs' && /^[1-9]$/.test(argv[k + 1] ?? '')) jobs = Number(argv[k + 1])
