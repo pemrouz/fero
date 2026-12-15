@@ -278,7 +278,7 @@ impl Group {
                 return None;
             }
             Lapse::Fed => {
-                self.end_session(rows, s, slot, sid, fx);
+                self.end_session(rows, s, slot, sid, mark, fx);
                 return None;
             }
         }
@@ -313,7 +313,7 @@ impl Group {
     /// answer (L1's pick 5). Its answer, `lapsed`, waits for the record's
     /// commit, as a logged refusal's does; a call's waits as an answer to
     /// a copy of a call.
-    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, fx: &mut Effects) {
+    fn end_session(&mut self, rows: &Steps<'_>, s: &Sent, slot: u16, sid: u32, mark: u64, fx: &mut Effects) {
         let n = Numbers { stream: s.stream, number: s.number, floor: s.floor };
         let w = self.open.put(&mut self.seq, slot, &n, Put::Outcome(rows, Outcome::Refusal(LAPSED)));
         touch!(self.tally, seqs, 8);
@@ -338,7 +338,8 @@ impl Group {
         if s.call {
             self.tail.hand(stand, 0);
         }
-        judged(fx, Verdict::Refused(LAPSED), Some(version_of(w.seq)), s.number);
+        // The mark as it stands: the end raises none.
+        judged(fx, Verdict::Refused(LAPSED), Some(version_of(w.seq)), mark);
     }
 
     /// Judges `ask`, whose item is the write `w`, the `k`th of the step's

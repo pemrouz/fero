@@ -305,6 +305,9 @@ fn a_fed_sessions_first_send_ends_it_logged_with_its_answer_at_the_commit() {
     assert_eq!(t.waiting(), [lapsed(a)]);
     assert_eq!(t.records(), 1, "a first send's end is logged");
     assert!(matches!(t.mark(S), None | Some(0)), "the end raises no mark");
+    // The judgement names the mark as it stands (found at L1's review).
+    #[cfg(feature = "tally")]
+    assert_eq!(t.fx.judged.iter().map(|j| j.mark).collect::<Vec<_>>(), [0]);
     let data = t.seal();
     the_end(&data, a);
     let term = t.term.unwrap();
