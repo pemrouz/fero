@@ -758,8 +758,10 @@ the streams' are: those this copy applied, and those at the log end only.
 
 - **The check**, in the stream step a write and a call share, after the
   repeat check and before the gap check (`client-sessions.5`). Only a
-  stream with bit 63 clear is read: a deriver reader's has no lease. While
-  nothing was ever fed or ended, it is one load and one branch.
+  stream with bit 63 clear is read: a deriver reader's has no lease, and
+  a feed of one, or of the slot leader's own stream, 0, panics. While
+  nothing was ever fed or ended, it is one load and one branch; after, a
+  lookup in two sets and in the short list of ends not yet applied.
 - **The end.** The first attempt past its repeats of a fed session the log
   end has not ended ends it: a record of the refusal outcome with code 60
   (`wire::answer::LAPSED`) and the attempt's numbers, logged on a first
@@ -777,7 +779,9 @@ the streams' are: those this copy applied, and those at the log end only.
   start empty the log end's layer.
 
 `tests/lapse.rs` holds them, through the door, each row shown red on a
-planted mistake of the code it covers, and `client-sessions.5` and `.9`
+planted mistake of the code it covers, with one session across both
+slots, several asks in one step and a drop whose fold meets the end in
+an earlier batch, and `client-sessions.5` and `.9`
 with each switch off, in a copy of the test's binary: no world of the
 simulator feeds a lapse, so neither id bites there (DESIGN 4.3).
 

@@ -78,8 +78,10 @@ pub(crate) enum Kind {
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
     Nothing,
-    /// A resend's refusal, logged with its code (`client-sessions.7`), or
-    /// a deriver's marked write's on any copy (`srchi-marks.6`).
+    /// A resend's refusal, logged with its code (`client-sessions.7`), a
+    /// deriver's marked write's on any copy (`srchi-marks.6`), or, with
+    /// code 60, a session's end in the group, on any copy (stage L,
+    /// `lapse.rs`), which raises no mark and keeps no answer.
     Refusal(u8),
     /// A call taken: the take record, an outcome with no change
     /// (`stream-numbers.5`). It names no place and no answer waits on it:

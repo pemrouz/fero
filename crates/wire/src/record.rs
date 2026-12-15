@@ -19,7 +19,8 @@
 //! (SHAPES 11.11 rule 2). Fields 5 to 7 are in every record of kinds 0 to 2.
 //!
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
-//! change, which is its key, then 1 a resent attempt's refusal and its code,
+//! change, which is its key, then 1 a resent attempt's refusal and its code
+//! (since V5-54 a session's end in a group among them, its first `lapsed`),
 //! 2 a remove of nothing, or 3 a call taken; 2 a bare mark, which has a mark
 //! and no change, only its output slot. 5 and 6 may be skipped: the read gives
 //! [`Body::Skipped`]. 3 (an expiry, slice 4), 4 (a system record, whose
@@ -90,7 +91,8 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// The change's type: bits 0 to 1 of a kind byte.
 const TYPE_BITS: u8 = 0b11;
 
-/// Outcome 1: a resent attempt's refusal, then its refusal code.
+/// Outcome 1: a resent attempt's refusal, then its refusal code; since
+/// V5-54 also a session's end in a group, code 60, on a first send too.
 const OUTCOME_REFUSAL: u8 = 1;
 /// Outcome 2: a remove of nothing.
 const OUTCOME_NOTHING: u8 = 2;
@@ -130,7 +132,8 @@ impl Numbers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// 1: a resent attempt's refusal, with its refusal code (SHAPES 11.7),
-    /// never 0, which means done.
+    /// never 0, which means done. Since V5-54 also a session's end in a
+    /// group: code 60, `lapsed`, logged on a first send too (SHAPES 5.2).
     Refusal(u8),
     /// 2: a remove of nothing.
     Nothing,

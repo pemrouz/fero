@@ -13,8 +13,13 @@
 //! **The order**, for each ask in turn:
 //! 1. the stream: an ask at or below its stream's mark at the log end is
 //!    a repeat, answered from its kept answer and never judged again
-//!    (`stream-numbers.4`, `.7`, `.8`); one whose number before is above
-//!    the mark is refused `gap` at once (`stream-numbers.6`);
+//!    (`stream-numbers.4`, `.7`, `.8`); then, since stage L, one of a
+//!    session that lapsed (`client-sessions.5`, `lapse.rs`): the first of a
+//!    session fed and not yet ended ends it, a refusal `lapsed` logged on a
+//!    first send too, and each later one is refused `lapsed` with no
+//!    record, resting on the log end (`client-sessions.9`); then one whose
+//!    number before is above the mark is refused `gap` at once
+//!    (`stream-numbers.6`);
 //! 2. what slice 1 leaves out, refused at once with [`LEFT_OUT`]: a count
 //!    of items not 1, a bit 6 that does not match the stream's bit 63, a
 //!    guard past `version`, an insert or an order step, a field path
@@ -54,7 +59,9 @@
 //! `moved` at once, as a write is (`slot-table.1`).
 //!
 //! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
-//! `bad-shape`): a first send's leaves no
+//! `bad-shape`; and since stage L `lapsed`, whose first refusal of a
+//! session is that session's end and is logged on a first send too, as
+//! step 1 says): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
