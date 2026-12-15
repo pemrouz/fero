@@ -115,7 +115,7 @@ interface Said {
 /** A red D-monitor: `monitor: D-<name>: ...`. */
 export class DeriveRed extends Error {}
 
-/** A source slot's restart point (D-done): the lowest mark over its joined outputs and home, which output holds it, and the record its done stream names (R5). */
+/** A source slot's restart point (D-done): by pick 2's rule, the record after the higher of the lowest mark's cursor and the done mark; which output holds the lowest mark, that mark, and the record its done stream names (R5). */
 interface Point { readonly s: number, readonly r: bigint, readonly last: number, readonly o: number, readonly m: bigint, readonly d: bigint }
 
 export class Derivation {
@@ -489,7 +489,11 @@ export class Derivation {
           at = o
         }
       }
-      out.push({ s, r: (low ?? 0n) >> 8n, last, o: at, m: low ?? 0n, d: done.get(s) ?? 0n })
+      // R5's amendment: the restart point is the record after pick 2's cursor, so a done mark
+      // raises it past an output whose bare mark was lost with its life.
+      const d = done.get(s) ?? 0n
+      const r = (low ?? 0n) >> 8n
+      out.push({ s, r: d > 0n && d + 1n > r ? d + 1n : r, last, o: at, m: low ?? 0n, d })
     }
     return out
   }
