@@ -773,7 +773,7 @@ const notRed = (view: SeedView, monitor: string, what: string): void => {
   }
 }
 
-test('M-move: after a subscription with a picture was sent away, a SUB with no cursor; after END retry, a SUB back to that server', () => {
+test('M-move: after a subscription with a picture was sent away, a SUB with no cursor; after END retry or backpressure or a lost link, a SUB back to that server', () => {
   const after = (put: (w: Watch, h: History) => void) => (w: Watch, h: History): void => {
     w.members = 3
     w.addresses.set(1, 'a')
@@ -813,4 +813,16 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 36; w.handed(1, frame(end(4, 142))); h.at = 37; w.sent(1, frame(sub(3, 0, [at(P3, 2)])))
   })
   notRed(seed({ frames: twice }), 'M-move', 'a record the client may have cleared')
+  // C9c's pick 6 as amended: a lost link and END backpressure leave the server as END retry does.
+  const lostBack = (address: string, members: number) => after((w, h) => {
+    w.members = members
+    w.addresses.set(3, address)
+    h.at = 30; w.down(1); h.at = 31; w.sent(3, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 40; w.sent(3, frame(end(3, ENDED)))
+  })
+  red(seed({ frames: lostBack('a', 3) }), 'M-move', /sub 3 went back to a, whose link it lost under sub 1, while 2 member\(s\) were not left/)
+  notRed(seed({ frames: lostBack('b', 3) }), 'M-move', 'a lost link, then another server')
+  notRed(seed({ frames: lostBack('a', 1) }), 'M-move', 'a lost link with one member')
+  const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
+  red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
 })

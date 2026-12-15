@@ -283,13 +283,14 @@ const cl7 = (v: SeedView): Trips => {
  * resource's group, selector, mode and key; one-time reads are left out, since their cursor is the
  * floor. (`.20`) After a subscription of it that had a picture ended by `END retry`, `backpressure`
  * or `moved`, or by its link's loss, the selection's next `SUB` carries a cursor: its places stay.
- * (`.18`) After one ended by `END retry` on a server, its next `SUB` goes to another, unless every
+ * (`.18`) After one ended by `END retry` or `backpressure` on a server, or by its link's loss (2.14
+ * pick 9; C9c's pick 6 as amended), its next `SUB` goes to another, unless every
  * member of the group may be among the servers the client left for it, a record the client clears
  * once it holds them all. The watch keeps a bound above that record: the server of each
  * subscription of the selection that ended, and of each link the client lost while the selection
  * had no subscription out, which its next one may have waited on. While the bound holds fewer than
  * the group's members, the client cannot have cleared its record, so a `SUB` back to the server
- * that said retry is red; once the bound holds them all, the selection is not held to it again.
+ * it just left is red; once the bound holds them all, the selection is not held to it again.
  * A SUB after the app ended its last link on the selection starts a new one, held to nothing
  * before it.
  */
@@ -333,8 +334,10 @@ const move = (w: Watch): void => {
     lost(was.left, last.end.at, s.at)
     // The client clears its record when it holds every member: past this, it may have.
     if (was.left.size >= w.members) was.open = false
-    if (was.open && w.members > 1 && last.end.by === 'server' && last.end.code === RETRY && from !== null && addressOf(s.link) === from) {
-      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} went back to ${from}, which ended sub ${last.sub} with END retry, while ${w.members - was.left.size} member(s) were not left`)
+    const leave = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE))
+    if (was.open && w.members > 1 && leave && from !== null && addressOf(s.link) === from) {
+      const why = last.end.by === 'link' ? 'whose link it lost' : `which ended sub ${last.sub} with END ${last.end.code === RETRY ? 'retry' : 'backpressure'}`
+      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} went back to ${from}, ${why}${last.end.by === 'link' ? ` under sub ${last.sub}` : ''}, while ${w.members - was.left.size} member(s) were not left`)
     }
   }
 }
