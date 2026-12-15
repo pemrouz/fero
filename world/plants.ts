@@ -41,7 +41,7 @@ const SITES_ALL = 62
 const BAR = 39
 
 /** A call's ids run on `methods` alone, and the lease's renew on `lapse` first (C9b's pick 4). */
-const configsOf = (id: string): string[] => {
+export const configsOf = (id: string): string[] => {
   if (id === 'methods.1' || id === 'stream-numbers.14') return ['methods']
   if (id === 'presence-rows.1') return ['lapse', 'base', 'churn']
   return ['base', 'churn', 'solo']
@@ -112,4 +112,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   return caught >= BAR ? 0 : 1
 }
 
-process.exitCode = await main(process.argv.slice(2))
+// Run as a command only: world/tally.ts reads SITES and configsOf.
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(ROOT, 'world', 'plants.ts')) {
+  process.exitCode = await main(process.argv.slice(2))
+}
