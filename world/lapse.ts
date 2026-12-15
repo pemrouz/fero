@@ -8,8 +8,9 @@
 //   the remove is in `#sessions`' log, in a batch whose writer time is at or before the end's. The
 //   world's servers read one clock, and a batch's writer time never falls in its log, so a group's
 //   end sealed once the remove had committed and been fed carries a time at or past the remove's.
-// - `lapse-writer`: each lease row removed at most once, and on `lapse`, client 0's session that
-//   its stop let lapse removed by the seed's end.
+//   A write told `lapsed` has its session's end in its group's log.
+// - `lapse-writer`: each lease row removed at most once and never written after its remove, and
+//   on `lapse`, client 0's session that its stop let lapse removed by the seed's end.
 //
 // What it counts goes on the error stream: `lapse <config>: removed <n>, ended <n>, told lapsed
 // <n>`.
@@ -43,18 +44,20 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
   const removed = new Map<bigint, number>()
   for (const log of sessions) {
     for (const r of log.records) {
-      if (r.kind !== 'change' || r.value !== undefined) continue
+      if (r.kind !== 'change') continue
       const s = sessionOf(r.row)
       if (s === null) continue
-      if (removed.has(s)) throw new LapseRed(`monitor: lapse-writer: the lease of session ${hex(s)} removed twice in #sessions`)
-      removed.set(s, r.time)
+      if (removed.has(s)) throw new LapseRed(`monitor: lapse-writer: the lease of session ${hex(s)} ${r.value === undefined ? 'removed twice' : 'written after its remove'} in #sessions`)
+      if (r.value === undefined) removed.set(s, r.time)
     }
   }
   if (stopped !== null && !removed.has(stopped)) throw new LapseRed(`monitor: lapse-writer: client 0's session ${hex(stopped)}, stopped past its lease, was never removed`)
   // `after-lapse`, in each group.
   let ended = 0
+  const endsOf = new Map<string, Map<bigint, Rec>>()
   for (const log of logs) {
     const ends = new Map<bigint, Rec>()
+    endsOf.set(`${log.resource}/${log.group}`, ends)
     for (const r of log.records) {
       if (r.stream === null || r.kind === 'mark') continue
       const s = r.stream
@@ -81,6 +84,7 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
     if (log === undefined) throw new LapseRed(`monitor: after-lapse: no log of ${w.resource} group ${group}`)
     const landed = log.records.find((r) => r.kind === 'change' && r.slot === w.slot && r.stream === w.stream && BigInt(r.number as number | bigint) === w.number)
     if (landed !== undefined) throw new LapseRed(`monitor: after-lapse: client ${w.process}'s write to ${w.resource}/${w.row} was told lapsed and is record ${landed.at} of group ${group}'s log`)
+    if (endsOf.get(`${w.resource}/${group}`)?.has(w.stream) !== true) throw new LapseRed(`monitor: after-lapse: client ${w.process}'s write to ${w.resource}/${w.row} was told lapsed, and group ${group}'s log holds no end of session ${hex(w.stream)}`)
   }
   return { removed: removed.size, ended, told }
 }
