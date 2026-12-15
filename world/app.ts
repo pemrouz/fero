@@ -427,6 +427,8 @@ export class App {
   #second: { link: Link, called: boolean } | 'done' | null = null
   /** On `churn`, whether client 0 disconnected its whole link, leaving its link on row `p3`. */
   #wholeGone = false
+  /** On `churn`, client 0's second link on row `p3`, beside its first, so a run calls two links of one selection (C9c's pick 2). */
+  #twin: Link | null = null
 
   /**
    * On `churn`, client 0's links on `orders` (C9a's pick 4, retuned after its first runs): once its
@@ -438,6 +440,10 @@ export class App {
   #hold(d: Draw): void {
     if (this.#connect !== 'called') return
     const f = this.#opened.get('orders') as Opened
+    // A second link on row `p3` once the first has called: no SUB (`hold.1`), no draw (C9c's pick 2).
+    if (this.#partConnect === 'called' && this.#twin === null) {
+      this.#twin = (f.data as Record<string, { connect(fn: (value: unknown, c: Commit) => void): Link }>)[PART_LINK]?.connect(() => {}) ?? null
+    }
     if (this.#partConnect === 'none') this.#connectPart(f)
     else if (this.#partConnect !== 'called') return
     else if (this.#second === null) {

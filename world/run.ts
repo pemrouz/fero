@@ -25,7 +25,9 @@
 //       Each prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5; C9a's
 //       pick 4) summed over its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`.
 //       And CL1 to CL3's counts (the client's 5.5; C9a): one frame a link a turn, each attempt
-//       encoded once, and one SUB a group, as checks of the seed.
+//       encoded once, and one SUB a group, as checks of the seed; since C9c (its 2.21 picks 2
+//       and 3) CL3's lane() calls and commit objects a run and CL6's trips for a held row too,
+//       from the client's own counts.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -593,6 +595,11 @@ export class Runner {
       // since C7 the lease's register and renews too, which no app made (client DESIGN 2.19 pick 10).
       const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
+      // CL3's lane calls and commit objects a run, and CL6, from the client's own counts (C9c's picks 2 and 3).
+      const f = p.client.folds
+      if (f.lanes !== f.runs) throw new Red(`tick ${this.#tick}`, `monitor: CL3: client ${p.at} made ${f.lanes} lane() calls for ${f.runs} runs`)
+      if (f.made !== f.delivered) throw new Red(`tick ${this.#tick}`, `monitor: CL3: client ${p.at} made ${f.made} commit objects for ${f.delivered} runs handed to links`)
+      if (f.heldTrips !== 0) throw new Red(`tick ${this.#tick}`, `monitor: CL6: client ${p.at} made ${f.heldTrips} trips for a get of a row it held`)
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }
