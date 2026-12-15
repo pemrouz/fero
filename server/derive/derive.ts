@@ -250,6 +250,7 @@ export class Loop implements Runner {
       taken: () => this.#orStop(local.taken()).then((x) => {
         if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
       }),
+      fresh: () => local.fresh(),
     }
   }
 
@@ -358,14 +359,30 @@ export class Loop implements Runner {
     return refused(code, this.#o.source.name, { detail: `the server ended the deriver's subscription, code ${end.code}` })
   }
 
-  /** `END expired` (2.7): the marks read again, then a jump, or a stop for good. */
+  /**
+   * `END expired` (2.7): the marks read again, then a jump, or a stop for good. A read below the
+   * cut is made again once a fresh point of the target is reached, since this server's copies may
+   * lag (R5, pick 4; 7.2 item 2); a point not reached ends the life as a failure.
+   */
   async #expired(end: End): Promise<Restart | Again> {
     // Off, it stops at once: the marks are not read again.
     if (!rule('derive-loop.6', () => true, false)) return this.#stopExpired()
-    const got = await this.#start()
+    let got = await this.#start()
     if (got === 'stopped' || got === 'again') return got
     const cut = end.earliest ?? []
-    const past = cut.every(({ slot, at }) => (got.cursors.get(slot) ?? 0n) >= BigInt(at.seq))
+    const at = (r: Restart): boolean => cut.every(({ slot, at }) => (r.cursors.get(slot) ?? 0n) >= BigInt(at.seq))
+    // Off, a read below the cut stops for good, though the copies it came from may lag.
+    if (!at(got) && rule('derive-loop.6', () => true, false)) {
+      const reached = await this.#orStop(this.#o.local.fresh())
+      if (reached === 'stopped') return 'stopped'
+      if (!reached) {
+        this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} ended a life: no fresh point of ${this.#o.target.name} to read its marks at; the next starts from its marks`)
+        return 'again'
+      }
+      got = await this.#start()
+      if (got === 'stopped' || got === 'again') return got
+    }
+    const past = at(got)
     if (past) {
       // Off, it stops even at or past the earliest kept record.
       return rule('derive-loop.7', () => true, false) ? got : this.#stopExpired()

@@ -17,7 +17,7 @@ import { MESSAGE_HEAD } from '../../../client/src/codec/frame.ts'
 import { versionText } from '../../../client/src/codec/version.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { type Groups, server } from './groups.ts'
-import { namePart, partitionOf, sid } from '../issue.ts'
+import { hid, namePart, partitionOf, sid } from '../issue.ts'
 import { claimRow, homeSlot } from '../marks.ts'
 import { type Entry, type Loop, PAUSE_MS, options, start } from '../derive.ts'
 import { type Fed, type Feed } from '../reader.ts'
@@ -342,6 +342,7 @@ test('expired: the marks are read again; at or past the earliest kept record the
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
   assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
+  assert.ok(!w.g.log.includes('fresh'), 'past the cut at the first read: no fresh point (R5, pick 4)')
   assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
   assert.equal(w.loop.counts.expired, 0)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -619,7 +620,46 @@ test('a deriver stopped, then started again under its name on the same client, t
   assert.ok(await settled(again.stop()))
 })
 
-// ---- R5: the done stream (the page's 6.5, pick 2) ----
+// ---- R5: the done stream and the fresh read before a stop (the page's 6.5, picks 2 and 4) ----
+
+test('expired: a read below the cut is made again at a fresh point of the target; a done mark there past the cut, it jumps (derive-loop.6, .7; R5)', async () => {
+  const runs: string[] = []
+  const w = await world((e) => { runs.push(e.version) }, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  // The twin ran records 3 to 6, each write of them answered, and its done mark landed; this
+  // server's copy applies it only by the point.
+  w.g.points.push(() => {
+    w.g.marks.push({ slot: HOME, stream: hid(H, SA0), mark: 6n * 256n + 255n })
+    return true
+  })
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 6 } }] })
+  await go(w, 10)
+  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'one fresh point')
+  assert.equal(w.loop.counts.expired, 0, 'no stop')
+  assert.equal(w.loop.counts.jumps, 1)
+  const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
+  assert.deepEqual(cursorOf(g0), [[SA0, 6]], 'the done mark\'s record, not the one before it')
+  w.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, 3), set(A0, 4), set(A0, 5), set(A0, 6), set(A0, 7)])
+  await go(w, 6)
+  assert.deepEqual(runs, [versionText(0, 7)], 'record 6 is done: it does not run again')
+  await w.loop.stop()
+})
+
+test('expired: a fresh point not reached ends the life as a failure: a pause, then a life from the marks, not a stop (R5, pick 4)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  w.g.points.push(false)
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.loop.counts.expired, 0, 'no stop on a read that may lag')
+  assert.match(w.said[w.said.length - 1] as string, /no fresh point of totals/)
+  assert.equal(w.loop.counts.lives, 1)
+  assert.ok(!(await settled(w.loop.done)), 'still running')
+  pause(w)
+  await go(w, 10)
+  assert.equal(w.loop.counts.lives, 2, 'a life from the marks after the pause')
+  await w.loop.stop()
+})
 
 test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them (R5, pick 2)', async () => {
   const runs: string[] = []

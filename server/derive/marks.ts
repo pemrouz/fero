@@ -46,6 +46,12 @@ export interface Local {
   rows(partition: string): Iterable<readonly [string, unknown]>
   /** Resolves after the next take, when the rows may have moved; rejects once the life stops, which ends the start. */
   taken(): Promise<void>
+  /**
+   * A fresh point of the target (call 9; the server page's 2.13): true once this server's copies
+   * have applied what each of its groups had committed at the call, false if not reached (R5,
+   * pick 4).
+   */
+  fresh(): Promise<boolean>
 }
 
 /** What a life's start gives the loop. */

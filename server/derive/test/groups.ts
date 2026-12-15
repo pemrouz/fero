@@ -24,6 +24,8 @@ export class Groups {
   readonly log: string[] = []
   /** Codes the next writes are refused with, in order, before any guard is judged; a 0 is judged as usual. */
   codes: number[] = []
+  /** What each fresh point gives, in order, reached or not; a function runs at the point first, as a copy that catches up. Reached once none is left. */
+  points: (boolean | (() => boolean))[] = []
   #epoch = 0
   #seq = 0
   #waiters: (() => void)[] = []
@@ -40,6 +42,11 @@ export class Groups {
       row: (p, row) => this.applied.get(key(p, row)) ?? null,
       rows: (p) => [...this.applied].filter(([k]) => k.startsWith(`${p}\n`)).map(([k, r]) => [k.slice(p.length + 1), r.value] as const),
       taken: () => new Promise<void>((resolve) => { this.#waiters.push(resolve) }),
+      fresh: () => {
+        this.log.push('fresh')
+        const p = this.points.shift() ?? true
+        return Promise.resolve(typeof p === 'function' ? p() : p)
+      },
     }
   }
 
