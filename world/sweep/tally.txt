@@ -108,7 +108,7 @@ client subscribe.31: caught; rust: table flow plants.rs, seed -
 client subscribe.32: caught; rust: table flow plants.rs, seed -
 client subscribe.37: caught, by a seed; rust: table flow plants.rs, seed churn: churn seed 2, monitor: M-flow: client 3: link 1 sub 0: a picture's part of 3 rows in 45 by; ts: table client/test/bite.ts, seed churn: churn seed 2, monitor: M-flow: client 3: link 1 sub 0: a picture's part of 3 rows in 45 by
 client subscribe.41: caught, by a seed; rust: table flow plants.rs, seed base: base seed 1, monitor: M-time: client 3: link 0 sub 0: a run's time is 0, its batch's write; ts: table client/test/bite.ts, seed base: base seed 1, monitor: M-time: client 3: link 0 sub 0: a run's time is 0, its batch's write
-client subscribe.42: NOT caught; ts: table -, seed -
+client subscribe.42: caught; ts: table client/test/bite.ts, seed -
 client write-surface.1: caught; ts: table client/test/bite.ts, seed -
 client write-surface.2: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: CL2: client 3 encoded 118 times for 47 attempts
 client write-surface.3: caught; ts: table client/test/bite.ts, seed -
@@ -136,9 +136,9 @@ recorder input-recorder.3: caught, by a seed; rust: table tape.rs rp3_input_reco
 recorder input-recorder.6: caught, by a seed; rust: table tape.rs rp4_input_recorder_6_off_bites, seed base: base seed 1, monitor: tape-calls: server 0 life 1: 226 calls made and 0 on the tape: call 
 page kernel: 33 of 33 caught, bar 29: met; 32 by seeds alone
 page server: 25 of 26 caught, bar 23: met; 21 by seeds alone; not caught: world.5 (J12: ctx.now() and ctx.id() are not built (7.2))
-page client: 55 of 56 caught, bar 48: met; 35 by seeds alone; not caught: subscribe.42 (ts: table -, seed -)
+page client: 56 of 56 caught, bar 48: met; 35 by seeds alone
 page deriver: 17 of 17 caught, bar 15: met; 10 by seeds alone
 page recorder: 4 of 4 caught, bar 4: met; 3 by seeds alone
 client sites: 39 of 62 caught by a seed, bar 39: met
 kernel lead-plants: T4: 33 of 33 switchable ids caught, 31 of them by a monitor in every part; the bar is 29: met
-ok tally: 134 of 136 caught, bar 116; 101 by seeds alone (136 switched ids counted)
+ok tally: 135 of 136 caught, bar 116; 101 by seeds alone (136 switched ids counted)
