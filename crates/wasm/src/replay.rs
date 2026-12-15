@@ -2,13 +2,15 @@
 //! server's tapes, and the fault seed's dial. Beside `full.rs`'s exports,
 //! on its buffers.
 //!
-//! - `full_replay(servers, seed_lo, seed_hi, server, every, ring_cap,
-//!   part_cap, queue_cap, first, lives, len) -> len` replays the input buffer's first `len`
+//! - `full_replay(config, seed_lo, seed_hi, server, every, ring_cap,
+//!   first, lives, len) -> len` replays the input buffer's first `len`
 //!   bytes, in `full_trace`'s layout: `lives` tapes, each a `u32` length
 //!   then its bytes, the first of life `first`, then the server's journal.
-//!   Node is made as the world makes it for a cluster of `servers`, the run
-//!   seed, `server` and each life, with `flow`'s ring cap `ring_cap`, part cap
-//!   `part_cap` and link queue cap `queue_cap` (each 0 for `flow`'s own); the rule switched off is the instance's (`rule_off`).
+//!   Node is made as the world makes it for configuration `config` (its
+//!   index in `FullConfig::ALL`: its cluster and its `flow` dials), the run
+//!   seed, `server` and each life, with `flow`'s ring cap `ring_cap` unless
+//!   that is 0 (since the client's C9c; before, the cluster's size and the
+//!   ring cap alone); the rule switched off is the instance's (`rule_off`).
 //!   0 when every life replays the same, the inputs replayed, a `u64`, in
 //!   the output buffer; else the length of the text that names the first
 //!   difference there. A fault in Node traps.
@@ -21,6 +23,7 @@
 
 use crate::full::{with_io, with_world};
 use crate::whole;
+use sim::full::FullConfig;
 use sim::replay::{replay_server, At, Opts};
 use std::cell::RefCell;
 
@@ -28,6 +31,28 @@ thread_local! {
     /// Where a replay is. Boxed, so its address stays the instance's. R9's
     /// line view (`calls.rs`) writes here too.
     pub(crate) static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
+}
+
+/// What a replay makes each Node with: configuration `config`'s cluster
+/// and `flow` dials (an index in `FullConfig::ALL`), its ring cap
+/// `ring_cap` unless that is 0, the run's seed, the server and the tapes'
+/// spacing, and the rule switched off.
+pub(crate) fn opts(
+    config: u32,
+    seed: u64,
+    server: u32,
+    every: u32,
+    ring_cap: u32,
+    plant: Option<&'static str>,
+) -> Opts {
+    let name =
+        FullConfig::ALL.get(ix(config)).unwrap_or_else(|| panic!("full_replay: no configuration of index {config}"));
+    let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
+    let mut dials = cfg.dials();
+    if ring_cap != 0 {
+        dials.ring_cap = u64::from(ring_cap);
+    }
+    Opts { servers: cfg.servers, seed, server, every, dials, plant }
 }
 
 fn ix(n: u32) -> usize {
@@ -60,24 +85,19 @@ pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<&[u8]>, &[u8]) {
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn full_replay(
-    servers: u32,
+    config: u32,
     seed_lo: u32,
     seed_hi: u32,
     server: u32,
     every: u32,
     ring_cap: u32,
-    part_cap: u32,
-    queue_cap: u32,
     first: u32,
     lives: u32,
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
         let (tapes, journal) = split(bytes, lives);
-        let ring_cap = (ring_cap != 0).then_some(u64::from(ring_cap));
-        let part_cap = (part_cap != 0).then_some(u64::from(part_cap));
-        let queue_cap = (queue_cap != 0).then_some(u64::from(queue_cap));
-        let o = Opts { servers, seed: whole(seed_lo, seed_hi), server, every, ring_cap, part_cap, queue_cap, plant };
+        let o = opts(config, whole(seed_lo, seed_hi), server, every, ring_cap, plant);
         let r = AT.with_borrow_mut(|at| replay_server(&o, first, &tapes, journal, at));
         output.clear();
         match r {

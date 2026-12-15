@@ -139,10 +139,11 @@ pub struct FullConfig {
     pub scripted: bool,
     /// `flow`'s ring cap, in bytes, unless a dial sets another.
     pub ring_cap: u64,
-    /// `flow`'s part cap and link queue cap, in bytes (the client's page
-    /// 2.21, C9c's pick 9): its own but on `churn`.
+    /// `flow`'s part cap, link queue cap and frame budget, in bytes (the
+    /// client's page 2.21, C9c's pick 9): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
+    pub frame_budget: u64,
 }
 
 impl FullConfig {
@@ -172,6 +173,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        frame_budget: kernel::flow::FRAME_BUDGET,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -200,6 +202,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        frame_budget: kernel::flow::FRAME_BUDGET,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -245,12 +248,25 @@ impl FullConfig {
     /// `churn` (the client's page 2.18; 2.21, C9c's pick 9 as amended):
     /// `base`'s world with `flow`'s part cap at 24 bytes, above the world's
     /// largest row and below two, so a picture of two rows or more comes in
-    /// parts and no row is cut. It keeps `flow`'s own queue cap: one just
-    /// above two pictures held a whole for ever (the page's 7.2 item 22).
-    /// Its TypeScript clients churn; the Rust driver's clients run here as
-    /// on `base`.
-    pub const CHURN: FullConfig =
-        FullConfig { name: "churn", part_cap: 24, queue_cap: kernel::flow::QUEUE_CAP, ..FullConfig::BASE };
+    /// parts and no row is cut, and its frame budget at 4 KiB, so each
+    /// whole picture, its place 8 KB, goes in a frame of its own. It keeps
+    /// `flow`'s own queue cap: one just above two pictures held a whole for
+    /// ever (the page's 7.2 item 22). Its TypeScript clients churn; the Rust
+    /// driver's clients run here as on `base`.
+    pub const CHURN: FullConfig = FullConfig { name: "churn", part_cap: 24, frame_budget: 4 << 10, ..FullConfig::BASE };
+
+    /// `flow`'s dials as this configuration sets them; the past cap is
+    /// always `flow`'s own. A replay makes each Node with them.
+    #[must_use]
+    pub const fn dials(&self) -> Dials {
+        Dials {
+            ring_cap: self.ring_cap,
+            queue_cap: self.queue_cap,
+            part_cap: self.part_cap,
+            frame_budget: self.frame_budget,
+            past_cap: kernel::flow::PAST_CAP,
+        }
+    }
 
     /// The configurations, by name, in the WASM build's order.
     pub const ALL: [&'static str; 10] =
@@ -531,12 +547,7 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: Dials {
-                ring_cap: cfg.ring_cap,
-                part_cap: cfg.part_cap,
-                queue_cap: cfg.queue_cap,
-                ..Dials::default()
-            },
+            dials: cfg.dials(),
             plant: None,
             trap: vec![0; ix(TRAP_ROW * MAX_SERVERS)],
             every: Some(1),

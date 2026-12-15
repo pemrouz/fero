@@ -48,7 +48,10 @@
 //!   Node step; `rule_off(0)` switches every rule on. `full_readers(on)`
 //!   and `full_ring_cap(cap)`: the Rust driver's readers dial and `flow`'s
 //!   ring cap, for the seeds begun after. `full_heal_ticks(n)`: the heal's
-//!   calm ticks, for the seeds begun after.
+//!   calm ticks, for the seeds begun after. Since the client's C9c,
+//!   `full_flow_dial(config, which) -> bytes`: a configuration's `flow` dial, 0
+//!   the ring cap, 1 the part cap, 2 the link queue cap, 3 the frame
+//!   budget.
 //! - S4b's, for the seed under way: `full_reader_due(server, tick)` tells
 //!   `finish` what a driver in JavaScript did with a life's local readers:
 //!   the tick they fall due, or `0xffffffff` once made. `full_acked(len)`
@@ -615,6 +618,27 @@ pub extern "C" fn full_ring_cap(cap: u32) {
         f.ring_cap = Some(u64::from(cap));
         f.dial_all();
     });
+}
+
+/// One of `flow`'s dials as configuration `config` (its index in
+/// `FullConfig::ALL`) sets it, in bytes: 0 the ring cap, 1 the part cap, 2
+/// the link queue cap, 3 the frame budget (since the client's C9c: the
+/// world's checks read them here, not from a copy of their own).
+// SAFETY: the name `full_flow_dial` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
+    let k = usize::try_from(config).expect("a u32 fits a usize");
+    let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
+    let d = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration").dials();
+    let n = match which {
+        0 => d.ring_cap,
+        1 => d.part_cap,
+        2 => d.queue_cap,
+        3 => d.frame_budget,
+        _ => panic!("full: no dial {which}"),
+    };
+    u32::try_from(n).expect("a dial fits 32 bits")
 }
 
 /// The heal's calm ticks, for the seeds begun after.
