@@ -32,13 +32,16 @@ use wire::record::{Body, Outcome, MARK_STREAM};
 #[derive(Debug, Default)]
 pub(crate) struct Lapses {
     /// Whether any session was ever fed or ended here: the judge's one load
-    /// while none was.
+    /// while none was. Once one was, the check looks a session up in two
+    /// sets and in the short list of ends not yet applied.
     on: bool,
     /// The sessions whose lapse `#sessions` has committed, as Node fed them.
     fed: BTreeSet<u64>,
     /// The sessions whose end this copy has applied.
     applied: BTreeSet<u64>,
-    /// The sessions ended at the log end only, past the applied state.
+    /// The sessions ended at the log end only, past the applied state: an
+    /// end leaves it when this copy applies it, so it holds only the ends
+    /// not yet applied.
     end: Vec<u64>,
 }
 
@@ -93,10 +96,13 @@ impl Lapses {
         }
     }
 
-    /// This copy applied `session`'s end.
+    /// This copy applied `session`'s end: it moves to the applied layer.
     pub(crate) fn ended_applied(&mut self, session: u64) {
         self.on = true;
         self.applied.insert(session);
+        if let Some(at) = self.end.iter().position(|&s| s == session) {
+            self.end.swap_remove(at);
+        }
     }
 
     /// The log end goes back to the applied state.
@@ -112,5 +118,31 @@ pub(crate) fn ends(body: &Body<'_>) -> Option<u64> {
     match *body {
         Body::Outcome { outcome: Outcome::Refusal(LAPSED), numbers, .. } => Some(numbers.stream),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lapse, Lapses};
+
+    /// An end leaves the log end's list once applied, so the list holds
+    /// only the ends not yet applied and the check's walk of it stays short
+    /// over a term (found at L1's review: it grew by one an end).
+    #[test]
+    fn an_applied_end_leaves_the_log_end_s_list() {
+        let mut l = Lapses::default();
+        for s in 1..=100 {
+            l.feed(s);
+            l.ended_at_end(s);
+            l.ended_applied(s);
+        }
+        assert!(l.end.is_empty(), "{} ends left at the log end", l.end.len());
+        assert_eq!((l.of(1), l.of(100), l.of(101)), (Lapse::Ended, Lapse::Ended, Lapse::No));
+        // One not yet applied stays, and goes at a reset.
+        l.feed(101);
+        l.ended_at_end(101);
+        assert_eq!((l.end.len(), l.of(101)), (1, Lapse::Ended));
+        l.reset_end();
+        assert_eq!(l.of(101), Lapse::Fed);
     }
 }
