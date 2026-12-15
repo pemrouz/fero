@@ -41,3 +41,15 @@ test('D-done: a done mark below the lowest mark\'s record leaves the restart poi
   const [p] = d.points(source, target, new Map([[S, new Set([O])]]))
   assert.deepEqual(p, { s: S, r: 2n, last: 2, o: O, m: 512n, d: 1n })
 })
+
+test('D-bare: a done mark must rise on its stream within a life (R5\'s pick 7, chained)', () => {
+  const d = new Derivation(() => 0)
+  d.sent(0, hid(d.h, S), HOME, 2n * 256n + 255n, '1/1')
+  d.sent(0, hid(d.h, S), HOME, 3n * 256n + 255n, '1/1')
+  assert.equal(d.fault, null)
+  // Another life may start lower: its cursor came from what had landed.
+  d.sent(0, hid(d.h, S), HOME, 256n + 255n, '1/2')
+  assert.equal(d.fault, null)
+  d.sent(0, hid(d.h, S), HOME, 256n + 255n, '1/2')
+  assert.match(d.fault ?? '', /D-bare: server 0 sent a done mark of source slot 1785 at record 1 after one at record 1 in the same life: not chained/)
+})

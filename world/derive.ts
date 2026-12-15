@@ -162,6 +162,8 @@ export class Derivation {
   readonly #recs = new Map<number, { readonly q: number, readonly outs: readonly Out[] }[]>()
   /** How many of `dones` a step's end has checked. */
   #donesSeen = 0
+  /** Each done stream's last number sent, by server, life and source slot (R5's pick 7, chained). */
+  readonly #chain = new Map<string, bigint>()
   /** The target's changes and outcomes on the name's streams, `<o>/<stream>/<number>`. */
   readonly #held = new Set<string>()
   /** The target's highest number at each output slot on each of the name's streams, `<o>/<stream>`. */
@@ -228,10 +230,19 @@ export class Derivation {
     if (JSON.stringify(before.outs) !== JSON.stringify(outs)) this.fault ??= `monitor: D-once: server ${at} ran record ${key} with other outputs than before`
   }
 
-  /** A life client's bare mark, as it goes (R4c's pick 7): its server, stream, output slot and number. */
-  sent(at: number, stream: bigint, o: number, number: bigint): void {
+  /**
+   * A life client's bare mark, as it goes (R4c's pick 7): its server, stream, output slot and
+   * number, and the life it went in (`life`: the server's life and its stream's, so one deriver
+   * life on one client). A done mark must rise on its stream within a life (R5's pick 7, chained).
+   */
+  sent(at: number, stream: bigint, o: number, number: bigint, life = ''): void {
     if (this.#isDone(stream)) {
-      this.dones.push({ at, s: Number(stream & 0xfffn), o, q: number >> 8n, event: ++this.#event, when: this.#now() })
+      const s = Number(stream & 0xfffn)
+      const key = `${at}/${life}/${s}`
+      const before = this.#chain.get(key)
+      if (before !== undefined && number <= before) this.fault ??= `monitor: D-bare: server ${at} sent a done mark of source slot ${s} at record ${number >> 8n} after one at record ${before >> 8n} in the same life: not chained`
+      this.#chain.set(key, number)
+      this.dones.push({ at, s, o, q: number >> 8n, event: ++this.#event, when: this.#now() })
       return
     }
     if (!this.#isOurs(stream)) return

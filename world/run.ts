@@ -881,7 +881,7 @@ export class Runner {
     const mark = c.mark.bind(c)
     c.mark = (at, stream, slot, number) => {
       const h = mark(at, stream, slot, number)
-      if (!(h instanceof FeroError)) d.sent(s.at, stream.id, slot, number)
+      if (!(h instanceof FeroError)) d.sent(s.at, stream.id, slot, number, `${s.life}/${stream.life}`)
       return h
     }
     const write = c.write.bind(c)
