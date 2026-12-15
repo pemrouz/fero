@@ -10,9 +10,11 @@
 // `fn`'s throw, a SUB the server ended, a batch that does not read, or a start that fails. It
 // closes its SUBs, stops its issuer, prints one line, and after a pause the next life starts
 // from the marks (`derive-loop.9`), so no output is lost. `END expired` is the one end with its
-// own path: the marks are read again at once (`derive-loop.6`); at or past the source's earliest
-// kept record the reader jumps there and goes on (`.7`), else it stops for good, never skipping
-// a record (`.8`). A name part another name holds stops it for good too.
+// own path: the marks are read again at once (`derive-loop.6`), and, if that read is below the
+// cut, again once a fresh point of the target is reached (R5), since this server's copies may
+// lag; a point not reached ends the life as a failure. At or past the source's earliest kept
+// record the reader jumps there and goes on (`.7`), else it stops for good, never skipping a
+// record (`.8`). A name part another name holds stops it for good too.
 //
 // No timer: the pause ends at the first tick at or past its end, and the shell ticks the loop.
 import { rule } from '../../client/src/rule.ts'
@@ -188,7 +190,9 @@ export class Loop implements Runner {
       }
       const got = await this.#expired(over.end)
       if (got === 'stopped') return
-      if (got === 'again') {
+      if (got === 'again' || got === 'failed') {
+        // A fresh point not reached ends the life as a failure (R5, pick 4), as `derive-loop.9` reads one.
+        failed = got === 'failed'
         await this.#sleep()
         continue
       }
@@ -362,9 +366,10 @@ export class Loop implements Runner {
   /**
    * `END expired` (2.7): the marks read again, then a jump, or a stop for good. A read below the
    * cut is made again once a fresh point of the target is reached, since this server's copies may
-   * lag (R5, pick 4; 7.2 item 2); a point not reached ends the life as a failure.
+   * lag (R5, pick 4; 7.2 item 2); a point not reached, or one that cannot be asked, ends the
+   * life as a failure (`'failed'`).
    */
-  async #expired(end: End): Promise<Restart | Again> {
+  async #expired(end: End): Promise<Restart | Again | 'failed'> {
     // Off, it stops at once: the marks are not read again.
     if (!rule('derive-loop.6', () => true, false)) return this.#stopExpired()
     let got = await this.#start()
@@ -373,11 +378,20 @@ export class Loop implements Runner {
     const at = (r: Restart): boolean => cut.every(({ slot, at }) => (r.cursors.get(slot) ?? 0n) >= BigInt(at.seq))
     // Off, a read below the cut stops for good, though the copies it came from may lag.
     if (!at(got) && rule('derive-loop.6', () => true, false)) {
-      const reached = await this.#orStop(this.#o.local.fresh())
+      let reached: boolean | 'stopped'
+      try {
+        reached = await this.#orStop(this.#o.local.fresh())
+      } catch (e) {
+        // A point the main thread refuses to ask (the target closed under the deriver, say) is
+        // not reached either: the life fails, and the next starts from its marks.
+        if (this.#stopping) return 'stopped'
+        this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} ended a life: no fresh point of ${this.#o.target.name}: ${message(e)}; the next starts from its marks`)
+        return 'failed'
+      }
       if (reached === 'stopped') return 'stopped'
       if (!reached) {
         this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} ended a life: no fresh point of ${this.#o.target.name} to read its marks at; the next starts from its marks`)
-        return 'again'
+        return 'failed'
       }
       got = await this.#start()
       if (got === 'stopped' || got === 'again') return got

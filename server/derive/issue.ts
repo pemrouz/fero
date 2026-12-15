@@ -19,8 +19,9 @@
 // hold the restart point back: only for a record `fn` has run, only to a slot with no write of
 // the slot's stream waiting, and when the reader is caught up or 64 records have run there.
 //
-// Done marks go at the same passes, caught up or once 64 records have run since the last, each
-// naming the latest record of its slot that is done, so a restart passes it (V5-53).
+// Done marks go at the same passes, caught up or once the record done is 64 past the slot's last
+// done mark this life sent (0 at its start), each naming the latest record of its slot that is
+// done, so a restart passes it (V5-53).
 //
 // Writes are not awaited by the loop. A refusal on the row, `conflict`, `absent-row` or a shape
 // check's `bad-shape`, is final and raises the mark: its handle rejects, and if nobody awaited

@@ -661,6 +661,35 @@ test('expired: a fresh point not reached ends the life as a failure: a pause, th
   await w.loop.stop()
 })
 
+test('expired: a fresh point the main thread refuses to ask ends the life as a failure too (R5\'s review)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  w.g.points.push(() => { throw new Error('the resource is not open') })
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.loop.counts.expired, 0, 'no stop')
+  assert.match(w.said[w.said.length - 1] as string, /no fresh point of totals: the resource is not open/)
+  assert.ok(!(await settled(w.loop.done)), 'still running, not ended by a fault')
+  pause(w)
+  await go(w, 10)
+  assert.equal(w.loop.counts.lives, 2, 'a life from the marks after the pause')
+  await w.loop.stop()
+})
+
+test('expired: stop() while a fresh point is awaited ends the loop at once, with no stop for good (R5\'s review)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  w.g.points.push(() => new Promise<boolean>(() => undefined))
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'the point is asked')
+  assert.ok(!(await settled(w.loop.done)), 'it waits for the point')
+  await w.loop.stop()
+  assert.ok(await settled(w.loop.done), 'stopped')
+  assert.equal(w.loop.counts.expired, 0, 'not a stop for good')
+  assert.equal(w.g.log.filter((x) => x === 'marks').length, 2, 'no read after the stop')
+})
+
 test('a life\'s done marks go on its done stream once each write is answered, and the next life starts past them (R5, pick 2)', async () => {
   const runs: string[] = []
   const w = await world((e, x) => {
