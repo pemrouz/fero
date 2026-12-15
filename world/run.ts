@@ -69,6 +69,7 @@ import { otherRows, porcupine } from './porcupine.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
+import { LapseRed, type LapseCounts, checkLapse } from './lapse.ts'
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
 import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
@@ -266,6 +267,10 @@ interface Counts {
   items: number, takeBytes: number, kinds: number[]
   /** Since S5c: fresh points asked, reached and not reached (server/DESIGN.md 2.13), and read states dropped as another life's, from the world's counts 7 to 10. */
   fresh: number[]
+  /** Since S5b: lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12, pick 13). */
+  lapse: LapseCounts
+  /** Since S5b: the steps client 0's stop passed over on `lapse`. */
+  stopped: number
 }
 
 /** A red seed: the tick it reached and the first red check's text. */
@@ -311,7 +316,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0] }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, stopped: 0 }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -468,9 +473,11 @@ export class Runner {
    */
   async load(): Promise<void> {
     if (this.#o.clients !== 'typescript') return
-    this.#endpointClass = (await import('./endpoint.ts')).Endpoint
+    const endpoint = await import('./endpoint.ts')
+    this.#endpointClass = endpoint.Endpoint
     const { Client } = await import('../client/src/client.ts')
-    this.#makeClient = (o) => new Client({ ...o, project: PROJECT })
+    // A server life's client renews its lease as the world's clients do (S5b's pick 11).
+    this.#makeClient = (o) => new Client({ sessionMs: endpoint.SESSION_MS, ...o, project: PROJECT })
   }
 
   /** One seed: its line, or a Red. */
@@ -660,6 +667,15 @@ export class Runner {
     }
     try {
       const trips = checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+      // S5b's pick 13: `after-lapse` and `lapse-writer`, over `#sessions`' logs and every other group's.
+      const sessions = [0, 1].map((g) => readLog('#sessions', resourceId(PROJECT, '#sessions'), g, this.sim.log('#sessions', g)))
+      const stop = this.#endpoints[0]?.stop ?? null
+      if (config === 'lapse' && stop === null) throw new Red(`tick ${this.#tick}`, 'monitor: lapse-writer: client 0 never stopped')
+      const lapse = checkLapse(sessions, [...folds.values()].flatMap((f) => f.logs), this.#history, stop?.session ?? null)
+      this.counts.lapse.removed += lapse.removed
+      this.counts.lapse.ended += lapse.ended
+      this.counts.lapse.told += lapse.told
+      for (const p of this.#endpoints) this.counts.stopped += p.stopped
       this.counts.trips += trips.calls
       this.counts.still += trips.still
       this.counts.stillCopies += trips.copies
@@ -675,7 +691,7 @@ export class Runner {
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
-      if (e instanceof DeriveRed) throw new Red(`tick ${this.#tick}`, e.message)
+      if (e instanceof DeriveRed || e instanceof LapseRed) throw new Red(`tick ${this.#tick}`, e.message)
       throw e
     }
   }
@@ -689,6 +705,8 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
+    // On `lapse`, not while client 0 is stopped: what the world filed for it waits for its stop's end.
+    if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
     // `run-writes` (S7a): once the world has settled and no Node holds an ask open, a handler's
     // write of a live life not yet ended never will: a run hands each down at its step's end.
     if (this.sim.openAsks() === 0) {
@@ -797,7 +815,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
-        p.app.writeInHeal = this.#healing && this.#config !== 'solo' && !this.#endpoints.some((q) => q.app.hasDone())
+        p.app.writeInHeal = this.#healing && this.#config !== 'solo' && (!this.#endpoints.some((q) => q.app.hasDone()) || p.stopOwed)
         p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {
@@ -1034,7 +1052,7 @@ const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   return false
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh] })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse } })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
@@ -1144,6 +1162,16 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     }
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
     if (config === 'methods' && o.every !== null && o.clients === 'typescript') process.stderr.write(callsLine(config, r.calls.counts, calls))
+    if (o.clients === 'typescript') {
+      const l = (k: keyof LapseCounts): number => r.counts.lapse[k] - before.lapse[k]
+      process.stderr.write(`lapse ${config}: removed ${l('removed')}, ended ${l('ended')}, told lapsed ${l('told')}\n`)
+      // S5b's pick 13: with `--reach`, `lapse` fails when it removed no lease or ended no session.
+      if (config === 'lapse' && o.reach && !red && green > 0 && (l('removed') === 0 || l('ended') === 0)) {
+        console.log(`FAIL lapse ${config}: ${l('removed') === 0 ? 'no lease removed' : 'no session ended'} in ${green} seeds`)
+        red = true
+        code = 1
+      }
+    }
     if (CONFIG[config].points === true && o.clients === 'typescript') {
       const f = (k: number): number => (r.counts.fresh[k] ?? 0) - (before.fresh[k] ?? 0)
       process.stderr.write(`fresh ${config}: asked ${f(0)}, reached ${f(1)}, not ${f(2)}, another life's ${f(3)}\n`)

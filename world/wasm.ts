@@ -15,9 +15,10 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 /**
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
  * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c). `churn`, since the
- * client's C9a, has none of its own: it runs `base`'s world (`rustIndex`).
+ * client's C9a, and `lapse`, since the server's S5b, have none of their own: each runs `base`'s
+ * world (`rustIndex`).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'lapse'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -52,6 +53,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, the Rust half's own (`world`), whose
   // apps also remove rows and write a row again before its last write's answer.
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
+  // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
+  // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
+  lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
 }
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */

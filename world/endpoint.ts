@@ -7,7 +7,7 @@
 // dials, the frames, the closes. A frame the client cannot read is a fault, and the seed is red.
 // Each frame on the client's own links, sent or handed, and each link's loss, also go to the
 // client's watch (`watch.ts`; client DESIGN 2.16 pick 7), a frame handed before the client reads it.
-import { Client } from '../client/src/client.ts'
+import { Client, SESSIONS } from '../client/src/client.ts'
 import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
 import { App, Draw } from './app.ts'
@@ -16,8 +16,29 @@ import { Watch } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
-/** The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10). */
-const SESSION_MS = 1_500
+/**
+ * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10),
+ * and, since the server's S5b, each server life's client's too (server DESIGN 2.12, pick 11).
+ */
+export const SESSION_MS = 1_500
+
+/**
+ * The `lapse` configuration's stop (server DESIGN 2.12, S5b's pick 12): client 0 takes no tick and
+ * no delivery for `session.ms`, the world's election timeout of 10 ms and 200 ms more, so its lease
+ * lapses while it is stopped. It stops at the first of its steps at or past a tick drawn in [20,
+ * 300), within the world's 400 ticks of chaos, at which a write of its app is open and no ask of
+ * its lease is: a register or renew in flight would commit in the stop and move the lease's end
+ * past it. A client 0 whose opens resolve only in the heal has made no write by then, so on
+ * `lapse` it writes on in the heal until its stop begins. (Both found at S5b2's first run.)
+ */
+export const STOP_MS = SESSION_MS + 10 + 200
+
+/** Where the stop's tick is drawn: [STOP_FROM, STOP_FROM + STOP_SPAN). */
+const STOP_FROM = 20
+const STOP_SPAN = 280
+
+/** Client 0's stop on `lapse`: when it began and ends, and the session it held. */
+export interface Stop { readonly from: number, readonly to: number, readonly session: bigint }
 
 /** sim's `mix`: splitmix64's output step. */
 export const mix = (x: bigint): bigint => {
@@ -54,6 +75,13 @@ export class Endpoint {
   events = 0
   /** The delivery steps this endpoint had. */
   delivers = 0
+  /** On `lapse`, client 0's: the tick its stop may start at, and the stop once it started. */
+  readonly #stopAt: number | null
+  stop: Stop | null = null
+  /** The steps the stop passed over. */
+  stopped = 0
+  /** Whether a stop is drawn for this client and has not begun: on `lapse` it writes on in the heal until it begins. */
+  get stopOwed(): boolean { return this.#stopAt !== null && this.stop === null }
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
   constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History) {
@@ -87,6 +115,8 @@ export class Endpoint {
     // On `churn`, its removes and second writes draw from a fourth (C9a's pick 2), so `base`'s keep theirs.
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn)
+    // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
+    this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
   }
 
@@ -97,6 +127,10 @@ export class Endpoint {
    */
   step(kind: number, at: number, now: number, tick: number, healing: boolean): void {
     if (at !== this.at) throw new Error(`world: a step of endpoint ${at} went to endpoint ${this.at}`)
+    if (this.#stops(tick)) {
+      this.stopped++
+      return
+    }
     useClient(this.client)
     try {
       if (kind === DELIVER) this.delivers++
@@ -108,6 +142,22 @@ export class Endpoint {
     } finally {
       useClient(null)
     }
+  }
+
+  /**
+   * Whether this step falls in the stop: no event is taken and no tick, so what the world filed for
+   * the client waits in it until the stop ends.
+   */
+  #stops(tick: number): boolean {
+    if (this.stop === null) {
+      if (this.#stopAt === null || tick < this.#stopAt) return false
+      // A register or renew in flight would commit while it is stopped and move its lease's end
+      // past the stop's, so the stop waits for its answer (S5b2, found at the first run).
+      const open = this.client.open.some((a) => a.kind === 'write' && a.resource !== SESSIONS)
+      if (!open || this.client.open.some((a) => a.resource === SESSIONS)) return false
+      this.stop = { from: tick, to: tick + STOP_MS, session: this.client.session.id }
+    }
+    return tick < this.stop.to
   }
 
   /** The events the world filed for this client, each to the client or the scripted links. */

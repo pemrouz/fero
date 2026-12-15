@@ -418,6 +418,9 @@ export class ServerApp {
       const code = e instanceof FeroError ? e.code : String(e)
       const outcome = e instanceof FeroError ? e.outcome : '?'
       w.answer = { done: false, code, outcome }
+      // A life's lapse is a client's (server DESIGN 2.12, S5b pick 11): its writes go on to their
+      // own answers, and a write its group judged after the session's end is told `lapsed`.
+      if (code === 'lapsed' && outcome === 'refused') return
       if (want !== 'destroyed' || code !== 'destroyed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'destroyed, refused'}`
     })
   }
