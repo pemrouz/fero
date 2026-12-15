@@ -78,6 +78,13 @@ export class Lease {
   }
 
   /**
+   * When the next renew is due, on the client's clock, or null while none is (one is out, or the
+   * lease is off): what a shell that steps the client only when asked steps it at (the server's
+   * S5b, pick 11).
+   */
+  get due(): number | null { return this.#on && !this.#out ? this.#due : null }
+
+  /**
    * At the client's tick: the write due now, if one is (pick 4): a renew; or, where no register
    * of this session got its `done`, a register (`version` null), which the client gives a new
    * session first, since a register names a session never registered before (C7's review).

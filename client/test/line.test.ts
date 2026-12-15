@@ -99,3 +99,24 @@ test('a HELLO on the line is a fault of the line link, though it names the proje
   assert.equal(faults[0]?.link, link)
   assert.match(String((faults[0]?.e as Error).message), /a HELLO on the line/)
 })
+
+test('the line client holds a lease only when asked, and says when its next renew is due (server DESIGN 2.12, S5b pick 11)', () => {
+  for (const lease of [false, true]) {
+    const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, sessionMs: 1_500, ...(lease ? { lease } : {}) })
+    c.hold(c.resource('orders', ['line']))
+    const first = drained(c)
+    const link = (first.asks[0] as { link: number }).link
+    c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+    const writes = drained(c).asks.filter((a) => a.ask.kind === 'write')
+    assert.equal(writes.length, lease ? 1 : 0, lease ? 'the register, beside the open' : 'no lease on the line unless asked')
+    assert.equal(c.due(), null, 'no renew is due while the register is out')
+    if (!lease) continue
+    c.deliver(link, frameOf(answerBytes({ ...answer((writes[0] as { ask: Ask }).ask), version: { epoch: 0, seq: 1 } })))
+    assert.equal(c.due(), 500, 'the renew is due a third of session.ms after the done')
+    c.tick(499)
+    assert.equal(drained(c).asks.length, 0)
+    c.tick(500)
+    assert.equal(drained(c).asks.filter((a) => a.ask.kind === 'write').length, 1, 'the renew goes when due')
+    assert.equal(c.due(), null, 'and none is due while it is out')
+  }
+})

@@ -145,8 +145,9 @@ export interface ClientOptions {
    */
   sessionMs?: number
   /**
-   * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. The line
-   * has none until S5b (pick 8).
+   * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. On the
+   * line, off unless true: a server life's client asks for one (the server page's 2.12, S5b's
+   * pick 11); a client of its own for a call's replay does not.
    */
   lease?: boolean
 }
@@ -239,7 +240,8 @@ export class Client {
       moved: (res) => { this.#settle(res) },
     }
     this.#line = null
-    this.#lease = opts.line === true || opts.lease === false ? null : new Lease(opts.sessionMs ?? SESSION_MS)
+    const lease = opts.line === true ? opts.lease === true : opts.lease !== false
+    this.#lease = lease ? new Lease(opts.sessionMs ?? SESSION_MS) : null
     if (opts.line === true) {
       const link = new Link(this.#nextLink++, LINE, this.project, false)
       link.state = 'up'
@@ -741,6 +743,12 @@ export class Client {
       this.#poke()
     }
   }
+
+  /**
+   * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
+   * client only on a wake ticks it then too (the server page's 2.12, S5b's pick 11).
+   */
+  due(): number | null { return this.#lease?.due ?? null }
 
   /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
   tick(now: number): void {
