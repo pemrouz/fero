@@ -281,41 +281,58 @@ const cl7 = (v: SeedView): Trips => {
  * floor. (`.20`) After a subscription of it that had a picture ended by `END retry`, `backpressure`
  * or `moved`, or by its link's loss, the selection's next `SUB` carries a cursor: its places stay.
  * (`.18`) After one ended by `END retry` on a server, its next `SUB` goes to another, unless every
- * member of the group is among the servers it may have left: those of every subscription of it
- * the server or the client ended, and of every link the client lost since its first `SUB`. That
- * set holds every server the client's own record of left ones can hold, so a red is sure. A SUB
- * after the app ended its last link on the selection starts a new one, held to nothing before it.
+ * member of the group may be among the servers the client left for it, a record the client clears
+ * once it holds them all. The watch keeps a bound above that record: the server of each
+ * subscription of the selection that ended, and of each link the client lost while the selection
+ * had no subscription out, which its next one may have waited on. While the bound holds fewer than
+ * the group's members, the client cannot have cleared its record, so a `SUB` back to the server
+ * that said retry is red; once the bound holds them all, the selection is not held to it again.
+ * A SUB after the app ended its last link on the selection starts a new one, held to nothing
+ * before it.
  */
 const move = (w: Watch): void => {
   const subs = w.subs.filter((s) => s.selector !== ONE_READ)
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
   const addressOf = (link: number): string | null => w.addresses.get(link) ?? null
-  const seen = new Map<string, Subscription[]>()
+  /** Each selection as it stands: its last SUB, the bound on the servers left, and whether the client may have cleared its record. */
+  const seen = new Map<string, { last: Subscription, left: Set<string>, open: boolean }>()
   // The app ended its last link on the selection between two SUBs: the second starts a new one.
   const anew = (s: Subscription, from: number): boolean =>
     w.appEnds.some((e) => e.at >= from && e.at <= s.at && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key))
+  /** The servers of the links lost from `from` to `to`, both in. */
+  const lost = (into: Set<string>, from: number, to: number): void => {
+    for (const d of w.downs) {
+      const a = addressOf(d.link)
+      if (a !== null && d.at >= from && d.at <= to) into.add(a)
+    }
+  }
   for (const s of subs) {
     const key = keyOf(s)
-    const was = seen.get(key) ?? []
-    const before = was.length > 0 && anew(s, (was.at(-1) as Subscription).at) ? [] : was
-    const last = before.at(-1)
-    if (last !== undefined && last.end !== null && last.end.at <= s.at) {
-      const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
-      if (sent && last.pictures.length > 0 && s.cursor.size === 0) {
-        throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which had a picture, was sent away (${last.end.by} ${last.end.code})`)
-      }
-      const from = addressOf(last.link)
-      if (last.end.by === 'server' && last.end.code === RETRY && from !== null && addressOf(s.link) === from && w.members > 1) {
-        const first = (before[0] as Subscription).at
-        const left = new Set<string>()
-        for (const b of before) if (b.end !== null && b.end.by !== 'link') left.add(addressOf(b.link) ?? '?')
-        for (const d of w.downs) if (d.at >= first && d.at <= s.at) left.add(addressOf(d.link) ?? '?')
-        left.delete('?')
-        if (left.size < w.members) throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} went back to ${from}, which ended sub ${last.sub} with END retry, while ${w.members - left.size} member(s) were not left`)
-      }
+    let was = seen.get(key)
+    if (was !== undefined && anew(s, was.last.at)) was = undefined
+    if (was === undefined) {
+      // A new selection: before its first SUB it may have waited on any link lost since the seed's start.
+      const left = new Set<string>()
+      const from = w.appEnds.filter((e) => e.at <= s.at && (e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key)).at(-1)?.at ?? 0
+      lost(left, from, s.at)
+      seen.set(key, { last: s, left, open: left.size < w.members })
+      continue
     }
-    before.push(s)
-    seen.set(key, before)
+    const last = was.last
+    was.last = s
+    if (last.end === null || last.end.at > s.at) continue
+    const sent = last.end.by === 'link' || (last.end.by === 'server' && (last.end.code === RETRY || last.end.code === BACKPRESSURE || last.end.code === MOVED))
+    if (sent && last.pictures.length > 0 && s.cursor.size === 0) {
+      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} on link ${s.link} went with no cursor after sub ${last.sub}, which had a picture, was sent away (${last.end.by} ${last.end.code})`)
+    }
+    const from = addressOf(last.link)
+    if (from !== null) was.left.add(from)
+    lost(was.left, last.end.at, s.at)
+    // The client clears its record when it holds every member: past this, it may have.
+    if (was.left.size >= w.members) was.open = false
+    if (was.open && w.members > 1 && last.end.by === 'server' && last.end.code === RETRY && from !== null && addressOf(s.link) === from) {
+      throw new MonitorRed('M-move', w.process, s.at, `sub ${s.sub} went back to ${from}, which ended sub ${last.sub} with END retry, while ${w.members - was.left.size} member(s) were not left`)
+    }
   }
 }
 

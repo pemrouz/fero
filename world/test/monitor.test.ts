@@ -765,4 +765,21 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   for (const [link, members] of [[2, 3], [1, 1]] as const) {
     notRed(seed({ frames: back(link, members) }), 'M-move', `link ${link}, members ${members}`)
   }
+  // The bound on the servers left: a link lost while the selection had no SUB out counts, so with
+  // two members both may be left and the client may have cleared its record; one lost while a SUB
+  // was out on another link does not count.
+  const waited = (down: number) => after((w, h) => { w.members = 2; w.addresses.set(3, 'b'); h.at = down; w.down(3); h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
+  notRed(seed({ frames: waited(30) }), 'M-move', 'a link lost while it waited')
+  // Before its first SUB the selection may have waited on a link lost then (the bound before this
+  // counted links lost from the first SUB on, and was red here).
+  notRed(seed({ frames: waited(0) }), 'M-move', 'a link lost before the first SUB')
+  red(seed({ frames: waited(20) }), 'M-move', /went back to a, which ended sub 1 with END retry, while 1 member\(s\) were not left/)
+  // Once the bound held every member, the selection is not held again: here link 2's server, then 1's.
+  const twice = after((w, h) => {
+    w.members = 2
+    h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))
+    h.at = 33; w.handed(2, frame(end(3, 142))); h.at = 34; w.sent(1, frame(sub(4, 0, [at(P3, 2)])))
+    h.at = 36; w.handed(1, frame(end(4, 142))); h.at = 37; w.sent(1, frame(sub(3, 0, [at(P3, 2)])))
+  })
+  notRed(seed({ frames: twice }), 'M-move', 'a record the client may have cleared')
 })
