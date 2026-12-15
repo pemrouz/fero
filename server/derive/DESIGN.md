@@ -215,13 +215,13 @@ The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client
 
 | Id | Site | Off form | Plant runs in | First catch | E-61 |
 |---|---|---|---|---|---|
-| `derive-loop.1` | `marks.ts`, `cursorOf(M)` | a record done at any `w` | `crash` | R-marks; D-once | K09 |
+| `derive-loop.1` | `marks.ts`, `cursorOf(M)`; since R5 also `issue.ts`, a done mark's record (6.5 pick 2) | a record done at any `w`; since R5 also a done mark names the last record run, its writes answered or not | `crash` | R-marks; D-once | K09 |
 | `derive-loop.2` | `derive.ts`: `const p = fn(e); await rule('derive-loop.2', () => p, undefined)` | `fn` not awaited | `base` | R-loop; D-lost | `read.fnret` (327 to 485 of 1,000) |
 | `derive-loop.3` | `issue.ts`, a refusal's handler | prints nothing | `base` | R-loop | none: `stop-refuse` holds |
 | `derive-loop.4` | `issue.ts`, the bare-mark pass | no bare marks | `base` | R-bare; D-done | `bare.send`, `no-bare` |
 | `derive-loop.5` | `issue.ts`, a bare mark's number | names the newest record queued, before `fn` ran it | `crash` | R-bare; D-bare | `bare.read`, K10 |
-| `derive-loop.6` | `derive.ts`, on `END expired` | stops at once, marks not read again | `cut` | R-loop; D-stop | `expire.stale` |
-| `derive-loop.7` | `derive.ts`, after reading the marks again | stops, even at or past the floor | `cut` | R-loop; D-stop | `resync.jump` |
+| `derive-loop.6` | `derive.ts`, on `END expired`; since R5 also its fresh read (6.5 pick 4) | stops at once, marks not read again; since R5 also no fresh point asked before a stop | `cut` | R-loop; D-stop | `expire.stale` |
+| `derive-loop.7` | `derive.ts`, after reading the marks again; since R5 also `marks.ts`, the done marks read (6.5 pick 2) | stops, even at or past the floor; since R5 also the done marks not read, so a cursor is the lowest mark's alone | `cut` | R-loop; D-stop | `resync.jump` |
 | `derive-loop.8` | `derive.ts`, below the floor | jumps to the floor | `cut-one` | R-loop; D-fold (no stop, and the skipped records' outputs are missing) | `expire.stop`, `skip-ahead` |
 | `derive-loop.9` | `derive.ts`, at a life's end | the next life starts where this one last read (K16) | `part` | R-loop; D-once | K16 |
 | `joined-slots.1` | `issue.ts`, a write to a new slot | the join sent, not awaited | `crash` | R-issue; D-lost | `marks-joined`'s joins |
@@ -468,6 +468,8 @@ Written 2026-12-15, before the model's change, before the code and before any ru
 6. *The plants.* 4.1's 17, each run by the runner's `--plant` on the configuration 4.1 names, seeds 1 to 20 (gate 17), and the server's tally for the deriver page (`node world/tally.ts`), which must read 17 of 17 as S8 read it. A plant that goes green on the new code is a finding, written here before any change to its catch.
 7. *The world's checks.* D-bare's order and the D-monitors that read a reader's streams learn the done stream: its marks are bare marks only, at home's slot, chained, each for a record its process had run with every write of it, and of the records of the slot it ran before, answered. A seed with a done stream's mark that is not so is red, and the monitors that judge a cursor (D-lost, D-stop) judge it by pick 2's rule. D-done, which the heal waits on, also holds each source slot's done mark at its last change record, so a deriver that has run everything says so.
 8. *Done when*: the model's bounds as pick 3 says, the planted mistakes at or past the bar; picks 5 and 6 green; the deriver's tests and bites (`server/test/derive-bite.ts`), the world's tests, the type checks, walls and clock lint; the touched gates; one review, then fixes.
+
+*R5's sites* (written before the plants' run, pick 6). R5's code marks three new sites with ids 4.1 already holds, so each plant's off form grows by the new site's, as 4.1's rows now say: `derive-loop.1` also at the done mark's record in `issue.ts`, `derive-loop.6` also at the fresh read, `derive-loop.7` also where `marks.ts` reads the done marks. Each new site's off form alone was run on the deriver's tests and went red there.
 
 *R5's amendment, after the first 1,000-seed run* (written before its fix). The run went red on 13 seeds of `derive` and `crash` before it was stopped, each at the heal: D-done read a slot's restart point from its lowest mark alone, by the rule before pick 2, where pick 7 judges a cursor by pick 2's rule. On `derive` seed 781 a life sent record 2's bare mark to an idle output slot and then its done mark for record 2; the done mark landed, the bare mark did not before the server crashed, and the next life, whose cursor was 2 by the done mark, had nothing of that slot to run, so nothing raised the output's mark again. That is pick 2's rule as written. D-done now reads a slot's restart point as the record after pick 2's cursor, as D-lost and D-stop do; its check that the done mark names the last change record stands. A world test holds both reads. The run starts again from seed 1 on the fixed code.
 
