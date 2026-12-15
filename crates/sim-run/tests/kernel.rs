@@ -571,9 +571,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // kernel's source holds and this list does not, or the other way, is
     // red too. A new copy stays green. Node's ids, in its own files, reach
     // no group table: each is pinned as turning none red, and bites in a
-    // switched copy of `tests/node.rs` or `tests/tape.rs` instead (the
-    // kernel's README, "Node, the tape and the links").
-    let node_only: [&str; 17] = [
+    // switched copy of `tests/node.rs`, `tests/tape.rs` or, since the
+    // server's S5b, `tests/sessions.rs` instead (the kernel's README, "Node,
+    // the tape and the links").
+    let node_only: [&str; 20] = [
         "client-sessions.14",
         "cluster-version.1",
         "input-recorder.1",
@@ -585,12 +586,15 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "links.3",
         "links.5",
         "main-wake.1",
+        "presence-rows.2",
+        "presence-rows.3",
         "route-forward.1",
         "route-forward.2",
         "route-forward.3",
         "slot-table.3",
         "subscribe.4",
         "subscribe.6",
+        "writer-time.6",
     ];
     // Stage L's ids: no world of the simulator feeds a lapse, so each is
     // pinned as turning no table red, and bites in a switched copy of
