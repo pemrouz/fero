@@ -58,6 +58,10 @@ pub struct Opts {
     pub every: u32,
     /// `flow`'s ring cap, or none for `flow`'s own.
     pub ring_cap: Option<u64>,
+    /// `flow`'s part cap and link queue cap, or none for `flow`'s own (the
+    /// client's page 2.21, C9c's pick 9: `churn` sets both).
+    pub part_cap: Option<u64>,
+    pub queue_cap: Option<u64>,
     /// The rule the run switched off in the Rust half, if any.
     pub plant: Option<&'static str>,
 }
@@ -245,7 +249,13 @@ fn replay_life(
     }
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
-    let dials = o.ring_cap.map_or_else(Dials::default, |ring_cap| Dials { ring_cap, ..Dials::default() });
+    let own = Dials::default();
+    let dials = Dials {
+        ring_cap: o.ring_cap.unwrap_or(own.ring_cap),
+        part_cap: o.part_cap.unwrap_or(own.part_cap),
+        queue_cap: o.queue_cap.unwrap_or(own.queue_cap),
+        ..own
+    };
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
@@ -422,6 +432,7 @@ mod tests {
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;
     use core::panic::AssertUnwindSafe;
+    use kernel::flow::{PART_CAP, QUEUE_CAP};
     use std::panic::catch_unwind;
     use wire::file::{Header, HEADER};
     use wire::journal::{kind, put_row, put_segment, Row, Segment};
@@ -447,7 +458,16 @@ mod tests {
     }
 
     fn opts(cfg: FullConfig, seed: u64, server: u32, readers: bool) -> Opts {
-        Opts { servers: cfg.servers, seed, server, every: 1, ring_cap: readers.then_some(1), plant: None }
+        Opts {
+            servers: cfg.servers,
+            seed,
+            server,
+            every: 1,
+            ring_cap: readers.then_some(1),
+            part_cap: (cfg.part_cap != PART_CAP).then_some(cfg.part_cap),
+            queue_cap: (cfg.queue_cap != QUEUE_CAP).then_some(cfg.queue_cap),
+            plant: None,
+        }
     }
 
     fn replay(o: &Opts, first: u32, tapes: &[Vec<u8>], journal: &[u8]) -> (Result<Result<u64, String>, String>, At) {

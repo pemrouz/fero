@@ -3,7 +3,7 @@
 //! `replay.rs`'s, on `full.rs`'s buffers.
 //!
 //! - `full_replay_lines(servers, seed_lo, seed_hi, server, every, ring_cap,
-//!   life, len) -> len` replays the input buffer's first `len` bytes, in
+//!   part_cap, queue_cap, life, len) -> len` replays the input buffer's first `len` bytes, in
 //!   `full_trace`'s layout with one tape, life `life`'s, then the server's
 //!   journal, with Node made as `full_replay` makes it. 0 when the life
 //!   replays the same, its line view in the output buffer
@@ -33,6 +33,8 @@ pub extern "C" fn full_replay_lines(
     server: u32,
     every: u32,
     ring_cap: u32,
+    part_cap: u32,
+    queue_cap: u32,
     life: u32,
     len: u32,
 ) -> u32 {
@@ -40,7 +42,9 @@ pub extern "C" fn full_replay_lines(
         let (tapes, journal) = split(bytes, 1);
         let tape = tapes.first().copied().unwrap_or_default();
         let ring_cap = (ring_cap != 0).then_some(u64::from(ring_cap));
-        let o = Opts { servers, seed: whole(seed_lo, seed_hi), server, every, ring_cap, plant };
+        let part_cap = (part_cap != 0).then_some(u64::from(part_cap));
+        let queue_cap = (queue_cap != 0).then_some(u64::from(queue_cap));
+        let o = Opts { servers, seed: whole(seed_lo, seed_hi), server, every, ring_cap, part_cap, queue_cap, plant };
         let r = AT.with_borrow_mut(|at| replay_lines(&o, life, tape, journal, at, output));
         match r {
             Ok(_) => 0,

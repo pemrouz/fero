@@ -139,6 +139,10 @@ pub struct FullConfig {
     pub scripted: bool,
     /// `flow`'s ring cap, in bytes, unless a dial sets another.
     pub ring_cap: u64,
+    /// `flow`'s part cap and link queue cap, in bytes (the client's page
+    /// 2.21, C9c's pick 9): its own but on `churn`.
+    pub part_cap: u64,
+    pub queue_cap: u64,
 }
 
 impl FullConfig {
@@ -166,6 +170,8 @@ impl FullConfig {
         heal_ticks: 300,
         scripted: true,
         ring_cap: kernel::flow::RING_CAP,
+        part_cap: kernel::flow::PART_CAP,
+        queue_cap: kernel::flow::QUEUE_CAP,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -192,6 +198,8 @@ impl FullConfig {
         heal_ticks: 300,
         scripted: false,
         ring_cap: kernel::flow::RING_CAP,
+        part_cap: kernel::flow::PART_CAP,
+        queue_cap: kernel::flow::QUEUE_CAP,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -234,9 +242,19 @@ impl FullConfig {
     /// runs here as `base` would with no scripted frames.
     pub const METHODS: FullConfig = FullConfig { name: "methods", scripted: false, ..FullConfig::BASE };
 
+    /// `churn` (the client's page 2.18; 2.21, C9c's pick 9 as amended):
+    /// `base`'s world with `flow`'s part cap at 24 bytes, above the world's
+    /// largest row and below two, so a picture of two rows or more comes in
+    /// parts and no row is cut. It keeps `flow`'s own queue cap: one just
+    /// above two pictures held a whole for ever (the page's 7.2 item 22).
+    /// Its TypeScript clients churn; the Rust driver's clients run here as
+    /// on `base`.
+    pub const CHURN: FullConfig =
+        FullConfig { name: "churn", part_cap: 24, queue_cap: kernel::flow::QUEUE_CAP, ..FullConfig::BASE };
+
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 9] =
-        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one"];
+    pub const ALL: [&'static str; 10] =
+        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn"];
 
     /// A configuration by its name.
     #[must_use]
@@ -251,6 +269,7 @@ impl FullConfig {
             "behind" => Some(FullConfig::BEHIND),
             "cut" => Some(FullConfig::CUT),
             "cut-one" => Some(FullConfig::CUT_ONE),
+            "churn" => Some(FullConfig::CHURN),
             _ => None,
         }
     }
@@ -413,6 +432,9 @@ pub struct Counters {
     pub fresh_not: u64,
     /// Read states dropped as another life's (S5c's review).
     pub fresh_stale: u64,
+    /// The most bytes any link's queue held in `flow`, over the lives
+    /// that ended (CL5; the client's page 2.21, C9c's pick 9).
+    pub flow_peak: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -509,7 +531,12 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: Dials { ring_cap: cfg.ring_cap, ..Dials::default() },
+            dials: Dials {
+                ring_cap: cfg.ring_cap,
+                part_cap: cfg.part_cap,
+                queue_cap: cfg.queue_cap,
+                ..Dials::default()
+            },
             plant: None,
             trap: vec![0; ix(TRAP_ROW * MAX_SERVERS)],
             every: Some(1),
@@ -525,6 +552,14 @@ impl FullWorld {
     /// Other dials for `flow`, from the next reset on: a test's small ring.
     pub fn set_dials(&mut self, dials: Dials) {
         self.dials = dials;
+    }
+
+    /// The most bytes any link's queue held in `flow` this seed, over every
+    /// life of every server, the lives still up among them (CL5).
+    #[must_use]
+    pub fn flow_peak(&self) -> u64 {
+        let up = self.servers.iter().filter_map(|s| s.node.as_ref()).map(|n| n.flow().counts().peak);
+        up.fold(self.counters.flow_peak, u64::max)
     }
 
     /// `flow`'s ring cap in bytes, for the lives to come: a small one has
@@ -2185,6 +2220,9 @@ impl World for FullWorld {
             }
         }
         let s = &mut self.servers[ix(server)];
+        if let Some(node) = &s.node {
+            self.counters.flow_peak = self.counters.flow_peak.max(node.flow().counts().peak);
+        }
         s.up = false;
         s.node = None;
         s.copies.clear();

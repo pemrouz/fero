@@ -29,7 +29,9 @@
 //!   `End` after each. `full_settled() -> 0 | 1`. `full_finish() ->
 //!   events` runs `finish`. `full_hash_lo/hi()`, and `full_count(which)`:
 //!   0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader
-//!   gains, as the native seed line prints them. `full_open_asks() -> n`:
+//!   gains, as the native seed line prints them; 11 the most bytes any
+//!   link's queue held in `flow` this seed, over every life (CL5, since
+//!   the client's C9c). `full_open_asks() -> n`:
 //!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
@@ -99,7 +101,7 @@ struct One {
 struct Full {
     /// One world a configuration, by its index in `FullConfig::ALL`, made
     /// when first begun.
-    worlds: [Option<One>; 9],
+    worlds: [Option<One>; FullConfig::ALL.len()],
     /// The configuration in use: the world that holds the trap table.
     current: usize,
     /// The last outside step, for `full_stand_in`.
@@ -175,7 +177,7 @@ impl Full {
 
 thread_local! {
     static FULL: RefCell<Full> = const { RefCell::new(Full {
-        worlds: [None, None, None, None, None, None, None, None, None],
+        worlds: [const { None }; FullConfig::ALL.len()],
         current: 0,
         last: None,
         healed: None,
@@ -515,7 +517,8 @@ pub extern "C" fn full_hash_hi() -> u32 {
 /// and the deriver's R4c reach counts, 5 crashes of a `totals` leader with
 /// a marked record past its commit, 6 `Past`s of `orders` given to local readers;
 /// and since S5c the fresh points, 7 asked, 8 reached, 9 not reached, and
-/// 10 read states dropped as another life's.
+/// 10 read states dropped as another life's; and since the client's C9c,
+/// 11, the most bytes any link's queue held in `flow` (CL5).
 // SAFETY: the name `full_count` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -534,6 +537,7 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             8 => c.fresh_reached,
             9 => c.fresh_not,
             10 => c.fresh_stale,
+            11 => f.one().exec.world().flow_peak(),
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")

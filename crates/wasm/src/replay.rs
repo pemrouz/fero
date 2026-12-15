@@ -3,12 +3,12 @@
 //! on its buffers.
 //!
 //! - `full_replay(servers, seed_lo, seed_hi, server, every, ring_cap,
-//!   first, lives, len) -> len` replays the input buffer's first `len`
+//!   part_cap, queue_cap, first, lives, len) -> len` replays the input buffer's first `len`
 //!   bytes, in `full_trace`'s layout: `lives` tapes, each a `u32` length
 //!   then its bytes, the first of life `first`, then the server's journal.
 //!   Node is made as the world makes it for a cluster of `servers`, the run
-//!   seed, `server` and each life, with `flow`'s ring cap `ring_cap` (0 for
-//!   `flow`'s own); the rule switched off is the instance's (`rule_off`).
+//!   seed, `server` and each life, with `flow`'s ring cap `ring_cap`, part cap
+//!   `part_cap` and link queue cap `queue_cap` (each 0 for `flow`'s own); the rule switched off is the instance's (`rule_off`).
 //!   0 when every life replays the same, the inputs replayed, a `u64`, in
 //!   the output buffer; else the length of the text that names the first
 //!   difference there. A fault in Node traps.
@@ -66,6 +66,8 @@ pub extern "C" fn full_replay(
     server: u32,
     every: u32,
     ring_cap: u32,
+    part_cap: u32,
+    queue_cap: u32,
     first: u32,
     lives: u32,
     len: u32,
@@ -73,7 +75,9 @@ pub extern "C" fn full_replay(
     with_io(len, |bytes, output, plant| {
         let (tapes, journal) = split(bytes, lives);
         let ring_cap = (ring_cap != 0).then_some(u64::from(ring_cap));
-        let o = Opts { servers, seed: whole(seed_lo, seed_hi), server, every, ring_cap, plant };
+        let part_cap = (part_cap != 0).then_some(u64::from(part_cap));
+        let queue_cap = (queue_cap != 0).then_some(u64::from(queue_cap));
+        let o = Opts { servers, seed: whole(seed_lo, seed_hi), server, every, ring_cap, part_cap, queue_cap, plant };
         let r = AT.with_borrow_mut(|at| replay_server(&o, first, &tapes, journal, at));
         output.clear();
         match r {
