@@ -80,15 +80,16 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
   }
 })
 
-test('crash seed 4: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
+test('crash seed 5: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
   // S5c's review: points are numbered from 1 in each life and the network carries Raft's
   // messages across a crash, so an answer to the last life's point 1 could reach this life's.
   // Each read index's context now carries its life, and the drive drops another life's. (Seed 3
-  // until the server's S5b, whose leases moved every seed's lines.)
+  // until the server's S5b, whose leases moved every seed's lines; seed 4 until the deriver's R5,
+  // whose done marks moved every line of a world with a deriver.)
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
-    await r.seed('crash', 4)
+    await r.seed('crash', 5)
     assert.ok(r.sim.count(10) > 0, `${r.sim.count(10)} read states of another life`)
     assert.ok(r.sim.count(8) > 0, `${r.sim.count(8)} points reached`)
   } finally {
