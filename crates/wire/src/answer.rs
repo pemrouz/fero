@@ -72,6 +72,10 @@ pub const DONE: u8 = 0;
 /// `threw` (11.7): app code threw. In a hand-in it is the one refusal code
 /// that comes with changes (SHAPES 10.2 field 4).
 pub const THREW: u8 = 56;
+/// `lapsed` (11.7, since V5-54): the attempt's session lapsed before its
+/// group took it. A group's first such refusal of a session is that
+/// session's end in its log (SHAPES 5.2).
+pub const LAPSED: u8 = 60;
 /// `wrong-cluster` (11.7): a failed resource check.
 pub const WRONG_CLUSTER: u8 = 124;
 /// A leader hint that names no member.
