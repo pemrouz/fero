@@ -38,7 +38,8 @@ LIST="small:pass deep:pass mid:pass main:pass reach-both:violated reach-relayed:
 reach-writecheck:violated reach-onefails:violated reach-writeknown:violated"
 LAPSE="lapse-small-group:pass lapse-may-group:violated lapse-reach-lapselost:violated
 lapse-reach-newlife:violated lapse-reach-fedunknown:violated lapse-reach-replay:violated
-lapse-reach-renewunknown:violated lapse-reach-refused:violated lapse-main-group:pass"
+lapse-reach-renewunknown:violated lapse-reach-refused:violated lapse-reach-nomajority:violated
+lapse-main-group:pass"
 if [ "${1:-}" = "lapse" ]; then
   shift; LIST=$LAPSE
 elif [ $# -gt 0 ]; then
@@ -57,8 +58,10 @@ for item in $LIST; do
   cfg=${item%%:*}; want=${item#*:}
   dir="$WORK/$cfg"
   rm -rf "$dir"; mkdir -p "$dir"
-  case $cfg in lapse-*) spec=Lapse ;; *) spec=OneLink ;; esac
+  # The #sessions majority goal's module extends the lapse part's.
+  case $cfg in lapse-reach-nomajority) spec=LapseMajority ;; lapse-*) spec=Lapse ;; *) spec=OneLink ;; esac
   cp "$HERE/$spec.tla" "$dir/"
+  [ "$spec" = LapseMajority ] && cp "$HERE/Lapse.tla" "$dir/"
   # The lapse part's reach checks were written for the design as it was; they run on "group".
   sed 's/Fence = "none"/Fence = "group"/' "$HERE/$cfg.cfg" > "$dir/$cfg.cfg"
   t0=$(date +%s)

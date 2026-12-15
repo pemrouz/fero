@@ -1,0 +1,647 @@
+[
+ {
+  "id": "m01",
+  "rule": "line:send-open",
+  "note": "a copy of a write goes whatever its state: before it is made, or after its answer",
+  "caught": true,
+  "by": "Invariant OnceEach is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant OnceEach is violated.",
+    "secs": 3
+   }
+  ]
+ },
+ {
+  "id": "m02",
+  "rule": "presence-rows.1",
+  "note": "the session's register and renews are never sent",
+  "caught": true,
+  "by": "the goal of lapse-reach-lapselost can no longer be reached",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "pass",
+    "what": "",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m03",
+  "rule": "line:write-done",
+  "note": "any answer to a write ends it done, a `lapsed` one too",
+  "caught": true,
+  "by": "the goal of lapse-reach-refused can no longer be reached",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 26
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "pass",
+    "what": "",
+    "secs": 117
+   }
+  ]
+ },
+ {
+  "id": "m04",
+  "rule": "line:match-renew",
+  "note": "an answer to an ask of an older session is read as this session's",
+  "caught": false,
+  "by": "TIMEOUT on lapse-main-group",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 27
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-main-group",
+    "verdict": "error",
+    "what": "TIMEOUT",
+    "secs": 1201
+   }
+  ]
+ },
+ {
+  "id": "m05",
+  "rule": "line:match-renew",
+  "note": "an answer to an older ask of the session is read as the answer to the ask open now",
+  "caught": false,
+  "by": "TIMEOUT on lapse-main-group",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 42
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 4
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-main-group",
+    "verdict": "error",
+    "what": "TIMEOUT",
+    "secs": 1201
+   }
+  ]
+ },
+ {
+  "id": "m06",
+  "rule": "line:renew-next",
+  "note": "after its last renew is answered, the client sends that renew again",
+  "caught": false,
+  "by": "TIMEOUT on lapse-main-group",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 38
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 3
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-main-group",
+    "verdict": "error",
+    "what": "TIMEOUT",
+    "secs": 1201
+   }
+  ]
+ },
+ {
+  "id": "m07",
+  "rule": "line:wait-answers",
+  "note": "at a conflict the client tells each open write unknown, as before the fix, and does not wait for its group's answer",
+  "caught": true,
+  "by": "Invariant NoTakeAfterTold is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant NoTakeAfterTold is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m08",
+  "rule": "line:new-life",
+  "note": "after a conflict the client keeps the lapsed session for its next asks",
+  "caught": true,
+  "by": "the goal of lapse-reach-newlife can no longer be reached",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 4
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "pass",
+    "what": "",
+    "secs": 10
+   }
+  ]
+ },
+ {
+  "id": "m09",
+  "rule": "stream-numbers.7",
+  "note": "a copy of an ask already in the log is written again, not judged a repeat",
+  "caught": true,
+  "by": "Invariant SessOnce is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant SessOnce is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m10",
+  "rule": "line:renew-row",
+  "note": "a renew of a lapsed session is written, not refused conflict",
+  "caught": true,
+  "by": "the goal of lapse-reach-newlife can no longer be reached",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 5
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "pass",
+    "what": "",
+    "secs": 14
+   }
+  ]
+ },
+ {
+  "id": "m11",
+  "rule": "client-sessions.9",
+  "note": "a conflict rests on the commit point, not on the log end it read, so it can go before the lapse commits",
+  "caught": true,
+  "by": "Invariant ConflictCommitted is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant ConflictCommitted is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m12",
+  "rule": "presence-rows.2",
+  "note": "the lapse writer lapses a session whose row it does not hold",
+  "caught": true,
+  "by": "Invariant SessOnce is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant SessOnce is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m13",
+  "rule": "line:s-commit-answer",
+  "note": "at a commit of #sessions every waiting answer goes, not only those resting on it",
+  "caught": false,
+  "by": "TIMEOUT on lapse-main-group",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 35
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-main-group",
+    "verdict": "error",
+    "what": "TIMEOUT",
+    "secs": 1201
+   }
+  ]
+ },
+ {
+  "id": "m14",
+  "rule": "writer-judging.3",
+  "note": "a new leader of #sessions keeps the old leader's waiting answers and sends them at its own commits",
+  "caught": true,
+  "by": "Invariant RenewCommitted is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant RenewCommitted is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m15",
+  "rule": "line:apply-committed",
+  "note": "a server's copy of #sessions applies an entry that has not committed",
+  "caught": true,
+  "by": "Invariant TypeOK is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant TypeOK is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m16",
+  "rule": "line:g-repeat-first",
+  "note": "a copy of a write already in G's log is not judged a repeat",
+  "caught": true,
+  "by": "Invariant OnceEach is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant OnceEach is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m17",
+  "rule": "line:g-gone",
+  "note": "G's leader does not read the lapse in G's own log, only in its server's copy of #sessions",
+  "caught": true,
+  "by": "Invariant NoTakeAfterTold is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant NoTakeAfterTold is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m18",
+  "rule": "line:g-write-gone",
+  "note": "G never writes the lapse into its own log",
+  "caught": true,
+  "by": "the goal of lapse-reach-fedunknown can no longer be reached",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 23
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "pass",
+    "what": "",
+    "secs": 99
+   }
+  ]
+ },
+ {
+  "id": "m19",
+  "rule": "line:g-commit-answer",
+  "note": "at a commit of G every waiting answer goes, `lapsed` before its entry commits among them",
+  "caught": true,
+  "by": "Invariant NoTakeAfterTold is violated. (lapse-main-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 28
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 2
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-main-group",
+    "verdict": "violated",
+    "what": "Invariant NoTakeAfterTold is violated.",
+    "secs": 15
+   }
+  ]
+ },
+ {
+  "id": "m20",
+  "rule": "line:g-loss-unknown",
+  "note": "a new leader of G keeps the old leader's waiting answers and sends them at its own commits",
+  "caught": true,
+  "by": "Invariant ToldNeverLands is violated. (lapse-small-group)",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "violated",
+    "what": "Invariant ToldNeverLands is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "x01",
+  "rule": "line:fence",
+  "note": "G's leader first waits until its server's copy of #sessions has applied #sessions' commit point, as \"group\" did before V5-54: G's own log decides what is told, so the wait only delays",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "lapse-small-group",
+    "verdict": "pass",
+    "what": "",
+    "secs": 701
+   },
+   {
+    "bound": "lapse-reach-lapselost",
+    "verdict": "violated",
+    "what": "Invariant ReachLapseLost is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-newlife",
+    "verdict": "violated",
+    "what": "Invariant ReachNewLife is violated.",
+    "secs": 7
+   },
+   {
+    "bound": "lapse-reach-fedunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachFedUnknown is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-replay",
+    "verdict": "violated",
+    "what": "Invariant ReachReplay is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "lapse-reach-renewunknown",
+    "verdict": "violated",
+    "what": "Invariant ReachRenewUnknown is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "lapse-reach-refused",
+    "verdict": "violated",
+    "what": "Invariant ReachRefused is violated.",
+    "secs": 2
+   }
+  ]
+ }
+]

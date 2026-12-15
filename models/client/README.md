@@ -276,3 +276,22 @@ Each reach goal is reached in each value it applies to (1 to 18 steps): `ReachLa
 - **The order of runs**, for cost: each mistake runs on `lapse-small`, then the reach checks, then `lapse-main`, and stops at the first catch. The written order put `lapse-main` before the reach checks; a mistake is caught or not the same in either order, and the reach checks take seconds where `lapse-main` may take an hour. A probe skips `lapse-main`.
 - **Equivalent pairs, for B's figure**: a pair not caught has its state graph dumped on `lapse-small`, and on `lapse-main` if that bound ends within its hour, and compared with the unplanted model's.
 - **`lapse-main`'s cut, and the plants' cap** (*written after `lapse-main` passed its hour at `Copies` 2, and before the plants run*). As the bounds say, `lapse-main` is cut by `Copies`, to 1, and the cut is said beside its result. If it does not end within its hour at `Copies` 1 either, its result is said as the states it searched with no fault, not as a pass. In the plants' runs `lapse-main` runs at `Copies` 1 with a cap of 20 minutes a plant (`LIMIT` 1200), so that a plant no bound catches does not hold the box for an hour: a plant it does not catch within the cap is not caught. A shorter cap can only lower the count.
+
+## Results on V5-54's design
+
+*(checked and measured, 2026-12-15, on the cloud box, 4 cores, TLC 1.8.0, `"group"` as V5-54 chose it, with no read of `#sessions`.)*
+
+**In short: every property that holds on `"group"` holds on each bound run, and each goal is reached. The planted mistakes miss their bar: 16 of 20 caught, against 17** ([card 0016](../../spec/cards/0016-lapse-plants-bar.md)).
+
+| Run | Result |
+|---|---|
+| `lapse-small-group` | the eight properties hold; 99,630 states, depth 41, 32 s |
+| `lapse-may-group` | `NoTakeAfterLapse` fails, as it may, in 9 steps |
+| the reach checks | each goal reached: `ReachRenewUnknown` in 9 steps, `ReachReplay` 10, `ReachFedUnknown` 11, `ReachLapseLost` 12, `ReachRefused` 13, `ReachNewLife` 16 |
+| `lapse-reach-nomajority` | `ReachNoMajority` reached in 6 steps: a write told `done` while `#sessions` has committed nothing (`LapseMajority.tla`, the `#sessions` majority question; it runs with `run.sh lapse`) |
+| `lapse-main-group`, `Copies` 2 | no fault in its hour: 101,150,137 states, 37,349,978 still to search |
+| `lapse-main-group`, `Copies` 1 (the cut) | no fault in 109,961,976 states, when the box restarted about 35 minutes in; said as states searched, not as a pass |
+
+**The planted mistakes** (`results/lapse-mutants.md`). 16 of 20 caught, 80 %, against the bar of 17; the probe `x01`, the wait for a read of `#sessions`, is not caught, as it must not be. Not caught: `m04` and `m05`, a renew's answer matched to the wrong ask (an older session's, an older renew's); `m13`, every waiting answer of `#sessions` sent at a commit; and `m06`, the last renew sent again after its answer.
+
+**B's figure**: 16 of 17, 94 %. `m04`, `m05` and `m13` give the same state graph as the model on `lapse-small`, and `lapse-main` does not end within its hour, so they are set aside as equivalent there. The graphs were not dumped and compared, as written: at 100,000 states a dump is large, so each was checked in a way that shows the same thing, one run of the unplanted model with an invariant that, in every state it reaches, the planted line gives what the line as written gives (`LapseSame.tla`: `E04`, `E05` and `E13` each hold). For `m06` that invariant, `E06`, fails in 8 states, so its graph differs. Each of the three needs two answers in flight at once, two copies of an ask or two asks waiting in `#sessions`, which `lapse-small` cannot hold.
