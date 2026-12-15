@@ -15,9 +15,13 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../src/rule-env.ts')
-const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lease'].map((f) => path.join(here, `${f}.test.ts`))
+const file = (f: string): string => path.join(here, `${f}.test.ts`)
+const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lease'].map(file)
+/** Files an id's run adds to FILES: `subscribe.42`'s codec half is held by the codec's own tests (C2's and C3's). */
+const OWN: Readonly<Record<string, readonly string[]>> = { 'subscribe.42': ['codec-log', 'codec-flow'].map(file) }
+const filesOf = (id: string): readonly string[] => [...FILES, ...(OWN[id] ?? [])]
 
-/** The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11). */
+/** The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11), and `subscribe.42`, the codec's (C2, C3). */
 export const IDS = [
   'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1', 'error-shape.3',
   'client-sessions.1', 'client-sessions.2', 'client-sessions.7', 'stream-numbers.1', 'stream-numbers.2', 'stream-numbers.3',
@@ -30,6 +34,8 @@ export const IDS = [
   'connect.2', 'link-ends.4', 'fault.1', 'get.1', 'get.2', 'positions.2', 'subscribe.25',
   // C7: lease.ts and client.ts.
   'presence-rows.1', 'client-sessions.5',
+  // C2 and C3: the codec's must-understand record (record.ts), read by codec-log and codec-flow.
+  'subscribe.42',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
@@ -50,7 +56,7 @@ const main = (): void => {
   const asked = process.argv.slice(2)
   const ids = asked.length > 0 ? asked : IDS
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bite-'))
-  const clean = FILES.map((f) => run(f, null, path.join(tmp, 'clean'))).filter((x) => x !== null)
+  const clean = [...new Set([...FILES, ...Object.values(OWN).flat()])].map((f) => run(f, null, path.join(tmp, 'clean'))).filter((x) => x !== null)
   if (clean.length > 0) {
     console.log(`FAIL bite: red with every rule on: ${clean.join(', ')}`)
     process.exit(1)
@@ -58,7 +64,7 @@ const main = (): void => {
   let bad = 0
   for (const id of ids) {
     const hit = path.join(tmp, `hit-${id}`)
-    const red = FILES.map((f) => run(f, id, hit)).filter((x) => x !== null)
+    const red = filesOf(id).map((f) => run(f, id, hit)).filter((x) => x !== null)
     const reached = fs.existsSync(hit)
     if (red.length === 0 || !reached) bad++
     console.log(`  ${id.padEnd(20)} ${red.length > 0 ? `red: ${red.join(', ')}` : 'GREEN'}${reached ? '' : '; its marker was never reached'}`)
