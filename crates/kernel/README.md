@@ -893,6 +893,21 @@ built").
   for `Node::faults`. At the step's end `flow`'s messages go after Node's
   own in a link's frame, `Sent` gives `flow` the share of the bytes that
   were its, and its `Close` closes a link `backpressure`.
+- `sessions.rs` (since the server's S5b; server/DESIGN.md 2.12, S5b's
+  picks): `#sessions`' leader half. For each group of the resource opened
+  as `#sessions`, a table of each lease row's version and its batch's
+  writer time, read from each entry the group applies, so a replay
+  rebuilds it; a lease row's key is one text step of 16 lower-case hex
+  digits, not 0 and with bit 63 clear. At each tick, a group this copy
+  leads, once `election_ms` has passed since its gain
+  (`presence-rows.3`), removes each lease whose end, writer time and
+  `session_ms`, the writer time a batch sealed now would carry has passed
+  (`writer-time.6`), guarded at the version held, in a stream made from
+  the life's seed (`presence-rows.2`); its answers go on link
+  `u32::MAX`, to it alone. An applied remove of a lease row feeds the
+  session to every group of every other open resource (`Input::Lapsed`,
+  `client-sessions.5` and `.9`, Node's halves), and a resource opened
+  later is fed every session the life has lapsed.
 
 `tests/tape.rs` holds the tape's tables: each input Node takes goes on the
 tape as `wire`'s golden file of its event says, byte for byte; the header
@@ -902,8 +917,9 @@ event is the input that panicked, a batch with a wrong checksum among them.
 `tests/node.rs` holds N-link and N-frame: every link message of `wire`'s
 golden files in a frame, on a client link and on a member link, every
 frame file, and every `again-` file; and N-route, N-relay, N-refuse,
-N-wake and N-flow, on a cluster of three. With the `switch` feature each
-of the seventeen markers above (`input-recorder.3` at both its sites) is
+N-wake and N-flow, on a cluster of three. `tests/sessions.rs` holds
+N-sessions. With the `switch` feature each of the seventeen markers above
+(`input-recorder.3` at both its sites), and the five of `sessions.rs`, is
 switched off in a copy of its test binary, which must fail.
 
 ## Rules the crate keeps
