@@ -748,6 +748,39 @@ part in bits 12 to 62, and its numbers are its marks.
 unit tests hold them; the simulator's tables KM1 to KM7 drive them
 through the door ([sim](../sim/README.md)).
 
+## A session's lapse
+
+Built in stage L's L1 (V5-54; DESIGN 6, stage L). Once `#sessions` has
+committed a session's lapse, Node feeds each other group it holds the
+session's id (`Input::Lapsed`, from the server's S5b). `lapse.rs` keeps
+the sessions fed, on every copy, and the sessions ended in two layers, as
+the streams' are: those this copy applied, and those at the log end only.
+
+- **The check**, in the stream step a write and a call share, after the
+  repeat check and before the gap check (`client-sessions.5`). Only a
+  stream with bit 63 clear is read: a deriver reader's has no lease. While
+  nothing was ever fed or ended, it is one load and one branch.
+- **The end.** The first attempt past its repeats of a fed session the log
+  end has not ended ends it: a record of the refusal outcome with code 60
+  (`wire::answer::LAPSED`) and the attempt's numbers, logged on a first
+  send too. Its answer, `lapsed`, waits for the record's commit; a call's
+  waits as an answer to a copy of a call, so a drop answers it `unknown`.
+- **Every later attempt** of an ended session, not taken before the end,
+  is `lapsed` with no record, its answer resting on the log end, so it
+  never goes before the end has committed (`client-sessions.9`). The end
+  raises no mark and keeps no answer, so an attempt numbered below it and
+  never taken is `lapsed` too, never `done`; a copy of an attempt taken
+  before the end is a repeat and keeps its answer.
+- **The apply**, from tail rows or from bytes, and a replay, put the
+  session in the applied layer, fed or not; a gain's and a drop's fold put
+  an end still in the tail in the log end's; a loss, a drop and a gain's
+  start empty the log end's layer.
+
+`tests/lapse.rs` holds them, through the door, each row shown red on a
+planted mistake of the code it covers, and `client-sessions.5` and `.9`
+with each switch off, in a copy of the test's binary: no world of the
+simulator feeds a lapse, so neither id bites there (DESIGN 4.3).
+
 ## Node, the tape and the links
 
 Built in the server's step S3a, with the recorder's step R3, S3b and
