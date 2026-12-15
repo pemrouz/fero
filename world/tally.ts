@@ -137,7 +137,9 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const tsRed = new Map<string, string>()
   for (const script of ['server/test/bite.ts', 'server/test/derive-bite.ts', 'client/test/bite.ts']) {
     const text = await cached(out, `bite-${script}`, () => exec(node, ['--experimental-strip-types', '--no-warnings', script]))
-    for (const m of text.matchAll(/^\s+(\S+)\s+red: /gm)) tsRed.set(m[1] as string, script)
+    // A red line counts only where the id's own marker was reached: a bite prints "its marker
+    // was never reached" when some test failed with the switch doing nothing.
+    for (const m of text.matchAll(/^\s+(\S+)\s+red: (.*)$/gm)) if (!(m[2] as string).includes('never reached')) tsRed.set(m[1] as string, script)
   }
   // The Rust bites: each `*_off_bites` test and the ids it names; then flow's list.
   const rsRed = new Map<string, string>()
