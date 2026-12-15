@@ -18,7 +18,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
-import { Watch, callKey } from '../watch.ts'
+import { Watch, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -270,6 +270,33 @@ test('M-flow and M-time over the frames: each planted frame is red', () => {
   // A run's time step after the first adds to the time before it.
   red(seed({ frames: (w) => { w.sent(1, frame(sub(1, 0))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1000, change(1, S1, 1, 'p3', 5)), run(1010, change(2, S1, 2, 'p3', 7))]))) } }), 'M-time', /a run's time is 2010/)
   checkSeed(seed({ frames: (w) => { w.sent(1, frame(sub(1, 0))); w.handed(1, frame(delta(1, [at(P3, 2)], [run(1000, change(1, S1, 1, 'p3', 5)), run(10, change(2, S1, 2, 'p3', 7))]))) } }))
+})
+
+test('M-flow: a picture\'s part holds rows past the part cap only as one row alone, which a cut would make no smaller', () => {
+  const p3 = row('p3', 1, 5)
+  const size = rowBytes(p3)
+  assert.ok(size.value >= 2)
+  const pic = (cap: number, rows: Row[]) => (w: Watch, h: History): void => {
+    w.partCap = cap
+    h.at = 1
+    w.sent(1, frame(sub(1, 0)))
+    h.at = 2
+    w.handed(1, frame(snap(1, rows, [at(P3, 1)])))
+  }
+  // A row as long as the cap fits it, and the watch counts it.
+  const w0 = new Watch(PROCESS, () => 0)
+  pic(size.row, [p3])(w0, new History())
+  assert.equal(w0.rowMost, size.row)
+  assert.equal(w0.subs[0]?.fault ?? null, null)
+  // Two rows past the cap in one part; one row past it, which `flow` would have cut.
+  red(seed({ frames: pic(size.row, [p3, p3]) }), 'M-flow', new RegExp(`part of 2 rows in ${2 * size.row} bytes, past the part cap of ${size.row}`))
+  red(seed({ frames: pic(size.row - 1, [p3]) }), 'M-flow', /part of 1 rows in .* bytes, past the part cap/)
+  // A row whose value is one byte cannot be cut: alone, it may pass the cap.
+  const one = row('p3', 1, null)
+  assert.ok(rowBytes(one).value < 2)
+  const w1 = new Watch(PROCESS, () => 0)
+  pic(1, [one])(w1, new History())
+  assert.equal(w1.subs[0]?.fault ?? null, null)
 })
 
 test('the watch: a frame it cannot read, a run for a sub never named, one after the server\'s END; one after the client\'s own END is on its way', () => {

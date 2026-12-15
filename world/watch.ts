@@ -21,7 +21,10 @@ import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/cod
 import { BACKPRESSURE, PARTITION, RETRY, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
-import { type Parts } from '../client/src/codec/version.ts'
+import { type Parts, putPosition } from '../client/src/codec/version.ts'
+import { putSteps } from '../client/src/codec/change.ts'
+import { putValue } from '../client/src/codec/value.ts'
+import { Writer } from '../client/src/codec/num.ts'
 import { Place } from './history.ts'
 
 /** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
@@ -153,6 +156,12 @@ export class Watch {
   readonly downs: { link: number, at: number }[] = []
   /** How many servers a group has in this world: M-move reads a move as possible only with two or more (C9c's pick 6). */
   members = 0
+  /**
+   * `flow`'s part cap in this world, in bytes (C9c's pick 9): a picture's part holds at most that
+   * many bytes of rows, as `flow` counts them; and the most bytes a row of a picture held here.
+   */
+  partCap = PART_CAP
+  rowMost = 0
   /** Each time the app ended its last link on a selection of `orders`, the whole (null) or a row: a new selection starts after it (C9c's pick 6). */
   readonly appEnds: { key: string | null, at: number }[] = []
 
@@ -291,6 +300,16 @@ export class Watch {
         sub.fault ??= 'a later part of a picture with no first part'
         return
       }
+      // The server's half of `subscribe.37` (client DESIGN 2.10, "Every message under the frame
+      // cap" (2); C9c's pick 9): a part's rows keep under the part cap, but one row alone, which
+      // a cut would make smaller only if its bytes are two or more (and the watch refuses a cut).
+      const sizes = s.rows.map(rowBytes)
+      const bytes = sizes.reduce((a, b) => a + b.row, 0)
+      for (const z of sizes) this.rowMost = Math.max(this.rowMost, z.row)
+      if (bytes > this.partCap && (s.rows.length > 1 || (sizes[0]?.value ?? 0) >= 2)) {
+        sub.fault ??= `a picture's part of ${s.rows.length} rows in ${bytes} bytes, past the part cap of ${this.partCap}`
+        return
+      }
       sub.parts.push(...s.rows)
       sub.partsSeen++
       if (s.last) {
@@ -369,6 +388,22 @@ export class Watch {
  * (`selection.5`); (b)'s other link may be to the same server again, dialled anew; (d) a
  * picture in more than one part (`subscribe.37`); (e) an `END backpressure`.
  */
+/** `flow`'s own part cap, `flow::PART_CAP`: 1 MiB. */
+const PART_CAP = 1 << 20
+
+/** A picture row's bytes as `flow` counts them against its part cap: its key, its version and its value as `bytes`; and the value's bytes alone. */
+export const rowBytes = (r: Row): { row: number, value: number } => {
+  const w = new Writer(64)
+  putSteps(w, r.key)
+  putPosition(w, r.version.epoch, r.version.seq)
+  const head = w.n
+  putValue(w, r.value)
+  const value = w.n - head
+  let len = 1
+  for (let n = value; n >= 0x80; n = Math.floor(n / 0x80)) len++
+  return { row: head + len + value, value }
+}
+
 export interface ClientReach { a: number, b: number, c: number, d: number, e: number }
 
 export const clientReach = (watches: readonly Watch[]): ClientReach => {

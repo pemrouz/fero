@@ -14,9 +14,9 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 /**
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
- * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c). `churn`, since the
- * client's C9a, and `lapse`, since the server's S5b, have none of their own: each runs `base`'s
- * world (`rustIndex`).
+ * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the
+ * client's C9c). `lapse`, since the server's S5b, has none of its own: it runs `base`'s world
+ * (`rustIndex`).
  */
 export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'lapse'] as const
 export type ConfigName = typeof CONFIGS[number]
@@ -33,7 +33,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, world?: ConfigName, points?: boolean }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, partCap?: number, queueCap?: number, world?: ConfigName, points?: boolean }> = {
   // `points` (server/DESIGN.md 2.13, as built at S5c, pick 6): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -50,9 +50,11 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192, points: true },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
-  // The client's C9a (its page's 2.18 pick 2): `base`'s world, the Rust half's own (`world`), whose
-  // apps also remove rows and write a row again before its last write's answer.
-  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
+  // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
+  // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
+  // `flow`'s part cap of its own, 24 bytes, which a replay needs too (`queueCap` would be the
+  // link queue cap's).
+  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], partCap: 24 },
   // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
   // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
@@ -132,10 +134,10 @@ interface Exports {
   full_trace(server: number, lives: number, every: number, len: number): number
   full_every(n: number): void
   full_log(len: number, group: number): number
-  full_replay(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, first: number, lives: number, len: number): number
+  full_replay(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, partCap: number, queueCap: number, first: number, lives: number, len: number): number
   full_replay_at(): number
-  full_replay_lines(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
-  full_replay_sent(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
+  full_replay_lines(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, partCap: number, queueCap: number, life: number, len: number): number
+  full_replay_sent(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, partCap: number, queueCap: number, life: number, len: number): number
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
@@ -320,7 +322,7 @@ export class Sim {
    * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
    */
   replay(run: RunInfo, server: number, first: number, lives: number, bytes: Uint8Array): number | string {
-    const n = this.x.full_replay(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, first, lives, this.input(bytes))
+    const n = this.x.full_replay(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, CONFIG[run.config].partCap ?? 0, CONFIG[run.config].queueCap ?? 0, first, lives, this.input(bytes))
     const out = this.output()
     if (n !== 0) return new TextDecoder().decode(out)
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
@@ -331,7 +333,7 @@ export class Sim {
    * first difference. A fault in Node traps: read `replayAt` then.
    */
   replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_lines(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, life, this.input(bytes))
+    const n = this.x.full_replay_lines(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, CONFIG[run.config].partCap ?? 0, CONFIG[run.config].queueCap ?? 0, life, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
@@ -342,7 +344,7 @@ export class Sim {
    * fault in Node traps: read `replayAt` then.
    */
   replaySent(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_sent(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, life, this.input(bytes))
+    const n = this.x.full_replay_sent(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, CONFIG[run.config].partCap ?? 0, CONFIG[run.config].queueCap ?? 0, life, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }

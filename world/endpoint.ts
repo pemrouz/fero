@@ -92,6 +92,7 @@ export class Endpoint {
     this.#history = history
     this.watch = new Watch(this.at, () => history.at)
     this.watch.members = CONFIG[config].servers
+    this.watch.partCap = CONFIG[config].partCap ?? this.watch.partCap
     const own = lifeSeedOf(seed, this.at, 1)
     this.fill = seeded(own)
     const draw = new Draw(mix(own))

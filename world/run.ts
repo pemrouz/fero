@@ -27,7 +27,8 @@
 //       And CL1 to CL3's counts (the client's 5.5; C9a): one frame a link a turn, each attempt
 //       encoded once, and one SUB a group, as checks of the seed; since C9c (its 2.21 picks 2
 //       and 3) CL3's lane() calls and commit objects a run and CL6's trips for a held row too,
-//       from the client's own counts.
+//       from the client's own counts. And CL5 (C9c's pick 9): no link's queue in `flow` past its
+//       cap, from `flow`'s own count; each prints `queue <config>: peak <n> bytes, ...`.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -79,6 +80,9 @@ import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, R
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh point's end after the answers (S5c). */
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
+/** `flow`'s own link queue cap, `kernel::flow::QUEUE_CAP`: a configuration's unless it sets one (C9c's pick 9). */
+const QUEUE_CAP = 8 << 20
+const queueCap = (config: ConfigName): number => CONFIG[config].queueCap ?? QUEUE_CAP
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /**
@@ -321,6 +325,10 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
+  /** CL5's count (C9c's pick 9): the most bytes any link's queue in `flow` held on the last seed. */
+  peak = 0
+  /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
+  rowMost = 0
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0 }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
@@ -583,8 +591,10 @@ export class Runner {
     let seen = 0
     const done0 = this.counts.tally.done
     const keep = keepOf(this.#history)
+    this.rowMost = 0
     for (const p of this.#endpoints) {
       this.#check(p)
+      this.rowMost = Math.max(this.rowMost, p.watch.rowMost)
       if (p.idle()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} had ${p.delivers} deliveries and took no event`)
       if (p.pending()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} has an event the world filed and no step took`)
       const a = p.app.acked(w, keep)
@@ -640,6 +650,11 @@ export class Runner {
     }
     const c = (k: number): number => this.sim.count(k)
     for (let k = 0; k < 4; k++) this.counts.fresh[k] = (this.counts.fresh[k] ?? 0) + c(7 + k)
+    // CL5 (client DESIGN 5.5; 2.21, C9c's pick 9): no link's queue in `flow` held more than its
+    // cap, on any life of any server; the count is `flow`'s own, given out through the module.
+    this.peak = c(11)
+    const cap = queueCap(config)
+    if (this.peak > cap) throw new Red('at its end', `monitor: CL5: a link's queue in flow held ${this.peak} bytes, past its cap of ${cap}`)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
   }
 
@@ -1133,6 +1148,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     let red = false, green = 0
     const sum: Reach | null = CONFIG[config].derivers.length > 0 && o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0 } : null
     const clientSum: ClientReach | null = o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0 } : null
+    const peaks: number[] = []
+    let rowMost = 0
     for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
       const seed = run.seed
       try {
@@ -1148,6 +1165,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         if (sum !== null && got !== null) for (const k of Object.keys(sum) as (keyof Reach)[]) sum[k] += got[k]
         const cr = r.clientReach
         if (clientSum !== null && cr !== null) for (const k of Object.keys(clientSum) as (keyof ClientReach)[]) clientSum[k] += cr[k]
+        peaks.push(r.peak)
+        rowMost = Math.max(rowMost, r.rowMost)
         console.log(line)
         if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
         firsts.set(`${config} ${seed}`, { line, digest: r.tapes.digest })
@@ -1163,6 +1182,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       }
     }
     measure(config, times, performance.now() - started, r.counts, before)
+    // CL5's count beside its cap (C9c's pick 9): the most any link's queue held, its seeds' most and median.
+    process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${queueCap(config)}; a picture's row up to ${rowMost} bytes, part cap ${CONFIG[config].partCap ?? 'flow\'s own'}\n`)
     // CL7 cannot pass by reading nothing (C8's pick 4): a `methods` run counts a still call.
     if (config === 'methods' && o.clients === 'typescript' && !red && green > 0 && r.counts.still === before.still) {
       console.log(`FAIL world methods: CL7 counts no still call in ${green} seeds`)
