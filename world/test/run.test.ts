@@ -67,6 +67,19 @@ test('base seed 296: a write told done while client 0\'s whole link has no pictu
   }
 })
 
+test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease ask out past the calm', async () => {
+  // The 1,000-seed reading (C9b): its register had no answer for 2 s, the world settled first, and
+  // client 0 never stopped.
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    await r.seed('lapse', 903)
+    assert.equal(r.counts.lease.stopped, 1)
+  } finally {
+    r.close()
+  }
+})
+
 test('crash seed 4: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
   // S5c's review: points are numbered from 1 in each life and the network carries Raft's
   // messages across a crash, so an answer to the last life's point 1 could reach this life's.
