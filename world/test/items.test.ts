@@ -1,8 +1,8 @@
 // world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
 // kind slice 1a's world gives reads whole; an item cut short, a kind the world does not give,
-// bytes after a body's end and a notice's flags that name a listener are refused by name. Since
+// bytes after a body's end and a notice's flags that 10.6 does not draw are refused by name. Since
 // S7a, kind 2 and kind 9's number in a run, and call 1's entries with a run's hand-in; since S5c,
-// kind 12.
+// kind 12; since S6, a listened kind 7 item's bytes and kind 8.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -12,7 +12,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
 import { putChange, putHandIn } from '../../server/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -49,6 +49,49 @@ test('kinds 3, 7 and 10 read whole, each item named', () => {
   assert.deepEqual(items.map((i) => i.kind), [LEADERSHIP, NOTICES, OPENED])
   assert.deepEqual(items[0]?.group, { id: '0102030405060708090a0b0c0d0e0f10', group: 1 })
   assert.equal(items[2]?.number, 2)
+  assert.deepEqual([items[1]?.listened, items[1]?.size], [false, notices.length])
+})
+
+/**
+ * A listened kind 7 item (S6): row 3 set from no row (bit 2, field 4, field 5 the byte 0), set
+ * again (field 4 alone), row 4 left as it was (bits 2 and 3: field 5 alone), row 5 removed whole
+ * (bits 2 and 5: field 5, a value).
+ */
+const listened = body((w) => {
+  w.raw(ID); w.u16(0)
+  w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 7); w.u8(0)
+  w.u8(0); w.varint(3); putPosition(w, 0, 6); putValue(w, { a: 'x' })
+  w.u8(4 | 8); w.varint(4); putPosition(w, 0, 7); putValue(w, 'b')
+  w.u8(2 | 4 | 32); w.varint(5); putPosition(w, 0, 8); putValue(w, null)
+})
+/** A kind 8 item (S6): row 2 as last told, row 9 told no row. */
+const again = body((w) => { w.raw(ID); w.u16(1); w.varint(2); w.u8(1); putPosition(w, 0, 4); putValue(w, 3); w.varint(9); w.u8(0) })
+
+test('a listened kind 7 item and a kind 8 item read whole (S6)', () => {
+  const t = take([NOTICES, listened], [AGAIN, again])
+  const items = readItems(t, t.length)
+  assert.deepEqual(items.map((i) => [i.kind, i.group?.group, i.listened, i.size]), [[NOTICES, 0, true, listened.length], [AGAIN, 1, undefined, again.length]])
+  const refused = (k: number, b: Uint8Array, why: RegExp): void => {
+    const x = take([k, b])
+    assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
+  }
+  const notice = (...each: ((w: Writer) => void)[]): Uint8Array => body((w) => { w.raw(ID); w.u16(0); for (const f of each) f(w) })
+  // A row's second notice with bit 2, and a row's first with it clear, in a listened item.
+  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(4); w.varint(3); putPosition(w, 0, 6); putValue(w, 2); w.u8(0) }), /row 3's notice with flags 4 in a listened item/)
+  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(0); w.varint(4); putPosition(w, 0, 6); putValue(w, 2) }), /row 4's notice with flags 0 in a listened item/)
+  // Bit 2 after a lean first notice; bit 4, not built; bits 3 and 5 both.
+  refused(NOTICES, notice((w) => { w.u8(0); w.varint(3); putPosition(w, 0, 5) }, (w) => { w.u8(4); w.varint(4); putPosition(w, 0, 6); w.u8(0) }), /row 4's notice with flags 4 in a lean item/)
+  refused(NOTICES, notice((w) => { w.u8(4 | 16); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }), /a notice's flags 20/)
+  refused(NOTICES, notice((w) => { w.u8(2 | 8 | 32); w.varint(3); putPosition(w, 0, 5) }), /a notice's flags 42/)
+  // A listened notice's bytes cut short, and its bytes before missing.
+  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5) }), /its body does not read/)
+  refused(NOTICES, notice((w) => { w.u8(4 | 8); w.varint(3); putPosition(w, 0, 5) }), /row 3's bytes before cut short/)
+  // Kind 8: no row, a row twice or falling, a flag of 2, a row cut short.
+  refused(AGAIN, body((w) => { w.raw(ID); w.u16(0) }), /kind 8: no row/)
+  refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(0); w.varint(4); w.u8(0) }), /row 4 after row 4/)
+  refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(0); w.varint(2); w.u8(0) }), /row 2 after row 4/)
+  refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(2) }), /a flag of 2/)
+  refused(AGAIN, body((w) => { w.raw(ID); w.u16(0); w.varint(4); w.u8(1); putPosition(w, 0, 5) }), /its body does not read/)
 })
 
 /** A kind 9 item's body: link `link`, ask number `ask`, number `run` in a run, then an ANSWER to ask `said`, done with a version. */
@@ -133,14 +176,15 @@ test('what does not read is refused by name', () => {
   refused(Uint8Array.of(LEADERSHIP, 1, 0), /a head cut short/)
   refused(take([LEADERSHIP, leadership]).subarray(0, 12), /past the take's end/)
   // A kind the world does not give.
-  refused(take([8, leadership]), /kind 8: a kind slice 1a's world does not give/)
+  refused(take([4, leadership]), /kind 4: a kind slice 1a's world does not give/)
   // Bytes after a body's end.
   refused(take([LEADERSHIP, Uint8Array.from([...leadership, 0])]), /bytes after the term/)
   refused(take([OPENED, Uint8Array.from([...opened, 0])]), /bytes after the row count/)
-  // Leadership gained 2; a notice of change type 3; a notice that says something listens (bit 2).
+  // Leadership gained 2; a notice of change type 3; a notice that says something listened (bit
+  // 2) with no bytes after its version.
   refused(take([LEADERSHIP, body((w) => { w.raw(ID); w.u16(1); w.u8(2); w.varint(7) })]), /a gained flag of 2/)
   refused(take([NOTICES, body((w) => { w.raw(ID); w.u16(0); w.u8(3); w.varint(3); putPosition(w, 0, 5) })]), /a notice's flags 3/)
-  refused(take([NOTICES, body((w) => { w.raw(ID); w.u16(0); w.u8(4); w.varint(3); putPosition(w, 0, 5) })]), /a notice's flags 4/)
+  refused(take([NOTICES, body((w) => { w.raw(ID); w.u16(0); w.u8(4); w.varint(3); putPosition(w, 0, 5) })]), /its body does not read/)
   refused(take([NOTICES, body((w) => { w.raw(ID); w.u16(0) })]), /no notice/)
   // A layout with a hole, and resource number 0.
   refused(take([OPENED, body((w) => { w.varint(2); w.raw(ID); w.varint(1); w.u16(0); w.varint(2048); w.u16(0); w.u32(0); w.varint(0) })]), /ends at slot 2048/)

@@ -1,17 +1,23 @@
 // A strict reader of a take's items (SHAPES 10.3; server/DESIGN.md 2.5, "Call 2, a take", 2.1,
-// as built at S4b, and 2.10, as built at S5): the world's own, which the `turn` and `open`
-// monitors read every take with, beside the product's server/items.ts, so the draft bytes have
-// two readers. It reads each notice too, which the product passes over while nothing listens.
-// Each item is a `u8` kind, a `u32` length and a body that is exactly that long, and the take
-// ends at its last item. Slice 1a's world gives eight kinds:
+// as built at S4b, 2.10, as built at S5, and 2.8, as built at S6, pick 21): the world's own,
+// which the `turn` and `open` monitors read every take with, beside the product's
+// server/items.ts, so the draft bytes have two readers. It reads each notice too, which the
+// product passes over while nothing listens. Each item is a `u8` kind, a `u32` length and a body
+// that is exactly that long, and the take ends at its last item. Slice 1a's world gives nine
+// kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read
 //      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
 //      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
-//   7  notices: the group, then notices to the item's end, each fields 1 to 3 of 10.6: nothing
-//      listens in S4, so no bytes follow, and flag bits 2, 4, 6 and 7 are clear
+//   7  notices: the group, then notices to the item's end, each as 10.6 draws it; flag bits 4,
+//      6 and 7 clear, and bits 3 and 5 never both set. Lean (nothing listened) when the first
+//      notice's bit 2 is clear: then each notice is fields 1 to 3 alone. Listened (since S6) when
+//      it is set: bit 2 on exactly each row's first notice, field 4 (a value) when bits 3 and 5
+//      are clear, and field 5 with bit 2, the byte 0 for no row or a value
+//   8  read again (since S6): the group, then rows to the item's end, at least one, each once,
+//      in rising number order: its number, then `u8` 1 with a version and a value, or `u8` 0
 //   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
 //      an own ask, on local link 0; else a run's write, on its call's link), then one whole
 //      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
@@ -35,7 +41,7 @@ import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
@@ -50,8 +56,12 @@ export interface Item {
   method?: string
   /** Kind 9: the ANSWER's code (S7b). */
   code?: number
-  /** Kinds 1, 3 and 7: the group's resource id, as hex, and its number. */
+  /** Kinds 1, 3, 7 and 8: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
+  /** Kind 7: whether something listened, so its notices carry bytes (S6). */
+  listened?: boolean
+  /** Kinds 7 and 8: the body's length in bytes (S6, for `text-key`'s reach line). */
+  size?: number
   /** Kind 10: the resource id, as hex. */
   id?: string
   /** Kind 12: whether the point was reached. */
@@ -63,6 +73,9 @@ const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padSt
 const fail = (at: number, kind: number, why: string): never => {
   throw new Error(`a take's item at byte ${at}, kind ${kind}: ${why}`)
 }
+
+/** A notice's flag bits 2, 3 and 5 (SHAPES 10.6): the bytes before follow, the row as it was, a whole remove. */
+const BEFORE = 1 << 2, SAME = 1 << 3, GONE = 1 << 5
 
 /** The group a body names first: a 16-byte id and a u16. */
 const group = (r: Reader): { id: string, group: number } => ({ id: hex(readId16(r)), group: r.u16() })
@@ -112,15 +125,45 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
         case NOTICES: {
           const g = group(r)
           if (r.done()) fail(at, kind, 'no notice')
+          const listened = ((r.b[r.at] as number) & BEFORE) !== 0
+          const rows = new Set<number>()
           while (!r.done()) {
             const flags = r.u8()
-            // Bits 0 and 1: the change type, 0 to 2. Bits 3 and 5 may be set; 2 and 4 only when
-            // something listens, which nothing does in S4; 6 and 7 name nothing.
-            if ((flags & 3) === 3 || (flags & 0b1101_0100) !== 0) fail(at, kind, `a notice's flags ${flags}`)
-            r.varint()
+            // Bits 0 and 1: the change type, 0 to 2. Bits 3 and 5 may be set, never both; 2 only
+            // when something listened; 4 is not built (10.6); 6 and 7 name nothing.
+            if ((flags & 3) === 3 || (flags & 0b1101_0000) !== 0 || (flags & (SAME | GONE)) === (SAME | GONE)) fail(at, kind, `a notice's flags ${flags}`)
+            const row = r.varint()
             readPosition(r)
+            // Listened, bit 2 is on each row's first notice of the item and on no other (10.6
+            // field 5); lean, on none.
+            const first = listened && !rows.has(row)
+            rows.add(row)
+            if (((flags & BEFORE) !== 0) !== first) fail(at, kind, `row ${row}'s notice with flags ${flags} in a ${listened ? 'listened' : 'lean'} item`)
+            if (listened && (flags & (SAME | GONE)) === 0) readValue(r)
+            if ((flags & BEFORE) !== 0) {
+              if (r.done()) fail(at, kind, `row ${row}'s bytes before cut short`)
+              if (r.b[r.at] === 0) r.u8()
+              else readValue(r)
+            }
           }
-          items.push({ kind, group: g })
+          items.push({ kind, group: g, listened, size: len })
+          continue
+        }
+        case AGAIN: {
+          const g = group(r)
+          if (r.done()) fail(at, kind, 'no row')
+          let last = -1
+          while (!r.done()) {
+            const row = r.varint()
+            if (row <= last) fail(at, kind, `row ${row} after row ${last}: not each once in rising order`)
+            last = row
+            const here = r.u8()
+            if (here === 1) {
+              readPosition(r)
+              readValue(r)
+            } else if (here !== 0) fail(at, kind, `row ${row} with a flag of ${here}, not 1 or 0`)
+          }
+          items.push({ kind, group: g, size: len })
           continue
         }
         case ANSWERS: {

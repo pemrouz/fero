@@ -60,7 +60,7 @@ import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
@@ -78,8 +78,11 @@ import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
-/** Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh point's end after the answers (S5c). */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
+/**
+ * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
+ * point's end after the answers (S5c); a kind 8 item in its group's notices' place (S6).
+ */
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /**
@@ -418,6 +421,11 @@ export class Runner {
         if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
         rank = r
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
+        // A listened notice or a kind 8 item only where an app reads `data` (2.8, as built at S6,
+        // pick 19): where nothing listens, notices hold flags, row and version alone (5.4).
+        if ((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) {
+          throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
+        }
         // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
         // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
         if (it.kind === CALL) {
