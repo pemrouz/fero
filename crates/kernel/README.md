@@ -447,6 +447,19 @@ Built in step B8.
   The notice made while something listens carries `row-store.4` (off: no
   notice is made while something listens, M7's kernel form). While
   nothing listens the arena stays empty (CP5).
+- **Since S6's kernel half** (DESIGN 6, "S6k as built"). While something
+  listens, a row's first notice in a window has bit 2 and the row as the
+  last take left it: its saved copy's bytes, or no row, a span of length
+  0, for a place made in the window or saved while not there
+  (`Effects::before`, one span a notice with bit 2). A take something
+  listens to, whose window had nothing listening at some moment since the
+  take before, gives `Effects::again` in place of the notices: each row
+  they named, once, in row number order, with its saved copy's version
+  and bytes, or none. That is the take that turns listening on, and one
+  after listening went off and came back, which a flag beside the switch
+  notes; the choice is `row-store.4`'s second site (off: the notices, as
+  at B8). The window also counts the rows there, moved by the apply when a
+  row comes or goes, and keeps the count at each take (`Group::count`).
 - **Reads as of the last take.** Before the apply first edits a found
   place in the open window, it saves a copy of the place's applied
   version, its presence and its value's bytes, read through the place's
@@ -465,9 +478,12 @@ key, by row number and as a full pass, shows each row as the last take
 left it, long rows and rows made or removed since included, and with the
 `tally` feature one copy a row edited in the window; a listener comes and
 goes at the next take, with each notice's flags, row, version and bytes
-exact; and a seeded run against a plain model of rows that keeps a copy
-of its rows at each take, whose field writes hold ints, floats, bytes and
-arrays. `window.rs`'s own tests count CP5: with nothing
+exact; since S6's kernel half the take that turns listening on and one
+after listening went off and came back give rows to read again, and a
+key removed and added again in one take keeps its row number; and a
+seeded run against a plain model of rows that keeps a copy of its rows
+at each take, whose field writes hold ints, floats, bytes and arrays,
+and which works out bit 2, the bytes before, kind 8 and the count. `window.rs`'s own tests count CP5: with nothing
 listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too
@@ -828,11 +844,14 @@ built").
   routed as a client's ask; their answers come up as kind 9 items (the
   local link, the ask number, the whole `ANSWER`), after the notices and
   before the local readers' items. A buffer that does not read so is the
-  caller's fault. A read in form 4, or in form 3 over the whole
-  resource, panics after its record (`input-recorder.6`), naming the
-  step that builds it; since the deriver's R4 form 3 passes over one
+  caller's fault. Since the deriver's R4 form 3 passes over one
   partition, from a place, and form 5 gives a name part's marks as they
-  stand.
+  stand. Since S6's kernel half form 3 passes over the whole resource
+  too, group 0's places then group 1's, its cursor holding the group
+  above bit 32, and form 4 gives the count of rows there as of the last
+  take, both groups' (`Group::count`); a take writes a notice's bytes
+  before after its bytes (SHAPES 10.6 field 5), and a group's rows to
+  read again as one kind 8 item in place of its notices.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
   (`wrong-cluster` when it fails), a hint answered at once, a call
   dropped until S7, and a write routed by its slot, and since S5a a bare
