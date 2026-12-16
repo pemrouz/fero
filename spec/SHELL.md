@@ -29,7 +29,7 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 ## 0. The picks, one line each
 
 1. **Two new crates.** `io`, the shell, on the standard library, with no `unsafe` of its own; `node`, the addon, the one place with Node-API's `unsafe` (its form waits on card 0017, question 1).
-2. **Linux only for servers.** `io` builds and starts only on Linux, and says so plainly elsewhere. The laptop runs servers in WSL2.
+2. **Linux only for servers.** `io` builds and starts only on Linux; elsewhere a server refuses to start with `no-server-here` (126), naming Linux (2.14). The laptop runs servers in WSL2.
 3. **Threads.** The main thread (JavaScript); one kernel thread (Node, Raft, `flow`, both groups); one journal thread, one segment maker and one journal reader; link threads (1, 2 or 4, a dial); one lease thread; one tape writer thread. No async runtime.
 4. **Queues between threads, and no send that waits.** The kernel thread only tries to send: a send that finds its queue full goes to that queue's outbox, in order. Past an outbox's cap it stops reading the asks of client links, never member frames or the answers coming back. Every answer back into the kernel goes on a queue with no bound, so a thread handing one back never waits. The kernel thread waits in one place, a park until its next tick (2.1).
 5. **Raft moves into Node.** The kernel gains the `raft` edge, one `RawNode` a group, in etcd's mode where the disk write runs beside the sends (async storage writes). The kernel's wall changes in one named way: `raft` is a dep, named only in `src/consensus/`. The kernel's own code still holds no `Arc` and no atomic: the logger stays the port's own, and a seeded random source joins the `raft` crate (1.2). CP1's batch half needs cuts in the port's steady path (2.6).
@@ -50,7 +50,7 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 20. **Outside crates on an allow-list**, with licences, checked by a gate: `io` takes `mio` (and `libc` under it) and `rustix` for `fallocate` (card 0017, question 2); the timing build takes `rustls` and `ring`; `node` takes none.
 21. **The first example**: `examples/01`, three servers and one client, four terminals; `node examples/01/check.ts` ends `ok` after a hard kill of the leader.
 22. **The packed install**: a build step strips the TypeScript to JavaScript, puts `data` inside, adds the Linux x64 addon; the tarball runs with plain `node` on Node 22 and 26 (DEP-20).
-23. **The pins**: PERF-08, PERF-09, PERF-11, P4's batch line, TEST-01 and E-62 judged on the laptop; the rest recorded; every frame fixed in 5.5 before any run; the rivals recorded with E-09's own commands.
+23. **The pins**: PERF-08, PERF-09, PERF-11, P4's batch line, TEST-01, E-62 and PK1 to PK6 judged on the laptop; the rest recorded; every frame fixed in 5.5 before any run; the rivals recorded with E-09's own commands.
 
 ## 1. Where it sits
 
@@ -246,7 +246,7 @@ The code that turns `Ready` into facts moves from `full_drive.rs` into `kernel/s
 
 **One port** (`links.1`): members and clients both dial it, and `HELLO`'s role says which. It listens on 127.0.0.1 only, unless a test setting opens it (`links.6`); asked to listen elsewhere without that setting, the server refuses to start with code `config` (120), naming slice 7's door.
 
-**A link thread** runs one readiness loop over its sockets (Linux epoll, through `mio`). Each new link goes to the thread with the fewest. On a readable socket it reads into the link's buffer and cuts whole frames by their length: a header that fails its checksum, a length past the cap (4 MiB, `wire::frame::CAP`), or a Raft batch past 1 MB or a catch-up frame past 4 MB (`links.4`) closes the link with a code, and nothing reaches the kernel (`links.3`). For a client's `ASK` it reads the ask into its parts with `wire`'s reader, and hands the kernel the frame and its parts together; the kernel takes parts and never parses an ask itself (`links.8`). A replay reads the frame's bytes from the tape and calls the same pure reader, so the parts are the same *(reasoned: the reader is `wire`'s, `no_std` and pure)*. A Raft verb with a term or an index at or past 2^62 does not decode (`links.7`, in `wire`'s Raft reader).
+**A link thread** runs one readiness loop over its sockets (Linux epoll, through `mio`). Each new link goes to the thread with the fewest. On a readable socket it reads into the link's buffer and cuts whole frames by their length: a header that fails its checksum, a frame past the cap, or a Raft batch past its cap closes the link with a code, and nothing reaches the kernel (`links.3`). `links.4`'s two caps, read at the link thread: every frame, a catch-up `APPEND` among them, is at most 4 MiB (2^22 bytes, `wire::frame::CAP`), read from its length before its body; and each batch inside an `APPEND` is at most 1 MiB (2^20 bytes), read from the batch's own length as `wire`'s Raft reader walks the entries. SHAPES 1's "1 MB" and "4 MB" are read as MiB, as `wire::frame::CAP` already is (a draft edit in words, 3.2) *(a builder's pick)*. For a client's `ASK` it reads the ask into its parts with `wire`'s reader, and hands the kernel the frame and its parts together; the kernel takes parts and never parses an ask itself (`links.8`). A replay reads the frame's bytes from the tape and calls the same pure reader, so the parts are the same *(reasoned: the reader is `wire`'s, `no_std` and pure)*. A Raft verb with a term or an index at or past 2^62 does not decode (`links.7`, in `wire`'s Raft reader).
 
 On a writable socket it writes the frames queued for that link with one vectored write, the shared parts of a fan-out frame in place (`flow` seals a frame over parts several frames share, `wire::frame::seal`). It counts the bytes the socket took and posts them to the kernel (`Sent`, tape kind 20).
 
@@ -333,7 +333,23 @@ BUILD 3.4 asks for one early number: the links wrapped in the chosen TLS crate w
 
 ### 2.13 The packed install
 
-DEP-20: `npm install fero` runs with plain `node`, `data` inside the package; the tarball test runs on Node 22 and 26 *(checked: REQUIREMENTS)*. Node.js refuses to strip types under `node_modules` *(checked: the `data` repo's build notes)*, so a build step (`tools/pack.mjs`) strips `server/`, `client/` and the example's imports to JavaScript, file for file, puts `data` 5's built package inside (`bundleDependencies`), and puts the addon at `native/linux-x64/fero.node`. The test packs, installs the tarball into a fresh folder, and runs the example's check there with plain `node`, on Node 22 and on 26 where both are present. On any platform but Linux x64 a server refuses to start with a plain message; a client needs no native code (client/DESIGN.md's wall). Binaries for publishing come only from CI, and publishing is the owner's (BUILD 4.4).
+DEP-20: `npm install fero` runs with plain `node`, `data` inside the package; the tarball test runs on Node 22 and 26 *(checked: REQUIREMENTS)*. Node.js refuses to strip types under `node_modules` *(checked: the `data` repo's build notes)*, so a build step (`tools/pack.mjs`) strips `server/`, `client/` and the example's imports to JavaScript, file for file, puts `data` 5's built package inside (`bundleDependencies`), and puts the addon at `native/linux-x64/fero.node`. The test packs, installs the tarball into a fresh folder, and runs the example's check there with plain `node`, on Node 22 and on 26 where both are present. On any platform but Linux x64 a server refuses to start with `no-server-here` (126) and a plain message naming Linux x64 (2.14); a client needs no native code (client/DESIGN.md's wall). Binaries for publishing come only from CI, and publishing is the owner's (BUILD 4.4).
+
+### 2.14 What slice 1 leaves out, by name
+
+BUILD 3.2 asks that a thing a slice leaves out be a named refusal, with no stand-in at the slice's end, and SHAPES 11.7 says the names slice 1 leaves out are owed to the slice's page *(checked: BUILD 3.2; SHAPES 11.7, and 5.2 field 5 for stream 0)*. Each is met by a test at its step and counted at H12.
+
+| Left out, or refused | Where a caller meets it | Name | Step |
+|---|---|---|---|
+| A server on any platform but Linux (pick 2), and the packed install's server off Linux x64 (2.13) | start | `no-server-here` (126), naming Linux: its meaning, no server runs here, fits *(a builder's pick from 11.7's names)* | H1, H10 |
+| Listening past 127.0.0.1 without the test setting (`links.6`) | start | `config` (120), naming slice 7's door (2.7) | H5 |
+| A full disk, with no reserve until slice 2 (`journal.13` to `.15`) | a spare segment made | `disk-full` (71); the process stops (2.3) | H3 |
+| A condemned dir (`journal.12`), healed only in slice 2 | boot | none in 11.7: an owner point (7.3), proposed `dir-condemned` | H3 builds the stop; its name waits |
+| A file of another dir (SHAPES 6.2 field 6) | boot | the same as a condemned dir: the dir cannot be read as one dir until slice 2 *(a builder's pick, under the same owner point)* | H3, likewise |
+| A tainted group (`journal.16`), repaired only in slice 2 | boot | none in 11.7: an owner point (7.3), proposed `group-tainted` | H3, likewise |
+| An ask from outside that names stream 0, the slot leader's own stream | the link's read | `forbidden` (21): it is about the writer, not the row, as API 8 reads `forbidden` *(a builder's pick from 11.7's names; until now the kernel left such an ask out with no record, crates/kernel/DESIGN.md 2.5)* | H5 |
+
+The rest that slice 1 leaves out cannot be met by a caller in 1b: no member change, no snapshot, no transfer outside a test setting, no learner. The two names not in 11.7 are the owner's; until they are answered the stops are built and the slice cannot end (5.4, gate 8).
 
 ## 3. Bytes
 
@@ -354,6 +370,7 @@ All draft edits (SHAPES 0 allows them with no card), made in SHAPES first, in on
 - **Heartbeats and read index**: flag bit 3 on `APPEND` asks for a read index (etcd's `MsgReadIndex`, no entries); flag bit 3 on `APPENDED` gives one (the index in its index field). Flag bit 4, on either verb, says a context follows the verb's fields: a `varint` length, then its bytes (a heartbeat's and its answer's, and a read index's).
 - **`TIMEOUT-NOW`** moves from slice 2 to slice 1, with no fields after the common four, for 2.6's transfer.
 - These close SHAPES question 11's flags for `APPEND` and `APPENDED`; "etcd's own member change" stays out of slice 1.
+- **SHAPES 1's caps**, in words: a Raft batch is at most 1 MiB (2^20 bytes) and a frame, a catch-up frame among them, at most 4 MiB (2^22, `wire::frame::CAP`); "MB" there means MiB (2.7). No byte changes.
 
 ### 3.3 The tape (SHAPES 10.4, 11.10)
 
@@ -375,12 +392,12 @@ No new rule id. Slice 1's L0 and L1 ids with no site today *(checked: `node tool
 
 | Ids | Step | Site | Switch and off form | Test that bites |
 |---|---|---|---|---|
-| `dir-lease.1` to `.18` (18) | H2 | `io/src/dir.rs`, `io/src/lease.rs` | each a switch; the off form is the plain mistake its text forbids: the record written in place (`.1`), the boot record read first (`.2`), a foreign machine's lock taken (`.3`), liveness by pid alone (`.4`), pid judged across namespaces (`.5`), stale at once (`.6`), touches from the kernel thread (`.7`), a foreign record touched (`.8`), a takeover with no marker (`.9`), no second look (`.10`), a marker unlinked (`.11`), any record released (`.12`), the epoch reused (`.13`), another epoch's file written (`.14`), the old folder read in place (`.15`), the boot record unflushed or late (`.16`), read past its bound (`.17`), a file cut in place (`.18`) | H2's lease table (5.3): two processes and a planted zombie on real temporary dirs, with `FaultDisk` |
+| `dir-lease.1` to `.18` (18) | H2 | `io/src/dir.rs`, `io/src/lease.rs` | each a switch; the off form is the plain mistake its text forbids: the record written in place (`.1`), the boot record read first (`.2`), a foreign machine's lock taken (`.3`), liveness by pid alone (`.4`), pid judged across namespaces (`.5`), stale at once (`.6`), touches from the kernel thread (`.7`), a foreign record touched (`.8`), a takeover with no marker (`.9`), no second look (`.10`), a marker unlinked (`.11`), any record released (`.12`), the epoch reused (`.13`), another epoch's file written (`.14`), the old folder read in place (`.15`), the boot record unflushed or late (`.16`), read past its bound (`.17`), a file cut in place (`.18`) | H2's lease table (5.3): two processes and a planted zombie on real temporary dirs, with `FaultDisk`. `.7`'s bite comes at H6, the first step with a kernel thread to touch from: a long replay on the kernel thread with `.7` off loses the lease |
 | `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` (13) | H3 | `io/src/journal.rs`, `io/src/segment.rs`, `io/src/boot.rs` | each a switch: two rounds swapped (`.1`), a mark that covers rows written during the flush (`.2`), a bad row skipped (`.3`), a segment's or a folder's end from its bytes (`.4`), a torn tail kept (`.5`), a short write left torn (`.6`), the cut row after the batches (`.7`), cut rows ignored at boot (`.8`), no folder flush (`.11`), a failed flush retried (`.12`), only its own group tainted (`.16`), an unknown version read (`.17`), segments grown as written (`.18`) | H3's journal table: write, crash at each planted point (`FaultDisk` loses what was not flushed), boot, compare |
 | `journal.9` | none in slice 1 | | | no group segments in slice 1 (7.3) |
-| `links.4`, `.6`, `.8` | H5 | `io/src/link.rs` | `.4` no cap; `.6` bound to every address; `.8` is structure (the kernel's frame input carries parts), held by a wall line, no switch | an over-cap frame; the bound address read back; the kernel's wall |
+| `links.4`, `.6`, `.8` | H5 | `io/src/link.rs` | `.4` no cap, for frames and for batches; `.6` bound to every address; `.8` is structure (the kernel's frame input carries parts), held by a wall line, no switch | a frame of 2^22 + 1 bytes, and an `APPEND` holding a batch of 2^20 + 1 bytes in a frame under the cap; the bound address read back; the kernel's wall |
 | `links.7` | H4a | `wire/src/raft.rs` | a switch: the 2^62 check off | golden files of each verb with a term and an index at 2^62 |
-| `link-pings.1` | H4b | `kernel/src/consensus/` | a switch: no pings | a quiet cluster loses no link to the silence timer (H6), and the world's `links` monitor |
+| `link-pings.1` | H4b | `kernel/src/consensus/` | a switch: no pings | a quiet cluster with both groups' leaders moved onto one server first, so the two followers share no leader's heartbeats and only pings keep their link: it loses no link to the silence timer (H6); and the world's `links` monitor |
 | `input-recorder.5` | H7 (R11) | the kernel thread's top in `io` | a switch: stop with no write | R11's planted fault: the faulting input is the tape's last event |
 | `raft-leader-transfer.2` | H4b | Node's route | no switch (server/DESIGN.md 4.4) | a transfer table row: a write during a transfer is refused naming the target |
 | `writer-time.1`, `.2` | H4b | `kernel/src/time.rs` | no switch (4.4) | Node's time table: readings carried forward and the median |
@@ -396,9 +413,17 @@ The port's three host duties (`raft-term-vote.1`, `raft-log.8`, `raft-commit.4`,
 
 ### 5.1 The simulator, rebuilt on Node with Raft
 
-Step H4c moves the full-stack world onto Node with Raft inside: the world carries member frames as it carries client frames, its disk takes Node's journal rows, holds them unflushed for a drawn time, hands `FsyncDone`, and loses what was not flushed at a crash. Every configuration that ends `ok world` today must end `ok world` on 200 seeds, twice with the same lines, and the sweep's 11 configurations on 1,000 seeds. Seed lines move: Raft's messages now take the world's frame path, so a new baseline is kept, with the reason in the commit *(reasoned)*. One new configuration, `disk`: flushes drawn from E-01's one-writer distribution and crashes three times as likely, so answers before flushes would show.
+**H4b builds Raft inside Node behind a `NodeOpts` mode**, with both forms live: `Outside`, 1a's door, where the world drives Raft in `full_drive.rs` and steps its facts in as tape kind 18; and `Inside`, Node's own `RawNode`s (2.6). The world stays on `Outside` through H4b, so every gate stays green (5.4, gate 1). Node's own tests and the raft-door table run `Inside`.
 
-The monitors that exist hold as they are. Two are added: `durable` (an answer the client saw is in every later majority's log, across every crash) and `one-leader` (no two leaders in one term of one group), both fed by the world's view of the logs.
+**H4c moves the full-stack world onto `Inside`**, in this order, each commit green:
+1. **The world's `Inside` path, beside the old one.** The world carries member frames as it carries client frames; its disk takes Node's journal rows, holds them unflushed for a drawn time, hands `FsyncDone`, and loses what was not flushed at a crash. A configuration's setting picks the path, and every configuration stays on `Outside`.
+2. **The readers of kind 18 learn `Inside` beside it.** The `leader` monitor reads fact 8 and `Committed` at a copy's start *(checked: crates/sim/src/full_monitor.rs, about lines 344 to 357)*; the replay turns kind 18 into facts *(checked: crates/sim/src/replay.rs, about lines 304 to 324)*; and `full_journal.rs`, `full_trace.rs`, `world/replay.ts`, `world/view.ts` and `world/pins.ts` read kind 18 too. Each takes the `Inside` form (member frames on the tape, kind 21's form 4), checked on both paths while both live.
+3. **The switch**, in one series of commits: every configuration moves to `Inside`, with the take's kind 13 (2.8) in the same move, and new baselines are kept, each with its reason in its commit: the sweep's lines (`world/sweep/`), the pinned seed 1 of `crates/sim/tests/full_world.rs`, the kept trace `world/seeds/fault/base-1` made again with `--fault --keep world/seeds/fault`, and RC1 in `world/pins/r6.txt`, read again at R12. Every configuration that ends `ok world` today must end `ok world` on 200 seeds, twice with the same lines, and the sweep's 11 configurations on 1,000 seeds.
+4. **Then `Outside` goes**: `full_drive.rs`, `NodeIn::Raft`, tape kind 18, and each reader's `Outside` form.
+
+Seed lines move once, at 3: Raft's messages now take the world's frame path *(reasoned)*. One new configuration, `disk`: flushes drawn from E-01's one-writer distribution and crashes three times as likely, so answers before flushes would show.
+
+The monitors that read kind 18 move (step 2); the rest hold as they are. Two are added: `durable` (an answer the client saw is in every later majority's log, across every crash) and `one-leader` (no two leaders in one term of one group), both fed by the world's view of the logs.
 
 ### 5.2 Real processes
 
@@ -422,19 +447,20 @@ Each a file of rows, as the kernel's are: an input or a sequence, the effect wan
 
 1. Every existing gate stays green: the kernel's, `flow`'s, the client's, the server's, the world's sweep, `raft-datadriven`, the WASM compares.
 2. `io`'s bite: each switched id of section 4 off in turn turns its named test red.
-3. The kernel's wall, the new form (1.2); `io`'s wall: no `unsafe`, `clock.rs` alone reads a clock, the kernel thread's file names no lock type.
+3. The kernel's wall, the new form (1.2); the `raft` crate's rules with `seeded.rs`; `io`'s wall: no `unsafe`, `clock.rs` alone reads a clock or random bytes, and a kernel-thread file names no lock type, no blocking receive and no sleep, and reaches its queues only through the `Port` type (2.1).
 4. The allow-list gate (`tools/crates-gate.mjs`): every outside crate in `Cargo.lock` reachable from `io` or `node` is on the list with an allowed licence; the timing feature's crates only under it. It must end `ok crates-gate`, with a `--selftest`.
 5. The `unsafe` count gate for `node`: each block has its reason, and the count equals the page's list (as card 0017's answer says).
 6. T4 for 1b: the switched ids of section 4, at 85 %.
 7. `node examples/01/check.ts` ends `ok`; the packed-install test ends `ok`.
-8. At the slice's end: no stand-in left in product code (BUILD 3.2), counted.
+8. At the slice's end: no stand-in left in product code (BUILD 3.2), counted; each refusal of 2.14 met by a test that names it.
+9. CP1 over `src/consensus/` (2.6): the scan, and the `tally` check with whole batches through Raft.
 
 ### 5.5 Pins and the laptop's sheet
 
-**Where.** Timed bars are judged on the laptop when it is on and idle (V5-47). A run there: WSL2 on the laptop, on mains power, nothing else open, the 1-minute load under 0.5 for 60 s before each run (the script waits, up to ten minutes, and records it), the floors measured in the same session, three runs each, the median and the range. Each run records the laptop's CPU, Windows and WSL2 builds, Node.js, the Rust toolchain and the commit. Every reading on the cloud box stays provisional. The owner runs one script, `perf/laptop/run.sh`, in two parts.
+**Where.** Timed bars are judged on the laptop when it is on and idle (V5-47). A run there: WSL2 (Ubuntu 24.04, whose package gives the rivals' Redis 7.0.15) on the laptop, on mains power, nothing else open. Every dir and `fio`'s files sit on WSL2's own disk (its ext4 virtual disk, under the Linux home), never under `/mnt/c`, which reaches Windows's disk through a file share. Before each run, for 60 s, WSL2's 1-minute load is under 0.5 and, since WSL2's load does not see Windows, Windows's own processor time is under 10 %, read through WSL2's interop (`typeperf.exe "\Processor(_Total)\% Processor Time"`); the script waits up to ten minutes and records both *(a builder's pick; that `typeperf.exe` runs from WSL2 is checked at H11)*. The floors are measured in the same session; three runs each, the median and the range. Each run records the laptop's CPU, Windows and WSL2 builds, Node.js, the Rust toolchain and the commit. Every reading on the cloud box stays provisional. The owner runs one script, `perf/laptop/run.sh`, in two parts.
 
 **Part 1, before any timed pin of 1b** (V5-41 item 3 and V5-42 item 4, as V5-47 left them; card 0017, question 3):
-1. **The floors**, by E-01's method *(checked: E-01's README)*: `fio` (Ubuntu's package) `--rw=write --ioengine=sync --bs=4k --size=4G --time_based --fdatasync=1 --runtime=60`, one job (`fsync-1w-4k`) and three jobs with a file each and `--group_reporting` (`fsync-3w-4k`), on the WSL2 disk where the dirs live; and E-01's Rust loopback round trip, 1 KiB, one message in flight, Nagle off, 10 s after 1 s of warm-up. **C** = the fsync-3w-4k p99 plus the round trip's p99, medians of three. Three servers on one laptop share one disk, which is E-01's three-writer case.
+1. **The floors**, by E-01's method *(checked: E-01's README)*: `fio` (Ubuntu's package) `--rw=write --ioengine=sync --bs=4k --size=4G --time_based --fdatasync=1 --runtime=60`, one job (`fsync-1w-4k`) and three jobs with a file each and `--group_reporting` (`fsync-3w-4k`), on WSL2's own disk, in the folder where the dirs live; and E-01's Rust loopback round trip, 1 KiB, one message in flight, Nagle off, 10 s after 1 s of warm-up. **C** = the fsync-3w-4k p99 plus the round trip's p99, medians of three. Three servers on one laptop share one disk, which is E-01's three-writer case.
 2. **P4 again, in V5-42's form**: `sh probes/p4-perf/best/run.sh` with `build`, then `check`, `lines`, `reads`, `memory` and `judge`, one at a time, read as the probe sheet wrote it before its runs (the batch line 0.3 ms with the wake counted, plain, with 10 % method calls and with a running sum; 500,000 records a second) *(checked: probes/README.md)*.
 3. **The rivals' numbers**, recorded, not judged, each with its experiment's own scripts from the `design` branch copied into `perf/laptop/rivals/<name>/` with only paths changed and the box's timing lock swapped for the idle check, the diff kept beside it:
    - Redis 7.0.15 with memtier_benchmark 2.5.2, E-09a2's three setups (`default`; `aof`: `appendonly yes`, `appendfsync always`; `aof-r3`: the same and two replicas): `--threads=4 --clients=50 --data-size=100 --key-pattern=R:R --distinct-client-seed --test-time=20`, `--pipeline=1` and `16`, SET (`--ratio=1:0`), GET (`--ratio=0:1`), INCR (`--command="incr __key__"`), MIX (`--ratio=1:10`), after a fill of all 100,000 keys;
@@ -447,21 +473,24 @@ Each a file of rows, as the kernel's are: an input or a sequence, the effect wan
 
 | Pin | Frame, fixed before any run | Judged or recorded |
 |---|---|---|
-| PERF-08 | Three servers, one client (`load`) with one write in flight, 100-byte values, keys at random over 100,000, paced at 1,000 writes a second for 60 s; the time from the leader's link thread reading the ask to its link thread writing the answer, in 1 µs buckets; p99 against C + 0.5 ms. The same at 50,000 a second | judged at 1,000 a second; recorded at 50,000 |
-| PERF-09 | Both groups' leaders moved onto one server at the start (the transfer's test setting, 2.6); 64 connections from `load` writing flat out, 100-byte values; 15 s, the middle 10 s read; committed appends a second at that process against 500,000. The per-writer half (2M a second) recorded | judged (a SHOULD, held as the stop line); per writer recorded |
-| PERF-11 | One server, one resource, 64 subscriber links from `load`, a writer at a fixed rate; deliveries a second over the CPU seconds of all of the server's threads (`/proc/<pid>/stat`), in the middle 10 s of 15; against 3M; "encoded once" counted by `flow`'s encodes against records | judged; with TLS recorded |
+| PERF-08 | Three servers on the laptop, both groups' leaders on server 1 at the start (the transfer's test setting, 2.6), so every write is judged where it lands. One `load` connection to server 1 with one write in flight: it sends a write, waits for its answer, then waits for the next 1 ms mark, so at most 1,000 writes a second. Whole-row sets of 100-byte values, keys at random over 100,000 rows, all written once first. 60 s after 5 s of warm-up. The time from server 1's link thread reading the ask to its link thread writing the answer, in 1 µs buckets; p99 against C + 0.5 ms (REQUIREMENTS, native) | judged |
+| Commit latency under load | PERF-08's frame but 64 connections, each its own session, sending open loop at 50,000 writes a second in all; the same time read, p50 and p99 | recorded |
+| PERF-09 | Three servers on the laptop, both groups' leaders on server 1 at the start (2.6). 64 `load` connections to server 1, each its own session, each keeping 256 asks in flight (16,384 in all), sent in frames of at most 64 asks; if the wire holds a session to fewer in flight, the connections grow until 16,384 are in flight in all, written now, before any run. Whole-row sets of 100-byte values over 1,000,000 rows, all written once first. 15 s, the middle 10 s read; committed appends a second at server 1 against 500,000. The per-writer half recorded: one connection with 4,096 asks in flight, against 2M | judged (a SHOULD, held as the stop line); per writer recorded |
+| PERF-11 | Three servers on the laptop, both groups' leaders on server 1 (2.6), so server 2, a follower, relays. 64 subscriber links from `load` to server 2, each a `SUB` in state mode to the whole resource. One writer, a `load` connection to server 1, at 20,000 whole-row sets a second of 100-byte values over 100,000 keys, so 1.28M deliveries a second. 15 s, the middle 10 s read: deliveries a second at server 2 over the CPU seconds of all server 2's threads (`/proc/<pid>/stat`, user and system), against 3M a core-second; "encoded once" counted by `flow`'s encodes against records | judged; with TLS recorded |
 | P4's batch line, V5-42's form | The probe sheet's reading in the real server with the addon: a million rows, paced at 50,000 writes a second for 60 s, three runs, p99 from 0.5 µs buckets, with the wake counted; plain, 10 % method calls, a running sum listening; against 0.3 ms | judged; the window and the kernel step's p99 recorded |
 | The kernel step at p99 | While the main thread reads every row in chunks (call 6, form 3, 64 KiB buffers), and while a picture of a million rows is written (slice 1's stand-in for an open cut, ROWSTORE part 3) | recorded until P7 sets PERF-08's split |
 | No lock, no wait | The kernel thread's blocks outside its one park (2.1), counted; each pause of an inbox recorded with its cause and length | counted: 0 blocks; pauses recorded |
 | The line, counted | A plain write makes no crossing and runs no JavaScript; at most one wake a step; after a wake the main thread takes no more after a take that left nothing behind (2.8, cut 4); with nothing listening, a notice holds only flags, place and version | counted |
 | Reads | A first read by key against `data`'s own read of an object row; making a changed row from bytes for a listener | recorded |
-| TEST-01 | A fresh world at p99 of warm worlds against 5 ms; 200 chaos seeds against 1 s; the largest and the first world recorded (V5-31) | judged |
+| TEST-01 | S8 pick 7's frame (server/DESIGN.md 6, S8), on the laptop: `node world/run.ts --config solo --seeds 1..200`, and `base` beside, each alone, three runs, the middle run's drain line: the time of 200 seeds against 1 s, and the p99 a seed against 5 ms (V5-31); with `--every off` beside; the largest and the first world recorded. **A known miss**: at S8, on the cloud box, 15.4 s and a p99 of 140 ms (server/DESIGN.md 7.3); an owner point (7.3) | judged |
 | E-62 | `node --experimental-strip-types client/bench/version-text.ts` against 50 ns | judged |
 | RT1 | PERF-08's frame with the recorder on and off, A B A B | recorded (its bar is RECORDER 7.3's owner point) |
 | RT2 | Three servers for 24 h at 1,000 writes a second, the recorder's share of a core on against off, its bytes a day, the journal's growth stated; 10 minutes at 50,000 a second for the share at E-42's rate | recorded, on the cloud box or the laptop |
 | TLS both ways | PERF-08's and PERF-11's frames, plain and under `tls-timing` | recorded, advice (BUILD 3.4) |
 | The time to change | P3's loop, one kernel rule edited, 200 seeds | recorded (DEV-03 a reading) |
-| PK1, PK2 | `sh perf/kernel-vs-best/run.sh` on the laptop | judged: owed by 1b's end (V5-47, V5-48) |
+| PK1, PK2 | `sh perf/kernel-vs-best/run.sh` on the laptop, crates/kernel/DESIGN.md 5.6's frame and bars as written (1.8 at 1, 8 and 64 writers, as built and with link-time optimisation), after HK's cuts | judged: owed by 1b's end (V5-47, V5-48) |
+| PK3 to PK6 | the same script, their frames and bars as pinned at B10 (crates/kernel/DESIGN.md 5.6) | judged on the laptop (V5-48) |
+| The thread hop | 2.8's frame, at H6, on the cloud box | recorded, provisional; a miss moves the next cuts before H8 (2.8) |
 
 A miss of PERF-08, or of PERF-09's per-process half, with the whole path in place is BUILD 3.4's kill line: no later slice starts, and it goes to the owner as a card. Any other judged miss goes to the owner as a card too. No frame above moves after a run.
 
@@ -469,23 +498,26 @@ A miss of PERF-08, or of PERF-09's per-process half, with the whole path in plac
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
-| H0 | SHAPES's draft edits (section 3); the kernel's wall change written | `ledger-gate`; `wire`'s goldens for 3.1 and 3.2 | pages and goldens | nothing |
-| H1 | `io`'s frame: the crate, `clock.rs`, the `Disk` seam, its wall, the allow-list gate | `io`'s wall; `ok crates-gate` | 400 | card 0017 q3 |
-| H2 | The dir, the lock and the lease | the lease table; `dir-lease.*` bites | 1,000 | H1 |
-| H3 | The journal thread and boot | the journal and boot tables; `journal.*` bites; `crash.rs` | 1,500 | H2, H0 |
+| H0 | SHAPES's draft edits (section 3); the kernel's wall change written | `ledger-gate`; `wire`'s goldens for 3.1 to 3.4 | pages and goldens | nothing |
+| H0b | 7.4's edits to the other pages, each with its reason, and each server/DESIGN.md 7.2 point this page closes marked with its step (7.5) | `ledger-gate`; `rule-scan` | pages | nothing; made with H0 |
+| H1 | `io`'s frame: the crate, `clock.rs`, the `Disk` seam, the `Port` type, its wall, the allow-list gate; the start's refusal off Linux | `io`'s wall; `ok crates-gate` | 500 | card 0017 q3 |
+| H2 | The dir, the lock and the lease | the lease table; the `dir-lease.*` bites but `.7`'s (H6) | 1,000 | H1 |
+| H3 | The journal thread, the segment maker, the journal reader, and boot (2.3, 2.5) | the journal and boot tables; `journal.*` bites; `crash.rs`; a small flush's p99 beside a segment being made, recorded | 2,000 | H2, H0; card 0017 q2 for `RealDisk`'s one call that makes a segment, and nothing else (the rest runs on `FaultDisk` first) |
 | H4a | `wire`'s Raft verbs | goldens; `links.7`'s bite | 600 | H0 |
-| H4b | Raft inside Node: `consensus/`, async storage writes, the floor and read-backs, the transfer, writer time, pings | the raft-door table; Node's tests | 1,500 | H4a |
-| H4c | The full-stack world on Node with Raft; `full_drive.rs` and kind 18 retired; the `disk` configuration; R12's pointers | every configuration green, twice; the sweep; `durable` and `one-leader` | 1,200 | H4b |
-| H5 | Links: the readiness loops, frames, `HELLO`, asks in parts, pings' timer, `Sent` | the links table; `links.*` bites | 1,500 | H1, card 0017 q2 |
-| H6 | The threads wired: the kernel thread, the queues, ticks, boot into Node; the `bare` server and `load`; three processes and a hard kill | `three.rs`; the counted block pin | 1,200 | H3, H4c, H5, card 0017 q4 |
+| H4b | Raft inside Node behind `NodeOpts`' mode, both forms live (5.1): `consensus/`, async storage writes, the floor and read-backs, the transfer, writer time, pings, the tick's dial; `seeded.rs` in `raft`; CP1's cuts in the port (2.6) | the raft-door table; Node's tests; P1's tests and `raft-datadriven` still green; CP1's scan over `consensus/` | 2,200 | H4a |
+| H4c | The full-stack world moved onto `Inside` in 5.1's order; `full_drive.rs`, kind 18 and `Outside` retired; the take's kind 13; the `disk` configuration; R12's pointers | every configuration green, twice; the sweep; `durable` and `one-leader` | 1,600 | H4b |
+| HK | The kernel's cuts for PK1 and PK2, by crates/kernel/DESIGN.md 5.6's frame and its keep rule (a) to (d), as written; kernel 7.3 item 17 (the bound on calls at once) asked with them | each cut kept by (a) to (d), or dropped; PK1 and PK2 read on the cloud box, provisional | 800 *(a guess: B9a's round)* | card 0017 q3 |
+| HC | The codec guard (slices.json, slice 1): the same records through the kernel's apply and through `data`'s lane, rows compared (`fold-all.1`), arrays in its draw | the guard green on its whole draw | 400 | card 0017 q3; NOTES 50's array split closed first (STATUS, Next item 4), since the guard draws arrays and never leaves them out to pass |
+| H5 | Links: the readiness loops, frames, `HELLO`, asks in parts, pings' timer, `Sent` | the links table; `links.*` bites | 1,500 | H1, H4a, card 0017 q2 |
+| H6 | The threads wired: the kernel thread's loop, the queues and outboxes, ticks, boot into Node; the `bare` server and `load`; three processes and a hard kill; the thread hop timed (2.8); `dir-lease.7`'s bite | `three.rs`; the counted block pin; the hop's reading, provisional | 1,500 | H3, H4c, H5, card 0017 q4 |
 | H7 | The recorder in the shell: R10, R11, R14 (R12 came with H4c) | R11's plant; a real tape replayed `same`; the split-socket test | 900 | H6 |
-| H8 | The addon: `LineStep`, the wake, call 4; `server/line.ts` outside a world | the addon's tests; the server's tests on the addon | 900 Rust, 300 TypeScript | H6, card 0017 q1 |
+| H8 | The addon: `LineStep`, the wake, call 4; `server/line.ts` outside a world | the addon's tests; the server's tests on the addon | 900 Rust, 300 TypeScript | H6 and its hop reading (2.8), card 0017 q1 |
 | H9 | The first example and `fero.spawn` | `node examples/01/check.ts` ends `ok` | 600 | H8, H7 |
 | H10 | The packed install | the tarball test on Node 22 and 26 | 400 | H9 |
 | H11 | The pin harness and the laptop's script; `tls-timing` | every pin runs on the cloud box, provisional | 1,200 | H9; part 1 of the script needs none |
-| H12 | The slice's end: stand-ins at 0, T4, the map, a review, the laptop's sheet read | 5.4's gates; the owner's sheet | pages | all, and the laptop's runs |
+| H12 | The slice's end: stand-ins at 0, T4, the map, a review; each of slices.json's slice-1 models checked by name, as run green or moved by an owner's answer; each refusal of 2.14 met by its test; the laptop's sheet read | 5.4's gates; the owner's sheet | pages | all, and the laptop's runs |
 
-About 13,000 lines in all *(a guess)*. H4a to H4c need no thread and can run beside H1 to H3. The laptop's part 1 needs no step of this page and can run whenever the laptop is free.
+About 16,500 lines in all *(a guess)*. H4a to H4c need no thread and can run beside H1 to H3; HK and HC need no step of this page and can run beside any of them. The laptop's part 1 needs no step of this page and can run whenever the laptop is free.
 
 ## 7. Risks, open points and owner points
 
@@ -519,6 +551,8 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 7. **P7 on three separate disks** stays owed before release (V5-47); NOTES 48's "closes by 1b" (the wake's dial and PERF-08's split) moves with it.
 8. **A key's refusal at a probe bound**, if 7.2's collision point closes that way.
 9. **`dir-lease.16` and `.17`'s text** (2.5; found at the page's review). Both say "end offset", and with segments made at full size no end can be named before the folder is read. The page writes a bound there (the folder's segments laid end to end at the rename) and takes the end from the next folder's first chain number, so both rules hold as written, read so. A proposed text, if the owner wants the rule to say it: `.16`, "... names the retired folder and a bound on what it reads there, before it reads the folder"; `.17`, "... never past that bound, and never past the first chain number of the next folder". Until answered, H2 and H3 hold both as written; no step waits.
+10. **Two refusal names not in SHAPES 11.7** (2.14): a condemned dir, and a dir holding a file of another dir, proposed `dir-condemned`; a tainted group, proposed `group-tainted`. H3 builds both stops with their names open, and slice 1 cannot end until they are named. The page's uses of names already in 11.7 (`no-server-here`, `config`, `disk-full`, `forbidden`, 2.14) are the builder's, listed there so the owner sees them.
+11. **TEST-01's known miss** (5.5; server/DESIGN.md 6, S8, and 7.3; STATUS, Next item 5). At S8, on the cloud box, 200 `solo` seeds took 15.4 s against V5-31's 1 s, and a seed's p99 was 140 ms against 5 ms. The bar is the owner's and is not changed here. 1b reads it again on the laptop in S8's frame, and a miss there goes to the owner as a card.
 
 ### 7.4 Found by this page, changing earlier pages
 
