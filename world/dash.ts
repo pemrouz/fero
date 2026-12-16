@@ -105,14 +105,14 @@ const bytes = (n: number): string => n >= 1 << 20 ? `${n / (1 << 20)} MiB` : n >
 
 /** A configuration's chaos in words, from the copy of its `FullConfig` (pick 5). */
 export const chaos = (c: ConfigName): string[] => {
-  const w = WORLDS[CONFIG[c].world ?? c] as World, x = w.chaos
+  const k = CONFIG[c], w = WORLDS[k.world ?? c] as World, x = w.chaos
   return [
     `${x.ticks} ticks of chaos, a tick 1 ms of world time. Then the heal: ${x.cut_per_1000 === 0 ? '' : 'every cut ends, '}every server down comes back, and calm ticks run, at most ${c === 'methods' ? HEAL.methods : HEAL.typescript}, until the world settles.`,
     x.crash_per_1000 === 0 ? 'No server crashes.' : `In ${pct(x.crash_per_1000)} of ticks a server, drawn at random, crashes and stays down ${ticks(x.crash_min, x.crash_span)}.`,
     x.cut_per_1000 === 0 ? 'No server\'s links are cut.' : `In ${pct(x.cut_per_1000)} of ticks a server's links are cut for ${ticks(x.cut_min, x.cut_span)}.`,
     x.loss_per_1000 + x.client_loss_per_1000 === 0 ? 'No message is lost.' : `${pct(x.loss_per_1000)} of messages between servers are lost, and ${pct(x.client_loss_per_1000)} of messages to or from a client.`,
     `A message takes ${ticks(x.delay_min, x.delay_span)}.`,
-    `${w.servers} server${w.servers === 1 ? '' : 's'}, ${w.clients} client${w.clients === 1 ? '' : 's'}; ${CONFIG[c].derivers.length === 0 ? 'no deriver' : `a deriver on server ${CONFIG[c].derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
+    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
     w.scripted ? FRAMES : 'No scripted frames.',
   ]
 }
