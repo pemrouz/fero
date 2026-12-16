@@ -248,14 +248,21 @@ Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`,
 
 Shape state: **draft**. The journal, the lock file and the boot record are built in slice 1. Group segments and local snapshots come in slice 2. The store's objects come later still.
 
-Every file name carries the lease epoch of the process that wrote it. A holder writes only files of its own epoch. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
+Every file name carries the lease epoch of the process that wrote it, but `lock` and `takeover`. Those two keep fixed names, since a claim by hard link works only onto a name every contender knows; their side files carry the epoch being claimed. A holder writes only files of its own epoch. Files roll by a new file and an unlink, never by cutting in place *(checked: `dir-lease.14`, `dir-lease.18`)*.
+
+**The live folder** (a draft edit of slice 1b, spec/SHELL.md 1.3 and 3.1). A holder of epoch E keeps its own files in a folder of its own, `e<E>/`: its boot record, its journal segments, its spare segment, its tapes, and its condemned file if it writes one, each under the name below. The next holder renames that folder to `retired-<E>/` before it reads it (`dir-lease.15`). `lock`, `takeover` and their side files sit in the dir itself.
 
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
 | lock | `lock` | The holder: pid, host, start time. Put in place in one atomic step | S (fields), O question 16 for the encoding |
+| side file | `lock.<epoch>.<pid>.<n>`, `takeover.<epoch>.<pid>.<n>` | A lock record or a takeover marker, written whole, then hard-linked onto `lock` or `takeover`, then removed (`dir-lease.1`, `dir-lease.9`) | S (field, `dir-lease.1`), P (name) |
+| takeover marker | `takeover` | The heir that holds the takeover of a stale lock (`dir-lease.9`). Put in place as the lock is | S (field, `dir-lease.9`), P (name) |
+| live folder | `e<epoch>/` | This holder's own files, under the names below | S (the folder, `dir-lease.15`), P (name) |
 | boot record | `boot-<epoch>` | 6.2 | S (fields), P (name) |
 | journal segment | `journal-<epoch>-<first chain number>` | Journal rows, 6.4 | S (epoch in the name), P (the rest) |
-| retired folder | `retired-<epoch>/` | The old holder's files, read-only, never past the end the boot record names | S |
+| spare segment | `spare-<epoch>-<n>` | The next journal segment, made ahead at full size with its header, flushed, and not yet named; renamed to its segment's name when the journal reaches it (spec/SHELL.md 2.3) | S (made ahead, `journal.18`), P (name) |
+| condemned file | `condemned-<epoch>` | Written, if it can be, when a flush failed (`journal.12`). A boot that finds one in any retired folder refuses the dir | S (field, `journal.12`), P (name) |
+| retired folder | `retired-<epoch>/` | The old holder's files, read-only, never past the end the boot record names (6.2, field 3, a bound) | S |
 | resource id | `resource-<name hash>-<epoch>` | Per resource: nothing, a candidate id, an adopted id, or the id of a copy held | S (content), O question 16 |
 | group segment | not named yet | A group's entries with indexes by offset, slot and partition | O, question 3 |
 | reserve segment | not named yet | At least 1 MiB kept for removes, votes, member changes, handovers and retention marks | S (size, E-29), O question 3 |
@@ -273,7 +280,7 @@ Every binary file starts with the same header *(N: one rule, "a version on every
 | 3 | format version | `u16` | The layout's version. A reader refuses a version it cannot read | S (a version on every file), P (size) |
 | 4 | reserved | `u8` | Zero | N |
 | 5 | lease epoch | `u64` | The holder that wrote the file | S (field), P (size) |
-| 6 | member id | `id16` | The disk incarnation. A file of another dir is refused | S (field) |
+| 6 | member id | `id16` | The disk incarnation. A file of another dir is refused. In words (slice 1b, spec/SHELL.md 2.5): 16 random bytes, drawn once, by the boot that finds no file in the dir, and written into every file after; every later boot reads it from the files and refuses a file with another. Nothing checks it against a peer until slice 2 (`disk-incarnation.2`) | S (field) |
 | 7 | checksum | `crc` over fields 1 to 6 | | N |
 
 The boot record is the header, then:
@@ -282,7 +289,7 @@ The boot record is the header, then:
 |---|---|---|---|---|
 | 1 | project | `text` | A dir of another project is refused `wrong-project` | S (field) |
 | 2 | retired folder's epoch | `u64`, 0 for none | The folder the new holder renamed before it read it | S (field), P (encoding) |
-| 3 | end | `u64` | The journal byte offset in the retired folder that this holder reads to, and never past | S (field), P (encoding) |
+| 3 | end | `u64` | A bound in the retired folder that this holder never reads past, named before it reads the folder. In words (slice 1b, spec/SHELL.md 2.5): the bytes of the folder's journal segments laid end to end in chain order, as they stood at the rename. With segments made at full size it is not where the rows end: that comes from the next folder's first chain number, as a segment's end comes from the next segment's name (`journal.4`). Whether `dir-lease.16`'s and `dir-lease.17`'s text says so is the owner's (spec/SHELL.md 7.3 item 9) | S (field), P (encoding) |
 | 4 | peer id | `u64` | This copy's Raft id | O, question 5 |
 | 5 | checksum | `crc` over fields 1 to 4 | | N |
 
@@ -294,20 +301,24 @@ One journal per process holds every group's rows. Writes go through one stream i
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | kind | `u8` | 1 a batch, 2 a term and vote, 3 a cut (section 11.5) | S (three kinds), P (codes) |
+| 1 | kind | `u8` | 1 an entry, 2 a term and vote, 3 a cut (section 11.5) | S (three kinds), P (codes) |
 | 2 | reserved | 3 bytes | Zero | N |
 | 3 | body length | `u32` | Bytes of the body | N |
 | 4 | chain number | `u64` | One more than the row before it, for the whole journal | S (field), P (size) |
 | 5 | group | 18, as section 2 | Which group the row belongs to | S (field), P (encoding) |
 | 6 | reserved | 2 bytes | Zero. It brings the header to 40 bytes | N |
-| 7 | header checksum | `crc` | Over fields 1 to 6. For kinds 2 and 3 it also covers the body | S (its own small checksum), O question 14 for size and reach |
-| 8 | body | by kind | A batch (5.3) with its own checksum; or 6.4; or 6.5 | S |
+| 7 | header checksum | `crc` | Over fields 1 to 6. For kinds 2 and 3 it also covers the body; for kind 1, the entry's index, term and type (17 bytes), but not the batch, which has its own | S (its own small checksum), O question 14 for size and reach |
+| 8 | body | by kind | Kind 1, an entry: its index `u64`, its term `u64` and its type `u8` (0 Raft's own empty entry, 1 a batch), then, for type 1, the batch whole as 5.3, with its own checksum. Kind 2: 6.4. Kind 3: 6.5 | S (a batch with its own checksum), N (an entry's index, term and type) |
 
 So every byte that boot, repair or the disk check trusts sits under a checksum *(checked: `batch-checksum`)*.
+
+**An entry row** (a draft edit of slice 1b, spec/SHELL.md 3.1). Every entry Raft appends on a copy has a row of kind 1, Raft's own empty entry too, with the index and term Raft gave it. So boot reads each batch's index from its row, and needs no count of the group's rows since the last cut (question 4's journal half). The world's stand-in journal can then drop the index it keeps beside each row's bytes. `wire`'s journal rows, their golden files and the stand-in journal follow at step H3, the first that writes such a row (spec/SHELL.md 6); until then they read and write kind 1 as a batch alone, as built at the recorder's R4.
 
 ### 6.4 The body of a term and vote row
 
 A term or a vote is never used before its own fsync *(checked: DESIGN-V5 4.1)*.
+
+In words (a draft edit of slice 1b, spec/SHELL.md 2.3): a copy writes this row, a hard-state row, whenever Raft gives a hard state, so whenever its term, vote or commit changed. Only a row whose term or vote changed needs a flush before what rests on it goes out. A row that only moves the commit needs none, since a commit lost in a crash is learned again from the leader (the port's `must_sync`). No byte changes.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -321,8 +332,8 @@ A follower writes a cut before the entries that replace its tail. Boot replays c
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | last offset kept | `u64` | Everything after it in this group's log is gone | S (field), P (size) |
-| 2 | last index kept | `u64` | The same place as a Raft index | O, question 4 |
+| 1 | last offset kept | `u64` | The offset (5.3's numbering, field 5) of the last record in the group's log that the cut keeps, 0 when it keeps none. Everything after it in this group's log is gone | S (field), P (size) |
+| 2 | last index kept | `u64` | The same place as a Raft index: the index of the last entry the cut keeps. Boot drops the group's entries above it (`journal.8`; spec/SHELL.md 2.5) | N (question 4, closed) |
 
 ### 6.6 A journal segment
 
@@ -789,7 +800,7 @@ Change types: 0 update, 1 insert, 2 remove. All three are must-understand, and s
 
 ### 11.5 Journal row kinds
 
-1 a batch, 2 a term and vote, 3 a cut.
+1 an entry (a batch, or Raft's own empty entry, 6.3), 2 a term and vote, 3 a cut.
 
 ### 11.6 Answer stages
 
@@ -878,7 +889,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 1 | Is the base encoding least-significant-byte-first with shortest-form varints? | Yes | Slice 1's codec guard between the Rust kernel and the TypeScript client |
 | 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? Does a field set to `undefined` come back? | **Closed: tagged binary, keys in JavaScript's own order, `undefined` kept** (section 4). The encoding by probe P4-perf's timing; it changes no value a user can store. The other two parts are the builder's since V5-43 item 4: by its reading fixed before the run, the probe [probes/p4-perf/values/](../probes/p4-perf/values/README.md) found no clear winner on either, so the draft picks stand. `undefined` is kept with `data` 5's two laws: a field write of it to a field the row lacks writes nothing, and a remove of a field that holds it removes nothing | Closed 2026-11-30. Under V5-40 it opens again only on new evidence, such as apps that write one resource's rows in many key orders |
 | 3 | One shared log per process, or a journal plus group segments (V5-9 put it off; as drafted every entry is written twice)? Does slice 1 write group segments at all? | Slice 1 writes the journal only and never cuts it; segments are drafted in slice 2 | An owner's card before slice 2, with slice 1's write timings |
-| 4 | Is a batch one Raft entry with its own index, with offsets counting records apart? Or is each record an entry? | **Closed for the batch: one entry per batch, offsets counting records apart, and the batch carries its base offset but not its index** (5.3 field 4, dropped). The leader makes a batch's bytes when it seals it, before Raft gives the entry an index, and Raft names each entry's index itself: an `APPEND` names the index before its batches (7.4) *(reasoned)*. models/leader-path's world proposes each batch to the Raft port as one entry *(checked: `crates/sim/src/lead.rs`)* | Closed 2026-12-03 for the batch, for slice 1's kernel. The journal's half is slice 1b's. Neither a batch nor its journal row (6.3) holds an index now, so boot must find each batch's index: from its place among its group's rows since the last cut, or from a field the row adds *(reasoned)*. Slice 1b also settles whether a cut row needs the index (6.5 field 2) |
+| 4 | Is a batch one Raft entry with its own index, with offsets counting records apart? Or is each record an entry? | **Closed for the batch: one entry per batch, offsets counting records apart, and the batch carries its base offset but not its index** (5.3 field 4, dropped). The leader makes a batch's bytes when it seals it, before Raft gives the entry an index, and Raft names each entry's index itself: an `APPEND` names the index before its batches (7.4) *(reasoned)*. models/leader-path's world proposes each batch to the Raft port as one entry *(checked: `crates/sim/src/lead.rs`)* | Closed 2026-12-03 for the batch, for slice 1's kernel. **The journal's half closed 2026-12-16** by a draft edit of slice 1b (spec/SHELL.md 3.1). Before it, neither a batch nor its journal row held an index, so boot had to find each batch's index from its place among its group's rows since the last cut, or from a field the row added. Now a row of kind 1 is an entry and carries its index, term and type (6.3), so boot reads each batch's index from its row; and a cut row keeps its index (6.5 field 2), which boot cuts by. `wire` follows at step H3 |
 | 5 | How long are the ids: resource, member, peer, session? Who makes a session id, the client or the `#sessions` registry? How is a Raft peer id tied to a disk incarnation? | 16 random bytes for a resource and a member; 8 random bytes for a peer and a session; the registry refuses a session id already taken. A session's id keeps bit 63 clear, which marks a deriver reader's stream, and is never 0, the id of a slot leader's own stream (5.2 field 5) | The founding model; a model of sessions; slice 1 |
 | 6 | Does a journal row or a Raft message name its group in full (18 bytes), or by a short number agreed per process or per link? | In full | Slice 1's counted pin on bytes per record |
 | 7 | How are a version's 63 bits split between epoch and sequence? (The alphabet is settled: Crockford's base 32, CONNECT 3.) `data` 5 keeps a row's version in a 64-bit float column, exact only up to 2^53; with 16 and 47, a version passes 2^53 once a slot's epoch reaches 64. So either the split keeps versions under 2^53, or `data` keeps two 32-bit columns, or a bigint form | 16 and 47 | **Slice 1**: a timed pin ([slices.json](slices.json)) reads a version's text for a slot at epoch 0 and at a raised one, and the split stands unless it misses. E-62 missed its 50 ns bar once a slot had moved, when a move raised the epoch, and came back near it with the epoch's digits made once per slot. Now only a recovery, a lost give-up (`slot-table.11`) and a restore raise the epoch *(reasoned)*, and 47 bits keep a mark's 2^45 room (3.2) |
