@@ -12,10 +12,10 @@
 //! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
 //! the last take; a listen switches both groups' notices; an open makes a
 //! resource's two groups, and a close forgets them. Node does nothing with
-//! a drain, since the caller copies the tape. A read's forms 4 and 3 over
-//! the whole resource panic after their record, naming the step that
-//! builds them; since the deriver's R4, form 3 passes over one partition
-//! and form 5 gives a name part's marks. Since S3f a local subscription goes to `flow` on its local link
+//! a drain, since the caller copies the tape. Since the deriver's R4, form
+//! 3 passes over one partition and form 5 gives a name part's marks; since
+//! S6's kernel half, form 3 passes over the whole resource too and form 4
+//! gives the count. Since S3f a local subscription goes to `flow` on its local link
 //! (`live.rs`), and a take gathers its batches and ends, kinds 1 and 11,
 //! after the notices.
 //!
@@ -37,7 +37,10 @@
 //! S6, its kernel half"): a notice with bit 2 carries, after its bytes, the
 //! row as the last take left it, or the byte 0 for no row (SHAPES 10.6
 //! field 5); and a group whose take gives rows to read again gives one
-//! kind 8 item in place of its notices (SHAPES 10.3).
+//! kind 8 item in place of its notices (SHAPES 10.3). A read gives form 3
+//! over the whole resource, group 0's places then group 1's, the cursor
+//! holding the group above bit 32, and form 4, the count of rows there as
+//! of the last take, both groups' (SHAPES 10.1 call 6).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -49,7 +52,7 @@ use wire::hand::Outcome;
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::tape::Event;
 use wire::version::put_position;
-use wire::Reader;
+use wire::{Reader, Version};
 
 use crate::chunks::Chunks;
 use crate::effect::Span;
@@ -77,7 +80,8 @@ const HAND_IN: u8 = 0;
 const MASK: u16 = 4095;
 
 /// The room a pass keeps for its end: the 0, and the place to go on from,
-/// a `u32` as a `varint` of 5 bytes at most (SHAPES 10.1 call 6, form 3).
+/// below 2^33 as a `varint` of 5 bytes at most (SHAPES 10.1 call 6, form
+/// 3).
 const PASS_END: u64 = 6;
 
 /// One call over the line: calls 1 to 3 and 5 to 9 of SHAPES 10.1. Call 4,
@@ -341,9 +345,9 @@ impl Node {
         }
     }
 
-    /// Call 6, a read, as of the last take, in forms 1, 2 and 3 over one
-    /// partition, and in form 5 as the marks stand; the bytes it filled in
-    /// `buf`, or 0 when they do not fit.
+    /// Call 6, a read, as of the last take, in forms 1 to 4, and in form 5
+    /// as the marks stand; the bytes it filled in `buf`, or 0 when they do
+    /// not fit.
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let r = self
             .resources
@@ -403,60 +407,74 @@ impl Node {
                     }
                 }
             }
-            // A pass over one partition, from a place: per row of the
-            // partition, 1, its key, row number, version and bytes; then 0
-            // and the place to go on from, 0 once done. The whole
-            // resource's pass is S6's.
+            // A pass, from a place, over one partition or the whole
+            // resource: per row there, 1, its key, row number, version and
+            // bytes; then 0 and the place to go on from, 0 once done. The
+            // whole resource's pass gives group 0's places, then group
+            // 1's, and its cursor holds the group above bit 32.
             3 => {
                 let from = rd.varint().expect(bad);
-                if rd.u8().expect(bad) == 0 {
-                    not_built("Read in form 3 over the whole resource", "S6");
-                }
-                let part = rd.steps().expect(bad);
-                assert!(
-                    part.left() == 1,
-                    "kernel: a pass over a partition of {} steps is the caller's fault",
-                    part.left()
-                );
-                // The partition's step as written: a row's key holds it
-                // first, after its count, and steps end themselves.
-                let step = &part.bytes()[ix(varint_len(1))..];
-                let slot = part.slot(MASK).expect("kernel: a partition has its step");
-                let h = &r.groups[ix(u32::from(u32::from(slot) >= SPLIT))];
-                let mut gave = false;
-                // A place past a u32 is past every place given.
-                let next = u32::try_from(from).ok().and_then(|from| {
-                    h.g.read_pass_from(&r.chunks, from, &mut |row, key, version, bytes| {
-                        let mut k = Reader::new(key);
-                        let count = k.varint().expect("kernel: a row's key reads");
-                        if count == 0 || !k.rest().starts_with(step) {
-                            return true;
-                        }
-                        let at = o.len();
-                        o.push(1);
-                        o.extend_from_slice(key);
-                        put_varint(&mut o, u64::from(row));
-                        put_position(&mut o, version);
-                        o.extend_from_slice(bytes);
-                        if len64(&o) + PASS_END > len64(buf) {
-                            o.truncate(at);
-                            return false;
-                        }
-                        gave = true;
-                        true
-                    })
+                // The partition's step as written, and its group: a row's
+                // key holds the step first, after its count, and steps end
+                // themselves.
+                let part = (rd.u8().expect(bad) != 0).then(|| {
+                    let part = rd.steps().expect(bad);
+                    assert!(
+                        part.left() == 1,
+                        "kernel: a pass over a partition of {} steps is the caller's fault",
+                        part.left()
+                    );
+                    let slot = part.slot(MASK).expect("kernel: a partition has its step");
+                    (&part.bytes()[ix(varint_len(1))..], u64::from(u32::from(slot) >= SPLIT))
                 });
+                // The groups the pass may give, the cursor's group and its
+                // place there.
+                let (step, last, mut g, start) = match part {
+                    Some((step, g)) => (step, g + 1, g, from),
+                    None => (&[][..], len64(&r.groups), from >> 32, from & u64::from(u32::MAX)),
+                };
+                let mut gave = false;
+                let mut visit = |row: u32, key: &[u8], version: Version, bytes: &[u8]| {
+                    let mut k = Reader::new(key);
+                    let count = k.varint().expect("kernel: a row's key reads");
+                    if count == 0 || !k.rest().starts_with(step) {
+                        return true;
+                    }
+                    let at = o.len();
+                    o.push(1);
+                    o.extend_from_slice(key);
+                    put_varint(&mut o, u64::from(row));
+                    put_position(&mut o, version);
+                    o.extend_from_slice(bytes);
+                    if len64(&o) + PASS_END > len64(buf) {
+                        o.truncate(at);
+                        return false;
+                    }
+                    gave = true;
+                    true
+                };
+                // A place past a u32, or a group past the resource's, is
+                // past every place given. A whole pass goes on at the next
+                // group's first place.
+                let mut place = u32::try_from(start).ok();
+                let mut next = None;
+                while let Some(k) = place.filter(|_| g < last) {
+                    next = r.groups[ix64(g)].g.read_pass_from(&r.chunks, k, &mut visit).map(|k| (g, k));
+                    g += 1;
+                    place = next.is_none().then_some(0);
+                }
                 match next {
                     // Not even the first row fits: nothing is filled.
                     Some(_) if !gave => {}
-                    Some(k) => {
+                    Some((g, k)) => {
                         o.push(0);
-                        put_varint(&mut o, u64::from(k));
+                        put_varint(&mut o, if part.is_some() { 0 } else { g << 32 } + u64::from(k));
                     }
                     None => o.extend_from_slice(&[0, 0]),
                 }
             }
-            4 => not_built("Read in form 4", "S6"),
+            // A count: the rows there as of the last take, both groups'.
+            4 => put_varint(&mut o, r.groups.iter().map(|h| h.g.count()).sum()),
             // Marks: per stream of the name part with an applied mark, its
             // output slot, the stream and the mark, as they stand now.
             5 => {
@@ -661,9 +679,4 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
-}
-
-/// The panic of a call whose function is not built yet, as the door's.
-fn not_built(call: &str, step: &str) -> ! {
-    panic!("kernel: LineCall::{call} is not built yet; step {step} builds it (server/DESIGN.md 6)")
 }

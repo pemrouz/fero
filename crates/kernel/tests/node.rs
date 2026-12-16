@@ -1722,6 +1722,71 @@ fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
     t.done();
 }
 
+/// Call 6's form 3 over the whole resource and form 4 (SHAPES 10.1; the
+/// kernel's DESIGN 6, "The server's S6, its kernel half"): every row there
+/// as of the last take, group 0's places in the order given, then group
+/// 1's, each as a pass over one partition gives it; a cursor names a place
+/// by its index in its group's order, plus 2^32 for group 1, and one of
+/// group 2 or past ends the pass at once. The count is the rows there as
+/// of the last take, both groups'.
+#[test]
+fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    let halves = parts_0();
+    let (p, q, z) = (halves[0].clone(), halves[1].clone(), part(1));
+    let at = |part: &str, row: &'static str, ask: u64| W { part: part.into(), row, stream: 5 + ask, ..w(ask, 0, 1) };
+    let asks = [at(&p, "a", 0), at(&q, "r", 1), at(&p, "b", 2), at(&z, "r", 3)];
+    assert_eq!(t.send(1, &asks), []);
+    t.commit_all(1);
+    let count = |t: &mut T| wire::Reader::new(&t.read(4, &[])).varint().unwrap();
+    let whole = |cursor: u64| {
+        let mut b = Vec::new();
+        wire::num::put_varint(&mut b, cursor);
+        b.push(0);
+        b
+    };
+    // Before a take, no row was there yet.
+    assert_eq!((t.read(3, &whole(0)), count(&mut t)), (vec![0, 0], 0));
+    t.take(1 << 16);
+    assert_eq!(count(&mut t), 4);
+    let by_key = |t: &mut T, part: &str, row: &str| {
+        let got = t.read(1, &[vec![1], row_key(part, row)].concat());
+        assert_eq!(got[0], 1, "{part}/{row} is there");
+        [vec![1], row_key(part, row), got[1..].to_vec()].concat()
+    };
+    // Group 0's places in the order given, a, q's r, b; then group 1's.
+    let rows = [by_key(&mut t, &p, "a"), by_key(&mut t, &q, "r"), by_key(&mut t, &p, "b"), by_key(&mut t, &z, "r")];
+    assert_eq!(t.read(3, &whole(0)), [rows.concat(), vec![0, 0]].concat());
+    // A room that holds one row and the longest end: each pass gives one
+    // row, then its cursor; group 1's first place is 2^32.
+    let room = rows.iter().map(Vec::len).max().unwrap() + 6;
+    let mut cursor = 0;
+    for (n, (row, next)) in rows.iter().zip([1, 2, 1 << 32, 0]).enumerate() {
+        let got = t.pass_in(&whole(cursor), room);
+        let mut end = vec![0];
+        wire::num::put_varint(&mut end, next);
+        assert_eq!(got, [row.clone(), end].concat(), "pass {n}");
+        cursor = next;
+    }
+    // A place past its group's places goes on at the next group's first;
+    // a group past the resource's ends the pass at once.
+    assert_eq!(t.read(3, &whole(1000)), [rows[3].clone(), vec![0, 0]].concat());
+    assert_eq!(t.read(3, &whole((1 << 32) + 1)), [0, 0]);
+    assert_eq!(t.read(3, &whole(2 << 32)), [0, 0]);
+    // A room that holds not even the first row fills nothing.
+    assert_eq!(t.pass_in(&whole(0), rows[0].len() + 5), []);
+    // As of the last take: a row made since counts from the next take.
+    assert_eq!(t.send(1, &[at(&q, "s", 4)]), []);
+    t.commit_all(2);
+    assert_eq!(count(&mut t), 4);
+    t.take(1 << 16);
+    assert_eq!(count(&mut t), 5);
+    t.done();
+}
+
 /// Call 6's form 5 (server/derive/DESIGN.md 2.4): each stream of one name
 /// part with an applied mark, group 0's then group 1's, as its output slot,
 /// the stream and the mark; committed marks only (`srchi-marks.14`), as
@@ -1801,8 +1866,7 @@ fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
 
 /// N-wake's caller's faults (S3's review, finding S6): a read of a
 /// resource not open, a read whose operands do not read, a read of no form
-/// from 1 to 5, a pass over the whole resource and form 4 naming the step
-/// that builds them, a pass over a partition of more than one step, a
+/// from 1 to 5, a pass over a partition of more than one step, a
 /// marks read of a name part past 51 bits, and a
 /// `Dropped` whose target is past the cluster's list. Each panics after
 /// its record, the input whole as the step's one event. A read whose
@@ -1817,7 +1881,7 @@ fn n_wake_the_caller_s_faults_panic_after_their_record() {
     let mark = (1u64 << 51).to_le_bytes().to_vec();
     // The resource, the form, the operands, what the panic says, and
     // whether the tape still reads.
-    let reads: [(u64, u8, Vec<u8>, &str, bool); 11] = [
+    let reads: [(u64, u8, Vec<u8>, &str, bool); 9] = [
         (9, 1, keys(&[&p]), "a read of a resource not open", true),
         (9, 2, vec![1, 0], "a read of a resource not open", true),
         (1, 1, vec![1], "operands that do not read", false),
@@ -1826,8 +1890,6 @@ fn n_wake_the_caller_s_faults_panic_after_their_record() {
         (1, 6, vec![0], "a read in form 6", false),
         (1, 0, vec![0], "a read in form 0", false),
         (1, 3, pass, "a pass over a partition of 2 steps", true),
-        (1, 3, vec![0, 0], "step S6 builds it", true),
-        (1, 4, vec![], "step S6 builds it", true),
         (1, 5, mark, "past 51 bits", false),
     ];
     for (resource, form, operands, says, reads) in reads {
