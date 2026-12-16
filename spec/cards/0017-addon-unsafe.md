@@ -3,13 +3,13 @@
 **Open from 2026-12-16.** Four questions, yours under V5-40: a second place with `unsafe` (questions 1 and 2), an answer of yours that names "before slice 1b" (question 3), and a model slices.json owes (question 4). Raised by the shell's design page, [spec/SHELL.md](../SHELL.md), written before any of its code.
 
 1. **The addon.** Node must call the native kernel. Every way to do it puts `unsafe` somewhere, or keeps the kernel out of native code. Where should it live?
-2. **The shell's outside crates.** The links need a readiness loop (epoll). Rust's standard library has none. May the `io` crate use a well-used crate that has `unsafe` in its own code, so that `io`'s own code has none?
+2. **The shell's outside crates.** The links need a readiness loop (epoll), and the journal's segments a `fallocate` (SHELL.md 2.3). Rust's standard library has neither. May the `io` crate use a well-used crate that has `unsafe` in its own code, so that `io`'s own code has none?
 3. **When 1b's code starts.** V5-41 item 3, as V5-47 left it, and V5-42 item 4 put the floors, the timed lane, the rivals' numbers and P4's lines run again "before slice 1b". Since V5-47 these wait for your laptop. May 1b's untimed steps start before then?
 4. **The row store's mark model.** slices.json owes it "before slice 1b's threads". The page's pick 6 keeps every read of the row store on the kernel thread, so slice 1 has no second thread that reads the store. May the model move to the slice whose threads first read it?
 
 When it is due, and what waits:
-- Question 3 is due before any 1b code: steps H1 on (SHELL.md 6). Until it is answered, only paper moves (step H0).
-- Question 2 is due before step H5, the links. Steps H1 to H4 do not need it: the dir, the journal and Raft inside Node use the standard library alone.
+- Question 3 is due before any 1b code: steps H1 on, and the kernel's cuts HK and the codec guard HC (SHELL.md 6). Until it is answered, only paper moves (steps H0 and H0b).
+- Question 2 is due before step H5, the links, and before H3's one call that makes a journal segment on a real disk (`fallocate`, SHELL.md 2.3). Steps H1, H2 and H4 do not need it, and the rest of H3 runs on the test disk first.
 - Question 1 is due before step H8, the addon. H1 to H7 do not need it: they run as a Rust process with no JavaScript.
 - Question 4 is due before step H6, the first step with threads.
 - If question 1 or 2 waits, the steps before them go on, and slice 1b cannot end.
@@ -78,7 +78,7 @@ Cost: the `io` crate's work moves into TypeScript; PERF-08, PERF-09 and PERF-11 
 
 ### A (recommended): yes, on an allow-list; `io`'s own code stays free of `unsafe`
 
-`io` uses `mio` (and `libc` under it) for the readiness loop, and `#![forbid(unsafe_code)]` holds in `io` itself. Every outside crate is on an allow-list with its licence, checked by a gate, and an advisory check runs nightly. The early TLS number uses `rustls` in a timing build only, never in the packed addon.
+`io` uses `mio` (and `libc` under it) for the readiness loop, and `rustix` (or `nix`) for `fallocate`, each through safe calls, and `#![forbid(unsafe_code)]` holds in `io` itself. Every outside crate is on an allow-list with its licence, checked by a gate, and an advisory check runs nightly. The early TLS number uses `rustls` in a timing build only, never in the packed addon.
 
 It restates CLAUDE.md's "unsafe only at the boundary with Node" as "unsafe of our own".
 
@@ -90,7 +90,7 @@ Cost: the allow-list and its gate, about 150 lines.
 
 ### B: no; `io` declares the few epoll calls itself, counted like the addon's
 
-About 6 functions: `epoll_create1`, `epoll_ctl`, `epoll_wait`, an `eventfd` to wake a loop, `read` and `write` on it. A second counted place with `unsafe`.
+About 7 functions: `epoll_create1`, `epoll_ctl`, `epoll_wait`, an `eventfd` to wake a loop, `read` and `write` on it, and `fallocate` for the journal's segments. A second counted place with `unsafe`.
 
 The case for it: no outside crate at all; every `unsafe` line is ours and read.
 
@@ -102,21 +102,21 @@ Cost: about 250 lines and their tests *(a guess)*.
 
 The case for it: no `unsafe` and no outside crate.
 
-The case against: threads grow with links; BUILD 4.2's "1, 2 and 4 link threads" cannot be timed; PERF-11 with many links suffers *(reasoned)*.
+The case against: threads grow with links; BUILD 4.2's "1, 2 and 4 link threads" cannot be timed; PERF-11 with many links suffers *(reasoned)*. With no `fallocate`, the journal's segments are made by zeros written a little at a time, every byte written twice, the layout E-01 found slowest with three writers (SHELL.md 2.3).
 
 ## Question 3. When 1b's code starts
 
 ### A (recommended): the untimed steps start now; no timed pin of 1b is read before the laptop's first sheet
 
-Steps H1 to H10 are built and tested on the cloud box. Nothing they do is timed against a bar. The laptop's first sheet (SHELL.md 5.5: the floors, P4's lines again in V5-42's form, and the rivals' numbers) runs when your laptop is free, before any timed pin of 1b is read.
+Steps H1 to H10, HK and HC are built and tested on the cloud box. Nothing they do is judged against a bar; H3 and H6 record two readings there, provisional (SHELL.md 2.3, 2.8). The laptop's first sheet (SHELL.md 5.5: the floors, P4's lines again in V5-42's form, and the rivals' numbers) runs when your laptop is free, before any timed pin of 1b is read.
 
 It restates V5-41 item 3 and V5-42 item 4 from "before slice 1b" to "before slice 1b's timed pins".
 
-The case for it: the floors set PERF-08's bar, and P4's lines judge the main thread. Neither changes what H1 to H10 build. Waiting holds back about 12,000 lines *(a guess, SHELL.md 6)*.
+The case for it: the floors set PERF-08's bar, and P4's lines judge the main thread. Neither changes what H1 to H10 build. Waiting holds back about 15,000 lines *(a guess, SHELL.md 6)*.
 
-The case against: if the laptop's P4 run fails its line, the addon (H8) may need a change after it was built.
+The case against: if the laptop's P4 run misses its line, P4 is killed by its own sheet and reopens (probes/README.md, P4 again: "If killed: P4 reopens"), and with it V5-42, the decision P4 led to: rows held as bytes in Rust, with the built-in checks there. Then much of what 1b built on V5-42 may need to change after it was built, not only the addon (H8).
 
-Cost: none now.
+Cost: none now. If P4 misses on the laptop, the cost is the case against: P4 killed, V5-42 reopened, and 1b's steps built on it at risk.
 
 ### B: wait for the laptop's first sheet
 
@@ -137,3 +137,5 @@ The case against: if pick 6 fails P4's line and the store gets read off the kern
 ### B: build the model in 1b anyway
 
 Cost: about a day *(a guess)*, for code 1b does not build.
+
+Changed after review (2026-12-16): question 3's case against and its cost now say plainly that a P4 miss on the laptop kills P4 and reopens V5-42, not only the addon. Question 2 now covers `fallocate` for the journal's segments as well as epoll: its text, options A to C, and when it is due (before H3's one real-disk segment call, as well as H5). Question 3's steps and its line count follow the shell page's new steps (H0b, HK, HC; about 15,000 lines). No question was added.
