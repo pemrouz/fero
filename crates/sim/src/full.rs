@@ -258,6 +258,26 @@ impl FullConfig {
     pub const CHURN: FullConfig =
         FullConfig { name: "churn", ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10, ..FullConfig::BASE };
 
+    /// `still` (the recorder page 5.4, as built at R6): `base`'s three servers, one client, `orders`
+    /// alone and no chaos at all, for the recorder's counted pins.
+    pub const STILL: FullConfig = FullConfig {
+        name: "still",
+        clients: 1,
+        resources: &["orders"],
+        chaos: Chaos {
+            ticks: 16_000,
+            crash_per_1000: 0,
+            cut_per_1000: 0,
+            loss_per_1000: 0,
+            client_loss_per_1000: 0,
+            delay_min: 1,
+            delay_span: 1,
+            ..FullConfig::BASE.chaos
+        },
+        scripted: false,
+        ..FullConfig::BASE
+    };
+
     /// `flow`'s dials as this configuration sets them; the past cap is
     /// always `flow`'s own. A replay makes each Node with them.
     #[must_use]
@@ -272,8 +292,8 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 10] =
-        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn"];
+    pub const ALL: [&'static str; 11] =
+        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still"];
 
     /// A configuration by its name.
     #[must_use]
@@ -289,6 +309,7 @@ impl FullConfig {
             "cut" => Some(FullConfig::CUT),
             "cut-one" => Some(FullConfig::CUT_ONE),
             "churn" => Some(FullConfig::CHURN),
+            "still" => Some(FullConfig::STILL),
             _ => None,
         }
     }
