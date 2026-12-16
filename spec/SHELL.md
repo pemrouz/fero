@@ -571,6 +571,8 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 
 ### 7.4 Found by this page, changing earlier pages
 
+*Made at H0 and H0b (2026-12-16):* each page below now says what moved and points here, but for three items. `journal.9` needed no edit: it is the owner's point (7.3 item 4). The `raft` crate's README and its rules test take `seeded.rs` in the commit that adds the file, at H4b: the README's list of files that are not Go's should name only files that are there. slices.json's mark model is kept as it is, since card 0017's question 4 is not answered; ROWSTORE part 2 says it waits on that answer.
+
 - **client/DESIGN.md 1 and RECORDER 2.12** say `flow` runs on the link threads in 1b. Pick 7 keeps it in Node on the kernel thread. Those pages change to say so, with the reason (every `flow` input stays on the tape) and the named next cut if PERF-11 misses.
 - **RECORDER 2.12's "Other threads"** says a take and a read run on the main thread (ROWSTORE part 2). Under pick 6 both are kernel inputs, stepped on the kernel thread (2.8). **RECORDER 7.2 item 2** (the order of inputs from other threads) closes at R14 with no mark model: every input reaches Node through the kernel thread's queues, read by that one thread, so the tape's order is the order it stepped (2.9). Both change to say so.
 - **RECORDER 2.5's 1b line** says the panic hook writes the buffer itself. R11 catches the fault at the kernel thread's top and hands every buffer to the tape writer in order (2.9). RECORDER 2.5 changes to say so, with the reason.
@@ -585,7 +587,7 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 
 ### 7.5 The server page's open points, and the step that closes each
 
-server/DESIGN.md 7.2 lists these as 1b's. H0b marks each there with its step; each closes there when its step is built.
+server/DESIGN.md 7.2 lists these as 1b's. H0b marks each there with its step; each closes there when its step is built. *Marked at H0b (2026-12-16):* each point there says "Closes at <step> (spec/SHELL.md 7.5)", and a hand-in's reason says it is not closed here.
 
 | Point (server/DESIGN.md 7.2) | Closes at | How |
 |---|---|---|
