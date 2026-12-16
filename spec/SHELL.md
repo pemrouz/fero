@@ -555,10 +555,10 @@ About 16,500 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
 Card 0017's four questions, before code (2026-12-16). And, each kept out until answered:
 1. **A hand-in's reason with no `ANSWER` field** (server/DESIGN.md 7.2): a shape a user reads, settled before SHAPES is fixed at slice 1's end.
 2. **RT1's bar** (RECORDER 7.3): A, no bar of its own (the recorder's lean), or B.
-3. **PK1 and PK2**, accepted for 1a and owed by 1b's end (V5-47, V5-48). A miss at H12 goes to the owner.
+3. **PK1 and PK2**, accepted for 1a and owed by 1b's end (V5-47, V5-48). Step HK makes their cuts; a miss at H12 goes to the owner.
 4. **`journal.9` and `raft-snapshot.1`, `.4`, `.5`, `.8`** are slice-1 rules with no code in slice 1 (no group segments, no snapshots). Card 0003's question on moving the snapshot ids is due before slice 2; `journal.9` joins it.
-5. **The kernel waits past the set size of notices** until `row-store.8` (slice 2), a stand-in by NOTES 55. BUILD 3.2 wants none at a slice's end, and NOTES's open question 2 asks whether such a stand-in is a ledger record.
-6. **The bound on calls at once** (crates/kernel/DESIGN.md 7.3 item 17), asked with 1b's round of cuts.
+5. **The kernel pauses past the set size of notices** until `row-store.8` (slice 2): it holds the group's applies and pauses the ask inbox, with no block (2.8), a stand-in by NOTES 55. BUILD 3.2 wants none at a slice's end, and NOTES's open question 2 asks whether such a stand-in is a ledger record.
+6. **The bound on calls at once** (crates/kernel/DESIGN.md 7.3 item 17), asked with 1b's round of cuts, at step HK.
 7. **P7 on three separate disks** stays owed before release (V5-47); NOTES 48's "closes by 1b" (the wake's dial and PERF-08's split) moves with it.
 8. **A key's refusal at a probe bound**, if 7.2's collision point closes that way.
 9. **`dir-lease.16` and `.17`'s text** (2.5; found at the page's review). Both say "end offset", and with segments made at full size no end can be named before the folder is read. The page writes a bound there (the folder's segments laid end to end at the rename) and takes the end from the next folder's first chain number, so both rules hold as written, read so. A proposed text, if the owner wants the rule to say it: `.16`, "... names the retired folder and a bound on what it reads there, before it reads the folder"; `.17`, "... never past that bound, and never past the first chain number of the next folder". Until answered, H2 and H3 hold both as written; no step waits.
