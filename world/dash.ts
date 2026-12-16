@@ -8,7 +8,7 @@
 //       folder it reads each `<config>.txt` named for a configuration the world has (pick 1).
 //       `--html` writes the same as one plain page, with a box that shows any one seed.
 //       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
 
@@ -74,7 +74,7 @@ const command = (t: string, c: string, s: number | string): string => t.replaceA
 
 interface Seed { line: string, red: boolean }
 interface Conf { name: ConfigName, seeds: Map<number, Seed>, repeats: number, oks: string[], runReds: string[] }
-export interface Read { confs: Conf[], files: number, skipped: number }
+export interface Read { confs: Conf[], files: number, skipped: number, strays: string[] }
 
 const isConfig = (c: string | undefined): c is ConfigName => (CONFIGS as readonly (string | undefined)[]).includes(c)
 
@@ -83,6 +83,7 @@ export const read = (texts: readonly string[]): Read => {
   const by = new Map<ConfigName, Conf>()
   const conf = (c: ConfigName): Conf => by.get(c) ?? by.set(c, { name: c, seeds: new Map(), repeats: 0, oks: [], runReds: [] }).get(c) as Conf
   let skipped = 0
+  const strays: string[] = []
   for (const text of texts) {
     for (const line of text.split('\n')) {
       const s = SEED.exec(line) ?? RED.exec(line)
@@ -93,10 +94,11 @@ export const read = (texts: readonly string[]): Read => {
         if (had === undefined || (red && !had.red)) c.seeds.set(seed, { line, red })
       } else if (line.startsWith('ok world: ') && isConfig(line.split(' ')[2])) conf(line.split(' ')[2] as ConfigName).oks.push(line)
       else if (isConfig(RUN_RED.exec(line)?.[1])) conf(RUN_RED.exec(line)?.[1] as ConfigName).runReds.push(line)
+      else if (line.startsWith('FAIL')) strays.push(line)
       else if (line !== '') skipped++
     }
   }
-  return { confs: CONFIGS.filter((c) => by.has(c)).map((c) => by.get(c) as Conf), files: texts.length, skipped }
+  return { confs: CONFIGS.filter((c) => by.has(c)).map((c) => by.get(c) as Conf), files: texts.length, skipped, strays }
 }
 
 const pct = (perMille: number): string => `${perMille / 10} %`
@@ -138,15 +140,15 @@ const sum = (c: Conf): Sum => {
 }
 const totals = (r: Read, sums: Sum[]): string => {
   const n = (f: (s: Sum) => number): number => sums.reduce((a, s) => a + f(s), 0)
-  return `${sums.length} configurations, ${n((s) => s.nums.length)} seeds run, ${n((s) => s.green)} green, ${n((s) => s.red)} red, ${n((s) => s.conf.runReds.length)} runs red; ${r.files} files read, ${r.skipped} lines skipped that are not seed lines`
+  return `${sums.length} configurations, ${n((s) => s.nums.length)} seeds run, ${n((s) => s.green)} green, ${n((s) => s.red)} red, ${n((s) => s.conf.runReds.length) + r.strays.length} runs red; ${r.files} files read, ${r.skipped} lines skipped that are not seed lines`
 }
-const span = (s: Sum): string => `${s.nums.length} seeds run${s.nums.length === 0 ? '' : ` (${s.nums[0]} to ${s.nums.at(-1)})`}, ${s.green} green, ${s.red} red` +
+const span = (s: Sum): string => `${s.nums.length} seeds run${s.nums.length === 0 ? '' : ` (${s.nums[0]} to ${s.nums.at(-1)})`}, ${s.green} green, ${s.red} red${s.conf.runReds.length === 0 ? '' : ', and the run is red'}` +
   `${s.missing === 0 ? '' : `; ${s.missing} seeds of that span have no line`}${s.conf.repeats === 0 ? '' : `; ${s.conf.repeats} lines repeat a seed`}`
 const reds = (s: Sum): [number, Seed][] => [...s.conf.seeds].filter(([, x]) => x.red).sort((a, b) => a[0] - b[0])
 
 /** The text (picks 11 and 12). */
 export const text = (r: Read): string => {
-  const sums = r.confs.map(sum), out = [`dash: ${totals(r, sums)}`, '']
+  const sums = r.confs.map(sum), out = [`dash: ${totals(r, sums)}`, ...r.strays.map((l) => `  a red that names no configuration: ${l}`), '']
   for (const s of sums) {
     const c = s.conf.name
     out.push(`${c}: ${span(s)}`, `  what it does: ${does(c)}`, ...chaos(c).map((l, k) => `  ${k === 0 ? 'chaos:' : '      '} ${l}`))
@@ -186,8 +188,8 @@ export const page = (r: Read): string => {
     configs: Object.fromEntries(sums.map((s) => [s.conf.name, { chaos: chaos(s.conf.name), lines: Object.fromEntries([...s.conf.seeds].sort((a, b) => a[0] - b[0]).map(([n, x]) => [n, x.line])) }])) }
   h.push('<!DOCTYPE html>', '<html lang="en"><head><meta charset="utf-8"><title>The test world\'s runs</title>', `<style>${STYLE}</style></head><body>`, '<h1>The test world\'s runs</h1>',
     '<p>A seed is one run of the test world: servers and clients under chaos drawn from the seed, then a heal, then every check. It is green when every check held, and red when one failed. A seed always runs the same way, so any one can be run again and looked at.</p>',
-    `<p>${esc(totals(r, sums))}.</p>`, '<table><tr><th>configuration</th><th>seeds run</th><th>green</th><th>red</th><th>what it does</th></tr>')
-  for (const s of sums) h.push(`<tr><td><a href="#${esc(s.conf.name)}">${esc(s.conf.name)}</a></td><td class="n">${s.nums.length}</td><td class="n">${s.green}</td><td class="n${s.red > 0 ? ' red' : ''}">${s.red}</td><td>${words(does(s.conf.name))}</td></tr>`)
+    `<p>${esc(totals(r, sums))}.</p>`, ...r.strays.map((l) => `<p class="red">A red that names no configuration: <code>${esc(l)}</code></p>`), '<table><tr><th>configuration</th><th>seeds run</th><th>green</th><th>red</th><th>what it does</th></tr>')
+  for (const s of sums) h.push(`<tr><td><a href="#${esc(s.conf.name)}">${esc(s.conf.name)}</a></td><td class="n">${s.nums.length}</td><td class="n">${s.green}</td><td class="n${s.red > 0 || s.conf.runReds.length > 0 ? ' red' : ''}">${s.red}${s.conf.runReds.length === 0 ? '' : ', and the run'}</td><td>${words(does(s.conf.name))}</td></tr>`)
   h.push('</table>', '<h2>Look at one seed</h2>', '<div id="box"><label>Configuration <select id="c">', ...sums.map((s) => `<option>${esc(s.conf.name)}</option>`),
     '</select></label> <label>Seed <input id="s" size="8" inputmode="numeric"></label><div id="o"></div></div>')
   for (const s of sums) {
@@ -229,8 +231,11 @@ const main = (argv: readonly string[]): number => {
   }
   if (r.confs.every((c) => c.seeds.size === 0)) return usage(`no seed line in ${paths.join(', ')}`)
   process.stdout.write(text(r))
-  if (html !== null) writeFileSync(html, page(r))
-  return r.confs.some((c) => c.runReds.length > 0 || [...c.seeds.values()].some((s) => s.red)) ? 1 : 0
+  if (html !== null) {
+    mkdirSync(path.dirname(path.resolve(html)), { recursive: true })
+    writeFileSync(html, page(r))
+  }
+  return r.strays.length > 0 || r.confs.some((c) => c.runReds.length > 0 || [...c.seeds.values()].some((s) => s.red)) ? 1 : 0
 }
 const usage = (why: string): number => {
   process.stderr.write(`world/dash.ts: ${why}\nusage: node world/dash.ts <file or folder>... [--html <file>]\n`)

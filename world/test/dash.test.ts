@@ -51,9 +51,24 @@ test('a red line wins over a green one for the same seed, in either order; a run
     assert.equal(c?.seeds.get(3)?.red, true)
     assert.equal(c?.repeats, 1)
   }
-  const r = read(['FAIL reach cut: (g) at 0', 'FAIL world methods: CL7 counts no still call in 3 seeds', 'FAIL world nosuch seed 1 tick 2: x'])
+  const r = read(['FAIL reach cut: (g) at 0', 'FAIL world methods: CL7 counts no still call in 3 seeds', 'FAIL world nosuch seed 1 tick 2: x', 'FAIL world cut seed 2 weird 7: boom', 'not a seed line'])
   assert.deepEqual(r.confs.map((c) => [c.name, c.runReds.length]), [['methods', 1], ['cut', 1]])
-  assert.equal(r.skipped, 1, 'a configuration the world does not have is no seed line')
+  assert.deepEqual(r.strays, ['FAIL world nosuch seed 1 tick 2: x', 'FAIL world cut seed 2 weird 7: boom'], 'a FAIL line of no form known is a red, never a skipped line')
+  assert.equal(r.skipped, 1)
+  const after = read([line('base', 4, 1), 'FAIL world base seed 5 after tick 9: x']).confs[0]
+  assert.equal(after?.seeds.get(5)?.red, true, 'a red inside a step, after its tick')
+})
+
+test('a run red, or a red that names no configuration, is never called green, and the exit is 1', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'dash-'))
+  writeFileSync(path.join(dir, 'cut.txt'), `${line('cut', 1, 1)}\nFAIL reach cut: (g) at 0\n`)
+  const one = run(dir)
+  assert.equal(one.code, 1)
+  assert.match(one.out, /^cut: 1 seeds run \(1 to 1\), 1 green, 0 red, and the run is red$/m)
+  writeFileSync(path.join(dir, 'cut.txt'), `${line('cut', 1, 1)}\nFAIL world cut seed 2 weird 7: boom\n`)
+  const two = run(dir)
+  assert.equal(two.code, 1)
+  assert.match(two.out, /^dash: .*, 1 runs red; .*\n  a red that names no configuration: FAIL world cut seed 2 weird 7: boom$/m)
 })
 
 test('a red seed\'s two commands, to keep its trace and to view it', () => {
@@ -76,6 +91,7 @@ test('the chaos in words, for base and solo', () => {
   assert.equal(solo[6], 'No scripted frames.')
   assert.equal(chaos('crash')[1], 'In 6 % of ticks a server, drawn at random, crashes and stays down 3 to 12 ticks.')
   assert.deepEqual(chaos('lapse'), chaos('base'), 'lapse runs base\'s world')
+  assert.match(chaos('methods')[0] ?? '', new RegExp(`at most ${HEAL.methods},`), 'methods heals as long as its own heal allows')
 })
 
 test('the same input gives the same bytes, as text and as a page; the page has nothing from outside', () => {
