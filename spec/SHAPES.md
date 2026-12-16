@@ -590,7 +590,7 @@ Shape state: **draft**. Built in slice 1. The list is short and lives in one che
 | # | Call | Goes in | Comes out | State |
 |---|---|---|---|---|
 | 1 | hand in | A buffer of the writes app code made (10.2), and of the main thread's own asks: each a local link number `u32`, then an `ASK` body (7.5). An own ask is a write or call a server's own code makes that is not a hand-in, such as a handler's write to another group's slot (`stream-numbers.12`); its answer comes up as kind 9 (10.3) | How many were taken | S (the call, BUILD 2.2), N (what it carries, V5-42) |
-| 2 | take | A buffer the caller owns | Items filled in (10.3), and how many bytes. With nothing new it reads one counter and returns | S (the call), P (what comes up: question 24, closed) |
+| 2 | take | A buffer the caller owns | Items filled in (10.3), and how many bytes; the last item is kind 13 when items were left behind (a draft edit of slice 1b, spec/SHELL.md 3.4). With nothing new it reads one counter and returns | S (the call), P (what comes up: question 24, closed) |
 | 3 | open or close a subscription | A `SUB` or `END` message as 7.2 draws it, its verb saying which, and the link. In slice 1 it serves a reader in this process (`changes()`), on local link 0: a `SUB` in mode 2 (`log`), selector 1, from a cursor. Its batches come up as kind 1 and its end as kind 11 (10.3) | A sub number, or a code | S (the call), P |
 | 4 | read health | A buffer the caller owns | Health rows (10.5) | S (the call), O question 25 |
 | 5 | drain the recorder | A buffer the caller owns | Tape events (10.4) | S (the call), P |
@@ -656,6 +656,7 @@ Each item is a `u8` kind, a `u32` length and a body.
 | 10 opened | call 8's open, done: the resource number `varint`, its id `id16`, its layout as slot runs (a `varint` count, then each run as 7.5's `ANSWER` field 12 draws it), and its row count `varint`. Sent once the resource's groups are held and applied (`open.2`) | N |
 | 11 a subscription ended | the sub number `varint` (call 3), then an `END` body (7.6): a local reader's subscription ended, as `expired` once the ring no longer holds its place | N |
 | 12 a fresh point ended | call 9's point: its number `varint`, then `u8` 0 when this server's copy of every group of the resource has applied the read index Raft gave for it, or 1 when the point ended first, since some group knew no leader at the call or the point passed its deadline (server/DESIGN.md 2.13). A close of the resource ends its points with no item | N |
+| 13 more | no body: the last item of a take that stopped because the next item did not fit the caller's buffer. A take with no kind 13 left nothing behind (a draft edit of slice 1b, spec/SHELL.md 2.8, cut 4, and 3.4). Built at step H4c, with the world's line, so seed lines move once | N |
 
 ### 10.4 The recorder's tape
 
@@ -741,8 +742,8 @@ Shape state: **draft**. Built in slice 1. A notice tells JavaScript that the ker
 
 Shape state: **draft**. Built in slice 1b, with the threads; in the simulator the main thread's turn is a step of the seed. The wake has no bytes of its own: it is one call from the kernel's thread into Node's event loop *(measured: Node's thread-safe function and the loop's own handle cost about the same)*.
 
-- **The kernel wakes the main thread only when the main thread has taken since the last wake** (`main-wake.1`), so a main thread that is behind is not woken again.
-- **The main thread waits for its wake and never polls.** Woken, it takes (call 2) until nothing is left, tells `data` from the notices if something listens, runs the asks that came up, and hands their writes in (call 1) in one crossing. Flat out, this took the process from about 2 cores to 1.2 at the same rate *(measured, provisional)*.
+- **The kernel wakes the main thread only when the main thread has taken since the last wake** (`main-wake.1`), so a main thread that is behind is not woken again. Kind 13 (10.3) leaves this as it is: an item made after a turn's last take brings the next wake.
+- **The main thread waits for its wake and never polls.** Woken, it takes (call 2) until a take ends without kind 13 (10.3; a draft edit of slice 1b, spec/SHELL.md 3.4, in place of "until nothing is left"), tells `data` from the notices if something listens, runs the asks that came up, and hands their writes in (call 1) in one crossing. Flat out, this took the process from about 2 cores to 1.2 at the same rate *(measured, provisional)*.
 - **A busy kernel may wake it at most once in a set time**, and an idle one at once. The time is a dial of the latency budget, not a rule: 200 µs in the probe, where it gave 14 % more rate flat out and changed nothing paced *(measured, provisional)*. Its size waits on PERF-08's split (spec/NOTES).
 
 Rules that depend on section 10: `input-recorder`, `journal`, `writer-judging`, `fold-all`, `subscribe`, `link-pings`, `slow-leader-self` (later), `healing-self`, `row-store`, `main-wake`, `app-judging`, `data-backing`.
