@@ -313,7 +313,7 @@ RECORDER 2.12 and its steps R10 to R14 hold the detail; this page says where eac
 - **R13**: RT1 and RT2, in 5.5's frames.
 - **R14**: TEST-08 on real dirs; a real tape replayed, `same`; the split-socket test (one frame read in many socket chunks gives one tape event); RECORDER 7.2 item 2 (inputs from other threads through one queue): in this design every input reaches Node through the kernel thread's inbox or its line queue, and both are read by one thread, so the tape's order is the order the kernel stepped *(reasoned)*.
 
-The recorder's page says `flow` would run on the link threads in 1b (RECORDER 2.12; client/DESIGN.md 1). Pick 7 keeps it in Node, so every `flow` input stays on the tape as in 1a. This changes those two pages (7.4).
+The recorder's page says `flow` would run on the link threads in 1b (RECORDER 2.12; client/DESIGN.md 1). Pick 7 keeps it in Node, so every `flow` input stays on the tape as in 1a. This changes those two pages (7.4). The next cut if PERF-11 misses is not named yet: an open point (7.2, found at H0b).
 
 ### 2.10 Time and random bytes
 
@@ -355,7 +355,7 @@ The rest that slice 1 leaves out cannot be met by a caller in 1b: no member chan
 
 ## 3. Bytes
 
-All draft edits (SHAPES 0 allows them with no card), made in SHAPES first, in one commit at step H0, with `wire`'s golden files after.
+All draft edits (SHAPES 0 allows them with no card), made in SHAPES first, at step H0, with `wire`'s golden files after. *As made at H0* (2026-12-16): one commit a group of fields (3.1, 3.2, 3.3, 3.4), pages only; `wire`'s golden files come with the step that first writes each shape (6), and SHAPES says, at each edit a test holds to the code, which step the code follows at.
 
 ### 3.1 The journal (SHAPES 6)
 
@@ -501,14 +501,14 @@ A miss of PERF-08, or of PERF-09's per-process half, with the whole path in plac
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
-| H0 | SHAPES's draft edits (section 3); the kernel's wall change written | `ledger-gate`; `wire`'s goldens for 3.1 to 3.4 | pages and goldens | nothing |
+| H0 | SHAPES's draft edits (section 3); the kernel's wall change written | `ledger-gate`; `rule-scan`; `wire`'s and the kernel's tests still green on the pages. Pages only: `wire`'s goldens for 3.1 to 3.4 come with the steps that first write each shape (H3, H4a, H4b, H4c), and the wall's test with the `raft` edge (H4b) | pages | nothing |
 | H0b | 7.4's edits to the other pages, each with its reason, and each server/DESIGN.md 7.2 point this page closes marked with its step (7.5) | `ledger-gate`; `rule-scan` | pages | nothing; made with H0 |
 | H1 | `io`'s frame: the crate, `clock.rs`, the `Disk` seam, the `Port` type, its wall, the allow-list gate; the start's refusal off Linux | `io`'s wall; `ok crates-gate` | 500 | card 0017 q3 |
 | H2 | The dir, the lock and the lease | the lease table; the `dir-lease.*` bites but `.7`'s (H6) | 1,000 | H1 |
-| H3 | The journal thread, the segment maker, the journal reader, and boot (2.3, 2.5) | the journal and boot tables; `journal.*` bites; `crash.rs`; a small flush's p99 beside a segment being made, recorded | 2,000 | H2, H0; card 0017 q2 for `RealDisk`'s one call that makes a segment, and nothing else (the rest runs on `FaultDisk` first) |
+| H3 | The journal thread, the segment maker, the journal reader, and boot (2.3, 2.5); `wire`'s entry row (3.1) and its goldens, with the world's stand-in journal moved to it | the journal and boot tables; `journal.*` bites; `crash.rs`; a small flush's p99 beside a segment being made, recorded | 2,000 | H2, H0; card 0017 q2 for `RealDisk`'s one call that makes a segment, and nothing else (the rest runs on `FaultDisk` first) |
 | H4a | `wire`'s Raft verbs | goldens; `links.7`'s bite | 600 | H0 |
-| H4b | Raft inside Node behind `NodeOpts`' mode, both forms live (5.1): `consensus/`, async storage writes, the floor and read-backs, the transfer, writer time, pings, the tick's dial; `seeded.rs` in `raft`; CP1's cuts in the port (2.6) | the raft-door table; Node's tests; P1's tests and `raft-datadriven` still green; CP1's scan over `consensus/` | 2,200 | H4a |
-| H4c | The full-stack world moved onto `Inside` in 5.1's order; `full_drive.rs`, kind 18 and `Outside` retired; the take's kind 13; the `disk` configuration; R12's pointers | every configuration green, twice; the sweep; `durable` and `one-leader` | 1,600 | H4b |
+| H4b | Raft inside Node behind `NodeOpts`' mode, both forms live (5.1): `consensus/`, async storage writes, the floor and read-backs, the transfer, writer time, pings, the tick's dial; `seeded.rs` in `raft`; CP1's cuts in the port (2.6); the kernel's wall test with the `raft` edge (1.2); the tape's new bodies in `wire` (3.3: kinds 4, 6 and 21's form 4), with their goldens | the raft-door table; Node's tests; P1's tests and `raft-datadriven` still green; CP1's scan over `consensus/` | 2,200 | H4a |
+| H4c | The full-stack world moved onto `Inside` in 5.1's order; `full_drive.rs`, kind 18 and `Outside` retired; the take's kind 13; the `disk` configuration; R12's pointers (kind 1's list, 3.3) | every configuration green, twice; the sweep; `durable` and `one-leader` | 1,600 | H4b |
 | HK | The kernel's cuts for PK1 and PK2, by crates/kernel/DESIGN.md 5.6's frame and its keep rule (a) to (d), as written; kernel 7.3 item 17 (the bound on calls at once) asked with them | each cut kept by (a) to (d), or dropped; PK1 and PK2 read on the cloud box, provisional | 800 *(a guess: B9a's round)* | card 0017 q3 |
 | HC | The codec guard (slices.json, slice 1): the same records through the kernel's apply and through `data`'s lane, rows compared (`fold-all.1`), arrays in its draw | the guard green on its whole draw | 400 | card 0017 q3; NOTES 50's array split closed first (STATUS, Next item 4), since the guard draws arrays and never leaves them out to pass |
 | H5 | Links: the readiness loops, frames, `HELLO`, asks in parts, pings' timer, `Sent` | the links table; `links.*` bites | 1,500 | H1, H4a, card 0017 q2 |
@@ -549,6 +549,10 @@ About 16,500 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
   - Whether `typeperf.exe` runs from WSL2 for the idle check (5.5): closes at H11, when the laptop's script is written.
   - The thread hop's reading (2.8): H6, provisional; a miss moves the next cuts before H8.
   - Which of the port's calls stay on the steady path after H4b's cuts, if the counting allocator is not allowed (2.6): H4b, listed in CP1's scan with reasons.
+- **Found at H0 and H0b** (2026-12-16; each written on the page before its code):
+  - What kind 21's link and sub number hold in form 4, Raft's read-back, which serves Raft's storage and no subscription, and whether the event names the voter whose pin it sets (2.6; SHAPES 10.4). Closes at H4b, written in SHAPES before its code.
+  - A take whose first item does not fit the caller's buffer (2.8, cut 4; SHAPES 10.3, kind 13). It gives kind 13 alone, so a turn that takes until a take ends without kind 13 would take for ever, where 1a's Node calls such an item the caller's fault; and kind 13's own five bytes need room in the buffer. Closes at H4c, with kind 13, by a rule written before its code. It meets the server page's open point on a take room too small for its next item (server/DESIGN.md 7.2).
+  - The next cut if PERF-11 misses. 7.4 asks client/DESIGN.md 1 and RECORDER 2.12 to name it, and this page names none. Moving `flow` back onto the link threads would not by itself help, since PERF-11 counts the processor time of all of a server's threads *(reasoned)*. Closes before PERF-11's first run (H11), named on this page.
 
 ### 7.3 Owner points
 
@@ -576,7 +580,7 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 - **NOTES 48** says it closes by 1b; it rests on P7, which V5-47 moved to before release.
 - **SHAPES** takes section 3's draft edits at H0, exactly these: 1 (the caps in MiB, in words), 6.1 (the dir's files), 6.2 (the boot record's field 3 in words; the header's field 6 as the disk incarnation), 6.3 (row kind 1 an entry), 6.4 (which hard-state rows need a flush, in words), 6.5 (the cut row's field 1), 7.3 (`HELLO`'s field 5 as the member name in slice 1, in words), 7.4 (`APPEND`, `APPENDED`, `TIMEOUT-NOW` into slice 1), 10.1 (call 2's output), 10.3 (kind 13), 10.4 (kinds 1, 4, 6 and 21's form 4), 10.7 (the turn), and 11.10 (kind 18 retired).
 - **`journal.9`** has no code in slice 1 (7.3 item 4).
-- **crates/kernel/DESIGN.md 1.1, its wall and CP1**: the wall gains the `raft` edge, named only in `src/consensus/`, and nothing else; CP7 stays whole (1.2). CP1's scan takes `src/consensus/`, and its batch half is met by cuts in the port (2.6). The wall's text and the kernel page change with H0, in the same commit as the wall's test.
+- **crates/kernel/DESIGN.md 1.1, its wall and CP1**: the wall gains the `raft` edge, named only in `src/consensus/`, and nothing else; CP7 stays whole (1.2). CP1's scan takes `src/consensus/`, and its batch half is met by cuts in the port (2.6). The wall's text and the kernel page change with H0. *As made at H0:* the wall's test (`tests/rules.rs`) takes the text, with its self-test, in the commit that adds the `raft` edge at H4b, since a test that asks for that dep fails until the dep is there.
 - **crates/raft/README.md and crates/raft-harness/tests/rules.rs**: a third file that is not Go's, `seeded.rs` (1.2); the README's "Known costs" item on copied entries closes at H4b (2.6).
 
 ### 7.5 The server page's open points, and the step that closes each
