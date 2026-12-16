@@ -1,0 +1,460 @@
+// J-backing (server/DESIGN.md 5.3; 2.8, as built at S6): the seam to `data` 5's backing on a
+// scripted line. A small row store here answers call 6 and makes each take's kind 7 and kind 8
+// items as SHAPES 10.1, 10.3 and 10.6 draw them, and the rows check what `data` makes of them:
+// each RowBacking call is one call 6 form or call 7, a listened take is one commit over both
+// groups, a lean one is never told, every begin ends in end or abort, and `data`'s keys are text
+// (`data-backing.5`) and its listening reaches call 7 (`data-backing.3`). It also holds that a
+// row read twice is two objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { value } from 'data'
+import { Backing, lifeData, type ResLine } from '../backing.ts'
+import { Main, useMain } from '../main.ts'
+import { AGAIN, NOTICES, OPENED } from '../items.ts'
+import { fero, type ServerOpened } from '../open.ts'
+import type { FieldList, ReadQuery } from '../line.ts'
+import { ID, opened, scripted, settle, take, type Script } from './stub.ts'
+import { Reader, Writer } from '../../client/src/codec/num.ts'
+import { type Step, putSteps, readSteps } from '../../client/src/codec/change.ts'
+import { putPosition } from '../../client/src/codec/version.ts'
+import { putValue } from '../../client/src/codec/value.ts'
+import { slotOfText } from '../../client/src/codec/slot.ts'
+
+/** A remove, in a take's changes. */
+const OUT = Symbol('remove')
+
+interface Place { readonly key: readonly Step[], readonly group: number, there: boolean, value: unknown, seq: number }
+
+/**
+ * A row store as the kernel keeps one resource's: places numbered per group (group 1's from
+ * 1,024, as a region's own chunk), each with its key for good; reads as of the last take, which
+ * here is the state, since a take applies its changes.
+ */
+class Rows {
+  readonly places = new Map<number, Place>()
+  readonly #byKey = new Map<string, number>()
+  readonly #next = [0, 1024]
+  #seq = 0
+  /** Rows per pass call: a pass goes on from its cursor. */
+  perPass = 2
+
+  #place(key: readonly Step[]): number {
+    const k = JSON.stringify(key)
+    const had = this.#byKey.get(k)
+    if (had !== undefined) return had
+    const group = typeof key[0] === 'string' && slotOfText(key[0]) >= 2048 ? 1 : 0
+    const n = this.#next[group] as number
+    this.#next[group] = n + 1
+    this.places.set(n, { key, group, there: false, value: undefined, seq: 0 })
+    this.#byKey.set(k, n)
+    return n
+  }
+
+  /** Puts a row with no take: as if it were there before the backing's first read. */
+  put(key: string | readonly Step[], v: unknown): number {
+    const n = this.#place(typeof key === 'string' ? [key] : key)
+    const p = this.places.get(n) as Place
+    p.there = true
+    p.value = v
+    p.seq = ++this.#seq
+    return n
+  }
+
+  #row(w: Writer, p: Place): void {
+    putPosition(w, 0, p.seq)
+    putValue(w, p.value)
+  }
+
+  /** Call 6's answer, in SHAPES 10.1's bytes. */
+  answer(q: ReadQuery): Uint8Array {
+    const w = new Writer(256)
+    switch (q.form) {
+      case 'count': w.varint([...this.places.values()].filter((p) => p.there).length); break
+      case 'key':
+        for (const k of q.keys) {
+          const n = this.#byKey.get(JSON.stringify(readSteps(new Reader(k))))
+          const p = n === undefined ? undefined : this.places.get(n)
+          if (n === undefined || p === undefined || !p.there) { w.u8(0); continue }
+          w.u8(1)
+          w.varint(n)
+          this.#row(w, p)
+        }
+        break
+      case 'number':
+        for (const n of q.numbers) {
+          const p = this.places.get(n)
+          if (p === undefined) { w.varint(0); continue }
+          putSteps(w, p.key)
+          if (!p.there) { w.u8(0); continue }
+          w.u8(1)
+          this.#row(w, p)
+        }
+        break
+      case 'pass': {
+        const order = [...this.places.keys()].sort((a, b) => a - b)
+        const from = order.findIndex((n) => n >= q.cursor)
+        let gave = 0
+        let k = from < 0 ? order.length : from
+        for (; k < order.length && gave < this.perPass; k++) {
+          const n = order[k] as number
+          const p = this.places.get(n) as Place
+          if (!p.there) continue
+          w.u8(1)
+          putSteps(w, p.key)
+          w.varint(n)
+          this.#row(w, p)
+          gave++
+        }
+        w.u8(0)
+        w.varint(k < order.length ? order[k] as number : 0)
+        break
+      }
+      case 'marks': throw new Error('no marks here')
+    }
+    return w.copy()
+  }
+
+  /**
+   * One take: applies each change in order and gives its items, as the kernel gives them: per
+   * group, kind 8 (`again`) with each row named once in number order and its row as the last
+   * take left it, or kind 7, listened (fields 4 and 5) or lean.
+   */
+  take(changes: readonly (readonly [string, unknown])[], how: 'listened' | 'lean' | 'again'): Uint8Array {
+    const before = new Map<number, { there: boolean, value: unknown, seq: number }>()
+    const notices: Writer[] = [new Writer(64), new Writer(64)]
+    for (const [key, v] of changes) {
+      const n = this.#place([key])
+      const p = this.places.get(n) as Place
+      const first = !before.has(n)
+      if (first) before.set(n, { there: p.there, value: p.value, seq: p.seq })
+      if (v === OUT && !p.there) continue
+      const was = { there: p.there, value: p.value }
+      const out = v === OUT
+      const same = !out && p.there && Object.is(p.value, v)
+      p.there = !out
+      p.value = out ? undefined : v
+      p.seq = ++this.#seq
+      const w = notices[p.group] as Writer
+      const listened = how === 'listened'
+      w.u8((out ? 2 : 0) | (listened && first ? 4 : 0) | (same ? 8 : 0) | (out ? 32 : 0))
+      w.varint(n)
+      putPosition(w, 0, p.seq)
+      if (listened && !same && !out) putValue(w, p.value)
+      if (listened && first) {
+        if (was.there) putValue(w, was.value)
+        else w.u8(0)
+      }
+    }
+    const items: [number, Uint8Array][] = []
+    for (const g of [0, 1]) {
+      const body = new Writer(64)
+      body.raw(ID)
+      body.u16(g)
+      if (how === 'again') {
+        const rows = [...before.keys()].filter((n) => (this.places.get(n) as Place).group === g).sort((a, b) => a - b)
+        if (rows.length === 0) continue
+        for (const n of rows) {
+          const b = before.get(n) as { there: boolean, value: unknown, seq: number }
+          body.varint(n)
+          if (!b.there) { body.u8(0); continue }
+          body.u8(1)
+          putPosition(body, 0, b.seq)
+          putValue(body, b.value)
+        }
+        items.push([AGAIN, body.copy()])
+      } else {
+        const w = notices[g] as Writer
+        if (w.n === 0) continue
+        body.raw(w.bytes())
+        items.push([NOTICES, body.copy()])
+      }
+    }
+    return take(...items)
+  }
+}
+
+/** A world, a scripted line answering call 6 from `rows`, and a main thread with a maker of backed sources. */
+const withData = async (fn: (o: { line: Script, m: Main, rows: Rows, lines: string[] }) => Promise<void> | void): Promise<void> => {
+  const { line, done } = scripted()
+  const rows = new Rows()
+  line.answer = (_res, q) => rows.answer(q)
+  const lines: string[] = []
+  const m = new Main({ founding: { voters: 3 }, print: (where, e) => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }, data: lifeData() })
+  useMain(m)
+  try {
+    await fn({ line, m, rows, lines })
+  } finally {
+    useMain(null)
+    done()
+  }
+}
+
+/** Opens `orders` (number 1) on `m`, its kind 10 taken. */
+const open = (line: Script, m: Main): void => {
+  void m.open('orders')
+  line.takes.push(take([OPENED, opened(1)]))
+  m.turn()
+}
+
+/** Each set the mirror got, once a commit: `connect(obj, prop)` sets the prop at the attach and at each commit. */
+const mirror = (): { sets: unknown[], obj: Record<string, unknown> } => {
+  const sets: unknown[] = []
+  const obj = {}
+  Object.defineProperty(obj, 'v', { set: (x: unknown) => { sets.push(JSON.parse(JSON.stringify(x))) }, enumerable: true })
+  return { sets, obj }
+}
+
+/** A ResLine that records its calls and answers from `rows`. */
+const io = (rows: Rows, calls: unknown[] = []): ResLine => ({
+  read: (q, buf) => {
+    calls.push(q)
+    const b = rows.answer(q)
+    if (b.length > buf.length) return 0
+    buf.set(b)
+    return b.length
+  },
+  listen: (on, fields) => { calls.push({ on, fields }) },
+})
+
+const fieldText = (f: FieldList | null): string[] | null => f === null ? null : f.map((p) => readSteps(new Reader(p)).join('.'))
+
+test('the bind makes no line call; data needs an open resource and the shell\'s maker', async () => {
+  await withData(({ line, m }) => {
+    assert.throws(() => m.data('orders'), /has not opened/)
+    open(line, m)
+    line.calls.length = 0
+    const d = m.data('orders')
+    assert.equal(m.data('orders'), d, 'one source a name in a life')
+    assert.deepEqual(line.calls, [], 'backed() calls bind alone')
+  })
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: () => {} })
+    open(line, m)
+    assert.throws(() => m.data('orders'), /no `data` in this process/)
+    m.system('#sessions')
+    line.takes.push(take([OPENED, opened(2)]))
+    m.turn()
+    assert.throws(() => m.data('#sessions'), /a system resource/)
+  } finally {
+    done()
+  }
+})
+
+test('each RowBacking call is one call 6 form, as of the last take; a read past its room is made again in twice the room', () => {
+  const rows = new Rows()
+  const calls: unknown[] = []
+  const a = rows.put('a', 5)
+  const b = rows.put('p3', { n: 1 })
+  const big = 'x'.repeat(100_000)
+  rows.put('big', big)
+  rows.put('p0', 9)
+  const k = new Backing('orders', io(rows, calls))
+  assert.equal(k.size(), 4)
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  assert.equal(k.find('p3', out), true)
+  assert.equal(out.num, b)
+  assert.equal(out.ver, 2)
+  assert.deepEqual([...out.buf.subarray(out.at, out.at + out.len)], [8, 1, 1, 0x6e, 5, 2])
+  assert.equal(k.find('nope', out), false)
+  assert.equal(k.numOf('a'), a)
+  assert.equal(k.numOf('nope'), -1)
+  assert.equal(k.read(a as never, out), true)
+  assert.equal(out.key, 'a')
+  assert.equal(k.read(999 as never, out), false)
+  assert.equal(k.keyOf(b as never), 'p3')
+  assert.equal(k.keyOf(999 as never), undefined)
+  // The big row: 64 KiB do not hold it, so the read goes again into 128 KiB.
+  const before = calls.length
+  assert.equal(k.find('big', out), true)
+  assert.equal(out.len, 100_000 + 4)
+  assert.equal(calls.length - before, 2)
+  // A pass goes on from each cursor until 0, every row once.
+  const seen: string[] = []
+  calls.length = 0
+  k.pass(out, () => { seen.push(`${out.key}:${out.num}`) })
+  assert.deepEqual(seen.sort(), [`a:${a}`, 'big:' + String(rows.put('big', big)), `p0:${rows.put('p0', 9)}`, `p3:${b}`].sort())
+  assert.ok(calls.length >= 2)
+  assert.deepEqual(calls.map((q) => (q as ReadQuery).form), calls.map(() => 'pass'))
+  assert.equal((calls[0] as { cursor: number }).cursor, 0)
+  assert.deepEqual(calls.map((q) => (q as { partition: unknown }).partition), calls.map(() => null), 'the whole resource')
+  // A key removed keeps its place and key: keyOf answers, read gives no row (B6).
+  const p = rows.places.get(a) as Place
+  p.there = false
+  assert.equal(k.keyOf(a as never), 'a')
+  assert.equal(k.read(a as never, out), false)
+})
+
+test('a key not of one text step throws, which breaks the source (row 9)', () => {
+  const rows = new Rows()
+  const n = rows.put([7], 1)
+  const m = rows.put(['a', 'b'], 1)
+  const k = new Backing('orders', io(rows))
+  assert.throws(() => k.keyOf(n as never), /not one text step/)
+  assert.throws(() => k.keyOf(m as never), /not one text step/)
+})
+
+test('listen is call 7 at once: fields as one-step paths, [] and null the whole row, off with none (data-backing.3)', () => {
+  const calls: unknown[] = []
+  const k = new Backing('orders', io(new Rows(), calls))
+  k.listen(true, ['a', 'b'])
+  k.listen(true, [])
+  k.listen(true, null)
+  k.listen(false, null)
+  assert.deepEqual(calls.map((c) => { const x = c as { on: boolean, fields: FieldList | null }; return [x.on, fieldText(x.fields)] }), [[true, ['a', 'b']], [true, null], [true, null], [false, null]])
+  assert.equal(k.listening(), false)
+})
+
+test('a listened take is told as one commit over both groups: bit 2 and field 5, a remove and a row left as it was', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    rows.put('p1', 2)
+    rows.put('p2', 3)
+    open(line, m)
+    const d = m.data('orders')
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }])
+    const listens = line.calls.filter((c) => c.call === 'listen')
+    assert.deepEqual(listens, [{ call: 'listen', res: 1, on: true, fields: null }])
+    // p0, p1 and p2 in group 1, p3 in group 0 (by their slots): both groups' items in one take.
+    assert.deepEqual(['p0', 'p1', 'p2', 'p3'].map((k) => slotOfText(k) >= 2048 ? 1 : 0), [1, 1, 1, 0])
+    line.takes.push(rows.take([['p0', 10], ['p2', OUT], ['p1', 2], ['p3', 4], ['p0', 11]], 'listened'))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }, { p0: 11, p1: 2, p3: 4 }], 'one commit')
+    assert.deepEqual(Object.keys(d[value] as object), ['p0', 'p1', 'p3'], 'text key order')
+  })
+})
+
+test('a take after listening came on is read-again items: told as agains, each row read again', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    open(line, m)
+    const d = m.data('orders')
+    const sum = d.map((v) => v as number).sum()
+    assert.equal(sum[value], 1)
+    line.takes.push(rows.take([['p0', 5], ['p3', 7], ['p2', 1], ['p2', OUT]], 'again'))
+    line.calls.length = 0
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.equal(sum[value], 12)
+    assert.ok(line.calls.some((c) => c.call === 'read' && c.q.form === 'number'), 'a row named again is read by number')
+  })
+})
+
+test('a lean take while data listens is not told; a take while nothing listens is not read', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    open(line, m)
+    const d = m.data('orders')
+    // Nothing listens yet: a take whose notices do not read is passed over unread.
+    line.takes.push(take([NOTICES, Uint8Array.from([...ID, 0, 0, 0xff])]))
+    m.turn()
+    assert.equal(m.told, 0)
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    line.calls.length = 0
+    line.takes.push(rows.take([['p0', 2]], 'lean'))
+    m.turn()
+    assert.equal(m.told, 0)
+    assert.deepEqual(line.names(), ['take', 'take'], 'no read: the lean take is never told')
+    assert.deepEqual(sets, [{ p0: 1 }])
+  })
+})
+
+test('a take split over two calls 2 is told once, from a copy', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    rows.put('p3', 1)
+    open(line, m)
+    const d = m.data('orders')
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    const both = rows.take([['p0', 2], ['p3', 3]], 'listened')
+    // The two items, one a call 2: group 1's (p0), then group 0's (p3), each 5 bytes of head and its body.
+    const r = new Reader(both)
+    r.u8()
+    const first = 5 + r.u32()
+    line.takes.push(both.slice(0, first), both.slice(first))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.deepEqual(sets, [{ p0: 1, p3: 1 }, { p0: 2, p3: 3 }])
+  })
+})
+
+test('an item that does not read throws before begin; a notice data refuses aborts the take, and the source stays broken', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    open(line, m)
+    const d = m.data('orders')
+    d.connect({}, 'v')
+    const good = rows.take([['p0', 2]], 'listened')
+    line.takes.push(good.subarray(0, good.length - 1))
+    assert.throws(() => m.turn(), /PastEnd|past the take's end|does not read/)
+    line.takes.length = 0
+    assert.doesNotThrow(() => d[value], 'nothing was told: the source is whole')
+    // A listened take whose row's first notice has no row before: data refuses it (B4).
+    const w = new Writer(32)
+    w.raw(ID); w.u16(1)
+    w.u8(4); w.varint(0); putPosition(w, 0, 9); putValue(w, 3); putValue(w, 1)
+    w.u8(0); w.varint(0); putPosition(w, 0, 10); putValue(w, 4)
+    w.u8(0); w.varint(5); putPosition(w, 0, 11); putValue(w, 5)
+    line.takes.push(take([NOTICES, w.copy()]))
+    assert.throws(() => m.turn())
+    assert.throws(() => d[value], /broken/)
+  })
+})
+
+test('a sink\'s throw in a take\'s commit is one fault line; a source that broke in the commit goes up', async () => {
+  await withData(({ line, m, rows, lines }) => {
+    rows.put('p0', 1)
+    open(line, m)
+    const d = m.data('orders')
+    let n = 0
+    d.connect({}, () => { if (n++ > 0) throw new Error('a sink throws') })
+    line.takes.push(rows.take([['p0', 2]], 'listened'))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.equal(lines.length, 1)
+    assert.match(lines[0] as string, /^data: .*effect\(s\) failed during commit/)
+    // A read-again row the backing cannot read: the source breaks inside the commit.
+    line.answer = () => Uint8Array.of(1, 1, 0x61, 9)
+    line.takes.push(rows.take([['p0', 3]], 'again'))
+    assert.throws(() => m.turn())
+    assert.equal(lines.length, 1)
+  })
+})
+
+test('a row read twice is two objects, equal (fold-all.6); a connect() on data makes no call 3 (hold.1)', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', { n: 1 })
+    open(line, m)
+    const d = m.data('orders')
+    line.calls.length = 0
+    const one = (d[value] as Record<string, unknown>)['p0']
+    const two = (d[value] as Record<string, unknown>)['p0']
+    assert.notEqual(one, two)
+    assert.deepEqual(one, two)
+    d.connect({}, 'v')
+    d.connect([])
+    assert.ok(!line.calls.some((c) => c.call === 'sub'), 'no call 3')
+  })
+})
+
+test('the last handle\'s destroy disposes the source, its listen off going before call 8\'s close; data after it throws', async () => {
+  await withData(async ({ line, rows }) => {
+    rows.put('p0', 1)
+    const p = fero('orders', { server: true })
+    line.takes.push(take([OPENED, opened(1)]))
+    const mm = (await import('../main.ts')).currentMain() as Main
+    mm.turn()
+    await settle()
+    const h = await p as ServerOpened
+    h.data.connect({}, 'v')
+    line.calls.length = 0
+    assert.equal(await h.destroy(), true)
+    assert.deepEqual(line.calls.map((c) => c.call === 'listen' ? `listen ${c.on}` : c.call), ['listen false', 'close'])
+    assert.throws(() => h.data, /destroyed/)
+  })
+})

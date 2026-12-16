@@ -8,8 +8,10 @@
 // number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove,
 // destroy }` since S5a: `set` and `remove` are the client's array forms (API 3.4), each a write
 // through the life's client on the line (main.ts), on a holder of the handle's own made at its
-// first write; `data` comes at S6. destroy() answers the handle's writes in flight `destroyed`
-// and ends the handle; the last closes the resource (`open.6`).
+// first write. Since S6 (2.8, as built at S6, pick 3) the handle has `data` too: the
+// resource's rows as `data` reads them, one backed source a name in a life, shared by its
+// handles. destroy() answers the handle's writes in flight `destroyed` and ends the handle;
+// the last closes the resource (`open.6`), its source disposed first.
 //
 // `methods` (2.9, as built at S7, S7a, item 2): an object whose own values are functions, each
 // the handler of the method its key names, anything else refused `config`. A resource's table
@@ -26,6 +28,7 @@ import type { Holder } from '../client/src/client.ts'
 import { type Ack, type Handle, ended } from '../client/src/write.ts'
 import { type Main, currentMain } from './main.ts'
 import type { Handler } from './run.ts'
+import type { Data } from './backing.ts'
 
 /** The keys that make an open a server's: the client's open counts these as a server's too. */
 const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
@@ -36,6 +39,8 @@ const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods
 /** A server's handle, since S5a. */
 export interface ServerOpened {
   readonly name: string
+  /** The resource's rows, as `data` reads them: read-only, keyed by text (since S6). */
+  readonly data: Data
   /** The array form of a write: `f.set([k, 'stock'], 4)`, an own ask. */
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`, an own ask. */
@@ -157,6 +162,10 @@ const handleOf = (m: Main, name: string): ServerOpened => {
   }
   const h: ServerOpened = {
     name,
+    get data(): Data {
+      if (gone) throw refused('destroyed', name, { detail: 'data on a destroyed handle' })
+      return m.data(name)
+    },
     set: (path, value, opts) => write(path, 'update', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     destroy: (): Promise<boolean> => {

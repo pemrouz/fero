@@ -8,7 +8,9 @@
 //      item's end, read strictly: a call, on a path or, since S7b, a root call with no row step
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then the notices, handed on as bytes and not read while nothing
-//      listens, so a plain write costs the main thread no read of its own (S6 reads them)
+//      listens, so a plain write costs the main thread no read of its own (since S6 the
+//      backing reads them while `data` listens: server/backing.ts)
+//   8  read again (since S6): the group, then the rows, handed on as bytes for the backing
 //   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
 //      an own ask, else a run's write), then one whole ANSWER message to the item's end, read
 //      strictly, whose ask number is the item's
@@ -16,8 +18,7 @@
 //   11 a local reader's end: its sub number, then an END body
 //   12 a fresh point ended (since S5c): its number, then 0 reached or 1 not, and nothing after
 //
-// Kind 8 is refused by name with the step that takes it, and any other kind as
-// one slice 1a never gives. A take that does not read throws: it is Node's fault or the
+// Any other kind is refused as one slice 1a never gives. A take that does not read throws: it is Node's fault or the
 // line's, never the app's, so the caller lets it go up.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
@@ -40,13 +41,11 @@ export type Item =
   | { kind: typeof CALL, link: number, ask: Ask }
   | { kind: typeof LEADERSHIP, group: Group, gained: boolean, term: number }
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
+  | { kind: typeof AGAIN, group: Group, rows: Uint8Array }
   | { kind: typeof ANSWERS, link: number, ask: number, number: number, message: Uint8Array, said: Answer }
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: Run[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
-
-/** The step that takes each kind 1a's Node does not give yet. */
-const LATER: Readonly<Record<number, string>> = { [AGAIN]: 'S6' }
 
 /** One whole message of `verb` from `r` to the item's end: its flags and body. */
 const whole = (r: Reader, verb: number, name: string, at: number, kind: number): { flags: number, body: Uint8Array } => {
@@ -95,6 +94,11 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (r.done()) fail(at, kind, 'no notice')
       return { kind, group, notices: b.subarray(r.at) }
     }
+    case AGAIN: {
+      const group = groupOf(r)
+      if (r.done()) fail(at, kind, 'no row')
+      return { kind, group, rows: b.subarray(r.at) }
+    }
     case ANSWERS: {
       const link = r.u32()
       const ask = r.varint()
@@ -141,10 +145,8 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (!r.done()) fail(at, kind, 'bytes after the state')
       return { kind, point, reached: state === 0 }
     }
-    default: {
-      const later = LATER[kind]
-      return fail(at, kind, later !== undefined ? `not taken until ${later}` : 'a kind slice 1a never gives')
-    }
+    default:
+      return fail(at, kind, 'a kind slice 1a never gives')
   }
 }
 

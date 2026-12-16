@@ -22,14 +22,20 @@
 // Since S7b (2.9, as built at S7b) a root call runs with no group, and a run's own asks go
 // through the life's client on a stream of the run's own, its id drawn from the life's bytes.
 //
-// Items (server/items.ts) go: leadership to the table of who leads each group; notices to
-// nothing while nothing listens (S6's backing tells `data`); a local reader's batches and end
+// Items (server/items.ts) go: leadership to the table of who leads each group; notices and
+// read-again items to their resource's backing (since S6), which tells `data` each take as one
+// commit while `data` listens and passes them over otherwise; a local reader's batches and end
 // to that reader; an answer to an own ask to the life's client; an opened resource to the open
 // that waits on its number. A local reader's
 // callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
-// fault printer and the turn goes on.
+// fault printer and the turn goes on, and so is a sink's or a view's throw in a take's commit.
+//
+// The backing (2.8, as built at S6): the shell gives a maker of backed sources, one `data`
+// Runtime a life (server/backing.ts, the one file that loads `data`); a resource's source is
+// made at the first read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
-import { ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono, randomBytes } from '../client/src/world.ts'
@@ -93,6 +99,10 @@ interface Res {
   layout: readonly SlotRun[]
   /** Its method table, given once a life by an open (2.9, as built at S7, S7a, item 2). */
   methods: Readonly<Record<string, Handler>> | null
+  /** Whether `Main.system` opened it, with no handle and so no backing. */
+  readonly system: boolean
+  /** Its backed source, made at the first read of a handle's `data` (2.8, as built at S6). */
+  backed: Backed | null
 }
 
 /** Where fresh sub numbers start: app code may give its own local readers any number below. */
@@ -142,6 +152,10 @@ export class Main {
   #client: Client | null = null
   /** Whether the client asked for a drain. */
   #drain = false
+  /** The shell's maker of backed sources, or null (2.8, as built at S6, pick 2). */
+  readonly #dataMaker: MakeData | null
+  /** One resource's kind 7 and kind 8 items not yet told, in take order (pick 8); copied once their call 2 has ended. */
+  #pending: { res: Res, items: Told[], copied: boolean } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
   /**
@@ -149,6 +163,8 @@ export class Main {
    * since S7a also the calls run, the runs' entries handed in and their writes' kind 9 items.
    */
   readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, entries: 0, hands: 0 }
+  /** Takes told to `data` in this life (2.8, as built at S6). */
+  told = 0
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
   /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 6.4, R4a pick 3). */
@@ -168,11 +184,12 @@ export class Main {
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, say?: (line: string) => void }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     this.founding = o.founding
     this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
     this.#maker = o.client ?? null
+    this.#dataMaker = o.data ?? null
     this.say = o.say ?? ((line) => { console.error(line) })
   }
 
@@ -300,7 +317,14 @@ export class Main {
     for (let n = l.take(this.#room); n > 0; n = l.take(this.#room)) {
       took = true
       for (const it of readItems(this.#room, n)) this.#item(it)
+      // Items not yet told are copied: the next call 2 fills the room again (pick 8).
+      const p = this.#pending
+      if (p !== null && !p.copied) {
+        p.items = p.items.map((i) => ({ kind: i.kind, body: i.body.slice() }))
+        p.copied = true
+      }
     }
+    this.#tell()
     // A sub closed before this loop began: whatever Node held for it has come by now (R4a pick 3).
     for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
     if (!took || this.#takers.length === 0) return
@@ -311,6 +335,8 @@ export class Main {
   }
 
   #item(it: Item): void {
+    // A resource's take is told at the first item that is not its notices (pick 8).
+    if (it.kind !== NOTICES && it.kind !== AGAIN) this.#tell()
     switch (it.kind) {
       case LEADERSHIP: {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
@@ -329,7 +355,8 @@ export class Main {
         this.#call(it.link, it.ask)
         return
       case NOTICES:
-        // Nothing listens before S6's backing: the notices are passed over by their length.
+      case AGAIN:
+        this.#notices(it.group, { kind: it.kind, body: it.kind === NOTICES ? it.notices : it.rows })
         return
       case ANSWERS: {
         if (it.number > 0) {
@@ -405,6 +432,60 @@ export class Main {
         r.done()
         return
       }
+    }
+  }
+
+  /**
+   * A kind 7 or kind 8 item: held for its resource's backing until the take is told. One of a
+   * resource with no backing (never read, or not opened yet, or closed) is passed over unread.
+   */
+  #notices(group: Group, told: Told): void {
+    let res: Res | undefined
+    for (const r of this.#byNumber.values()) {
+      if (r.id !== null && sameId(r.id, group.id)) {
+        res = r
+        break
+      }
+    }
+    const p = this.#pending
+    if (p !== null && p.res !== res) this.#tell()
+    if (res === undefined || res.backed === null) return
+    if (this.#pending === null) this.#pending = { res, items: [], copied: false }
+    this.#pending.items.push(told)
+  }
+
+  /**
+   * Tells the resource's take held (pick 8): `begin`'s bytes the room, or, once copied, the
+   * items joined. A throw goes up through the turn; a sink's throw in a commit that completed
+   * is one line of the fault printer (pick 11).
+   */
+  #tell(): void {
+    const p = this.#pending
+    if (p === null) return
+    this.#pending = null
+    const b = p.res.backed
+    if (b === null) return
+    let bytes: Uint8Array = this.#room
+    let items: readonly Told[] = p.items
+    if (p.copied) {
+      const w = new Writer(p.items.reduce((n, i) => n + i.body.length, 0))
+      for (const i of p.items) w.raw(i.body)
+      bytes = w.copy()
+      let at = 0
+      items = p.items.map((i) => {
+        const body = bytes.subarray(at, at + i.body.length)
+        at += i.body.length
+        return { kind: i.kind, body }
+      })
+    }
+    const said = b.tell(bytes, items)
+    if (said === 'none') return
+    this.told++
+    // Its sinks may have settled a promise app code awaits.
+    this.#reacting = true
+    if (said !== 'told') {
+      const e = said.threw
+      this.#guard('data', () => { throw e })
     }
   }
 
@@ -496,15 +577,15 @@ export class Main {
 
   /** Opens a system resource with no handle, as the world's `#sessions` stands in until S5b. */
   system(name: string): void {
-    if (!this.#byName.has(name)) this.#make(name)
+    if (!this.#byName.has(name)) this.#make(name, true)
   }
 
-  #make(name: string): Res {
+  #make(name: string, system = false): Res {
     const number = line().open(name, NO_OPTIONS)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null }
+    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null, system, backed: null }
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
@@ -527,11 +608,24 @@ export class Main {
   /** `name`'s id, once kind 10 named it, while it is open. */
   idOf(name: string): Uint8Array | undefined { return this.#byName.get(name)?.id ?? undefined }
 
-  /** Turns listening to `name` on or off (call 7), for the whole row. */
-  listen(name: string, on: boolean): void {
+  /**
+   * `name`'s rows as `data` reads them (2.8, as built at S6, picks 1 to 3): its backed source,
+   * made at the first call by the shell's maker, one a name in this life.
+   */
+  data(name: string): Data {
     const r = this.#byName.get(name)
-    if (r === undefined) throw new Error(`fero: a listen to ${name}, which is not open`)
-    line().listen(r.number, on, null)
+    if (r === undefined || !r.ready) throw new Error(`fero: the data of ${name}, which this life has not opened`)
+    if (r.system) throw new Error(`fero: ${name} is a system resource, with no data`)
+    if (r.backed === null) {
+      const make = this.#dataMaker
+      if (make === null) throw new Error('fero: no `data` in this process: the shell gave its main thread no maker of backed sources')
+      const number = r.number
+      r.backed = make(name, {
+        read: (q, buf) => line().read(number, q, buf),
+        listen: (on, fields) => { line().listen(number, on, fields) },
+      })
+    }
+    return r.backed.data
   }
 
   /** Settles at the end of the next turn whose takes gave bytes. */
@@ -578,6 +672,9 @@ export class Main {
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
     if (r.id !== null) this.#closedIds.push(r.id)
+    // Its source is disposed while the resource is open, so its last call 7 comes first (pick 3).
+    if (this.#pending?.res === r) this.#pending = null
+    r.backed?.close()
     // A close ends the resource's runs, and the writes they handed in, whose group goes with it.
     for (const [k, run] of this.#runs) {
       if (run.place.name !== name) continue
