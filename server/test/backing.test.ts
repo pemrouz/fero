@@ -7,13 +7,13 @@
 // row read twice is two objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { value } from 'data'
-import { Backing, lifeData, type ResLine } from '../backing.ts'
+import { node, value, type Teller } from 'data'
+import { Backing, lifeData, type Data, type ResLine, type Told } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
-import { AGAIN, NOTICES, OPENED } from '../items.ts'
+import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import type { FieldList, ReadQuery } from '../line.ts'
-import { ID, opened, scripted, settle, take, type Script } from './stub.ts'
+import { ID, callItem, leadership, opened, scripted, settle, take, type Script } from './stub.ts'
 import { Reader, Writer } from '../../client/src/codec/num.ts'
 import { type Step, putSteps, readSteps } from '../../client/src/codec/change.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
@@ -120,6 +120,11 @@ class Rows {
    * take left it, or kind 7, listened (fields 4 and 5) or lean.
    */
   take(changes: readonly (readonly [string, unknown])[], how: 'listened' | 'lean' | 'again'): Uint8Array {
+    return take(...this.items(changes, how))
+  }
+
+  /** One take's items, as `take` gives them. */
+  items(changes: readonly (readonly [string, unknown])[], how: 'listened' | 'lean' | 'again'): [number, Uint8Array][] {
     const before = new Map<number, { there: boolean, value: unknown, seq: number }>()
     const notices: Writer[] = [new Writer(64), new Writer(64)]
     for (const [key, v] of changes) {
@@ -169,7 +174,7 @@ class Rows {
         items.push([NOTICES, body.copy()])
       }
     }
-    return take(...items)
+    return items
   }
 }
 
@@ -456,5 +461,145 @@ test('the last handle\'s destroy disposes the source, its listen off going befor
     assert.equal(await h.destroy(), true)
     assert.deepEqual(line.calls.map((c) => c.call === 'listen' ? `listen ${c.on}` : c.call), ['listen false', 'close'])
     assert.throws(() => h.data, /destroyed/)
+  })
+})
+
+test('two takes in one turn are told as one commit (pick 8)', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    rows.put('p3', 1)
+    open(line, m)
+    const d = m.data('orders')
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    line.takes.push(rows.take([['p0', 10]], 'listened'), rows.take([['p0', 11], ['p3', 5]], 'listened'))
+    m.turn()
+    assert.equal(m.told, 1)
+    assert.deepEqual(sets, [{ p0: 1, p3: 1 }, { p0: 11, p3: 5 }], 'one commit: the second take\'s first notice of p0 carries the row as the first left it')
+  })
+})
+
+/** A teller that logs its calls, over `Teller`'s shape; each can be made to throw. */
+const fakeTeller = (over: Partial<Record<'begin' | 'notice' | 'again' | 'end' | 'abort', (...a: never[]) => void>> = {}): { t: Teller, log: string[] } => {
+  const log: string[] = []
+  const t = {
+    begin: () => { log.push('begin') },
+    notice: () => { log.push('notice') },
+    again: () => { log.push('again') },
+    end: () => { log.push('end') },
+    abort: (why: string) => { log.push(`abort ${why}`) },
+    ...over,
+  }
+  return { t: t as unknown as Teller, log }
+}
+
+/** A backing that listens, with a fake teller and a fake source whose node says whether it broke. */
+const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean = false): { k: Backing, log: string[], rows: Rows } => {
+  const rows = new Rows()
+  rows.put('p0', 1)
+  const k = new Backing('orders', io(rows))
+  const { t, log } = fakeTeller(over)
+  k.bind(t)
+  k.data = { [node]: { broken }, dispose: () => {} } as unknown as Data
+  k.listen(true, null)
+  return { k, log, rows }
+}
+
+/** The kind 7 and kind 8 items of a take, as the backing is told them. */
+const told = (bytes: Uint8Array): { bytes: Uint8Array, items: Told[] } => ({
+  bytes,
+  items: readItems(bytes, bytes.length).flatMap((it): Told[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
+})
+
+test('a call after the notices in one take sees data told first (pick 8: the flush at the first item that is not a notice)', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    rows.put('p3', 1)
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 1)]))
+    open(line, m)
+    const d = m.data('orders')
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    let seen = -1
+    m.giveMethods('orders', { peek: () => { seen = sets.length } })
+    line.takes.push(take(...rows.items([['p0', 10]], 'listened'), [CALL, callItem(9, 0, 'peek', null, ['p3'])]))
+    m.turn()
+    assert.equal(seen, 2, 'the handler ran after the take was told: the initial set and the commit')
+    assert.equal(m.told, 1)
+  })
+})
+
+test('a throw between begin and end ends in abort, naming it; and goes up', () => {
+  const { k, log, rows } = withTeller({ notice: () => { throw new Error('a notice threw') } })
+  const t = told(rows.take([['p0', 2]], 'listened'))
+  assert.throws(() => k.tell(t.bytes, t.items), /a notice threw/)
+  assert.deepEqual(log, ['begin', 'abort a notice threw'])
+})
+
+test('an end that throws goes up when the source broke, and is a fault line when it stayed whole', () => {
+  const boom = { end: () => { throw new Error('end threw') } }
+  const a = withTeller(boom, true)
+  const ta = told(a.rows.take([['p0', 2]], 'listened'))
+  assert.throws(() => a.k.tell(ta.bytes, ta.items), /end threw/)
+  const b = withTeller(boom, false)
+  const tb = told(b.rows.take([['p0', 2]], 'listened'))
+  const said = b.k.tell(tb.bytes, tb.items)
+  assert.equal(typeof said, 'object')
+  assert.equal(((said as { threw: Error }).threw).message, 'end threw')
+})
+
+test('a kind 8 item\'s rows must rise (SHAPES 10.3 kind 8)', () => {
+  const { k } = withTeller()
+  const w = new Writer(16)
+  w.varint(2); w.u8(0)
+  w.varint(1); w.u8(0)
+  const bytes = w.copy()
+  assert.throws(() => k.tell(bytes, [{ kind: AGAIN, body: bytes }]), /names row 1 after row 2/)
+  const same = new Writer(16)
+  same.varint(1); same.u8(0)
+  same.varint(1); same.u8(0)
+  const twice = same.copy()
+  assert.throws(() => k.tell(twice, [{ kind: AGAIN, body: twice }]), /names row 1 after row 1/)
+})
+
+test('a take with a listened item and a lean one is Node\'s fault', () => {
+  const { k, log } = withTeller()
+  const w = new Writer(32)
+  w.u8(4); w.varint(0); putPosition(w, 0, 9); putValue(w, 3); w.u8(0)
+  const at = w.n
+  w.u8(0); w.varint(1024); putPosition(w, 0, 10)
+  const bytes = w.copy()
+  assert.throws(() => k.tell(bytes, [{ kind: NOTICES, body: bytes.subarray(0, at) }, { kind: NOTICES, body: bytes.subarray(at) }]), /listened and lean items/)
+  assert.deepEqual(log, [], 'nothing was told: the items are read whole first')
+})
+
+test('a pass whose cursor does not rise is refused, not made again for ever', () => {
+  let n = 0
+  const io2: ResLine = {
+    read: (_q, buf) => {
+      const b = ++n > 5 ? Uint8Array.of(0, 0) : Uint8Array.of(0, 3)
+      buf.set(b)
+      return b.length
+    },
+    listen: () => {},
+  }
+  const k = new Backing('orders', io2)
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  assert.throws(() => k.pass(out, () => {}), /went from cursor 3 to 3/)
+})
+
+test('listening off is call 7 off, and the next take is passed over unread', async () => {
+  await withData(({ line, m, rows }) => {
+    rows.put('p0', 1)
+    open(line, m)
+    const d = m.data('orders')
+    const h = d.connect({}, 'v') as unknown as { dispose(): void }
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true])
+    h.dispose()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true, false], 'call 7 off, in the same turn')
+    const before = m.told
+    line.takes.push(take([NOTICES, Uint8Array.from([...ID, 0, 0, 0xff])]))
+    m.turn()
+    assert.equal(m.told, before, 'a take that comes once data no longer listens is passed over unread')
   })
 })
