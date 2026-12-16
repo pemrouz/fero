@@ -41,6 +41,8 @@ Two ways were weighed.
 
 ## 2. Who owns the store, and how the main thread reads it
 
+**In slice 1b this part has no subject** (spec/SHELL.md 2.8, pick 6; 7.4). The main thread does not read the store from its own thread: each read and each take is a kernel input, posted to the kernel thread and served there between two steps, as in slice 1a. So in slice 1 no memory of the store is shared across threads, and nothing in this part is built: no atomic words, marks or second looks. This part stays the plan for the first thread other than the kernel's that reads the store. *Pending:* slices.json still lists the mark model below ("How it is checked") for slice 1, before slice 1b's threads. Whether it moves to the slice whose threads first read the store is the owner's, [card 0017](cards/0017-addon-unsafe.md)'s question 4, due before the shell's step H6. Until it is answered, slices.json stays as it is.
+
 *(reasoned)* **One writer.** A region has one owner: the kernel thread that owns its group (BUILD 4.2). Only that thread writes the region's places, key index, long rows, overlay, notices and saved bytes. The main thread and the readers of a cut (part 3) only read. A take writes only the main thread's own counters, and the listen call (call 7) one flag. All the memory they share is atomic words, so there is no lock, and no `unsafe` in the kernel. The probes held the store behind a read-write lock: the apply took it for eight records at a time, and reads and the take queued behind it *(checked: probes/p4-perf/best/src/engine.rs, `Shared`)*. BUILD 4.2 asks for no lock on the hot path.
 
 **Windows.** The kernel puts each apply's notices in an open window. When it wakes the main thread, it closes the open window and opens the next. It wakes only once the main thread has taken since the last wake (`main-wake.1`), so at most one closed window waits to be taken. A take takes every closed window. The main thread's reads are then as of the end of the last window it took, which is what its listeners were told (`row-store.3`).
@@ -99,7 +101,7 @@ So a read never waits for the kernel, and the kernel never waits for a read. A r
 
 **The bound behind a stall** is then: the notices of one closed window and at most the set size in the open one, at most two saved copies a place, an open cut's copies, and the overlay's judged tail. Each is bounded by the region's size or by the set size, never by how long the stall lasts. The set size is a dial, per region: past it, taking the notices would cost more than reading the changed rows again. Its first value comes from slice 1b's runs.
 
-**When it goes on.** With `error-shape.4` and the watchdog in slice 2, when plain writes must go on through a stall. Until then slice 1b's kernel waits, as the probe's did, while a region's untaken notices pass the set size. That is a stand-in, under the question of NOTES slices item 2.
+**When it goes on.** With `error-shape.4` and the watchdog in slice 2, when plain writes must go on through a stall. Until then slice 1b's kernel waits, as the probe's did, while a region's untaken notices pass the set size. That is a stand-in, under the question of NOTES slices item 2. *Changed by the shell's page* (spec/SHELL.md 2.1, 2.8, 7.3 item 5): the wait is no block. While a region's untaken notices pass the set size, the kernel thread holds that group's applies, so Raft goes on appending, voting and committing, and pauses its ask inbox. It goes on with line calls, so the main thread's takes end the wait, and with the returns, member frames and ticks. If the committed entries held above the applied index pass Raft's memory cap, it pauses member frames too, and the copy drops behind like a slow member. The wait is recorded as a pause, with its start, length and cause, and is counted as a stand-in at the slice's end.
 
 ## 6. A cut tail, a lost leadership, and places
 
@@ -136,3 +138,4 @@ The ledger holds the first column as `writer-judging.5`: a new leader builds its
 - Long rows: an edit that copies only the part it touches (NOTES 44, slice 1).
 - One resource's groups on several kernel threads (slice 3, NOTES 47).
 - The judging state at a cut (`judging-state.1`, slice 2).
+- The mark model's slice, the owner's: card 0017, question 4 (part 2, pending).
