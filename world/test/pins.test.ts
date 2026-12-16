@@ -1,0 +1,80 @@
+// world/pins.ts (the recorder's R6): its counts on bytes made by hand, its bars on counts made by
+// hand, and a small `still` run, whole, with each listener: the bars hold on it, and a late
+// listener's two views are marked.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { type ServerCount, bars, countServer, holdsAsk, lost, phase, restBytes } from '../pins.ts'
+import { Runner, readArgs } from '../run.ts'
+import { type ServerTrace } from '../tape.ts'
+import { loadModule, modulePath } from '../wasm.ts'
+
+const frame = (verb: number): Uint8Array => {
+  const b = new Uint8Array(4 + 12 + 6)
+  b[4] = 0xf5
+  b[16] = verb
+  return b
+}
+
+test('a frame holds an ASK when one of its messages has the ASK verb', () => {
+  assert.equal(holdsAsk(frame(0x20)), true)
+  assert.equal(holdsAsk(frame(0x21)), false)
+})
+
+const server = (over: Partial<ServerCount> = {}): ServerCount => ({
+  tape: 700, journal: 800, rows: 10, inputs: 50, digests: 50,
+  kinds: new Map([['1 ask', { n: 5, bytes: 400 }], ['18', { n: 10, bytes: 340 }], ['3', { n: 35, bytes: 260 }]]), ...over,
+})
+
+test('the bars read what the page fixed', () => {
+  const a = [server(), server()]
+  const same = bars(a, [server(), server()])
+  assert.ok(same.every((b) => b.met), same.map((b) => `${b.name} ${b.text}`).join('\n'))
+  // The rest of a tape grows by 3 bytes an input: B2 misses; a kind 18 event grows by a byte: B1 misses.
+  const grown = bars(a, [server({ tape: 700 + 150 }), server()])
+  assert.equal(grown.find((b) => b.name === 'B2')?.met, false)
+  const fat = bars(a, [server({ kinds: new Map([['18', { n: 10, bytes: 350 }]]) }), server()])
+  assert.equal(fat.find((b) => b.name === 'B1')?.met, false)
+  // B3: tape plus journal at most twice the journal, over the servers together.
+  assert.equal(bars(a, a).find((b) => b.name === 'B3 small')?.met, true)
+  assert.equal(bars([server({ tape: 5000 })], [server()]).find((b) => b.name === 'B3 small')?.met, false)
+  // B4: a digest short of an input.
+  assert.equal(bars(a, [server({ digests: 49 }), server()]).find((b) => b.name === 'B4 big')?.met, false)
+  assert.equal(restBytes(server()), 300)
+})
+
+test('a bar met with no listener and lost with one is named', () => {
+  const ok = bars([server()], [server()])
+  const bad = bars([server()], [server({ tape: 850 })])
+  assert.deepEqual(lost(ok, bad), ['B2', 'B3 big'])
+  assert.deepEqual(lost(ok, ok), [])
+})
+
+test('a small still run reads the same at two sizes, with each listener', async () => {
+  const module = loadModule(modulePath())
+  const sizes = [20, 1000]
+  const traces = new Map<string, ServerTrace[]>()
+  for (const listen of ['none', 'early', 'late']) {
+    for (const bytes of sizes) {
+      const r = new Runner(module, readArgs(['--config', 'still', '--sets', '200', '--rows', '10', '--bytes', String(bytes), '--listen', listen], {}))
+      try {
+        await r.load()
+        const line = await r.seed('still', 1)
+        assert.match(line, /^still 1 /)
+        traces.set(`${listen} ${bytes}`, r.tapes.trace as ServerTrace[])
+        if (listen === 'late') {
+          const p = r.pins
+          assert.ok(p !== null && p.first !== null && p.second !== null && p.before < p.first && p.first < p.second)
+          const first = phase((r.tapes.trace as ServerTrace[])[0] as ServerTrace, p.before, p.first)
+          assert.ok(first.calls > 0 && first.byKind.has('13'), 'the first picture reads')
+        }
+      } finally {
+        r.close()
+      }
+    }
+  }
+  for (const listen of ['none', 'early', 'late']) {
+    const [a, b] = sizes.map((s) => (traces.get(`${listen} ${s}`) as ServerTrace[]).map(countServer))
+    const bs = bars(a as ServerCount[], b as ServerCount[])
+    for (const x of bs.filter((y) => !y.name.startsWith('B3'))) assert.ok(x.met, `${listen}: ${x.name}: ${x.text}`)
+  }
+})

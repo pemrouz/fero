@@ -15,10 +15,10 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 /**
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
  * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the
- * client's C9c). `lapse`, since the server's S5b, and `text-key`, since S6, have none of their
+ * client's C9c, 10 `still` since the recorder's R6). `lapse`, since the server's S5b, and `text-key`, since S6, have none of their
  * own: each runs `base`'s world (`rustIndex`).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'lapse', 'text-key'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'lapse', 'text-key'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -49,6 +49,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
+  // The recorder's R6 (its page's 5.4, as built at R6): three servers, one client, `orders` alone, no chaos; its app
+  // makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
+  still: { servers: 3, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
@@ -60,6 +63,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // server lives, with the TypeScript clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
 }
+
+/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (the recorder's R6). */
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still')
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => CONFIGS.indexOf(CONFIG[config].world ?? config)

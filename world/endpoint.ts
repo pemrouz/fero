@@ -11,7 +11,7 @@ import { Client, SESSIONS } from '../client/src/client.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
-import { App, Draw } from './app.ts'
+import { App, Draw, type Still } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
@@ -85,7 +85,7 @@ export class Endpoint {
   get stopOwed(): boolean { return this.#stopAt !== null && this.stop === null }
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
-  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History) {
+  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History, still: Still | null = null) {
     const cfg = CONFIG[config]
     this.at = cfg.servers + index
     this.#sim = sim
@@ -117,7 +117,7 @@ export class Endpoint {
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
     // On `churn`, its removes and second writes draw from a fourth (C9a's pick 2), so `base`'s keep theirs.
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
-    this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn)
+    this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null

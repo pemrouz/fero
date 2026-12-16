@@ -32,6 +32,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   cut: { ...BASE, name: 'cut', ring_cap: 8 << 10 },
   'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
   churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10 },
+  still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/run.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -48,6 +49,7 @@ const DOES: Record<ConfigName, string> = {
   cut: '`behind`, but the world also cuts the old part of `orders`\' log before the deriver starts again, and a second deriver runs on server 1.',
   'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
   churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture.',
+  still: 'Three servers and one client, on `orders` alone, and no chaos at all. The client makes 10,000 whole-row sets, one a tick, over 100 rows; the recorder\'s byte and event pins are counted on it.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
   'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
 }

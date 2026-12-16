@@ -13,7 +13,7 @@ import path from 'node:path'
 import { offHits } from '../../client/src/rule.ts'
 import { Red, Runner, readArgs, resourceId } from '../run.ts'
 import { lifeSeedOf } from '../endpoint.ts'
-import { CONFIGS, type ConfigName, ROOT, START, Sim, loadModule, modulePath, rustIndex } from '../wasm.ts'
+import { SEEDED, type ConfigName, ROOT, START, Sim, loadModule, modulePath, rustIndex } from '../wasm.ts'
 
 const wasm = modulePath()
 const module = loadModule(wasm)
@@ -118,7 +118,7 @@ test('with the Rust stand-in, each seed line is the Rust driver\'s, with and wit
   for (const readers of [false, true]) {
     const r = new Runner(module, readArgs(['--clients', 'rust', ...(readers ? ['--readers'] : [])], {}))
     try {
-      for (const config of CONFIGS) {
+      for (const config of SEEDED) {
         for (const seed of [1, 2, 3]) assert.equal(await r.seed(config, seed), driverLine(config, seed, readers), `${config} seed ${seed}`)
       }
     } finally {
@@ -240,4 +240,21 @@ test('readArgs: the defaults, a shard and RULE_OFF\'s halves', () => {
   assert.deepEqual(readArgs(['--plant', 'base'], { RULE_OFF: 'links.5' }).off, { id: 'links.5', rust: true, ts: true })
   const p = readArgs(['--plant', 'solo'], { RULE_OFF: 'links.5:rust' })
   assert.deepEqual([p.configs, p.from, p.to, p.off], [['solo'], 1, 20, { id: 'links.5', rust: true, ts: false }])
+})
+
+test('still: the sets are made and answered, and a run too short for them is red', async () => {
+  const r = new Runner(module, readArgs(['--config', 'still', '--sets', '50', '--rows', '5', '--bytes', '30'], {}))
+  try {
+    await r.load()
+    assert.match(await r.seed('still', 1), /^still 1 /)
+  } finally {
+    r.close()
+  }
+  const short = new Runner(module, readArgs(['--config', 'still', '--sets', '50000', '--rows', '2', '--bytes', '30'], {}))
+  try {
+    await short.load()
+    await assert.rejects(() => short.seed('still', 1), /monitor: still: made \d+ of 50000 sets/)
+  } finally {
+    short.close()
+  }
 })

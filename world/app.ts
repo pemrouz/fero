@@ -145,6 +145,18 @@ const CALLED = 'totals'
 /** One call the app made, and whether its handle has ended and its answer been read. */
 interface Called { readonly method: string, readonly part: number, readonly handle: { readonly settled: boolean }, read: boolean }
 
+/**
+ * What `still` writes (the recorder's page 5.4, as built at R6): `sets` whole-row sets of `orders`,
+ * one a tick, in turn over the rows `r0` to `r<rows - 1>`, each a text of exactly `bytes` bytes.
+ */
+export interface Still { readonly sets: number, readonly rows: number, readonly bytes: number }
+
+/** The key of `still`'s row `k`. */
+const stillKey = (k: number): string => `r${k}`
+
+/** The text of `still`'s set number `n` (from 0): `n`, a colon, and `x` to `bytes` bytes. */
+export const stillText = (n: number, bytes: number): string => `${n}:`.padEnd(bytes, 'x').slice(0, bytes)
+
 /** What a seed's writes came to, for the runner's counts. */
 export interface Tally { writes: number, done: number, refused: number }
 
@@ -191,7 +203,15 @@ export class App {
   /** The removes' and second writes' own draws, on `churn`; null elsewhere (C9a's pick 2). */
   readonly #churn: Draw | null
 
-  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null, churn: Draw | null = null) {
+  /** On `still`, what it writes and how many sets are made; null elsewhere. */
+  readonly #still: Still | null
+  #made = 0
+  #next = 0
+  /** On `still`, the rows with a set whose answer has not been read. */
+  readonly #waiting = new Set<number>()
+
+  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null, churn: Draw | null = null, still: Still | null = null) {
+    this.#still = still
     this.#calling = calls
     this.#churn = churn
     this.#index = index
@@ -220,6 +240,10 @@ export class App {
     }
     if (this.#churn !== null && this.#index === 0) this.#hold(this.#churn)
     if (this.#churn !== null && this.#index === 1 && !healing) this.#cycle(this.#churn)
+    if (this.#still !== null) {
+      if (!healing) this.#write()
+      return
+    }
     if (healing && !this.writeInHeal) return
     this.#write()
     if (!healing) this.#read()
@@ -295,28 +319,63 @@ export class App {
   /** The calls whose answer was read, for the drain line. */
   callsEnded(): number { return this.#calls.filter((c) => c.read).length }
 
-  /** A write, with a chance of 300 in 1,000. */
+  /** The next row of `still`'s turn with no set waiting for its answer, or -1 when every row waits. */
+  #stillRow(st: Still): number {
+    for (let k = 0; k < st.rows; k++) {
+      const part = (this.#next + k) % st.rows
+      if (!this.#waiting.has(part)) return part
+    }
+    return -1
+  }
+
+  /** The key of a write's row: `still`'s own rows, or one of the world's six partitions. */
+  #key(part: number): string {
+    return this.#still === null ? PARTS[part] as string : stillKey(part)
+  }
+
+  /** Whether `still` has made `sets` sets and every one has its answer. */
+  allDone(sets: number): boolean { return this.#made >= sets && this.#waiting.size === 0 }
+
+  /** How many sets `still` has made. */
+  made(): number { return this.#made }
+
+  /** A write, with a chance of 300 in 1,000; on `still` the next set, one a tick. */
   #write(): void {
-    if (!this.#draw.chance(300)) return
-    const name = this.#resources[this.#draw.below(this.#resources.length)] as string
-    const part = this.#draw.below(PARTS.length)
+    const still = this.#still
+    let name: string
+    let part: number
+    if (still === null) {
+      if (!this.#draw.chance(300)) return
+      name = this.#resources[this.#draw.below(this.#resources.length)] as string
+      part = this.#draw.below(PARTS.length)
+    } else {
+      if (this.#made >= still.sets) return
+      name = 'orders'
+      part = this.#stillRow(still)
+      if (part < 0) return
+    }
     const f = this.#opened.get(name)
     if (f === undefined) return
     // On `churn` a row whose last write is not answered takes another now and then (C9a's pick 2).
-    if (this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled) && !(this.#churn?.chance(300) ?? false)) return
-    const remove = this.#churn?.chance(150) ?? false
+    if (still === null && this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled) && !(this.#churn?.chance(300) ?? false)) return
+    const remove = still === null && (this.#churn?.chance(150) ?? false)
     const row = `${name}/${part}`
     let guard: string | null = null
-    if (!remove && this.#draw.chance(200)) {
+    if (still === null && !remove && this.#draw.chance(200)) {
       const known = this.#known.get(row)
       guard = (this.#draw.chance(100) ? known?.before : known?.last) ?? null
     }
-    const n = remove ? undefined : this.#draw.below(1000)
-    const key = PARTS[part] as string
+    const n = still !== null || remove ? undefined : this.#draw.below(1000)
+    const key = this.#key(part)
     // On `churn` a row is an object, `{ n }`, and a write drawn from its own draws is a field
-    // write of `n` alone (C9c's pick 7); elsewhere a row is a number, as before.
+    // write of `n` alone (C9c's pick 7); elsewhere a row is a number, as before. On `still` it is a text.
     const path = n !== undefined && (this.#churn?.chance(300) ?? false) ? [FIELD] : []
-    const value = n === undefined || path.length > 0 || this.#churn === null ? n : { [FIELD]: n }
+    const value = still !== null ? stillText(this.#made, still.bytes) : n === undefined || path.length > 0 || this.#churn === null ? n : { [FIELD]: n }
+    if (still !== null) {
+      this.#made++
+      this.#next = (part + 1) % still.rows
+      this.#waiting.add(part)
+    }
     const opts = guard === null ? undefined : { if: { version: guard } }
     const handle = value === undefined ? f.remove([key]) : f.set([key, ...path], value, opts)
     // Its attempt, made as the handle was: the last of the client's open attempts, unless the
@@ -332,6 +391,7 @@ export class App {
     const w: Write = { resource: name, part, value, handle, answer: null, op }
     this.#writes.push(w)
     handle.then((ack: Ack) => {
+      this.#waiting.delete(part)
       if (ack.version === undefined) {
         this.fault ??= `a write to ${name} row ${key} told done with no version`
         return
@@ -344,6 +404,7 @@ export class App {
       this.#saw(name, key, text)
       this.#history.timed(() => this.#ryw(name, key, v, text))
     }, (e: unknown) => {
+      this.#waiting.delete(part)
       if (!this.#inside(e, `a write to ${name} row ${key}`)) return
       const fe = e as FeroError
       w.answer = { done: false, code: fe.code }
@@ -504,13 +565,13 @@ export class App {
     open(name, { hosts: this.#hosts }).then((f) => {
       this.#opening--
       this.#opened.set(name, f)
-      if (this.#index === 0 && name === 'orders') {
+      if (this.#still === null && this.#index === 0 && name === 'orders') {
         this.#connect = 'made'
         this.#link = (f.data as { connect(fn: (value: unknown, c: Commit) => void): Link }).connect((value, c) => {
           this.#connect = 'called'
           this.#history.timed(() => this.#callback(name, null, value, c))
         })
-      } else if (this.#index === 1 && name === 'orders') {
+      } else if (this.#still === null && this.#index === 1 && name === 'orders') {
         this.#connectPart(f)
       }
     }, (e: unknown) => {
@@ -556,7 +617,7 @@ export class App {
     if (this.#opening > 0) return `${this.#opening} open not resolved`
     if (this.#reading !== null) return `a read of ${this.#reading.resource} row ${this.#reading.row} not answered`
     const w = this.#writes.find((x) => !x.handle.settled)
-    if (w !== undefined) return `a write to ${w.resource} row ${PARTS[w.part]} not answered`
+    if (w !== undefined) return `a write to ${w.resource} row ${this.#key(w.part)} not answered`
     const c = this.#calls.find((x) => !x.read)
     if (c !== undefined) return `a call of ${c.method} on ${CALLED}.${PARTS[c.part]} not ended (call-ends)`
     return this.notReady()
@@ -570,14 +631,14 @@ export class App {
     let done = 0
     let handed = 0
     for (const x of this.#writes) {
-      if (x.answer === null) throw new Error(`a write to ${x.resource} row ${PARTS[x.part]} ended and its answer was never read`)
+      if (x.answer === null) throw new Error(`a write to ${x.resource} row ${this.#key(x.part)} ended and its answer was never read`)
       if (!x.answer.done) continue
       done++
       if (x.value === undefined) continue
       const v = readVersionText(x.answer.version)
-      if (!keep(x.resource, PARTS[x.part] as string, v)) continue
+      if (!keep(x.resource, this.#key(x.part), v)) continue
       putText(w, x.resource)
-      putSteps(w, [PARTS[x.part] as string])
+      putSteps(w, [this.#key(x.part)])
       putPosition(w, v.epoch, v.seq)
       handed++
     }
@@ -586,7 +647,7 @@ export class App {
 
   /** Client 0's whole link or client 1's partition link, when it is not ready after the heal: M-finish. */
   notReady(): string | null {
-    if (this.#index > 1 || !this.#opened.has('orders')) return null
+    if (this.#still !== null || this.#index > 1 || !this.#opened.has('orders')) return null
     const [link, what] = this.#index === 0 && !this.#wholeGone ? [this.#link, 'whole link on orders'] : [this.#part, `link on orders row ${PART_LINK}`]
     if (link === null) return `its ${what} was never made`
     try {

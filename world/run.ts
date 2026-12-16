@@ -70,11 +70,11 @@ import { KIND, lineOver } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import type { Outputs } from './outputs.ts'
-import type { MakeData } from '../server/backing.ts'
+import type { Data, MakeData } from '../server/backing.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
-import { type Tally, keepOf } from './app.ts'
+import { type Still, type Tally, keepOf } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { otherRows, porcupine } from './porcupine.ts'
@@ -85,7 +85,7 @@ import { LapseRed, type LapseCounts, type LeaseCounts, checkLapse, checkLease } 
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
 import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
-import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, SEEDED, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /**
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
@@ -121,6 +121,8 @@ export interface Options {
   every: number | null, again: boolean, keep: string | null, digests: boolean
   /** R4c's `--reach`: a count of 5.3 at 0 fails the run. */
   reach: boolean
+  /** R6's: what `still` writes, and which servers' lives listen through `data` (the recorder's page 5.4). */
+  still: Still & { listen: 'none' | 'early' | 'late' }
 }
 
 /** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */
@@ -140,7 +142,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false }
+  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -198,6 +200,20 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
       case '--again':
       case '--digests':
         o[a === '--again' ? 'again' : 'digests'] = true
+        break
+      case '--sets':
+      case '--rows':
+      case '--bytes': {
+        const n = /^[1-9]\d{0,8}$/.test(v ?? '') ? Number(v) : 0
+        if (n === 0) throw new Usage(`${a} is a number above 0`)
+        o.still = { ...o.still, [a.slice(2)]: n }
+        k++
+        break
+      }
+      case '--listen':
+        if (v !== 'none' && v !== 'early' && v !== 'late') throw new Usage('--listen is none, early or late')
+        o.still = { ...o.still, listen: v }
+        k++
         break
       case '--history':
         if (v === undefined || v === '') throw new Usage('--history names a folder')
@@ -319,6 +335,11 @@ export class Runner {
   #lifeData: (() => MakeData) | null = null
   #outputMonitor: Outputs | null = null
   #outputs: Outputs | null = null
+  /** R6's: `listen.ts`'s view maker, loaded with the TypeScript clients; server 0's `data` of the life's `orders` for a late listener; and the marks of its two views. */
+  #listen: ((data: Data, which: 1 | 2) => number) | null = null
+  #pinData: Data | null = null
+  /** The line calls server 0 had made before the late first view, after it and after the second (null until each). */
+  pins: { before: number, first: number | null, second: number | null } | null = null
   /** The largest kind 7 item a take of the last seed held, in bytes (S6's pick 20). */
   largest7 = 0
   #apps: ServerApp[] = []
@@ -448,7 +469,7 @@ export class Runner {
         // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8,
         // as built at S6, pick 19): elsewhere nothing listens, so notices hold flags, row and
         // version alone (5.4).
-        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key') {
+        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
         if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) {
@@ -534,6 +555,7 @@ export class Runner {
     // S6's pick 2: the backing, which loads `data`, only with the TypeScript clients.
     this.#lifeData = (await import('../server/backing.ts')).lifeData
     this.#outputMonitor = new (await import('./outputs.ts')).Outputs()
+    this.#listen = (await import('./listen.ts')).listen
   }
 
   /** One seed: its line, or a Red. */
@@ -549,6 +571,8 @@ export class Runner {
     this.largest7 = 0
     this.#outputs = config === 'text-key' ? this.#outputMonitor : null
     this.#outputs?.begin()
+    this.#pinData = null
+    this.pins = null
     try {
       const line = await this.#seed(config, BigInt(seed))
       if (this.#o.keep !== null) this.#withHistory(this.tapes.trace)
@@ -609,7 +633,7 @@ export class Runner {
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
-      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history))
+      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still))
     }
     await this.#run()
     this.sim.heal()
@@ -631,6 +655,7 @@ export class Runner {
       const points = app.pointsWaiting()
       if (points !== null) throw new Red(`tick ${this.#tick}`, `monitor: fresh: server ${s.at} life ${s.life}: ${points} by the end`)
     }
+    if (config === 'still') this.#stillEnd()
     const w = new Writer(256)
     let handed = 0
     let seen = 0
@@ -1003,6 +1028,7 @@ export class Runner {
         throw new Red(`tick ${this.#tick}`, `monitor: outputs: server ${at} told ${m.told - told} commits in a step whose takes held ${st0.runs} runs of notice items: a take told in parts (2.8, pick 8)`)
       }
       if (this.#outputs !== null) this.#captured(s)
+      if (this.#o.still.listen === 'late' && this.#config === 'still' && at === 0) this.#late(s)
       m.finish()
       const st = this.#step as Step
       if (woke) {
@@ -1046,6 +1072,12 @@ export class Runner {
     this.#apps.push(s.app)
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }
+    // R6's: on `still`, `--listen early` builds a listening view when the life opens `orders`; `late`, server 0's, keeps the handle's `data` for `#late`.
+    if (this.#config === 'still' && this.#listen !== null) {
+      const listen = this.#listen
+      if (this.#o.still.listen === 'early') s.app.opened = (_name, h) => { listen(h.data, 1) }
+      else if (this.#o.still.listen === 'late' && s.at === 0) s.app.opened = (_name, h) => { this.#pinData = h.data }
+    }
     useMain(main)
     s.app.start()
     if (this.#o.readers) {
@@ -1087,6 +1119,35 @@ export class Runner {
     this.counts.outputs.captures += outputs.counts.captures - before.captures
     this.counts.outputs.compared += outputs.counts.compared - before.compared
     if (red !== null) throw new Red(`tick ${this.#tick}`, red)
+  }
+
+  /**
+   * `--listen late` (the recorder's page 5.4, as built at R6): server 0's first step after every set
+   * of the seed has its answer builds the first view over `orders`' `data`, a listener's first
+   * picture; its next step builds the second, a full pass. The marks are the line calls the server
+   * had made before, between and after, for `pins.ts`.
+   */
+  #late(s: Server): void {
+    const data = this.#pinData, listen = this.#listen, p = this.#endpoints[0]
+    if (data === null || listen === null || p === undefined || s.life !== 1) return
+    const calls = (): number => this.tapes.calls(0).reduce((n, l) => n + l.length, 0)
+    if (this.pins === null) {
+      if (!p.app.allDone(this.#o.still.sets)) return
+      this.pins = { before: calls(), first: null, second: null }
+      listen(data, 1)
+      this.pins.first = calls()
+    } else if (this.pins.second === null) {
+      listen(data, 2)
+      this.pins.second = calls()
+    }
+  }
+
+  /** `still`'s end checks: every set made, and a late listener that ran twice. */
+  #stillEnd(): void {
+    const made = this.#endpoints[0]?.app.made() ?? 0
+    const want = this.#o.still.sets
+    if (this.#o.clients === 'typescript' && made !== want) throw new Red(`tick ${this.#tick}`, `monitor: still: made ${made} of ${want} sets`)
+    if (this.#o.still.listen === 'late' && this.pins?.second == null) throw new Red(`tick ${this.#tick}`, 'monitor: still: the late listener did not make both its views')
   }
 
   /** The `open` monitor: an app's fault is red, and each open resolved only after kind 10 named its number. */

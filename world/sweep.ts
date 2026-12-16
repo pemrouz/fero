@@ -14,12 +14,12 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CONFIGS, ROOT, modulePath } from './wasm.ts'
+import { CONFIGS, ROOT, SEEDED, modulePath } from './wasm.ts'
 
 interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, out: string, resume: boolean }
 
 const readArgs = (argv: readonly string[]): Args => {
-  const a: Args = { configs: [...CONFIGS], from: 1, to: 1000, shards: 10, jobs: 2, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
+  const a: Args = { configs: [...SEEDED], from: 1, to: 1000, shards: 10, jobs: 2, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
   for (let k = 0; k < argv.length; k += 2) {
     const v = argv[k + 1] ?? ''
     if (argv[k] === '--resume') {
