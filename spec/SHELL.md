@@ -31,9 +31,9 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 1. **Two new crates.** `io`, the shell, on the standard library, with no `unsafe` of its own; `node`, the addon, the one place with Node-API's `unsafe` (its form waits on card 0017, question 1).
 2. **Linux only for servers.** `io` builds and starts only on Linux, and says so plainly elsewhere. The laptop runs servers in WSL2.
 3. **Threads.** The main thread (JavaScript); one kernel thread (Node, Raft, `flow`, both groups); one journal thread; link threads (1, 2 or 4, a dial); one lease thread; one tape writer thread. No async runtime.
-4. **Queues between threads.** Each thread waits only on its own queue or its own readiness loop. The kernel thread never waits for a reader.
+4. **Queues between threads, and no send that waits.** The kernel thread only tries to send: a send that finds its queue full goes to that queue's outbox, in order. Past an outbox's cap it stops reading the asks of client links, never member frames or the answers coming back. Every answer back into the kernel goes on a queue with no bound, so a thread handing one back never waits. The kernel thread waits in one place, a park until its next tick (2.1).
 5. **Raft moves into Node.** The kernel gains the `raft` edge, one `RawNode` a group, in etcd's mode where the disk write runs beside the sends (async storage writes). The kernel's wall changes in two named ways: `raft` named only in `src/consensus/`, and there the port's two `Arc` hooks and one atomic for its seeded random source (1.2).
-6. **The main thread's reads stay kernel inputs** (option a of 2.8). The kernel thread serves each line call between two steps, as 1a does. No row memory is shared across threads in slice 1.
+6. **The main thread's reads stay kernel inputs** (option a of 2.8). The kernel thread serves each line call between two steps, as 1a does. No row memory is shared across threads in slice 1. Four cuts are built from the start: the line queue checked after every step, Raft's committed entries capped a `Ready`, a short spin after a wake, and a take that says when nothing follows it. A timed check of the thread hop comes at H6, before the addon (2.8).
 7. **`flow` stays inside `Node::step`, on the kernel thread**, as in 1a. Link threads cut, check, read and write frames.
 8. **One journal stream a process, one writer thread.** Group commit with one `fdatasync` a round. Segments made at full size, one ahead. Node gives each row its chain number.
 9. **A journal row of kind 1 carries its entry's index and term** (a SHAPES draft edit, 3.1). It closes the journal's half of SHAPES question 4.
@@ -102,32 +102,52 @@ Slice 1 never cuts the journal (SHAPES question 3), so retired folders stay. Eac
 | Thread | Owns | Waits on | Hands on |
 |---|---|---|---|
 | main | JavaScript, `data`, app code | Node.js's event loop | line calls to the kernel thread (2.8) |
-| kernel | Node: the groups, Raft, `flow`, the row store, the tape buffer | its inbox, with a timeout at its next tick | rows to the journal; frames to the link threads; full tape buffers to the tape writer; the wake; log reads to the journal |
-| journal | the journal's files | its queue | durable marks, rows read back and boot rows to the kernel |
+| kernel | Node: the groups, Raft, `flow`, the row store, the tape buffer | nothing while it has work; then a short spin, then a park until its next tick (2.2) | rows to the journal; frames to the link threads; full tape buffers to the tape writer; the wake; log reads to the journal |
+| journal | the journal's files | a park, until something is put on its queue | durable marks, rows read back and boot rows to the kernel |
 | link (1, 2 or 4) | its sockets; each link on one thread | its readiness loop, and a waker | whole frames, asks already read into parts, link up and down, and bytes sent, to the kernel |
 | lease | the lock | a sleep of a part of the lease | a foreign lock record stops the process (`dir-lease.8`) |
-| tape writer | the tape files | its queue | tape buffers back to the kernel, emptied |
+| tape writer | the tape files | a park, until something is put on its queue | tape buffers back to the kernel, emptied |
 
-**Queues.** Each is `std::sync::mpsc::sync_channel`, bounded, carrying owned buffers (a step's rows in one buffer; a link's frames in one buffer a step). A full queue makes its sender wait, which is backpressure: a full journal queue holds the kernel thread, so new asks wait on the links. The channel's fast path takes no lock; it takes a short internal one only to wake a parked receiver *(reasoned: std's channel is crossbeam's design; to read at step H6)*. If the counted pin "the kernel thread takes no lock" reads that as a lock, the queues become `crossbeam-queue`'s ring with `std::thread::park` (an allow-list crate; an open point, 7.2).
+**Queues.** One rule: the kernel thread never waits on a send, and nothing it is owed waits to reach it *(a builder's pick, fixing the first draft: bounded queues both ways between two threads can each wait on the other, so under PERF-09's load the kernel waited on a full journal queue while the journal thread waited to hand back its durable mark)*.
+- **Out of the kernel thread** (rows to the journal, frames to each link thread, tape buffers to the tape writer, reads to the journal's reader, 2.3): each is a bounded `std::sync::mpsc::sync_channel`, and the kernel thread only ever calls `try_send` on it. A send that finds its queue full goes to that queue's **outbox**, a list the kernel thread keeps. On each pass of the loop an outbox is tried first, in order, before anything newer goes that way, so nothing is dropped or reordered.
+- **Into the kernel thread** come four queues. The **line queue** holds the main thread's calls; the main thread waits for each answer, so at most one is in it. The **returns** hold durable marks, emptied tape buffers, rows read back, boot rows, `Sent` counts and links up and down: each answers something the kernel sent or a link it holds, so their number is bounded by what the kernel sent. Both are `mpsc::channel`, with no bound, so a thread that hands something back never waits. The **member inbox** holds frames from member links and the **ask inbox** frames from client links. Both are bounded. A link thread only tries to put a frame in: when its inbox is full it keeps the frame, stops reading that socket (so TCP holds the sender back), goes on writing, and tries again on its next pass, at most 1 ms later (a dial).
+- **Back-pressure.** When any outbox passes its cap (a dial in bytes, first value 8 MiB a queue *(a guess)*), the kernel thread stops reading the ask inbox until every outbox is under half its cap. It goes on with the line queue, the returns, the member inbox and its ticks. It never stops reading member frames: a leader that hears no majority for an election timeout steps down (check-quorum), and Raft's own windows already bound them. A follower's rows not yet on disk are bounded by the leader's bytes in flight to it (`max_inflight_bytes`, a dial, first value 8 MiB). A leader's writes forwarded by its peers are bounded by its uncommitted cap (`max_uncommitted_entries_size`, a dial, first value 16 MiB); past it Raft drops the proposal and the asker gets a dropped proposal's answer (crates/kernel/DESIGN.md 2.7) *(checked: crates/raft/src/raft.rs, `Config` and `validate`)*.
+- **A link's write buffer.** A link thread moves its queue into each link's own write buffer at once, so a slow socket never fills the queue. A client link's buffer is bounded by `flow`'s cap on that link, which closes the link `backpressure` past it, as in 1a (`subscribe.31`). A member link's is bounded by Raft's bytes in flight to that peer plus small frames, and by a cap (a dial, 64 MiB) past which the link is closed and dialled again.
 
-**A wait.** The kernel thread blocks only in `recv_timeout` on its inbox, with the timeout at its next tick. A counter in `io` counts every other block on the kernel thread; the counted pin wants 0 (5.5).
+**A wait.** The kernel thread waits in one place. With nothing to step, it spins a short while (a dial, first value 50 µs) watching its queues, and then parks (`std::thread::park_timeout`) until its next tick is due. Every thread that hands it something unparks it after the send, and a park after an unpark returns at once, so no wake is lost. No other call on the kernel thread can block. Its queues are held in a `Port` type whose only methods are `try_send` and `try_recv`, so a blocking send or receive does not compile there, and `io`'s wall fails a kernel-thread file that names a lock type, a blocking receive or a sleep (5.4, gate 3). No thread waits inside a channel's own receive: every thread parks or waits in its readiness loop instead. So std's channel never takes the short internal lock it uses to wake a receiver waiting in it *(reasoned: std's channel is crossbeam's design, whose sender takes that lock only when a receiver waits inside the channel; read in std's source at H6, and if it is taken anyway, the queues become `crossbeam-queue`'s ring with `park`, an allow-list crate, 7.2)*.
 
-**The wake** is Node's effect, as in 1a (`main-wake.1`): at most one a step, and only once the main thread has taken since the last. The shell delivers it through the addon (2.8). While the kernel thread is busy it delivers at most one wake in 200 µs; when it goes idle it delivers at once (SHAPES 10.7's dial; P4-perf's `+cw` way *(checked: probes/p4-perf/best/README.md)*).
+**How the counted pin counts it** ("no lock, no wait", 5.5). The pin is 0 blocks on the kernel thread outside its one park. The `Port` type and the wall hold it by construction; a counter in `io` around the park shows it on a run, counting a park begun while an input already waited, which wants 0. A paused ask inbox (back-pressure above, or the notices' wait in 2.8) is not a block, since the kernel thread keeps stepping. Each pause is recorded with its start, its length and its cause, and the pin's sheet shows their count and their total time beside the 0.
+
+**The wake** is Node's effect, as in 1a (`main-wake.1`): at most one a step, and only once the main thread has taken since the last. The shell delivers it through the addon (2.8). While the kernel thread is busy it delivers at most one wake in 200 µs; when it goes idle it delivers at once (SHAPES 10.7's dial; P4-perf's `+cw` way *(checked: probes/p4-perf/best/README.md)*). After a wake, with nothing else to step, it spins before it parks (above), so the take the wake brings finds it awake (2.8).
 
 ### 2.2 The kernel thread's loop
 
 ```
 loop {
-  1. every line call waiting: one step each, first, since the main thread waits on it (2.8)
-  2. inputs from the inbox, up to the step cap (a dial: 1 MiB of frames or 4,096 inputs), one step each
-  3. if 5 ms of steady time have passed since the last tick (a dial): one Tick step
-  4. after each step, its effects: rows to the journal, frames to their link threads,
-     a full tape buffer to the tape writer, the wake if Node gave one
-  5. wait on the inbox until the next tick is due
+  1. the returns: every durable mark, emptied buffer, row read back, Sent and link change waiting
+  2. a line call, if one waits: one step
+  3. one input, the member inbox and the ask inbox taken in turn (the ask inbox only when it
+     is not paused, 2.1): one step; then back to 2, so a line call waits at most one step;
+     after 4,096 inputs (a dial) the loop goes on to 4 even if more wait
+  4. if 5 ms of steady time have passed since the last tick (a dial): one Tick step
+  5. after each step, its effects, each a try_send with its outbox tried first: rows to the
+     journal, frames to their link threads, a full tape buffer to the tape writer, the wake
+     if Node gave one
+  6. with nothing to step: spin up to 50 µs (a dial) watching the queues, then park until
+     the next tick or an unpark (2.1)
 }
 ```
 
-Each input is one `Node::step`, which seals the open batch at its end, as in 1a *(checked: crates/kernel/src/node.rs, `step`)*. A frame of many asks is one step and one batch. Whether PERF-09 wants several inputs before one seal is an open point (7.2); it changes no byte.
+Each input is one `Node::step`, which seals the open batch at its end, as in 1a *(checked: crates/kernel/src/node.rs, `step`)*. A frame of many asks is one step and one batch. **One input, one seal** stays in slice 1 *(a builder's pick, closing the first draft's open point "several inputs before one seal")*: PERF-09's frame sends up to 64 asks a frame (5.5), so a seal already covers many asks, and a seal over several inputs would make a line call wait for more than one step. If PERF-09 misses, a seal over several inputs is the named next cut; it changes no byte.
+
+**How long a line call can wait** is one step, and a step is bounded so:
+- a client frame is at most 4 MiB (`wire::frame::CAP`) and is one step; at P4's pace a frame holds a few asks;
+- an apply: Raft hands at most `max_committed_size_per_ready` of committed entries a `Ready` (a dial, first value 64 KiB), and always at least one entry; Node seals a batch at 1 MiB at most (`links.4`, 2.7), so one step applies at most 1 MiB. 1a's world drive set 0 there, which the port reads as `max_size_per_msg`, 1 MiB, not as no cap *(checked: crates/raft/src/raft.rs, `validate`; crates/sim/src/full_drive.rs)*;
+- a member frame is at most 4 MiB, a catch-up `APPEND`, and is one step, since the tape records whole frames (`input-recorder.2`);
+- a picture of a million rows is one step (7.1, risk 6);
+- a send never holds a step, since nothing on the kernel thread waits (2.1).
+
+At P4's pace each of these is small. Flat out, one big apply or frame costs a waiting line call its whole length *(a guess: about 3 ms for 1 MiB of 100-byte records at P4-perf's apply rate)*. P4's frame does not run flat out (5.5). The named next cut, if H6's hop check (2.8) or P4's line shows it: a long apply or a long frame stepped in pieces, with a "go on" input on the tape between pieces, as P4-perf's apply took its lock 8 records at a time. It is a draft tape kind and kernel code, no new rule.
 
 ### 2.3 The journal
 
@@ -204,7 +224,7 @@ On a writable socket it writes the frames queued for that link with one vectored
 
 **What the addon gives.** The world's WASM line already takes every call through one function, `LineStep(kind, input, buf) → number`: the call's tape kind, its input in SHAPES 10.1's bytes, and the caller's buffer to fill *(checked: world/line.ts)*. The addon gives the same function, so `server/line.ts` installs a line made over it outside a world, as `world/line.ts` makes one over WASM (closes S5's refusal "the addon comes in slice 1b", and server/DESIGN.md 7.2's "open outside a world"). It also gives `start(settings)`, `stop()` and the wake: a JavaScript function the kernel thread calls through a Node-API threadsafe function. That is about 14 Node-API functions *(reasoned: P4's addon declared 7, and the threadsafe function, the reference to the wake and the module's entry add the rest)*.
 
-**A call.** The main thread's call posts the call (kind and input, copied) to the kernel thread's line queue and waits for its answer, spinning for a short while (a dial, 20 µs) and then parking. The kernel thread steps it before any other input (2.2) and puts the result, and any bytes, into the answer. The main thread copies the bytes into its buffer and returns. No pointer to JavaScript's memory crosses to the kernel thread *(a builder's pick: one copy of a take, small at P4's pace, for no shared buffer; a zero-copy buffer is the named next cut if P4's line misses)*.
+**A call.** The main thread's call posts the call (kind and input, copied) to the kernel thread's line queue, unparks it, and waits for its answer, spinning for a short while (a dial, 20 µs) and then parking. The kernel thread steps it after the step in progress, before any other input (2.2) and puts the result, and any bytes, into the answer. The main thread copies the bytes into its buffer and returns. No pointer to JavaScript's memory crosses to the kernel thread *(a builder's pick: one copy of a take, small at P4's pace, for no shared buffer; a zero-copy buffer is the named next cut if P4's line misses)*.
 
 **Why reads go to the kernel thread** (pick 6). ROWSTORE part 2 planned main-thread reads with no lock: atomic words, marks, saved copies, a second look. Its own text notes the probes held the store behind a read-write lock instead *(checked: ROWSTORE part 2)*. The kernel crate allows no atomic and no lock (CP7), so part 2's plan changes the kernel's wall. Weighed:
 
@@ -213,14 +233,30 @@ On a writable socket it writes the frames queued for that link with one vectored
 | How | Every line call is posted to the kernel thread and stepped there, as in 1a | ROWSTORE part 2 as written: places, key tables and long rows in shared atomic words; marks and a second look | The addon keeps a second row store on the main thread's side, fed the changed rows at each take |
 | The kernel's wall | unchanged | changed: atomics and shared ownership (`Arc`) in the kernel, safe Rust only | unchanged |
 | PK1 to PK6 | unchanged | every edit sets a mark and saves a copy with atomic stores: a cost on every apply *(a guess: some per cent; to time)* | the kernel thread copies each changed row out at each take: PK1 is already past its bar |
-| P4's batch line | a call waits at most one step and a hop between threads: P4's measured form waited the same, behind its lock *(checked: P4-perf's store under a read-write lock, `engine.rs`)*; the hop is new, a few µs when the kernel thread is idle | no wait | no wait; an apply of each change on the main thread |
+| P4's batch line | a call waits at most one step, and pays a hop to the kernel thread and back; both are new against P4's measured form (below) | no wait | no wait; an apply of each change on the main thread |
 | `data`'s reads in sync | one round trip a call; a pass of a million rows is many calls, each a step | free of the kernel thread | free |
 | The tape (`input-recorder.6`) | holds as written: each call is an input, in order | reads happen between steps, so each read needs a number to place it, and a replay must give the same bytes | holds for the copy's feed; reads are the copy's |
 | Code moved | none | the row store's layout, the key index's growth and long rows rewritten for shared memory | a store in the addon, a feed in the kernel |
 | Simulator checks | as 1a's | cannot see the races: the mark model, ThreadSanitizer nightly | the feed is a kernel effect; the copy is a second store to hold equal |
 | Model owed | none in 1b | the mark model (slices.json), with three plants | a model of the copy's equality, or a monitor |
 
-(a) is picked: it keeps the kernel's wall, the tape and the simulator's checks as they stand, and it is the form P4 measured, without the lock. Its risk is P4's line with 10 % method calls, which read rows: the main thread can wait for a step in progress. A step's size is capped (2.2), and line calls go first. If P4's line misses in 1b, that is a kill of this pick: a card, with (b) and (c) as the options *(the owner's)*. Under (a) the mark model has nothing to model in 1b: card 0017, question 4.
+(a) is picked: it keeps the kernel's wall, the tape and the simulator's checks as they stand. It is not the form P4 measured. P4-perf's apply took the store's write lock 8 records at a time and gave way to readers between, its take never waited (it told nothing rather than wait for the lock), and its take crossed no thread *(checked: probes/p4-perf/best/src/engine.rs, `apply_chunked` and `try_whole`; ROWSTORE part 2)*. Under (a) every line call is a hop to the kernel thread and back, and can wait for a step in progress (2.2). Two hops cost about what E-01's loopback round trip does, two thread wakes: 31 µs at p50 and 58 µs at p99 on a cloud box where an idle core takes about 25 µs to wake, and WSL2 is a virtual machine too *(checked: E-01's README)*. A turn makes at least a take and a hand-in.
+
+**The case most at risk is the running sum**, not the method calls: P4-perf read it at 0.226 ms, and 0.288 ms with the wake counted, against the 0.3 ms line, so it has 12 µs of room at a million rows (and none at 10,000 rows, 0.304) *(checked: probes/p4-perf/best/README.md, finding 5; probes/README.md, P4 again)*. The method-call case read lower in P4-perf and has more room.
+
+**The cuts, built from the start** *(a builder's pick, each inside pick 6)*:
+1. **The line queue is checked after every step**, not once a loop (2.2), so a call waits at most one step, and a step is bounded (2.2).
+2. **Raft's committed entries are capped a `Ready`**: `max_committed_size_per_ready` is a dial, first value 64 KiB (2.2).
+3. **A short spin after a wake.** With nothing else to step, the kernel thread spins up to 50 µs (a dial) before it parks, so the take the wake brings finds it awake and pays no thread wake; the main thread spins up to 20 µs (a dial) for each answer before it parks. Neither spins while it has other work.
+4. **A take says when nothing follows it.** A take's items end with a new item, kind 13, "more", only when the take stopped because the next item did not fit the buffer. A take without it left nothing behind, so the main thread stops taking there, with no empty take after it (a draft edit to SHAPES 10.1 call 2, 10.3 and 10.7, 3.4). The counted pin's text, "after a wake the main thread stops taking at the first take that finds nothing" (slices.json), is read more strictly: no take after one that left nothing behind. Built at H4c with the world's line, so seed lines move once.
+
+So the usual turn is one wake, one take that finds the kernel thread spinning, and one hand-in.
+
+**The thread hop, timed at H6, before the addon (H8)** *(its frame fixed now, before any run)*. In `bare` (1.1), a stand-in main thread in Rust makes the line calls a turn makes, after each wake: the take, then a hand-in of one write for each ask to run that the take brought up. It times each call from its post to its answer, in 0.5 µs buckets. Four cases, as P4's three and one more: idle (one write a second); P4's pace, 50,000 plain writes a second from `load` over a million rows; the same with 10 % of the asks calls; and the same with a running sum's notices (the listen call on, whole rows). Each 60 s, three runs, the p99 over the three pooled. The p99 of a turn's calls is read against the room the running sum leaves, 0.300 − 0.288 = 0.012 ms, derived from P4-perf's reading. A cloud reading is provisional (V5-41); a miss there is a provisional finding that moves the next cuts (2.2's pieces; the zero-copy buffer named under "A call" above) to before H8. It is not a kill: the kill stays P4's line, judged on the laptop (5.5).
+
+If P4's line misses in 1b, that is a kill of this pick: a card, with (b) and (c) as the options *(the owner's)*. Under (a) the mark model has nothing to model in 1b: card 0017, question 4.
+
+**The notices' wait** (ROWSTORE part 5's stand-in, until `row-store.8` in slice 2). While a region's untaken notices pass the set size, the kernel thread does not block. It holds that group's applies (Raft goes on appending, voting and committing, and the committed entries wait in its memory above the applied index) and pauses the ask inbox (2.1). It goes on with line calls, so the main thread's takes end the wait; and with the returns, the member inbox and ticks. If the entries held past the applied index pass the memory cap (2.6), it pauses the member inbox too, and the copy drops behind like a slow member: a follower falls behind and catches up after, a leader steps down by check-quorum after an election timeout, and pre-vote keeps the paused copy from unseating anyone. The wait is recorded as a pause (2.1), and counted as a stand-in at H12 (BUILD 3.2; 7.3 item 5).
 
 **What stays the same.** The take, the windows, the notices and every line call's bytes are 1a's. `data`'s backing reads through call 6 as in 1a (server/DESIGN.md 2.8).
 
@@ -289,6 +325,12 @@ All draft edits (SHAPES 0 allows them with no card), made in SHAPES first, in on
 - **Kind 21, a log read**: a form 4, Raft's read-back: the group, the first and the last index `varint`, then a journal pointer naming the rows.
 - **Kind 1, a frame received**: a member frame's batches are named by pointer as the table says; R12 settles a batch the step does not write.
 - **Kind 18** is retired; its number is not used again.
+
+### 3.4 The line (SHAPES 10.1, 10.3, 10.7)
+
+- **10.3, a new item, kind 13, "more"**, with no body: the last item of a take that stopped because the next item did not fit the caller's buffer. A take with no kind 13 left nothing behind (2.8, cut 4).
+- **10.1, call 2's output**: "Items filled in (10.3), and how many bytes; the last item is kind 13 when items were left behind."
+- **10.7, the turn**: "Woken, it takes (call 2) until a take ends without kind 13", in place of "until nothing is left". `main-wake.1` is unchanged: an item made after that take brings the next wake.
 
 ## 4. Rules
 
@@ -373,8 +415,8 @@ Each a file of rows, as the kernel's are: an input or a sequence, the effect wan
 | PERF-11 | One server, one resource, 64 subscriber links from `load`, a writer at a fixed rate; deliveries a second over the CPU seconds of all of the server's threads (`/proc/<pid>/stat`), in the middle 10 s of 15; against 3M; "encoded once" counted by `flow`'s encodes against records | judged; with TLS recorded |
 | P4's batch line, V5-42's form | The probe sheet's reading in the real server with the addon: a million rows, paced at 50,000 writes a second for 60 s, three runs, p99 from 0.5 µs buckets, with the wake counted; plain, 10 % method calls, a running sum listening; against 0.3 ms | judged; the window and the kernel step's p99 recorded |
 | The kernel step at p99 | While the main thread reads every row in chunks (call 6, form 3, 64 KiB buffers), and while a picture of a million rows is written (slice 1's stand-in for an open cut, ROWSTORE part 3) | recorded until P7 sets PERF-08's split |
-| No lock, no wait | The kernel thread's blocks outside its inbox, counted | counted: 0 |
-| The line, counted | A plain write makes no crossing and runs no JavaScript; at most one wake a step; after a wake the main thread stops at the first empty take; with nothing listening, a notice holds only flags, place and version | counted |
+| No lock, no wait | The kernel thread's blocks outside its one park (2.1), counted; each pause of an inbox recorded with its cause and length | counted: 0 blocks; pauses recorded |
+| The line, counted | A plain write makes no crossing and runs no JavaScript; at most one wake a step; after a wake the main thread takes no more after a take that left nothing behind (2.8, cut 4); with nothing listening, a notice holds only flags, place and version | counted |
 | Reads | A first read by key against `data`'s own read of an object row; making a changed row from bytes for a listener | recorded |
 | TEST-01 | A fresh world at p99 of warm worlds against 5 ms; 200 chaos seeds against 1 s; the largest and the first world recorded (V5-31) | judged |
 | E-62 | `node --experimental-strip-types client/bench/version-text.ts` against 50 ns | judged |
@@ -412,7 +454,7 @@ About 13,000 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
 
 ### 7.1 Risks
 
-1. **P4's line under pick 6.** A method call that reads rows waits for the kernel thread. If the line misses, it is a card (2.8).
+1. **P4's line under pick 6.** Every line call hops to the kernel thread and back and may wait for a step. The running sum is most at risk: 12 µs of room in P4-perf (2.8). The cuts are built from the start, and H6 times the hop before the addon. If the line misses on the laptop, it is a card (2.8).
 2. **PERF-09 on one laptop.** Three servers and the load share one machine's cores, so the leader's process may not have the cores it would have alone. The sheet records the cores; a miss still goes to the owner.
 3. **WSL2's disk.** A flush in WSL2 passes through Windows's own disk layer, so the floor may be slow or noisy. PERF-08's bar is relative to C, measured in the same session, which bounds the harm *(reasoned)*.
 4. **A lost dir in slice 1.** A server whose dir is wiped by hand starts with an empty log and could vote for a stale leader. Slice 2's disk incarnation (`disk-incarnation.*`) ends it; until then the example and the docs say never to wipe one dir alone *(reasoned)*.
@@ -422,9 +464,8 @@ About 13,000 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
 
 ### 7.2 Open points (the builder's; each says when it closes)
 
-- **Several inputs before one seal**, for PERF-09 (2.2). Closes at H11's first PERF-09 reading.
-- **Whether std's channel counts as a lock** for the counted pin (2.1). Closes at H6.
-- **The dials**: the step cap, the tick, `ping.ms`, the silence close, the line's spin, the tape's roll size and window, the memory floor's cap, link threads 1, 2 or 4. Set from H11's runs, provisional until the laptop.
+- **Whether std's channel takes its lock** on the kernel thread when no thread waits inside a receive (2.1). Closes at H6, read in std's source; if it does, the queues become `crossbeam-queue`'s ring.
+- **The dials**: the step cap, the tick, `ping.ms`, the silence close, the line's spin and the kernel thread's spin, the outbox caps, the link's write-buffer cap, the inbox retry, `max_committed_size_per_ready`, `max_inflight_bytes`, `max_uncommitted_entries_size`, the tape's roll size and window, the memory floor's cap, link threads 1, 2 or 4. Set from H11's runs, provisional until the laptop.
 - **The kernel page's points that 1b closes** (crates/kernel/DESIGN.md 7.2): the frame reader refuses an ask with a count of 0 (H5, at the link thread's read); keys picked to collide in the key index, closed before the shell takes client frames (H5), by a key drawn by the shell per region as a group option (so `clock.rs`'s random bytes feed it) or by a bound on a probe's length, whose refusal at the bound would be the owner's; the row store's dials (chunk size, the 64 tables), set by H11's runs; how hand-ins and own asks share call 1's buffer (H8).
 - **The server page's points that 1b closes** (server/DESIGN.md 7.2): call 8's options with the founding (H6: the open reads `hosts` and `listen` from the founding the shell gives); form 2's cost (H11's reads pin); a backed source broken (`data`'s answer, before H8); one `flow` message past the frame cap, the batch's half (H4b: the leader seals at 1 MB, `links.4`, with question 27); `#sessions` closed and opened again, and a long life's lapses (read at H11's RT2 run).
 
@@ -445,6 +486,7 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 - **client/DESIGN.md 1 and RECORDER 2.12** say `flow` runs on the link threads in 1b. Pick 7 keeps it in Node on the kernel thread. Those pages change to say so, with the reason (every `flow` input stays on the tape) and the named next cut if PERF-11 misses.
 - **client/DESIGN.md's item 19** says 1b's Raft installs snapshots. BUILD 3.4 leaves snapshots out of slice 1's L0. Slice 1b sends none and installs none (2.6).
 - **ROWSTORE part 2** and slices.json's mark model: under pick 6 neither has a subject in 1b (card 0017, question 4). ROWSTORE part 2 stays the plan for the first thread that reads the store.
+- **ROWSTORE part 5** says slice 1b's kernel waits while a region's untaken notices pass the set size. It does not block: 2.8's notices' wait holds the group's applies and pauses the ask inbox, the line goes on, and the wait is recorded as a pause (2.1). Part 5 changes to say so.
 - **NOTES 48** says it closes by 1b; it rests on P7, which V5-47 moved to before release.
 - **SHAPES** 6.3, 7.4, 10.4 and 11.10 take section 3's edits; `TIMEOUT-NOW` moves into slice 1.
 - **`journal.9`** has no code in slice 1 (7.3 item 4).
