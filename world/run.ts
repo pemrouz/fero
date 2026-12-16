@@ -264,7 +264,7 @@ interface Server {
  * The server step running now, as the `turn` monitor reads its line calls; since S6 the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
-interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number, noticed: Set<string> }
+interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
 
 /** A seed's counts, for the drain measure. */
 interface Counts {
@@ -451,7 +451,14 @@ export class Runner {
         if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key') {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
-        if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) st.noticed.add(it.group.id)
+        if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) {
+          st.noticed.add(it.group.id)
+          // A run of one resource's notice items, as the main thread tells them: one commit (2.8, pick 8).
+          if (st.lastRun !== it.group.id) st.runs++
+          st.lastRun = it.group.id
+        } else {
+          st.lastRun = null
+        }
         if (it.kind === NOTICES) this.largest7 = Math.max(this.largest7, it.size ?? 0)
         // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
         // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
@@ -970,7 +977,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0, noticed: new Set() }
+    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -989,6 +996,12 @@ export class Runner {
       }
       this.#checkServer(s)
       this.counts.outputs.told += m.told - told
+      // Pick 8: the items of a run of one resource's notices are told as one commit, so a step
+      // tells no more commits than its runs (a lean or passed-over run tells none).
+      const st0 = this.#step as Step
+      if (this.#outputs !== null && m.told - told > st0.runs) {
+        throw new Red(`tick ${this.#tick}`, `monitor: outputs: server ${at} told ${m.told - told} commits in a step whose takes held ${st0.runs} runs of notice items: a take told in parts (2.8, pick 8)`)
+      }
       if (this.#outputs !== null) this.#captured(s)
       m.finish()
       const st = this.#step as Step
