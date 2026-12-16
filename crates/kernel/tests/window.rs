@@ -340,6 +340,25 @@ fn the_take_that_turns_listening_on_gives_each_row_to_read_again() {
     assert_eq!(r.g.count(), 4, "row 1 came back and row 4 went");
 }
 
+/// A record the fold leaves as nothing names no row in kind 8, and a record
+/// that leaves the row as it was does (SHAPES 10.3 kind 8): a whole set of
+/// an equal value, or a remove of a field the row has not. Its notice
+/// carries the same flag, so it names its row, with the row as the last
+/// take left it. Each rides the take that turns listening on.
+#[test]
+fn a_set_of_an_equal_value_names_its_row_in_kind_8_and_a_refused_edit_names_none() {
+    let mut r = Run::new();
+    four_rows(&mut r);
+    r.listen(true);
+    // Row 0 set to the value it has, and row 2 a remove of a field it has
+    // not: both leave the row as it was and move its version. Row 1 a
+    // refused field edit, and a remove of a row not there: nothing.
+    r.apply(&[set(0, &[], &row(1, "a")), remove(1, &["toString"]), remove(2, &["nothing"]), remove(5, &[])]);
+    let old = |k: u32, name: &str| Some((v(u64::from(k) + 1), enc(&row(1, name))));
+    let took = r.take();
+    assert_eq!(took, Took { again: vec![(0, old(0, "a")), (2, old(2, "c"))], ..Took::default() });
+}
+
 /// The regression for listening that goes off and comes back between two
 /// takes (SHAPES 10.3 kind 8; `data`'s BACKING B5, widened): records
 /// applied while the window listened, then listening off and on again

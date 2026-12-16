@@ -1784,6 +1784,22 @@ fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
     assert_eq!(count(&mut t), 4);
     t.take(1 << 16);
     assert_eq!(count(&mut t), 5);
+    // A row the open window holds changed reads as the last take left it,
+    // in a pass over the whole resource as by key: its saved copy, with
+    // its version and bytes, until the next take.
+    let s = by_key(&mut t, &q, "s");
+    let whole_pass = |t: &mut T| t.read(3, &whole(0));
+    let before = [rows[0].clone(), rows[1].clone(), rows[2].clone(), s, rows[3].clone(), vec![0, 0]].concat();
+    assert_eq!(whole_pass(&mut t), before);
+    assert_eq!(t.send(1, &[W { value: 9, ..at(&p, "a", 5) }]), []);
+    t.commit_all(3);
+    assert_eq!(whole_pass(&mut t), before, "row a was changed since the take, and reads as then");
+    assert_eq!(count(&mut t), 5);
+    t.take(1 << 16);
+    let after = whole_pass(&mut t);
+    assert_eq!(after.len(), before.len());
+    assert_ne!(after, before, "the next take shows row a changed");
+    assert_eq!(after[after.len() - 2..], [0, 0]);
     t.done();
 }
 
