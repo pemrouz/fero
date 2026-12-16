@@ -13,10 +13,10 @@ That is the configuration (`base`), the seed (1), the world's events, the hash o
 ## Step 1: the dashboard
 
 ```
-node world/dash.ts world/sweep --html dash.html
+node world/dash.ts world/sweep --html target/world/dash.html
 ```
 
-Then open `dash.html` in a browser. It needs only Node 22.18 or later, and the page needs nothing but itself: no network.
+Then open `target/world/dash.html` in a browser (`target/` is never committed). It needs only Node 22.18 or later, and the page needs nothing but itself: no network.
 
 For each configuration it shows the seeds run, green and red; what the configuration does; its chaos in words; the lowest, middle and highest of each count; and each red seed with the two commands of step 2. The box near the top takes a configuration and a seed number and shows that seed: its line, each count in words, its chaos, and its two commands. Without `--html` the same comes as text.
 
