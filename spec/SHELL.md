@@ -30,14 +30,14 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 
 1. **Two new crates.** `io`, the shell, on the standard library, with no `unsafe` of its own; `node`, the addon, the one place with Node-API's `unsafe` (its form waits on card 0017, question 1).
 2. **Linux only for servers.** `io` builds and starts only on Linux, and says so plainly elsewhere. The laptop runs servers in WSL2.
-3. **Threads.** The main thread (JavaScript); one kernel thread (Node, Raft, `flow`, both groups); one journal thread; link threads (1, 2 or 4, a dial); one lease thread; one tape writer thread. No async runtime.
+3. **Threads.** The main thread (JavaScript); one kernel thread (Node, Raft, `flow`, both groups); one journal thread, one segment maker and one journal reader; link threads (1, 2 or 4, a dial); one lease thread; one tape writer thread. No async runtime.
 4. **Queues between threads, and no send that waits.** The kernel thread only tries to send: a send that finds its queue full goes to that queue's outbox, in order. Past an outbox's cap it stops reading the asks of client links, never member frames or the answers coming back. Every answer back into the kernel goes on a queue with no bound, so a thread handing one back never waits. The kernel thread waits in one place, a park until its next tick (2.1).
 5. **Raft moves into Node.** The kernel gains the `raft` edge, one `RawNode` a group, in etcd's mode where the disk write runs beside the sends (async storage writes). The kernel's wall changes in two named ways: `raft` named only in `src/consensus/`, and there the port's two `Arc` hooks and one atomic for its seeded random source (1.2).
 6. **The main thread's reads stay kernel inputs** (option a of 2.8). The kernel thread serves each line call between two steps, as 1a does. No row memory is shared across threads in slice 1. Four cuts are built from the start: the line queue checked after every step, Raft's committed entries capped a `Ready`, a short spin after a wake, and a take that says when nothing follows it. A timed check of the thread hop comes at H6, before the addon (2.8).
 7. **`flow` stays inside `Node::step`, on the kernel thread**, as in 1a. Link threads cut, check, read and write frames.
-8. **One journal stream a process, one writer thread.** Group commit with one `fdatasync` a round. Segments made at full size, one ahead. Node gives each row its chain number.
+8. **One journal stream a process, one writer thread.** Group commit: a round flushes only when an answer waits on one of its rows (a term or vote changed, an entry, a cut), as etcd's `MustSync`. Segments reserved at full size by `fallocate`, one ahead, by a thread of their own, and named off the write path. Reads on a reader thread of their own. Node gives each row its chain number.
 9. **A journal row of kind 1 carries its entry's index and term** (a SHAPES draft edit, 3.1). It closes the journal's half of SHAPES question 4.
-10. **Boot** reads the journal on the journal thread, cuts a torn tail, runs the cut rows, and streams rows to Node, which applies the committed entries as they come and keeps only the tail above them in Raft's storage.
+10. **Boot** lists the retired folders by epoch, ends each at the next folder's first chain number, reads them on the reader thread, leaves a torn tail behind, runs the cut rows, and streams rows to Node, which applies the committed entries as they come and keeps only the tail above them in Raft's storage. Nothing rests on a boot record that may not have reached the disk.
 11. **Raft's log in memory has a floor.** An entry every voter holds, and this copy has applied, leaves memory. A voter that lags below the floor gets its entries read back from the journal, as `flow`'s log reads are.
 12. **Tape kind 18 retires.** Raft's messages ride member frames (`VOTE`, `VOTED`, `APPEND`, `APPENDED`, and `TIMEOUT-NOW` moved into slice 1) and are taped as frames, their batches by journal pointer (RECORDER's R12).
 13. **The dir and its lock**: `dir-lease.1` to `.18` in `io`, with the standard library only (a hard link, `/proc`).
@@ -47,7 +47,7 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 17. **The addon gives one call function and a wake**: `LineStep`, the same function the world's WASM line gives (`world/line.ts`). A call's result is copied into the caller's buffer.
 18. **The recorder in the shell**: Node fills the tape as in 1a; the tape writer thread writes it to rolled files with no flush; a kernel fault writes the last inputs, then stops the process (`input-recorder.5`).
 19. **TLS only for the early number**: `rustls` behind a timing feature, for PERF-08 and PERF-11 read both ways. Never in the packed addon.
-20. **Outside crates on an allow-list**, with licences, checked by a gate: `io` takes `mio` (and `libc` under it); the timing build takes `rustls` and `ring`; `node` takes none.
+20. **Outside crates on an allow-list**, with licences, checked by a gate: `io` takes `mio` (and `libc` under it) and `rustix` for `fallocate` (card 0017, question 2); the timing build takes `rustls` and `ring`; `node` takes none.
 21. **The first example**: `examples/01`, three servers and one client, four terminals; `node examples/01/check.ts` ends `ok` after a hard kill of the leader.
 22. **The packed install**: a build step strips the TypeScript to JavaScript, puts `data` inside, adds the Linux x64 addon; the tarball runs with plain `node` on Node 22 and 26 (DEP-20).
 23. **The pins**: PERF-08, PERF-09, PERF-11, P4's batch line, TEST-01 and E-62 judged on the laptop; the rest recorded; every frame fixed in 5.5 before any run; the rivals recorded with E-09's own commands.
@@ -58,7 +58,7 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 
 | Crate | New or changed | `std` | `unsafe` | Depends on | What it holds |
 |---|---|---|---|---|---|
-| `io` | new | yes, Linux only | none of its own: `#![forbid(unsafe_code)]` | `kernel`, `wire`, `rule`; `mio` (card 0017, question 2); `rustls` and `ring` only under the feature `tls-timing` | the dir, its lock and lease; the journal and boot; the links; the threads and queues; the one clock file; the tape writer; a process's start and stop |
+| `io` | new | yes, Linux only | none of its own: `#![forbid(unsafe_code)]` | `kernel`, `wire`, `rule`; `mio` and `rustix` (card 0017, question 2); `rustls` and `ring` only under the feature `tls-timing` | the dir, its lock and lease; the journal and boot; the links; the threads and queues; the one clock file; the tape writer; a process's start and stop |
 | `node` | new | yes | Node-API's, each block with its reason, counted (card 0017, question 1) | `io` | the addon: `LineStep`, the wake, start and stop |
 | `kernel` | changed | `no_std` | none | `wire`, `rule`, `flow`, and now `raft` | Node drives Raft (2.6) |
 | `wire` | changed | `no_std` | none | none | the Raft verbs' bytes (SHAPES 7.4, with `links.7`), the entry row (6.3), the new tape bodies |
@@ -83,17 +83,22 @@ A server is one process with one dir. In tests and in the example, three run on 
 
 ```
 <dir>/
-  lock                 the lock record, one line of text (SHAPES 6.2, question 16)
-  lock.<pid>.<n>       a side file, hard-linked onto lock, then removed (dir-lease.1)
-  takeover             the takeover marker (dir-lease.9)
-  e<epoch>/            this life's folder: only files of its own epoch (dir-lease.14)
-    boot               the boot record (SHAPES 6.2)
-    j<chain number>    journal segments, 64 MiB, named by their first row's chain number (SHAPES 6.6)
-    tape-<n>           the recorder's files (SHAPES 10.4)
-  retired-<epoch>/     an earlier life's folder, renamed, then read only (dir-lease.15, .17)
+  lock                          the lock record, one line of text (SHAPES 6.1, 6.2, question 16)
+  lock.<epoch>.<pid>.<n>        a side file, hard-linked onto lock, then removed (dir-lease.1)
+  takeover                      the takeover marker (dir-lease.9)
+  takeover.<epoch>.<pid>.<n>    its side file, the same way
+  e<epoch>/                     this life's folder: only files of its own epoch (dir-lease.14)
+    boot-<epoch>                the boot record (SHAPES 6.2)
+    journal-<epoch>-<chain>     journal segments, 64 MiB, named by their first row's chain number (SHAPES 6.6)
+    spare-<epoch>-<n>           the next segment, made ahead and not yet named (2.3)
+    tape-<epoch>-<event>        the recorder's files, named by their first event's number (SHAPES 10.4)
+    condemned-<epoch>           written when a flush failed (2.3, `journal.12`)
+  retired-<epoch>/              an earlier life's folder, renamed, then read only (dir-lease.15, .17)
 ```
 
-Slice 1 never cuts the journal (SHAPES question 3), so retired folders stay. Each boot record names the folder it retired and that folder's end, so boot walks the chain of boot records back to the first life and reads each folder in turn *(reasoned: 6.2's boot record names one retired folder; a chain needs no new field)*.
+Every name under a life's folder carries its epoch, as SHAPES 6.1 has them. `lock` and `takeover` keep fixed names, as SHAPES 6.1 already does for `lock`: a claim by hard link works only onto a name every contender knows. Their side files carry the epoch being claimed. The live folder `e<epoch>/`, the spare segment, the condemned file and the side files are not in SHAPES 6.1 yet: section 3.1 adds them as draft edits.
+
+Slice 1 never cuts the journal (SHAPES question 3), so retired folders stay. **Boot does not walk a chain of boot records.** A life can crash after it renamed the old folder and before its own boot record is on disk; the next life then finds a retired folder that no boot record names, and a walk by boot records would lose every folder before it. So boot lists the `retired-*` folders and reads them in epoch order, and each folder's end comes from the next folder's first chain number (2.5) *(a builder's pick; `journal.4`'s rule, a segment's end from the next segment's name, carried across folders)*.
 
 ## 2. How it works
 
@@ -102,8 +107,10 @@ Slice 1 never cuts the journal (SHAPES question 3), so retired folders stay. Eac
 | Thread | Owns | Waits on | Hands on |
 |---|---|---|---|
 | main | JavaScript, `data`, app code | Node.js's event loop | line calls to the kernel thread (2.8) |
-| kernel | Node: the groups, Raft, `flow`, the row store, the tape buffer | nothing while it has work; then a short spin, then a park until its next tick (2.2) | rows to the journal; frames to the link threads; full tape buffers to the tape writer; the wake; log reads to the journal |
-| journal | the journal's files | a park, until something is put on its queue | durable marks, rows read back and boot rows to the kernel |
+| kernel | Node: the groups, Raft, `flow`, the row store, the tape buffer | nothing while it has work; then a short spin, then a park until its next tick (2.2) | rows to the journal; frames to the link threads; full tape buffers to the tape writer; the wake; log reads and read-backs to the reader |
+| journal | the journal's rows | a park, until something is put on its queue | durable marks to the kernel; each closed segment's index to the reader |
+| segment maker | the spare segment, and its rename | a park, until asked | a spare made; a segment named and on disk |
+| journal reader | read handles on flushed segments | a park, until something is put on its queue | rows read for `flow`, read-backs and boot rows to the kernel |
 | link (1, 2 or 4) | its sockets; each link on one thread | its readiness loop, and a waker | whole frames, asks already read into parts, link up and down, and bytes sent, to the kernel |
 | lease | the lock | a sleep of a part of the lease | a foreign lock record stops the process (`dir-lease.8`) |
 | tape writer | the tape files | a park, until something is put on its queue | tape buffers back to the kernel, emptied |
@@ -151,15 +158,31 @@ At P4's pace each of these is small. Flat out, one big apply or frame costs a wa
 
 ### 2.3 The journal
 
-**One writer.** The journal thread is the only writer of the journal's files, so rows land in the order Node gave them (`journal.1`). Node gives each row its chain number, counted on from boot, so a pointer to a row exists before the row is on disk (2.9, R12).
+**One writer.** The journal thread is the only writer of the journal's rows, so rows land in the order Node gave them (`journal.1`). Node gives each row its chain number, counted on from boot, so a pointer to a row exists before the row is on disk (2.9, R12).
 
-**A round.** Take every buffer queued; write their bytes at the segment's end with one positioned write (`write_all_at`, which writes again after a short write: `journal.6`); then one `sync_data` (`fdatasync`); then post `FsyncDone` with the chain number of the last row it covers. Rows queued while a flush runs go into the next round, since a flush covers only bytes written before it began (`journal.2`). One flush a round is group commit: at PERF-09's rate a flush covers thousands of rows *(reasoned)*.
+**Which rows need a flush.** A row needs one when an answer will wait on it: an entry row, a cut row, and a hard-state row whose term or vote changed. A hard-state row that only moves the commit needs none: a commit lost in a crash is learned again from the leader. This is the port's `must_sync`, as etcd's log flushes only when it says so *(checked: crates/raft/src/rawnode.rs, `must_sync`; crates/raft/src/raft.rs, the note on async storage writes: "if the MsgStorageAppend carries no response messages, durability is not required")*. Node marks each buffer it hands the journal "flush" when any of its rows needs one (2.6).
 
-**Segments.** 64 MiB each (SHAPES 6.6's guess). The next one is made before it is needed: under a temporary name, 64 MiB of zeros written and flushed, renamed to `j<first chain number>`, then the folder flushed (`journal.18`, `journal.11`). A pre-made file needs no size change at a flush, which E-01's "zero" layout showed is the fastest of its three *(checked: E-01, probe layouts)*. A row never crosses two segments: a row that does not fit starts the next one, and a segment ends where the next one's name says (`journal.4`). A full disk shows only when a segment is made (`journal.18`). Slice 1 has no reserve (`journal.13` to `.15` are slice 2's), so then the process stops loudly, naming the full disk *(a builder's pick: a named stop for what slice 1 leaves out, BUILD 3.2)*.
+**A round.** Take every buffer queued, up to a round's cap (a dial, first value 4 MiB); write their bytes at the segment's end with one positioned write (`write_all_at`, which writes again after a short write: `journal.6`); then, only if a buffer in the round is marked "flush", one `sync_data` (`fdatasync`), and post `FsyncDone` with the chain number of the last row it covers. A flush covers every row written before it began, so a round with no marked buffer posts nothing and the next flush covers its rows. Rows queued while a flush runs go into the next round (`journal.2`). One flush a round is group commit: at PERF-09's rate a flush covers thousands of rows *(reasoned)*. In PERF-08's frame, one write in flight, a write costs one flush, its entry row's; the commit-only row after it rides the next write's flush. The first draft flushed every round, which put a second flush on the leader for each write, against a bar of one flush, one round trip and 0.5 ms *(reasoned from E-01's three-writer p50 of 289 µs and p99 of 676 µs)*. A round that writes into a new segment first flushes the old one if it holds rows not yet flushed, since one durable mark names one place in one stream.
 
-**A failed flush condemns the dir** (`journal.12`). The journal thread posts it; the process stops acknowledging at once, the tape writer writes what it holds, and the process stops loudly. It writes a `condemned` file if it can, and a boot that finds one refuses the dir, naming slice 2's healing, since the copies come back as new copies only then.
+**Segments.** 64 MiB each (SHAPES 6.6's guess), made at full size before use (`journal.18`), by `fallocate` (mode 0: the blocks reserved and the size set, nothing written) *(a builder's pick, weighed)*:
 
-**Reads.** Two kinds of read go to the journal thread as messages and come back as inputs: `flow`'s log reads for a reader below its ring (tape kind 21, as in 1a), and Raft's read-back for a voter below the memory floor (pick 11, a new form of kind 21, 3.3). For each segment the thread keeps each group's first and last index, built as it writes and at boot, so a read opens one segment and scans it *(reasoned: a map of every entry would grow by about 16 bytes an entry)*.
+| | `fallocate` (picked) | 64 MiB of zeros written | Zeros written a little at a time |
+|---|---|---|---|
+| Against the floor | the layout C itself is measured on: `fio` lays out its files with `fallocate` by default (`fallocate=native`) | E-01's slowest with three writers: 868 µs at p99, against 610 for a file grown as written and 676 for `fio`'s own layout | as zeros |
+| Bulk writes | none | 64 MiB written and flushed every segment, about once a second at PERF-09's rate; E-01 saw one bulk writer make each small flush wait 0.25 to 0.9 s | spread out, but every byte written twice |
+| Needs | a safe call to `fallocate` from an outside crate; `std` has none | `std` only | `std` only |
+
+*(checked: E-01's README, the probe layouts and the bulk writer; E-02, where segments made ahead raised the ceiling 1.3 to 1.9 times with big batches.)* The first write into a reserved block costs a little metadata at its flush; `fio` pays it too, so it is inside C *(reasoned)*. H3 records on the cloud box a small flush's p99 with a segment being made beside it and without, so the pick is read and not only reasoned.
+
+`io` forbids `unsafe`, so the call goes through `rustix::fs::fallocate`, a safe function over the system call (or `nix`'s; picked at H1 by the allow-list's licence and size). That crate joins card 0017 question 2's list under option A. Under option B, `fallocate` is one more function in `io`'s counted set; under option C, segments are made by zeros written a little at a time (64 KiB every 1 ms, a dial), and E-01's three-writer cost is read at H11.
+
+**The segment maker**, a thread of its own, keeps one spare ahead: `spare-<epoch>-<n>`, reserved, its header written, flushed, and the folder flushed (`journal.11`). When a round's write leaves less than a margin free in the current segment (a dial, at least one round's cap), the journal thread picks the next segment's first chain number N, the last row written plus one, and tells the maker, then flushes its round as usual. The maker renames the spare to `journal-<epoch>-<N>` and flushes the folder while that flush runs, then makes the next spare. The next round starts in the new segment once the maker says the rename is on disk, so the rename and its folder flush are off the write path; if the maker is late, the journal thread waits for it, and the wait is recorded. A row never crosses two segments, and a segment ends where the next one's name says (`journal.4`).
+
+**A full disk** shows only when a spare is made (`journal.18`), one segment ahead. Slice 1 has no reserve (`journal.13` to `.15` are slice 2's), so the process stops loudly with `disk-full` (71) on its error stream and in its health row *(a builder's pick: a named refusal for what slice 1 leaves out, BUILD 3.2; the name is in SHAPES 11.7)*.
+
+**A failed flush condemns the dir** (`journal.12`). The journal thread posts it; the process stops acknowledging at once, the tape writer writes what it holds, and the process stops loudly. It writes `condemned-<epoch>` if it can, and a boot that finds one in any retired folder refuses the dir, naming slice 2's healing, since the copies come back as new copies only then. SHAPES 11.7 has no name for this refusal, nor for a tainted group (2.5): both are owner points (7.3).
+
+**Reads go to a reader thread of their own**, the journal reader, never to the journal thread, so a read never holds up a flush round. It reads only rows below the durable mark, through its own read handles, so it never meets a torn row. It serves `flow`'s log reads for a reader below its ring (tape kind 21, as in 1a), Raft's read-backs for a voter below the memory floor (pick 11, kind 21's new form 4, 2.6 and 3.3), and boot (2.5). For each segment it keeps each group's first and last index: built at boot for the segments read then, and handed to it by the journal thread for each segment it closes, so a read opens one segment and scans it *(reasoned: a map of every entry would grow by about 16 bytes an entry)*.
 
 **`journal.9`** (group segments and their indexes) has no code in slice 1: slice 1 writes no group segments. It stays a slice-1 rule with no site until slice 2 (7.3).
 
@@ -170,7 +193,7 @@ At P4's pace each of these is small. Flat out, one big apply or frame costs a wa
 - a record from another machine is never taken over (`.3`); in the same pid namespace the holder lives while its pid lives with that start time (`.4`); in another, only a lease untouched for a whole lease is stale (`.5`), and the taker waits for the next touch first (`.6`);
 - the lease thread touches the lock (`.7`) and stops the process if the record is no longer its own (`.8`);
 - a takeover runs under a marker claimed the same atomic way (`.9`), looks at the lock again under it (`.10`), and a stale marker is moved by a rename and a look, never a plain unlink (`.11`); a release removes only its own record (`.12`);
-- a new holder takes a higher epoch (`.13`), writes only files of its epoch (`.14`), renames the old folder to `retired-<epoch>` (`.15`), writes and flushes a boot record naming it and its end (`.16`), reads it only up to that end and never writes there (`.17`); files roll by a new file and an unlink, never by cutting a file in place (`.18`).
+- a new holder takes a higher epoch (`.13`), writes only files of its epoch (`.14`), renames the old folder to `retired-<epoch>` (`.15`), writes and flushes a boot record naming it and a bound on what it reads there (`.16`, 2.5), reads it never past that bound and never writes there (`.17`); files roll by a new file and an unlink, never by cutting a file in place (`.18`).
 
 v4 held these rules in TypeScript *(checked: server/DESIGN.md; v4's shell)*. Nothing is copied: CLAUDE.md lets small TypeScript pieces come from v4, and these are Rust, written from the ledger's texts.
 
@@ -178,12 +201,16 @@ Every disk call goes through one seam, `io::disk::Disk`, so tests swap in `Fault
 
 ### 2.5 Boot
 
-1. Take the lock, take a new epoch, rename the old folder, write and flush the boot record, flush the folder (2.4).
-2. The journal thread reads each retired folder in chain order, each only up to its end (`dir-lease.17`). It checks each file's version (`journal.17`) and the chain (`journal.3`: it stops at the first row without the next number, and never skips a bad row to go on). It cuts a torn last row (`journal.5`): since the folder is read only, the cut is the boot record's end. It runs the cut rows in order (`journal.8`): a cut row drops its group's entries above the index it keeps. A row that cannot be read before the end taints every group with a row after it (`journal.16`). A tainted group cannot be repaired in slice 1 (repair from a peer is slice 2's), so boot stops loudly, naming the groups.
-3. The rows go to the kernel thread as boot inputs (tape kind 6, in pieces, 3.3). Node sets each group's term, vote and commit from its hard-state rows. It applies each entry up to that commit as it comes, so the row store fills; the entries above go into Raft's storage as the tail. Then it makes each group's `RawNode` with `applied` at the last entry applied, and storage starting just after it *(reasoned: entries up to a commit on disk are committed, and applying them is what Raft would hand out next; the tail above may still change)*.
-4. Then the links open and ticks start.
+1. **Take the dir.** Take the lock and a new epoch E (2.4). If a live folder `e<k>/` is there, rename it to `retired-<k>` and flush the dir's folder (`dir-lease.15`, `journal.11`). Make `e<E>/`; write and flush `boot-<E>`, naming the retired folder's epoch (0 for none) and, in field 3, a bound named before the folder is read: the sizes of its journal segments laid end to end in chain order, as they stand at the rename (`dir-lease.16`). With segments made at full size this is a bound, not where the rows end. Flush `e<E>/` and the dir's folder.
+2. **Refuse what slice 1 cannot read.** A `condemned-*` file in any retired folder refuses the dir (2.3). A file whose version boot cannot read refuses it, naming the file (`journal.17`). A file whose member id (SHAPES 6.2 field 6, the disk incarnation) is not the dir's refuses it with `config` (120), naming the file, since a file of another dir was put here by hand.
+3. **Read the folders in epoch order.** The journal reader lists the `retired-*` folders by epoch and passes over any with no journal segment (a life that crashed before its first segment). Each folder is read in chain order up to the first chain number of the next folder that has a segment, less one: a folder's end is the next folder's first chain number, as a segment's end is the next segment's name (`journal.4`). The newest is read to where its chain stops (`journal.3`), and a torn last row there is cut (`journal.5`): not in place, since the folder is read only and files are never cut short (`dir-lease.18`), but by starting this life's chain on from the last good row, so the rows after it are never read again. No folder is read past its own boot record's bound, where one names it (`dir-lease.17`). A folder whose chain stops before the next folder's first chain number has lost rows that a boot before read: a row that cannot be read (`journal.16`). Rows past that number in an older folder, rows a crashed life wrote that the next life never read, are never read. Each segment file read is flushed (`sync_data` on its read-only handle) before Node acts on its rows *(found while fixing the end: rows a crashed process left unflushed are still in the page cache and read like any other row; if the machine then lost power, this life would have voted on rows that are gone; reasoned, and Linux allows a flush through a read-only handle, checked at H3)*. Boot runs the cut rows in order (`journal.8`): a cut row drops its group's entries above the index it keeps. A row that cannot be read before the end taints every group with a row after it (`journal.16`). A tainted group cannot be repaired in slice 1 (repair from a peer is slice 2's), so boot stops loudly, naming the groups (its refusal name is an owner point, 7.3).
+4. **Fix this folder's start.** Before Node steps any input, the journal thread makes this life's first segment, `journal-<E>-<C>` with C the last good row's chain number plus one, and flushes `e<E>/`. So this folder's first chain number, which ends the folder before it, is on disk even if this life writes no row.
+5. **Hand the rows to Node.** The rows go to the kernel thread as boot inputs (tape kind 6, in pieces, 3.3). Node sets each group's term and vote from its hard-state rows, and its commit as the highest commit any row read so far gave. It applies each entry up to that commit as it comes, so the row store fills; the entries above go into Raft's storage as the tail. Then it makes each group's `RawNode` with `applied` at the last entry applied, and storage starting just after it, holding the term of the entry at its floor (2.6) *(reasoned: entries up to a commit on disk are committed, and applying them is what Raft would hand out next; the tail above may still change)*.
+6. Then the links open and ticks start.
 
 Boot time grows with the whole log, since slice 1 never cuts it. At an apply of about 1 µs a record, ten million records take about 10 s *(a guess)*. Slice 2's local snapshots end this (7.1).
+
+**`dir-lease.16` and `.17`'s text** says "end offset". With segments made at full size, no end can be named before the folder is read; the page writes a bound there and takes the end from the next folder's first chain number. Both rules hold as written with "end offset" read as that bound, and H2 and H3 build them so. Whether their text should say so is the owner's (7.3); no step waits on it.
 
 ### 2.6 Raft inside Node
 
@@ -308,8 +335,11 @@ All draft edits (SHAPES 0 allows them with no card), made in SHAPES first, in on
 ### 3.1 The journal (SHAPES 6)
 
 - **6.3, row kind 1 becomes "an entry"**: after the head, the entry's index `u64`, its term `u64` and its type `u8` (0: Raft's own empty entry; 1: a batch), then, for type 1, the batch whole as 5.3. The head's CRC covers these 17 bytes too, as it covers kinds 2 and 3's fixed bodies. Closes the journal's half of question 4 (how boot finds each batch's index) and lets the world's stand-in journal drop the index it keeps beside the bytes *(checked: full_journal.rs's header)*.
-- **6.4, the hard-state row**: written whenever Raft gives a hard state (its term, vote or commit changed). No byte changes.
-- **6.2, the boot record**: no byte changes; the chain of boot records (1.3) is said in words.
+- **6.4, the hard-state row**: written whenever Raft gives a hard state (its term, vote or commit changed); only a change of term or vote needs a flush (2.3). No byte changes.
+- **6.5, the cut row's field 1, "last offset kept"**, gets its meaning: the offset (5.3's numbering, field 5) of the last record in the group's log that the cut keeps, 0 when it keeps none. Field 2 stays the same place as a Raft index. No byte changes.
+- **6.1, the dir's files**: the live folder `e<epoch>/`, which holds this holder's boot record, segments and tapes under 6.1's names, and which the next holder renames to `retired-<epoch>/`; the spare segment `spare-<epoch>-<n>`; `condemned-<epoch>`; the takeover marker `takeover`, kept at a fixed name as `lock` is; and the side files `lock.<epoch>.<pid>.<n>` and `takeover.<epoch>.<pid>.<n>` (1.3).
+- **6.2, the boot record's field 3, "end"**, in words: the bytes of the retired folder's journal segments laid end to end in chain order, as they stood at the rename, a bound this holder never reads past. Where the rows end comes from the next folder's first chain number (`journal.4`, 2.5). No byte changes. Whether `dir-lease.16`'s text says so is the owner's (7.3).
+- **6.2, the header's field 6, the disk incarnation**: 16 random bytes (`clock.rs`), drawn once, by the boot that finds no file in the dir, and written into every file after; every later boot reads it from the files and refuses a file with another (2.5). Nothing checks it against a peer until slice 2 (`disk-incarnation.*`). No byte changes.
 
 ### 3.2 The Raft verbs (SHAPES 7.4)
 
@@ -338,8 +368,8 @@ No new rule id. Slice 1's L0 and L1 ids with no site today *(checked: `node tool
 
 | Ids | Step | Site | Switch and off form | Test that bites |
 |---|---|---|---|---|
-| `dir-lease.1` to `.18` (18) | H2 | `io/src/dir.rs`, `io/src/lease.rs` | each a switch; the off form is the plain mistake its text forbids: the record written in place (`.1`), the boot record read first (`.2`), a foreign machine's lock taken (`.3`), liveness by pid alone (`.4`), pid judged across namespaces (`.5`), stale at once (`.6`), touches from the kernel thread (`.7`), a foreign record touched (`.8`), a takeover with no marker (`.9`), no second look (`.10`), a marker unlinked (`.11`), any record released (`.12`), the epoch reused (`.13`), another epoch's file written (`.14`), the old folder read in place (`.15`), the boot record unflushed or late (`.16`), read past its end (`.17`), a file cut in place (`.18`) | H2's lease table (5.3): two processes and a planted zombie on real temporary dirs, with `FaultDisk` |
-| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` (13) | H3 | `io/src/journal.rs`, `io/src/boot.rs` | each a switch: two rounds swapped (`.1`), a mark that covers rows written during the flush (`.2`), a bad row skipped (`.3`), a segment's end from its bytes (`.4`), a torn tail kept (`.5`), a short write left torn (`.6`), the cut row after the batches (`.7`), cut rows ignored at boot (`.8`), no folder flush (`.11`), a failed flush retried (`.12`), only its own group tainted (`.16`), an unknown version read (`.17`), segments grown as written (`.18`) | H3's journal table: write, crash at each planted point (`FaultDisk` loses what was not flushed), boot, compare |
+| `dir-lease.1` to `.18` (18) | H2 | `io/src/dir.rs`, `io/src/lease.rs` | each a switch; the off form is the plain mistake its text forbids: the record written in place (`.1`), the boot record read first (`.2`), a foreign machine's lock taken (`.3`), liveness by pid alone (`.4`), pid judged across namespaces (`.5`), stale at once (`.6`), touches from the kernel thread (`.7`), a foreign record touched (`.8`), a takeover with no marker (`.9`), no second look (`.10`), a marker unlinked (`.11`), any record released (`.12`), the epoch reused (`.13`), another epoch's file written (`.14`), the old folder read in place (`.15`), the boot record unflushed or late (`.16`), read past its bound (`.17`), a file cut in place (`.18`) | H2's lease table (5.3): two processes and a planted zombie on real temporary dirs, with `FaultDisk` |
+| `journal.1` to `.8`, `.11`, `.12`, `.16` to `.18` (13) | H3 | `io/src/journal.rs`, `io/src/segment.rs`, `io/src/boot.rs` | each a switch: two rounds swapped (`.1`), a mark that covers rows written during the flush (`.2`), a bad row skipped (`.3`), a segment's or a folder's end from its bytes (`.4`), a torn tail kept (`.5`), a short write left torn (`.6`), the cut row after the batches (`.7`), cut rows ignored at boot (`.8`), no folder flush (`.11`), a failed flush retried (`.12`), only its own group tainted (`.16`), an unknown version read (`.17`), segments grown as written (`.18`) | H3's journal table: write, crash at each planted point (`FaultDisk` loses what was not flushed), boot, compare |
 | `journal.9` | none in slice 1 | | | no group segments in slice 1 (7.3) |
 | `links.4`, `.6`, `.8` | H5 | `io/src/link.rs` | `.4` no cap; `.6` bound to every address; `.8` is structure (the kernel's frame input carries parts), held by a wall line, no switch | an over-cap frame; the bound address read back; the kernel's wall |
 | `links.7` | H4a | `wire/src/raft.rs` | a switch: the 2^62 check off | golden files of each verb with a term and an index at 2^62 |
@@ -376,8 +406,8 @@ All on real temporary dirs and loopback sockets, on the cloud box, untimed:
 
 Each a file of rows, as the kernel's are: an input or a sequence, the effect wanted, byte for byte.
 - **lease**: lock states (none, live, stale by pid, stale by lease, foreign machine, marker held, marker stale) against what a starting process does;
-- **journal**: rounds of rows, a crash point, a fault, and what boot reads back;
-- **boot**: segments with torn tails, cut rows, an unknown version, a bad row mid-stream, and the rows Node is handed;
+- **journal**: rounds of rows, with and without a row that needs a flush, a round across a segment's switch, a crash point, a fault, and what boot reads back;
+- **boot**: segments with torn tails, cut rows, an unknown version, a bad row mid-stream; a crash after the rename and before the boot record, and before the first segment; an older folder with rows past the next folder's first chain number; and the rows Node is handed;
 - **raft door**: `Ready`s in, effects out, in 2.6's order, with `FsyncDone` arriving before and after;
 - **links**: byte streams cut anywhere, over the cap, bad checksums, asks with bad parts; what reaches the kernel.
 
@@ -480,12 +510,14 @@ Card 0017's four questions, before code (2026-12-16). And, each kept out until a
 6. **The bound on calls at once** (crates/kernel/DESIGN.md 7.3 item 17), asked with 1b's round of cuts.
 7. **P7 on three separate disks** stays owed before release (V5-47); NOTES 48's "closes by 1b" (the wake's dial and PERF-08's split) moves with it.
 8. **A key's refusal at a probe bound**, if 7.2's collision point closes that way.
+9. **`dir-lease.16` and `.17`'s text** (2.5; found at the page's review). Both say "end offset", and with segments made at full size no end can be named before the folder is read. The page writes a bound there (the folder's segments laid end to end at the rename) and takes the end from the next folder's first chain number, so both rules hold as written, read so. A proposed text, if the owner wants the rule to say it: `.16`, "... names the retired folder and a bound on what it reads there, before it reads the folder"; `.17`, "... never past that bound, and never past the first chain number of the next folder". Until answered, H2 and H3 hold both as written; no step waits.
 
 ### 7.4 Found by this page, changing earlier pages
 
 - **client/DESIGN.md 1 and RECORDER 2.12** say `flow` runs on the link threads in 1b. Pick 7 keeps it in Node on the kernel thread. Those pages change to say so, with the reason (every `flow` input stays on the tape) and the named next cut if PERF-11 misses.
 - **client/DESIGN.md's item 19** says 1b's Raft installs snapshots. BUILD 3.4 leaves snapshots out of slice 1's L0. Slice 1b sends none and installs none (2.6).
 - **ROWSTORE part 2** and slices.json's mark model: under pick 6 neither has a subject in 1b (card 0017, question 4). ROWSTORE part 2 stays the plan for the first thread that reads the store.
+- **SHAPES 6.1, 6.2 and 6.5** take 3.1's edits: the live folder and the files the shell adds, the boot record's bound, the disk incarnation, and the cut row's offset.
 - **ROWSTORE part 5** says slice 1b's kernel waits while a region's untaken notices pass the set size. It does not block: 2.8's notices' wait holds the group's applies and pauses the ask inbox, the line goes on, and the wait is recorded as a pause (2.1). Part 5 changes to say so.
 - **NOTES 48** says it closes by 1b; it rests on P7, which V5-47 moved to before release.
 - **SHAPES** 6.3, 7.4, 10.4 and 11.10 take section 3's edits; `TIMEOUT-NOW` moves into slice 1.
