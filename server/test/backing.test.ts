@@ -633,3 +633,65 @@ test('after a user\'s dispose of a handle\'s data, the next read of data is a fr
     assert.throws(() => h.data, /destroyed/)
   })
 })
+
+test('a key error names no row number (data-backing.2)', () => {
+  const rows = new Rows()
+  for (let k = 0; k < 7; k++) rows.put(`t${k}`, 1)
+  const n = rows.put([7], 1)
+  assert.ok(n >= 3)
+  const k = new Backing('orders', io(rows))
+  try {
+    k.keyOf(n as never)
+    assert.fail('a key of a number step throws')
+  } catch (e) {
+    const text = (e as Error).message
+    assert.match(text, /not one text step/)
+    assert.doesNotMatch(text, /\brow \d/, 'no row number in what a user reads')
+  }
+})
+
+test('a version past epoch 63 is a plain error, not the codec\'s (pick 26)', () => {
+  const w = new Writer(32)
+  w.u8(1); w.varint(0); putPosition(w, 64, 1); putValue(w, 1)
+  const row = w.copy()
+  const k = new Backing('orders', { read: (_q, buf) => { buf.set(row); return row.length }, listen: () => {} })
+  const out = { num: 0, key: '', ver: 0, buf: new Uint8Array(0), at: 0, len: 0 } as unknown as Parameters<Backing['find']>[1]
+  assert.throws(() => k.find('p0', out), /past epoch 63.*data/)
+  const { k: l } = withTeller()
+  const n = new Writer(32)
+  n.u8(4); n.varint(0); putPosition(n, 64, 9); putValue(n, 3); n.u8(0)
+  const bytes = n.copy()
+  assert.throws(() => l.tell(bytes, [{ kind: NOTICES, body: bytes }]), /past epoch 63.*data/)
+})
+
+test('a read grows its room on 0 alone: any other answer that is not a count within the room is a fault', () => {
+  for (const bad of [-1, 1.5, Number.NaN, 1 << 20]) {
+    const k = new Backing('orders', { read: () => bad, listen: () => {} })
+    assert.throws(() => k.size(), /call 6 gave/, String(bad))
+  }
+})
+
+test('a close whose dispose throws still closes the backing; Main.close still closes the resource on the line', async () => {
+  const k = new Backing('orders', io(new Rows()))
+  k.data = { dispose: () => { throw new Error('dispose threw') } } as unknown as Data
+  assert.throws(() => { k.close() }, /dispose threw/)
+  assert.throws(() => k.size(), /is closed/)
+  const { line, done } = scripted()
+  const m = new Main({
+    founding: { voters: 3 },
+    print: () => {},
+    data: () => ({ data: {} as Data, listening: () => false, tell: () => 'none', close: () => { throw new Error('close threw') } }),
+  })
+  useMain(m)
+  try {
+    open(line, m)
+    m.data('orders')
+    line.calls.length = 0
+    assert.throws(() => { m.close('orders') }, /close threw/)
+    assert.deepEqual(line.names(), ['close'], 'call 8 close went all the same')
+    assert.equal(m.number('orders'), undefined)
+  } finally {
+    useMain(null)
+    done()
+  }
+})

@@ -18,7 +18,7 @@ import { Runtime, backed, node, type ReadonlyData, type RowBacking, type RowNumb
 import { rule } from '../client/src/rule.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { type Step, putSteps, readSteps } from '../client/src/codec/change.ts'
-import { readPosition, versionNumber } from '../client/src/codec/version.ts'
+import { type Parts, readPosition, versionNumber } from '../client/src/codec/version.ts'
 import { ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED } from '../client/src/codec/value.ts'
 import { AGAIN, NOTICES } from './items.ts'
 import type { FieldList, FieldPath, ReadQuery, RowKey } from './line.ts'
@@ -85,7 +85,7 @@ const fieldPath = (f: string): FieldPath => keyBytes(f)
 const textOf = (steps: readonly Step[], num: number): string => {
   const k = steps[0]
   if (steps.length !== 1 || typeof k !== 'string') {
-    throw new Error(`fero: row ${num}'s key is not one text step: a backed resource's keys are (SHAPES 5.1)`)
+    throw new Error("fero: a row's key is not one text step: a backed resource's keys are (SHAPES 5.1)")
   }
   // Off, the key given out is the row number's text, which differs from server to server.
   return rule('data-backing.5', () => k, String(num))
@@ -115,9 +115,18 @@ const skipValue = (r: Reader, depth = 0): void => {
   }
 }
 
-/** A version (SHAPES 3.1) read as `data` takes one: a number. */
+/** A version's two parts, read into one object the backing keeps (2.8, pick 25): it makes none a notice. */
+const PARTS: Parts = { epoch: 0, seq: 0 }
+
+/** The first epoch whose versions are no exact JavaScript number (`versionNumber`; 2.8, pick 26). */
+const EPOCH_UNSAFE = 64
+
+/** A version (SHAPES 3.1) read as `data` takes one: a number. One past epoch 63 is no number (pick 26). */
 const versionOf = (r: Reader): number => {
-  const p = readPosition(r)
+  const p = readPosition(r, PARTS)
+  if (p.epoch >= EPOCH_UNSAFE) {
+    throw new Error('fero: a version past epoch 63 cannot be told to data, whose versions are numbers (server/DESIGN.md 7.2)')
+  }
   return versionNumber(p.epoch, p.seq)
 }
 
@@ -153,7 +162,9 @@ export class Backing implements RowBacking {
     for (;;) {
       const room = pass ? this.#passRoom : this.#room
       const n = this.#io.read(q, room)
-      if (n > 0) return room.subarray(0, n)
+      if (n > 0 && n <= room.length && Number.isInteger(n)) return room.subarray(0, n)
+      // Only 0 says the room was too small (SHAPES 10.1, call 6); any other answer is a fault of the line.
+      if (n !== 0) throw new Error(`fero: call 6 gave ${n} bytes into a room of ${room.length}, where a count within it or 0 is the answer`)
       if (room.length >= ROOM_MAX) throw new Error(`fero: a read of ${this.#name} past ${ROOM_MAX} bytes`)
       if (pass) this.#passRoom = new Uint8Array(room.length * 2)
       else this.#room = new Uint8Array(room.length * 2)
@@ -403,9 +414,13 @@ export class Backing implements RowBacking {
 
   close(): void {
     if (this.#closed) return
-    // Disposed first, so its call 7 off goes while the resource is open (pick 3).
-    this.data?.dispose()
-    this.#closed = true
+    // Disposed first, so its call 7 off goes while the resource is open (pick 3). Closed whether or
+    // not the dispose throws (pick 28).
+    try {
+      this.data?.dispose()
+    } finally {
+      this.#closed = true
+    }
   }
 }
 

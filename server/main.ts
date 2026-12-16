@@ -674,20 +674,24 @@ export class Main {
     if (r.id !== null) this.#closedIds.push(r.id)
     // Its source is disposed while the resource is open, so its last call 7 comes first (pick 3).
     if (this.#pending?.res === r) this.#pending = null
-    r.backed?.close()
-    // A close ends the resource's runs, and the writes they handed in, whose group goes with it.
-    for (const [k, run] of this.#runs) {
-      if (run.place.name !== name) continue
-      run.closed()
-      this.#runs.delete(k)
-    }
-    line().close(r.number)
-    // Its fresh points end with no item: each settles not reached (2.13, pick 7).
-    for (const [n, p] of this.#points) {
-      if (p.name !== name) continue
-      this.#points.delete(n)
-      this.#pointsClosed.add(n)
-      p.settle(false)
+    try {
+      r.backed?.close()
+    } finally {
+      // Whether or not that threw, the resource closes (2.8, pick 28). A close ends the resource's
+      // runs, and the writes they handed in, whose group goes with it.
+      for (const [k, run] of this.#runs) {
+        if (run.place.name !== name) continue
+        run.closed()
+        this.#runs.delete(k)
+      }
+      line().close(r.number)
+      // Its fresh points end with no item: each settles not reached (2.13, pick 7).
+      for (const [n, p] of this.#points) {
+        if (p.name !== name) continue
+        this.#points.delete(n)
+        this.#pointsClosed.add(n)
+        p.settle(false)
+      }
     }
   }
 
