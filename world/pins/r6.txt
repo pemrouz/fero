@@ -1,0 +1,187 @@
+pins: still, seeds 1 to 3, 10000 sets over 100 rows, values of 100 and 10240 bytes
+ran on commit 54cf22eedebf7d5ccbb4e35244e075692527bfc4
+Counts are exact. A time is provisional (V5-41): this box.
+
+== --listen none
+-- values of 100 bytes, seed 1 in full (seed 1 3214 ms, seed 2 2664 ms, seed 3 2356 ms, provisional)
+  still 1 582751 d2fd2ad5ee6f4010 heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413270 events, 10004342 bytes (41.33 events, 1000.43 bytes a set); journal 30078 rows, 6517905 bytes (651.79 a set)
+    frames with an ASK      14342 events     2509577 bytes     3.47 % of events  25.08 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   1.34 % of bytes
+    ticks                   48000 events      864000 bytes    11.61 % of events   8.64 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.35 % of events   2.55 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206635 events     3719430 bytes    50.00 % of events  37.18 % of bytes
+    Raft facts              70252 events     2386514 bytes    17.00 % of events  23.85 % of bytes
+    bytes sent              18654 events      134880 bytes     4.51 % of events   1.35 % of bytes
+    server 0: 83156 inputs, 83156 digests, tape 4715039 bytes (ask frames 1752222), journal 2172635 bytes in 10026 rows
+    server 1: 70380 inputs, 70380 digests, tape 3276600 bytes (ask frames 755680), journal 2172635 bytes in 10026 rows
+    server 2: 53099 inputs, 53099 digests, tape 2012703 bytes (ask frames 1675), journal 2172635 bytes in 10026 rows
+  reads and drains: 0 reads and 0 drains, 0 bytes; 0.00 % of events, 0.00 % of bytes
+-- values of 10240 bytes, seed 1 in full (seed 1 13021 ms, seed 2 11230 ms, seed 3 10109 ms, provisional)
+  still 1 582751 a1cd8571a2e98ff1 heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413270 events, 155233609 bytes (41.33 events, 15523.36 bytes a set); journal 30078 rows, 310777905 bytes (31077.79 a set)
+    frames with an ASK      14342 events   147738843 bytes     3.47 % of events  95.17 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   0.09 % of bytes
+    ticks                   48000 events      864000 bytes    11.61 % of events   0.56 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.35 % of events   0.16 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206635 events     3719430 bytes    50.00 % of events   2.40 % of bytes
+    Raft facts              70252 events     2386514 bytes    17.00 % of events   1.54 % of bytes
+    bytes sent              18654 events      134881 bytes     4.51 % of events   0.09 % of bytes
+    server 0: 83156 inputs, 83156 digests, tape 106175746 bytes (ask frames 103212929), journal 103592635 bytes in 10026 rows
+    server 1: 70380 inputs, 70380 digests, tape 46943749 bytes (ask frames 44422828), journal 103592635 bytes in 10026 rows
+    server 2: 53099 inputs, 53099 digests, tape 2114114 bytes (ask frames 103086), journal 103592635 bytes in 10026 rows
+  reads and drains: 0 reads and 0 drains, 0 bytes; 0.00 % of events, 0.00 % of bytes
+
+  seed 1 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 1 B2: met; tape bytes outside the ask frames, an input: 35.63 then 35.63, 35.82 then 35.82, 37.87 then 37.87
+  seed 1 B3 small: MISSED; tape 10004342 and journal 6517905 bytes, tape plus journal 2.53 times the journal (bar 2); the tape is 60.55 % of the two; by server 3.17, 2.51, 1.93 (recorded, not judged)
+  seed 1 B3 big: met; tape 155233609 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.31 % of the two; by server 2.02, 1.45, 1.02 (recorded, not judged)
+  seed 1 B4 small: met; inputs 83156, 70380, 53099, digests 83156, 70380, 53099
+  seed 1 B4 big: met; inputs 83156, 70380, 53099, digests 83156, 70380, 53099
+  seed 2 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 2 B2: met; tape bytes outside the ask frames, an input: 36.70 then 36.70, 35.82 then 35.82, 36.07 then 36.07
+  seed 2 B3 small: MISSED; tape 10033319 and journal 6517905 bytes, tape plus journal 2.54 times the journal (bar 2); the tape is 60.62 % of the two; by server 2.62, 2.51, 2.49 (recorded, not judged)
+  seed 2 B3 big: met; tape 155262586 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.32 % of the two; by server 1.59, 1.45, 1.45 (recorded, not judged)
+  seed 2 B4 small: met; inputs 68505, 70390, 68987, digests 68505, 70390, 68987
+  seed 2 B4 big: met; inputs 68505, 70390, 68987, digests 68505, 70390, 68987
+  seed 3 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 3 B2: met; tape bytes outside the ask frames, an input: 36.35 then 36.35, 36.66 then 36.66, 37.07 then 37.07
+  seed 3 B3 small: MISSED; tape 8815840 and journal 6517905 bytes, tape plus journal 2.35 times the journal (bar 2); the tape is 57.49 % of the two; by server 2.64, 2.46, 1.96 (recorded, not judged)
+  seed 3 B3 big: met; tape 110438805 and journal 310777905 bytes, tape plus journal 1.36 times the journal (bar 2); the tape is 26.22 % of the two; by server 1.59, 1.45, 1.02 (recorded, not judged)
+  seed 3 B4 small: met; inputs 70305, 65997, 56196, digests 70305, 65997, 56196
+  seed 3 B4 big: met; inputs 70305, 65997, 56196, digests 70305, 65997, 56196
+
+== --listen early
+-- values of 100 bytes, seed 1 in full (seed 1 3642 ms, seed 2 2869 ms, seed 3 2776 ms, provisional)
+  still 1 583057 3ca3db2cf6d4493d heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413882 events, 10012721 bytes (41.39 events, 1001.27 bytes a set); journal 30078 rows, 6517905 bytes (651.79 a set)
+    frames with an ASK      14342 events     2509577 bytes     3.47 % of events  25.06 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   1.34 % of bytes
+    ticks                   48000 events      864000 bytes    11.60 % of events   8.63 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.33 % of events   2.55 % of bytes
+    listens                     3 events          15 bytes     0.00 % of events   0.00 % of bytes
+    reads                     303 events        2856 bytes     0.07 % of events   0.03 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206941 events     3724938 bytes    50.00 % of events  37.20 % of bytes
+    Raft facts              70252 events     2386514 bytes    16.97 % of events  23.83 % of bytes
+    bytes sent              18654 events      134880 bytes     4.51 % of events   1.35 % of bytes
+    server 0: 83258 inputs, 83258 digests, tape 4717832 bytes (ask frames 1752222), journal 2172635 bytes in 10026 rows
+    server 1: 70482 inputs, 70482 digests, tape 3279393 bytes (ask frames 755680), journal 2172635 bytes in 10026 rows
+    server 2: 53201 inputs, 53201 digests, tape 2015496 bytes (ask frames 1675), journal 2172635 bytes in 10026 rows
+  reads and drains: 303 reads and 0 drains, 2856 bytes; 0.07 % of events, 0.03 % of bytes
+-- values of 10240 bytes, seed 1 in full (seed 1 17800 ms, seed 2 13928 ms, seed 3 13093 ms, provisional)
+  still 1 583057 794a8b2a792be42c heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413882 events, 155241988 bytes (41.39 events, 15524.20 bytes a set); journal 30078 rows, 310777905 bytes (31077.79 a set)
+    frames with an ASK      14342 events   147738843 bytes     3.47 % of events  95.17 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   0.09 % of bytes
+    ticks                   48000 events      864000 bytes    11.60 % of events   0.56 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.33 % of events   0.16 % of bytes
+    listens                     3 events          15 bytes     0.00 % of events   0.00 % of bytes
+    reads                     303 events        2856 bytes     0.07 % of events   0.00 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206941 events     3724938 bytes    50.00 % of events   2.40 % of bytes
+    Raft facts              70252 events     2386514 bytes    16.97 % of events   1.54 % of bytes
+    bytes sent              18654 events      134881 bytes     4.51 % of events   0.09 % of bytes
+    server 0: 83258 inputs, 83258 digests, tape 106178539 bytes (ask frames 103212929), journal 103592635 bytes in 10026 rows
+    server 1: 70482 inputs, 70482 digests, tape 46946542 bytes (ask frames 44422828), journal 103592635 bytes in 10026 rows
+    server 2: 53201 inputs, 53201 digests, tape 2116907 bytes (ask frames 103086), journal 103592635 bytes in 10026 rows
+  reads and drains: 303 reads and 0 drains, 2856 bytes; 0.07 % of events, 0.00 % of bytes
+
+  seed 1 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 1 B2: met; tape bytes outside the ask frames, an input: 35.62 then 35.62, 35.81 then 35.81, 37.85 then 37.85
+  seed 1 B3 small: MISSED; tape 10012721 and journal 6517905 bytes, tape plus journal 2.54 times the journal (bar 2); the tape is 60.57 % of the two; by server 3.17, 2.51, 1.93 (recorded, not judged)
+  seed 1 B3 big: met; tape 155241988 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.31 % of the two; by server 2.02, 1.45, 1.02 (recorded, not judged)
+  seed 1 B4 small: met; inputs 83258, 70482, 53201, digests 83258, 70482, 53201
+  seed 1 B4 big: met; inputs 83258, 70482, 53201, digests 83258, 70482, 53201
+  seed 1 against none: no bar lost
+  seed 2 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 2 B2: met; tape bytes outside the ask frames, an input: 36.69 then 36.69, 35.80 then 35.80, 36.05 then 36.05
+  seed 2 B3 small: MISSED; tape 10041698 and journal 6517905 bytes, tape plus journal 2.54 times the journal (bar 2); the tape is 60.64 % of the two; by server 2.62, 2.51, 2.49 (recorded, not judged)
+  seed 2 B3 big: met; tape 155270965 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.32 % of the two; by server 1.59, 1.45, 1.45 (recorded, not judged)
+  seed 2 B4 small: met; inputs 68607, 70492, 69089, digests 68607, 70492, 69089
+  seed 2 B4 big: met; inputs 68607, 70492, 69089, digests 68607, 70492, 69089
+  seed 2 against none: no bar lost
+  seed 3 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 3 B2: met; tape bytes outside the ask frames, an input: 36.34 then 36.34, 36.64 then 36.64, 37.05 then 37.05
+  seed 3 B3 small: MISSED; tape 8824219 and journal 6517905 bytes, tape plus journal 2.35 times the journal (bar 2); the tape is 57.52 % of the two; by server 2.64, 2.46, 1.96 (recorded, not judged)
+  seed 3 B3 big: met; tape 110447184 and journal 310777905 bytes, tape plus journal 1.36 times the journal (bar 2); the tape is 26.22 % of the two; by server 1.59, 1.45, 1.02 (recorded, not judged)
+  seed 3 B4 small: met; inputs 70407, 66099, 56298, digests 70407, 66099, 56298
+  seed 3 B4 big: met; inputs 70407, 66099, 56298, digests 70407, 66099, 56298
+  seed 3 against none: no bar lost
+
+== --listen late
+-- values of 100 bytes, seed 1 in full (seed 1 3041 ms, seed 2 2879 ms, seed 3 2550 ms, provisional)
+  still 1 582754 4b5fce855370266c heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413276 events, 10004419 bytes (41.33 events, 1000.44 bytes a set); journal 30078 rows, 6517905 bytes (651.79 a set)
+    frames with an ASK      14342 events     2509577 bytes     3.47 % of events  25.08 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   1.34 % of bytes
+    ticks                   48000 events      864000 bytes    11.61 % of events   8.64 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.35 % of events   2.55 % of bytes
+    listens                     1 events           5 bytes     0.00 % of events   0.00 % of bytes
+    reads                       2 events          18 bytes     0.00 % of events   0.00 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206638 events     3719484 bytes    50.00 % of events  37.18 % of bytes
+    Raft facts              70252 events     2386514 bytes    17.00 % of events  23.85 % of bytes
+    bytes sent              18654 events      134880 bytes     4.51 % of events   1.35 % of bytes
+    server 0: 83159 inputs, 83159 digests, tape 4715116 bytes (ask frames 1752222), journal 2172635 bytes in 10026 rows
+    server 1: 70380 inputs, 70380 digests, tape 3276600 bytes (ask frames 755680), journal 2172635 bytes in 10026 rows
+    server 2: 53099 inputs, 53099 digests, tape 2012703 bytes (ask frames 1675), journal 2172635 bytes in 10026 rows
+  reads and drains: 2 reads and 0 drains, 18 bytes; 0.00 % of events, 0.00 % of bytes
+  a listener that comes late, server 0 (NOTES 52):
+    first picture: 2 calls, 4 events with their digests, 50 bytes; by kind listens 1, reads 1; buffers asked for 65536 bytes
+    a full pass: 3 calls, 6 events with their digests, 73 bytes; by kind takes 2, reads 1; buffers asked for 65536 bytes
+    the resource holds 100 rows of 100 bytes, 10000 bytes of values, so a pass in buffers of 65536 bytes takes at least 1 reads
+-- values of 10240 bytes, seed 1 in full (seed 1 12949 ms, seed 2 10993 ms, seed 3 9279 ms, provisional)
+  still 1 582786 6005bad87c65e46f heal 0 crashes 0 cuts 0 lost 0 gains 4
+  tape 413340 events, 155234606 bytes (41.33 events, 15523.46 bytes a set); journal 30078 rows, 310777905 bytes (31077.79 a set)
+    frames with an ASK      14342 events   147738843 bytes     3.47 % of events  95.17 % of bytes
+    other frames             4330 events      134128 bytes     1.05 % of events   0.09 % of bytes
+    ticks                   48000 events      864000 bytes    11.61 % of events   0.56 % of bytes
+    link up                     9 events         414 bytes     0.00 % of events   0.00 % of bytes
+    takes                   51042 events      255210 bytes    12.35 % of events   0.16 % of bytes
+    listens                     1 events           5 bytes     0.00 % of events   0.00 % of bytes
+    reads                      34 events         362 bytes     0.01 % of events   0.00 % of bytes
+    opens                       6 events          81 bytes     0.00 % of events   0.00 % of bytes
+    digests                206670 events     3720060 bytes    50.00 % of events   2.40 % of bytes
+    Raft facts              70252 events     2386514 bytes    17.00 % of events   1.54 % of bytes
+    bytes sent              18654 events      134881 bytes     4.51 % of events   0.09 % of bytes
+    server 0: 83191 inputs, 83191 digests, tape 106176743 bytes (ask frames 103212929), journal 103592635 bytes in 10026 rows
+    server 1: 70380 inputs, 70380 digests, tape 46943749 bytes (ask frames 44422828), journal 103592635 bytes in 10026 rows
+    server 2: 53099 inputs, 53099 digests, tape 2114114 bytes (ask frames 103086), journal 103592635 bytes in 10026 rows
+  reads and drains: 34 reads and 0 drains, 362 bytes; 0.01 % of events, 0.00 % of bytes
+  a listener that comes late, server 0 (NOTES 52):
+    first picture: 18 calls, 36 events with their digests, 510 bytes; by kind listens 1, reads 17; buffers asked for 1114112 bytes
+    a full pass: 19 calls, 38 events with their digests, 533 bytes; by kind takes 2, reads 17; buffers asked for 1114112 bytes
+    the resource holds 100 rows of 10240 bytes, 1024000 bytes of values, so a pass in buffers of 65536 bytes takes at least 16 reads
+
+  seed 1 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 1 B2: met; tape bytes outside the ask frames, an input: 35.63 then 35.63, 35.82 then 35.82, 37.87 then 37.87
+  seed 1 B3 small: MISSED; tape 10004419 and journal 6517905 bytes, tape plus journal 2.53 times the journal (bar 2); the tape is 60.55 % of the two; by server 3.17, 2.51, 1.93 (recorded, not judged)
+  seed 1 B3 big: met; tape 155234606 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.31 % of the two; by server 2.02, 1.45, 1.02 (recorded, not judged)
+  seed 1 B4 small: met; inputs 83159, 70380, 53099, digests 83159, 70380, 53099
+  seed 1 B4 big: met; inputs 83191, 70380, 53099, digests 83191, 70380, 53099
+  seed 1 against none: no bar lost
+  seed 2 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 2 B2: met; tape bytes outside the ask frames, an input: 36.70 then 36.70, 35.82 then 35.82, 36.07 then 36.07
+  seed 2 B3 small: MISSED; tape 10033396 and journal 6517905 bytes, tape plus journal 2.54 times the journal (bar 2); the tape is 60.62 % of the two; by server 2.62, 2.51, 2.49 (recorded, not judged)
+  seed 2 B3 big: met; tape 155263583 and journal 310777905 bytes, tape plus journal 1.50 times the journal (bar 2); the tape is 33.32 % of the two; by server 1.59, 1.45, 1.45 (recorded, not judged)
+  seed 2 B4 small: met; inputs 68508, 70390, 68987, digests 68508, 70390, 68987
+  seed 2 B4 big: met; inputs 68540, 70390, 68987, digests 68540, 70390, 68987
+  seed 2 against none: no bar lost
+  seed 3 B1: met; mean bytes of a kind 18 or 21 event: 33.97 then 33.97; by server 33.97 then 33.97, 33.97 then 33.97, 33.97 then 33.97
+  seed 3 B2: met; tape bytes outside the ask frames, an input: 36.35 then 36.35, 36.66 then 36.66, 37.07 then 37.07
+  seed 3 B3 small: MISSED; tape 8815917 and journal 6517905 bytes, tape plus journal 2.35 times the journal (bar 2); the tape is 57.49 % of the two; by server 2.64, 2.46, 1.96 (recorded, not judged)
+  seed 3 B3 big: met; tape 110439802 and journal 310777905 bytes, tape plus journal 1.36 times the journal (bar 2); the tape is 26.22 % of the two; by server 1.59, 1.45, 1.02 (recorded, not judged)
+  seed 3 B4 small: met; inputs 70308, 65997, 56196, digests 70308, 65997, 56196
+  seed 3 B4 big: met; inputs 70340, 65997, 56196, digests 70340, 65997, 56196
+  seed 3 against none: no bar lost
+
+NOTES 52: no bar met with no listener is lost with one, so by the page's rule it closes with input-recorder.6 as written.
+ok pins: 45 of 54 bar readings met
