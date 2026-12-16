@@ -28,7 +28,10 @@
 //! hand-ins at a drop and E9's at a loss. A hand-in is written here by
 //! hand too, as SHAPES 10.2's bytes, with `wire`'s writers. Step D3 adds
 //! `retry` behind a live call: E2's rule with E3's end of the run, which
-//! asks are behind, and the run gone at E5's drop and at E9's loss.
+//! asks are behind, and the run gone at E5's drop and at E9's loss. The
+//! server's S6, its kernel half, adds to E13's listener table a row's
+//! bytes before and the rows a take gives to read again (SHAPES 10.6 field
+//! 5, 10.3 kind 8), in that table, so the list of tables is as it was.
 //!
 //! Stage M's M2 and M3 add the deriver's design's kernel rows (its 5.4), a
 //! deriver's marked writes and bare marks through the same door. Their
@@ -1450,15 +1453,22 @@ fn noted(b: &Bench) -> Vec<Noted> {
 }
 
 /// `Ok` when the last take handed on exactly `wanted`, whether something
-/// listened is `listened`, and the arena holds exactly the notices' bytes.
+/// listened is `listened`, each notice with bit 2 has its bytes before,
+/// and the arena holds exactly the bytes of the notices, of their bytes
+/// before and of the rows to read again.
 fn want_taken(b: &Bench, wanted: &[Noted], listened: bool, what: &str) -> Result<(), String> {
     let got = noted(b);
     want(got == wanted, &format!("{what}: the take handed on {got:?}"))?;
     let listener = b.fx.listened;
     want(listener == listened, &format!("{what}: the take says something listened: {listener}"))?;
-    let carried: u32 = b.fx.notices.iter().filter_map(|n| n.bytes.map(|s| s.len)).sum();
+    let firsts = b.fx.notices.iter().filter(|n| n.before()).count();
+    let befores = b.fx.before.len();
+    want(firsts == befores, &format!("{what}: {firsts} notices with bit 2, {befores} bytes before"))?;
+    let carried: u32 = b.fx.notices.iter().filter_map(|n| n.bytes.map(|s| s.len)).sum::<u32>()
+        + b.fx.before.iter().map(|s| s.len).sum::<u32>()
+        + b.fx.again.iter().filter_map(|a| a.before.map(|(_, s)| s.len)).sum::<u32>();
     let arena = b.fx.arena.len();
-    want(ix(carried) == arena, &format!("{what}: the arena holds {arena} bytes, the notices carry {carried}"))
+    want(ix(carried) == arena, &format!("{what}: the arena holds {arena} bytes, the take's spans {carried}"))
 }
 
 /// E13, the take with nothing listening (CP5). The take hands on each
@@ -1505,15 +1515,24 @@ fn take_table(b: &mut Bench) -> Result<(), String> {
 /// While something listens, a notice carries the row's bytes after its
 /// record, a long row's among them, unless the record left the row as it
 /// was or took it out; and the take says whether something listened in the
-/// window it closed.
+/// window it closed. A row's first notice in a take, while something
+/// listens, has bit 2 and the row as the last take left it, or no row
+/// (SHAPES 10.6 field 5). At a take something listens to whose window had
+/// nothing listening at some moment since the take before, the take gives
+/// each row the window's notices named, once, in row number order, as the
+/// last take left it, in place of the notices (SHAPES 10.3 kind 8): the
+/// take that turns listening on, and one after listening went off and came
+/// back. The take that turns it off gives notices, and a key removed and
+/// set again keeps its row number.
 fn listen_table(b: &mut Bench) -> Result<(), String> {
     let (set, cut) = (Type::Update.code(), Type::Remove.code());
-    let (same, gone) = (kernel::Notice::SAME, kernel::Notice::GONE);
+    let (first, same, gone) = (kernel::Notice::BEFORE, kernel::Notice::SAME, kernel::Notice::GONE);
     b.step(Input::Listen(true));
     apply(b, 1, 1, &[]);
     apply(b, 2, 1, &batch(1, 1, &[Rec::Set("x", &[], obj(&[("a", 1)]))]));
     b.step(Input::Take);
-    want_taken(b, &[(set, 0, 1, None)], false, "the window open at the listen")?;
+    want_taken(b, &[], false, "the window open at the listen")?;
+    want_reread(b, &[], &[(0, None)], "the window open at the listen")?;
     let recs = [
         Rec::Set("x", &["a"], Value::Int(2)),
         Rec::Set("x", &["a"], Value::Int(2)),
@@ -1524,20 +1543,54 @@ fn listen_table(b: &mut Bench) -> Result<(), String> {
     apply(b, 3, 1, &batch(1, 2, &recs));
     b.step(Input::Take);
     let wanted = [
-        (set, 0, 2, Some(bytes(&obj(&[("a", 2)])))),
+        (set | first, 0, 2, Some(bytes(&obj(&[("a", 2)])))),
         (set | same, 0, 3, None),
-        (set, 1, 4, Some(bytes(&wide(Value::Int(1), Value::Int(2))))),
+        (set | first, 1, 4, Some(bytes(&wide(Value::Int(1), Value::Int(2))))),
         (cut | gone, 0, 5, None),
         (set, 1, 6, Some(bytes(&wide(Value::Int(3), Value::Int(2))))),
     ];
     want_taken(b, &wanted, true, "the first window with a listener")?;
+    want_reread(b, &[Some(bytes(&obj(&[("a", 1)]))), None], &[], "the first window with a listener")?;
+    // Off and on again between two takes: some of the window's records
+    // could have been applied while nothing listened.
     b.step(Input::Listen(false));
-    apply(b, 4, 1, &batch(1, 7, &[Rec::Set("x", &[], Value::Int(1))]));
+    apply(b, 4, 1, &batch(1, 7, &[Rec::Set("y", &[], Value::Int(8)), Rec::Set("z", &[], Value::Int(1))]));
+    b.step(Input::Listen(true));
+    apply(b, 5, 1, &batch(1, 9, &[Rec::Set("x", &[], Value::Int(4)), Rec::Remove("x", &[])]));
     b.step(Input::Take);
-    want_taken(b, &[(set, 0, 7, Some(bytes(&Value::Int(1))))], true, "the window open when the listener left")?;
-    apply(b, 5, 1, &batch(1, 8, &[Rec::Set("x", &[], Value::Int(2))]));
+    want_taken(b, &[], true, "the window listening went off and came back in")?;
+    let y = bytes(&wide(Value::Int(3), Value::Int(2)));
+    want_reread(b, &[], &[(0, None), (1, Some((6, y))), (2, None)], "the window listening went off and came back in")?;
+    b.step(Input::Listen(false));
+    apply(b, 6, 1, &batch(1, 11, &[Rec::Set("x", &[], Value::Int(1))]));
     b.step(Input::Take);
-    want_taken(b, &[(set, 0, 8, None)], false, "the window after the listener left")
+    let wanted = [(set | first, 0, 11, Some(bytes(&Value::Int(1))))];
+    want_taken(b, &wanted, true, "the window open when the listener left")?;
+    want_reread(b, &[None], &[], "the window open when the listener left")?;
+    apply(b, 7, 1, &batch(1, 12, &[Rec::Set("x", &[], Value::Int(2))]));
+    b.step(Input::Take);
+    want_taken(b, &[(set, 0, 12, None)], false, "the window after the listener left")?;
+    want_reread(b, &[], &[], "the window after the listener left")?;
+    b.step(Input::Listen(true));
+    b.step(Input::Take);
+    want_taken(b, &[], false, "an empty window that turns listening on")?;
+    want_reread(b, &[], &[], "an empty window that turns listening on")
+}
+
+/// A row a take gave to read again: its row number, and the sequence of
+/// its version and its bytes as the take before left it, or none when it
+/// was not there.
+type Reread = (u32, Option<(u64, Vec<u8>)>);
+
+/// `Ok` when the last take gave exactly `before` as the bytes before of
+/// its notices with bit 2, in order, none for no row, and `again` as its
+/// rows to read again.
+fn want_reread(b: &Bench, before: &[Option<Vec<u8>>], again: &[Reread], what: &str) -> Result<(), String> {
+    let bytes = |s: kernel::Span| b.fx.arena[ix(s.at)..ix(s.at) + ix(s.len)].to_vec();
+    let got: Vec<_> = b.fx.before.iter().map(|s| (s.len > 0).then(|| bytes(*s))).collect();
+    want(got == before, &format!("{what}: the bytes before are {got:?}"))?;
+    let got: Vec<Reread> = b.fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v.seq(), bytes(s))))).collect();
+    want(got == again, &format!("{what}: the rows to read again are {got:?}"))
 }
 
 /// A row as a read shows it: its name, its row number, the sequence of

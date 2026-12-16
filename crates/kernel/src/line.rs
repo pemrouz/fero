@@ -32,6 +32,12 @@
 //! As built at S7b (server/DESIGN.md 2.9, as built at S7b): a hand-in of
 //! group "none" is a root call's end, read strictly and answered at once
 //! on the call's link; a close drops the root calls Node keeps.
+//!
+//! As built at S6's kernel half (crates/kernel/DESIGN.md 6, "The server's
+//! S6, its kernel half"): a notice with bit 2 carries, after its bytes, the
+//! row as the last take left it, or the byte 0 for no row (SHAPES 10.6
+//! field 5); and a group whose take gives rows to read again gives one
+//! kind 8 item in place of its notices (SHAPES 10.3).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -46,14 +52,17 @@ use wire::version::put_position;
 use wire::Reader;
 
 use crate::chunks::Chunks;
+use crate::effect::Span;
 use crate::input::Input;
 use crate::node::{made, resource_id, Node, NodeOut, Resource, LOCAL, SPLIT};
 use crate::route::{reason, said, LAYOUT};
 
-/// SHAPES 10.3's item kinds Node makes at S3b, and kind 9 since S5a.
+/// SHAPES 10.3's item kinds Node makes at S3b, kind 9 since S5a and kind
+/// 8 since S6's kernel half.
 const CALL: u8 = 2;
 const LEADERSHIP: u8 = 3;
 const NOTICES: u8 = 7;
+const AGAIN: u8 = 8;
 pub(crate) const ANSWERS: u8 = 9;
 const OPENED: u8 = 10;
 
@@ -537,18 +546,50 @@ impl Node {
                     self.going.push((number, c.reply.link, c.reply.ask, msg));
                 }
                 let fx = &self.fx;
+                let group = h.g.opts().group;
+                let span = |s: Span| &fx.arena[ix(s.at)..ix(s.at) + ix(s.len)];
+                // Kind 8 in place of the notices, at a take something
+                // listens to whose window had nothing listening at some
+                // moment since the take before: each row, once, in row
+                // number order, as `data` was last told it (SHAPES 10.3).
+                if !fx.again.is_empty() {
+                    item(&mut items, AGAIN, |b| {
+                        put_group(b, &r.id, group);
+                        for a in &fx.again {
+                            put_varint(b, u64::from(a.row));
+                            match a.before {
+                                Some((version, s)) => {
+                                    b.push(1);
+                                    put_position(b, version);
+                                    b.extend_from_slice(span(s));
+                                }
+                                None => b.push(0),
+                            }
+                        }
+                    });
+                }
                 if fx.notices.is_empty() {
                     continue;
                 }
-                let group = h.g.opts().group;
                 item(&mut items, NOTICES, |b| {
                     put_group(b, &r.id, group);
+                    let mut before = fx.before.iter();
                     for n in &fx.notices {
                         b.push(n.flags);
                         put_varint(b, u64::from(n.row));
                         put_position(b, n.version);
                         if let Some(s) = n.bytes {
-                            b.extend_from_slice(&fx.arena[ix(s.at)..ix(s.at) + ix(s.len)]);
+                            b.extend_from_slice(span(s));
+                        }
+                        // Field 5: the row as the last take left it, or
+                        // the byte 0, no value's tag, when it was not there.
+                        if n.before() {
+                            let s = *before.next().expect("kernel: a notice with bit 2 has its bytes before");
+                            if s.len == 0 {
+                                b.push(0);
+                            } else {
+                                b.extend_from_slice(span(s));
+                            }
                         }
                     }
                 });

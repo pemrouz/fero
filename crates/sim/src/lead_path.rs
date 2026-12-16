@@ -1252,7 +1252,7 @@ impl ModelPath {
         // @rule row-store.4: a notice carries the row's bytes only while
         // something listens.
         let bytes = (self.listening && !remove && !same).then(|| pl.bytes.clone());
-        self.window.push(Notice { row: p, version: pl.va, remove, same, bytes });
+        self.window.push(Notice { row: p, version: pl.va, remove, same, bytes, before: None });
     }
 
     /// A new key takes a place: a free one if the free list holds one, else
@@ -1649,7 +1649,8 @@ impl Path for ModelPath {
             .filter_map(|id| self.calls.get(id))
             .map(|r| CallUp { ask: r.ask.clone(), group: self.group, term: lt })
             .collect();
-        let t = Taken { notices: core::mem::take(&mut self.window), listened: self.listening, calls };
+        let t =
+            Taken { notices: core::mem::take(&mut self.window), listened: self.listening, again: Vec::new(), calls };
         // @rule row-store.4: a listener's switch takes effect at the take.
         if let Some(on) = self.listen_next.take() {
             self.listening = on;

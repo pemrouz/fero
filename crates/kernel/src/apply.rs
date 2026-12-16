@@ -443,15 +443,20 @@ impl Rows<'_> {
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
-        let (row, folded) = match to {
+        let (row, folded, made) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
                 // Only a record that can move the row saves it: a whole set,
                 // or any change on a row there.
-                if whole_set || p.here_applied() {
+                let was = p.here_applied();
+                if whole_set || was {
                     self.window.save(p, self.big);
                 }
                 let folded = fold(p, self.big, self.fold, path, value, v);
+                // A row that came or went moves the window's count.
+                if p.here_applied() != was {
+                    self.window.moved(!was);
+                }
                 // Bytes may sit in the value: a whole-row set's or a whole
                 // remove's say alone, a field change adds to what was.
                 p.set_bytes_applied(if whole { bytes } else { bytes || p.bytes_applied() });
@@ -463,7 +468,7 @@ impl Rows<'_> {
                 if p.end() <= v {
                     p.set_end(p.applied(), p.here_applied());
                 }
-                (r, folded)
+                (r, folded, false)
             }
             To::Overlay(o) => {
                 // The key leaves the overlay for a place of its own, with
@@ -481,7 +486,7 @@ impl Rows<'_> {
                 touch!(self, places, 0);
                 touch!(self, index, 0);
                 touch!(self, overlay, 0);
-                (r, Folded::Moved { same: false })
+                (r, Folded::Moved { same: false }, true)
             }
             To::New(hole) => {
                 let Some(value) = value.filter(|_| whole_set) else { return false };
@@ -495,7 +500,7 @@ impl Rows<'_> {
                 }
                 touch!(self, places, 0);
                 touch!(self, index, 0);
-                (r, Folded::Moved { same: false })
+                (r, Folded::Moved { same: false }, true)
             }
         };
         #[cfg(feature = "tally")]
@@ -508,7 +513,7 @@ impl Rows<'_> {
         // there.
         let gone = !p.here_applied();
         let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
-        self.window.notice(p, self.big, row, flags)
+        self.window.notice(p, self.big, row, flags, made)
     }
 }
 

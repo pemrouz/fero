@@ -148,7 +148,7 @@ impl Group {
             Input::Gained { term, tail } => self.gained(c, term, tail),
             Input::Lost => self.lost(c, fx),
             Input::Cut { from } => self.cut(from),
-            Input::Take => self.take(fx),
+            Input::Take => self.take(c, fx),
             Input::Listen(on) => self.listen(on),
             Input::Lapsed { session } => self.lapses.feed(session),
         }
@@ -172,11 +172,12 @@ impl Group {
         self.calls.committed(&self.tail, fx);
     }
 
-    /// E13: the take (`window.rs`): the window handed on, and the reads
-    /// as of the applied state from now. Each call taken since the last
-    /// take and still running goes up (`calls.rs`).
-    fn take(&mut self, fx: &mut Effects) {
-        self.window.take(fx);
+    /// E13: the take (`window.rs`): the window handed on, or its rows to
+    /// read again, and the reads as of the applied state from now. Each
+    /// call taken since the last take and still running goes up
+    /// (`calls.rs`).
+    fn take(&mut self, c: &Chunks, fx: &mut Effects) {
+        self.window.take(c, fx);
         self.calls.take(self.term, fx);
         self.taken = self.applied;
     }

@@ -14,8 +14,8 @@
 //! time, all 0.
 //!
 //! Most views show the rows as applied now. The reads ([`Group::read`],
-//! [`Group::read_pass`], [`Group::key_at`]) show them as of the last take
-//! instead: a row the open window changed is read from its saved copy, and
+//! [`Group::read_pass`], [`Group::key_at`], [`Group::count`]) show them as
+//! of the last take instead: a row the open window changed is read from its saved copy, and
 //! a row the window made is not there yet (`row-store.3`, `window.rs`).
 
 use alloc::vec::Vec;
@@ -290,6 +290,13 @@ impl Group {
             }
         }
         None
+    }
+
+    /// How many rows were there as of the last take (SHAPES 10.1 call 6,
+    /// form 4): the window keeps the count, so it costs no pass.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.window.count()
     }
 
     /// A row's key by its row number, as of the last take: the key of a

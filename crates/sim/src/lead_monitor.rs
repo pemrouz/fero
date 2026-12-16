@@ -691,6 +691,17 @@ impl Watch {
         }
     }
 
+    /// `mirror`: a notice's bytes before (SHAPES 10.6 field 5) against the
+    /// listener's mirror of its row as the last take left it. It counts
+    /// nothing, so the lines a run prints are as they were.
+    pub fn mirror_before(&self, server: u32, group: u32, index: u64, row: u32, same: bool) {
+        assert!(
+            same,
+            "monitor: mirror: server {server} group {group} at the take of index {index}: row {row}'s bytes before \
+             are not the mirror's row"
+        );
+    }
+
     /// `calls`: a record of a call's run committed in its own group. At most
     /// one run of a call may have one (there is no retry in slice 1).
     pub fn call_record(&mut self, group: u32, index: u64, call: CallId, run: (u32, u64)) {

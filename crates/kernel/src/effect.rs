@@ -61,12 +61,13 @@ pub struct Span {
 }
 
 /// A notice: the kernel applied a record to a row (SHAPES 10.6). It names
-/// the row by its row number, never by its key.
+/// the row by its row number, never by its key. With bit 2, its row's
+/// bytes before are the next span of [`Effects::before`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {
-    /// SHAPES 10.6 field 1: bits 0 to 1 the change type, bit 3 set when
-    /// the record left the row as it was, bit 5 set when it took the row
-    /// out.
+    /// SHAPES 10.6 field 1: bits 0 to 1 the change type, bit 2 set when
+    /// the row's bytes before follow, bit 3 set when the record left the
+    /// row as it was, bit 5 set when it took the row out.
     pub flags: u8,
     /// The row's place in the row store.
     pub row: u32,
@@ -81,6 +82,9 @@ pub struct Notice {
 impl Notice {
     /// Bits 0 to 1 of the flags: the change type, as SHAPES 5.1 codes it.
     pub const TYPE: u8 = 0b11;
+    /// Bit 2 of the flags: the row's bytes before follow (SHAPES 10.6
+    /// field 5), on a row's first notice in a take while something listens.
+    pub const BEFORE: u8 = 1 << 2;
     /// Bit 3 of the flags: the record left the row as it was.
     pub const SAME: u8 = 1 << 3;
     /// Bit 5 of the flags: the record took the row out, a whole remove of
@@ -100,6 +104,24 @@ impl Notice {
     pub fn same(&self) -> bool {
         self.flags & Notice::SAME != 0
     }
+
+    /// Whether the row's bytes before follow: the notice takes the next
+    /// span of [`Effects::before`].
+    #[must_use]
+    pub fn before(&self) -> bool {
+        self.flags & Notice::BEFORE != 0
+    }
+}
+
+/// A row a take names again (SHAPES 10.3 kind 8): its row number, and
+/// the row as the take before left it, its version and where its bytes
+/// are in [`Effects::arena`], or none when it was not there then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Again {
+    /// The row's place in the row store.
+    pub row: u32,
+    /// The row as the take before left it, or none when it was not there.
+    pub before: Option<(Version, Span)>,
 }
 
 /// A call handed up at a take (SHAPES 10.3 kind 2): the reply token of the
@@ -192,12 +214,22 @@ pub struct Effects {
     /// call. A caller that keeps what a take gave swaps it out, as it does
     /// the batch, and leaves a buffer of its own in its place.
     pub notices: Vec<Notice>,
-    /// The bytes the notices' spans point into.
+    /// The bytes the notices' spans point into, and the read-again rows'.
     pub arena: Vec<u8>,
+    /// With a `Take`: the bytes before of each notice with bit 2, in the
+    /// notices' order, in the arena; a span of length 0 says the row was
+    /// not there (SHAPES 10.6 field 5). The take swaps it with the
+    /// window's own, as it does the notices.
+    pub before: Vec<Span>,
+    /// With a `Take` something listens to whose window had nothing
+    /// listening at some moment since the take before: each row the
+    /// window's notices named, once, in row number order, in place of the
+    /// notices, which are then empty (SHAPES 10.3 kind 8).
+    pub again: Vec<Again>,
     /// Calls a `Take` hands up.
     pub calls: Vec<CallUp>,
-    /// With a `Take`: whether the notices carry bytes, since something
-    /// listened in the window.
+    /// With a `Take`: whether something listened in the window taken, so
+    /// its notices carry bytes.
     pub listened: bool,
     /// With an `Apply`: how many notices it made.
     pub made: u32,
@@ -226,6 +258,8 @@ impl Effects {
         self.batch.clear();
         self.notices.clear();
         self.arena.clear();
+        self.before.clear();
+        self.again.clear();
         self.calls.clear();
         self.listened = false;
         self.made = 0;

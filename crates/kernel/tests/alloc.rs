@@ -648,13 +648,15 @@ mod room {
         }
 
         /// The room of the group's buffers and the caller's that go round:
-        /// the free list's, the log's and the effects', the notices and
-        /// their bytes among them.
+        /// the free list's, the log's and the effects', the notices, their
+        /// bytes before, the rows to read again and their bytes among them.
         fn room(&self) -> u64 {
             let cap = |n: usize| u64::try_from(n).unwrap();
             let free: u64 = self.free.iter().map(|b| cap(b.capacity())).sum();
             let log: u64 = self.log.iter().map(|(_, b)| cap(b.capacity())).sum();
-            let notices = cap(self.fx.notices.capacity()) * cap(size_of::<kernel::Notice>());
+            let notices = cap(self.fx.notices.capacity()) * cap(size_of::<kernel::Notice>())
+                + cap(self.fx.before.capacity()) * cap(size_of::<kernel::Span>())
+                + cap(self.fx.again.capacity()) * cap(size_of::<kernel::Again>());
             let fx = cap(self.fx.answers.capacity()) * 64 + cap(self.fx.batch.capacity());
             let calls = cap(self.fx.calls.capacity()) * cap(size_of::<kernel::CallUp>());
             let hands = cap(self.fx.hands.capacity()) * cap(size_of::<kernel::HandAnswer>());

@@ -98,7 +98,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
+use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply, Span};
 use wire::ask::{put_ask_write, AskParts, Item};
 use wire::change::{Step, Type};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
@@ -599,7 +599,17 @@ impl Path for KernelPath {
     fn take(&mut self) -> Taken {
         self.arm();
         self.step(Input::Take);
-        let notices = self.fx.notices.iter().map(|n| notice(n, &self.fx.arena)).collect();
+        let (fx, mut before) = (&self.fx, self.fx.before.iter());
+        let bytes = |s: Span| fx.arena[ix(s.at)..ix(s.at) + ix(s.len)].to_vec();
+        let notices = fx
+            .notices
+            .iter()
+            .map(|n| {
+                let b = n.before().then(|| bytes(*before.next().expect("the kernel's path: bit 2 has bytes before")));
+                Notice { before: b, ..notice(n, &fx.arena) }
+            })
+            .collect();
+        let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (version_from(v), bytes(s))))).collect();
         // Each call handed up, as the world's: the ask the kernel took,
         // found again by its reply token, this group and the term.
         let calls = self
@@ -611,7 +621,7 @@ impl Path for KernelPath {
                 CallUp { ask: ask.clone(), group: self.group, term: c.term }
             })
             .collect();
-        Taken { notices, listened: self.fx.listened, calls }
+        Taken { notices, listened: self.fx.listened, again, calls }
     }
 
     fn taken(&self) -> u64 {
@@ -735,6 +745,8 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
         (BATCH, "a batch", !fx.batch.is_empty()),
         (TAKE, "notices", !fx.notices.is_empty()),
         (TAKE, "notice bytes", !fx.arena.is_empty()),
+        (TAKE, "bytes before", !fx.before.is_empty()),
+        (TAKE, "rows to read again", !fx.again.is_empty()),
         (TAKE, "calls handed up", !fx.calls.is_empty()),
         (TAKE, "a listener's flag", fx.listened),
         (MADE, "a count of notices made", fx.made != 0),
@@ -911,7 +923,7 @@ fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
         let at = ix(s.at);
         arena[at..at + ix(s.len)].to_vec()
     });
-    Notice { row: n.row, version: version_from(n.version), remove: n.removed(), same: n.same(), bytes }
+    Notice { row: n.row, version: version_from(n.version), remove: n.removed(), same: n.same(), bytes, before: None }
 }
 
 /// What the group counted, as the world's tally. The free list's two
@@ -1145,7 +1157,7 @@ mod tests {
         let reply = Reply { link: 1, tag: 2, ask: 3, session: 4 };
         let v = wire::Version::new(0, 1).expect("a version");
         type Fill = fn(&mut Effects, Reply, wire::Version);
-        let parts: [(&str, u8, Fill); 11] = [
+        let parts: [(&str, u8, Fill); 13] = [
             ("answers", ANSWERS, |fx, reply, _| {
                 let a = kernel::Answer {
                     reply,
@@ -1164,6 +1176,8 @@ mod tests {
             ("a batch", BATCH, |fx, _, _| fx.batch.push(1)),
             ("notices", TAKE, |fx, _, v| fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, bytes: None })),
             ("notice bytes", TAKE, |fx, _, _| fx.arena.push(1)),
+            ("bytes before", TAKE, |fx, _, _| fx.before.push(Span { at: 0, len: 0 })),
+            ("rows to read again", TAKE, |fx, _, _| fx.again.push(kernel::Again { row: 0, before: None })),
             ("calls handed up", TAKE, |fx, reply, _| fx.calls.push(kernel::CallUp { reply, term: 1 })),
             ("a listener's flag", TAKE, |fx, _, _| fx.listened = true),
             ("a count of notices made", MADE, |fx, _, _| fx.made = 1),

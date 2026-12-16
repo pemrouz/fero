@@ -174,7 +174,7 @@ pub use big::Big;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
-pub use effect::{Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
+pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;

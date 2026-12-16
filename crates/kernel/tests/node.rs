@@ -98,8 +98,8 @@ use std::path::Path;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE,
-    ENDED, WRONG_PROJECT,
+    resource_id, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Tape,
+    BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
 use wire::ask::{
@@ -1543,8 +1543,68 @@ fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
     t.fact(0, Fact::Apply { entry: Entry { index: 2, term: 1, data: &batch }, first: 2 });
     let mut two = Vec::new();
     put_value(&mut two, &Value::Int(2));
-    let notice = [group_bytes(0), vec![0, 0], position(2), two].concat();
+    // The row's first notice in the take has bit 2, and after its bytes
+    // the row as the last take left it (SHAPES 10.6 field 5).
+    let notice = [group_bytes(0), vec![Notice::BEFORE, 0], position(2), two, value].concat();
     assert_eq!(items(&t.take(1 << 16)), [(7, notice)]);
+    t.done();
+}
+
+/// S6's kernel half (crates/kernel/DESIGN.md 6): while something listens,
+/// a row's first notice in a take has bit 2 and, after its bytes, the row
+/// as the last take left it, or the byte 0 for a row made in the take; its
+/// later notices in the take have neither. A take after listening went off
+/// and came back gives one kind 8 item in place of the group's notices:
+/// each row they named, once, in row number order, with the version and
+/// bytes of the last take, or 0 for no row (SHAPES 10.3, 10.6). The take
+/// after it gives notices again.
+#[test]
+fn n_wake_a_row_s_first_notice_brings_its_bytes_before_and_listening_off_and_on_reads_again() {
+    let mut t = applied();
+    t.take(1 << 16);
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+    assert!(items(&t.take(1 << 16)).iter().all(|i| i.0 != 8), "nothing changed in the window: no kind 8");
+    let int = |n: i32| {
+        let mut b = Vec::new();
+        put_value(&mut b, &Value::Int(n));
+        b
+    };
+    let g0 = group_bytes(0);
+    // Row 0 is there as of the last take; row "s", row 1, is made.
+    assert_eq!(t.send(1, &[W { value: 2, ..w(1, 0, 2) }, W { row: "s", value: 3, ..w(2, 0, 3) }]), []);
+    t.commit_all(2);
+    assert_eq!(t.send(1, &[W { value: 4, ..w(3, 0, 4) }]), []);
+    t.commit_all(3);
+    let b = Notice::BEFORE;
+    let notices = [
+        &g0[..],
+        &[b, 0],
+        &position(2),
+        &int(2),
+        &int(1),
+        &[b, 1],
+        &position(3),
+        &int(3),
+        &[0],
+        &[0, 0],
+        &position(4),
+        &int(4),
+    ]
+    .concat();
+    assert_eq!(items(&t.take(1 << 16)), [(7, notices)]);
+    // Off and on again between two takes: some of the window's records
+    // may have been applied while nothing listened.
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: false, fields: &[0] }));
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+    let made = W { row: "t", value: 7, ..w(4, 0, 5) };
+    assert_eq!(t.send(1, &[made, W { row: "s", value: 6, ..w(5, 0, 6) }, W { value: 5, ..w(6, 0, 7) }]), []);
+    t.commit_all(4);
+    let again = [&g0[..], &[0, 1], &position(4), &int(4), &[1, 1], &position(3), &int(3), &[2, 0]].concat();
+    assert_eq!(items(&t.take(1 << 16)), [(8, again)], "rows 0 to 2, each once, as the last take left them");
+    assert_eq!(t.send(1, &[W { value: 8, ..w(7, 0, 8) }]), []);
+    t.commit_all(5);
+    let notice = [&g0[..], &[b, 0], &position(8), &int(8), &int(5)].concat();
+    assert_eq!(items(&t.take(1 << 16)), [(7, notice)], "notices again, from the rows as the kind 8 take left them");
     t.done();
 }
 
@@ -2282,7 +2342,12 @@ fn r18_a_listen_switches_both_groups() {
     let got = items(&t.take(1 << 16));
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].0, &got[0].1[..18]), (7, &group_bytes(1)[..]));
-    assert!(got[0].1.ends_with(&two), "group 1's notice carries its bytes");
+    let mut one = Vec::new();
+    put_value(&mut one, &Value::Int(1));
+    assert!(
+        got[0].1.ends_with(&[two, one].concat()),
+        "group 1's notice carries its bytes, then the row as the last take left it"
+    );
     t.done();
 }
 
@@ -4488,7 +4553,9 @@ fn n_fresh_a_point_on_a_leader_is_reached() {
 #[test]
 fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
     // An entry with a batch applied in the step that reaches the point: its
-    // notices go up in the same take, before kind 12.
+    // notices go up in the same take, before kind 12. This take turns
+    // listening on, so its rows go up to read again, as kind 8, in place of
+    // the notices (SHAPES 10.3), and before kind 12 too.
     let mut t = followed();
     t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
     t.fresh();
@@ -4501,8 +4568,9 @@ fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
     t.fact(0, Fact::Appended { index: 1, term: 2 });
     t.fact(0, Fact::Committed { index: 1 });
     t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 2, data: &batch }, first: 1 });
-    let kinds: Vec<u8> = items(&t.take(1 << 16)).iter().map(|i| i.0).filter(|k| *k == 7 || *k == 12).collect();
-    assert_eq!(kinds, [7, 12]);
+    let kinds: Vec<u8> =
+        items(&t.take(1 << 16)).iter().map(|i| i.0).filter(|k| (7..=8).contains(k) || *k == 12).collect();
+    assert_eq!(kinds, [8, 12]);
 }
 
 #[test]

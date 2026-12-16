@@ -5,6 +5,14 @@
 //! - a take hands on the window's notices, each with its flags, row and
 //!   version, and with its row's bytes while something listens; a listener
 //!   comes or goes at the next take (`row-store.4`);
+//! - since the server's S6 (DESIGN 6, "The server's S6, its kernel
+//!   half"), a row's first notice in a take while something listens
+//!   carries the row as the last take left it (bit 2, field 5); a take
+//!   something listens to whose window had nothing listening at some
+//!   moment since the take before gives each row its notices named, once,
+//!   to read again, in their place (kind 8); a key removed and added again
+//!   in one take keeps its row number; and the count of rows there as of
+//!   the last take (call 6, form 4);
 //! - a read between takes, by key, by row number or as a full pass, shows
 //!   each row as the last take left it, not as the apply has made it since
 //!   (`row-store.3`), long rows and rows made or removed since included;
@@ -14,7 +22,7 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
 use wire::batch::{begin, seal, Head};
@@ -53,8 +61,25 @@ fn key_bytes(k: u32) -> Vec<u8> {
     out
 }
 
-/// A notice as a test reads it: its flags, row, version and bytes.
-type Noted = (u8, u32, Version, Option<Vec<u8>>);
+/// A notice as a test reads it: its flags, row, version and bytes, and
+/// with bit 2 its row's bytes before, empty for no row.
+type Noted = (u8, u32, Version, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// A row a take gives to read again: its number, and its version and
+/// bytes as the take before left it, or none.
+type Reread = (u32, Option<Row>);
+
+/// A row as a read gives it: its version and bytes.
+type Row = (Version, Vec<u8>);
+
+/// What a take gave: its notices, whether something listened in its
+/// window, and its rows to read again.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Took {
+    notices: Vec<Noted>,
+    listened: bool,
+    again: Vec<Reread>,
+}
 
 /// One record: an update (a whole-row set when its path is empty) or a
 /// remove (a whole row's when its path is empty), on key `k`.
@@ -116,15 +141,32 @@ impl Run {
         self.fx.made
     }
 
-    /// A take: each notice's flags, row, version and bytes, and whether
-    /// something listened.
-    fn take(&mut self) -> (Vec<Noted>, bool) {
+    /// A take: each notice's flags, row, version, bytes and bytes
+    /// before, whether something listened, and the rows to read again.
+    /// Each notice with bit 2 takes the next span of bytes before, and
+    /// there is one such span a notice with bit 2.
+    fn take(&mut self) -> Took {
         self.g.step(&mut self.c, Input::Take, &mut self.fx);
-        let arena = &self.fx.arena;
-        let span = |at: u32, len: u32| usize::try_from(at).unwrap()..usize::try_from(at + len).unwrap();
-        let bytes = |n: &Notice| n.bytes.map(|s| arena[span(s.at, s.len)].to_vec());
-        let notices = self.fx.notices.iter().map(|n| (n.flags, n.row, n.version, bytes(n))).collect();
-        (notices, self.fx.listened)
+        let fx = &self.fx;
+        let cut =
+            |s: kernel::Span| fx.arena[usize::try_from(s.at).unwrap()..][..usize::try_from(s.len).unwrap()].to_vec();
+        let mut before = fx.before.iter();
+        let notices = fx
+            .notices
+            .iter()
+            .map(|n| (n.flags, n.row, n.version, n.bytes.map(cut), n.before().then(|| cut(*before.next().unwrap()))))
+            .collect();
+        assert!(before.next().is_none(), "one span before a notice with bit 2");
+        let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v, cut(s))))).collect();
+        Took { notices, listened: fx.listened, again }
+    }
+
+    /// Row `row`'s key and its row as of the last take, as call 6's form 2
+    /// reads them.
+    fn by_number(&self, row: u32) -> Option<(Vec<u8>, Option<Row>)> {
+        let key = self.key_at(row)?;
+        let mut out = Vec::new();
+        Some((key.clone(), self.g.read(&self.c, &key, &mut out).map(|(v, b)| (v, b.to_vec()))))
     }
 
     fn listen(&mut self, on: bool) {
@@ -185,8 +227,8 @@ fn a_read_between_takes_shows_the_rows_as_of_the_last_take() {
     assert_eq!(r.pass(), at_take);
     #[cfg(feature = "tally")]
     assert_eq!(r.g.tally().touched.saved, 3, "one copy a row edited in the window: rows 0, 1 and 2");
-    let (notices, listened) = r.take();
-    assert_eq!((notices.len(), listened), (6, false));
+    let t = r.take();
+    assert_eq!((t.notices.len(), t.listened, t.again.len()), (6, false, 0));
     assert_eq!(r.g.taken(), 3);
     assert_eq!(r.read(0), None);
     let long3 = set_field(&set_field(&long1, "b", &Value::Text("y".repeat(200))), "a", &Value::Int(3));
@@ -206,35 +248,172 @@ fn set_field(value: &[u8], name: &str, to: &Value) -> Vec<u8> {
 
 /// A take hands on the window; a listener's switch waits for the next
 /// take, and from then each notice of a record that changed its row and
-/// left it there carries the row's bytes (`row-store.4`).
+/// left it there carries the row's bytes (`row-store.4`), and a row's
+/// first notice in the window carries the row as the last take left it
+/// (bit 2). The take that turns listening on gives its window's rows to
+/// read again in place of its lean notices.
 #[test]
 fn a_listener_comes_and_goes_at_the_next_take() {
     let mut r = Run::new();
-    let (u, rm, same, gone) = (Type::Update.code(), Type::Remove.code(), Notice::SAME, Notice::GONE);
+    let (u, rm, same, gone, b) = (Type::Update.code(), Type::Remove.code(), Notice::SAME, Notice::GONE, Notice::BEFORE);
     r.listen(true);
     r.apply(&[set(0, &[], &row(1, "a"))]);
-    let (n, listened) = r.take();
-    assert_eq!((n, listened), (vec![(u, 0, v(1), None)], false), "the switch waits for the take");
+    let want = Took { again: vec![(0, None)], ..Took::default() };
+    assert_eq!(r.take(), want, "the switch waits for the take, which gives row 0 to read again: it was not there");
     r.apply(&[set(0, &["a"], &Value::Int(1)), set(0, &["a"], &Value::Int(2)), remove(0, &["b"]), remove(0, &[])]);
     r.listen(false);
     r.apply(&[set(0, &[], &row(5, "e"))]);
-    let (n, listened) = r.take();
     let two = set_field(&enc(&row(1, "a")), "a", &Value::Int(2));
     let mut no_b = Vec::new();
     assert_eq!(remove_at(&two, &[Step::Text("b")][..], &mut no_b), Ok(Edit::Changed));
-    let want = vec![
-        (u | same, 0, v(2), None),
-        (u, 0, v(3), Some(two)),
-        (rm, 0, v(4), Some(no_b)),
-        (rm | gone, 0, v(5), None),
-        (u, 0, v(6), Some(enc(&row(5, "e")))),
+    let notices = vec![
+        (u | same | b, 0, v(2), None, Some(enc(&row(1, "a")))),
+        (u, 0, v(3), Some(two), None),
+        (rm, 0, v(4), Some(no_b), None),
+        (rm | gone, 0, v(5), None, None),
+        (u, 0, v(6), Some(enc(&row(5, "e"))), None),
     ];
-    assert_eq!((n, listened), (want, true));
+    assert_eq!(r.take(), Took { notices, listened: true, again: vec![] }, "nothing listens at this take");
     r.apply(&[set(0, &["a"], &Value::Int(7))]);
-    let (n, listened) = r.take();
-    assert_eq!((n, listened), (vec![(u, 0, v(7), None)], false), "the listener left at the take");
-    let (n, listened) = r.take();
-    assert_eq!((n, listened), (vec![], false), "an empty window");
+    let notices = vec![(u, 0, v(7), None, None)];
+    assert_eq!(r.take(), Took { notices, ..Took::default() }, "the listener left at the take");
+    assert_eq!(r.take(), Took::default(), "an empty window");
+}
+
+/// Rows numbered 0 to 3, each set once, and taken.
+fn four_rows(r: &mut Run) {
+    r.apply(&[
+        set(0, &[], &row(1, "a")),
+        set(1, &[], &row(1, "b")),
+        set(2, &[], &row(1, "c")),
+        set(3, &[], &row(1, "d")),
+    ]);
+    r.take();
+    assert_eq!(r.g.count(), 4);
+}
+
+/// The take that turns listening on (SHAPES 10.3 kind 8): its window was
+/// made while nothing listened, so in place of its lean notices it gives
+/// each row they named, once, in row number order, with the row as the
+/// take before left it, or no row. A row edited twice is named once; a
+/// row the window made has no row before; a row a refused field edit
+/// saved and no record moved is not named; and the reads by number show
+/// each row as it is now. Then the window listens: a row's first notice
+/// carries its row before, a row first saved by a refused edit among
+/// them, and its later notices do not.
+#[test]
+fn the_take_that_turns_listening_on_gives_each_row_to_read_again() {
+    let mut r = Run::new();
+    four_rows(&mut r);
+    r.listen(true);
+    r.apply(&[
+        set(2, &["a"], &Value::Int(2)),
+        remove(3, &["toString"]),
+        set(4, &[], &row(1, "e")),
+        set(0, &["a"], &Value::Int(2)),
+        set(2, &["a"], &Value::Int(3)),
+        remove(1, &[]),
+    ]);
+    let old = |k: u32, name: &str| Some((v(u64::from(k) + 1), enc(&row(1, name))));
+    let again = vec![(0, old(0, "a")), (1, old(1, "b")), (2, old(2, "c")), (4, None)];
+    assert_eq!(r.take(), Took { again, ..Took::default() });
+    assert_eq!(r.g.count(), 4, "row 1 went and row 4 came");
+    assert_eq!(r.by_number(1), Some((key_bytes(1), None)), "row 1 is gone now");
+    assert_eq!(r.by_number(2), Some((key_bytes(2), Some((v(9), enc(&row(3, "c")))))));
+    assert_eq!(r.by_number(4), Some((key_bytes(4), Some((v(7), enc(&row(1, "e")))))));
+    // Listened from here: a row's first notice carries its row before.
+    let (u, rm, b) = (Type::Update.code(), Type::Remove.code(), Notice::BEFORE);
+    r.apply(&[
+        remove(3, &["toString"]),
+        set(3, &["a"], &Value::Int(5)),
+        set(3, &["a"], &Value::Int(6)),
+        set(1, &[], &row(7, "b")),
+    ]);
+    r.apply(&[remove(4, &[])]);
+    let notices = vec![
+        (u | b, 3, v(12), Some(enc(&row(5, "d"))), Some(enc(&row(1, "d")))),
+        (u, 3, v(13), Some(enc(&row(6, "d"))), None),
+        (u | b, 1, v(14), Some(enc(&row(7, "b"))), Some(vec![])),
+        (rm | Notice::GONE | b, 4, v(15), None, Some(enc(&row(1, "e")))),
+    ];
+    assert_eq!(r.take(), Took { notices, listened: true, again: vec![] });
+    assert_eq!(r.g.count(), 4, "row 1 came back and row 4 went");
+}
+
+/// The regression for listening that goes off and comes back between two
+/// takes (SHAPES 10.3 kind 8; `data`'s BACKING B5, widened): records
+/// applied while the window listened, then listening off and on again
+/// before the take, as a view disposed and a new one made does. The take
+/// gives the rows to read again, not notices. The same when listening goes
+/// off at one take, a take nothing listens to comes between, and it comes
+/// back before the next. A switch on and off between two takes gives
+/// notices, since nothing listens at the take.
+#[test]
+fn listening_off_and_on_between_two_takes_gives_rows_to_read_again() {
+    let mut r = Run::new();
+    four_rows(&mut r);
+    r.listen(true);
+    r.take();
+    r.apply(&[set(0, &["a"], &Value::Int(2))]);
+    r.listen(false);
+    r.apply(&[set(1, &["a"], &Value::Int(2))]);
+    r.listen(true);
+    r.apply(&[set(0, &["a"], &Value::Int(3))]);
+    let old = |k: u32, name: &str| Some((v(u64::from(k) + 1), enc(&row(1, name))));
+    let t = r.take();
+    assert_eq!(t, Took { listened: true, again: vec![(0, old(0, "a")), (1, old(1, "b"))], ..Took::default() });
+    // The next window listens all through: notices.
+    r.apply(&[set(2, &["a"], &Value::Int(2))]);
+    let t = r.take();
+    assert_eq!((t.notices.len(), t.again.len(), t.listened), (1, 0, true));
+    // Off at one take, a take nothing listens to, then on again.
+    r.listen(false);
+    r.take();
+    r.apply(&[set(3, &["a"], &Value::Int(2))]);
+    assert_eq!(r.take().notices.len(), 1, "nothing listens at this take");
+    r.apply(&[set(3, &["a"], &Value::Int(3))]);
+    r.listen(true);
+    let t = r.take();
+    assert_eq!(t, Took { again: vec![(3, Some((v(9), enc(&row(2, "d")))))], ..Took::default() });
+    // On and off between two takes: nothing listens at the take.
+    r.listen(false);
+    r.take();
+    r.apply(&[set(2, &["a"], &Value::Int(4))]);
+    r.listen(true);
+    r.listen(false);
+    let t = r.take();
+    assert_eq!((t.notices.len(), t.again.len(), t.listened), (1, 0, false));
+}
+
+/// A key removed and added again within one take keeps its row number
+/// (SHAPES 10.1; `data`'s BACKING B6, its converse), so one take never
+/// names one key at two numbers: with notices, while something listens,
+/// and with rows to read again, at the take that turns listening on.
+#[test]
+fn a_key_removed_and_added_again_in_one_take_keeps_its_row_number() {
+    let mut r = Run::new();
+    four_rows(&mut r);
+    r.listen(true);
+    r.take();
+    let (u, rm, b) = (Type::Update.code(), Type::Remove.code(), Notice::BEFORE);
+    r.apply(&[remove(2, &[]), set(5, &[], &row(1, "f")), set(2, &[], &row(9, "c"))]);
+    let notices = vec![
+        (rm | Notice::GONE | b, 2, v(5), None, Some(enc(&row(1, "c")))),
+        (u | b, 4, v(6), Some(enc(&row(1, "f"))), Some(vec![])),
+        (u, 2, v(7), Some(enc(&row(9, "c"))), None),
+    ];
+    assert_eq!(r.take(), Took { notices, listened: true, again: vec![] });
+    assert_eq!(r.by_number(2), Some((key_bytes(2), Some((v(7), enc(&row(9, "c")))))));
+    // With rows to read again: off, then on, and the key removed and
+    // added again in the window between.
+    r.listen(false);
+    r.take();
+    r.listen(true);
+    r.apply(&[remove(2, &[]), set(2, &[], &row(10, "c"))]);
+    let t = r.take();
+    assert_eq!(t, Took { again: vec![(2, Some((v(7), enc(&row(9, "c")))))], ..Took::default() });
+    assert_eq!(r.by_number(2), Some((key_bytes(2), Some((v(9), enc(&row(10, "c")))))));
+    assert_eq!(r.g.count(), 5);
 }
 
 /// The float in its one form (SHAPES 4): a NaN written over a NaN leaves
@@ -257,7 +436,7 @@ fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
         set(0, &["x"], &minus_zero),
     ]);
     r.apply(&[set(1, &[], &nan), set(1, &[], &nan), set(1, &[], &minus_zero), set(1, &[], &zero), set(1, &[], &zero)]);
-    let (n, _) = r.take();
+    let n = r.take().notices;
     let flags: Vec<u8> = n.iter().map(|w| w.0).collect();
     assert_eq!(flags, [u, u | same, u, u | same, u, u, u, u | same, u, u, u | same]);
     assert_eq!(r.read(0).map(|(_, b)| b), Some(enc(&x(&minus_zero))));
@@ -276,15 +455,18 @@ impl Seeded {
 
 /// A plain model of one group's rows: each key's row number, version and
 /// bytes (none once removed), the rows as of the last take, the notices of
-/// the open window, and the listener.
+/// the open window and the rows they named, and the listener, with
+/// whether it was switched off since the last take.
 #[derive(Default)]
 struct Model {
     rows: BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>,
     made: u32,
     taken: BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>,
     window: Vec<Noted>,
+    noticed: BTreeSet<u32>,
     listening: bool,
     next: Option<bool>,
+    off: bool,
     seq: u64,
 }
 
@@ -319,19 +501,50 @@ impl Model {
             }
         };
         let gone = new.is_none();
-        let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
+        // A row's first notice in the window, while something listens,
+        // carries the row as the last take left it: empty for no row.
+        let first = self.noticed.insert(row);
+        let before =
+            (self.listening && first).then(|| self.taken.get(&rec.k).and_then(|t| t.2.clone()).unwrap_or_default());
+        let flags = ty.code()
+            | if same { Notice::SAME } else { 0 }
+            | if gone { Notice::GONE } else { 0 }
+            | if before.is_some() { Notice::BEFORE } else { 0 };
         let bytes = (self.listening && !same && !gone).then(|| new.clone().unwrap());
-        self.window.push((flags, row, v, bytes));
+        self.window.push((flags, row, v, bytes, before));
         self.rows.insert(rec.k, (row, v, new));
     }
 
-    fn take(&mut self) -> (Vec<Noted>, bool) {
+    fn listen(&mut self, on: bool) {
+        self.next = Some(on);
+        self.off |= !on;
+    }
+
+    /// A take: the window's notices; or, when something listens at it and
+    /// nothing listened at some moment since the take before, each row
+    /// they named, once, in row number order, as the last take left it.
+    fn take(&mut self) -> Took {
         let listened = self.listening;
+        let window = core::mem::take(&mut self.window);
+        let t = if self.next.unwrap_or(self.listening) && (self.off || !self.listening) {
+            let named: BTreeSet<u32> = window.iter().map(|n| n.1).collect();
+            let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
+            Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
+        } else {
+            Took { notices: window, listened, again: vec![] }
+        };
         if let Some(on) = self.next.take() {
             self.listening = on;
         }
+        self.off = false;
+        self.noticed.clear();
         self.taken = self.rows.clone();
-        (core::mem::take(&mut self.window), listened)
+        t
+    }
+
+    /// The rows there as of the last take.
+    fn count(&self) -> u64 {
+        u64::try_from(self.taken.values().filter(|t| t.2.is_some()).count()).unwrap()
     }
 }
 
@@ -366,9 +579,10 @@ fn seeded_rec(r: &mut Seeded) -> Rec {
 }
 
 /// On seeded runs of entries, takes and listener switches, after every
-/// step the reads by key, by row number and the full pass show the rows
-/// as the model kept them at the last take, and every take hands on the
-/// notices the model worked out, with the bytes it worked out.
+/// step the reads by key, by row number and the full pass, and the count,
+/// show the rows as the model kept them at the last take, and every take
+/// hands on the notices the model worked out, with the bytes and the bytes
+/// before it worked out, or the rows to read again it worked out.
 #[test]
 fn seeded_reads_and_takes_agree_with_a_plain_model() {
     for seed in 1..=60 {
@@ -386,7 +600,7 @@ fn seeded_reads_and_takes_agree_with_a_plain_model() {
                 1 => {
                     let on = s.below(2) == 0;
                     r.listen(on);
-                    m.next = Some(on);
+                    m.listen(on);
                 }
                 _ => {
                     let recs: Vec<Rec> = (0..1 + s.below(4)).map(|_| seeded_rec(&mut s)).collect();
@@ -413,6 +627,7 @@ fn seeded_reads_and_takes_agree_with_a_plain_model() {
             let mut got = r.pass();
             got.sort();
             assert_eq!(got, want, "{at}: the full pass");
+            assert_eq!(r.g.count(), m.count(), "{at}: the count");
         }
     }
 }

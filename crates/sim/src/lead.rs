@@ -522,15 +522,28 @@ pub struct Notice {
     /// The row's bytes after the record, when something listens, the record
     /// did not remove the row and changed its value.
     pub bytes: Option<Vec<u8>>,
+    /// The row's bytes as the last take left them, empty when it was not
+    /// there, on its first notice in a take while something listens
+    /// (SHAPES 10.6 field 5). The kernel's path alone gives them.
+    pub before: Option<Vec<u8>>,
 }
 
+/// A row a take gives to read again (SHAPES 10.3 kind 8): its row number,
+/// and its version and bytes as the take before left it, or none.
+pub type Again = (u32, Option<(Version, Vec<u8>)>);
+
 /// What a take gives the stand-in main thread (SHAPES 10.1, call 2): the
-/// window of notices since the last take, and the calls handed up.
+/// window of notices since the last take, or the rows to read again in
+/// their place, and the calls handed up.
 #[derive(Clone, Debug, Default)]
 pub struct Taken {
     pub notices: Vec<Notice>,
     /// Whether these notices carry bytes: a listener was on in the window.
     pub listened: bool,
+    /// The rows to read again, in place of the notices, at a take something
+    /// listens to whose window had nothing listening at some moment. The
+    /// kernel's path alone gives them.
+    pub again: Vec<Again>,
     pub calls: Vec<CallUp>,
 }
 
@@ -3825,11 +3838,17 @@ impl<P: Path + Plantable> LeadWorld<P> {
             }
             let taken = self.copies[ix(at(server, g))].path.taken();
             let mirror = self.stand_ins[ix(server)].mirrors[ix(g)].take();
-            let m = match (mirror, t.listened) {
+            // Rows to read again ask for the full pass, as a first take does.
+            let m = match (mirror, t.listened && t.again.is_empty()) {
                 (Some(mut m), true) => {
                     self.counters.notices_listened += len64(&t.notices);
                     let mut rows = BTreeMap::new();
                     for n in &t.notices {
+                        // A row's bytes before are the mirror's row.
+                        if let Some(b) = &n.before {
+                            let had = m.get(&n.row).map(|e| &e.1[..]).unwrap_or_default();
+                            self.watch.mirror_before(server, g, taken, n.row, had == &b[..]);
+                        }
                         *rows.entry(n.row).or_insert(0u32) += 1;
                         if n.remove {
                             m.remove(&n.row);
