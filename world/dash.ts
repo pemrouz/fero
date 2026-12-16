@@ -1,0 +1,240 @@
+// The dashboard (spec/RECORDER.md 2.11, as built at R8): a sweep's seed lines read back, by
+// configuration. It runs no seed; it reads lines and prints.
+//
+//   node world/dash.ts <file or folder>... [--html <file>]
+//       prints the totals, then for each configuration: its seeds run, green and red; what it
+//       does; its chaos in words; the lowest, middle and highest of each count of its green seed
+//       lines; and each red seed with the two commands that keep its trace and view it. From a
+//       folder it reads each `<config>.txt` named for a configuration the world has (pick 1).
+//       `--html` writes the same as one plain page, with a box that shows any one seed.
+//       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
+
+/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, field for field. test/dash.test.ts holds the two equal. */
+const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_budget: 2 << 20 }
+const BASE = {
+  name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
+  chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3, write_per_1000: 0 },
+  heal_ticks: 300, scripted: true, ...FLOW,
+}
+export type World = typeof BASE
+const CALM = { cut_per_1000: 0, cut_min: 1, cut_span: 1, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }
+export const WORLDS: Readonly<Record<string, World>> = {
+  base: BASE,
+  solo: { ...BASE, name: 'solo', servers: 1, clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ...CALM }, scripted: false },
+  derive: { ...BASE, name: 'derive' },
+  crash: { ...BASE, name: 'crash', chaos: { ...BASE.chaos, crash_per_1000: 60 } },
+  two: { ...BASE, name: 'two' },
+  methods: { ...BASE, name: 'methods', scripted: false },
+  behind: { ...BASE, name: 'behind', ring_cap: 8 << 10 },
+  cut: { ...BASE, name: 'cut', ring_cap: 8 << 10 },
+  'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
+  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10 },
+}
+/** The heal's most calm ticks with the TypeScript clients (world/run.ts; the test holds them to it). */
+export const HEAL = { typescript: 4300, methods: 10_300 }
+
+/** What each configuration does, in words written from the world's code (pick 6; no test holds them). */
+const DOES: Record<ConfigName, string> = {
+  base: 'Three servers and two clients, on `orders` and `totals`. Each client writes a row in about 3 of 10 ticks of the chaos, and client 0 follows all of `orders`; each server life writes rows of its own too.',
+  solo: 'One server and one client, on `orders` alone. The server crashes and comes back, but no link is cut, no message is lost, and every message takes one tick.',
+  derive: '`base`, and server 0 runs a deriver: it reads each write to `orders` and writes what it makes of it to `totals`, and must neither lose nor repeat one.',
+  crash: '`derive` with crashes three times as likely, so the deriver\'s server dies and comes back in nearly every seed.',
+  two: '`derive` with a second deriver under the same name, on server 1, so two derivers race on the same records.',
+  methods: '`base` with no scripted frames. The clients call six methods of `totals`, which run on the servers and write rows; each call is replayed alone after the seed.',
+  behind: '`derive` with `flow`\'s ring at 8 KiB. Each life of server 0 stops its deriver after 4 records, writes 64 rows past the ring, and starts it again, so it must read the log below the ring.',
+  cut: '`behind`, but the world also cuts the old part of `orders`\' log before the deriver starts again, and a second deriver runs on server 1.',
+  'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
+  churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture.',
+  lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
+}
+/** A configuration's words: the sentences above, and its fresh points from `CONFIG` (S5c). */
+const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`
+const FRAMES = 'Once a seed, client 1 sends six bad frames, each on a link of its own at a tick drawn from 50 to 299: a byte flipped, another project\'s HELLO, a number written too long, a key named twice, a whole number written as a float, and a NaN written another way. A server must refuse each, or read it in its one legal form.'
+
+/** The seed line's counts, and each in words (the server page's 2.1). */
+const FIELDS = ['events', 'heal', 'crashes', 'cuts', 'lost', 'gains'] as const
+const WORDS: Record<typeof FIELDS[number] | 'hash', string> = {
+  events: 'calls the world made into a server or a client',
+  hash: 'the hash of the seed\'s whole trace; a seed run again must give the same',
+  heal: 'calm ticks after the chaos until every write was answered and every reader caught up',
+  crashes: 'server crashes',
+  cuts: 'times a server\'s links were cut',
+  lost: 'link messages dropped, by chance or sent to a server down or cut off; each ends its link (Raft\'s are not counted)',
+  gains: 'times a copy became its group\'s leader',
+}
+const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \d+ gains \d+$/
+const RED = /^FAIL world (\S+) seed (\d+) (tick \d+|after tick \d+|at its end): /
+const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh) (\S+?): /
+const KEEP = 'node world/run.ts --config {c} --seeds {s}..{s} --keep target/world/keep'
+const VIEW = 'node world/view.ts target/world/keep/{c}-{s}'
+const command = (t: string, c: string, s: number | string): string => t.replaceAll('{c}', c).replaceAll('{s}', String(s))
+
+interface Seed { line: string, red: boolean }
+interface Conf { name: ConfigName, seeds: Map<number, Seed>, repeats: number, oks: string[], runReds: string[] }
+export interface Read { confs: Conf[], files: number, skipped: number }
+
+const isConfig = (c: string | undefined): c is ConfigName => (CONFIGS as readonly (string | undefined)[]).includes(c)
+
+/** Reads the files' texts, in the order given (picks 2 and 3). */
+export const read = (texts: readonly string[]): Read => {
+  const by = new Map<ConfigName, Conf>()
+  const conf = (c: ConfigName): Conf => by.get(c) ?? by.set(c, { name: c, seeds: new Map(), repeats: 0, oks: [], runReds: [] }).get(c) as Conf
+  let skipped = 0
+  for (const text of texts) {
+    for (const line of text.split('\n')) {
+      const s = SEED.exec(line) ?? RED.exec(line)
+      const seed = Number(s?.[2])
+      if (s !== null && isConfig(s[1]) && Number.isSafeInteger(seed)) {
+        const c = conf(s[1]), red = line.startsWith('FAIL'), had = c.seeds.get(seed)
+        if (had !== undefined) c.repeats++
+        if (had === undefined || (red && !had.red)) c.seeds.set(seed, { line, red })
+      } else if (line.startsWith('ok world: ') && isConfig(line.split(' ')[2])) conf(line.split(' ')[2] as ConfigName).oks.push(line)
+      else if (isConfig(RUN_RED.exec(line)?.[1])) conf(RUN_RED.exec(line)?.[1] as ConfigName).runReds.push(line)
+      else if (line !== '') skipped++
+    }
+  }
+  return { confs: CONFIGS.filter((c) => by.has(c)).map((c) => by.get(c) as Conf), files: texts.length, skipped }
+}
+
+const pct = (perMille: number): string => `${perMille / 10} %`
+const ticks = (min: number, span: number): string => span === 1 ? `${min} tick${min === 1 ? '' : 's'}` : `${min} to ${min + span - 1} ticks`
+const bytes = (n: number): string => n >= 1 << 20 ? `${n / (1 << 20)} MiB` : n >= 1 << 10 ? `${n / (1 << 10)} KiB` : `${n} bytes`
+
+/** A configuration's chaos in words, from the copy of its `FullConfig` (pick 5). */
+export const chaos = (c: ConfigName): string[] => {
+  const w = WORLDS[CONFIG[c].world ?? c] as World, x = w.chaos
+  return [
+    `${x.ticks} ticks of chaos, a tick 1 ms of world time. Then the heal: ${x.cut_per_1000 === 0 ? '' : 'every cut ends, '}every server down comes back, and calm ticks run, at most ${c === 'methods' ? HEAL.methods : HEAL.typescript}, until the world settles.`,
+    x.crash_per_1000 === 0 ? 'No server crashes.' : `In ${pct(x.crash_per_1000)} of ticks a server, drawn at random, crashes and stays down ${ticks(x.crash_min, x.crash_span)}.`,
+    x.cut_per_1000 === 0 ? 'No server\'s links are cut.' : `In ${pct(x.cut_per_1000)} of ticks a server's links are cut for ${ticks(x.cut_min, x.cut_span)}.`,
+    x.loss_per_1000 + x.client_loss_per_1000 === 0 ? 'No message is lost.' : `${pct(x.loss_per_1000)} of messages between servers are lost, and ${pct(x.client_loss_per_1000)} of messages to or from a client.`,
+    `A message takes ${ticks(x.delay_min, x.delay_span)}.`,
+    `${w.servers} server${w.servers === 1 ? '' : 's'}, ${w.clients} client${w.clients === 1 ? '' : 's'}; ${CONFIG[c].derivers.length === 0 ? 'no deriver' : `a deriver on server ${CONFIG[c].derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
+    w.scripted ? FRAMES : 'No scripted frames.',
+  ]
+}
+
+interface Spread { field: string, low: number, mid: number, high: number, at: number }
+/** The lowest, middle (the lower of two) and highest of each count over the green seeds (pick 4). */
+const spread = (c: Conf): Spread[] => {
+  const green = [...c.seeds].filter(([, s]) => !s.red).map(([seed, s]) => ({ seed, n: s.line.split(' ') }))
+  if (green.length === 0) return []
+  return FIELDS.map((field, k) => {
+    const vs = green.map((g) => ({ seed: g.seed, v: Number(g.n[k === 0 ? 2 : 3 + 2 * k]) })).sort((a, b) => a.v - b.v || a.seed - b.seed)
+    const top = (vs.at(-1) as { v: number }).v
+    return { field, low: (vs[0] as { v: number }).v, mid: (vs[Math.floor((vs.length - 1) / 2)] as { v: number }).v, high: top, at: (vs.find((x) => x.v === top) as { seed: number }).seed }
+  })
+}
+
+interface Sum { conf: Conf, nums: number[], green: number, red: number, missing: number, spread: Spread[] }
+const sum = (c: Conf): Sum => {
+  const nums = [...c.seeds.keys()].sort((a, b) => a - b)
+  const red = [...c.seeds.values()].filter((s) => s.red).length
+  const missing = nums.length === 0 ? 0 : (nums.at(-1) as number) - (nums[0] as number) + 1 - nums.length
+  return { conf: c, nums, green: nums.length - red, red, missing, spread: spread(c) }
+}
+const totals = (r: Read, sums: Sum[]): string => {
+  const n = (f: (s: Sum) => number): number => sums.reduce((a, s) => a + f(s), 0)
+  return `${sums.length} configurations, ${n((s) => s.nums.length)} seeds run, ${n((s) => s.green)} green, ${n((s) => s.red)} red, ${n((s) => s.conf.runReds.length)} runs red; ${r.files} files read, ${r.skipped} lines skipped that are not seed lines`
+}
+const span = (s: Sum): string => `${s.nums.length} seeds run${s.nums.length === 0 ? '' : ` (${s.nums[0]} to ${s.nums.at(-1)})`}, ${s.green} green, ${s.red} red` +
+  `${s.missing === 0 ? '' : `; ${s.missing} seeds of that span have no line`}${s.conf.repeats === 0 ? '' : `; ${s.conf.repeats} lines repeat a seed`}`
+const reds = (s: Sum): [number, Seed][] => [...s.conf.seeds].filter(([, x]) => x.red).sort((a, b) => a[0] - b[0])
+
+/** The text (picks 11 and 12). */
+export const text = (r: Read): string => {
+  const sums = r.confs.map(sum), out = [`dash: ${totals(r, sums)}`, '']
+  for (const s of sums) {
+    const c = s.conf.name
+    out.push(`${c}: ${span(s)}`, `  what it does: ${does(c)}`, ...chaos(c).map((l, k) => `  ${k === 0 ? 'chaos:' : '      '} ${l}`))
+    if (s.spread.length > 0) out.push(`  counts over ${s.green} green seeds: lowest, middle, highest (its seed)`)
+    for (const p of s.spread) out.push(`    ${p.field.padEnd(8)} ${String(p.low).padStart(7)} ${String(p.mid).padStart(7)} ${String(p.high).padStart(7)} (seed ${p.at})`)
+    for (const l of [...s.conf.oks, ...s.conf.runReds]) out.push(`  the run said: ${l}`)
+    out.push(`  red seeds: ${s.red === 0 ? 'none' : s.red}`)
+    for (const [seed, x] of reds(s)) out.push(`    ${x.line}`, `      keep: ${command(KEEP, c, seed)}`, `      view: ${command(VIEW, c, seed)}`)
+    out.push('')
+  }
+  out.push('The seed line: <config> <seed> <events> <hash> heal <n> crashes <n> cuts <n> lost <n> gains <n>.')
+  for (const [k, v] of Object.entries(WORDS)) out.push(`  ${k}: ${v}`)
+  out.push(`Any seed's trace, from the repo's root: ${command(KEEP, '<c>', '<s>')}, then ${command(VIEW, '<c>', '<s>')}`)
+  return out.join('\n') + '\n'
+}
+
+const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+const words = (s: string): string => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>')
+const STYLE = 'body{font:15px/1.45 system-ui,sans-serif;max-width:62em;margin:2em auto;padding:0 1em;color:#222}code,pre,.n{font-family:ui-monospace,monospace;font-size:13px}' +
+  'table{border-collapse:collapse;margin:.5em 0}td,th{border:1px solid #ccc;padding:.2em .6em;text-align:left;vertical-align:top}.n{text-align:right}.red{color:#a00;font-weight:bold}' +
+  'pre{background:#f6f6f6;padding:.5em;overflow-x:auto}h2{margin-top:1.6em;border-bottom:1px solid #ddd}#box{border:1px solid #bbb;padding:.6em 1em;background:#fafafa}'
+/** The box's script (pick 10): the page's own data only, each text put in by textContent. */
+const SCRIPT = `const D=JSON.parse(document.getElementById('data').textContent),c=document.getElementById('c'),s=document.getElementById('s'),o=document.getElementById('o')
+const add=(p,t,x)=>{const e=document.createElement(t);if(x!==undefined)e.textContent=x;p.appendChild(e);return e}
+const cmd=(t,k,n)=>t.split('{c}').join(k).split('{s}').join(n)
+const show=()=>{o.replaceChildren();const k=c.value,n=s.value.trim(),f=D.configs[k];if(!/^\\d+$/.test(n)){add(o,'p','Type a seed number.');return}
+const l=f.lines[String(Number(n))];add(o,'p',l===undefined?'No line was read for seed '+n+' of '+k+'.':(l.startsWith('FAIL')?'Red: ':'Green: ')+'seed '+Number(n)+' of '+k+'.')
+if(l!==undefined){add(add(o,'pre'),'code',l);if(!l.startsWith('FAIL')){const u=add(o,'ul'),w=l.split(' ');D.fields.forEach((x,i)=>add(u,'li',x[0]+' '+w[i<2?2+i:2*i+1]+': '+x[1]))}}
+add(o,'p','Its chaos:');const u=add(o,'ul');f.chaos.forEach((x)=>add(u,'li',x))
+add(o,'p','To keep its trace, then follow a write through it (from the repo\\'s root):');add(add(o,'pre'),'code',cmd(D.keep,k,Number(n))+'\\n'+cmd(D.view,k,Number(n)))}
+c.addEventListener('change',show);s.addEventListener('input',show);show()`
+
+/** The page (pick 9): one file, its style, script and data inside, every text escaped. */
+export const page = (r: Read): string => {
+  const sums = r.confs.map(sum), h: string[] = []
+  const data = { keep: KEEP, view: VIEW, fields: [['events', WORDS.events], ['hash', WORDS.hash], ...FIELDS.slice(1).map((f) => [f, WORDS[f]])],
+    configs: Object.fromEntries(sums.map((s) => [s.conf.name, { chaos: chaos(s.conf.name), lines: Object.fromEntries([...s.conf.seeds].sort((a, b) => a[0] - b[0]).map(([n, x]) => [n, x.line])) }])) }
+  h.push('<!DOCTYPE html>', '<html lang="en"><head><meta charset="utf-8"><title>The test world\'s runs</title>', `<style>${STYLE}</style></head><body>`, '<h1>The test world\'s runs</h1>',
+    '<p>A seed is one run of the test world: servers and clients under chaos drawn from the seed, then a heal, then every check. It is green when every check held, and red when one failed. A seed always runs the same way, so any one can be run again and looked at.</p>',
+    `<p>${esc(totals(r, sums))}.</p>`, '<table><tr><th>configuration</th><th>seeds run</th><th>green</th><th>red</th><th>what it does</th></tr>')
+  for (const s of sums) h.push(`<tr><td><a href="#${esc(s.conf.name)}">${esc(s.conf.name)}</a></td><td class="n">${s.nums.length}</td><td class="n">${s.green}</td><td class="n${s.red > 0 ? ' red' : ''}">${s.red}</td><td>${words(does(s.conf.name))}</td></tr>`)
+  h.push('</table>', '<h2>Look at one seed</h2>', '<div id="box"><label>Configuration <select id="c">', ...sums.map((s) => `<option>${esc(s.conf.name)}</option>`),
+    '</select></label> <label>Seed <input id="s" size="8" inputmode="numeric"></label><div id="o"></div></div>')
+  for (const s of sums) {
+    const c = s.conf.name
+    h.push(`<h2 id="${esc(c)}">${esc(c)}</h2>`, `<p>${esc(span(s))}.</p>`, `<p>${words(does(c))}</p>`, '<ul>', ...chaos(c).map((l) => `<li>${esc(l)}</li>`), '</ul>')
+    if (s.spread.length > 0) h.push(`<table><tr><th>over ${s.green} green seeds</th><th>lowest</th><th>middle</th><th>highest</th><th>its seed</th></tr>`,
+      ...s.spread.map((p) => `<tr><td>${esc(p.field)}</td><td class="n">${p.low}</td><td class="n">${p.mid}</td><td class="n">${p.high}</td><td class="n">${p.at}</td></tr>`), '</table>')
+    for (const l of [...s.conf.oks, ...s.conf.runReds]) h.push(`<p>The run said: <code>${esc(l)}</code></p>`)
+    h.push(`<p>Red seeds: ${s.red === 0 ? 'none.' : s.red}</p>`)
+    for (const [seed, x] of reds(s)) h.push(`<pre class="red">${esc(x.line)}</pre><pre>${esc(command(KEEP, c, seed))}\n${esc(command(VIEW, c, seed))}</pre>`)
+  }
+  h.push('<h2>The seed line</h2>', '<p><code>&lt;config&gt; &lt;seed&gt; &lt;events&gt; &lt;hash&gt; heal &lt;n&gt; crashes &lt;n&gt; cuts &lt;n&gt; lost &lt;n&gt; gains &lt;n&gt;</code></p><ul>',
+    ...Object.entries(WORDS).map(([k, v]) => `<li><code>${esc(k)}</code>: ${esc(v)}</li>`), '</ul>',
+    `<script type="application/json" id="data">${JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>`, `<script>${SCRIPT}</script>`, '</body></html>', '')
+  return h.join('\n')
+}
+
+/** The files to read: each named file, and each folder's `<config>.txt` in name order (pick 1). */
+const filesOf = (p: string): string[] => statSync(p).isDirectory()
+  ? readdirSync(p).sort().filter((f) => isConfig(/^(.+)\.txt$/.exec(f)?.[1])).map((f) => path.join(p, f))
+  : [p]
+
+const main = (argv: readonly string[]): number => {
+  const paths: string[] = []
+  let html: string | null = null
+  for (let k = 0; k < argv.length; k++) {
+    if (argv[k] === '--html') {
+      html = argv[++k] ?? null
+      if (html === null) return usage('--html names a file')
+    } else if ((argv[k] as string).startsWith('--')) return usage(`no option ${argv[k]}`)
+    else paths.push(argv[k] as string)
+  }
+  if (paths.length === 0) return usage('name a file or a folder of seed lines')
+  let r: Read
+  try {
+    r = read(paths.flatMap(filesOf).map((f) => readFileSync(f, 'utf8')))
+  } catch (e) {
+    return usage((e as Error).message)
+  }
+  if (r.confs.every((c) => c.seeds.size === 0)) return usage(`no seed line in ${paths.join(', ')}`)
+  process.stdout.write(text(r))
+  if (html !== null) writeFileSync(html, page(r))
+  return r.confs.some((c) => c.runReds.length > 0 || [...c.seeds.values()].some((s) => s.red)) ? 1 : 0
+}
+const usage = (why: string): number => {
+  process.stderr.write(`world/dash.ts: ${why}\nusage: node world/dash.ts <file or folder>... [--html <file>]\n`)
+  return 2
+}
+
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(ROOT, 'world', 'dash.ts')) process.exitCode = main(process.argv.slice(2))
