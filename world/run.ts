@@ -34,6 +34,13 @@
 //       fails the run, `FAIL reach <config>: ...`.
 //       On `methods` with the TypeScript clients and tapes, the last monitor, `call-replay`,
 //       replays each method call of the seed alone (calls.ts; spec/RECORDER.md 2.8, as built at R9).
+//       Since S6 (server/DESIGN.md 2.8, as built at S6, picks 18 to 20), with the TypeScript
+//       clients each life's main thread has a maker of `data` sources (server/backing.ts), and on
+//       `text-key` each life reads its resources through `data`: the `outputs` monitor
+//       (outputs.ts) captures its views inside the server's step and checks them; a call 3 there is
+//       red, and on every other configuration a listened notice or a kind 8 item. It prints
+//       `outputs text-key: captures <n>, ...`; with `--reach`, states compared or kind 8 items at 0
+//       fail it, `FAIL outputs text-key: ...`.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -60,8 +67,10 @@ import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
+import type { Outputs } from './outputs.ts'
+import type { MakeData } from '../server/backing.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
@@ -251,8 +260,11 @@ interface Server {
   joinsOut: number
 }
 
-/** The server step running now, as the `turn` monitor reads its line calls. */
-interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number }
+/**
+ * The server step running now, as the `turn` monitor reads its line calls; since S6 the
+ * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
+ */
+interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number, noticed: Set<string> }
 
 /** A seed's counts, for the drain measure. */
 interface Counts {
@@ -278,6 +290,8 @@ interface Counts {
   lease: LeaseCounts
   /** Since S5b: the steps client 0's stop passed over on `lapse`. */
   stopped: number
+  /** Since S6, on `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
+  outputs: { captures: number, compared: number, told: number }
 }
 
 /** A red seed: the tick it reached and the first red check's text. */
@@ -301,6 +315,12 @@ export class Runner {
   #endpointClass: typeof Endpoint | null = null
   /** A server life's client maker, with the TypeScript clients; and every server app of the seed. */
   #makeClient: MakeClient | null = null
+  /** S6's: with the TypeScript clients, what makes each life's maker of `data` sources, and the `outputs` monitor, on `text-key`. */
+  #lifeData: (() => MakeData) | null = null
+  #outputMonitor: Outputs | null = null
+  #outputs: Outputs | null = null
+  /** The largest kind 7 item a take of the last seed held, in bytes (S6's pick 20). */
+  largest7 = 0
   #apps: ServerApp[] = []
   /** The world clients' `session.ms`, for M-lease (C9b), set with the clients. */
   #sessionMs = 0
@@ -329,7 +349,7 @@ export class Runner {
   peak = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0 }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 } }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -400,6 +420,10 @@ export class Runner {
     } else if (kind === KIND.open && input[0] === 1) {
       const name = readText(new Reader(input, 1))
       if (!this.#binds(name)) red(`world: server ${st.at} opened ${name}, a name the world does not bind`)
+    } else if (kind === KIND.sub && this.#config === 'text-key' && !this.#o.readers) {
+      // S6's pick 19 (d), `hold.1`'s half: no life of `text-key` makes a local reader, so a call 3
+      // is a `connect()` on `data` that subscribed.
+      red(`outputs: server ${st.at} made a call 3 on text-key, where no life makes a local reader`)
     }
   }
 
@@ -421,11 +445,14 @@ export class Runner {
         if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
         rank = r
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
-        // A listened notice or a kind 8 item only where an app reads `data` (2.8, as built at S6,
-        // pick 19): where nothing listens, notices hold flags, row and version alone (5.4).
-        if ((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) {
+        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8,
+        // as built at S6, pick 19): elsewhere nothing listens, so notices hold flags, row and
+        // version alone (5.4).
+        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key') {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
+        if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) st.noticed.add(it.group.id)
+        if (it.kind === NOTICES) this.largest7 = Math.max(this.largest7, it.size ?? 0)
         // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
         // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
         if (it.kind === CALL) {
@@ -497,6 +524,9 @@ export class Runner {
     // A server life's client renews its lease as the world's clients do (S5b's pick 11).
     this.#makeClient = (o) => new Client({ sessionMs: endpoint.SESSION_MS, ...o, project: PROJECT })
     this.#sessionMs = endpoint.SESSION_MS
+    // S6's pick 2: the backing, which loads `data`, only with the TypeScript clients.
+    this.#lifeData = (await import('../server/backing.ts')).lifeData
+    this.#outputMonitor = new (await import('./outputs.ts')).Outputs()
   }
 
   /** One seed: its line, or a Red. */
@@ -509,6 +539,9 @@ export class Runner {
     this.reach = null
     this.clientReach = null
     this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
+    this.largest7 = 0
+    this.#outputs = config === 'text-key' ? this.#outputMonitor : null
+    this.#outputs?.begin()
     try {
       const line = await this.#seed(config, BigInt(seed))
       if (this.#o.keep !== null) this.#withHistory(this.tapes.trace)
@@ -714,6 +747,11 @@ export class Runner {
       this.counts.still += trips.still
       this.counts.stillCopies += trips.copies
       this.clientReach = clientReach(this.#endpoints.map((p) => p.watch))
+      // S6's pick 19 (c): each server's last capture of each resource holds its fold's rows.
+      if (this.#outputs !== null) {
+        const red = this.#outputs.end(folds, this.#servers.map((s) => s.life))
+        if (red !== null) throw new Red(`tick ${this.#tick}`, red)
+      }
       // R4b's pick 7: the D-monitors; R4c's pick 8, the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -932,7 +970,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0 }
+    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0, noticed: new Set() }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -942,6 +980,7 @@ export class Runner {
       const woke = kind === TURN && this.sim.woke(at)
       if (kind === TURN && !woke) this.counts.dueTurns++
       m.begin()
+      const told = m.told
       if (woke) this.#turn(s, m)
       // A start always waits: its opens' refusals are reactions too.
       if (kind === START || m.started()) {
@@ -949,6 +988,8 @@ export class Runner {
         await macrotask()
       }
       this.#checkServer(s)
+      this.counts.outputs.told += m.told - told
+      if (this.#outputs !== null) this.#captured(s)
       m.finish()
       const st = this.#step as Step
       if (woke) {
@@ -984,11 +1025,14 @@ export class Runner {
     const say = d === null ? {} : { say: (line: string) => { d.said(s.at, line) } }
     const make = this.#makeClient
     const client = make === null ? {} : { client: d === null ? make : (o: Parameters<MakeClient>[0]) => this.#spied(make(o), s, d) }
-    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client })
+    const data = this.#lifeData === null ? {} : { data: this.#lifeData() }
+    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true)
     this.#apps.push(s.app)
+    const outputs = this.#outputs
+    if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }
     useMain(main)
     s.app.start()
     if (this.#o.readers) {
@@ -1010,6 +1054,26 @@ export class Runner {
       if (e instanceof Red) throw e
       throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${s.at}'s turn threw: ${textOf(e)}`)
     }
+  }
+
+  /**
+   * S6's pick 19: the `outputs` monitor's captures at the step's end, inside it, of each resource
+   * the life opened in the step and each whose kind 7 or kind 8 items its takes held.
+   */
+  #captured(s: Server): void {
+    const outputs = this.#outputs as Outputs
+    const ids = (this.#step as Step).noticed
+    const told = new Set(CONFIG[this.#config].resources.filter((name) => ids.has(hex(resourceId(PROJECT, name)))))
+    const before = { ...outputs.counts }
+    let red: string | null
+    try {
+      red = outputs.step(s.at, s.life, told)
+    } catch (e) {
+      red = `monitor: outputs: server ${s.at} life ${s.life}: a capture threw: ${textOf(e)}`
+    }
+    this.counts.outputs.captures += outputs.counts.captures - before.captures
+    this.counts.outputs.compared += outputs.counts.compared - before.compared
+    if (red !== null) throw new Red(`tick ${this.#tick}`, red)
   }
 
   /** The `open` monitor: an app's fault is red, and each open resolved only after kind 10 named its number. */
@@ -1089,7 +1153,7 @@ const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   return false
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse }, lease: { ...c.lease } })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse }, lease: { ...c.lease }, outputs: { ...c.outputs } })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
@@ -1154,7 +1218,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     const sum: Reach | null = CONFIG[config].derivers.length > 0 && o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0 } : null
     const clientSum: ClientReach | null = o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0 } : null
     const peaks: number[] = []
-    let rowMost = 0
+    let rowMost = 0, largest7 = 0
     for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
       const seed = run.seed
       try {
@@ -1172,6 +1236,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         if (clientSum !== null && cr !== null) for (const k of Object.keys(clientSum) as (keyof ClientReach)[]) clientSum[k] += cr[k]
         peaks.push(r.peak)
         rowMost = Math.max(rowMost, r.rowMost)
+        largest7 = Math.max(largest7, r.largest7)
         console.log(line)
         if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
         firsts.set(`${config} ${seed}`, { line, digest: r.tapes.digest })
@@ -1219,6 +1284,17 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       // S5b's pick 13: with `--reach`, `lapse` fails when it removed no lease or ended no session.
       if (config === 'lapse' && o.reach && !red && green > 0 && (l('removed') === 0 || l('ended') === 0)) {
         console.log(`FAIL lapse ${config}: ${l('removed') === 0 ? 'no lease removed' : 'no session ended'} in ${green} seeds`)
+        red = true
+        code = 1
+      }
+    }
+    // S6's pick 20: `outputs`' reach line; with `--reach`, states compared or kind 8 items at 0 fail it.
+    if (config === 'text-key' && o.clients === 'typescript') {
+      const u = (k: keyof Counts['outputs']): number => r.counts.outputs[k] - before.outputs[k]
+      const again8 = (r.counts.kinds[AGAIN] ?? 0) - (before.kinds[AGAIN] ?? 0)
+      process.stderr.write(`outputs ${config}: captures ${u('captures')}, states compared across servers ${u('compared')}, takes told ${u('told')}, kind 8 items ${again8}, the largest kind 7 item ${largest7} bytes\n`)
+      if (o.reach && !red && green > 0 && (u('compared') === 0 || again8 === 0)) {
+        console.log(`FAIL outputs ${config}: ${u('compared') === 0 ? 'no state compared across servers' : 'no kind 8 item'} in ${green} seeds`)
         red = true
         code = 1
       }

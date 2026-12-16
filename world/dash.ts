@@ -49,6 +49,7 @@ const DOES: Record<ConfigName, string> = {
   'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
   churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
+  'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG` (S5c). */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`
@@ -67,7 +68,7 @@ const WORDS: Record<typeof FIELDS[number] | 'hash', string> = {
 }
 const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \d+ gains \d+$/
 const RED = /^FAIL world (\S+) seed (\d+) (tick \d+|after tick \d+|at its end): /
-const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh) (\S+?): /
+const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh|outputs) (\S+?): /
 const KEEP = 'node world/run.ts --config {c} --seeds {s}..{s} --keep target/world/keep'
 const VIEW = 'node world/view.ts target/world/keep/{c}-{s}'
 const command = (t: string, c: string, s: number | string): string => t.replaceAll('{c}', c).replaceAll('{s}', String(s))

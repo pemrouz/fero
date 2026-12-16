@@ -15,10 +15,10 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 /**
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
  * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the
- * client's C9c). `lapse`, since the server's S5b, has none of its own: it runs `base`'s world
- * (`rustIndex`).
+ * client's C9c). `lapse`, since the server's S5b, and `text-key`, since S6, have none of their
+ * own: each runs `base`'s world (`rustIndex`).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'lapse'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'lapse', 'text-key'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -56,6 +56,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
   // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
+  // The server's S6 (server/DESIGN.md 2.8, as built at S6, picks 18 to 20): `base`'s world, whose
+  // server lives, with the TypeScript clients, build views over each resource's `data` (outputs.ts).
+  'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
 }
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */

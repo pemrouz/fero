@@ -70,8 +70,8 @@ const runShard = (a: Args, wasm: string, config: string, i: number): Promise<num
   })
 })
 
-/** Reach lines (`reach`, `client reach`, `fresh`, `lapse`, `lease`): `<what> <config>: <words> <n>, ...`. */
-const REACH = /^(reach|client reach|fresh|lapse|lease) (\S+): (.*)$/
+/** Reach lines (`reach`, `client reach`, `fresh`, `lapse`, `lease`, since S6 `outputs`): `<what> <config>: <words> <n>, ...`. */
+const REACH = /^(reach|client reach|fresh|lapse|lease|outputs) (\S+): (.*)$/
 
 /** One configuration's shards read together: its file, its summary lines and whether it is green. */
 const gather = (a: Args, config: string): { green: boolean, lines: string[] } => {

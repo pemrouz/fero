@@ -44,6 +44,10 @@
 // the TypeScript clients: a life asks a fresh point of each resource once its open resolves, and
 // again a gap after the last one ended, until three are reached or eight asked. Each must end
 // while the life lives.
+//
+// Since S6 (2.8, as built at S6, picks 18 and 19), the runner may give `opened`: called with each
+// first open's handle once it resolves, so on `text-key` the life builds its views over the
+// handle's `data` (outputs.ts). A throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import type { Ctx } from '../server/run.ts'
@@ -206,6 +210,8 @@ export class ServerApp {
   /** The fresh points this life saw end, reached and not. */
   pointsReached = 0
   pointsNot = 0
+  /** S6's: what the runner does with each first open's handle once it resolves, or null. */
+  opened: ((name: string, h: ServerOpened) => void) | null = null
 
   constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false) {
     this.at = at
@@ -319,6 +325,11 @@ export class ServerApp {
       this.#opens.set(name, true)
       this.#fresh.push(name)
       this.#handles.set(name, h as ServerOpened)
+      try {
+        this.opened?.(name, h as ServerOpened)
+      } catch (e) {
+        this.fault ??= `monitor: outputs: server ${this.at} life ${this.#life}: its views over ${name}'s data threw: ${e instanceof Error ? e.message : String(e)}`
+      }
       if (this.#points) this.#point(name)
       if (name === OWN && this.#own) this.#write(h as ServerOpened)
       if (name === SOURCE && this.#derivation !== null) this.#source(h as ServerOpened)

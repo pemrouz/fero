@@ -68,7 +68,7 @@ export interface Item {
   reached?: boolean
 }
 
-const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
 const fail = (at: number, kind: number, why: string): never => {
   throw new Error(`a take's item at byte ${at}, kind ${kind}: ${why}`)
