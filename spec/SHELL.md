@@ -24,7 +24,7 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 
 **What is whose.** Every pick here is the builder's under V5-40, logged in STATUS.md's "Decided by the builder", unless it says "the owner's". [Card 0017](cards/0017-addon-unsafe.md) asks the four questions needed before code: where `unsafe` lives for the addon, whether `io` may use outside crates with `unsafe` inside them, whether 1b's untimed steps may start before the laptop's first sheet, and where the row store's mark model goes. Section 7.3 lists the rest of the owner's points.
 
-**Read with it:** BUILD 2.1, 3.2, 3.4, 4.2 to 4.4; crates/kernel/DESIGN.md 1.1 and 2.10; server/DESIGN.md 2.10, 2.11 and 7.2; client/DESIGN.md 1; spec/RECORDER.md 2.12 and 6; spec/ROWSTORE.md parts 2 to 5; SHAPES 6, 7, 10 and 11; probes/README.md, P4.
+**Read with it:** BUILD 2.1, 3.2, 3.4, 4.2 to 4.4; crates/kernel/DESIGN.md 1.1 and 2.10; server/DESIGN.md 2.10, 2.11 and 7.2; client/DESIGN.md 1; spec/RECORDER.md 2.5, 2.12 and 6; crates/raft/src/rawnode.rs and raft.rs (async storage writes); spec/ROWSTORE.md parts 2 to 5; SHAPES 6, 7, 10 and 11; probes/README.md, P4.
 
 ## 0. The picks, one line each
 
@@ -38,8 +38,8 @@ Slice 1b is the second half of slice 1, "1b, real" (BUILD 3.4). Slice 1a ran one
 8. **One journal stream a process, one writer thread.** Group commit: a round flushes only when an answer waits on one of its rows (a term or vote changed, an entry, a cut), as etcd's `MustSync`. Segments reserved at full size by `fallocate`, one ahead, by a thread of their own, and named off the write path. Reads on a reader thread of their own. Node gives each row its chain number.
 9. **A journal row of kind 1 carries its entry's index and term** (a SHAPES draft edit, 3.1). It closes the journal's half of SHAPES question 4.
 10. **Boot** lists the retired folders by epoch, ends each at the next folder's first chain number, reads them on the reader thread, leaves a torn tail behind, runs the cut rows, and streams rows to Node, which applies the committed entries as they come and keeps only the tail above them in Raft's storage. Nothing rests on a boot record that may not have reached the disk.
-11. **Raft's log in memory has a floor.** An entry every voter holds, and this copy has applied, leaves memory. A voter that lags below the floor gets its entries read back from the journal, as `flow`'s log reads are.
-12. **Tape kind 18 retires.** Raft's messages ride member frames (`VOTE`, `VOTED`, `APPEND`, `APPENDED`, and `TIMEOUT-NOW` moved into slice 1) and are taped as frames, their batches by journal pointer (RECORDER's R12).
+11. **Raft's log in memory has a floor.** An entry every voter holds, and this copy has applied, leaves memory; past a memory cap, so does one the slowest voter lacks. A voter that lags below the floor gets its entries read back from the journal, as `flow`'s log reads are, and they stay pinned in memory until it has them.
+12. **Tape kind 18 retires.** Raft's messages ride member frames (`VOTE`, `VOTED`, `APPEND`, `APPENDED`, and `TIMEOUT-NOW` moved into slice 1) and are taped as frames, their batches named by their rows' chain numbers (3.3; RECORDER's R12).
 13. **The dir and its lock**: `dir-lease.1` to `.18` in `io`, with the standard library only (a hard link, `/proc`).
 14. **Member names come from the founding settings**: a hash of the project and each address in `hosts`, carried in `HELLO`; the lower name dials; a member's `HELLO` is checked against the list. A member's Raft peer id is half of its name. The disk incarnation, SHAPES 6.2's member id, is a separate random value (2.5, 2.7).
 15. **Links**: a readiness loop on each link thread (`mio`, waiting on card 0017, question 2); frames cut by their length; each ask read into its parts on the link thread (`links.8`); listen on 127.0.0.1 unless a test setting says otherwise (`links.6`).
@@ -541,6 +541,14 @@ About 16,500 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
 - **The dials**: the step cap, the tick, `ping.ms`, the silence close, the line's spin and the kernel thread's spin, the outbox caps, the link's write-buffer cap, the inbox retry, `max_committed_size_per_ready`, `max_inflight_bytes`, `max_uncommitted_entries_size`, the tape's roll size and window, the memory floor's cap, link threads 1, 2 or 4. Set from H11's runs, provisional until the laptop.
 - **The kernel page's points that 1b closes** (crates/kernel/DESIGN.md 7.2): the frame reader refuses an ask with a count of 0 (H5, at the link thread's read); keys picked to collide in the key index, closed before the shell takes client frames (H5), by a key drawn by the shell per region as a group option (so `clock.rs`'s random bytes feed it) or by a bound on a probe's length, whose refusal at the bound would be the owner's; the row store's dials (chunk size, the 64 tables), set by H11's runs; how hand-ins and own asks share call 1's buffer (H8).
 - **The server page's points that 1b closes** (server/DESIGN.md 7.2): each, with its step, in 7.5.
+- **Found at the page's review** (each written on the page before its code):
+  - `rustix` or `nix` for `fallocate` (2.3): closes at H1, by the allow-list's licence and size.
+  - A flush through a read-only handle (2.5): Linux allows it *(reasoned)*; closes at H3 with a test that reads it back after a planted crash.
+  - Whether reserved segments cost a small flush more than C allows (2.3): H3's recorded reading on the cloud box, then the laptop's PERF-08.
+  - Whether the wire holds a session to fewer than 256 asks in flight (PERF-09's frame, 5.5): closes at H11; the frame already says what follows.
+  - Whether `typeperf.exe` runs from WSL2 for the idle check (5.5): closes at H11, when the laptop's script is written.
+  - The thread hop's reading (2.8): H6, provisional; a miss moves the next cuts before H8.
+  - Which of the port's calls stay on the steady path after H4b's cuts, if the counting allocator is not allowed (2.6): H4b, listed in CP1's scan with reasons.
 
 ### 7.3 Owner points
 
@@ -601,3 +609,43 @@ server/DESIGN.md 7.2 lists these as 1b's. H0b marks each there with its step; ea
 - spec/ledger.json, spec/slices.json, spec/SHAPES.md, spec/ROWSTORE.md, spec/RECORDER.md, spec/NOTES.md.
 - crates/kernel/DESIGN.md, server/DESIGN.md, client/DESIGN.md; crates/kernel/tests/rules.rs; crates/sim/src/full_drive.rs and full_journal.rs; world/line.ts; server/line.ts.
 - probes/README.md; probes/p4 (the hand-declared addon); probes/p4-perf/best (the measured form).
+
+## Changed after review
+
+An adversarial review read the first draft (2026-12-16). Each finding was checked against the files it named before it was acted on. One line a finding: what it said, and what changed.
+
+### Design errors
+
+- **A1** The queues could deadlock, and the page said both that a full queue holds the kernel and that the kernel never blocks: the kernel only tries to send, keeps an outbox, and pauses the ask inbox past an outbox's cap; returns go on queues with no bound; the kernel waits only in a park, and the counted pin counts that, with pauses recorded beside it (2.1, 2.2).
+- **A2** Boot's end could not be named before reading a folder of full-size segments, and a crash before the boot record was flushed broke the chain of boot records: boot lists the retired folders by epoch and ends each at the next folder's first chain number; a life puts its own first segment on disk before any input; each file read is flushed first; `dir-lease.16` and `.17` hold with "end offset" read as a bound, and their text is an owner point (1.3, 2.5, 3.1, 7.3 item 9).
+- **A3** Every round flushed, even one with only a commit-only row, which put two flushes on each write: a round flushes only when an answer waits on one of its rows, as etcd's `MustSync`; a round that switches segments first flushes the old one (2.3).
+
+### Gaps
+
+- **B4** Pick 6's claim about P4's lock was wrong, the loop served line calls only once a pass, and a step had no bound: the claim is corrected; the line queue is checked after every step; the committed size a `Ready` is capped (and 1a's 0 meant 1 MiB, not no cap); a spin after a wake; a take that says nothing follows (kind 13); the running sum named as most at risk; the hop timed at H6 in a frame fixed now (2.2, 2.8, 3.4).
+- **B5** PERF-08, PERF-09, PERF-11 and TEST-01 had frames that were not fixed: each is written in full; PERF-08 has one write in flight only, with commit latency under load a separate recorded row; TEST-01 takes S8 pick 7's frame, with its known miss an owner point (5.5, 7.3 item 11).
+- **B6** The `Ready` order was 1a's synchronous one, ending in `advance`, which panics in async mode: Node never calls `advance`, takes entries and hard state only from the storage messages, holds answers to the durable mark of the last row needing a flush handed out so far, puts entries into storage in the same step, and keeps the term at its floor (2.6).
+- **B7** Read-backs could be dropped again before they were sent, the range a voter needs was not said, and one journal pointer cannot name rows that are not side by side: read-backs are pinned until taken; Node reads the progress view at each tick; kind 21's form 4 and kind 1 name rows by a rising list (2.6, 3.3).
+- **B8** Zero-filled segments are E-01's slowest with three writers and stall small flushes; the rename sat on the write path; reads shared the writer's thread: `fallocate` through a safe call in an allow-listed crate (card 0017 question 2), a segment maker that renames off the write path, and a reader thread for flushed rows (2.3).
+- **B9** H4b would have left the world red until H4c, and 5.1 said the monitors hold as they are: both drives live behind a mode until H4c, whose order moves the readers of kind 18 first, then switches with new baselines named, then retires the old form (5.1, 6).
+- **B10** The page was silent on CP1 with Raft in Node: the port's copies are counted, H4b cuts them (shared entry data, messages taken, vectors reused), `consensus/` joins CP1's scan, and the bar holds (2.6, 5.4 gate 9).
+- **B11** The wall's exception was wider than needed: the logger stays the port's own and a seeded random source moves into the `raft` crate, so the kernel's own code holds no `Arc` or atomic and CP7 stays whole (1.2).
+- **B12** Missing steps: HK (PK1 and PK2's cuts, in the kernel page's frame), HC (the codec guard, after NOTES 50), H0b (7.4's edits), H12's check of the models by name, and the named refusals of what slice 1 leaves out (2.14, 6).
+
+### Owner points
+
+- **C** `dir-lease.16`'s text, TEST-01's known miss and two refusal names are owner points (7.3 items 9 to 11). Card 0017's question 3 now says plainly that a P4 miss on the laptop kills P4 and reopens V5-42, not only the addon, and the card says what changed after review; no question was added.
+
+### Page mismatches
+
+- **D, SHAPES 6.1**: the page uses 6.1's names inside the live folder, and 3.1 adds the live folder, the spare segment, the condemned file and the side files as draft edits (1.3, 3.1).
+- **D, SHAPES 6.2**: "member id" on this page became the member name, carried in `HELLO`; the peer id is half of it; the disk incarnation is drawn once a dir (2.5, 2.7, 3.1, 3.2).
+- **D, SHAPES 6.5**: the cut row's "last offset kept" is defined (3.1).
+- **D, RECORDER 2.5**: the catch at the kernel thread's top is kept, with the reason, and RECORDER 2.5 is listed to change (2.9, 7.4).
+- **D, RECORDER 2.12 and its 7.2 item 2**: both listed in 7.4.
+- **D, ROWSTORE part 5**: its wait is a pause of the ask inbox with the applies held, not a block, recorded beside the pin (2.8, 7.4).
+- **D, server/DESIGN.md 7.2**: a table of each point this page closes and its step, for H0b to mark there (7.5).
+
+### Small points
+
+- **E** The laptop's dirs and `fio` sit on WSL2's own disk, and Windows's own idle is checked (5.5); H5 waits on H4a (6); `dir-lease.7`'s bite comes at H6 (4); `links.4`'s two caps are read at the link thread, in MiB (2.7, 3.2); a `PING` goes at least once a second whatever else went (2.6); PK3 to PK6 are judged on the laptop (5.5); `link-pings.1`'s test moves both leaders onto one server first (4); the Raft tick is a `NodeOpts` dial, 1 ms in the world (2.6).
