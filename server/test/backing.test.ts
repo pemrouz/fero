@@ -603,3 +603,33 @@ test('listening off is call 7 off, and the next take is passed over unread', asy
     assert.equal(m.told, before, 'a take that comes once data no longer listens is passed over unread')
   })
 })
+
+test('after a user\'s dispose of a handle\'s data, the next read of data is a fresh source over the same backing (pick 23)', async () => {
+  await withData(async ({ line, rows }) => {
+    rows.put('p0', 1)
+    const p = fero('orders', { server: true })
+    line.takes.push(take([OPENED, opened(1)]))
+    const m = (await import('../main.ts')).currentMain() as Main
+    m.turn()
+    await settle()
+    const h = await p as ServerOpened
+    const first = h.data
+    const a = mirror()
+    first.connect(a.obj, 'v')
+    first.dispose()
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true, false], 'the dispose is call 7 off')
+    const second = h.data
+    assert.notEqual(second, first, 'a fresh source')
+    assert.equal(h.data, second, 'and the same one for every read after')
+    const b = mirror()
+    second.connect(b.obj, 'v')
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').map((c) => c.on), [true, false, true], 'call 7 follows the new source')
+    line.takes.push(rows.take([['p0', 5]], 'listened'))
+    m.turn()
+    assert.deepEqual(b.sets, [{ p0: 1 }, { p0: 5 }], 'the fresh source is told the next take')
+    assert.equal(a.sets.length, 1, 'the disposed one is not')
+    assert.equal(await h.destroy(), true)
+    assert.deepEqual(line.calls.slice(-2).map((c) => c.call === 'listen' ? `listen ${c.on}` : c.call), ['listen false', 'close'])
+    assert.throws(() => h.data, /destroyed/)
+  })
+})

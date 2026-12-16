@@ -44,7 +44,7 @@ export type Telling = 'none' | 'told' | { readonly threw: unknown }
 
 /** A resource's backed source, as the main thread holds it. */
 export interface Backed {
-  /** The handle app code reads. */
+  /** The handle app code reads: a fresh source once user code disposed the last one (pick 23). */
   readonly data: Data
   /** Whether `data` listens to the resource, as its last call to `listen` said. */
   listening(): boolean
@@ -160,9 +160,27 @@ export class Backing implements RowBacking {
     }
   }
 
+  /** Binds a source's teller: once, or again when user code disposed the source before it (pick 23). */
   bind(t: Teller): void {
-    if (this.#teller !== null) throw new Error(`fero: ${this.#name}'s backing bound twice`)
+    if (this.#teller !== null && !this.gone()) throw new Error(`fero: ${this.#name}'s backing bound twice`)
     this.#teller = t
+  }
+
+  /**
+   * Whether user code disposed the source while the resource is open and the source stayed whole:
+   * the next read of `data` makes a fresh one (pick 23). A broken source is kept, so its fault
+   * reaches the app, and the close's disposal ends it for good.
+   */
+  gone(): boolean {
+    const n = this.#node()
+    return !this.#closed && n !== undefined && n.disposed === true && n.broken === false
+  }
+
+  /** The source's node, whose `broken` and `disposed` `data` 5's types leave out (7.2). */
+  #node(): { readonly broken?: unknown, readonly disposed?: unknown } | undefined {
+    const d = this.data
+    if (d === null) return undefined
+    return (d as unknown as Record<symbol, unknown>)[node] as { readonly broken?: unknown, readonly disposed?: unknown } | undefined
   }
 
   /** Form 4: the rows there as of the last take, both groups'. */
@@ -380,10 +398,7 @@ export class Backing implements RowBacking {
 
   /** Whether the source broke: `data` 5's backed source says so on its node, a name its types leave out (7.2). */
   #broken(): boolean {
-    const d = this.data
-    if (d === null) return true
-    const n = (d as unknown as Record<symbol, unknown>)[node] as { readonly broken?: unknown } | undefined
-    return n?.broken !== false
+    return this.data === null || this.#node()?.broken !== false
   }
 
   close(): void {
@@ -401,10 +416,22 @@ export class Backing implements RowBacking {
 export const lifeData = (): MakeData => {
   let runtime: Runtime | null = null
   return (name, io) => {
-    runtime ??= new Runtime()
+    const rt = runtime ??= new Runtime()
     const b = new Backing(name, io)
-    const data = backed(b, { runtime, name }) as Data
-    b.data = data
-    return { data, listening: () => b.listening(), tell: (bytes, items) => b.tell(bytes, items), close: () => { b.close() } }
+    const make = (): Data => {
+      const d = backed(b, { runtime: rt, name }) as Data
+      b.data = d
+      return d
+    }
+    make()
+    return {
+      get data(): Data {
+        if (b.gone()) make()
+        return b.data as Data
+      },
+      listening: () => b.listening(),
+      tell: (bytes, items) => b.tell(bytes, items),
+      close: () => { b.close() },
+    }
   }
 }
