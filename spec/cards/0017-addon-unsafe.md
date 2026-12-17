@@ -1,6 +1,6 @@
 # Question 17. Slice 1b's shell: where `unsafe` lives, and when its code may start
 
-**Open from 2026-12-16.** Four questions, yours under V5-40: a second place with `unsafe` (questions 1 and 2), an answer of yours that names "before slice 1b" (question 3), and a model slices.json owes (question 4). Raised by the shell's design page, [spec/SHELL.md](../SHELL.md), written before any of its code.
+**Answered 2026-12-17 (see Answer); open from 2026-12-16.** Four questions, yours under V5-40: a second place with `unsafe` (questions 1 and 2), an answer of yours that names "before slice 1b" (question 3), and a model slices.json owes (question 4). Raised by the shell's design page, [spec/SHELL.md](../SHELL.md), written before any of its code.
 
 1. **The addon.** Node must call the native kernel. Every way to do it puts `unsafe` somewhere, or keeps the kernel out of native code. Where should it live?
 2. **The shell's outside crates.** The links need a readiness loop (epoll), and the journal's segments a `fallocate` (SHELL.md 2.3). Rust's standard library has neither. May the `io` crate use a well-used crate that has `unsafe` in its own code, so that `io`'s own code has none?
@@ -139,3 +139,7 @@ The case against: if pick 6 fails P4's line and the store gets read off the kern
 Cost: about a day *(a guess)*, for code 1b does not build.
 
 Changed after review (2026-12-16): question 3's case against and its cost now say plainly that a P4 miss on the laptop kills P4 and reopens V5-42, not only the addon. Question 2 now covers `fallocate` for the journal's segments as well as epoll: its text, options A to C, and when it is due (before H3's one real-disk segment call, as well as H5). Question 3's steps and its line count follow the shell page's new steps (H0b, HK, HC; about 15,000 lines). No question was added.
+
+## Answer
+
+**A on all four**, the owner's choice, 2026-12-17 ([V5-58](../../docs/DECISIONS.md)). The addon is our own `node` crate with Node-API declared by hand; `io` may use `mio`, `libc` and `rustix` (or `nix`) on an allow-list, its own code free of `unsafe`; 1b's untimed steps start now, and no timed pin of 1b is read before the laptop's first sheet; the mark model moves to slice 2.

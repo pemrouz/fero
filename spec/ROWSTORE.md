@@ -138,4 +138,4 @@ The ledger holds the first column as `writer-judging.5`: a new leader builds its
 - Long rows: an edit that copies only the part it touches (NOTES 44, slice 1).
 - One resource's groups on several kernel threads (slice 3, NOTES 47).
 - The judging state at a cut (`judging-state.1`, slice 2).
-- The mark model's slice, the owner's: card 0017, question 4 (part 2, pending).
+- The mark model's slice: slice 2, with the first thread other than the kernel's that reads the store (card 0017, question 4; V5-58, 2026-12-17).

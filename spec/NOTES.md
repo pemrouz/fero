@@ -157,7 +157,7 @@ V5-42 put a server's rows and its built-in checks in Rust, and probe P4-perf sta
 - **The plain write path** (the kernel's judge, its row store and its apply, under Raft in the simulator) needs nothing more on paper. Its first task is item 49's stream pick, and item 54's lockstep model, with the commit lagging, comes before the store is coded. Items 43, 44's long rows and 50 close inside slice 1, and 52 with the recorder's pins.
 - **The method**, in its whole form (V5-43 item 3), waits only on item 49's stream pick.
 - **The server backing** (`data-backing.1` to `.6`) waits on nothing from the owner since V5-43: a server's read gives a frozen value compared by version (`data-backing.6`), and card 0006's budget let `data-backing.2` be split, with the text key outward in `data-backing.5` (item 56). Items 41, 42 and 56 close inside slice 1.
-- **Slice 1b**, not 1a: item 55's mark model before the threads, and item 48's split before the quiet machine's run is judged. *Since the shell's page* (spec/SHELL.md 7.3 items 7 and 7.4; 2026-12-16): item 48's split moved with P7 to before release, and whether the mark model moves out of slice 1b is the owner's (card 0017, question 4).
+- **Slice 1b**, not 1a: item 55's mark model before the threads, and item 48's split before the quiet machine's run is judged. *Since the shell's page* (spec/SHELL.md 7.3 items 7 and 7.4; 2026-12-16): item 48's split moved with P7 to before release, and the mark model moved to slice 2 by the owner's answer (card 0017, question 4; V5-58, 2026-12-17).
 
 No other item below blocks slice 1a.
 

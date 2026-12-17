@@ -581,3 +581,22 @@ REJECTED:
 
 Consequences:
 - models/client's README and card 0016 say the miss is accepted. No rule, budget, bar or byte shape changes.
+
+## V5-58 — Slice 1b's shell: where `unsafe` lives, its outside crates, when its code starts, and the mark model's slice (2026-12-17; card 0017; the owner's answer, option A on all four)
+
+Context: the shell's design page (spec/SHELL.md), written before its code and fixed after its review, raised four questions that are the owner's under V5-40: a second place with `unsafe` (questions 1 and 2), an answer of the owner's that names "before slice 1b" (question 3), and a model slices.json owed "before slice 1b's threads" (question 4).
+
+Decision:
+1. **The addon is a crate of our own, `node`, that declares Node-API by hand.** It is the one crate with Node-API's `unsafe`: about 14 functions, each `unsafe` block with its reason, counted by a gate against the page's list, with no outside crate, as probe P4's addon was.
+2. **The shell's outside crates may hold `unsafe` in their own code.** `io` takes `mio` (with `libc` under it) for the readiness loops and `rustix` (or `nix`, picked at H1 by licence and size) for `fallocate`, each on an allow-list with its licence, checked by a gate; `io`'s own code stays under `forbid(unsafe_code)`. `rustls` is used only in the timing build.
+3. **Slice 1b's untimed steps start now.** V5-41 item 3 and V5-42 item 4, as V5-47 left them, now read "before slice 1b's timed pins": the laptop's first sheet (the floors, P4's lines again in V5-42's form, the rivals' numbers) runs before any timed pin of 1b is read. A P4 miss on the laptop still kills P4 and reopens V5-42.
+4. **The row store's mark model moves to slice 2**, the slice whose threads first read the store (a cut read by the journal thread, ROWSTORE part 3), with its three planted mistakes. In slice 1b every read is a kernel input on the kernel thread (SHELL pick 6). If pick 6 fails P4's line in 1b and the store is read off the kernel thread, the model comes back into 1b.
+
+REJECTED:
+- Question 1: B, napi-rs (about 20 crates, `unsafe` written by its macros into our build, 85 ns more a call); C, a process beside Node (33 µs a synchronous call); D, the kernel in WASM with the I/O in JavaScript (1.4 times slower, PERF-08, -09 and -11 likely missed).
+- Question 2: B, `io` declares the epoll calls itself (a second counted place); C, one blocking thread a socket.
+- Question 3: B, wait for the laptop.
+- Question 4: B, build the model in 1b for code 1b does not build.
+
+Consequences:
+- spec/SHELL.md's steps H1 to H12 may start; no step waits on the card. slices.json moves the mark model from slice 1's models to slice 2's. No rule, budget, bar or byte shape changes.

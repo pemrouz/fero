@@ -556,7 +556,7 @@ About 16,500 lines in all *(a guess)*. H4a to H4c need no thread and can run bes
 
 ### 7.3 Owner points
 
-Card 0017's four questions, before code (2026-12-16). And, each kept out until answered:
+Card 0017's four questions, before code (2026-12-16), *answered 2026-12-17: A on all four (V5-58)*. And, each kept out until answered:
 1. **A hand-in's reason with no `ANSWER` field** (server/DESIGN.md 7.2): a shape a user reads, settled before SHAPES is fixed at slice 1's end.
 2. **RT1's bar** (RECORDER 7.3): A, no bar of its own (the recorder's lean), or B.
 3. **PK1 and PK2**, accepted for 1a and owed by 1b's end (V5-47, V5-48). Step HK makes their cuts; a miss at H12 goes to the owner.
