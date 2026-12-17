@@ -69,6 +69,12 @@ pub struct Dials {
     /// A test's transfer: a group and a server, by its number; a copy that
     /// gains that group of any resource transfers it there at once.
     pub transfer: Option<(u16, u32)>,
+    /// Whether a life that began on a journal holding rows (`first_chain`
+    /// above 1) restores each resource's copies from the journal at its
+    /// open, as a reopen in one life does: on under the world, which has no
+    /// boot before H6; off in the shell's first values, until H6's boot
+    /// sets it (spec/SHELL.md 5.1, "As built at H4c", and 7.2).
+    pub restore_at_open: bool,
 }
 
 impl Default for Dials {
@@ -84,6 +90,7 @@ impl Default for Dials {
             ping_most_ms: 1_000,
             first_chain: 1,
             transfer: None,
+            restore_at_open: false,
         }
     }
 }
@@ -158,6 +165,25 @@ pub struct Back {
     pub first: u64,
     /// The last: the floor.
     pub last: u64,
+}
+
+/// One copy of a group under `Inside`, as its Raft and Node know it
+/// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md 5.1,
+/// "As built at H4c").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyView {
+    /// Its Raft's term.
+    pub term: u64,
+    /// The leader its Raft knows, by server number; none for none.
+    pub leader: Option<u32>,
+    /// Whether it leads.
+    pub leads: bool,
+    /// Its Raft's commit index.
+    pub commit: u64,
+    /// The last index Node was given to apply.
+    pub applied: u64,
+    /// The term and leader Node was last told (fact 8's).
+    pub told: (u64, Option<u32>),
 }
 
 /// A reopen's restore Node asks of the journal (spec/SHELL.md 2.6, "H4b's
@@ -494,9 +520,12 @@ impl Drive {
     /// (term 0, none) and the commit index (0), as `Outside`'s start does.
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
-    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes").
+    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
+    /// every resource, with [`Dials::restore_at_open`], in a life that
+    /// began on a journal holding rows (5.1, "As built at H4c").
     pub(crate) fn open(&mut self, resource: [u8; 16]) {
-        if self.wrote.contains(&resource) {
+        let journal = self.dials.restore_at_open && self.dials.first_chain > 1;
+        if journal || self.wrote.contains(&resource) {
             let last = self.next - 1;
             let groups = [Replay::default(), Replay::default()];
             self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups });
@@ -772,6 +801,20 @@ impl Drive {
     /// The first index a copy holds whole, and its last: a view for tests.
     pub(crate) fn kept(&self, key: Key) -> Option<(u64, u64)> {
         self.copies.get(&key).map(|c| (c.log.first(), c.log.last()))
+    }
+
+    /// A copy as its Raft and Node know it: a view for tests and worlds.
+    pub(crate) fn view(&self, key: Key) -> Option<CopyView> {
+        let c = self.copies.get(&key)?;
+        let st = c.node.basic_status();
+        Some(CopyView {
+            term: st.hard_state.get_term(),
+            leader: self.server(st.soft_state.lead),
+            leads: st.soft_state.raft_state == StateType::StateLeader,
+            commit: st.hard_state.get_commit(),
+            applied: c.applied,
+            told: c.known,
+        })
     }
 
     /// A batch Node sealed for a group: Raft takes it, or drops it, which

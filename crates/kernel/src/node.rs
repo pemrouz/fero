@@ -1203,6 +1203,15 @@ impl Node {
         self.drive.as_ref()?.kept((id, group))
     }
 
+    /// Under `Inside`, a group's copy as its Raft and Node know it, by the
+    /// resource's number. A view, for tests and the world's monitors
+    /// (spec/SHELL.md 5.1, "As built at H4c").
+    #[must_use]
+    pub fn copy(&self, resource: u64, group: u16) -> Option<crate::consensus::CopyView> {
+        let id = self.resources.get(&resource)?.id;
+        self.drive.as_ref()?.view((id, group))
+    }
+
     /// A group of an open resource, by the resource's number. A view, for
     /// tests and the world's monitors.
     #[must_use]
