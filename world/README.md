@@ -8,7 +8,7 @@ Each run prints one line a seed, like this:
 base 1 66860 2fb2e2e2cc2b7276 heal 1969 crashes 7 cuts 7 lost 45 gains 31
 ```
 
-That is the configuration (`base`), the seed (1), the world's events, the hash of the seed's whole trace, and what the chaos drew: calm ticks the heal took, server crashes, link cuts, link messages dropped, and leader changes. [sweep/](sweep) keeps such lines for seeds 1 to 1,000 of each of the 11 configurations.
+That is the configuration (`base`), the seed (1), the world's events, the hash of the seed's whole trace, and what the chaos drew: calm ticks the heal took, server crashes, link cuts, link messages dropped, and leader changes. [sweep/](sweep) keeps such lines for seeds 1 to 1,000 of each of 12 configurations, `disk` among them, made again when each server's Node began to run its own Raft (slice 1b's step H4c).
 
 ## Step 1: the dashboard
 
