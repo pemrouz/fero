@@ -15,6 +15,7 @@ name = "kernel"
 version = "0.0.0"
 dependencies = [
  "flow",
+ "raft",
  "rule",
  "wire",
 ]
@@ -40,6 +41,10 @@ dependencies = [
  "kernel",
  "wire",
 ]
+
+[[package]]
+name = "raft"
+version = "0.0.0"
 
 [[package]]
 name = "rule"
