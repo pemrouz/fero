@@ -86,6 +86,9 @@ pub struct Part {
     pub body: Body,
     /// For an `ASK`: its kind and its stream (fields 2 and 5).
     pub ask: Option<(AskKind, u64)>,
+    /// For an `ASK`: its ask number (field 1), which a call's link must
+    /// see rise; 0 for any other verb.
+    pub number: u64,
 }
 
 /// A frame's parts: each message in the frame's order, and the legal
@@ -155,13 +158,15 @@ pub fn read(
         let len = len64(m.body);
         let mut body = Body::Frame { at, len };
         let mut kind = None;
+        let mut number = 0;
         match m.verb {
             PING => {
                 crate::link::ping(m.flags, m.body)?;
             }
             ASK => {
-                let (k, b) = take_ask(m.flags, m.body, limits, keys, room, out)?;
+                let (k, n, b) = take_ask(m.flags, m.body, limits, keys, room, out)?;
                 kind = Some(k);
+                number = n;
                 if let Some(b) = b {
                     body = b;
                 }
@@ -186,14 +191,17 @@ pub fn read(
             }
             _ => return Err(Refused::BadVerb),
         }
-        out.messages.push(Part { verb: m.verb, flags: m.flags, body, ask: kind });
+        out.messages.push(Part { verb: m.verb, flags: m.flags, body, ask: kind, number });
     }
     Ok(())
 }
 
+/// What an `ASK`'s read gives: its kind and stream, its number, and where
+/// its legal body went if not in the frame.
+type AskRead = ((AskKind, u64), u64, Option<Body>);
+
 /// An `ASK`'s body read strictly, or written again in its legal form and
-/// read there: its kind and stream, and where its legal body went if not
-/// in the frame.
+/// read there.
 fn take_ask(
     flags: u8,
     body: &[u8],
@@ -201,16 +209,17 @@ fn take_ask(
     keys: &mut Keys,
     room: &mut Vec<u8>,
     out: &mut Parts,
-) -> Result<((AskKind, u64), Option<Body>), Refused> {
+) -> Result<AskRead, Refused> {
     match ask(flags, body, keys) {
-        Ok(a) => Ok(((a.kind, a.stream), None)),
+        Ok(a) => Ok(((a.kind, a.stream), a.ask, None)),
         Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) if limits.again => {
             crate::again::ask(flags, body, room)?;
             let a = ask(flags, room, keys)?;
             let kind = (a.kind, a.stream);
+            let number = a.ask;
             let at = len64(&out.again);
             out.again.extend_from_slice(room);
-            Ok((kind, Some(Body::Again { at, len: len64(room) })))
+            Ok((kind, number, Some(Body::Again { at, len: len64(room) })))
         }
         Err(e) => Err(e),
     }

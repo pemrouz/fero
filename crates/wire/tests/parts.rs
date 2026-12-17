@@ -189,6 +189,10 @@ fn each_message_is_a_part_its_body_where_it_lies() {
             asks,
             [None, Some((AskKind::Write, 9)), Some((AskKind::Call, 0)), Some((AskKind::Hint, 0)), None, None]
         );
+        // Each ask's number (field 1), for its link's rising calls; 0 for
+        // any other verb.
+        let numbers: Vec<_> = p.messages.iter().map(|m| m.number).collect();
+        assert_eq!(numbers, [0, 3, 3, 3, 0, 0]);
     }
     // Read twice, the same parts: a replay gets what the link thread got.
     assert_eq!(read_as(&f, Role::Client, &LIMITS), read_as(&f, Role::Client, &LIMITS));
@@ -261,6 +265,7 @@ fn an_ask_in_a_long_form_is_written_again_only_when_asked() {
     assert_eq!(p.again, &legal[6..]);
     assert_eq!(p.body(&f, &p.messages[1]), &legal[6..]);
     assert_eq!(p.messages[1].ask, Some((AskKind::Write, 9)));
+    assert_eq!(p.messages[1].number, 3);
     assert_eq!(p.body(&f, &p.messages[2]), &legal[6..]);
     assert!(matches!(p.messages[2].body, Body::Frame { .. }));
     assert_eq!(read_as(&f, Role::Client, &Limits { again: false, ..LIMITS }), Err(Refused::LongVarint));
