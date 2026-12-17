@@ -95,7 +95,9 @@ test holds. The port's Go-matching tests do not touch it.
   slice 1, with the wire crate. Since slice 1b's step H4b, `RawNode::ready`
   takes the outgoing messages instead of copying them, as `accept_ready`
   empties them in any case (spec/SHELL.md 2.6, CP1's cuts); the order of
-  `Ready.messages` is Go's.
+  `Ready.messages` is Go's, which a unit test in `src/rawnode.rs` holds
+  (since H4b's review: before it only `raft-datadriven` caught a `Ready`
+  that put the local messages first).
 - A conf change copies the whole progress tracker (Go copies the struct and
   shares the `Inflights`).
 

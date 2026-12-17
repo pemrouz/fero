@@ -29,9 +29,14 @@ in; `Inside` keeps one etcd `RawNode` a group from the [raft](../raft)
 crate, in async storage writes, and steps the same facts itself. It hands
 out rows for the journal and holds each answer until the durable mark
 (an input) reaches the rows it needs; it reads a member's Raft verbs
-under `links.7`'s bound, sends pings, stamps writer time from the
-members' clocks, refuses writes during a test's transfer, and keeps each
-log in memory above a floor, with read-backs below it. Only
+under `links.7`'s bound, each batch an `APPEND` carries checked as it
+comes (`batch-checksum.1`), sends pings, a member link's first frame
+among them, stamps writer time from the members' clocks, refuses writes
+during a test's transfer, and keeps each log in memory above a floor,
+with read-backs below it for voters recently active. Since H4b's review
+a resource closed and opened again in one life restores its copies from
+the journal: Node asks for its rows (`NodeOut.restores`) and replays the
+answer, boot's input (tape kind 6), before its copies start. Only
 `src/consensus/` names the `raft` crate (`tests/rules.rs`), and
 `tests/raft_door.rs` is its table. Under `Inside` the kernel stays
 deterministic: the copies' election timeouts come from a source seeded by
