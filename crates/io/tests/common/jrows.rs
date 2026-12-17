@@ -199,8 +199,10 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     Ok(())
 }
 
-/// `.1`: buffers that queue while a flush runs go in one round, in the
-/// order they came.
+/// `.1`: buffers that queue while a flush runs go in rounds, in the order
+/// they came, one write a round. More than a round's cap queues (about
+/// 8 KiB against 4 KiB), so they take more than one round, which `.1`'s off
+/// form writes swapped (H3's review fixes).
 fn rounds_keep_buffers_in_order() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -210,14 +212,14 @@ fn rounds_keep_buffers_in_order() -> Result<(), String> {
     let b1 = r.entries(GA, 2, 100);
     send(&j, b1.clone(), true)?;
     check!(pause.arrived(), "the flush never came");
-    let (b2, b3) = (r.entries(GB, 2, 100), r.entries(GA, 2, 100));
+    let (b2, b3) = (r.entries(GB, 12, 300), r.entries(GA, 12, 300));
     send(&j, b2.clone(), true)?;
     send(&j, b3.clone(), true)?;
     pause.go();
     all.extend(b1.into_iter().chain(b2).chain(b3));
     let last = all.last().unwrap().chain;
     let marks = mark(&j, last)?;
-    check!(marks.len() <= 3, "the queued buffers took more than one round: {marks:?}");
+    check!(marks.len() <= 4, "the queued buffers took more than three rounds: {marks:?}");
     j.stop();
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)

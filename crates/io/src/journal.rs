@@ -377,13 +377,11 @@ struct Ends {
     made: Receiver<Made>,
 }
 
-/// A row queued: the row, whether its buffer asked for a flush, and the
-/// buffer's number, for `.1`'s off form.
+/// A row queued: the row, and whether its buffer asked for a flush.
 #[derive(Debug)]
 struct Queued {
     row: Row,
     flush: bool,
-    buffer: u64,
 }
 
 /// The journal thread's state.
@@ -408,7 +406,6 @@ struct Writer {
     /// The next segment is asked for.
     asked: bool,
     queue: VecDeque<Queued>,
-    buffers: u64,
     offsets: Offsets,
 }
 
@@ -439,7 +436,6 @@ impl Writer {
             owed: false,
             asked: false,
             queue: VecDeque::new(),
-            buffers: 0,
             offsets: start.offsets,
         }
     }
@@ -480,7 +476,6 @@ impl Writer {
         loop {
             match self.rx.try_recv() {
                 Ok(b) => {
-                    self.buffers += 1;
                     // A buffer with no rows that asks for a flush flushes
                     // what came before it: the reader's wait for a mark on
                     // rows that needed none.
@@ -491,7 +486,7 @@ impl Writer {
                         }
                     }
                     for row in in_order(b.rows) {
-                        self.queue.push_back(Queued { row, flush: b.flush, buffer: self.buffers });
+                        self.queue.push_back(Queued { row, flush: b.flush });
                     }
                 }
                 Err(TryRecvError::Empty) => return true,
@@ -509,8 +504,35 @@ impl Writer {
             }
             self.switch()?;
         }
+        let (bytes, mut flush, mut taken) = self.take_round();
+        let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
+        let at = seg.end;
+        // `.1`: one write a round, in the order the rows came.
+        let writes =
+            rule!("journal.1", vec![(at, bytes)], off = self.two_rounds_swapped(at, bytes, &mut flush, &mut taken));
+        for (at, bytes) in &writes {
+            self.write(*at, bytes)?;
+        }
+        if let Some(seg) = self.seg.as_mut() {
+            seg.end += taken;
+        }
+        self.written = self.next - 1;
+        self.owed |= flush;
+        if self.room() < self.dials.margin && !self.asked {
+            let n = self.next;
+            self.ask_for(n)?;
+        }
+        if self.owed {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Takes one round's rows from the queue, up to the round's cap (one
+    /// row at least), as SHAPES 6.3's bytes: the bytes, whether a row asked
+    /// a flush, and the rows' bytes counted.
+    fn take_round(&mut self) -> (Vec<u8>, bool, u64) {
         let mut bytes = Vec::new();
-        let mut parts: Vec<(u64, usize)> = Vec::new();
         let mut flush = false;
         let mut taken = 0u64;
         while let Some(q) = self.queue.front() {
@@ -527,31 +549,33 @@ impl Writer {
                 "io: rows whose chain numbers do not follow on one by one are the caller's fault (spec/SHELL.md 2.5)"
             );
             let Some(q) = self.queue.pop_front() else { break };
-            if parts.last().is_none_or(|p| p.0 != q.buffer) {
-                parts.push((q.buffer, bytes.len()));
-            }
             put(&mut bytes, &q.row, &mut self.offsets);
             flush |= q.flush;
             taken += len;
             self.next += 1;
         }
-        let bytes = rule!("journal.1", bytes, off = swap_first_two(bytes, &parts));
-        let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
-        let at = seg.end;
-        self.write(at, &bytes)?;
-        if let Some(seg) = self.seg.as_mut() {
-            seg.end += taken;
+        (bytes, flush, taken)
+    }
+
+    /// `.1`'s off form (SHELL 4: two rounds swapped): the next round's
+    /// rows taken too, when they are queued and a margin is left after
+    /// this round, and the two written by two positioned writes in swapped
+    /// order, the later round's bytes first, at this round's place.
+    fn two_rounds_swapped(
+        &mut self,
+        at: u64,
+        first: Vec<u8>,
+        flush: &mut bool,
+        taken: &mut u64,
+    ) -> Vec<(u64, Vec<u8>)> {
+        if self.queue.is_empty() || self.room().saturating_sub(*taken) < self.dials.margin {
+            return vec![(at, first)];
         }
-        self.written = self.next - 1;
-        self.owed |= flush;
-        if self.room() < self.dials.margin && !self.asked {
-            let n = self.next;
-            self.ask_for(n)?;
-        }
-        if self.owed {
-            self.flush()?;
-        }
-        Ok(())
+        let (second, f, t) = self.take_round();
+        *flush |= f;
+        *taken += t;
+        let len = u64::try_from(second.len()).unwrap_or(u64::MAX);
+        vec![(at, second), (at + len, first)]
     }
 
     /// The room left in the segment being written.
@@ -672,18 +696,6 @@ fn write_whole(d: &dyn crate::disk::Disk, h: &Handle, at: u64, bytes: &[u8]) -> 
         }
     }
     Ok(())
-}
-
-/// `.1`'s off form: the first two buffers of a round written in swapped
-/// order.
-fn swap_first_two(bytes: Vec<u8>, parts: &[(u64, usize)]) -> Vec<u8> {
-    let (Some(a), Some(b)) = (parts.first(), parts.get(1)) else { return bytes };
-    let end = parts.get(2).map_or(bytes.len(), |p| p.1);
-    let mut out = Vec::with_capacity(bytes.len());
-    out.extend_from_slice(bytes.get(b.1..end).unwrap_or_default());
-    out.extend_from_slice(bytes.get(a.1..b.1).unwrap_or_default());
-    out.extend_from_slice(bytes.get(end..).unwrap_or_default());
-    out
 }
 
 #[cfg(test)]
