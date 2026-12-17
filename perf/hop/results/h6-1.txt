@@ -1,0 +1,53 @@
+commit beb0585b
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+started 2026-12-17T17:35:49Z, 4 processors, load 2.50 2.47 2.54
+each case: 3 runs of 60 s
+idle: one write a second
+  run 1: answered 60 again 0 links 1; 1 answered a second
+    hop 63 34000 312000 312000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 60 again 0 links 1; 1 answered a second
+    hop 63 35500 1328500 1328500 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 60 again 0 links 1; 1 answered a second
+    hop 63 42000 1188500 1188500 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  pooled: 189 calls; p50 38.5 us, p99 1188.5 us, p99.9 1328.5 us, max 1328.5 us
+  p99 against the room, 12.0 us: over
+pace: 50,000 writes a second over 1,000,000 rows
+  run 1: answered 3000033 again 0 links 1; 50000 answered a second
+    hop 238231 2000 13000 2081500 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 2999991 again 0 links 1; 49999 answered a second
+    hop 262571 2000 10500 2046000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 2999989 again 0 links 1; 49999 answered a second
+    hop 247300 2000 8500 2302000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  pooled: 748102 calls; p50 2.0 us, p99 10.5 us, p99.9 64.0 us, max 2302.0 us
+  p99 against the room, 12.0 us: within
+calls: the same, 10 % of the asks calls
+  run 1: answered 2999984 again 0 links 1; 49999 answered a second
+    hop 5095 2500 1040000 4129000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 2999950 again 0 links 1; 49999 answered a second
+    hop 5367 3500 1074500 3620000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 2999974 again 0 links 1; 49999 answered a second
+    hop 6951 2500 1158500 3301500 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  pooled: 17413 calls; p50 2.5 us, p99 1105.0 us, p99.9 2353.5 us, max 4129.0 us
+  p99 against the room, 12.0 us: over
+listen: the same, the listen call on, whole rows
+  run 1: answered 2999995 again 0 links 1; 49999 answered a second
+    hop 231626 2000 17500 3292000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 2999992 again 0 links 1; 49999 answered a second
+    hop 236388 2000 16000 3616000 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 2999999 again 0 links 1; 49999 answered a second
+    hop 223743 2000 21500 2091500 (count, p50, p99, max in ns)
+    stopped true blocks 0 pauses 0/0/0
+  pooled: 691757 calls; p50 2.0 us, p99 18.0 us, p99.9 94.5 us, max 3616.0 us
+  p99 against the room, 12.0 us: over
+ended 2026-12-17T17:48:02Z, load 2.42 1.97 2.05

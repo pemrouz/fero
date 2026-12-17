@@ -7,10 +7,11 @@
 # each run three times for 60 s: idle (one write a second); P4's pace,
 # 50,000 writes a second over a million rows; the same with 10 % of the
 # asks calls; the same with the listen call on, whole rows. Each row is in
-# a partition of its own, over both groups. A case's p99
-# is over its runs' buckets pooled, read against the room the running sum
-# leaves, 0.012 ms. Its numbers are provisional (V5-41) and no bar. Run it
-# alone on the box, from anywhere:
+# a partition of its own, over both groups. A case's p99 is over its runs'
+# buckets pooled, read against the room the running sum leaves, 0.012 ms.
+# Each run also shows the hand-ins alone, and each case their pooled
+# quantiles, to say which call a time was. Its numbers are provisional
+# (V5-41) and no bar. Run it alone on the box, from anywhere:
 #
 #   sh perf/hop/run.sh > perf/hop/results/run-1.txt
 #
@@ -77,25 +78,29 @@ one() {
   answered=$(sed -n 's/^answered \([0-9]*\).*/\1/p' "$d/load")
   echo "  run $2: $(cat "$d/load"); $((answered / secs)) answered a second"
   echo "    $(grep '^hop ' "$d/out") (count, p50, p99, max in ns)"
+  echo "    of them $(grep '^hands ' "$d/out")"
   echo "    $(grep '^stopped ' "$d/out")"
   grep '^buckets' "$d/out" >>"$work/$1.buckets"
+  grep '^hand-buckets' "$d/out" >>"$work/$1.hands"
 }
 
-# A case's buckets pooled: its quantiles, each the top of its bucket.
+# A case's buckets pooled: its quantiles, each the top of its bucket. The
+# second argument names what was pooled; only the first, all the calls, is
+# read against the room.
 pooled() {
-  awk -v w=500 '
+  awk -v w=500 -v what="$2" '
     { for (i = 2; i <= NF; i++) { split($i, a, ":"); c[a[1]] += a[2]; n += a[2] } }
     END {
-      if (n == 0) { print "  pooled: no call timed"; exit }
+      if (n == 0) { printf "  pooled %s: none timed\n", what; exit }
       split("500000 990000 999000 1000000", per, " ")
       for (q = 1; q <= 4; q++) {
         want = int((n * per[q] + 999999) / 1000000); if (want < 1) want = 1
         seen = 0
         for (i = 0; i <= 20000; i++) { seen += c[i]; if (seen >= want) { v[q] = (i + 1) * w; break } }
       }
-      printf "  pooled: %d calls; p50 %.1f us, p99 %.1f us, p99.9 %.1f us, max %.1f us\n", n, v[1] / 1000, v[2] / 1000, v[3] / 1000, v[4] / 1000
-      printf "  p99 against the room, 12.0 us: %s\n", (v[2] <= 12000 ? "within" : "over")
-    }' "$work/$1.buckets"
+      printf "  pooled %s: %d; p50 %.1f us, p99 %.1f us, p99.9 %.1f us, max %.1f us\n", what, n, v[1] / 1000, v[2] / 1000, v[3] / 1000, v[4] / 1000
+      if (what == "calls") printf "  p99 against the room, 12.0 us: %s\n", (v[2] <= 12000 ? "within" : "over")
+    }' "$1"
 }
 
 for c in $cases; do
@@ -107,6 +112,7 @@ for c in $cases; do
   *) echo "no case $c" && exit 1 ;;
   esac
   : >"$work/$c.buckets"
+  : >"$work/$c.hands"
   n=1
   while [ $n -le "$runs" ]; do
     case $c in
@@ -118,6 +124,7 @@ for c in $cases; do
     rm -rf "$work/$c-$n"
     n=$((n + 1))
   done
-  pooled "$c"
+  pooled "$work/$c.buckets" calls
+  pooled "$work/$c.hands" hand-ins
 done
 echo "ended $(date -u +%Y-%m-%dT%H:%M:%SZ), load $(cut -d' ' -f1-3 /proc/loadavg)"

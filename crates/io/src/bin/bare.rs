@@ -14,7 +14,8 @@
 //! cleanly when its standard input ends, and prints `stopped <released>
 //! blocks <n> pauses <journal>/<links>/<reader>` (5.5's counted block),
 //! with the hop's buckets first (`hop <count> <p50 ns> <p99 ns> <max ns>`,
-//! then `buckets <i>:<count> ...`) when it timed them.
+//! then `buckets <i>:<count> ...`, and the same of the hand-ins alone,
+//! `hands` and `hand-buckets`) when it timed them.
 //!
 //! Its test switches, read from the environment: `FERO_BARE_EARLY=1`, the
 //! plant of the shell's one duty (`Durable` as the rows go out);
@@ -274,18 +275,20 @@ mod linux {
             }
         }
         if let Some(h) = &timed {
-            say(&format!(
-                "hop {} {} {} {}",
-                h.count(),
-                h.quantile(500_000),
-                h.quantile(990_000),
-                h.quantile(1_000_000)
-            ));
-            let mut line = String::from("buckets");
-            for (i, c) in h.buckets.iter().enumerate().filter(|(_, c)| **c > 0) {
-                line.push_str(&format!(" {i}:{c}"));
+            for (name, h, buckets) in [("hop", h.clone(), "buckets"), ("hands", h.hand_ins(), "hand-buckets")] {
+                say(&format!(
+                    "{name} {} {} {} {}",
+                    h.count(),
+                    h.quantile(500_000),
+                    h.quantile(990_000),
+                    h.quantile(1_000_000)
+                ));
+                let mut line = String::from(buckets);
+                for (i, c) in h.buckets.iter().enumerate().filter(|(_, c)| **c > 0) {
+                    line.push_str(&format!(" {i}:{c}"));
+                }
+                say(&line);
             }
-            say(&line);
         }
         let st = Arc::clone(s.stats());
         let released = s.stop();

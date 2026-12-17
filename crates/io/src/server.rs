@@ -316,17 +316,22 @@ impl Server {
     /// SHAPES 10.3's items.
     pub fn turn(&self, buf: &mut Vec<u8>, mut hop: Option<&mut Hop>) -> Turn {
         let mut t = Turn::default();
-        let mut timed = |s: &Server, call: Call| match hop.as_deref_mut() {
+        let mut timed = |s: &Server, call: Call, hand: bool| match hop.as_deref_mut() {
             None => s.call(call),
             Some(h) => {
                 let from = clock::steady_ns();
                 let a = s.call(call);
-                h.add(clock::steady_ns().saturating_sub(from));
+                let ns = clock::steady_ns().saturating_sub(from);
+                if hand {
+                    h.add_hand(ns);
+                } else {
+                    h.add(ns);
+                }
                 a
             }
         };
         loop {
-            let a = timed(self, Call::Take(std::mem::take(buf)));
+            let a = timed(self, Call::Take(std::mem::take(buf)), false);
             *buf = a.buf;
             let n = usize::try_from(a.line).expect("io: a take's length");
             t.takes += 1;
@@ -346,7 +351,7 @@ impl Server {
                 at = end;
             }
             if !hands.is_empty() {
-                let _ = timed(self, Call::HandIn(hands));
+                let _ = timed(self, Call::HandIn(hands), true);
             }
             if !more {
                 return t;
@@ -415,11 +420,14 @@ pub struct Hop {
     /// Each bucket's count: bucket `i` holds times in `[500 i, 500 (i + 1))`
     /// nanoseconds.
     pub buckets: Vec<u64>,
+    /// The hand-ins' share of `buckets`, kept apart to say which call a
+    /// time was; the rest are takes.
+    pub hands: Vec<u64>,
 }
 
 impl Default for Hop {
     fn default() -> Self {
-        Hop { buckets: vec![0; Hop::BUCKETS] }
+        Hop { buckets: vec![0; Hop::BUCKETS], hands: vec![0; Hop::BUCKETS] }
     }
 }
 
@@ -431,13 +439,32 @@ impl Hop {
 
     /// Counts one time.
     pub fn add(&mut self, ns: u64) {
-        let i = usize::try_from(ns / Hop::WIDTH).unwrap_or(usize::MAX).min(Hop::BUCKETS - 1);
+        self.buckets[Hop::bucket(ns)] += 1;
+    }
+
+    /// Counts one hand-in's time.
+    pub fn add_hand(&mut self, ns: u64) {
+        let i = Hop::bucket(ns);
         self.buckets[i] += 1;
+        self.hands[i] += 1;
+    }
+
+    fn bucket(ns: u64) -> usize {
+        usize::try_from(ns / Hop::WIDTH).unwrap_or(usize::MAX).min(Hop::BUCKETS - 1)
+    }
+
+    /// The hand-ins' times alone.
+    #[must_use]
+    pub fn hand_ins(&self) -> Hop {
+        Hop { buckets: self.hands.clone(), hands: vec![0; Hop::BUCKETS] }
     }
 
     /// Adds another's counts.
     pub fn pool(&mut self, other: &Hop) {
         for (a, b) in self.buckets.iter_mut().zip(&other.buckets) {
+            *a += b;
+        }
+        for (a, b) in self.hands.iter_mut().zip(&other.hands) {
             *a += b;
         }
     }
