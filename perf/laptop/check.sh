@@ -125,12 +125,12 @@ python3 -I "$LAP/floors/floors.py" selftest
 fake=$(mktemp -d)
 mkdir -p "$fake/test01" "$fake/pk"
 for n in 1 2 3; do
-  echo "drain solo: 200 seeds in $((900 + n * 100)) ms, 5.$n ms a seed, p99 4.$n ms (provisional); a seed: x" > "$fake/test01/solo-on-$n.txt"
+  echo "drain solo: 200 seeds in $((900 + n * 100)) ms, 5.$n ms a seed, p99 4.$n ms, largest 9.$n ms (provisional); a seed: x" > "$fake/test01/solo-on-$n.txt"
   cp "$LAP/../kernel-vs-best/results/b11-$n.txt" "$fake/pk/built-$n.txt"
   cp "$LAP/../kernel-vs-best/results/b11-lto-$n.txt" "$fake/pk/lto-$n.txt"
 done
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
-for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | not printed |' \
+for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | 9.2 ms |' \
   '200 seeds in 1100 ms against 1,000 ms, misses; p99 4.2 ms against 5 ms, holds' \
   '| PK1 at 1 writer | 2.361 (over), 2.253 (over), 2.252 (over) | 2.253 over |' '| PK8 words minus bytes | 25.5, 21.8, 22.8 | 22.8 holds |' \
   "Part 2's rows that wait"; do
