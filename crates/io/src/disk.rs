@@ -9,10 +9,10 @@
 //! test can plant who a process is (SHELL 2.4, "As built at H1").
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
 use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use crate::clock;
@@ -29,6 +29,20 @@ impl Handle {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// Which file a handle or a name holds: its device and inode. Two names
+/// with the same id name one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+impl FileId {
+    fn of(m: &fs::Metadata) -> FileId {
+        FileId { dev: m.dev(), ino: m.ino() }
     }
 }
 
@@ -151,6 +165,25 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error, or `InvalidData` for a target that is not UTF-8.
     fn read_link(&self, path: &Path) -> io::Result<String>;
+    /// Takes this open file's hold, with no wait: `flock`, exclusive. True
+    /// if taken (or already this handle's); false if another open of the
+    /// file holds it. The hold goes when the handle is dropped or the
+    /// process ends (SHELL 2.4, "H2's review fixes").
+    ///
+    /// # Errors
+    /// The system's error, when it cannot take holds at all.
+    fn hold(&self, h: &Handle) -> io::Result<bool>;
+    /// The file a handle holds.
+    ///
+    /// # Errors
+    /// The system's error.
+    fn file_id(&self, h: &Handle) -> io::Result<FileId>;
+    /// The file a name names now, read from the name itself: a symbolic
+    /// link is not followed.
+    ///
+    /// # Errors
+    /// The system's error (`NotFound` when there is no such name).
+    fn file_id_of(&self, path: &Path) -> io::Result<FileId>;
 }
 
 /// The disk itself: each call is the system's own.
@@ -271,6 +304,22 @@ impl Disk for RealDisk {
     fn read_link(&self, path: &Path) -> io::Result<String> {
         fs::read_link(path)?.into_os_string().into_string().map_err(|_| not_utf8(path))
     }
+
+    fn hold(&self, h: &Handle) -> io::Result<bool> {
+        match h.file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    fn file_id(&self, h: &Handle) -> io::Result<FileId> {
+        Ok(FileId::of(&h.file.metadata()?))
+    }
+
+    fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
+        Ok(FileId::of(&fs::symlink_metadata(path)?))
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +410,42 @@ mod tests {
         d.set_modified_ns(&h, 2_000_000_000_000).unwrap();
         assert_eq!(d.modified_ns(&d.open_read(&b).unwrap()).unwrap(), 2_000_000_000_000);
         assert_eq!(d.modified_ns(&d.open_read(&a).unwrap()).unwrap(), 5_000_000_000_000);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hold_is_one_open_file_s_and_goes_with_it() {
+        let d = RealDisk;
+        let dir = scratch();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let first = d.create_new(&a).unwrap();
+        d.hard_link(&a, &b).unwrap();
+        let second = d.open_read(&b).unwrap();
+        assert!(d.hold(&first).unwrap());
+        assert!(d.hold(&first).unwrap(), "a hold taken again by its own handle");
+        assert!(!d.hold(&second).unwrap(), "two opens of one file, by two names, both held");
+        drop(first);
+        assert!(d.hold(&second).unwrap(), "the hold stayed after its handle went");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_id_follows_the_file_not_the_name() {
+        let d = RealDisk;
+        let dir = scratch();
+        let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        let h = d.create_new(&a).unwrap();
+        let id = d.file_id(&h).unwrap();
+        assert_eq!(d.file_id_of(&a).unwrap(), id);
+        d.hard_link(&a, &b).unwrap();
+        assert_eq!(d.file_id_of(&b).unwrap(), id);
+        d.rename(&a, &c).unwrap();
+        drop(d.create_new(&a).unwrap());
+        assert_eq!(d.file_id_of(&c).unwrap(), id);
+        assert_ne!(d.file_id_of(&a).unwrap(), id);
+        assert_eq!(d.file_id_of(&dir.join("none")).unwrap_err().kind(), io::ErrorKind::NotFound);
+        std::os::unix::fs::symlink(&c, dir.join("s")).unwrap();
+        assert_ne!(d.file_id_of(&dir.join("s")).unwrap(), id, "a symbolic link followed");
         fs::remove_dir_all(dir).unwrap();
     }
 

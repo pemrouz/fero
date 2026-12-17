@@ -19,7 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ::io::disk::{Disk, Handle, RealDisk};
+use ::io::disk::{Disk, FileId, Handle, RealDisk};
 
 /// Each call the seam has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,9 @@ pub enum Op {
     List,
     ReadSmall,
     ReadLink,
+    Hold,
+    FileId,
+    FileIdOf,
 }
 
 /// One call, as the log keeps it: the call and its (first) path.
@@ -364,5 +367,20 @@ impl Disk for FaultDisk {
             return Ok(self.who.ns.clone());
         }
         self.real.read_link(path)
+    }
+
+    fn hold(&self, h: &Handle) -> io::Result<bool> {
+        self.enter(Op::Hold, h.path())?;
+        self.real.hold(h)
+    }
+
+    fn file_id(&self, h: &Handle) -> io::Result<FileId> {
+        self.enter(Op::FileId, h.path())?;
+        self.real.file_id(h)
+    }
+
+    fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
+        self.enter(Op::FileIdOf, path)?;
+        self.real.file_id_of(path)
     }
 }
