@@ -655,10 +655,16 @@ impl Node {
         self.links.clear();
         let mut take = false;
         match input {
-            NodeIn::LinkUp { link, hello } => self.links.up(*link, hello, &self.project, out),
+            NodeIn::LinkUp { link, hello } => {
+                self.links.up(*link, hello, &self.project, out);
+                self.ping_up(*link, out);
+            }
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
                 self.gone(*link);
+                if let Some(d) = self.drive.as_mut() {
+                    d.pings.gone(*link);
+                }
             }
             NodeIn::Frame { link, bytes } => {
                 self.links.frame(*link, bytes, out);
@@ -721,7 +727,9 @@ impl Node {
         self.flush(out);
         if let Some(d) = self.drive.as_mut() {
             for (link, _) in &out.frames {
-                d.pings.went(*link, self.now);
+                if self.links.role(*link) == Some(wire::link::Role::Member) {
+                    d.pings.went(*link, self.now);
+                }
             }
             for (link, _) in &out.closed {
                 d.pings.gone(*link);
@@ -963,6 +971,20 @@ impl Node {
         }
     }
 
+    /// Under `Inside`, a member's link that came up gets a `PING` at once,
+    /// its first frame after `HELLO`, carrying this server's wall clock
+    /// (`link-pings.1`; spec/SHELL.md 2.6, "H4b's review fixes").
+    fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
+        let Some(d) = self.drive.as_mut() else { return };
+        let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
+        if member && d.pings.up(link, self.now) {
+            let mut msg = Vec::new();
+            let p = wire::link::Ping { clock: self.wall, draining: false, retiring: false };
+            wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
+            self.send(link, &msg, out);
+        }
+    }
+
     /// Under `Inside`, the Raft verbs the last frame brought from a member,
     /// each into its copy. One for a resource not open here, or a group
     /// past 1, is dropped: a peer may open a resource first (spec/SHELL.md
@@ -1056,6 +1078,13 @@ impl Node {
     #[must_use]
     pub fn faults(&self) -> &[FlowFault] {
         &self.faults
+    }
+
+    /// Under `Inside`, the links the pings keep, in order: a view, for
+    /// tests.
+    #[must_use]
+    pub fn ping_links(&self) -> Vec<u32> {
+        self.drive.as_ref().map(|d| d.pings.kept().collect()).unwrap_or_default()
     }
 
     /// Under `Inside`, the first index a group's copy holds whole and its

@@ -1407,3 +1407,50 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
 }
+
+/// D21 (`link-pings.1`, as fixed at H4b's review): under `Inside` a member
+/// link's first frame after `HELLO` is a `PING`, so a reading of its clock
+/// exists before the first write; a client's link gets none, and neither
+/// does a member's under `Outside`.
+#[test]
+fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
+    start();
+    for (consensus, pinged) in [(Consensus::Inside(dials()), true), (Consensus::Outside, false)] {
+        let mut t = T {
+            node: Node::new(&opts(ME, &MEMBERS, consensus)),
+            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+            out: NodeOut::default(),
+            journal: BTreeMap::new(),
+        };
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+        let want = if pinged { vec![(TO_PEER, V::Other(frame::PING))] } else { vec![] };
+        assert_eq!(t.sent(), want, "{consensus:?}");
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        assert_eq!(t.sent(), [], "{consensus:?}");
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d21_link_pings_1_off_bites() {
+    bites("link-pings.1", "d21_link_pings_1_a_member_link_s_first_frame_is_a_ping");
+}
+
+/// D21 (as fixed at H4b's review): the pings keep only member links, and
+/// forget one at its `LinkDown`, as at a close Node makes.
+#[test]
+fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
+    let (mut t, ms) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_n(&mut t, 7, 1), []);
+    let chain = t.out.rows.last().unwrap().chain;
+    t.durable(chain);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 2));
+    assert!(t.out.frames.iter().any(|(l, _)| *l == 7), "the client's answer went");
+    t.tick(ms + 1);
+    assert_eq!(t.node.ping_links(), [TO_PEER, TO_OTHER], "a client's link is not kept");
+    t.step(NodeIn::LinkDown { link: TO_OTHER });
+    assert_eq!(t.node.ping_links(), [TO_PEER], "forgotten at its LinkDown");
+}
