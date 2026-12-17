@@ -7,8 +7,9 @@
 //!   of its world, which several `FaultDisk`s share;
 //! - pauses the thread that makes a named call until the test lets it go;
 //! - crashes at a named call: that call and every later one fail;
-//! - cuts the power at a named call, before it or after it (SHELL 2.4,
-//!   "H2's review fixes"): that process stops as at a crash, each file's
+//! - cuts the power at a named call, or at a call by its number, before it
+//!   or after it (SHELL 2.4, "H2's review fixes"; 2.5, "H3's review
+//!   fixes"): every process of the machine stops as at a crash, each file's
 //!   bytes it did not flush go back to their last flush (a file it made and
 //!   never flushed is left empty), and each change of a name it made (a file
 //!   made, linked, moved or removed, a folder made) that no flush of its
@@ -25,8 +26,9 @@
 //!   flush through any handle, a read-only one too, flushes the file.
 //!
 //! A name in a pause, a crash or a cut matches a file's name whole, or,
-//! ending in `*`, its start. A cut follows only what its own process did,
-//! from the moment it is planted.
+//! ending in `*`, its start. A cut follows what the processes of its
+//! machine did (a lone process's machine is itself), from the moment one of
+//! them planted a cut or began to follow.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -291,8 +293,17 @@ pub struct FaultDisk {
     behind: AtomicU64,
     cut: Mutex<Option<(Op, String, When, Keep)>>,
     cut_after: Mutex<Option<(ThreadId, Keep)>>,
+    /// This process's calls so far, every thread's.
+    calls: AtomicU64,
+    /// A cut at one call by its number, every thread's calls counted.
+    cut_call: Mutex<Option<(u64, When, Keep)>>,
     /// What was flushed, shared by the processes of one machine.
     durable: Arc<Mutex<Option<Durable>>>,
+    /// The machine's power cuts so far, shared by its processes, and how
+    /// many there had been when this process started: a process that ran
+    /// before a cut is stopped by it.
+    power: Arc<AtomicU64>,
+    born: u64,
     /// A flush that fails next, by name.
     fail_flush: Mutex<Option<String>>,
     /// A write that is short next, by name, and the bytes it writes.
@@ -316,17 +327,18 @@ fn no_space() -> io::Error {
 impl FaultDisk {
     /// A process of `world`, running.
     pub fn new(who: Who, world: &Arc<World>) -> Arc<FaultDisk> {
-        FaultDisk::on(who, world, Arc::new(Mutex::new(None)))
+        FaultDisk::on(who, world, Arc::new(Mutex::new(None)), Arc::new(AtomicU64::new(0)))
     }
 
     /// The next process of the machine `before` runs on: it shares that
     /// one's world and what was flushed, so a power cut follows both.
     pub fn after(before: &FaultDisk, who: Who) -> Arc<FaultDisk> {
-        FaultDisk::on(who, &before.world, Arc::clone(&before.durable))
+        FaultDisk::on(who, &before.world, Arc::clone(&before.durable), Arc::clone(&before.power))
     }
 
-    fn on(who: Who, world: &Arc<World>, durable: Arc<Mutex<Option<Durable>>>) -> Arc<FaultDisk> {
+    fn on(who: Who, world: &Arc<World>, durable: Arc<Mutex<Option<Durable>>>, power: Arc<AtomicU64>) -> Arc<FaultDisk> {
         world.run(who.pid, who.start);
+        let born = power.load(Ordering::Acquire);
         Arc::new(FaultDisk {
             real: RealDisk,
             who,
@@ -338,7 +350,11 @@ impl FaultDisk {
             behind: AtomicU64::new(0),
             cut: Mutex::new(None),
             cut_after: Mutex::new(None),
+            calls: AtomicU64::new(0),
+            cut_call: Mutex::new(None),
             durable,
+            power,
+            born,
             fail_flush: Mutex::new(None),
             short: Mutex::new(None),
             room: Mutex::new(None),
@@ -410,14 +426,34 @@ impl FaultDisk {
         self.plant_cut(op, name, When::After, keep);
     }
 
+    /// How many calls this process has made, every thread's counted.
+    pub fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Acquire)
+    }
+
+    /// Cuts the power just before this process's call number `n` (as
+    /// [`FaultDisk::calls`] counts) runs, whatever the call and its thread.
+    pub fn cut_at_call(&self, n: u64, keep: Keep) {
+        self.track();
+        *lock(&self.cut_call) = Some((n, When::Before, keep));
+    }
+
+    /// Cuts the power just after this process's call number `n` has run.
+    pub fn cut_after_call(&self, n: u64, keep: Keep) {
+        self.track();
+        *lock(&self.cut_call) = Some((n, When::After, keep));
+    }
+
     fn plant_cut(&self, op: Op, name: &str, when: When, keep: Keep) {
         self.track();
         *lock(&self.cut) = Some((op, name.into(), when, keep));
     }
 
-    /// The power goes: what was not flushed is lost (see the module's page).
+    /// The power goes: what was not flushed is lost (see the module's
+    /// page), and every process of the machine stops.
     fn power_cut(&self, keep: Keep) {
         self.crashed.store(true, Ordering::Release);
+        self.power.fetch_add(1, Ordering::AcqRel);
         let Some(d) = lock(&self.durable).take() else { return };
         for c in d.names.iter().rev() {
             if keep == Keep::Removals && c.removal {
@@ -576,7 +612,8 @@ impl FaultDisk {
 
     fn enter(&self, op: Op, path: &Path) -> io::Result<()> {
         lock(&self.log).push(Call { op, path: path.to_path_buf() });
-        if self.crashed.load(Ordering::Acquire) {
+        let number = self.calls.fetch_add(1, Ordering::AcqRel);
+        if self.crashed.load(Ordering::Acquire) || self.power.load(Ordering::Acquire) != self.born {
             return Err(crashed());
         }
         {
@@ -592,7 +629,12 @@ impl FaultDisk {
             if c.as_ref().is_some_and(|(o, n, ..)| *o == op && matches(path, n)) {
                 c.take().map(|(.., when, keep)| (when, keep))
             } else {
-                None
+                let mut by_number = lock(&self.cut_call);
+                if by_number.as_ref().is_some_and(|(n, ..)| *n == number) {
+                    by_number.take().map(|(_, when, keep)| (when, keep))
+                } else {
+                    None
+                }
             }
         };
         match cut {
@@ -611,6 +653,10 @@ impl FaultDisk {
         if let Some(g) = gate {
             let _ = g.arrived.send(());
             let _ = g.go.recv_timeout(Duration::from_secs(10));
+            // A power cut while the call waited stopped this process too.
+            if self.power.load(Ordering::Acquire) != self.born {
+                return Err(crashed());
+            }
         }
         Ok(())
     }

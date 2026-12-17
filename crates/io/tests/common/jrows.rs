@@ -39,6 +39,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
         "an_empty_buffer_asking_a_flush_flushes_what_came_before",
         an_empty_buffer_asking_a_flush_flushes_what_came_before,
     ),
+    ("a_power_cut_stops_every_process_of_the_machine", a_power_cut_stops_every_process_of_the_machine),
 ];
 
 /// The boot table: torn ends, ends from names, cut rows, taint, the
@@ -414,6 +415,42 @@ fn a_mark_needs_the_lock() -> Result<(), String> {
     check!(marks.is_empty(), "a mark after the takeover: {marks:?}");
     check!(matches!(&stop, Some(Stop::Held(h)) if h.name == "dir-held"), "the stop: {stop:?}");
     Ok(())
+}
+
+/// The review's odd result (H3's review fixes): a power cut that falls on
+/// one process's call stops every process of the machine. The first
+/// life's lease thread still runs while the second life opens; the cut
+/// lands on that thread's next call while the second life's open waits
+/// before its boot record. The open then fails as a crashed process, never
+/// on a folder taken back under it, and a third life boots every marked
+/// row.
+fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d1, o1, j, mut r) = first(&mut m)?;
+    let rows = r.entries(GA, 3, 100);
+    write_all(&j, &rows, 3)?;
+    j.stop();
+    let next = d1.calls();
+    d1.cut_at_call(next, Keep::Nothing);
+    let d2 = m.process();
+    let pause = d2.pause(&[Op::CreateNew], "boot-*");
+    let (d, dir) = (Arc::clone(&d2), Arc::clone(&m.dir));
+    let opening = thread::spawn(move || super::open(&d, &dir).map(|_| ()).map_err(|e| e.to_string()));
+    check!(pause.arrived(), "the second open never came to its boot record");
+    let end = Instant::now() + Duration::from_secs(3);
+    while d1.calls() <= next && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(d1.calls() > next, "the first life's lease thread made no call");
+    pause.go();
+    let opened = opening.join().map_err(|_| "the second open panicked".to_string())?;
+    check!(
+        matches!(&opened, Err(e) if e.contains("a planted crash")),
+        "the second open, cut by the first life's call: {opened:?}"
+    );
+    drop(o1);
+    let (_d3, o3) = m.life()?;
+    reads_as(&o3, &rows)
 }
 
 // ---- the boot table ----
