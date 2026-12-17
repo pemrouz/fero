@@ -36,6 +36,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.13", "epoch_is_one_past_every_name"),
     ("dir-lease.14", "only_own_epoch_names_are_made"),
     ("dir-lease.15", "old_folder_is_renamed_before_any_read"),
+    ("dir-lease.15", "rename_is_on_disk_before_the_folder_is_read"),
     ("dir-lease.16", "boot_record_is_flushed_before_the_folder_is_read"),
     ("dir-lease.17", "retired_reads_stop_at_the_bound"),
     ("dir-lease.17", "unnamed_folder_is_bounded_at_the_open"),
@@ -43,6 +44,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.17", "torn_boot_record_leaves_its_folder_bounded"),
     ("dir-lease.17", "zombie_extending_a_segment_moves_no_share"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
+    ("dir-lease.18", "roll_survives_a_power_cut"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step.

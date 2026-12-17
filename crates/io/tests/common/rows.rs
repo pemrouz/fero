@@ -11,9 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use ::io::dir::Opened;
+use ::io::disk::Disk;
 use wire::boot;
 
-use super::fault::{Op, Who, World};
+use super::fault::{Keep, Op, Who, World};
 use super::*;
 use crate::check;
 
@@ -22,6 +23,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
     ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
     ("crash_while_writing_leaves_no_lock", crash_while_writing_leaves_no_lock),
+    ("lock_reads_whole_after_a_power_cut", lock_reads_whole_after_a_power_cut),
     ("live_holder_refuses_before_any_read", live_holder_refuses_before_any_read),
     ("live_pid_in_this_namespace_refuses", live_pid_in_this_namespace_refuses),
     ("foreign_machine_refused_however_old", foreign_machine_refused_however_old),
@@ -49,6 +51,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("epoch_is_one_past_every_name", epoch_is_one_past_every_name),
     ("only_own_epoch_names_are_made", only_own_epoch_names_are_made),
     ("old_folder_is_renamed_before_any_read", old_folder_is_renamed_before_any_read),
+    ("rename_is_on_disk_before_the_folder_is_read", rename_is_on_disk_before_the_folder_is_read),
     ("boot_record_is_flushed_before_the_folder_is_read", boot_record_is_flushed_before_the_folder_is_read),
     ("boot_record_names_the_folder_its_bound_and_the_member", boot_record_names_the_folder_its_bound_and_the_member),
     ("member_from_a_segment_when_no_boot_record_reads", member_from_a_segment_when_no_boot_record_reads),
@@ -59,6 +62,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("torn_boot_record_leaves_its_folder_bounded", torn_boot_record_leaves_its_folder_bounded),
     ("zombie_extending_a_segment_moves_no_share", zombie_extending_a_segment_moves_no_share),
     ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
+    ("roll_survives_a_power_cut", roll_survives_a_power_cut),
 ];
 
 const ME: u32 = 4101;
@@ -134,6 +138,25 @@ fn crash_while_writing_leaves_no_lock() -> Result<(), String> {
     a.crash_at(Op::WriteAllAt, "lock*");
     let r = open(&a, &dir);
     check!(r.is_err(), "the crashed open took the dir");
+    w.kill(ME);
+    let b = process(&w, who(OTHER));
+    let r = open(&b, &dir);
+    check!(r.is_ok(), "the next process: {}", shown(&r));
+    Ok(())
+}
+
+/// `.1`: the power goes just after the lock is linked and its folder
+/// flushed. The record's bytes were flushed before the link, so the lock
+/// reads whole, and the next process, finding its holder dead, takes the
+/// dir. A record not flushed would leave an empty lock, refused for ever.
+fn lock_reads_whole_after_a_power_cut() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    a.cut_after(Op::SyncDir, "io-lease-*", Keep::Nothing);
+    let r = open(&a, &dir);
+    check!(r.is_err(), "the open ran past the cut");
+    check!(lock_now(&dir).starts_with("fero-lock 1 pid=4101 "), "the lock holds {:?}", lock_now(&dir));
     w.kill(ME);
     let b = process(&w, who(OTHER));
     let r = open(&b, &dir);
@@ -683,6 +706,23 @@ fn old_folder_is_renamed_before_any_read() -> Result<(), String> {
     Ok(())
 }
 
+/// `.15`, `journal.11`: the rename of the old folder is flushed before
+/// anything in it is read. The power goes just before the first read of
+/// the renamed folder, losing every change of a name not flushed: the
+/// rename is there.
+fn rename_is_on_disk_before_the_folder_is_read() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100)]);
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    a.cut_at(Op::List, "retired-3", Keep::Nothing);
+    let r = open(&a, &dir);
+    check!(r.is_err(), "the open ran past the cut");
+    check!(dir.join("retired-3").is_dir() && !dir.join("e3").exists(), "the rename was lost at the cut");
+    Ok(())
+}
+
 /// `.16`: the boot record is written and flushed, with its folder and the
 /// dir, before the retired folder is handed out.
 fn boot_record_is_flushed_before_the_folder_is_read() -> Result<(), String> {
@@ -906,5 +946,32 @@ fn roll_leaves_a_reader_whole() -> Result<(), String> {
     check!(all.len() == 100, "the reader read {} of 100", all.len());
     let new = fs::read(o.life.folder().join("tape-1-2")).unwrap_or_default();
     check!(new == [7u8; 40] && !old.exists(), "the new file holds {} bytes", new.len());
+    Ok(())
+}
+
+/// `.18`, `journal.11`: the power goes just after a roll removes the old
+/// file, and keeps that removal while it loses every other change of a name
+/// not flushed. The new file and its name were flushed before the removal,
+/// so the kept bytes are still there.
+fn roll_survives_a_power_cut() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    a.cut_after(Op::RemoveFile, "tape-1-1", Keep::Removals);
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let h = o.life.create("tape-1-1").map_err(|e| format!("{e}"))?;
+    let made =
+        a.write_all_at(&h, 0, &[7u8; 100]).and_then(|()| a.sync_data(&h)).and_then(|()| a.sync_dir(o.life.folder()));
+    made.map_err(|e| format!("tape-1-1: {e}"))?;
+    let r = o.life.roll("tape-1-1", "tape-1-2", 40);
+    check!(r.is_err(), "the roll ran past the cut");
+    let (old, new) = (o.life.folder().join("tape-1-1"), o.life.folder().join("tape-1-2"));
+    let (old, new) = (fs::read(old).unwrap_or_default(), fs::read(new).unwrap_or_default());
+    check!(
+        new == [7u8; 40] || old == [7u8; 100],
+        "both lost: the old holds {} bytes, the new {}",
+        old.len(),
+        new.len()
+    );
     Ok(())
 }

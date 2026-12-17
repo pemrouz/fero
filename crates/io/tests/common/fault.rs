@@ -7,17 +7,27 @@
 //!   of its world, which several `FaultDisk`s share;
 //! - pauses the thread that makes a named call until the test lets it go;
 //! - crashes at a named call: that call and every later one fail;
+//! - cuts the power at a named call, before it or after it (SHELL 2.4,
+//!   "H2's review fixes"): that process stops as at a crash, each file's
+//!   bytes it did not flush go back to their last flush (a file it made and
+//!   never flushed is left empty), and each change of a name it made (a file
+//!   made, linked, moved or removed, a folder made) that no flush of its
+//!   folder covered is lost; a cut may keep the removals and lose the rest,
+//!   the worst order a filesystem may give;
 //! - steps a process's clock: its touches carry a time this far behind.
 //!
-//! A name in a pause or a crash matches a file's name whole, or, ending in
-//! `*`, its start.
+//! A name in a pause, a crash or a cut matches a file's name whole, or,
+//! ending in `*`, its start. A cut follows only what its own process did,
+//! from the moment it is planted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
@@ -165,6 +175,65 @@ fn matches(path: &Path, pattern: &str) -> bool {
     }
 }
 
+/// What a power cut keeps of the changes of names no folder flush covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Nothing: each such change is lost.
+    Nothing,
+    /// The removals; each other such change is lost.
+    Removals,
+}
+
+/// Whether a cut comes before its call runs, or just after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum When {
+    Before,
+    After,
+}
+
+/// How a change of a name is undone at a cut.
+#[derive(Debug)]
+enum Undo {
+    /// A file or a link made: removed.
+    Remove(PathBuf),
+    /// A folder made: removed, with what is in it.
+    RemoveDir(PathBuf),
+    /// A name moved or removed: `from` moved back to `to`.
+    Back { from: PathBuf, to: PathBuf },
+}
+
+/// A change of a name that no flush of its folder has covered yet.
+#[derive(Debug)]
+struct NameChange {
+    folder: PathBuf,
+    removal: bool,
+    undo: Undo,
+}
+
+/// What a cut needs to know: what this process flushed, and what not.
+#[derive(Debug)]
+struct Durable {
+    /// Each file's bytes as last flushed, by its id. A file this process
+    /// made starts empty; one there before starts as it was.
+    flushed: BTreeMap<FileId, Vec<u8>>,
+    /// Files written since their last flush.
+    dirty: BTreeSet<FileId>,
+    /// Changes of names no folder flush covered yet, in order.
+    names: Vec<NameChange>,
+    /// The folders this process touched: where a file not flushed is
+    /// looked for at a cut.
+    seen: BTreeSet<PathBuf>,
+    /// Where a removed file is kept, by a second link, so a cut can bring
+    /// its name back.
+    stash: PathBuf,
+    kept: u64,
+}
+
+/// The folder a path is in.
+fn parent(path: &Path) -> PathBuf {
+    path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
 /// The seam with faults. See the module's page.
 #[derive(Debug)]
 pub struct FaultDisk {
@@ -176,6 +245,9 @@ pub struct FaultDisk {
     crash: Mutex<Option<(Op, String)>>,
     crashed: AtomicBool,
     behind: AtomicU64,
+    cut: Mutex<Option<(Op, String, When, Keep)>>,
+    cut_after: Mutex<Option<(ThreadId, Keep)>>,
+    durable: Mutex<Option<Durable>>,
 }
 
 fn crashed() -> io::Error {
@@ -195,7 +267,130 @@ impl FaultDisk {
             crash: Mutex::new(None),
             crashed: AtomicBool::new(false),
             behind: AtomicU64::new(0),
+            cut: Mutex::new(None),
+            cut_after: Mutex::new(None),
+            durable: Mutex::new(None),
         })
+    }
+
+    /// Cuts the power just before the next call `op` on a name that
+    /// matches. Changes are followed from now on.
+    pub fn cut_at(&self, op: Op, name: &str, keep: Keep) {
+        self.plant_cut(op, name, When::Before, keep);
+    }
+
+    /// Cuts the power just after the next call `op` on a name that matches
+    /// has run; the call then fails, as every later one.
+    pub fn cut_after(&self, op: Op, name: &str, keep: Keep) {
+        self.plant_cut(op, name, When::After, keep);
+    }
+
+    fn plant_cut(&self, op: Op, name: &str, when: When, keep: Keep) {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let stash = std::env::temp_dir().join(format!("io-fault-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&stash);
+        fs::create_dir_all(&stash).unwrap();
+        *lock(&self.durable) = Some(Durable {
+            flushed: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            names: Vec::new(),
+            seen: BTreeSet::new(),
+            stash,
+            kept: 0,
+        });
+        *lock(&self.cut) = Some((op, name.into(), when, keep));
+    }
+
+    /// The power goes: what was not flushed is lost (see the module's page).
+    fn power_cut(&self, keep: Keep) {
+        self.crashed.store(true, Ordering::Release);
+        let Some(d) = lock(&self.durable).take() else { return };
+        for c in d.names.iter().rev() {
+            if keep == Keep::Removals && c.removal {
+                continue;
+            }
+            // A change undone may find its name gone already; it is lost then.
+            let _ = match &c.undo {
+                Undo::Remove(p) => fs::remove_file(p),
+                Undo::RemoveDir(p) => fs::remove_dir_all(p),
+                Undo::Back { from, to } => fs::rename(from, to),
+            };
+        }
+        for folder in &d.seen {
+            let Ok(entries) = fs::read_dir(folder) else { continue };
+            for e in entries.flatten() {
+                let Ok(id) = self.real.file_id_of(&e.path()) else { continue };
+                if d.dirty.contains(&id) {
+                    fs::write(e.path(), d.flushed.get(&id).cloned().unwrap_or_default()).unwrap();
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&d.stash);
+    }
+
+    /// Runs `f` with the change it makes followed, if a cut is planted.
+    fn follow(&self, f: impl FnOnce(&mut Durable)) {
+        if let Some(d) = lock(&self.durable).as_mut() {
+            f(d);
+        }
+    }
+
+    fn made(&self, path: &Path, removal: bool, undo: Undo) {
+        self.follow(|d| {
+            d.seen.insert(parent(path));
+            d.names.push(NameChange { folder: parent(path), removal, undo });
+        });
+    }
+
+    /// Before a write: the file's bytes as last flushed are known.
+    fn writing(&self, h: &Handle) -> io::Result<()> {
+        if lock(&self.durable).is_none() {
+            return Ok(());
+        }
+        let id = self.real.file_id(h)?;
+        let before = self.real.read_all(h)?;
+        self.follow(|d| {
+            d.seen.insert(parent(h.path()));
+            d.flushed.entry(id).or_insert(before);
+            d.dirty.insert(id);
+        });
+        Ok(())
+    }
+
+    /// After a flush of a file: its bytes now are its flushed bytes.
+    fn flushed(&self, h: &Handle) -> io::Result<()> {
+        if lock(&self.durable).is_none() {
+            return Ok(());
+        }
+        let id = self.real.file_id(h)?;
+        let now = self.real.read_all(h)?;
+        self.follow(|d| {
+            d.flushed.insert(id, now);
+            d.dirty.remove(&id);
+        });
+        Ok(())
+    }
+
+    /// Ends a call: a cut planted for just after it comes now.
+    fn leave<T>(&self, r: io::Result<T>) -> io::Result<T> {
+        let mine = {
+            let mut c = lock(&self.cut_after);
+            match *c {
+                Some((t, keep)) if t == thread::current().id() => {
+                    *c = None;
+                    Some(keep)
+                }
+                _ => None,
+            }
+        };
+        match mine {
+            Some(keep) => {
+                self.power_cut(keep);
+                Err(crashed())
+            }
+            None => r,
+        }
     }
 
     /// The process's clock runs `by` behind the others': each touch it sets
@@ -237,6 +432,22 @@ impl FaultDisk {
                 return Err(crashed());
             }
         }
+        let cut = {
+            let mut c = lock(&self.cut);
+            if c.as_ref().is_some_and(|(o, n, ..)| *o == op && matches(path, n)) {
+                c.take().map(|(.., when, keep)| (when, keep))
+            } else {
+                None
+            }
+        };
+        match cut {
+            Some((When::Before, keep)) => {
+                self.power_cut(keep);
+                return Err(crashed());
+            }
+            Some((When::After, keep)) => *lock(&self.cut_after) = Some((thread::current().id(), keep)),
+            None => {}
+        }
         let gate = {
             let mut gates = lock(&self.gates);
             let at = gates.iter().position(|g| g.ops.contains(&op) && matches(path, &g.name));
@@ -270,132 +481,193 @@ impl FaultDisk {
 impl Disk for FaultDisk {
     fn create_new(&self, path: &Path) -> io::Result<Handle> {
         self.enter(Op::CreateNew, path)?;
-        self.real.create_new(path)
+        let r = self.real.create_new(path);
+        if let Ok(h) = &r {
+            let id = self.real.file_id(h)?;
+            self.follow(|d| {
+                d.flushed.insert(id, Vec::new());
+            });
+            self.made(path, false, Undo::Remove(path.to_path_buf()));
+        }
+        self.leave(r)
     }
 
     fn open_read(&self, path: &Path) -> io::Result<Handle> {
         self.enter(Op::OpenRead, path)?;
-        self.real.open_read(path)
+        self.leave(self.real.open_read(path))
     }
 
     fn open_write(&self, path: &Path) -> io::Result<Handle> {
         self.enter(Op::OpenWrite, path)?;
-        self.real.open_write(path)
+        self.leave(self.real.open_write(path))
     }
 
     fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         self.enter(Op::ReadAt, h.path())?;
-        self.real.read_at(h, at, buf)
+        self.leave(self.real.read_at(h, at, buf))
     }
 
     fn read_all(&self, h: &Handle) -> io::Result<Vec<u8>> {
         self.enter(Op::ReadAll, h.path())?;
-        self.real.read_all(h)
+        self.leave(self.real.read_all(h))
     }
 
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
         self.enter(Op::WriteAllAt, h.path())?;
-        self.real.write_all_at(h, at, bytes)
+        self.writing(h)?;
+        self.leave(self.real.write_all_at(h, at, bytes))
     }
 
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
         self.enter(Op::SyncData, h.path())?;
-        self.real.sync_data(h)
+        let r = self.real.sync_data(h).and_then(|()| self.flushed(h));
+        self.leave(r)
     }
 
     fn sync_all(&self, h: &Handle) -> io::Result<()> {
         self.enter(Op::SyncAll, h.path())?;
-        self.real.sync_all(h)
+        let r = self.real.sync_all(h).and_then(|()| self.flushed(h));
+        self.leave(r)
     }
 
     fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
         self.enter(Op::Reserve, h.path())?;
-        self.real.reserve(h, len)
+        self.writing(h)?;
+        self.leave(self.real.reserve(h, len))
     }
 
     fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
         self.enter(Op::Cut, h.path())?;
-        self.real.cut(h, len)
+        self.writing(h)?;
+        self.leave(self.real.cut(h, len))
     }
 
     fn size(&self, h: &Handle) -> io::Result<u64> {
         self.enter(Op::Size, h.path())?;
-        self.real.size(h)
+        self.leave(self.real.size(h))
     }
 
     fn size_of(&self, path: &Path) -> io::Result<u64> {
         self.enter(Op::SizeOf, path)?;
-        self.real.size_of(path)
+        self.leave(self.real.size_of(path))
     }
 
     fn modified_ns(&self, h: &Handle) -> io::Result<u64> {
         self.enter(Op::Modified, h.path())?;
-        self.real.modified_ns(h)
+        self.leave(self.real.modified_ns(h))
     }
 
     fn set_modified_ns(&self, h: &Handle, ns: u64) -> io::Result<()> {
         self.enter(Op::SetModified, h.path())?;
-        self.real.set_modified_ns(h, ns.saturating_sub(self.behind.load(Ordering::Acquire)))
+        self.leave(self.real.set_modified_ns(h, ns.saturating_sub(self.behind.load(Ordering::Acquire))))
     }
 
     fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.enter(Op::HardLink, to)?;
-        self.real.hard_link(from, to)
+        let r = self.real.hard_link(from, to);
+        if r.is_ok() {
+            self.made(to, false, Undo::Remove(to.to_path_buf()));
+        }
+        self.leave(r)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.enter(Op::Rename, from)?;
-        self.real.rename(from, to)
+        if lock(&self.durable).is_some() {
+            assert_eq!(parent(from), parent(to), "a cut follows renames within one folder only");
+            assert!(fs::symlink_metadata(to).is_err(), "a cut follows no rename over a name");
+        }
+        let r = self.real.rename(from, to);
+        if r.is_ok() {
+            self.made(from, false, Undo::Back { from: to.to_path_buf(), to: from.to_path_buf() });
+        }
+        self.leave(r)
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         self.enter(Op::RemoveFile, path)?;
-        self.real.remove_file(path)
+        let mut kept = None;
+        self.follow(|d| {
+            let k = d.stash.join(d.kept.to_string());
+            d.kept += 1;
+            if fs::hard_link(path, &k).is_ok() {
+                kept = Some(k);
+            }
+        });
+        let r = self.real.remove_file(path);
+        match (&r, kept) {
+            (Ok(()), Some(k)) => self.made(path, true, Undo::Back { from: k, to: path.to_path_buf() }),
+            (_, Some(k)) => {
+                let _ = fs::remove_file(k);
+            }
+            _ => {}
+        }
+        self.leave(r)
     }
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
         self.enter(Op::CreateDir, path)?;
-        self.real.create_dir(path)
+        let r = self.real.create_dir(path);
+        if r.is_ok() {
+            self.made(path, false, Undo::RemoveDir(path.to_path_buf()));
+            self.follow(|d| {
+                d.seen.insert(path.to_path_buf());
+            });
+        }
+        self.leave(r)
     }
 
     fn sync_dir(&self, path: &Path) -> io::Result<()> {
         self.enter(Op::SyncDir, path)?;
-        self.real.sync_dir(path)
+        let r = self.real.sync_dir(path);
+        if r.is_ok() {
+            self.follow(|d| d.names.retain(|c| c.folder != path));
+        }
+        self.leave(r)
     }
 
     fn list(&self, path: &Path) -> io::Result<Vec<String>> {
         self.enter(Op::List, path)?;
-        self.real.list(path)
+        self.leave(self.real.list(path))
     }
 
     fn read_small(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.enter(Op::ReadSmall, path)?;
-        match self.planted(path) {
+        let r = match self.planted(path) {
             Some(r) => r,
             None => self.real.read_small(path),
-        }
+        };
+        self.leave(r)
     }
 
     fn read_link(&self, path: &Path) -> io::Result<String> {
         self.enter(Op::ReadLink, path)?;
         if path == Path::new("/proc/self/ns/pid") {
-            return Ok(self.who.ns.clone());
+            return self.leave(Ok(self.who.ns.clone()));
         }
-        self.real.read_link(path)
+        self.leave(self.real.read_link(path))
     }
 
     fn hold(&self, h: &Handle) -> io::Result<bool> {
         self.enter(Op::Hold, h.path())?;
-        self.real.hold(h)
+        self.leave(self.real.hold(h))
     }
 
     fn file_id(&self, h: &Handle) -> io::Result<FileId> {
         self.enter(Op::FileId, h.path())?;
-        self.real.file_id(h)
+        self.leave(self.real.file_id(h))
     }
 
     fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
         self.enter(Op::FileIdOf, path)?;
-        self.real.file_id_of(path)
+        self.leave(self.real.file_id_of(path))
+    }
+}
+
+impl Drop for FaultDisk {
+    fn drop(&mut self) {
+        if let Some(d) = lock(&self.durable).take() {
+            let _ = fs::remove_dir_all(&d.stash);
+        }
     }
 }
