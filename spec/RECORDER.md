@@ -175,7 +175,7 @@ A kernel fault panics with its rule id in the text (the kernel page 2.4). By 2.1
 | Each server life's tape | SHAPES 10.4, from the world's buffers | SHAPES 10.4 files, `tape-<epoch>-<first event number>` *(checked: SHAPES 6.1)* |
 | The bulk bytes | the stand-in journal, SHAPES 6.3's rows | the journal's segments (SHAPES 6.6) |
 | The clients' ends | the client harness's history lines (the client page 5.2) | none: no slice-1 rule records a client |
-| The seed | the seed line (the server page 2.1) | none |
+| The seed | the seed line (the server page 2.1) | none. *Changed by the shell's page* (spec/SHELL.md 2.9, "As built at H7"): what each life's Node was made with, `node-<E>` in its folder (SHAPES 6.1), since a life's `NodeOpts.seed` is random bytes and its cluster and dials come from its start |
 
 One reader reads both; a real dir is a trace as it stands. 1a's tapes hold kind 18 where 1b's hold member frames (7.1 item 2).
 
