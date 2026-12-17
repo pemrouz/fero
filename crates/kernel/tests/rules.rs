@@ -1200,12 +1200,18 @@ const HASH_READ_WORDS: [&str; 8] = ["hash", "fnv1a64", "slot_of", "slot", "read"
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 9] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 10] = [
     (
         "apply.rs",
         "read",
         4,
         "`wire`'s batch read, brought in and called once, inside `Room::read`, which counts each record it reads; `Room::read` made, and called once, by the apply from bytes",
+    ),
+    (
+        "apply.rs",
+        "open",
+        4,
+        "`wire`'s batch open, brought in and called once, inside `Room::open`; `Room::open` made, and called once, by the apply from bytes of a batch the link's read read strictly and marked (`Input::Opened`): it runs no checksum and reads no record, and the records it then walks are counted as `records` is",
     ),
     ("apply.rs", "records", 2, "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied"),
     ("apply.rs", "hash", 2, "the key index's counted hash, by the apply from bytes; and the overlay's kept hash, which moves a key's index entry with no new hash"),

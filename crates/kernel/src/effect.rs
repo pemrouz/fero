@@ -233,6 +233,10 @@ pub struct Effects {
     pub listened: bool,
     /// With an `Apply`: how many notices it made.
     pub made: u32,
+    /// With an `Apply` or an `Opened` from bytes: the mark of the strict
+    /// read or the open it made, so a later reader of the same bytes opens
+    /// them by it (`batch-checksum.1`); none from tail rows.
+    pub checked: Option<wire::batch::Checked>,
     /// Which answers are handed-in writes', in rising place.
     pub hands: Vec<HandAnswer>,
     /// Which answers are calls' at their handler's end, in rising place.
@@ -263,6 +267,7 @@ impl Effects {
         self.calls.clear();
         self.listened = false;
         self.made = 0;
+        self.checked = None;
         self.hands.clear();
         self.ends.clear();
         self.results.clear();

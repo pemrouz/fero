@@ -682,7 +682,7 @@ const fn reads(i: &Input<'_>) -> u8 {
         Input::Seal { .. } => BATCH,
         Input::Dropped { .. } | Input::Lost => ANSWERS | HANDS,
         Input::Committed { .. } => ANSWERS | HANDS | ENDS,
-        Input::Apply(_) => MADE,
+        Input::Apply(_) | Input::Opened(..) => MADE,
         Input::Take => TAKE,
         // No world of the simulator feeds a lapse (the kernel's DESIGN 6,
         // stage L); one fills nothing.
@@ -725,6 +725,7 @@ fn input_name(i: &Input<'_>) -> &'static str {
         Input::Dropped { .. } => "Dropped",
         Input::Committed { .. } => "Committed",
         Input::Apply(_) => "Apply",
+        Input::Opened(..) => "Opened",
         Input::Gained { .. } => "Gained",
         Input::Lost => "Lost",
         Input::Cut { .. } => "Cut",

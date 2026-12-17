@@ -1326,6 +1326,73 @@ fn d19_batch_checksum_1_off_bites() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
 }
 
+/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): the link's
+/// read reads a member's batch strictly, its records too, so a batch whose
+/// checksum is right but whose records do not read closes the link
+/// `bad-shape` there, never a row; before, the apply faulted on it after
+/// its row was written.
+#[test]
+fn d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    let mut bad = Vec::new();
+    wire::batch::begin(&mut bad);
+    // One record's length, then bytes that are no record.
+    bad.extend_from_slice(&[3, 0xff, 0xff, 0xff]);
+    let h = wire::batch::Head { resource: id(), group: 0, term: 1, base: 1, time: 1 };
+    wire::batch::seal(&mut bad, &h, 1).unwrap();
+    assert_eq!(wire::batch::check(&bad), Ok(()), "its length and checksum are right");
+    assert_eq!(t.frame(TO_PEER, &append_batch(&bad)), [(TO_PEER, BAD_SHAPE)]);
+    assert_eq!(t.rows(), (vec![], false), "no row");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d19_batch_checksum_1_off_bites_the_records() {
+    bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link");
+}
+
+/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): a follower
+/// runs each batch's checksum once. The link's strict read marks a
+/// member's batch, the mark rides with the entry through Raft, and the
+/// apply opens the batch by it: with the tally built, no follower's apply
+/// reads a record, where without the mark it reads each. Every server
+/// applies the write at the same index.
+#[test]
+fn d19_batch_checksum_1_a_follower_applies_a_member_s_batch_by_its_mark() {
+    let mut c = Three::new();
+    let mut ms = 0;
+    while !c.leaders.contains_key(&0) {
+        c.tick(ms);
+        ms += 1;
+        assert!(ms < 100, "no leader in 100 ms");
+    }
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let leader = c.leaders[&0];
+    c.step(leader, NodeIn::Frame { link: CLIENT, bytes: &framed(&write()) });
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let applied: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.applied()).collect();
+    assert_eq!(applied, [2, 2, 2], "every server applied the write");
+    #[cfg(feature = "tally")]
+    {
+        let reads: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.tally().apply_reads).collect();
+        assert_eq!(reads, [0, 0, 0], "the leader applies from its tail rows, each follower by the mark");
+    }
+}
+
+#[cfg(all(feature = "switch", feature = "tally"))]
+#[test]
+fn d19_batch_checksum_1_off_bites_the_mark() {
+    bites("batch-checksum.1", "d19_batch_checksum_1_a_follower_applies_a_member_s_batch_by_its_mark");
+}
+
 /// The kinds of the items a take gives.
 fn kinds(t: &mut T) -> Vec<u8> {
     let mut buf = vec![0; 1 << 16];

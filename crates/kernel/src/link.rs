@@ -75,6 +75,10 @@ pub(crate) struct Links {
     /// The last frame's `PING`s from members: each member's id and its
     /// clock (since H4b, for writer time).
     pings: Vec<([u8; 16], u64)>,
+    /// The marks of the strict reads of the last frame's members' batches,
+    /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6,
+    /// "Before H4c's switch").
+    marks: Vec<Option<wire::batch::Checked>>,
 }
 
 impl Links {
@@ -90,6 +94,7 @@ impl Links {
         self.asks.clear();
         self.spans.clear();
         self.pings.clear();
+        self.marks.clear();
     }
 
     /// A link comes up, with its peer's `HELLO` body.
@@ -209,13 +214,20 @@ impl Links {
     fn take_verb(&mut self, link: u32, member: [u8; 16], verb: u8, flags: u8, body: &[u8]) -> bool {
         let Some((me, peers)) = &self.ids else { return false };
         let Some(&from) = peers.get(&member) else { return false };
-        verbs::check(verb, flags, body, from, *me) && self.keep(link, verb, flags, body)
+        verbs::check(verb, flags, body, (from, *me), &mut self.keys, &mut self.marks)
+            && self.keep(link, verb, flags, body)
     }
 
     /// The clocks the last frame's `PING`s from a member read, each with
     /// the member's id.
     pub(crate) fn pings(&self) -> &[([u8; 16], u64)] {
         &self.pings
+    }
+
+    /// The marks of the strict reads of the last frame's members' batches,
+    /// in the order they came.
+    pub(crate) fn marks(&self) -> &[Option<wire::batch::Checked>] {
+        &self.marks
     }
 
     /// The Raft verbs the last frame brought, each its verb, its flags and

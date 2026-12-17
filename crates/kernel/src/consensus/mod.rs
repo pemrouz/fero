@@ -213,6 +213,12 @@ impl Owned {
         Entry { index: self.index, term: self.term, data: self.data.as_deref().unwrap_or(&[]) }
     }
 
+    /// The mark of the link's strict read its batch carries, if one was
+    /// made (a member's batch; spec/SHELL.md 2.6, "Before H4c's switch").
+    pub(crate) fn mark(&self) -> Option<wire::batch::Checked> {
+        self.data.as_ref().and_then(verbs::mark)
+    }
+
     /// A tail, as the door takes it.
     pub(crate) fn tail(t: &[Owned]) -> Vec<Entry<'_>> {
         t.iter().map(Owned::entry).collect()

@@ -75,7 +75,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::LAPSED;
-use wire::batch::{read, Batch, Head};
+use wire::batch::{open, read, Batch, Checked, Head};
 use wire::change::{Change, Steps, Type};
 use wire::edit::FieldPath;
 use wire::num::ix;
@@ -139,6 +139,13 @@ impl Room {
         }
         Ok(batch)
     }
+
+    /// One batch this process read strictly before, opened by that read's
+    /// mark (`wire::batch::open`): no checksum is run and no record is
+    /// read, so the tally counts none.
+    pub(crate) fn open<'e>(data: &'e [u8], mark: Checked) -> Result<Batch<'e>, Refused> {
+        open(data, mark)
+    }
 }
 
 impl Group {
@@ -157,7 +164,7 @@ impl Group {
     /// # Panics
     /// When the entry is not the one after the last applied, and at each
     /// fault the two ways of reading name.
-    pub(crate) fn apply(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+    pub(crate) fn apply(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
         assert!(
             e.index == self.applied + 1,
             "fold-all.1: entry {} comes to apply after entry {}; each is applied once, in order",
@@ -189,7 +196,7 @@ impl Group {
         if mine {
             self.apply_rows(c, e, fx);
         } else {
-            self.apply_bytes(c, e, fx);
+            self.apply_bytes(c, e, mark, fx);
         }
         #[cfg(feature = "tally")]
         {
@@ -206,7 +213,9 @@ impl Group {
         self.log.follow(self.tail.popped(), self.tail.pushed());
     }
 
-    /// Applies an entry from its own bytes.
+    /// Applies an entry from its own bytes: read strictly, or, with the
+    /// mark of a strict read this process made of them before, opened by
+    /// it (`batch-checksum.1`: each receiver runs the checksum once).
     ///
     /// # Panics
     /// When its bytes do not read as a batch, when the batch's head does
@@ -214,12 +223,19 @@ impl Group {
     /// number, on an insert, which no judge takes yet, or on a bare mark to
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
-    fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+    fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
         let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, .. } = self;
-        let batch = match room.read(e.data) {
-            Ok(b) => b,
-            Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
+        let batch = match mark {
+            None => match room.read(e.data) {
+                Ok(b) => b,
+                Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
+            },
+            Some(mark) => match Room::open(e.data, mark) {
+                Ok(b) => b,
+                Err(why) => panic!("batch-checksum.1: entry {} does not open by its read's mark: {why:?}", e.index),
+            },
         };
+        fx.checked = Some(batch.checked());
         let head = batch.head();
         check_head(opts, e, &head, *next, "to apply");
         time.apply(head.time);
@@ -664,6 +680,59 @@ mod tests {
         put_mark_record(&mut out, base + 1, &Numbers { stream, number, floor: 0 }, slot);
         seal(&mut out, &Head { resource: OPTS.resource, group: 0, term: 1, base, time: 0 }, 2).unwrap();
         out
+    }
+
+    /// `batch-checksum.1` at the apply (spec/SHELL.md 2.6, "Before H4c's
+    /// switch"): an entry that came with no mark (a restore's row, a batch
+    /// this copy sealed, `Outside`'s facts) is still read strictly, so a
+    /// bad checksum there is a fault.
+    #[test]
+    #[should_panic(expected = "batch-checksum.1: entry 1 does not read as a batch: BadCrc")]
+    fn an_unmarked_batch_with_a_bad_checksum_is_a_fault_at_its_apply() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let mut data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..]))]);
+        *data.last_mut().unwrap() ^= 1;
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+    }
+
+    /// A batch opened by the mark of a strict read made before applies as
+    /// the read would, and the apply reads no record again (the tally's
+    /// count of records read); it hands the mark on for `flow`.
+    #[test]
+    fn a_batch_opened_by_its_mark_applies_without_a_second_read() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..])), (Type::Update, &[][..], Some(&[5, 4][..]))]);
+        let mark = wire::batch::read(&data, &mut Keys::new()).unwrap().checked();
+        let (mut by_read, mut by_mark) = (Group::new(&OPTS), Group::new(&OPTS));
+        let (mut c1, mut c2, mut fx) = (Chunks::new(), Chunks::new(), Effects::new());
+        by_read.step(&mut c1, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        assert_eq!(fx.checked, Some(mark), "a strict read's mark, for flow");
+        by_mark.step(&mut c2, Input::Opened(Entry { index: 1, term: 1, data: &data }, mark), &mut fx);
+        assert_eq!(fx.checked, Some(mark), "the mark it opened by, for flow");
+        assert_eq!(by_read.applied(), by_mark.applied());
+        assert_eq!(by_read.window.notices.len(), by_mark.window.notices.len());
+        #[cfg(feature = "tally")]
+        assert_eq!((by_read.tally().apply_reads, by_mark.tally().apply_reads), (2, 0));
+    }
+
+    /// `Input::Opened` with a mark that is not the bytes' (another batch's
+    /// read) is a fault: the open compares the mark's length and checksum
+    /// with the bytes'.
+    #[test]
+    #[should_panic(expected = "batch-checksum.1: entry 1 does not open by its read's mark")]
+    fn a_batch_opened_by_another_batch_s_mark_is_a_fault() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..]))]);
+        let other = batch(1, &[(Type::Update, &[][..], Some(&[5, 3][..]))]);
+        let mark = wire::batch::read(&other, &mut Keys::new()).unwrap().checked();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        g.step(&mut c, Input::Opened(Entry { index: 1, term: 1, data: &data }, mark), &mut fx);
     }
 
     /// A follower applies a bare mark from its entry's bytes as the leader

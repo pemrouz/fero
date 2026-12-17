@@ -742,6 +742,20 @@ impl Node {
     /// A Raft fact into its group (server/DESIGN.md 2.5, "Raft facts into
     /// groups").
     fn fact(&mut self, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
+        self.fact_marked(id, group, fact, None, out);
+    }
+
+    /// The same, an apply's batch with the mark of the link's strict read
+    /// of it, if one was made: the group opens it by the mark
+    /// (`Input::Opened`, `batch-checksum.1`).
+    fn fact_marked(
+        &mut self,
+        id: &[u8; 16],
+        group: u16,
+        fact: &Fact<'_>,
+        mark: Option<wire::batch::Checked>,
+        out: &mut NodeOut,
+    ) {
         let number = *self
             .ids
             .get(id)
@@ -777,7 +791,11 @@ impl Node {
                 h.loads.get_or_insert(index);
             }
             Fact::Apply { entry, .. } => {
-                h.g.step(&mut r.chunks, Input::Apply(entry), fx);
+                let input = match mark {
+                    Some(mark) => Input::Opened(entry, mark),
+                    None => Input::Apply(entry),
+                };
+                h.g.step(&mut r.chunks, input, fx);
                 h.made |= fx.made > 0;
             }
             Fact::Gained { term, tail, .. } => {
@@ -829,7 +847,10 @@ impl Node {
         let mut lapsed = Vec::new();
         match *fact {
             Fact::Apply { entry, .. } => {
-                self.applied(number, group, entry.data, entry.index);
+                // `flow` opens the batch by the mark of the apply's read or
+                // open; from tail rows there is none, and it reads them.
+                let checked = self.fx.checked;
+                self.applied(number, group, entry.data, entry.index, checked);
                 self.reach(number, group);
                 lapsed = self.sessions_applied(number, group, entry.data);
             }
@@ -931,7 +952,9 @@ impl Node {
                 self.fact(resource, group, &Fact::Appended { index: *index, term: *term }, out);
             }
             Said::Committed { index } => self.fact(resource, group, &Fact::Committed { index: *index }, out),
-            Said::Apply(e) => self.fact(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, out),
+            Said::Apply(e) => {
+                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, e.mark(), out);
+            }
             Said::Gained { term, tail: t } => {
                 let t = tail(t);
                 self.fact(resource, group, &Fact::Gained { term: *term, tail: &t, first: 0 }, out);
@@ -1009,8 +1032,9 @@ impl Node {
     /// 2.6, as built at H4b).
     fn verbs_in(&mut self) {
         let Some(d) = self.drive.as_mut() else { return };
+        let mut marks = self.links.marks().iter();
         for (verb, flags, body) in self.links.verbs() {
-            let (g, m) = crate::consensus::verbs::read(verb, flags, body)
+            let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
             if g.group < 2 && d.holds((g.resource, g.group)) {
                 d.step((g.resource, g.group), m);

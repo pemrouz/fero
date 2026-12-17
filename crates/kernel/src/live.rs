@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId};
 use rule::rule;
+use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
 use wire::frame::{self, CAP, END, HEAD, MESSAGE_HEAD, SUB};
 use wire::num::{ix, ix64, len64, put_u32, put_varint};
@@ -151,9 +152,11 @@ impl Node {
     }
 
     /// After a group applied the entry at `index`: `Applied`, Raft's own
-    /// entries too, as empty bytes; then `Loaded`, if it is due.
-    pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64) {
-        let input = FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked: None };
+    /// entries too, as empty bytes, with the mark of the apply's strict
+    /// read or open, so `flow` opens the batch and does not read it again
+    /// (`batch-checksum.1`); then `Loaded`, if it is due.
+    pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64, checked: Option<Checked>) {
+        let input = FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked };
         self.flow.step(input, &mut self.ffx);
         self.flowed(None, false);
         self.load(number, group);

@@ -165,7 +165,11 @@ Built in step B4.
   head must match the entry and the group: the resource, the group, the
   entry's term, and the offset of the next record to apply (offsets count
   from 1). An entry out of order, bytes that do not read, or a head that
-  does not match is a kernel fault: a panic that names it.
+  does not match is a kernel fault: a panic that names it. `Input::Opened`
+  applies a member's batch that the link's read read strictly, by that
+  read's mark: `wire::batch::open` checks the length, the head and the
+  mark's length and checksum, so a follower runs each batch's checksum
+  once (since the cuts before H4c's switch).
 - An entry this copy did not judge in the term it leads in applies from
   its bytes: the apply hashes every
   change's key in the batch first, then applies the records in order. A
