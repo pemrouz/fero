@@ -2105,3 +2105,52 @@ fn the_kernel_scan_can_fail() {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");
     }
 }
+
+/// Words that read a frame or an ask: since slice 1b's H6 the links' file
+/// walks the parts a link thread read, or reads parts by `wire`'s one
+/// function, and runs no read of its own (`links.8`; spec/SHELL.md 2.2,
+/// "As built at H6").
+const LINK_READS: [&str; 4] = ["frame::read", "wire::ask::ask", "wire::again", "use wire::ask::{ask"];
+
+/// The words of `LINK_READS` that `text`'s shipped lines name, each with
+/// its line.
+fn link_reads(text: &str) -> Result<Vec<(usize, &'static str)>, usize> {
+    let lines = lex(text)?;
+    let mut found = Vec::new();
+    for (at, _, bare) in shipped(&lines) {
+        for word in LINK_READS {
+            if bare.contains(word) {
+                found.push((at, word));
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn the_links_read_no_frame_and_no_ask() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = fs::read_to_string(root.join("src/link.rs")).unwrap();
+    assert_eq!(link_reads(&text), Ok(vec![]), "src/link.rs reads a frame or an ask itself (links.8)");
+}
+
+#[test]
+fn the_link_read_scan_can_fail() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = fs::read_to_string(root.join("src/link.rs")).unwrap();
+    for (plant, word) in [
+        ("fn f(b: &[u8]) -> bool {\n    wire::frame::read(b, 9).is_ok()\n}\n", "frame::read"),
+        ("fn f(b: &[u8], k: &mut wire::Keys) -> bool {\n    wire::ask::ask(0, b, k).is_ok()\n}\n", "wire::ask::ask"),
+        (
+            "fn f(b: &[u8], r: &mut alloc::vec::Vec<u8>) -> bool {\n    wire::again::ask(0, b, r).is_ok()\n}\n",
+            "wire::again",
+        ),
+    ] {
+        let planted = format!("{text}\n{plant}");
+        let found = link_reads(&planted).unwrap();
+        assert!(found.iter().any(|&(_, w)| w == word), "the plant naming {word} was not seen: {found:?}");
+    }
+    // A unit test module may read frames: it does not ship.
+    let tested = format!("{text}\n#[cfg(test)]\nmod tests {{\n    fn f(b: &[u8]) -> bool {{\n        wire::frame::read(b, 9).is_ok()\n    }}\n}}\n");
+    assert_eq!(link_reads(&tested), Ok(vec![]));
+}

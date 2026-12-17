@@ -2,11 +2,19 @@
 //!
 //! A link is a connection to one peer: a member of the cluster or a
 //! client. Node keeps one link a peer (`links.1`), takes the peer's `HELLO`
-//! when the link comes up (`links.2`), reads each frame whole before any
-//! of it goes on, and closes the link `bad-shape` on any fault
-//! (`links.3`). An `ASK` in a form with one meaning that is not the legal
-//! one is written in its legal form before anything reads it (`links.5`).
-//! Every frame Node makes carries its protocol version (`cluster-version.1`).
+//! when the link comes up (`links.2`), takes each frame whole, read into
+//! its parts, before any of it goes on, and closes the link `bad-shape` on
+//! any fault (`links.3`). An `ASK` in a form with one meaning that is not
+//! the legal one is written in its legal form before anything reads it
+//! (`links.5`). Every frame Node makes carries its protocol version
+//! (`cluster-version.1`).
+//!
+//! Since slice 1b's H6 a frame's parts come from the link thread that read
+//! it (`links.8`; spec/SHELL.md 2.2, "As built at H6"), lent for the step,
+//! and this file runs no frame read and no ask read of its own: a frame
+//! stepped with no parts (the world, a replay, the kernel's tests) is read
+//! into parts here by `wire::parts::read`, the link thread's own function,
+//! and then walked the same way.
 //!
 //! A frame's asks, and the answers a member sends to relayed asks, are
 //! kept in the order they came, for the routing (`route.rs`) and the
@@ -17,12 +25,13 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::ask::{ask, AskKind};
-use wire::frame::{self, Splice, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::ask::AskKind;
+use wire::frame::{self, Splice, ANSWER, ASK, END, PING, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
+use wire::parts::{Limits, Part, Parts};
 use wire::slot::fnv1a64;
-use wire::{Keys, Refused};
+use wire::Keys;
 
 use crate::consensus::verbs;
 use crate::node::{NodeOut, LOCAL};
@@ -67,6 +76,13 @@ pub(crate) struct Links {
     last_call: BTreeMap<u32, u64>,
     /// The room the read that encodes again writes into.
     room: Vec<u8>,
+    /// The parts of a frame Node reads itself, their room kept.
+    parts: Parts,
+    /// The parts the link thread read, lent for one step
+    /// ([`crate::Node::step_frame`]); `lent` while they stand for the
+    /// frame.
+    given: Parts,
+    lent: bool,
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
     /// Under `Inside`, this server's peer id and each member's, by its
@@ -166,46 +182,74 @@ impl Links {
         }
     }
 
-    /// Reads a frame whole: the frame, its version, then each message's
-    /// body by its verb's reader. Whether it all reads.
+    /// The link thread's parts of the next frame, lent for its step: they
+    /// stand for the frame unless they hold no message, which a link
+    /// thread gives for a frame it did not read (`links.3` off there), and
+    /// which Node then reads itself. `parts` gets Node's room back.
+    pub(crate) fn lend_parts(&mut self, parts: &mut Parts) {
+        core::mem::swap(&mut self.given, parts);
+        self.lent = !self.given.messages.is_empty();
+    }
+
+    /// The lent parts go back to their caller after the step.
+    pub(crate) fn give_parts_back(&mut self, parts: &mut Parts) {
+        core::mem::swap(&mut self.given, parts);
+        self.lent = false;
+    }
+
+    /// Takes a frame whole: its parts, the link thread's or read here, then
+    /// each message by its part. Whether it all reads.
     fn read(&mut self, link: u32, l: Link, bytes: &[u8]) -> bool {
-        let role = l.role;
-        let Ok(f) = frame::read(bytes, frame::CAP) else {
-            return false;
+        let lent = self.lent;
+        let mut parts = core::mem::take(if lent { &mut self.given } else { &mut self.parts });
+        let read = lent || {
+            // The link thread's read, with Node's own limits: the frame's
+            // cap, no batch cap and no bound, since `links.4`'s batch half
+            // is read at the link thread and `links.7` at a Raft verb's
+            // check below. `links.5`: a form with one meaning is written
+            // again in its legal form. Off, it is kept as sent, and the
+            // strict read refuses it.
+            let limits = Limits {
+                version: VERSION,
+                frame: frame::CAP,
+                batch: u64::MAX,
+                bound: u64::MAX,
+                again: rule!("links.5", true, off = false),
+            };
+            wire::parts::read(bytes, l.role, &limits, &mut self.keys, &mut self.room, &mut parts).is_ok()
         };
-        if f.head.version != VERSION {
-            return false;
-        }
-        f.messages().all(|m| match m.verb {
-            PING => match wire::link::ping(m.flags, m.body) {
-                Ok(p) => {
-                    if role == Role::Member {
-                        self.pings.push((l.member, p.clock));
+        // A frame that did not read is walked as far as it read, which
+        // only `links.3` off lets go on.
+        let walked = parts.messages.iter().all(|p| self.walk(link, l, p, parts.body(bytes, p)));
+        *(if lent { &mut self.given } else { &mut self.parts }) = parts;
+        read && walked
+    }
+
+    /// One message of a frame read, by its part: its legal body is `body`.
+    fn walk(&mut self, link: u32, l: Link, p: &Part, body: &[u8]) -> bool {
+        match p.verb {
+            // A member's clock, for writer time.
+            PING => match wire::link::ping(p.flags, body) {
+                Ok(ping) => {
+                    if l.role == Role::Member {
+                        self.pings.push((l.member, ping.clock));
                     }
                     true
                 }
                 Err(_) => false,
             },
-            ASK => self.take_ask(link, m.flags, m.body),
-            // An answer to a relayed ask comes only from a member, for the
-            // relays.
-            ANSWER => {
-                role == Role::Member
-                    && wire::answer::answer(m.flags, m.body, &mut self.keys).is_ok()
-                    && self.keep(link, ANSWER, m.flags, m.body)
-            }
-            // Kept for `flow`, in the frame's order.
-            SUB => wire::flow::sub(m.body).is_ok() && self.keep(link, SUB, m.flags, m.body),
-            END => wire::flow::end(m.body).is_ok() && self.keep(link, END, m.flags, m.body),
-            // A second `HELLO`, and what a server never takes.
-            HELLO | SNAP | DELTA => false,
+            ASK => self.take_ask(link, p, body),
+            // An answer to a relayed ask, which the read takes only from a
+            // member, for the relays; a `SUB` and an `END`, for `flow`;
+            // each kept in the frame's order.
+            ANSWER | SUB | END => self.keep(link, p.verb, p.flags, body),
             // A Raft verb (SHAPES 7.4), from a member under `Inside`, read
             // under `links.7`'s bound and naming the link's member and this
             // server (spec/SHELL.md 2.6, as built at H4b).
-            v if verbs::is_verb(v) => role == Role::Member && self.take_verb(link, l.member, m.verb, m.flags, m.body),
-            // The frame's read refused every verb not yet built.
+            v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.member, p.verb, p.flags, body),
+            // The read refused every other verb.
             _ => false,
-        })
+        }
     }
 
     /// A member's Raft verb: read, its sender the link's member and its
@@ -239,50 +283,20 @@ impl Links {
             .map(|k| (k.verb, k.flags, &self.asks[wire::num::ix64(k.from)..wire::num::ix64(k.to)]))
     }
 
-    /// An `ASK`'s body: read strictly, and kept in its legal form.
-    fn take_ask(&mut self, link: u32, flags: u8, body: &[u8]) -> bool {
-        let from = len64(&self.asks);
-        let read = match ask(flags, body, &mut self.keys) {
-            Ok(a) => {
-                self.asks.extend_from_slice(body);
-                (a.kind, a.ask)
-            }
-            Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
-                // `links.5`: a form with one meaning is written again in its
-                // legal form. Off, it is kept as sent, and the strict read
-                // below refuses it.
-                let again = rule!(
-                    "links.5",
-                    wire::again::ask(flags, body, &mut self.room).is_ok(),
-                    off = {
-                        self.room.clear();
-                        self.room.extend_from_slice(body);
-                        true
-                    }
-                );
-                if !again {
-                    return false;
-                }
-                let Ok(a) = ask(flags, &self.room, &mut self.keys) else {
-                    return false;
-                };
-                let read = (a.kind, a.ask);
-                self.asks.extend_from_slice(&self.room);
-                read
-            }
-            Err(_) => return false,
-        };
+    /// An `ASK`, read already: kept in its legal form, its kind and its
+    /// number from its part.
+    fn take_ask(&mut self, link: u32, p: &Part, body: &[u8]) -> bool {
+        let Some((kind, _)) = p.ask else { return false };
         // A link's calls come with rising ask numbers (SHAPES 7.5 field
         // 1); one that repeats or falls breaks the link's rule, and the
         // link closes as for any bad frame (`links.3`).
-        if read.0 == AskKind::Call && self.last_call.get(&link).is_some_and(|&n| read.1 <= n) {
-            return false;
+        if kind == AskKind::Call {
+            if self.last_call.get(&link).is_some_and(|&n| p.number <= n) {
+                return false;
+            }
+            self.last_call.insert(link, p.number);
         }
-        if read.0 == AskKind::Call {
-            self.last_call.insert(link, read.1);
-        }
-        self.spans.push(Kept { link, verb: ASK, flags, from, to: len64(&self.asks) });
-        true
+        self.keep(link, ASK, p.flags, body)
     }
 
     /// Keeps a message's body as it came.

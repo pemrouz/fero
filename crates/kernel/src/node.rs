@@ -570,6 +570,30 @@ impl Node {
         }
     }
 
+    /// Steps on a frame from `link` with the parts the link thread read it
+    /// into (`links.8`; spec/SHELL.md 2.2, "As built at H6"): as
+    /// [`Node::step`] on `NodeIn::Frame`, but Node walks the parts lent for
+    /// the step and reads no frame itself. The tape holds the frame, as for
+    /// any frame; a replay reads its parts again with the same function.
+    /// Parts that hold no message, which a link thread gives for a frame it
+    /// did not read, leave the frame to Node's own read. `parts` comes back
+    /// as it went in.
+    ///
+    /// # Panics
+    /// As [`Node::step`] on `NodeIn::Frame`.
+    pub fn step_frame(
+        &mut self,
+        link: u32,
+        bytes: &[u8],
+        parts: &mut wire::parts::Parts,
+        tape: &mut Tape,
+        out: &mut NodeOut,
+    ) {
+        self.links.lend_parts(parts);
+        self.step(NodeIn::Frame { link, bytes }, tape, out);
+        self.links.give_parts_back(parts);
+    }
+
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics

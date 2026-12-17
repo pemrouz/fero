@@ -2111,3 +2111,63 @@ fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
     assert!(r.is_err());
     assert_eq!(t.tape.buf.len(), at, "nothing recorded");
 }
+
+/// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2, "As built at H6"):
+/// `Node::step_frame` walks the parts the link thread read, and reads no
+/// frame itself. A client's write stepped with its parts is answered as
+/// one stepped plain; the same parts lent beside a frame whose checksum
+/// is broken are still taken, which only a Node that reads no frame does;
+/// parts with no message leave the frame to Node's own read, which closes
+/// that link `bad-shape`; and the caller's parts come back as they went.
+#[test]
+fn d33_links_8_node_takes_the_link_thread_s_parts_and_reads_no_frame() {
+    use wire::parts::{Limits, Parts};
+    let limits =
+        Limits { version: frame::VERSION, frame: frame::CAP, batch: 1 << 20, bound: wire::raft::MOST, again: true };
+    let parts_of = |f: &[u8]| {
+        let mut p = Parts::default();
+        wire::parts::read(f, Role::Client, &limits, &mut Keys::new(), &mut Vec::new(), &mut p).unwrap();
+        p
+    };
+    let answers = |t: &T, link: u32| -> Vec<(u64, u8)> {
+        let mut out = Vec::new();
+        for (_, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
+            for m in frame::read(f, frame::CAP).unwrap().messages() {
+                let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                out.push((a.ask, a.code));
+            }
+        }
+        out
+    };
+    // Plain, then with the link thread's parts: the same answers.
+    let (mut plain, _) = T::leader(dials());
+    plain.durable(2);
+    assert_eq!(plain.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_n(&mut plain, 7, 1), []);
+    let rows = plain.out.rows.len();
+    assert!(rows > 0, "the write was judged and its batch handed out");
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    let f = framed(&write_n(1));
+    let mut parts = parts_of(&f);
+    let before = parts.clone();
+    t.node.step_frame(7, &f, &mut parts, &mut t.tape, &mut t.out);
+    assert_eq!(parts, before, "the parts come back as they went");
+    assert_eq!((t.out.closed.clone(), t.out.rows.len()), (vec![], rows), "taken as the plain step took it");
+    // A frame with a broken checksum, lent the good frame's parts: taken,
+    // since Node walks the parts and runs no frame read.
+    let g = framed(&write_n(2));
+    let mut parts = parts_of(&g);
+    let mut broken = g.clone();
+    broken[9] ^= 0xff;
+    assert!(frame::read(&broken, frame::CAP).is_err(), "the planted frame does not read");
+    t.node.step_frame(7, &broken, &mut parts, &mut t.tape, &mut t.out);
+    assert!(t.out.closed.is_empty() && !t.out.rows.is_empty(), "the lent parts were taken: {:?}", t.out.closed);
+    assert!(answers(&t, 7).iter().all(|&(_, code)| code != 5), "no bad-shape");
+    // Parts with no message: Node reads the frame itself, and the broken
+    // one closes its link.
+    let mut none = Parts::default();
+    t.node.step_frame(7, &broken, &mut none, &mut t.tape, &mut t.out);
+    assert_eq!(t.out.closed, [(7, 5)], "read by Node itself, closed bad-shape");
+}
