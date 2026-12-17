@@ -9,9 +9,12 @@ use wire::change::Step;
 use wire::flow::{
     self, begin_delta, begin_part, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub, SnapPart,
 };
-use wire::frame::{end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::frame::{
+    end_message, ANSWER, APPEND, APPENDED, ASK, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
+};
 use wire::link::{self, put_hello, put_ping};
 use wire::num::len64;
+use wire::raft::{self, begin_append, end_append, put_appended, put_entry, put_timeout_now, put_vote, put_voted, Raft};
 use wire::{Keys, Reader, Refused};
 
 /// Reads one whole message and writes it again from what the read gave.
@@ -98,7 +101,32 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
             let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
             put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
         }
+        VOTE | VOTED | APPEND | APPENDED | TIMEOUT_NOW => raft_again(&mut out, msg.verb, msg.flags, msg.body)?,
         other => panic!("the walk let verb {other:#04x} through"),
     }
     Ok(out)
+}
+
+/// A Raft message's body read under the bound of a peer's frame, then
+/// written again from what the read gave; each entry's index checked
+/// against its place.
+pub fn raft_again(out: &mut Vec<u8>, verb: u8, flags: u8, body: &[u8]) -> Result<(), Refused> {
+    match raft::read(verb, flags, body, raft::MOST)? {
+        Raft::Vote(v) => put_vote(out, &v)?,
+        Raft::Voted(v) => put_voted(out, &v)?,
+        Raft::Appended(a) => put_appended(out, &a)?,
+        Raft::TimeoutNow(h) => put_timeout_now(out, &h)?,
+        Raft::Append(a) => {
+            let at = begin_append(out, &a.fields, a.count());
+            let mut n = 0;
+            for e in a.entries() {
+                n += 1;
+                assert_eq!(e.index, a.fields.prev_index + n, "an entry's index is the previous index plus its place");
+                put_entry(out, e.term, e.batch);
+            }
+            assert_eq!(n, a.count(), "the walk gives every entry the read took");
+            end_append(out, at, &a.fields)?;
+        }
+    }
+    Ok(())
 }

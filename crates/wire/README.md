@@ -4,7 +4,8 @@ The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
 writes and reads the byte forms the page fixes: numbers and text, a
 partition's slot, a version, a cursor, a value, a change, a record, a batch
 and its checksum, on the wire a frame and the link messages of slice 1a,
-the parts of an ask the judge reads among them, and a hand-in. It also
+the parts of an ask the judge reads among them, the Raft verbs members send
+each other (since step H4a), and a hand-in. It also
 holds the edit laws on value bytes: setting or removing a field inside a
 value.
 
@@ -29,9 +30,10 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
 | `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one item, `ask::Item`: a write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's) or, since the kernel takes marks (the deriver's design, M2), a deriver's bare mark, kind byte `0x48` and its output slot, which `ask_item` reads; `check_mark`, the rule that bit 6 and the stream's bit 63 agree; and the whole `ASK`: `begin_ask`, `put_item` and `put_call` write it, `ask` reads it in its one legal form by kind (a write, a call or a hint; field 19, the call id, after field 8: 1 or more on a write and a call, 0 on a hint), and `Ask::parts` gives the judge's parts of a write, its item a write or a bare mark |
 | `src/again.rs` | 1, 4, 7.5 | the read that encodes again (`links.5`; server/DESIGN.md 2.11, as built at S3a): `again::ask` walks an `ASK`'s body in 7.5's field order, field 19 after field 8 since S3c, and writes its legal form into the caller's buffer, a long `varint` (1 to 10 bytes) in its shortest form, a float holding a whole number of `i32` other than -0 as tag 5, a NaN in any bits as the one NaN, every other byte as it stands; it refuses by name what has no single meaning (`BigVarint`, `IntTooBig`, `BadTag`, `BadCode`, `BadKind`, `MustUnderstand`, `BadGuard`, `BadStep`, `TooDeep`, `PastEnd`), and leaves every other fault, a key named twice among them, to the strict read of what it writes; a legal body comes out the same. Golden files `again-*` and `bad-again-*`, read by `tests/again.rs` |
-| `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages; a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, the Raft family, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
+| `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages, leaving out the batches an `APPEND` carries (`body_crc`, since step H4a); a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, `SNAPSHOT`, `QUIET`, `REPAIR`, `REPAIRED`, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
 | `src/cursor.rs` | 3.3 | a cursor, and its run of slots that messages hold (`slots`): a count of at most 4,096, slots strictly rising and below 4,096, each with a position; a count of 0 only where the caller allows it (a `SUB`'s "from now"); format 1, the one slice 1 reads |
 | `src/link.rs` | 7.3 | `HELLO` (a role of 1 or 2, a client's member id zero) and `PING` (the clock, and draining and retiring in its flags) |
+| `src/raft.rs` | 7.4 | the Raft verbs of slice 1 (since step H4a): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and `TIMEOUT-NOW`, each with the common four (the group, from, to, the term); a writer each (`put_vote` and so on; an `APPEND`'s entries go in place between `begin_append` and `end_append`); `read`, each in its one legal form, every term and index at most the bound its caller gives (`links.7`, `MOST` = 2^62 - 1), past it `RaftTooBig`; an `APPEND`'s entries walked by their structure, each with its index; `covered`, the bytes of an `APPEND` a frame's checksum takes |
 | `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
 | `src/flow.rs` | 7.6 | `SUB` (selectors 1, 2 and 3: the whole resource, a partition's link and a one-time read, the last two in state mode alone, with the partition's key of one step, and a partition's link with a cursor of one slot at most; modes 1 and 2, the cursor), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value; a row cut across parts, its whole length and first piece in one part, its next pieces each at the start of the next, flag bits 2 and 3, question 27), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a log read, kind 21, in its two forms: where the log starts, its first kept index and the cut's positions, each slot named once, rising, below 4,096, and an entry by its index; a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; a Raft fact's batches by journal pointer (one at most for an entry to apply, none for the five facts that hold none, the leader known, code 8, among them since S3c, and an entry's batch, one at most, in a log read, kind 21, since R1b), and for a gained or dropped tail its entries that hold no batch, by index and term, inside the tail (a pointer is made from a pair, `(first, count).into()`, so the kernel need not name its type); the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
@@ -140,6 +142,23 @@ each subscriber's frame holds its own time step, and the frame's
 checksum takes the part's own CRC (`crc::combine`), so no link reads
 them again.
 
+The Raft verbs (SHAPES 7.4; `src/raft.rs`, since step H4a) are what
+members send each other. A frame's checksum leaves out the batches an
+`APPEND` carries, since the log checked each when it was made: the frame
+walks each `APPEND` loosely to find them, and where the walk cannot go on
+(the bytes end, or a batch's length is below 4 or past the message) it
+covers the rest of that message. `raft::read` takes each verb in its one
+legal form: a flag bit the verb does not name, or two that do not go
+together, is `BadFlags`; an entry count on a heartbeat or a read index is
+`BadCount`; an entry type past 1 is `BadCode`; a batch shorter than an
+empty one is `BadLength`. Every term and index must be at most the bound
+the caller gives, or the read is `RaftTooBig` (`links.7`): the kernel
+gives `MOST`, 2^62 - 1, and its switch for the rule lives there, since
+this crate holds no rule. An entry's index is the previous index plus its
+place, so an `APPEND` whose last entry would pass the bound is refused
+too. `tests/raft.rs` holds each field at 2^62 and at the bound, each
+refusal by name, and the walk of an `APPEND`'s entries.
+
 `tests/messages.rs` holds a corpus with every message and form: each
 reads and, written again from what the read gave, gives the same bytes,
 so a message has one legal form. Each refusal has a case by name. Each
@@ -151,6 +170,14 @@ and none panics. `tests/frame.rs` does the
 same for frames, `tests/cursor.rs` for cursors, and `tests/alloc.rs`
 checks that the writers keep the buffer's block and the reads a warm
 room's.
+
+The link messages' golden files are read by `tests/golden_link.rs`:
+`frame-*`, `msg-*`, `cursor-*`, and since step H4a the Raft verbs,
+`raft-*` (one whole message each, form `raft`) and `raft-frame-*` (a frame
+of them, form `raft-frame`), each also after `bad-`. The Raft files hold
+each verb with a term and each index at 2^62, refused `RaftTooBig`, and at
+2^62 - 1, read. Their bytes and checksums were worked out apart from this
+crate. The client's codec has no Raft verb: it reads none of these.
 
 ## A hand-in
 

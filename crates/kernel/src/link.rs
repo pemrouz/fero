@@ -170,7 +170,9 @@ impl Links {
             END => wire::flow::end(m.body).is_ok() && self.keep(link, END, m.flags, m.body),
             // A second `HELLO`, and what a server never takes.
             HELLO | SNAP | DELTA => false,
-            // The frame's read refused every other verb.
+            // The frame's read refused every verb not yet built. The
+            // consensus verbs it reads (SHAPES 7.4) close the link here
+            // until Node takes them from a member (spec/SHELL.md 3.2).
             _ => false,
         })
     }
