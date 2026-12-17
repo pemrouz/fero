@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod bare;
 pub mod fault;
 pub mod jr;
 pub mod jrows;
