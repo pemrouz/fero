@@ -382,14 +382,15 @@ mod tests {
     /// parks on an empty queue 5 s at a time; it has them within 1 s.
     #[test]
     fn a_flush_that_moves_items_wakes_the_taker() {
-        use std::time::Instant;
+        // The clock is read through `clock.rs`, as everywhere in the crate.
+        use crate::clock::steady_ns;
         let (tx, rx) = sync_channel::<Vec<u8>>(1);
         let (said, heard) = channel();
         let taker = std::thread::spawn(move || {
             let inq = PortIn::new(rx);
             let mut got = Vec::new();
-            let end = Instant::now() + Duration::from_secs(10);
-            while got.len() < 2 && Instant::now() < end {
+            let end = steady_ns() + 10_000_000_000;
+            while got.len() < 2 && steady_ns() < end {
                 match inq.try_recv().unwrap() {
                     Some(i) => {
                         got.push(i);
@@ -398,21 +399,25 @@ mod tests {
                     None => std::thread::park_timeout(Duration::from_secs(5)),
                 }
             }
-            (got, Instant::now())
+            (got, steady_ns())
         });
         let mut out = PortOut::new(tx, 10, Some(Taker::Park(taker.thread().clone())));
         out.try_send(item(1, 3)).unwrap();
         // The queue holds one: the second waits in the outbox.
         out.try_send(item(2, 3)).unwrap();
         assert_eq!(out.waiting(), 1);
-        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        let asked = steady_ns();
+        while heard.try_recv().is_err() {
+            assert!(steady_ns() - asked < 5_000_000_000, "the taker did not take the first item");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         // The taker has the first and parks on the empty queue.
         std::thread::sleep(Duration::from_millis(50));
-        let from = Instant::now();
+        let from = steady_ns();
         assert!(out.flush().unwrap(), "the queue had room");
         let (got, at) = taker.join().unwrap();
         assert_eq!(got, [item(1, 3), item(2, 3)]);
-        let took = at.duration_since(from);
+        let took = Duration::from_nanos(at.saturating_sub(from));
         assert!(took < Duration::from_secs(1), "the moved item came {took:?} after the flush");
     }
 }
