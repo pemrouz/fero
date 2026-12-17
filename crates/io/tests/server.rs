@@ -223,6 +223,50 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert!(s.stop());
 }
 
+/// The pins' options on one server (spec/SHELL.md 5.5, "The server pins"):
+/// a fill of every row first, then timed writes of 100-byte values to
+/// drawn rows, one in flight and each after the next 1 ms mark.
+#[test]
+fn load_fills_then_writes_one_a_mark() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 1;
+    o.rows = 300;
+    o.spread = true;
+    o.fill = true;
+    o.draw = 9;
+    o.bytes = 100;
+    o.marks = 1_000_000;
+    o.frame = 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = Arc::clone(&stop);
+    let mut l = Load::new(o);
+    let shown = l.shown();
+    let writer = thread::spawn(move || {
+        let r = l.run(340, &st, true).map(|()| l.done().to_vec());
+        (r, Instant::now())
+    });
+    assert!(turn_until(&s, 10_000, |_| shown.filled.load(Ordering::Acquire)), "the fill ends");
+    let filled = Instant::now();
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    let (done, end) = writer.join().unwrap();
+    let mut numbers: Vec<u64> = done.unwrap().iter().map(|d| d.0).collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, (1..=340).collect::<Vec<_>>(), "each write answered once");
+    // 40 timed writes, one a mark at least: 39 marks apart, less the turn
+    // that saw the fill end late.
+    let took = end.duration_since(filled);
+    assert!(took >= Duration::from_millis(30), "one write a mark: {took:?}");
+    assert_eq!(s.stats().blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
 /// The counted block can count (5.5's pin, planted): a line call whose
 /// wake comes 50 ms after its count, sent while the loop parks, is a park
 /// that ran out with an item's wake lost.

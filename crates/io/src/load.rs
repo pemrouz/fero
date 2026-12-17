@@ -17,6 +17,13 @@
 //! yet answered again, in order, on the next server. Only the answer to a
 //! write's latest copy is taken. Any other refusal stops the client:
 //! `load` refuses nothing a server may refuse it for.
+//!
+//! For the pins (spec/SHELL.md 5.5, "The server pins on `bare` and
+//! `load`") a client may also write values of a set size (`bytes`), draw
+//! each timed write's row at random (`draw`), write each row once first
+//! (`fill`, at a window of [`FILL_WINDOW`], before the clock), wait after
+//! each answer for the next mark of the steady clock (`marks`), and put at
+//! most `frame` asks in one frame.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
@@ -46,6 +53,9 @@ const GAP: u8 = 144;
 /// The wait before a refused write goes again when its answer names none.
 const AGAIN_MS: u64 = 5;
 
+/// The window of a fill (spec/SHELL.md 5.5, "The server pins").
+pub const FILL_WINDOW: usize = 256;
+
 /// What a client is started with.
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -72,6 +82,20 @@ pub struct Opts {
     /// Each of the `rows` rows in a partition of its own, `p<k>`, so a
     /// live call holds back no other row's write (`stream-numbers.16`).
     pub spread: bool,
+    /// Each value a text of exactly this many bytes, the write's token
+    /// padded; 0, or fewer than the token's, for the token alone.
+    pub bytes: usize,
+    /// With a seed other than 0, each timed write's row drawn by a seeded
+    /// generator over the `rows`, not in turn.
+    pub draw: u64,
+    /// Each of the `rows` rows written once first, in turn, at a window of
+    /// [`FILL_WINDOW`] and unpaced; timed writes start once all are answered.
+    pub fill: bool,
+    /// Nanoseconds: after each answer to a timed write, the next waits for
+    /// the next mark of this period on the steady clock; 0 for none.
+    pub marks: u64,
+    /// The most asks in one frame; 0 for no cap.
+    pub frame: usize,
 }
 
 impl Opts {
@@ -90,8 +114,31 @@ impl Opts {
             calls: 0,
             rate: 0,
             spread: false,
+            bytes: 0,
+            draw: 0,
+            fill: false,
+            marks: 0,
+            frame: 0,
         }
     }
+}
+
+/// Write `n`'s value: its token, padded with dots to `bytes` bytes.
+#[must_use]
+pub fn value_text(stream: u64, n: u64, bytes: usize) -> String {
+    let mut t = token(stream, n);
+    while t.len() < bytes {
+        t.push('.');
+    }
+    t
+}
+
+/// SplitMix64's step: a seeded draw that needs no crate.
+const fn mix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// A write's text, which names it: what the journal holds for write `n`.
@@ -133,6 +180,8 @@ pub struct Shown {
     pub links: AtomicU64,
     /// Copies sent again.
     pub again: AtomicU64,
+    /// Whether the fill is over (at once without one).
+    pub filled: AtomicBool,
 }
 
 /// A client of one session.
@@ -161,6 +210,10 @@ pub struct Load {
     hold: u64,
     /// When the first ask went, for the rate.
     began: u64,
+    /// Fill writes not yet answered.
+    fill_left: u64,
+    /// Steady nanoseconds before which no new timed write goes (`marks`).
+    mark_at: u64,
     shown: Arc<Shown>,
 }
 
@@ -185,7 +238,38 @@ impl Load {
             inb: Vec::new(),
             hold: 0,
             began: 0,
+            fill_left: 0,
+            mark_at: 0,
             shown: Arc::new(Shown::default()),
+        }
+        .filling()
+    }
+
+    /// Sets the fill's count, and `filled` at once when there is none.
+    fn filling(mut self) -> Load {
+        self.fill_left = if self.o.fill { self.o.rows } else { 0 };
+        if self.fill_left == 0 {
+            self.shown.filled.store(true, Ordering::Release);
+        }
+        self
+    }
+
+    /// Whether write `n` is one of the fill's.
+    const fn is_fill(&self, n: u64) -> bool {
+        self.o.fill && n <= self.o.rows
+    }
+
+    /// Write `n`'s row, of the `rows`: in turn for the fill, then drawn
+    /// when `draw`, else in turn.
+    fn row_of(&self, n: u64) -> u64 {
+        if self.o.rows == 0 {
+            0
+        } else if self.is_fill(n) {
+            n - 1
+        } else if self.o.draw != 0 {
+            mix(self.o.draw ^ mix(n)) % self.o.rows
+        } else {
+            n % self.o.rows
         }
     }
 
@@ -219,6 +303,13 @@ impl Load {
                 return Ok(());
             }
             if self.link.is_none() && !self.connect() {
+                continue;
+            }
+            // Nothing in flight and the next mark not yet come: wait for it
+            // here, not in a read that would hold the send past it.
+            let now = clock::steady_ns();
+            if self.pending.is_empty() && now < self.mark_at && !stopping {
+                std::thread::sleep(Duration::from_nanos(self.mark_at - now));
                 continue;
             }
             if clock::steady_ns() >= self.hold {
@@ -270,52 +361,90 @@ impl Load {
         self.at = (self.at + 1) % self.o.hosts.len().max(1);
     }
 
-    /// Sends, in one frame, every write to go again, then new writes up to
-    /// the window when `more`.
+    /// Sends every write to go again, then new writes up to the window
+    /// when `more`, in frames of at most `frame` asks.
     fn send(&mut self, more: bool) {
-        let mut f = Vec::new();
-        begin(&mut f);
+        for f in self.frames(more) {
+            let ok = self.link.as_mut().is_some_and(|s| s.write_all(&f).is_ok());
+            if !ok {
+                self.next_server();
+                return;
+            }
+        }
+    }
+
+    /// The frames [`Load::send`] writes: every write to go again, then new
+    /// writes up to the window when `more`; a fill's writes only until the
+    /// fill is answered, then timed ones, held by the rate and the marks.
+    fn frames(&mut self, more: bool) -> Vec<Vec<u8>> {
+        let cap = if self.o.frame == 0 { usize::MAX } else { self.o.frame };
         let again: Vec<u64> = self.pending.iter().filter(|(_, p)| p.ask.is_none()).map(|(n, _)| *n).collect();
-        let mut wrote = false;
+        let mut out = Vec::new();
+        let mut f = Vec::new();
+        let mut asks = 0;
+        let seal_into = |f: &mut Vec<u8>, asks: &mut usize, out: &mut Vec<Vec<u8>>| {
+            if *asks > 0 && seal(f, VERSION, &[]).is_ok() {
+                out.push(std::mem::take(f));
+            }
+            f.clear();
+            *asks = 0;
+        };
+        begin(&mut f);
         for n in again {
+            if asks == cap {
+                seal_into(&mut f, &mut asks, &mut out);
+                begin(&mut f);
+            }
             self.shown.again.fetch_add(1, Ordering::Relaxed);
             self.put(&mut f, n);
-            wrote = true;
+            asks += 1;
         }
-        if self.began == 0 {
+        let filling = self.fill_left > 0;
+        if self.began == 0 && !filling {
             self.began = clock::steady_ns();
         }
-        let allowed = if self.o.rate == 0 {
+        let allowed = if self.o.rate == 0 || filling {
             u64::MAX
         } else {
             let ns = u128::from(clock::steady_ns().saturating_sub(self.began));
-            u64::try_from(ns * u128::from(self.o.rate) / 1_000_000_000).unwrap_or(u64::MAX).saturating_add(1)
+            let timed =
+                u64::try_from(ns * u128::from(self.o.rate) / 1_000_000_000).unwrap_or(u64::MAX).saturating_add(1);
+            // The rate counts timed writes, which start after the fill's.
+            timed.saturating_add(if self.o.fill { self.o.rows } else { 0 })
         };
-        while more && self.pending.len() < self.o.window && self.next <= allowed {
+        let window = if filling { FILL_WINDOW.max(self.o.window) } else { self.o.window };
+        let marked = !filling && clock::steady_ns() < self.mark_at;
+        while more
+            && !marked
+            && self.pending.len() < window
+            && self.next <= allowed
+            && (!filling || self.is_fill(self.next))
+        {
+            if asks == cap {
+                seal_into(&mut f, &mut asks, &mut out);
+                begin(&mut f);
+            }
             let n = self.next;
             self.next += 1;
             let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), 4095);
             let before = std::mem::replace(&mut self.last[usize::from(slot)], n);
             self.pending.insert(n, Pending { copy: 0, went: false, ask: None, slot, before });
             self.put(&mut f, n);
-            wrote = true;
+            asks += 1;
+            if self.o.marks > 0 && !filling {
+                // One timed write a mark: the next waits for its answer's.
+                self.mark_at = u64::MAX;
+                break;
+            }
         }
-        if !wrote {
-            return;
-        }
-        if seal(&mut f, VERSION, &[]).is_err() {
-            return;
-        }
-        let ok = self.link.as_mut().is_some_and(|s| s.write_all(&f).is_ok());
-        if !ok {
-            self.next_server();
-        }
+        seal_into(&mut f, &mut asks, &mut out);
+        out
     }
 
     /// Write `n`'s partition.
     fn part_of(&self, n: u64) -> String {
         if self.o.spread && self.o.rows > 0 {
-            format!("p{}", n % self.o.rows)
+            format!("p{}", self.row_of(n))
         } else {
             self.part.clone()
         }
@@ -335,7 +464,7 @@ impl Load {
         p.ask = Some(ask);
         self.asks.insert(ask, n);
         let part = self.part_of(n);
-        let row = if self.o.rows == 0 || self.o.spread { "r".to_string() } else { format!("r{}", n % self.o.rows) };
+        let row = if self.o.rows == 0 || self.o.spread { "r".to_string() } else { format!("r{}", self.row_of(n)) };
         let rows = [Step::Text(&part), Step::Text(&row)];
         let call = (n * 37) % 100 < self.o.calls;
         let mut path = Vec::new();
@@ -360,7 +489,7 @@ impl Load {
         };
         let at = begin_ask(f, &head);
         let mut v = Vec::new();
-        put_value(&mut v, &Value::Text(token(self.o.stream, n)));
+        put_value(&mut v, &Value::Text(value_text(self.o.stream, n, self.o.bytes)));
         if call {
             put_call(f, "m", &v);
         } else {
@@ -418,6 +547,14 @@ impl Load {
                 self.pending.remove(&n);
                 self.done.push((n, skipped));
                 self.shown.answered.fetch_add(1, Ordering::Release);
+                if self.is_fill(n) {
+                    self.fill_left -= 1;
+                    if self.fill_left == 0 {
+                        self.shown.filled.store(true, Ordering::Release);
+                    }
+                } else if let Some(k) = clock::steady_ns().checked_div(self.o.marks) {
+                    self.mark_at = (k + 1).saturating_mul(self.o.marks);
+                }
                 continue;
             }
             let again = matches!(code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&code);
@@ -447,4 +584,114 @@ fn framed(m: &[u8]) -> Vec<u8> {
     f.extend_from_slice(m);
     let _ = seal(&mut f, VERSION, &[]);
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(f: impl FnOnce(&mut Opts)) -> Load {
+        let mut o = Opts::new("shop", &["127.0.0.1:1".to_string()], "orders", 7);
+        f(&mut o);
+        Load::new(o)
+    }
+
+    /// The asks in each frame, each frame read whole as a server reads it.
+    fn asks(frames: &[Vec<u8>]) -> Vec<usize> {
+        frames.iter().map(|f| frame::read(f, u32::MAX).unwrap().messages().count()).collect()
+    }
+
+    #[test]
+    fn a_value_is_its_token_padded_to_the_bytes() {
+        let t = token(7, 12);
+        assert_eq!(value_text(7, 12, 0), t);
+        assert_eq!(value_text(7, 12, t.len() - 1), t, "fewer bytes than the token's: the token alone");
+        let v = value_text(7, 12, 100);
+        assert_eq!(v.len(), 100);
+        assert!(v.starts_with(&t) && v[t.len()..].bytes().all(|b| b == b'.'));
+    }
+
+    #[test]
+    fn a_fill_writes_each_row_once_in_turn_then_draws_are_seeded() {
+        let l = load(|o| {
+            o.rows = 1_000;
+            o.fill = true;
+            o.draw = 0x5eed;
+        });
+        let fill: Vec<u64> = (1..=1_000).map(|n| l.row_of(n)).collect();
+        assert_eq!(fill, (0..1_000).collect::<Vec<_>>(), "the fill: each row once, in turn");
+        let drawn: Vec<u64> = (1_001..21_001).map(|n| l.row_of(n)).collect();
+        assert!(drawn.iter().all(|r| *r < 1_000), "every draw is a row");
+        let mut seen = vec![0u32; 1_000];
+        for r in &drawn {
+            seen[usize::try_from(*r).unwrap()] += 1;
+        }
+        // 20 draws a row on average: none missed, none drawn past 3 times that.
+        assert!(seen.iter().all(|c| *c > 0 && *c < 60), "spread: {:?}", seen.iter().max());
+        let again = load(|o| {
+            o.rows = 1_000;
+            o.fill = true;
+            o.draw = 0x5eed;
+        });
+        assert!((1_001..2_001).all(|n| again.row_of(n) == l.row_of(n)), "the same seed draws the same rows");
+        let other = load(|o| {
+            o.rows = 1_000;
+            o.fill = true;
+            o.draw = 0x5eee;
+        });
+        assert!((1_001..2_001).any(|n| other.row_of(n) != l.row_of(n)), "another seed draws others");
+        let turn = load(|o| o.rows = 1_000);
+        assert_eq!(turn.row_of(1_234), 234, "no seed: in turn, as before");
+    }
+
+    #[test]
+    fn a_frame_holds_at_most_its_cap_of_asks() {
+        let mut l = load(|o| {
+            o.window = 8;
+            o.frame = 3;
+        });
+        let f = l.frames(true);
+        assert_eq!(asks(&f), vec![3, 3, 2]);
+        assert_eq!(l.pending.len(), 8);
+        // Every write goes again, in frames under the same cap.
+        for p in l.pending.values_mut() {
+            p.ask = None;
+        }
+        assert_eq!(asks(&l.frames(false)), vec![3, 3, 2]);
+        let mut whole = load(|o| o.window = 8);
+        assert_eq!(asks(&whole.frames(true)), vec![8], "no cap: one frame");
+        assert!(whole.frames(true).is_empty(), "the window full: nothing to send");
+    }
+
+    #[test]
+    fn a_fill_goes_alone_at_its_window_then_the_timed_writes_wait_their_marks() {
+        let mut l = load(|o| {
+            o.rows = 300;
+            o.fill = true;
+            o.marks = 1_000_000;
+        });
+        assert!(!l.shown().filled.load(Ordering::Acquire));
+        assert_eq!(asks(&l.frames(true)), vec![FILL_WINDOW], "the fill's window, the window of 1 aside");
+        let mut small = load(|o| {
+            o.rows = 10;
+            o.fill = true;
+        });
+        assert_eq!(asks(&small.frames(true)), vec![10], "no timed write while the fill is open");
+        assert!(small.frames(true).is_empty());
+        // The fill answered: the first timed write goes, then no other
+        // until its answer and the next mark.
+        l.pending.clear();
+        l.fill_left = 0;
+        l.next = 301;
+        assert_eq!(asks(&l.frames(true)), vec![1]);
+        assert_eq!(l.mark_at, u64::MAX);
+        l.pending.clear();
+        assert!(l.frames(true).is_empty(), "held until the answer names the next mark");
+        l.mark_at = clock::steady_ns() + 60_000_000_000;
+        assert!(l.frames(true).is_empty(), "held until the mark");
+        l.mark_at = 0;
+        assert_eq!(asks(&l.frames(true)), vec![1]);
+        let none = load(|o| o.rows = 10);
+        assert!(none.shown().filled.load(Ordering::Acquire), "no fill: filled at once");
+    }
 }
