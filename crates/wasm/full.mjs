@@ -11,7 +11,7 @@
 // with the Rust driver (`full_seed`). `steps` drives each seed from here,
 // one outside step at a time, through the calls `world/run.ts` will use: a
 // life's start opens the configuration's resources and a turn takes into
-// 1 MiB until a take gives 0, each through `full_line`; a client's step is
+// 1 MiB until a take ends without kind 13 (since H4c), each through `full_line`; a client's step is
 // the Rust stand-in's (`full_stand_in`); then the heal (`full_heal` until
 // `full_settled`) and `finish`. In `steps` it also checks that the trap
 // table stays at one address, across seeds and configurations, that each
@@ -92,12 +92,29 @@ const input = (bytes) => {
 }
 const line = (server, kind, body) => x.full_line(server, kind, input(body))
 
-/** A turn: takes into 1 MiB until a take gives 0. */
+/** Kind 13, "more": a take that ends with it left items behind (SHAPES 10.3; since H4c). */
+const MORE = 13
+
+/** Whether a take's `n` bytes of items end with kind 13. */
+const more = (n) => {
+  const b = new Uint8Array(x.memory.buffer, x.full_out_ptr(), n)
+  let at = 0
+  let last = -1
+  while (at < n) {
+    if (at + 5 > n) throw new Error(`a take's item at ${at} has no whole head`)
+    last = b[at]
+    at += 5 + (b[at + 1] | (b[at + 2] << 8) | (b[at + 3] << 16)) + b[at + 4] * 0x1000000
+  }
+  if (at !== n) throw new Error(`a take's last item runs past its ${n} bytes`)
+  return last === MORE
+}
+
+/** A turn: takes into 1 MiB until a take ends without kind 13, as the Rust driver's stand-in does. */
 const takeAll = (server) => {
   for (;;) {
     const n = line(server, TAKE, TAKE_BODY)
     if (n !== x.full_out_len()) throw new Error(`a take gave ${n} and filled ${x.full_out_len()}`)
-    if (n === 0) return
+    if (n === 0 || !more(n)) return
   }
 }
 
