@@ -984,7 +984,8 @@ fn beat_answer(from: u64, to: u64, term: u64) -> Vec<u8> {
 /// voter that is down. When the voter comes back below the floor, the
 /// leader asks a read-back from the journal, one at a time; its entries go
 /// in below the floor, pinned, are sent on the voter's next answer, and
-/// are let go once the voter's match passes them.
+/// are let go once the voter's match passes them. An answer that does not
+/// reach the floor lets its pin go, and the read-back is asked again.
 #[test]
 fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
@@ -1031,6 +1032,13 @@ fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     let entries: Vec<kernel::Entry<'_>> =
         held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
     let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
+    // An answer that stops short of the floor (as one that lost a race to
+    // another read-back would) changes nothing and lets its pin go: the
+    // next tick asks again.
+    t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries[..2], chains: &chains[..2] });
+    assert_eq!(t.node.kept(1, 0), Some((4, 3)));
+    t.tick(ms + 3);
+    assert_eq!(t.out.backs, [kernel::Back { group: g0(), voter: 2, first: 1, last: 3 }], "asked again");
     t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries, chains: &chains });
     assert_eq!(t.node.kept(1, 0), Some((2, 3)), "below the floor, pinned");
     // Its next answer brings what it lacks.

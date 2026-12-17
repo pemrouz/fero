@@ -397,7 +397,8 @@ impl Drive {
 
     /// A tick at steady time `now` (milliseconds): each copy takes one Raft
     /// tick for each whole `tick_ms` since the last, at most an election
-    /// timeout's worth; the life's first `Tick` gives none.
+    /// timeout's worth; the life's first `Tick` gives none. Then each
+    /// copy's floor, as at every tick after the first.
     pub(crate) fn tick(&mut self, now: u64) {
         let Some(last) = self.ticked else {
             self.ticked = Some(now);
@@ -405,19 +406,19 @@ impl Drive {
         };
         let len = self.dials.tick_ms.max(1);
         let n = now.saturating_sub(last) / len;
-        if n == 0 {
-            return;
-        }
-        self.ticked = Some(if n > ELECTION_TICK { now } else { last + n * len });
-        let keys: Vec<Key> = self.copies.keys().copied().collect();
-        for key in keys {
-            if let Some(c) = self.copies.get_mut(&key) {
-                for _ in 0..n.min(ELECTION_TICK) {
-                    c.node.tick();
+        if n > 0 {
+            self.ticked = Some(if n > ELECTION_TICK { now } else { last + n * len });
+            let keys: Vec<Key> = self.copies.keys().copied().collect();
+            for key in keys {
+                if let Some(c) = self.copies.get_mut(&key) {
+                    for _ in 0..n.min(ELECTION_TICK) {
+                        c.node.tick();
+                    }
                 }
+                self.drain(key);
             }
-            self.drain(key);
         }
+        // The floor at every tick, whether or not a Raft tick went by.
         self.floors();
     }
 
@@ -488,14 +489,16 @@ impl Drive {
 
     /// A read-back's answer: the entries of `key` from `first` on, of which
     /// the first gives only its term. They go below the floor, pinned. An
-    /// answer for a copy that is gone, or that no longer reaches the floor,
-    /// changes nothing.
+    /// answer for a copy that is gone changes nothing; one that no longer
+    /// reaches the floor (another went lower first) lets its pin go, so the
+    /// next tick asks again if the voter still waits.
     pub(crate) fn back(&mut self, key: Key, first: u64, entries: &[Entry<'_>]) {
         let Some(c) = self.copies.get_mut(&key) else { return };
         let Some(head) = entries.first() else { return };
         let floor = c.log.first() - 1;
         let last = first + len64(entries) - 1;
         if head.index != first || first >= floor || last < floor {
+            c.pins.retain(|_, p| p.first != first);
             return;
         }
         let es: Vec<pb::Entry> = entries
