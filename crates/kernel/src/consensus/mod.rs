@@ -68,7 +68,9 @@ pub struct Dials {
     /// dir; a boot gives the next one (H6).
     pub first_chain: u64,
     /// A test's transfer: a group and a server, by its number; a copy that
-    /// gains that group of any resource transfers it there at once.
+    /// gains that group of any resource transfers it there at once. The
+    /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
+    /// "The server pins": both groups' leaders on one server).
     pub transfer: Option<(u16, u32)>,
     /// Whether a life that began on a journal holding rows (`first_chain`
     /// above 1) restores each resource's copies from the journal at its
@@ -81,6 +83,11 @@ pub struct Dials {
     /// H6"): on in the shell, so a member link does not fall silent before
     /// the first open; off under the world, whose lines it would move.
     pub ping_idle: bool,
+}
+
+impl Dials {
+    /// The transfer's group that names every group.
+    pub const EVERY_GROUP: u16 = u16::MAX;
 }
 
 impl Default for Dials {
@@ -1105,7 +1112,7 @@ impl Drive {
     /// A test's transfer: a copy that gains the dial's group hands it on.
     fn transfer(&mut self, key: Key) {
         let Some((group, to)) = self.dials.transfer else { return };
-        if key.1 != group || to == self.me {
+        if (key.1 != group && group != Dials::EVERY_GROUP) || to == self.me {
             return;
         }
         let Some(&id) = self.peers.get(ix(to)) else { return };
