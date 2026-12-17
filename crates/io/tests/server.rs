@@ -241,10 +241,40 @@ fn a_send_whose_wake_comes_late_is_counted_a_block() {
     while st.blocks.load(Ordering::Acquire) == 0 && tries < 50 {
         tries += 1;
         thread::sleep(Duration::from_millis(7));
-        s.post_late(Call::Take(vec![0; 64 << 10]), Duration::from_millis(50));
+        s.post_unwoken(Call::Take(vec![0; 64 << 10]));
+        thread::sleep(Duration::from_millis(50));
+        s.wake();
         let _ = s.answer();
     }
     assert!(st.blocks.load(Ordering::Acquire) > 0, "no block counted in {tries} tries");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The kernel thread never waits for a late wake (2.1): a park that runs
+/// out while a send waits takes it at once and judges the lost wake later,
+/// so the send is answered within a tick, not held until its wake comes or
+/// the lost wake is judged 10 ms on.
+#[test]
+fn a_late_wake_holds_up_no_send() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let mut times = Vec::new();
+    for _ in 0..9 {
+        // Idle first, so the loop parks.
+        thread::sleep(Duration::from_millis(20));
+        let from = Instant::now();
+        s.post_unwoken(Call::Take(vec![0; 64 << 10]));
+        let _ = s.answer();
+        times.push(from.elapsed());
+        s.wake();
+    }
+    times.sort_unstable();
+    assert!(times[4] < Duration::from_millis(8), "a send held up behind its late wake: {times:?}");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }

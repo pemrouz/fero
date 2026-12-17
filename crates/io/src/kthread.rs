@@ -257,6 +257,10 @@ struct Run {
     member_first: bool,
     /// The last chain number planted durable (`early`).
     planted: u64,
+    /// A park that ran out while items came whose wakes had not come: the
+    /// sends counted by then, and when it ran out. Judged a lost wake
+    /// `LATE_NS` later, never waited for.
+    late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
 }
@@ -279,6 +283,7 @@ pub fn run(node: Node, k: Kit) {
         woke_at: 0,
         member_first: true,
         planted: mark,
+        late: None,
         done: false,
     };
     r.k.stats.mark.store(mark, Ordering::Release);
@@ -590,6 +595,7 @@ impl Run {
     /// Step 6: with nothing to step, a spin watching what was sent here,
     /// then a park until the next tick or an unpark.
     fn idle(&mut self) {
+        self.lost_wakes();
         let from = clock::steady_ns();
         while clock::steady_ns() < from + self.k.dials.spin_ns {
             if self.k.bell.sent() > self.taken || self.k.stop.load(Ordering::Acquire) {
@@ -606,18 +612,27 @@ impl Run {
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
         // A park that ran its whole length while items came: each must
-        // have its wake, given or about to be (a link thread wakes at the
-        // end of its pass, and this thread may run late after its
-        // timeout). One whose wake does not come within `LATE_NS` was
-        // lost: a block.
+        // have its wake, given or about to be (a sender counts and then
+        // unparks, a link thread wakes at the end of its pass, and this
+        // thread may run late after its timeout). The items are taken at
+        // once; one whose wake has not come `LATE_NS` later was lost: a
+        // block, judged at a later idle.
         let came = self.k.bell.sent();
-        if clock::steady_ns() >= now + ns && came > sent {
-            let from = clock::steady_ns();
-            while self.k.bell.woken() < came && clock::steady_ns() < from + LATE_NS {
-                thread::yield_now();
-            }
-            if self.k.bell.woken() < came {
+        if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
+            let at = clock::steady_ns();
+            self.late = Some(self.late.map_or((came, at), |(c, a)| (c.max(came), a)));
+        }
+    }
+
+    /// Judges a park that ran out while items came: a block once its wakes
+    /// are `LATE_NS` late, nothing once they came.
+    fn lost_wakes(&mut self) {
+        if let Some((came, at)) = self.late {
+            if self.k.bell.woken() >= came {
+                self.late = None;
+            } else if clock::steady_ns() >= at + LATE_NS {
                 self.k.stats.blocks.fetch_add(1, Ordering::Relaxed);
+                self.late = None;
             }
         }
     }

@@ -267,17 +267,19 @@ impl Server {
         self.bell.ring();
     }
 
-    /// The counted block's plant (SHELL 5.5): a line call counted at once
-    /// and its wake given only `late` after, as a sender that forgets its
-    /// wake would, the wait made on this thread. Its answer is taken with
-    /// [`Server::answer`].
+    /// The counted block's plant (SHELL 5.5): a line call counted with no
+    /// wake, as a sender that forgets its wake would; [`Server::wake`]
+    /// gives it late. Its answer is taken with [`Server::answer`].
     ///
     /// # Panics
     /// When the kernel thread has stopped.
-    pub fn post_late(&self, call: Call, late: std::time::Duration) {
+    pub fn post_unwoken(&self, call: Call) {
         self.line.send(Posted { call, from: thread::current() }).expect("io: the kernel thread has stopped");
         self.bell.count();
-        thread::park_timeout(late);
+    }
+
+    /// The wake a [`Server::post_unwoken`] left out.
+    pub fn wake(&self) {
         self.bell.wake();
     }
 
