@@ -53,6 +53,13 @@
 //! is applied whole or not at all, so its records are all checked before
 //! any is walked: no walk checks as it goes.
 //!
+//! **A batch checked as it comes** ([`check`]): a member's `APPEND` carries
+//! batches the frame's checksum leaves out (SHAPES 7.1 field 5), so the
+//! receiver checks each one's length and checksum before it keeps it
+//! (spec/SHELL.md 2.6, "H4b's review fixes"). It reads neither the head nor
+//! the records, and gives no mark: the apply still reads the batch with
+//! [`read`] until an entry can carry the mark through Raft.
+//!
 //! Two things are not checked here, on purpose: the 1 MB cap on a batch,
 //! whose exact count and whose fit with a 1 MB record are SHAPES question 27,
 //! and whether the group, the term, the offset or the time are right, which
@@ -301,6 +308,21 @@ pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> 
         return Err(Refused::Trailing);
     }
     Ok(Batch { head, count, records, bytes: entry, checked })
+}
+
+/// One entry's bytes checked as a batch as they come, before they are kept:
+/// the length against the entry's, then the checksum (`batch-checksum.1`).
+/// The head and the records are not read; [`read`] reads them.
+///
+/// # Errors
+/// [`Refused::BadLength`] and [`Refused::BadCrc`] as [`read`] gives them,
+/// and [`Refused::PastEnd`] for an entry too short for a length.
+pub fn check(entry: &[u8]) -> Result<(), Refused> {
+    let (fields, checked) = fields(entry)?;
+    if crc32(fields) != checked.crc {
+        return Err(Refused::BadCrc);
+    }
+    Ok(())
 }
 
 /// One batch this process read with [`read`] before, opened with the mark
