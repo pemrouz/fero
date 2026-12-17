@@ -10,7 +10,10 @@
 //! folder, hands the journal thread the open file, and makes the next
 //! spare. So a name `journal-*` always names a file at full size with its
 //! whole head on disk. A full disk shows here alone: the spare's reserve
-//! fails "no space", and the next ask is answered [`Made::Full`].
+//! fails "no space", and the next ask is answered [`Made::Full`]. At a
+//! clean stop the maker removes the spare it holds and flushes the folder,
+//! so no unused segment is left in a folder that retires (SHELL 2.5, "H3's
+//! review fixes"); a life that dies leaves it, and boot passes over it.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,7 +78,7 @@ impl Maker {
         self.thread.as_ref().map_or_else(thread::current, |t| t.thread().clone())
     }
 
-    /// Stops the maker; a spare under way is made first.
+    /// Stops the maker; a spare under way is made first, then removed.
     pub fn stop(mut self) {
         self.halt();
     }
@@ -109,7 +112,7 @@ impl Making {
         let mut spare: Option<io::Result<(Handle, String)>> = None;
         loop {
             if stop.load(Ordering::Acquire) {
-                return;
+                return self.leave(spare);
             }
             if spare.is_none() {
                 spare = Some(self.make());
@@ -126,14 +129,27 @@ impl Making {
                         None => Made::Failed(io::Error::other("no spare")),
                     };
                     if made.send(answer).is_err() {
-                        return;
+                        return self.leave(spare);
                     }
                     if let Some(t) = journal.get() {
                         t.unpark();
                     }
                 }
                 Err(TryRecvError::Empty) => thread::park(),
-                Err(TryRecvError::Disconnected) => return,
+                Err(TryRecvError::Disconnected) => return self.leave(spare),
+            }
+        }
+    }
+
+    /// At a stop, removes the spare held, then flushes the folder (`.11`).
+    /// A spare that cannot be removed is left: boot passes over it.
+    fn leave(&self, spare: Option<io::Result<(Handle, String)>>) {
+        if let Some(Ok((h, name))) = spare {
+            drop(h);
+            if self.files.remove(&name).is_ok() {
+                // The stop has no caller to tell; a removal the power cut
+                // undoes leaves the spare, as above.
+                let _ = self.sync_folder();
             }
         }
     }

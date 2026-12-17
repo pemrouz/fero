@@ -36,6 +36,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("failed_flush_condemns_and_posts_no_mark", failed_flush_condemns_and_posts_no_mark),
     ("full_disk_shows_only_at_a_spare", full_disk_shows_only_at_a_spare),
     ("segment_is_named_only_at_full_size", segment_is_named_only_at_full_size),
+    ("a_clean_stop_leaves_no_spare", a_clean_stop_leaves_no_spare),
     ("a_mark_needs_the_lock", a_mark_needs_the_lock),
     (
         "an_empty_buffer_asking_a_flush_flushes_what_came_before",
@@ -419,6 +420,27 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A clean stop leaves no spare (H3's review fixes): the maker removes the
+/// one it holds and flushes the folder, so a power cut right after the
+/// stop brings none back, and the next life reads every row.
+fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let all = r.entries(GA, 90, 900);
+    write_all(&j, &all, 2)?;
+    j.stop();
+    d.power_cut_now(Keep::Nothing);
+    let left: Vec<String> = fs::read_dir(m.path("e1"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("spare-"))
+        .collect();
+    check!(left.is_empty(), "a clean stop left {left:?}");
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
 }
 
 /// The look (7.2's gap 6): a flush after another process took the dir

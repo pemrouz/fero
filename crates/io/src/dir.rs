@@ -418,6 +418,15 @@ impl Files {
         self.disk.rename(&self.folder.join(from), &self.folder.join(to))
     }
 
+    /// Removes one of this life's files (`.14`, as its make).
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name of another epoch; the disk's error.
+    pub fn remove(&self, name: &str) -> io::Result<()> {
+        self.own(name)?;
+        self.disk.remove_file(&self.folder.join(name))
+    }
+
     /// Flushes the folder's names.
     ///
     /// # Errors
