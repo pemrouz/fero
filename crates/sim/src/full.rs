@@ -19,9 +19,12 @@
 //! the other end's first frame apart, its `HELLO` into `LinkUp` and the
 //! rest, if any, as one frame sealed again. Frames reach their end in the
 //! order sent. A dial is place 0 of its dialer's direction, so an end the
-//! dialer sends before its dial lands waits behind it. A link ends when either side closes it, and at once when one
-//! of its messages is lost or cannot be delivered, and when its server is
-//! cut; each end still open is told. When a server crashes, its client
+//! dialer sends before its dial lands waits behind it. A link ends when
+//! either side closes it, and at once when one of its messages cannot be
+//! delivered, and when its server is cut; each end still open is told. A
+//! message the chaos loses ends a client link at once; on a member link it
+//! goes again at its sender's next tick, as TCP sends a lost segment again,
+//! and the link stays up (spec/SHELL.md 5.1, "Finishing H4c"). When a server crashes, its client
 //! links end at once, but a peer hears of a member link's end only after
 //! `HALF_OPEN_TICKS`, as a keepalive would, unless a frame of its reaches
 //! the server restarted first, which ends it as a reset does. Member links:
@@ -631,6 +634,10 @@ pub struct FullWorld {
     /// its server and number: its resource's number, and a group the
     /// highest commit index on any server's disk at the call (S5c, pick 5).
     fresh: BTreeMap<(u32, u64), (u64, [u64; 2])>,
+    /// The member links' messages the chaos lost, each to go again at its
+    /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1,
+    /// "Finishing H4c").
+    again: Vec<(u32, u32, Msg)>,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -675,6 +682,7 @@ impl FullWorld {
             room: Vec::new(),
             rot: Rot::default(),
             fresh: BTreeMap::new(),
+            again: Vec::new(),
         };
         w.reset(0);
         w
@@ -1512,6 +1520,30 @@ impl FullWorld {
             Item::Frame(bytes) => out.send(from, to, digest(&bytes), Msg::Frame { link: wl, seq, bytes }),
             Item::Fin => out.send(from, to, u64::from(seq), Msg::Fin { link: wl, seq }),
             Item::Dial => out.send(from, to, u64::from(wl), Msg::Dial { link: wl }),
+        }
+    }
+
+    /// Sends again each message the chaos lost on a member link from
+    /// `server`, in the order lost, with its delay and loss drawn again; one
+    /// whose link has ended is dropped (spec/SHELL.md 5.1, "Finishing H4c").
+    fn send_again(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        if !self.again.iter().any(|(from, _, _)| *from == server) {
+            return;
+        }
+        for (from, to, msg) in core::mem::take(&mut self.again) {
+            if from != server {
+                self.again.push((from, to, msg));
+                continue;
+            }
+            let (wl, d) = match &msg {
+                Msg::Dial { link } => (*link, u64::from(*link)),
+                Msg::Frame { link, bytes, .. } => (*link, digest(bytes)),
+                Msg::Fin { link, seq } => (*link, u64::from(*seq)),
+                Msg::Raft { .. } => continue,
+            };
+            if self.links.contains_key(&wl) {
+                out.send(from, to, d, msg);
+            }
         }
     }
 
@@ -2633,6 +2665,7 @@ impl World for FullWorld {
         self.monitor.reset(self.dials.past_cap);
         self.readers.clear();
         self.fresh.clear();
+        self.again.clear();
         self.counters = Counters::default();
         self.rot.reset();
         self.applied.clear();
@@ -2657,6 +2690,7 @@ impl World for FullWorld {
         for wl in heard {
             self.break_link(wl);
         }
+        self.send_again(server, out);
         // Under `Inside`, a flush whose time has come lands before the
         // `Tick`, and before the `Sent`s, so the frames its answers send
         // are counted (spec/SHELL.md 5.1, as built at H4c).
@@ -2740,6 +2774,8 @@ impl World for FullWorld {
 
     fn crash(&mut self, server: u32) {
         self.counters.crashes += 1;
+        // What it had to send again is lost with it.
+        self.again.retain(|(from, _, _)| *from != server);
         if self.marked_tail(server) {
             self.counters.marked_tail_kills += 1;
         }
@@ -2812,6 +2848,22 @@ impl World for FullWorld {
         s.turn_woke = woken;
         self.monitor.asked(server, woken, self.now);
         woken || due
+    }
+
+    /// On a member link a lost message goes again at its sender's next
+    /// tick, and the link stays up; anything else lost is dropped as one
+    /// the network could not deliver (spec/SHELL.md 5.1, "Finishing H4c").
+    fn lost(&mut self, from: u32, to: u32, msg: Msg) {
+        let link = match &msg {
+            Msg::Dial { link } | Msg::Frame { link, .. } | Msg::Fin { link, .. } => Some(*link),
+            Msg::Raft { .. } => None,
+        };
+        if link.is_some_and(|wl| self.links.get(&wl).is_some_and(|l| l.member)) {
+            self.counters.lost += 1;
+            self.again.push((from, to, msg));
+            return;
+        }
+        self.dropped(from, to, msg);
     }
 
     fn dropped(&mut self, _from: u32, _to: u32, msg: Msg) {

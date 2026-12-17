@@ -196,11 +196,19 @@ pub trait World {
         let _ = server;
         false
     }
-    /// A message the chaos lost, or one the network could not deliver, its
-    /// receiver down or its path cut. Dropped unless a world says otherwise.
-    /// It draws nothing and adds nothing to the trace.
+    /// A message the network could not deliver, its receiver down or its
+    /// path cut, and one the chaos lost unless the world takes [`World::lost`].
+    /// Dropped unless a world says otherwise. It draws nothing and adds
+    /// nothing to the trace.
     fn dropped(&mut self, from: u32, to: u32, msg: Self::Msg) {
         let _ = (from, to, msg);
+    }
+    /// A message the chaos lost as it was sent, for a world that tells such
+    /// a loss from a message the network could not deliver (the full-stack
+    /// world's member links send it again). [`World::dropped`] unless a
+    /// world says otherwise. It draws nothing and adds nothing to the trace.
+    fn lost(&mut self, from: u32, to: u32, msg: Self::Msg) {
+        self.dropped(from, to, msg);
     }
     /// A server's links are cut until the tick `until`, all of them or, for
     /// `peers`, those to other servers: by the chaos, [`Exec::cut_now`] or
@@ -720,7 +728,7 @@ impl<W: World> Exec<W> {
             self.trace.u64(m.digest);
             self.trace.varint(u64::from(delay));
             if lost {
-                self.world.dropped(m.from, m.to, m.msg);
+                self.world.lost(m.from, m.to, m.msg);
             } else {
                 self.net.send(self.now, delay, Envelope { from: m.from, to: m.to, digest: m.digest, msg: m.msg });
             }

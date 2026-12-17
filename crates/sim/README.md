@@ -65,7 +65,10 @@ thread, `World::woken`) and, in a world whose `clients_outside` says so, a
 client's delivery (`Deliver`, after each message phase 4 hands it) and its
 tick (`ClientTick`, after each in phase 7). Two hooks, no-ops unless a world
 says otherwise, tell a world of a message lost (`World::dropped`) and of a
-cut (`World::cut`). Each server starts after `begin`; in
+cut (`World::cut`); since slice 1b's H4c a third, `World::lost`, tells a
+world of a message the chaos lost as it was sent, apart from one the
+network could not deliver, and goes to `World::dropped` unless the world
+takes it. Each server starts after `begin`; in
 phase 3, each restart stops the run for its start before the next server's
 restart and the tick's messages; a restart made between steps gives its
 start at the next step, and a crash between steps takes back a start not yet

@@ -118,13 +118,15 @@ fn a_life_the_heal_starts_gets_its_turn() {
 /// moves the world's trace. Made again at H4c's switch to `Inside`, where
 /// each life's Node drives its own Raft over the world's disk and a turn
 /// takes until a take ends without kind 13; gains are the terms a copy was
-/// seen leading in.
+/// seen leading in. Made again when a member link's lost message began to
+/// go again (spec/SHELL.md 5.1, "Finishing H4c"); `solo`, with no member
+/// link, kept its line.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 4970 12272ad84da09614 heal 22 crashes 10 cuts 7 lost 291 gains 21"),
+        (FullConfig::BASE, false, "base 1 9315 4e361c36641eefc4 heal 12 crashes 5 cuts 4 lost 399 gains 12"),
         (FullConfig::SOLO, false, "solo 1 854 40aa5a5b33e0b4c0 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
-        (FullConfig::BASE, true, "base 1 5084 9b9dcc3f0bf30e7d heal 22 crashes 10 cuts 7 lost 291 gains 21"),
+        (FullConfig::BASE, true, "base 1 9529 0ad7a31376b2c1b3 heal 12 crashes 5 cuts 4 lost 399 gains 12"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);
@@ -154,8 +156,7 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     // `journal` checks the rows each frame in its pointer form names, and
     // `raft` reads each index a copy applied against the log as written,
     // the replays of each restore among them, at `Outside`'s bar for the
-    // pointers, over 40 seeds, as a seed makes about a third of the writes
-    // done. `world` checked each `Sent`; `leader` each copy's leader known
+    // pointers, over 40 seeds, as H4c's switch made fewer writes done. `world` checked each `Sent`; `leader` each copy's leader known
     // at each tick (no copy's start is a fact under `Inside`).
     assert!(m.pointers > 0, "{sum:?}");
     let applies = m.applies + run(FullConfig::BASE, 31, 40, false).monitor.applies;
