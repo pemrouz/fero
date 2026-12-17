@@ -39,61 +39,97 @@ pub struct Lapses {
 
 impl Lapses {
     /// One Node step of `server`, its input and what it handed out;
-    /// `sessions` is the id of the resource opened as `#sessions`.
+    /// `sessions` is the id of the resource opened as `#sessions`. Under
+    /// `Inside` the step's input is never an apply or a gain and it hands
+    /// out no proposal: the world gives what its copies did after it, by
+    /// [`Lapses::applied`], [`Lapses::gained`] and [`Lapses::proposed`].
     ///
     /// # Panics
     /// `monitor: after-lapse: ...` when a proposal breaks either rule.
     pub fn step(&mut self, server: u32, sessions: [u8; 16], input: &Seen<'_>, out: &NodeOut, keys: &mut Keys) {
         self.steps += 1;
-        let now = self.steps;
         match *input {
-            Seen::Apply { resource, data, .. } if resource == sessions && !data.is_empty() => {
-                let batch = read(data, keys).unwrap_or_else(|e| {
-                    panic!("monitor: after-lapse: server {server}: an entry of `#sessions` it applied does not read: {e:?}")
-                });
-                for rec in batch.records() {
-                    let Body::Change { change, .. } = rec.body else { continue };
-                    if change.ty() == Type::Remove && change.path().left() == 0 {
-                        if let Some(session) = session_of(change.rows()) {
-                            self.applied.entry(session).or_insert(now);
-                        }
-                    }
-                }
-            }
-            Seen::Gained { resource, group, .. } => {
-                self.since.insert((resource, group), now);
-            }
+            Seen::Apply { resource, data, .. } if resource == sessions => self.applied(server, data, keys),
+            Seen::Gained { resource, group, .. } => self.gained((resource, group)),
             _ => {}
         }
         for (resource, group, batch) in &out.proposals {
-            if *resource == sessions {
+            if *resource != sessions {
+                self.proposed(server, (*resource, *group), batch, false, keys);
+            }
+        }
+    }
+
+    /// The last step's life applied an entry of `#sessions` holding
+    /// `data`, empty for Raft's own: each lease remove in it is a lapse
+    /// applied at that step.
+    ///
+    /// # Panics
+    /// `monitor: after-lapse: ...` when the batch does not read.
+    pub fn applied(&mut self, server: u32, data: &[u8], keys: &mut Keys) {
+        if data.is_empty() {
+            return;
+        }
+        let now = self.steps;
+        let batch = read(data, keys).unwrap_or_else(|e| {
+            panic!("monitor: after-lapse: server {server}: an entry of `#sessions` it applied does not read: {e:?}")
+        });
+        for rec in batch.records() {
+            let Body::Change { change, .. } = rec.body else { continue };
+            if change.ty() == Type::Remove && change.path().left() == 0 {
+                if let Some(session) = session_of(change.rows()) {
+                    self.applied.entry(session).or_insert(now);
+                }
+            }
+        }
+    }
+
+    /// A group gained the lead at the last step: its judging begins there.
+    pub fn gained(&mut self, group: ([u8; 16], u16)) {
+        self.since.insert(group, self.steps);
+    }
+
+    /// The last step proposed a batch of a group not `#sessions`; its
+    /// judging began at the group's proposal before it, or its gain.
+    /// `inside`: the step's applies, gains and proposals came in an order
+    /// the world does not see (`Inside` steps them all within the step),
+    /// so a batch whose judging began in the step of the apply is not
+    /// judged; one whose judging began after it is.
+    ///
+    /// # Panics
+    /// `monitor: after-lapse: ...` when it breaks either rule.
+    pub fn proposed(
+        &mut self,
+        server: u32,
+        (resource, group): ([u8; 16], u16),
+        batch: &[u8],
+        inside: bool,
+        keys: &mut Keys,
+    ) {
+        let since = self.since.insert((resource, group), self.steps);
+        let b = read(batch, keys).unwrap_or_else(|e| {
+            panic!("monitor: after-lapse: server {server}: a batch it proposed does not read: {e:?}")
+        });
+        for rec in b.records() {
+            let (stream, end) = match rec.body {
+                Body::Change { numbers, .. } => (numbers.stream, false),
+                Body::Outcome { numbers, outcome, .. } => (numbers.stream, outcome == Outcome::Refusal(LAPSED)),
+                _ => continue,
+            };
+            if stream & MARK_STREAM != 0 {
                 continue;
             }
-            let since = self.since.insert((*resource, *group), now);
-            let b = read(batch, keys).unwrap_or_else(|e| {
-                panic!("monitor: after-lapse: server {server}: a batch it proposed does not read: {e:?}")
-            });
-            for rec in b.records() {
-                let (stream, end) = match rec.body {
-                    Body::Change { numbers, .. } => (numbers.stream, false),
-                    Body::Outcome { numbers, outcome, .. } => (numbers.stream, outcome == Outcome::Refusal(LAPSED)),
-                    _ => continue,
-                };
-                if stream & MARK_STREAM != 0 {
-                    continue;
-                }
-                let applied = self.applied.get(&stream).copied();
-                if end {
-                    assert!(
-                        applied.is_some(),
-                        "monitor: after-lapse: server {server} group {group}: proposed an end of session {stream:#x}, whose lapse this life has not applied (`client-sessions.9`)"
-                    );
-                } else if let (Some(a), Some(s)) = (applied, since) {
-                    assert!(
-                        a > s,
-                        "monitor: after-lapse: server {server} group {group}: proposed a record of session {stream:#x}, judged after this life applied its lapse at step {a} (`client-sessions.5`)"
-                    );
-                }
+            let applied = self.applied.get(&stream).copied();
+            if end {
+                assert!(
+                    applied.is_some(),
+                    "monitor: after-lapse: server {server} group {group}: proposed an end of session {stream:#x}, whose lapse this life has not applied (`client-sessions.9`)"
+                );
+            } else if let (Some(a), Some(s)) = (applied, since) {
+                assert!(
+                    a > s || (inside && a == s),
+                    "monitor: after-lapse: server {server} group {group}: proposed a record of session {stream:#x}, judged after this life applied its lapse at step {a} (`client-sessions.5`)"
+                );
             }
         }
     }
@@ -222,5 +258,53 @@ mod tests {
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed an end of session 0x1234")]
     fn an_end_with_no_lapse_applied_is_red() {
         run(&[("gain", &[]), ("propose", &[R::End])]);
+    }
+
+    /// Under `Inside`, steps of server 0, each what its copies did in it:
+    /// a gain of `orders`, the apply of `S`'s lapse, and the batches of
+    /// `orders` it proposed, in that order, as the world reads them after
+    /// the step.
+    fn run_inside(steps: &[(bool, bool, &[&[R]])]) {
+        let mut l = Lapses::default();
+        let mut keys = Keys::new();
+        let none = NodeOut::default();
+        let lapse = batch(sessions(), &[R::Lapse]);
+        for &(gain, apply, batches) in steps {
+            l.step(0, sessions(), &Seen::Other, &none, &mut keys);
+            if apply {
+                l.applied(0, &lapse, &mut keys);
+            }
+            if gain {
+                l.gained((orders(), 0));
+            }
+            for recs in batches {
+                l.proposed(0, (orders(), 0), &batch(orders(), recs), true, &mut keys);
+            }
+        }
+    }
+
+    /// Under `Inside`, the apply's own step is not judged: its batches,
+    /// the second one too, may have been sealed before the apply.
+    #[test]
+    fn inside_the_apply_s_own_step_is_not_judged() {
+        run_inside(&[(true, false, &[]), (false, true, &[&[R::Write], &[R::Write]]), (false, false, &[&[R::End]])]);
+    }
+
+    /// Under `Inside`, a batch whose judging began a step after the apply
+    /// holds only the session's end; one whose judging began in it is not
+    /// judged.
+    #[test]
+    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
+    fn inside_a_write_judged_a_step_after_the_apply_is_red() {
+        let w: &[&[R]] = &[&[R::Write]];
+        run_inside(&[(true, false, &[]), (false, true, w), (false, false, w), (false, false, w)]);
+    }
+
+    /// Under `Inside`, a gain a step after the apply begins a judging the
+    /// lapse binds.
+    #[test]
+    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
+    fn inside_a_write_after_a_later_gain_is_red() {
+        run_inside(&[(false, true, &[]), (true, false, &[&[R::Write]])]);
     }
 }

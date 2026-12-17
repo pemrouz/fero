@@ -169,6 +169,10 @@ struct Disk {
     rows_lost: u64,
     restores: u64,
     backs: u64,
+    /// The monitors' reads of Node's copies: indexes applied, and leaders
+    /// known checked after a tick.
+    applies: u64,
+    leaders: u64,
 }
 
 /// Seeds `from..=to` of `cfg` on the world's `Inside` path, each green,
@@ -187,6 +191,9 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
         sum.rows_lost += c.rows_lost;
         sum.restores += c.restores;
         sum.backs += c.backs;
+        let m = e.world().monitor_counts();
+        sum.applies += m.applies;
+        sum.leaders += m.leaders;
     }
     sum
 }
@@ -203,6 +210,17 @@ fn inside_seeds_run_green_beside_outside() {
         assert!(sum.done > 0 && sum.flushes > 0, "{name}: {sum:?}");
         assert!(sum.crashes > 0 && sum.rows_lost > 0, "{name}: crashes that lose rows: {sum:?}");
         assert!(sum.restores > 0, "{name}: later lives restore: {sum:?}");
+    }
+}
+
+/// H4c's second step: under `Inside`, the monitors that read Raft's facts
+/// under `Outside` read Node's copies and the logs as written: `raft` each
+/// index applied, `leader` each copy's leader known after a tick.
+#[test]
+fn inside_monitors_read_node_s_copies() {
+    for cfg in [FullConfig::BASE, FullConfig::SOLO] {
+        let sum = run_inside(cfg, 1, 10, None);
+        assert!(sum.applies > 0 && sum.leaders > 0, "{}: {sum:?}", cfg.name);
     }
 }
 

@@ -993,8 +993,37 @@ impl FullWorld {
         }
         if self.cfg.inside {
             self.disk_out(server, &mut o, out);
+            self.watch_copies(server, &o);
         }
         self.servers[ix(server)].out = o;
+    }
+
+    /// Under `Inside`, the monitors that read Node's copies after a step
+    /// and the world's write of its rows (`raft`, `after-lapse`).
+    fn watch_copies(&mut self, server: u32, o: &NodeOut) {
+        let views = self.views(server);
+        let (store, journal) = (&self.store[ix(server)], &self.journals[ix(server)]);
+        let entry = |(id, group): ([u8; 16], u16), index: u64| {
+            let &(term, chain) = store.written.get(&(id, group))?.entries.get(&index)?;
+            Some((term, journal.batch(chain)?))
+        };
+        self.monitor.inside(server, &views, &entry, &o.rows);
+    }
+
+    /// Under `Inside`, Node's view of each copy up on `server`, by
+    /// resource number and group.
+    fn views(&self, server: u32) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
+        let s = &self.servers[ix(server)];
+        let Some(node) = s.node.as_ref() else { return Vec::new() };
+        let mut views = Vec::new();
+        for (&number, &id) in &s.numbers {
+            for g in 0..2u16 {
+                if let Some(c) = node.copy(number, g) {
+                    views.push(((id, g), c));
+                }
+            }
+        }
+        views
     }
 
     // ---- the world's disk, under `Inside` ----
@@ -1118,20 +1147,11 @@ impl FullWorld {
     /// Each copy up on `server`, in the order started: its group, the last
     /// index it was given to apply, and whether it leads.
     fn copies_of(&self, server: u32) -> Vec<(([u8; 16], u16), u64, bool)> {
-        let s = &self.servers[ix(server)];
         if !self.cfg.inside {
+            let s = &self.servers[ix(server)];
             return s.copies.iter().map(|c| (c.group(), c.applied(), c.leads())).collect();
         }
-        let Some(node) = s.node.as_ref() else { return Vec::new() };
-        let mut copies = Vec::new();
-        for (&number, &id) in &s.numbers {
-            for g in 0..2u16 {
-                if let Some(c) = node.copy(number, g) {
-                    copies.push(((id, g), c.applied, c.leads));
-                }
-            }
-        }
-        copies
+        self.views(server).into_iter().map(|(g, c)| (g, c.applied, c.leads)).collect()
     }
 
     /// A drain's sends go on the network, its facts in the queue.
@@ -2510,6 +2530,11 @@ impl World for FullWorld {
         if s.queue.is_empty() {
             for c in &s.copies {
                 self.monitor.raft_word(server, c.group(), c.raft_word());
+            }
+            if self.cfg.inside && s.up {
+                for (g, c) in self.views(server) {
+                    self.monitor.told(server, g, c.told, (c.term, c.leader));
+                }
             }
         }
         self.dial_members(server, out);
