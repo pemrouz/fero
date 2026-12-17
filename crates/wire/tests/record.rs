@@ -9,7 +9,7 @@ use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::num::{len64, put_u64, put_varint};
 use wire::record::{
     put_change_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers, Outcome, Record,
-    HAS_AT, HAS_MARK, HAS_MORE, MARK_STREAM,
+    HAS_AT, HAS_MARK, HAS_MORE, HEAD_MOST, MARK_STREAM,
 };
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
@@ -156,6 +156,39 @@ fn an_outcome_record_round_trips_for_each_outcome() {
         put_outcome_record(&mut again_out, 4, &N, &change.rows(), outcome);
         assert_eq!(again_out, out);
     }
+}
+
+/// `HEAD_MOST` bounds a record's fields before its body: a record of
+/// each kind, its numbers small or at their widest, is at most
+/// `HEAD_MOST` bytes and its body, an outcome's body its row steps and at
+/// most 3, a bare mark's 2 (spec/SHELL.md 2.6, the seal at 1 MiB).
+#[test]
+fn head_most_bounds_a_records_fields_before_its_body() {
+    let wide = Numbers { stream: u64::MAX, number: u64::MAX, floor: u64::MAX };
+    let rows = steps_bytes(&[Step::Text("eu"), Step::Text("u1")]);
+    let row = Reader::new(&rows).steps().unwrap();
+    let bytes = change_bytes(&[Step::Text("eu"), Step::Text("u1")], &[Step::Text("x")], None, Some(&Value::Int(7)));
+    let change = Reader::new(&bytes).change(Type::Update, false, &mut Keys::new()).unwrap();
+    let big = 1 << 30;
+    for (seq, n) in [(u64::MAX, wide), (1, N), (big, Numbers { number: big, floor: big, ..N })] {
+        let mut out = Vec::new();
+        put_change_record(&mut out, seq, &n, &change);
+        assert!(len64(&out) <= HEAD_MOST + len64(&bytes), "a change record of {} bytes", out.len());
+        for outcome in [Outcome::Refusal(50), Outcome::Nothing, Outcome::CallTaken] {
+            out.clear();
+            put_outcome_record(&mut out, seq, &n, &row, outcome);
+            assert!(len64(&out) <= HEAD_MOST + len64(&rows) + 3, "an outcome record of {} bytes", out.len());
+        }
+        out.clear();
+        put_mark_record(&mut out, seq, &Numbers { stream: MARK_STREAM | n.stream, ..n }, 9);
+        assert!(len64(&out) <= HEAD_MOST + 2, "a bare mark of {} bytes", out.len());
+    }
+    // The length's own `varint` takes 10 bytes only for a record past
+    // 2^63 bytes, and one here, so with every other field at its widest
+    // the bound is loose by those 9 bytes and no more.
+    let mut out = Vec::new();
+    put_change_record(&mut out, u64::MAX, &wide, &change);
+    assert_eq!(len64(&out), HEAD_MOST - 9 + len64(&bytes));
 }
 
 #[test]
