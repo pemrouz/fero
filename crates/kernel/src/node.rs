@@ -966,6 +966,8 @@ impl Node {
     /// and not the median (`writer-time.2`).
     fn settle(&mut self, clock: u64, out: &mut NodeOut) {
         let Some(mut d) = self.drive.take() else { return };
+        #[cfg(feature = "tally")]
+        d.sample_begin();
         loop {
             for (resource, group, batch) in out.proposals.drain(..) {
                 d.propose((resource, group), batch);
@@ -1002,6 +1004,8 @@ impl Node {
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
         out.restores.append(&mut d.restores);
+        #[cfg(feature = "tally")]
+        d.sample_end();
         self.drive = Some(d);
     }
 
@@ -1240,6 +1244,15 @@ impl Node {
             + cap(&fx.results)
             + cap(&fx.judged);
         (groups, big, own + self.drive.as_ref().map_or(0, Drive::room))
+    }
+
+    /// The settles under `Inside` that ended with less room in the drive's
+    /// lists than they began with: a list let go and made again
+    /// (`tests/alloc.rs`'s check through Raft). With the tally built.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn fell(&self) -> u64 {
+        self.drive.as_ref().map_or(0, |d| d.fell)
     }
 }
 

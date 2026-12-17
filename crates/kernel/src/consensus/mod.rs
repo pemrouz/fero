@@ -340,6 +340,14 @@ pub(crate) struct Drive {
     restoring: VecDeque<Restoring>,
     /// The restores asked since Node last took them.
     pub(crate) restores: Vec<Restore>,
+    /// With the tally: the room the lists above held when Node's settle
+    /// began, and how many settles ended with less (a list let go inside
+    /// the settle and made again later, which a reading at two step ends
+    /// cannot see).
+    #[cfg(feature = "tally")]
+    pub(crate) before: u64,
+    #[cfg(feature = "tally")]
+    pub(crate) fell: u64,
 }
 
 /// FNV-1a 64 over `bytes`, from `h`.
@@ -389,6 +397,10 @@ impl Drive {
             wrote: BTreeSet::new(),
             restoring: VecDeque::new(),
             restores: Vec::new(),
+            #[cfg(feature = "tally")]
+            before: 0,
+            #[cfg(feature = "tally")]
+            fell: 0,
         }
     }
 
@@ -401,8 +413,14 @@ impl Drive {
     /// each copy's list of batch sizes.
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        use crate::tally::cap;
         let copies: u64 = self.copies.values().map(|c| c.log.room()).sum();
+        self.lists() + copies
+    }
+
+    /// The room of the drive's own lists, the copies' logs apart.
+    #[cfg(feature = "tally")]
+    fn lists(&self) -> u64 {
+        use crate::tally::cap;
         let rd = &self.rd;
         cap(&self.said)
             + cap(&self.heard)
@@ -419,7 +437,23 @@ impl Drive {
             + cap(&rd.messages)
             + cap(&rd.entries)
             + cap(&rd.read_states)
-            + copies
+    }
+
+    /// When Node's settle begins: the room the drive's lists hold now.
+    #[cfg(feature = "tally")]
+    pub(crate) fn sample_begin(&mut self) {
+        self.before = self.lists();
+    }
+
+    /// When Node's settle ends: the drive's lists must hold at least the
+    /// room they held when it began. One that let a list go and made it
+    /// again shows as less here, where `room` at two step ends shows the
+    /// same number each time (spec/SHELL.md 2.6, "Before H4c's switch").
+    #[cfg(feature = "tally")]
+    pub(crate) fn sample_end(&mut self) {
+        if self.lists() < self.before {
+            self.fell += 1;
+        }
     }
 
     /// The dials.

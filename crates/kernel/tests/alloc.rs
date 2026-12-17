@@ -1204,6 +1204,12 @@ mod room {
             );
             let late: Vec<_> = grew.iter().filter(|g| g.0 != "long rows" && g.1 >= WARM).collect();
             assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} steps: {late:?}");
+            // The reading above sees a room at two step ends: a list let go
+            // and made again inside a step shows the same number. The drive
+            // samples its lists when Node's settle begins and ends, and
+            // counts the settles that ended with less room than they began.
+            let fell: Vec<u64> = ring.nodes.iter().map(|(node, ..)| node.fell()).collect();
+            assert_eq!(fell, [0, 0, 0], "a list of the drive let go of its room and made it again");
         }
     }
 }
