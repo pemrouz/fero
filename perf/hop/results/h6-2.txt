@@ -1,0 +1,37 @@
+commit 09ed13a4
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+started 2026-12-17T18:19:20Z, 4 processors, load 1.25 1.69 2.34
+each case: 3 runs of 60 s
+calls: the same, 10 % of the asks calls
+  run 1: answered 2999958 again 0 links 1; 49999 answered a second
+    hop 7745 2500 1273000 3244500 (count, p50, p99, max in ns)
+    of them hands 1618 26500 1532500 3058000
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 2999936 again 0 links 1; 49998 answered a second
+    hop 6993 3500 1333500 4544500 (count, p50, p99, max in ns)
+    of them hands 1627 28500 1651500 2616000
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 2999977 again 0 links 1; 49999 answered a second
+    hop 8491 2500 1215500 5855000 (count, p50, p99, max in ns)
+    of them hands 1794 20000 1626500 5855000
+    stopped true blocks 0 pauses 0/0/0
+  pooled calls: 23229; p50 3.0 us, p99 1278.5 us, p99.9 2461.0 us, max 5855.0 us
+  p99 against the room, 12.0 us: over
+  pooled hand-ins: 5039; p50 24.5 us, p99 1613.0 us, p99.9 2847.0 us, max 5855.0 us
+idle: one write a second
+  run 1: answered 60 again 0 links 1; 1 answered a second
+    hop 63 26000 264000 264000 (count, p50, p99, max in ns)
+    of them hands 0 0 0 0
+    stopped true blocks 0 pauses 0/0/0
+  run 2: answered 60 again 0 links 1; 1 answered a second
+    hop 63 39000 212500 212500 (count, p50, p99, max in ns)
+    of them hands 0 0 0 0
+    stopped true blocks 0 pauses 0/0/0
+  run 3: answered 60 again 0 links 1; 1 answered a second
+    hop 63 43500 230500 230500 (count, p50, p99, max in ns)
+    of them hands 0 0 0 0
+    stopped true blocks 0 pauses 0/0/0
+  pooled calls: 189; p50 38.0 us, p99 230.5 us, p99.9 264.0 us, max 264.0 us
+  p99 against the room, 12.0 us: over
+  pooled hand-ins: none timed
+ended 2026-12-17T18:25:26Z, load 0.09 0.88 1.79
