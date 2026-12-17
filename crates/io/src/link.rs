@@ -1,0 +1,351 @@
+//! What a link thread does with the bytes of one link (spec/SHELL.md 2.7,
+//! "As built at H5"), with no socket and no clock, so a table can drive it
+//! with byte streams.
+//!
+//! An [`Inbound`] holds one link's bytes as they come and cuts them into
+//! whole frames by their length. A frame's length is read from its header
+//! as soon as its 12 bytes are there, and a length past the cap closes the
+//! link `too-large` before its body is read (`links.4`). The link's first
+//! frame must begin with the peer's `HELLO`, checked before Node hears of
+//! the link: the version, the project (`links.2`, `wrong-project`), and a
+//! member's name against `hosts` (`wrong-cluster`). The `HELLO`'s body goes
+//! up as `LinkUp`, and the frame's other messages go on as one frame sealed
+//! again. Every later frame is read into its parts (`wire::parts`, the
+//! link thread's half of `links.8`), under the frame cap and the batch cap
+//! (`links.4`), the Raft bound (`links.7`), and with an ask that has one
+//! meaning in a form that is not the legal one written again (`links.5`);
+//! a frame that fails its read closes the link `bad-shape` and none of it
+//! goes on (`links.3`). An outside ask, a write or a call, in stream 0, the
+//! slot leader's own, is marked `forbidden` for Node to answer (SHELL 2.14).
+//!
+//! [`hello`] writes this server's own `HELLO`, the bytes `Node::hello`
+//! writes, which the link thread sends first on every link.
+
+use std::io::{self, Read};
+
+use rule::rule;
+use wire::ask::AskKind;
+use wire::frame::{self, CAP, HEAD, HELLO, VERSION};
+use wire::link::{put_hello, Hello, Role};
+use wire::parts::{self, Limits, Parts};
+use wire::slot::fnv1a64;
+use wire::{Keys, Refused};
+
+use crate::names::Cluster;
+
+/// The cap on a batch an `APPEND` carries: SHAPES 1's 1 MiB (`links.4`).
+pub const BATCH_CAP: u64 = 1 << 20;
+
+/// SHAPES 11.7's `forbidden` (21): an outside ask in stream 0.
+pub const FORBIDDEN: u8 = 21;
+
+/// Why a link thread closes a link, each a name of SHAPES 11.7's. The
+/// peer sees only its link end; the name is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    /// `bad-shape` (5): a frame or a `HELLO` that does not read
+    /// (`links.3`).
+    Shape,
+    /// `too-large` (11): a frame or a batch past its cap (`links.4`).
+    TooLarge,
+    /// `wrong-project` (123): a peer of another project (`links.2`).
+    Project,
+    /// `wrong-cluster` (124): a member not on this server's list, this
+    /// server itself, a member that should not have dialled, or not the
+    /// member dialled.
+    Cluster,
+}
+
+impl Why {
+    /// Its code in SHAPES 11.7.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Why::Shape => 5,
+            Why::TooLarge => 11,
+            Why::Project => 123,
+            Why::Cluster => 124,
+        }
+    }
+}
+
+/// How a link came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Came {
+    /// Taken by the listener.
+    Taken,
+    /// Dialled, to the member with this name.
+    Dialled([u8; 16]),
+}
+
+/// What one link's bytes gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Got {
+    /// The peer's `HELLO` passed: its body, for `LinkUp`, and its kind.
+    Up {
+        /// The `HELLO`'s body.
+        hello: Vec<u8>,
+        /// A member or a client.
+        role: Role,
+    },
+    /// A frame, whole, and its parts.
+    Frame {
+        /// The frame's bytes.
+        frame: Vec<u8>,
+        /// Its parts; none when `links.3` is off and the frame did not read.
+        parts: Parts,
+        /// The places in `parts.messages` of the asks refused `forbidden`.
+        forbidden: Vec<u32>,
+    },
+}
+
+/// One link's bytes as they come, cut into frames.
+#[derive(Debug)]
+pub struct Inbound {
+    came: Came,
+    /// The bytes come and not yet cut, from `start` on.
+    buf: Vec<u8>,
+    start: usize,
+    /// The peer's kind, once its `HELLO` passed.
+    role: Option<Role>,
+    /// The rest of the first frame, after its `HELLO`, sealed again.
+    rest: Option<Vec<u8>>,
+    keys: Keys,
+    room: Vec<u8>,
+}
+
+impl Inbound {
+    /// A link's reader, the link come as `came`.
+    #[must_use]
+    pub fn new(came: Came) -> Inbound {
+        Inbound { came, buf: Vec::new(), start: 0, role: None, rest: None, keys: Keys::new(), room: Vec::new() }
+    }
+
+    /// The peer's kind, once its `HELLO` passed.
+    #[must_use]
+    pub const fn role(&self) -> Option<Role> {
+        self.role
+    }
+
+    /// The bytes held and not yet cut into a frame.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.buf.len() - self.start
+    }
+
+    /// One read of at most `most` bytes from `from` into the buffer: what
+    /// the read gave.
+    ///
+    /// # Errors
+    /// The read's error; the buffer is as it was.
+    pub fn read_from(&mut self, from: &mut impl Read, most: usize) -> io::Result<usize> {
+        if self.start > 0 && self.start * 2 >= self.buf.len() {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
+        let at = self.buf.len();
+        self.buf.resize(at + most, 0);
+        let read = from.read(&mut self.buf[at..]);
+        self.buf.truncate(at + read.as_ref().map_or(0, |n| *n));
+        read
+    }
+
+    /// Takes `bytes` as come, as a read would.
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
+
+    /// The next thing the bytes give, if a whole frame is there.
+    ///
+    /// # Errors
+    /// [`Why`] the link closes; nothing of the frame goes on.
+    pub fn next(&mut self, c: &Cluster) -> Result<Option<Got>, Why> {
+        if let Some(rest) = self.rest.take() {
+            return self.frame(rest).map(Some);
+        }
+        let Some(frame) = self.cut()? else { return Ok(None) };
+        if self.role.is_none() {
+            return self.hello(&frame, c).map(Some);
+        }
+        self.frame(frame).map(Some)
+    }
+
+    /// Cuts the next whole frame by its length, the cap read from the
+    /// header before the body.
+    fn cut(&mut self) -> Result<Option<Vec<u8>>, Why> {
+        let have = &self.buf[self.start..];
+        let Some(field) = have.get(4..8) else { return Ok(None) };
+        let len = u32::from_le_bytes([field[0], field[1], field[2], field[3]]);
+        // `links.4`: a frame is at most 2^22 bytes of body, read from its
+        // length before its body. Off, no cap.
+        if len > rule!("links.4", CAP, off = u32::MAX) {
+            return Err(Why::TooLarge);
+        }
+        let whole = wire::num::ix(HEAD) + wire::num::ix64(u64::from(len));
+        let Some(frame) = have.get(..whole) else { return Ok(None) };
+        let frame = frame.to_vec();
+        self.start += whole;
+        Ok(Some(frame))
+    }
+
+    /// The first frame: the peer's `HELLO`, checked, then the rest kept to
+    /// go on as a frame sealed again.
+    fn hello(&mut self, f: &[u8], c: &Cluster) -> Result<Got, Why> {
+        let read = frame::read(f, CAP).map_err(|_| Why::Shape)?;
+        let mut messages = read.messages();
+        let first = messages.next().ok_or(Why::Shape)?;
+        if read.head.version != VERSION || first.verb != HELLO {
+            return Err(Why::Shape);
+        }
+        let h = wire::link::hello(first.body).map_err(|_| Why::Shape)?;
+        if h.version != VERSION {
+            return Err(Why::Shape);
+        }
+        // `links.2`: a peer of another project is refused. Off, it is
+        // taken.
+        if rule!("links.2", h.project != c.project, off = false) {
+            return Err(Why::Project);
+        }
+        let mine = c.mine().name;
+        let fits = match (h.role, self.came) {
+            // Only a member with a lower name dials this server.
+            (Role::Member, Came::Taken) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
+            (Role::Member, Came::Dialled(want)) => h.member == want,
+            (Role::Client, Came::Taken) => true,
+            (Role::Client, Came::Dialled(_)) => false,
+        };
+        if !fits {
+            return Err(Why::Cluster);
+        }
+        let used = wire::num::ix(frame::MESSAGE_HEAD) + first.body.len();
+        let rest = &read.body[used..];
+        if !rest.is_empty() {
+            let mut again = Vec::with_capacity(wire::num::ix(HEAD) + rest.len());
+            frame::begin(&mut again);
+            again.extend_from_slice(rest);
+            frame::seal(&mut again, read.head.version, &[]).map_err(|_| Why::Shape)?;
+            self.rest = Some(again);
+        }
+        self.role = Some(h.role);
+        Ok(Got::Up { hello: first.body.to_vec(), role: h.role })
+    }
+
+    /// A frame after the `HELLO`, read into its parts.
+    fn frame(&mut self, frame: Vec<u8>) -> Result<Got, Why> {
+        let role = self.role.unwrap_or(Role::Client);
+        let limits = Limits {
+            version: VERSION,
+            // `links.4`, both caps: the frame's, and each batch an `APPEND`
+            // carries, read from the batch's own length. Off, no cap.
+            frame: rule!("links.4", CAP, off = u32::MAX),
+            batch: rule!("links.4", BATCH_CAP, off = u64::MAX),
+            // `links.7`: no Raft term or index at or past 2^62. Off, no
+            // bound.
+            bound: rule!("links.7", wire::raft::MOST, off = u64::MAX),
+            // `links.5`: an ask with one meaning in a form that is not the
+            // legal one is written again. Off, it is kept as sent, and its
+            // read fails.
+            again: rule!("links.5", true, off = false),
+        };
+        let mut p = Parts::default();
+        match parts::read(&frame, role, &limits, &mut self.keys, &mut self.room, &mut p) {
+            Ok(()) => {}
+            Err(Refused::TooBig) => return Err(Why::TooLarge),
+            Err(_) => {
+                // `links.3`: a frame that does not read closes its link,
+                // and none of it goes on. Off, it goes on as it came.
+                if rule!("links.3", true, off = false) {
+                    return Err(Why::Shape);
+                }
+                return Ok(Got::Frame { frame, parts: Parts::default(), forbidden: Vec::new() });
+            }
+        }
+        let forbidden = (0u32..)
+            .zip(&p.messages)
+            .filter(|(_, m)| matches!(m.ask, Some((AskKind::Write | AskKind::Call, 0))))
+            .map(|(k, _)| k)
+            .collect();
+        Ok(Got::Frame { frame, parts: p, forbidden })
+    }
+}
+
+/// Writes into `out` this server's `HELLO` for `link`, one whole frame:
+/// the bytes `Node::hello` writes for the same project, member name, life's
+/// seed and link.
+pub fn hello(c: &Cluster, seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
+    frame::begin(out);
+    let h = Hello {
+        project: &c.project,
+        version: VERSION,
+        lowest: VERSION,
+        role: Role::Member,
+        member: c.mine().name,
+        nonce: nonce(seed, link),
+    };
+    // A project's name past 4 GiB is no project `hosts` names.
+    let _ = put_hello(out, &h);
+    let _ = frame::seal(out, VERSION, &[]);
+}
+
+/// The nonce of `link`: FNV-1a 64 over the seed, the link's number and the
+/// byte 0, then the same with the byte 1, each hash low byte first. Fresh
+/// for each link of a life, since a life never numbers two links alike.
+fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
+    let mut input = [0; 21];
+    input[..16].copy_from_slice(seed);
+    input[16..20].copy_from_slice(&link.to_le_bytes());
+    let mut n = [0; 16];
+    for (half, i) in n.chunks_exact_mut(8).zip([0u8, 1]) {
+        input[20] = i;
+        half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::{Consensus, Node, NodeOpts};
+
+    const HOSTS: [&str; 3] = ["127.0.0.1:7001", "127.0.0.1:7002", "127.0.0.1:7003"];
+
+    #[test]
+    fn our_hello_is_nodes() {
+        let seed = [9; 16];
+        for me in 0..3 {
+            let c = Cluster::new("shop", &HOSTS, me).unwrap();
+            let members = c.for_node();
+            let node = Node::new(&NodeOpts {
+                project: "shop",
+                member: c.mine().name,
+                seed,
+                members: &members,
+                dials: kernel::flow::Dials::default(),
+                fresh_ms: 20,
+                session_ms: 1_500,
+                election_ms: 10,
+                consensus: Consensus::Inside(kernel::Dials::default()),
+            });
+            for link in [1, 2, 77, (1 << 31) - 1] {
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                hello(&c, &seed, link, &mut a);
+                node.hello(link, &mut b);
+                assert_eq!(a, b, "server {me}, link {link}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_takes_what_it_is_given() {
+        let c = Cluster::new("shop", &HOSTS, 0).unwrap();
+        let mut f = Vec::new();
+        hello(&c, &[1; 16], 3, &mut f);
+        let mut i = Inbound::new(Came::Taken);
+        let mut from = &f[..5];
+        assert_eq!(i.read_from(&mut from, 64).unwrap(), 5);
+        assert_eq!(i.held(), 5);
+        let mut from = &f[5..];
+        assert_eq!(i.read_from(&mut from, 3).unwrap(), 3);
+        assert_eq!(i.held(), 8);
+    }
+}

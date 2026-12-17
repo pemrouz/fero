@@ -38,6 +38,14 @@ impl Refused {
         Refused { name: "disk-full", code: 71, why }
     }
 
+    /// `config` (120): the start's settings do not hold together, such as
+    /// a member list that names one member twice, or an address to listen
+    /// on that `links.6` does not allow (SHELL 2.7).
+    #[must_use]
+    pub fn config(why: String) -> Self {
+        Refused { name: "config", code: 120, why }
+    }
+
     /// Stops the process on this refusal: its sentence on the error stream,
     /// and its code as the exit status.
     pub fn stop(&self) -> ! {
