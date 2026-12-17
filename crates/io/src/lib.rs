@@ -36,8 +36,21 @@
 //! - `links`: the link threads, their readiness loops, the one port, the
 //!   dials, the writes and `Sent` (`links.6`).
 //!
+//! Step H6, the threads wired (SHELL 2.2, "As built at H6"):
+//! - `kthread`: the kernel thread's loop over Node, its one park, the
+//!   wake, the pauses and the counted block;
+//! - `server`: one server's threads put together, its line calls and the
+//!   stand-in main thread's turn;
+//! - `load`: a client of one session over real sockets, for the tests,
+//!   the hop and `bin/load.rs`;
+//! - `reader` on a thread of its own, with read-backs and each segment's
+//!   index; `port`'s `Bell`; the journal's bounded queue;
+//! - `bin/bare.rs`, one server with a stand-in main thread, and
+//!   `bin/load.rs`.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
-//! [`Refused`] alone. `tests/rules.rs` is its wall.
+//! [`Refused`] alone, and each binary refuses `no-server-here`.
+//! `tests/rules.rs` is its wall.
 
 #![forbid(unsafe_code)]
 

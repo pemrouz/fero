@@ -19,7 +19,9 @@
 //! counted by its cause, with its time. The counted block: before it
 //! parks the loop sees whether every item sent to it was taken, and does
 //! not park if one was not; a park that runs to its timeout while an item
-//! came during it is a lost wake, counted, and the pin wants 0.
+//! came during it, whose sender's unpark has still not come 10 ms later,
+//! is a lost wake, counted, and the pin wants 0 (a sender counts and then
+//! unparks, so an unpark may land just after the timeout).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

@@ -36,6 +36,15 @@ its start check alone, which refuses to start a server with
 | `src/link.rs` | H5 | one link's bytes, with no socket and no clock: whole frames cut by their length, a length past the cap closed `too-large` before its body (`links.4`); the peer's `HELLO` checked before Node hears of the link: version 1, the project (`links.2`, `wrong-project`), a member's name against the list and against who dials (`wrong-cluster`); the rest of the first frame sealed again; each later frame read into its parts by `wire::parts` under the batch cap, the Raft bound and with an ask written again (`links.4`, `.7`, `.5`), a frame that does not read closed `bad-shape` (`links.3`); outside writes and calls in stream 0 marked `forbidden`; this server's own `HELLO`, Node's bytes |
 | `src/links.rs` | H5 | the link threads, 1, 2 or 4, each in its own `mio` readiness loop with a waker: the listener on this server's own entry of `hosts`, a loopback address unless the test setting opens it (`links.6`), each link taken going to the thread with the fewest; the dials, each member's on one thread, again after `redial_ms`; this server's `HELLO` first on every link; a link's up, frames and down in order on its kind's inbox, held on the link while the inbox is full; whole frames from the kernel side written with their shared parts in place by vectored writes of up to 64 pieces, and `Sent` once a pass; the silence close at 10 x `ping_ms` (member links, and links with no `HELLO`); the kernel's close after its queue; a member link past `member_cap` closed and dialled again; each close counted by cause (SHELL 2.1, 2.7) |
 | `src/port.rs` | H5 | `PortOut`'s taker: a thread to unpark, or a link thread's `mio` waker to wake |
+| `src/port.rs` | H6 | `Bell`: every thread that sends to the kernel thread counts its send and then unparks it, so the kernel thread parks only when it has taken every item sent; `woken`, how far the unparks have reached, for the counted block; `PortBack`, a return to the kernel thread with no bound (SHELL 2.2, "As built at H6") |
+| `src/journal.rs` | H6 | a bounded queue of 1,024 buffers in, sent to with `try_send` from the kernel thread's outbox; the marks and stops back on a `PortBack`, the bell rung after each |
+| `src/reader.rs` | H6 | the reader on a thread of its own: a restore answered once the mark reaches its last chain number; each read-back (tape kind 21's form 4) answered with the top part of its range, whole entries ending at its last, at most 1 MiB of batches and at least one entry; for each closed segment, each group's lowest and highest index, built on its first read, so a read-back opens only the segments that can hold its range, and the newest; one it cannot read stops the process |
+| `src/lease.rs` | H6 | `.7`'s off form: no lease thread, and a `Toucher` the kernel thread calls at its ticks |
+| `src/kthread.rs` | H6 | the kernel thread's loop over Node, made on that thread (Node holds `Rc`s): each pass the returns (marks, stops, the reader's answers, `Sent`), a line call, then member frames and asks in turn with the line looked at after each, then a tick every 5 ms with the steady and wall clocks; each step's effects out through its queue's outbox (rows to the journal, frames and closes to the links, restores and read-backs to the reader); a restore past the mark sends the journal an empty buffer that asks a flush and waits for the mark; the wake at most one in 200 µs while busy, at once when idle; a spin of 50 µs, then its one park; the ask inbox paused while an outbox is past its cap, each pause counted by cause with its time; the counted block; a stop by a journal's or a reader's stop |
+| `src/server.rs` | H6 | one server's threads put together in 2.5's order (the dir, boot, the journal, the reader, the links, the kernel thread, Node made with every life's copies restored at their open), its line calls, its stats, a clean stop; the stand-in main thread's turn (takes until a take ends without kind 13, one handed-in write for each call taken) and the hop's buckets, 0.5 µs each |
+| `src/load.rs` | H6 | a client of one session over real sockets: writes numbered in each slot's stream, a window in flight, a rate, a share of calls, rows in one partition or each in its own (`spread`); a write told "not now" sent again after its wait, `moved` followed, every open write sent again on the next server when a link ends |
+| `src/bin/bare.rs` | H6 | one server and the stand-in main thread, for `three.rs` and the hop; its lines say when it is up, when a copy starts or stops leading, its applied indexes, the hop's buckets and the counted block at its stop; test switches from the environment: the duty's plant, a slow flush, a short lease, the hop, the listen call |
+| `src/bin/load.rs` | H6 | `load`'s client for a set time, printing what it was answered |
 
 ## Its gates
 
@@ -44,8 +53,10 @@ its start check alone, which refuses to start a server with
   random source; no file waits inside a channel's receive; the kernel
   thread's files (`src/kthread.rs`, `src/kthread/`, from H6) name no lock,
   no sleep, no wait and no channel type, so they reach their queues only
-  through `Port`; no `#[path]` or `include!`; every module but `refuse` and
-  `start` Linux only; the dependencies exactly those listed, each outside
+  through `Port`; no `#[path]` or `include!`; no queue of capacity 0
+  (std's zero kind takes a lock on every call; since H6); every module but
+  `refuse` and `start` Linux only, and each binary's code in its module
+  `linux` (since H6); the dependencies exactly those listed, each outside
   crate in the Linux table alone. Its `the_checks_can_fail` plants each
   break.
 - `cargo test --release -p io` also runs the lease table, `tests/lease.rs`
@@ -54,7 +65,7 @@ its start check alone, which refuses to start a server with
   planted identity, a log of calls, pauses, crashes, a clock step and a
   power cut that loses what was not flushed, in `tests/common/fault.rs`);
   the bite, `tests/plants.rs` (SHELL 5.4, gate 2: each `dir-lease.*` id
-  switched off in turn turns its named rows red, `.7` at H6;
+  switched off in turn turns its named rows red, `.7` since H6;
   `IO_PLANTS_SHOW=1` prints each id's red rows); and `tests/procs.rs`,
   real processes on the real `/proc`: a child holding the dir until it is
   killed, a zombie child, two children racing for one stale lock, six
@@ -88,6 +99,19 @@ its start check alone, which refuses to start a server with
   link threads or, for the newer member link, a real Node; and the bite
   with each of `links.2` to `.7`, the socket rows only for the ids that
   name them. The socket rows take about 2 s a run.
+- Since H6, `cargo test --release -p io` also runs `tests/server.rs`, one
+  server's threads on loopback (writes and a call answered, a second life
+  that boots and restores; a send whose wake is planted late counted a
+  block; and `.7`'s bite, a long restore step on the kernel thread while a
+  starter from another pid namespace is refused `dir-held`), and
+  `tests/three.rs` (SHELL 5.2): three `bare` processes on loopback through
+  20 rounds that each kill group 0's leader by `SIGKILL`, then each dir
+  booted and checked, and the shell's one duty, held and planted
+  (`IO_THREE_SEED` picks the seed; about a minute). `tests/flush_time.rs`
+  also holds H6's reading of the look at the lock beside the lease thread,
+  ignored in the suite. The thread hop's timed run is
+  [perf/hop/run.sh](../../perf/hop/run.sh) (SHELL 2.8): run it alone under
+  the box's timing lock; its numbers are provisional (V5-41).
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
