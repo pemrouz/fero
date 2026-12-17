@@ -6,7 +6,8 @@
 //!   namespace and machine id; and the `/proc/<pid>/stat` of the processes
 //!   of its world, which several `FaultDisk`s share;
 //! - pauses the thread that makes a named call until the test lets it go;
-//! - crashes at a named call: that call and every later one fail.
+//! - crashes at a named call: that call and every later one fail;
+//! - steps a process's clock: its touches carry a time this far behind.
 //!
 //! A name in a pause or a crash matches a file's name whole, or, ending in
 //! `*`, its start.
@@ -14,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -174,6 +175,7 @@ pub struct FaultDisk {
     gates: Mutex<Vec<Gate>>,
     crash: Mutex<Option<(Op, String)>>,
     crashed: AtomicBool,
+    behind: AtomicU64,
 }
 
 fn crashed() -> io::Error {
@@ -192,7 +194,15 @@ impl FaultDisk {
             gates: Mutex::new(Vec::new()),
             crash: Mutex::new(None),
             crashed: AtomicBool::new(false),
+            behind: AtomicU64::new(0),
         })
+    }
+
+    /// The process's clock runs `by` behind the others': each touch it sets
+    /// carries a time that much older, as if every other clock had stepped
+    /// forward.
+    pub fn touches_behind(&self, by: Duration) {
+        self.behind.store(u64::try_from(by.as_nanos()).unwrap_or(u64::MAX), Ordering::Release);
     }
 
     /// Every call so far, in order.
@@ -325,7 +335,7 @@ impl Disk for FaultDisk {
 
     fn set_modified_ns(&self, h: &Handle, ns: u64) -> io::Result<()> {
         self.enter(Op::SetModified, h.path())?;
-        self.real.set_modified_ns(h, ns)
+        self.real.set_modified_ns(h, ns.saturating_sub(self.behind.load(Ordering::Acquire)))
     }
 
     fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {

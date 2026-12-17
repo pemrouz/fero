@@ -33,6 +33,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("dead_by_pid_but_touched_gives_way", dead_by_pid_but_touched_gives_way),
     ("other_namespace_touching_holder_refuses", other_namespace_touching_holder_refuses),
     ("other_namespace_quiet_lease_is_taken_whatever_its_pid", other_namespace_quiet_lease_is_taken_whatever_its_pid),
+    ("forward_clock_step_still_watches_a_lease_holder", forward_clock_step_still_watches_a_lease_holder),
     ("unreadable_lock_is_never_taken", unreadable_lock_is_never_taken),
     ("marker_held_refuses", marker_held_refuses),
     ("marker_stale_is_moved_and_the_lock_taken", marker_stale_is_moved_and_the_lock_taken),
@@ -307,6 +308,32 @@ fn other_namespace_quiet_lease_is_taken_whatever_its_pid() -> Result<(), String>
     check!(r.is_ok(), "not taken: {}", shown(&r));
     Ok(())
 }
+
+/// Gap 5: after a forward step of the wall clock every touch looks a lease
+/// old. A holder in another namespace that goes on touching is still
+/// watched for two touches and a poll, and seen: the start gives way.
+fn forward_clock_step_still_watches_a_lease_holder() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let b = process(&w, who_ns2(4103));
+    b.touches_behind(OLD);
+    let (held, lost) = open_with(&b, &dir).map_err(|e| format!("the holder: {e}"))?;
+    let lock = dir.join("lock");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while fs::metadata(&lock).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < LEASE_D) {
+        check!(std::time::Instant::now() < until, "the holder never touched its lock");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lost_of(&lost).is_none(), "the holder lost its lease");
+    check!(lock_now(&dir) == held.life.lease().record_line(), "the lock changed");
+    Ok(())
+}
+
+/// One lease, as a span.
+const LEASE_D: Duration = Duration::from_nanos(LEASE);
 
 /// A lock line the start cannot read is never taken.
 fn unreadable_lock_is_never_taken() -> Result<(), String> {

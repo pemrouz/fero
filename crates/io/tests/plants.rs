@@ -24,6 +24,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.5", "other_namespace_quiet_lease_is_taken_whatever_its_pid"),
     ("dir-lease.6", "dead_by_pid_but_touched_gives_way"),
     ("dir-lease.6", "other_namespace_touching_holder_refuses"),
+    ("dir-lease.6", "forward_clock_step_still_watches_a_lease_holder"),
     ("dir-lease.8", "lease_thread_stops_on_a_foreign_record"),
     ("dir-lease.9", "two_heirs_one_holds"),
     ("dir-lease.10", "heir_paused_before_its_marker_gives_way"),

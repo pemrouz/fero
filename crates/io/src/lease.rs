@@ -13,7 +13,8 @@
 //! **Judging a holder.** From another machine: never taken (`.3`). In this
 //! boot and this pid namespace: live while its pid lives with its start
 //! time (`.4`). Else, by its lease alone (`.5`). Before a holder is called
-//! stale, its touch time is watched for the rest of its lease (`.6`).
+//! stale, its touch time is watched for the rest of its lease (`.6`), and a
+//! holder judged by its lease for at least two touches and a poll.
 //!
 //! **A takeover** runs under the marker (`.9`), looks at `lock` again under
 //! it (`.10`), moves a stale marker by a rename and a look (`.11`), and
@@ -530,7 +531,14 @@ impl Taker<'_> {
         if kind == Kind::Marker {
             return Ok(Verdict::Stale);
         }
+        // The rest of its lease; a holder judged by its lease never less
+        // than two touches and a poll, so one whose touches look a lease old
+        // after a forward step of the wall clock still shows its next touch.
         let rest = self.dials.lease_ns.saturating_sub(age);
+        let rest = match way {
+            Way::Lease => rest.max(self.dials.touch_ns.saturating_mul(2).saturating_add(self.dials.poll_ns)),
+            _ => rest,
+        };
         let watched = rule!("dir-lease.6", self.watch(kind, line, touched, rest)?, off = Watched::Quiet);
         Ok(match watched {
             Watched::Quiet => Verdict::Stale,
