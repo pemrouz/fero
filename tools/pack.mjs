@@ -12,7 +12,12 @@
 // packed by `npm pack` and unpacked into the package's node_modules/data, a bundled dependency,
 // so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node.
 // Gates after the build: every module passes `node --check`, no `.ts` specifier survives,
-// every bare specifier is `data` or a `node:` built-in, and no dependency but `data`.
+// every bare specifier is `data` or a `node:` built-in, every relative one a file inside the
+// package, and no dependency but `data`. The static specifiers are read by V8's own parser
+// (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
+// by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
+// path, and code that loads by any other road (require, import.meta.resolve, dlopen) stops the
+// build until H8's addon loader is named here as the one place allowed.
 //
 // The test: the tarball installed by `npm install --offline` in a fresh folder outside the
 // repo, and each entry imported there with plain `node`, no flags, on Node 22 (NODE22, or the
@@ -23,8 +28,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { stripTypeScriptTypes } from 'node:module'
+import vm from 'node:vm'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+
+// V8's module parser is behind a flag: run again with it, and without the experimental notes.
+if (vm.SourceTextModule === undefined) {
+  try {
+    execFileSync(process.execPath, ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit' })
+    process.exit(0)
+  } catch (e) {
+    process.exit(typeof e.status === 'number' ? e.status : 1)
+  }
+}
 
 /**
  * The package's entries, until H9 fixes them with what the first example imports: on Node,
@@ -44,13 +60,39 @@ const argv = process.argv.slice(2)
 const testing = argv.includes('--test')
 const addonAt = argv.indexOf('--addon')
 const addonArg = addonAt >= 0 ? argv[addonAt + 1] : undefined
-argv.forEach((a, i) => { if (a !== '--test' && a !== '--addon' && i !== addonAt + 1) fail(`unknown argument ${a}`) })
+argv.forEach((a, i) => { if (a !== '--test' && a !== '--addon' && !(addonAt >= 0 && i === addonAt + 1)) fail(`unknown argument ${a}`) })
 if (addonAt >= 0 && (addonArg === undefined || addonArg.startsWith('--'))) fail('--addon needs a file')
 const addon = addonArg !== undefined ? path.resolve(addonArg) : null
 
 function fail (why) {
   console.log(`FAIL pack: ${why}`)
   process.exit(1)
+}
+/** Scratch folders outside the repo, removed however the run ends. */
+const scratches = []
+process.on('exit', () => { for (const d of scratches) fs.rmSync(d, { recursive: true, force: true }) })
+const scratchDir = (prefix) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  scratches.push(d)
+  return d
+}
+
+/** A module's specifiers: the static ones by V8's parser, the dynamic ones only as literal paths. */
+const DYNAMIC_ANY = /\bimport\s*\(/g
+const DYNAMIC = /\bimport\s*\(\s*(['"])(\.\.?\/[^'"\n]+)\1\s*\)/g
+const OTHER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b|\bdlopen\b/
+function specifiers (js, rel) {
+  let mod
+  try {
+    mod = new vm.SourceTextModule(js, { identifier: rel })
+  } catch (e) {
+    fail(`${rel} cannot be parsed: ${String(e.message).split('\n')[0]}`)
+  }
+  const fixed = mod.moduleRequests?.map(r => r.specifier) ?? mod.dependencySpecifiers
+  const dynamic = [...js.matchAll(DYNAMIC)].map(m => m[2])
+  if (dynamic.length !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path`)
+  if (OTHER_ROAD.test(js)) fail(`${rel} loads code by a road the gates cannot read (${OTHER_ROAD.exec(js)[0]})`)
+  return [...fixed, ...dynamic]
 }
 const run = (cmd, args, opts = {}) => {
   try {
@@ -83,7 +125,7 @@ if (git('status', '--porcelain') !== '') fail(`data's checkout at ${dataDir} has
 fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(pkgDir, { recursive: true })
 
-const SPEC = /(['"])(\.[^'"\n]*?)\.ts\1/g
+const quoted = (spec) => new RegExp(`(['"])${spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`, 'g')
 const entries = [...new Set(Object.values(EXPORTS).flatMap(e => Object.values(e)))]
 const seen = new Set()
 const queue = entries.map(e => {
@@ -105,12 +147,14 @@ while (queue.length > 0) {
   } catch (e) {
     fail(`${rel} cannot be stripped: ${String(e.message).split('\n')[0]}`)
   }
-  for (const m of js.matchAll(SPEC)) {
-    const dep = path.resolve(path.dirname(file), m[2] + '.ts')
-    if (!fs.existsSync(dep)) fail(`${rel} imports ${m[2]}.ts, which does not exist`)
+  for (const spec of specifiers(js, rel)) {
+    if (!spec.startsWith('.')) continue
+    if (!spec.endsWith('.ts')) fail(`${rel} imports ${spec}, which is not a TypeScript source`)
+    const dep = path.resolve(path.dirname(file), spec)
+    if (!fs.existsSync(dep)) fail(`${rel} imports ${spec}, which does not exist`)
     queue.push(dep)
+    js = js.replace(quoted(spec), (_, q) => `${q}${spec.slice(0, -3)}.js${q}`)
   }
-  js = js.replace(SPEC, (_, q, spec) => `${q}${spec}.js${q}`)
   const dest = path.join(pkgDir, rel.replace(/\.ts$/, '.js'))
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   fs.writeFileSync(dest, js)
@@ -120,12 +164,11 @@ while (queue.length > 0) {
 // data's own build, its own pack, unpacked as the bundled copy.
 run(process.execPath, ['build.mjs'], { cwd: dataDir })
 if (git('status', '--porcelain') !== '') fail('data\'s build left changes in its checkout')
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-pack-data-'))
+const scratch = scratchDir('fero-pack-data-')
 const dataTgz = path.join(scratch, run('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: dataDir }).trim().split('\n').pop())
 const dataOut = path.join(pkgDir, 'node_modules', 'data')
 fs.mkdirSync(dataOut, { recursive: true })
 run('tar', ['-xzf', dataTgz, '-C', dataOut, '--strip-components=1'])
-fs.rmSync(scratch, { recursive: true, force: true })
 const dataPkg = JSON.parse(fs.readFileSync(path.join(dataOut, 'package.json'), 'utf8'))
 if (dataPkg.name !== 'data') fail(`the bundled package is ${dataPkg.name}, not data`)
 
@@ -152,21 +195,16 @@ const pkg = {
 fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n')
 
 // ── the gates ───────────────────────────────────────────────────────────────────
-const STATIC = /^[ \t]*(?:import|export)\s+(?:[\w$*\s,{}]|\bas\b)*?\bfrom\s*(['"])([^'"\n]+)\1/gm
-const BARE_IMPORT = /^[ \t]*import\s*(['"])([^'"\n]+)\1/gm
-const DYNAMIC = /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g
 const own = walk(pkgDir).filter(f => !f.startsWith(path.join(pkgDir, 'node_modules') + path.sep) && f.endsWith('.js'))
 for (const f of own) {
   const rel = path.relative(pkgDir, f)
   const txt = fs.readFileSync(f, 'utf8')
-  if (new RegExp(SPEC.source).test(txt)) fail(`a .ts specifier survived in ${rel}`)
-  for (const re of [STATIC, BARE_IMPORT, DYNAMIC]) {
-    for (const m of txt.matchAll(re)) {
-      const s = m[2]
-      if (s.startsWith('.')) {
-        if (!fs.existsSync(path.resolve(path.dirname(f), s))) fail(`${rel} imports ${s}, which is not in the package`)
-      } else if (s !== 'data' && !s.startsWith('node:')) fail(`${rel} imports ${s}: only data and node: built-ins may be named`)
-    }
+  for (const s of specifiers(txt, rel)) {
+    if (s.startsWith('.')) {
+      if (s.endsWith('.ts')) fail(`a .ts specifier survived in ${rel}: ${s}`)
+      const to = path.resolve(path.dirname(f), s)
+      if (!to.startsWith(pkgDir + path.sep) || !fs.existsSync(to)) fail(`${rel} imports ${s}, which is not in the package`)
+    } else if (s !== 'data' && !s.startsWith('node:')) fail(`${rel} imports ${s}: only data and node: built-ins may be named`)
   }
   run(process.execPath, ['--check', f])
 }
@@ -190,7 +228,7 @@ const nodes = [['NODE22', process.env.NODE22 ?? process.execPath, 22]]
 if (process.env.NODE26) nodes.push(['NODE26', process.env.NODE26, 26])
 for (const [name, node, want] of nodes) if (major(node) !== want) fail(`${name} names ${node}, which is not Node ${want}`)
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-pack-test-'))
+const home = scratchDir('fero-pack-test-')
 fs.writeFileSync(path.join(home, 'package.json'), JSON.stringify({ name: 'fero-pack-test', private: true, type: 'module' }) + '\n')
 run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--silent', tgz], { cwd: home })
 const at = path.join(home, 'node_modules', 'fero')
@@ -220,6 +258,5 @@ for (const [, node] of nodes) {
   if (said !== 'ok') fail(`the check on ${node} said: ${said}`)
   ran.push(run(node, ['--version']).trim())
 }
-fs.rmSync(home, { recursive: true, force: true })
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; the example's check: H9`)
