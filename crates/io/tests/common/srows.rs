@@ -21,6 +21,13 @@
 //! text, step Node no more, and the life's tape files must end with that
 //! call, whole, with no digest after it. With `.5` off the halt comes at
 //! once, and the buffer that holds the call is never written.
+//!
+//! `a_quiet_cluster_loses_no_member_link` (2.2, "H6's review fixes";
+//! `link-pings.1`, the kernel's marker): three servers in one process,
+//! Node's and the links' `ping_ms` at 20, both leaders on server 0. Once
+//! it leads, 3 s of quiet, 15 silence periods: no link closes for silence
+//! and none is dialled again, since only Node's pings keep the link
+//! between servers 1 and 2. Off, nothing pings it and it falls silent.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,27 +36,29 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, RealDisk};
+use ::io::journal;
 use ::io::kthread::{Call, Loop};
+use ::io::links::{self, Close};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
-use ::io::{journal, links};
 use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
 use super::{held_off, open_with, shown, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
-/// The rows on one server's threads.
+/// The rows on one server's threads, or on three servers' in one process.
 pub const SERVER_ROWS: &[(&str, Row)] = &[
     ("a_long_step_on_the_kernel_thread_keeps_the_lease", a_long_step_on_the_kernel_thread_keeps_the_lease),
     ("a_kernel_fault_leaves_its_input_last_on_the_tape", a_kernel_fault_leaves_its_input_last_on_the_tape),
+    ("a_quiet_cluster_loses_no_member_link", a_quiet_cluster_loses_no_member_link),
 ];
 
 /// The writes the first life makes: about half a second of `Boot` step on
 /// the cloud box, past the lease's 300 ms.
 const WRITES: u64 = 600_000;
 
-type Halts = Arc<Mutex<Vec<String>>>;
+pub type Halts = Arc<Mutex<Vec<String>>>;
 
 fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts: &Halts) -> Opts {
     let h = Arc::clone(halts);
@@ -94,6 +103,83 @@ fn turn_until(s: &Server, buf: &mut Vec<u8>, ms: u64, what: impl Fn(&Server) -> 
 fn leads(s: &Server) -> bool {
     let st = s.stats();
     st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// `n` ports free on loopback now.
+pub fn ports(n: usize) -> Vec<String> {
+    let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
+}
+
+/// Server `me` of `hosts` on `dir` and the real disk, with `raft`'s and
+/// `links`' dials, the test thread its main.
+pub fn member_opts(
+    dir: &Scratch,
+    hosts: &[String],
+    me: usize,
+    raft: kernel::Dials,
+    links: links::Dials,
+    halts: &Halts,
+) -> Opts {
+    Opts { me, raft, links, ..opts(dir, hosts, Arc::new(RealDisk), journal::Dials::SHELL.piece, halts) }
+}
+
+/// The stand-in main thread of every server in `servers` at once: each
+/// server that woke gets a turn, until `what` holds or `ms` pass. Whether
+/// it held.
+pub fn turn_all(servers: &[&Server], buf: &mut Vec<u8>, ms: u64, what: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        for s in servers {
+            if s.woke() {
+                let _ = s.turn(buf, None);
+            }
+        }
+        if what() {
+            return true;
+        }
+        // Any server's wake unparks this thread; each one's count says
+        // which.
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    false
+}
+
+/// The links' counts of every server: closes for silence, dials.
+fn silent_and_dials(servers: &[&Server]) -> (u64, u64) {
+    servers.iter().filter_map(|s| s.links()).fold((0, 0), |(c, d), l| (c + l.closes(Close::Silent), d + l.dials()))
+}
+
+fn a_quiet_cluster_loses_no_member_link() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let raft =
+        kernel::Dials { ping_ms: 20, transfer: Some((kernel::Dials::EVERY_GROUP, 0)), ..kernel::Dials::default() };
+    let links = links::Dials { ping_ms: 20, ..links::Dials::default() };
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        started.push(Server::start(member_opts(dir, &hosts, me, raft, links, &halts)).map_err(|e| e.to_string())?);
+    }
+    let servers: Vec<&Server> = started.iter().collect();
+    for s in &servers {
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    }
+    let mut buf = vec![0; 1 << 20];
+    let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
+    check!(turn_all(&servers, &mut buf, 30_000, || leads(servers[0]) && linked()), "server 0 leads, all linked");
+    let (silent, dials) = silent_and_dials(&servers);
+    let _ = turn_all(&servers, &mut buf, 3_000, || false);
+    let (silent2, dials2) = silent_and_dials(&servers);
+    check!(silent2 == silent, "{} links closed for silence in 3 s of quiet", silent2 - silent);
+    check!(dials2 == dials, "{} dials in 3 s of quiet", dials2 - dials);
+    check!(leads(servers[0]), "server 0 still leads both groups");
+    let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    check!(h.is_empty(), "a server stopped: {h:?}");
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    Ok(())
 }
 
 fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {

@@ -8,7 +8,8 @@
 //! the power-cut sweep, run once with every rule on, then only for the ids
 //! that name them (SHELL 2.5, "H3's review fixes"); so do the links
 //! table's rows on sockets (SHELL 2.7, "As built at H5") and the rows on
-//! one server's threads (2.2, "As built at H6").
+//! one server's threads (2.2, "As built at H6"). Since H6's review the
+//! kernel's `link-pings.1` bites here too, on three servers' threads.
 
 mod common;
 
@@ -93,6 +94,12 @@ const PLANTS: &[(&str, &str)] = &[
 /// none since H6 gave `dir-lease.7` its kernel thread to touch from.
 const LATER: &[(&str, &str)] = &[];
 
+/// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
+/// the switch is one number for the process, so it reaches the kernel's
+/// markers here too (SHELL 2.2, "H6's review fixes"). Kept apart, since
+/// `every_marker_has_a_plant` lists `io`'s own markers.
+const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
+
 /// The rows that are red now, a panic counted as red; the heavy rows (the
 /// power-cut sweep, and the links table's rows on sockets) only when
 /// `heavy`.
@@ -120,7 +127,7 @@ fn each_marker_bites() {
     assert_eq!(red(true), Vec::<&str>::new(), "red with every rule on");
     let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
     let mut missed = Vec::new();
-    for &(id, row) in PLANTS.iter().chain(if show { LATER } else { &[] }) {
+    for &(id, row) in PLANTS.iter().chain(KERNEL_PLANTS).chain(if show { LATER } else { &[] }) {
         rule::switch_off(id);
         // A heavy row runs only for the id that names it.
         let heavy = common::jrows::HEAVY_ROWS
