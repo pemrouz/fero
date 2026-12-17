@@ -199,6 +199,36 @@ fn an_ask_that_does_not_fit_stops_the_step_at_its_place() {
     t.seal();
 }
 
+/// The exact bound on a batch that holds records: what is left is the cap
+/// less the open bytes, the head (51) and the checksum (4). An ask whose
+/// change is that less a record's 52 fits; one byte more stops the step;
+/// one byte under fits. (A `fit` that leaves the checksum out, or counts it
+/// twice, moves the edge.)
+#[test]
+fn the_bound_on_a_batch_that_holds_records_is_exact() {
+    // What the edge is, from a batch with one record of 1,000 bytes.
+    let probe = || {
+        let mut t = T::new();
+        assert_eq!(t.asks(&[write(1, "a", 1000)]), []);
+        assert_eq!(t.open(), 1);
+        let left = CAP - (t.g.open().0.len() + 55);
+        (t, left)
+    };
+    let (_, left) = probe();
+    let edge = left - 52;
+    for (past, full) in [(0, false), (1, true), (-1, false)] {
+        let (mut t, _) = probe();
+        let want = edge.checked_add_signed(past).unwrap();
+        let len = sized("b", want);
+        assert_eq!(t.asks(&[write(2, "b", len)]), [], "change of {want} bytes, edge {edge}");
+        assert_eq!(t.fx.full, full.then_some(0), "change of {want} bytes, edge {edge}");
+        assert_eq!(t.open(), if full { 1 } else { 2 }, "change of {want} bytes");
+        if !full {
+            assert!(t.seal() <= CAP);
+        }
+    }
+}
+
 #[test]
 fn while_the_batch_before_waits_an_ask_that_does_not_fit_is_refused_retry() {
     let mut t = T::new();
@@ -247,6 +277,38 @@ fn the_largest_change_is_taken_and_one_byte_more_is_too_large() {
     // While the open batch holds records it stops the step first.
     assert_eq!(t.asks(&[write(4, "c", len)]), []);
     assert_eq!(t.fx.full, Some(0));
+}
+
+/// A row name, kept for the run, whose write's row steps are `want` bytes.
+fn row_steps(want: usize) -> &'static str {
+    let mut keys = Keys::new();
+    let mut n = want;
+    loop {
+        let name: &'static str = Box::leak("r".repeat(n).into_boxed_str());
+        let item = change(name, 9);
+        let got = Reader::new(&item).ask_write(&mut keys).unwrap().change.rows().bytes().len();
+        if got == want {
+            return name;
+        }
+        n = n + want - got;
+    }
+}
+
+/// The edge of a resend's too-large refusal that is logged: when its row
+/// steps alone fill an empty batch exactly (2^20 - 55 - 52 bytes) its
+/// record still fits, so it is logged; one byte more and it could never
+/// fit, so it is not.
+#[test]
+fn a_too_large_resend_is_logged_up_to_the_row_steps_that_fill_an_empty_batch() {
+    let mut t = T::new();
+    let row = row_steps(LARGEST);
+    assert_eq!(t.asks(&[A { copy: 1, ..write(1, row, 9) }]), [], "its refusal waits for its record's batch");
+    assert_eq!(t.open(), 1, "logged: its record is the row steps alone");
+    assert!(t.seal() <= CAP);
+    let mut t = T::new();
+    let row = row_steps(LARGEST + 1);
+    assert_eq!(t.asks(&[A { copy: 1, ..write(1, row, 9) }]), [(1, 1, TOO_LARGE)], "answered at once");
+    assert_eq!(t.open(), 0, "never logged");
 }
 
 #[test]
