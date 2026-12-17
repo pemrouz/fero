@@ -722,8 +722,9 @@ impl Node {
             }
             NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
         }
-        self.seal(out);
-        self.settle(out);
+        let clock = self.writer_clock();
+        self.seal(clock, out);
+        self.settle(clock, out);
         self.flush(out);
         if let Some(d) = self.drive.as_mut() {
             for (link, _) in &out.frames {
@@ -868,13 +869,23 @@ impl Node {
         }
     }
 
+    /// The time a batch sealed now is stamped with. Under `Inside`, the
+    /// leader's writer time (`kernel/src/time.rs`); under `Outside`, the
+    /// world's, as the tick gave it. Read before the drive is taken out of
+    /// Node, whose presence says which.
+    fn writer_clock(&mut self) -> u64 {
+        if self.drive.is_some() {
+            self.readings.median(self.wall, self.now)
+        } else {
+            self.wall
+        }
+    }
+
     /// At the step's end, each group this copy leads whose sealed batch
-    /// does not wait for its place seals its open batch, stamped with the
-    /// last tick's wall clock; a batch goes to Raft.
-    fn seal(&mut self, out: &mut NodeOut) {
-        // Under `Inside`, the leader's writer time (`kernel/src/time.rs`);
-        // under `Outside`, the world's, as the tick gave it.
-        let clock = if self.drive.is_some() { self.readings.median(self.wall, self.now) } else { self.wall };
+    /// does not wait for its place seals its open batch, stamped with
+    /// `clock`, the writer time ([`Node::writer_clock`]); a batch goes to
+    /// Raft.
+    fn seal(&mut self, clock: u64, out: &mut NodeOut) {
         for r in self.resources.values_mut() {
             for h in &mut r.groups {
                 if h.term.is_none() || h.waits {
@@ -911,7 +922,7 @@ impl Node {
     /// When the group leads in no term, its batch before waits, or its
     /// open batch holds no record: the door says full of none of these.
     pub(crate) fn seal_full(&mut self, number: u64, group: u16, out: &mut NodeOut) {
-        let clock = if self.drive.is_some() { self.readings.median(self.wall, self.now) } else { self.wall };
+        let clock = self.writer_clock();
         let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
         let h = &mut r.groups[ix(u32::from(group))];
         assert!(
@@ -949,8 +960,11 @@ impl Node {
     /// sealed and the read indexes asked go into their copies, and what
     /// the copies say comes back as `Outside`'s facts, until none is left;
     /// then their messages go to their members' links, and their rows out
-    /// (spec/SHELL.md 2.6, as built at H4b).
-    fn settle(&mut self, out: &mut NodeOut) {
+    /// (spec/SHELL.md 2.6, as built at H4b). The seals in its loop are
+    /// stamped with `clock`, the step's writer time, read while the drive
+    /// was in Node: with the drive out, Node would read its own wall clock
+    /// and not the median (`writer-time.2`).
+    fn settle(&mut self, clock: u64, out: &mut NodeOut) {
         let Some(mut d) = self.drive.take() else { return };
         loop {
             for (resource, group, batch) in out.proposals.drain(..) {
@@ -972,7 +986,7 @@ impl Node {
             if quiet {
                 break;
             }
-            self.seal(out);
+            self.seal(clock, out);
         }
         let mut at = 0;
         for &(to, len) in &d.sends {
