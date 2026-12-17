@@ -5,13 +5,14 @@
 //! damage, a boot, and a compare.
 
 use std::fs;
+use std::io::Write;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::boot::Refusal;
 use ::io::dir::Opened;
-use ::io::journal::{Journal, Stop};
+use ::io::journal::{Dials, Journal, Stop};
 use kernel::Row;
 use wire::file::put_header;
 use wire::journal as wj;
@@ -44,6 +45,11 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("a_torn_prefix_is_cut", a_torn_prefix_is_cut),
     ("a_zeroed_hole_with_rows_after_it_taints", a_zeroed_hole_with_rows_after_it_taints),
 ];
+
+/// The heavy rows: the power-cut sweep (SHELL 2.5, "H3's review fixes").
+/// `tests/journal.rs` runs them beside the journal table, and the bite runs
+/// them once with every rule on and then only for the ids that name them.
+pub const HEAVY_ROWS: &[(&str, super::Row)] = &[("power_cut_at_every_call", power_cut_at_every_call)];
 
 /// The boot table: torn ends, ends from names, cut rows, taint, the
 /// refusals, crashes between the rename and the first segment, and 7.2's
@@ -758,4 +764,161 @@ fn a_named_empty_segment_is_passed_over() -> Result<(), String> {
     all.extend(own);
     let (_d3, o3) = m.life()?;
     reads_as(&o3, &all)
+}
+
+// ---- the power-cut sweep ----
+
+/// The sweep's small dials: segments of 1 KiB, a margin of 384 bytes,
+/// rounds of 256, rows of 128 at most, pieces of 256.
+const SMALL: Dials = Dials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+
+/// One run of the sweep's first life: what it sent, the highest mark it
+/// was given, and its calls from its journal's start to its stop.
+struct Sent {
+    rows: Vec<Row>,
+    most: u64,
+    calls: u64,
+}
+
+/// Where a run's cut falls: a call by its number from the journal's
+/// start, before it or just after, what it keeps of the changes of names,
+/// and what it leaves of bytes not flushed.
+#[derive(Clone, Copy, Debug)]
+struct At {
+    call: u64,
+    after: bool,
+    keep: Keep,
+    tear: Tear,
+}
+
+/// Waits until `chain` is in one of the folder's segments, a mark reaches
+/// it, or the journal stops or the disk goes down; the marks come into
+/// `marks`. False when the journal stopped or the disk went down.
+fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, marks: &mut Vec<u64>) -> bool {
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        loop {
+            match j.said() {
+                Some(::io::journal::Said::Mark(m)) => marks.push(m),
+                Some(::io::journal::Said::Stop(_)) => return false,
+                None => break,
+            }
+        }
+        if d.down() {
+            return false;
+        }
+        if marks.last().is_some_and(|&m| m >= chain) {
+            return true;
+        }
+        let names = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+        if names.filter(|p| p.to_string_lossy().contains("/journal-")).any(|p| chains_in(&p).contains(&chain)) {
+            return true;
+        }
+        thread::sleep(Duration::from_micros(200));
+    }
+    false
+}
+
+/// The sweep's first life: rows of two groups, entries and hard states, in
+/// buffers that ask a flush and buffers that ask none, each flushed
+/// buffer's mark awaited and each other buffer's rows awaited in a segment
+/// before the next is sent, across several segment switches, some right
+/// after buffers that asked no flush. With `at`, the power is cut there; a
+/// cut that has not come by the stop is taken back.
+fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
+    let (d, o) = m.life()?;
+    let b = booted(&o)?;
+    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let start = d.calls();
+    if let Some(a) = at {
+        d.tear(a.tear);
+        if a.after {
+            d.cut_after_call(start + a.call, a.keep);
+        } else {
+            d.cut_at_call(start + a.call, a.keep);
+        }
+    }
+    let j = Journal::start(o.life.files(), look, b.start.clone(), SMALL).map_err(|e| format!("the journal: {e}"))?;
+    let mut r = Rows::from(b.start.next);
+    let (mut rows, mut marks) = (Vec::new(), Vec::new());
+    let folder = m.path("e1");
+    for k in 0..24u64 {
+        let g = if k % 2 == 0 { GA } else { GB };
+        let mut buffer = r.entries(g, usize::try_from(1 + k % 2).unwrap_or(1), 60);
+        if k % 5 == 2 {
+            buffer.push(r.hard(g, 1));
+        }
+        let flush = k % 3 != 1;
+        let last = buffer.last().map_or(0, |r| r.chain);
+        rows.extend(buffer.iter().cloned());
+        if j.send(::io::journal::Buffer { rows: buffer, flush }).is_err() {
+            break;
+        }
+        let ok = if flush {
+            let (got, stop) = until(&j, last);
+            marks.extend(got);
+            stop.is_none() && !d.down()
+        } else {
+            landed(&j, &d, &folder, last, &mut marks)
+        };
+        if !ok {
+            break;
+        }
+    }
+    j.stop();
+    let calls = d.calls() - start;
+    d.clear_cut();
+    drop(o);
+    Ok(Sent { rows, most: marks.iter().max().copied().unwrap_or(0), calls })
+}
+
+/// The power-cut sweep (SHELL 2.5, "H3's review fixes"): the power cut
+/// before and after each call of the sweep's first life, from its
+/// journal's start to its stop, each once losing every change of a name no
+/// folder flush covered and once keeping the removals, and after each with
+/// a torn prefix. Each second life opens and boots, reads every row up to
+/// the highest mark, byte for byte, and reads only a prefix of the rows
+/// sent.
+fn power_cut_at_every_call() -> Result<(), String> {
+    let calls = sweep_life(&mut Machine::new(), None)?.calls;
+    let mut red = Vec::new();
+    let mut runs = 0;
+    for call in 0..calls {
+        for (after, keep, tear) in [
+            (false, Keep::Nothing, Tear::Lost),
+            (false, Keep::Removals, Tear::Lost),
+            (true, Keep::Nothing, Tear::Lost),
+            (true, Keep::Removals, Tear::Lost),
+            (true, Keep::Nothing, Tear::Prefix),
+        ] {
+            let at = At { call, after, keep, tear };
+            let mut m = Machine::new();
+            runs += 1;
+            let sent = sweep_life(&mut m, Some(at))?;
+            let (_d2, o2) = m.life().map_err(|e| format!("{at:?}: {e}"))?;
+            let got = match boot_of(&o2) {
+                Ok(b) => rows_of(&b),
+                Err(e) => {
+                    red.push(format!("{at:?}: boot: {e:?} (mark {})", sent.most));
+                    continue;
+                }
+            };
+            let prefix = got.len() <= sent.rows.len() && got[..] == sent.rows[..got.len()];
+            let marked = got.last().map_or(0, |r| r.chain) >= sent.most;
+            if !prefix || !marked {
+                red.push(format!("{at:?}: read chains {:?}, the mark at {}", chains(&got), sent.most));
+            }
+        }
+    }
+    if std::env::var_os("IO_SWEEP_SHOW").is_some() {
+        // Shown on request: how many calls and runs, and how many red.
+        let _ = writeln!(std::io::stderr(), "sweep: {calls} calls, {runs} runs, {} red", red.len());
+    }
+    check!(
+        runs > 0 && red.is_empty(),
+        "{} of {runs} runs red:\n{}",
+        red.len(),
+        red.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
 }

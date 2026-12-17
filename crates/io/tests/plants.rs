@@ -4,7 +4,9 @@
 //!
 //! The switch is one number for the whole process, so this binary has one
 //! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
-//! prints the rows each id turns red, `LATER`'s ids too.
+//! prints the rows each id turns red, `LATER`'s ids too. The heavy rows,
+//! the power-cut sweep, run once with every rule on, then only for the ids
+//! that name them (SHELL 2.5, "H3's review fixes").
 
 mod common;
 
@@ -62,6 +64,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.8", "cut_rows_keep_the_group_check"),
     ("journal.11", "a_named_segment_survives_a_power_cut"),
     ("journal.11", "segment_is_named_only_at_full_size"),
+    ("journal.11", "power_cut_at_every_call"),
     ("journal.12", "failed_flush_condemns_and_posts_no_mark"),
     ("journal.16", "a_bad_row_taints_every_group_after_it"),
     ("journal.16", "a_bad_row_with_rows_after_it_taints"),
@@ -76,14 +79,16 @@ const PLANTS: &[(&str, &str)] = &[
 /// to touch from: its bite is H6's long replay (SHELL 4).
 const LATER: &[(&str, &str)] = &[("dir-lease.7", "H6")];
 
-/// The rows that are red now, a panic counted as red.
-fn red() -> Vec<&'static str> {
+/// The rows that are red now, a panic counted as red; the heavy rows (the
+/// power-cut sweep) only when `heavy`.
+fn red(heavy: bool) -> Vec<&'static str> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let red = common::rows::ROWS
         .iter()
         .chain(common::jrows::JOURNAL_ROWS)
         .chain(common::jrows::BOOT_ROWS)
+        .chain(if heavy { common::jrows::HEAVY_ROWS } else { &[] })
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();
@@ -94,12 +99,13 @@ fn red() -> Vec<&'static str> {
 #[test]
 fn each_marker_bites() {
     rule::switch_all_on();
-    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
+    assert_eq!(red(true), Vec::<&str>::new(), "red with every rule on");
     let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
     let mut missed = Vec::new();
     for &(id, row) in PLANTS.iter().chain(if show { LATER } else { &[] }) {
         rule::switch_off(id);
-        let red = red();
+        // A heavy row runs only for the id that names it.
+        let red = red(common::jrows::HEAVY_ROWS.iter().any(|(name, _)| *name == row));
         rule::switch_all_on();
         if show {
             // Shown on request: which rows each id's off form turns red.

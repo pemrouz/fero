@@ -19,3 +19,14 @@ fn the_journal_table() {
     }
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
+
+/// The power-cut sweep, the journal table's heavy row (SHELL 2.5, "H3's
+/// review fixes").
+#[test]
+fn the_power_cut_sweep() {
+    for (name, row) in common::jrows::HEAVY_ROWS {
+        if let Err(why) = row() {
+            panic!("{name}: {why}");
+        }
+    }
+}

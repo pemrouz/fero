@@ -499,6 +499,17 @@ impl FaultDisk {
         self.plant_cut(op, name, When::After, keep);
     }
 
+    /// Whether this process is down: crashed, or stopped by a power cut of
+    /// its machine.
+    pub fn down(&self) -> bool {
+        self.crashed.load(Ordering::Acquire) || self.power.load(Ordering::Acquire) != self.born
+    }
+
+    /// Takes back a cut planted by a call's number that has not come.
+    pub fn clear_cut(&self) {
+        *lock(&self.cut_call) = None;
+    }
+
     /// How many calls this process has made, every thread's counted.
     pub fn calls(&self) -> u64 {
         self.calls.load(Ordering::Acquire)
@@ -694,7 +705,7 @@ impl FaultDisk {
     fn enter(&self, op: Op, path: &Path) -> io::Result<RwLockReadGuard<'_, ()>> {
         lock(&self.log).push(Call { op, path: path.to_path_buf() });
         let number = self.calls.fetch_add(1, Ordering::AcqRel);
-        if self.crashed.load(Ordering::Acquire) || self.power.load(Ordering::Acquire) != self.born {
+        if self.down() {
             return Err(crashed());
         }
         {
