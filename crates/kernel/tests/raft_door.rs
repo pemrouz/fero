@@ -2005,3 +2005,109 @@ fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
     assert_eq!(t.out.restores, []);
     assert_eq!(T::new(Consensus::Outside).node.copy(1, 0), None, "no copy view under Outside");
 }
+
+/// Two batches a leader sealed, of writes 1 and 2 by a client: real
+/// batches, which a follower's link reads strictly.
+fn two_batches() -> (Vec<u8>, Vec<u8>) {
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    let batch = |t: &T| {
+        t.out.rows.iter().find_map(|r| match &r.body {
+            RowBody::Entry { batch, .. } if !batch.is_empty() => Some(batch.clone()),
+            _ => None,
+        })
+    };
+    client_write_n(&mut t, 7, 1);
+    let one = batch(&t).unwrap();
+    client_write_n(&mut t, 7, 2);
+    (one, batch(&t).unwrap())
+}
+
+/// The tape's events from byte `at` on, the header before it.
+fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
+    let mut r = wire::num::Reader::new(&tape.buf[at..]);
+    let mut out = Vec::new();
+    while !r.is_done() {
+        out.push(r.tape_event().unwrap());
+    }
+    out
+}
+
+/// D31 (R12; `input-recorder.3`'s third site, since H4c; SHAPES 10.4, kind
+/// 1): under `Inside` a member frame whose batches the step wrote as entry
+/// rows goes on the tape in its pointer form, naming those rows in the
+/// frame's order, and the frame put back from them is the frame heard; a
+/// frame whose batches the step did not write, as Raft already held them,
+/// stays whole.
+#[test]
+fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
+    let (b1, b2) = two_batches();
+    start();
+    let mut t = T::inside();
+    let mut m = Vec::new();
+    let a = AppendHead {
+        head: head(PEER_ID, ME_ID, 1),
+        prev_term: 0,
+        prev_index: 0,
+        commit: 0,
+        kind: Kind::Entries,
+        context: None,
+    };
+    let at = rv::begin_append(&mut m, &a, 3);
+    rv::put_entry(&mut m, 1, Some(&b1));
+    rv::put_entry(&mut m, 1, None);
+    rv::put_entry(&mut m, 1, Some(&b2));
+    rv::end_append(&mut m, at, &a).unwrap();
+    let whole = framed(&m);
+    let from = t.tape.buf.len();
+    t.heard(TO_PEER, &m);
+    let rows: BTreeMap<u64, Vec<u8>> = t
+        .out
+        .rows
+        .iter()
+        .filter_map(|r| match &r.body {
+            RowBody::Entry { batch, .. } if !batch.is_empty() => Some((r.chain, batch.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.values().cloned().collect::<Vec<_>>(), [b1.clone(), b2.clone()]);
+    let events = events_from(&t.tape, from);
+    let wire::tape::Event::Pointed { link, count, rows: list, frame } = events[0] else {
+        panic!("not the pointer form: {:?}", events[0]);
+    };
+    assert_eq!((link, count), (TO_PEER, 2));
+    assert_eq!(wire::tape::chains(list).collect::<Vec<_>>(), rows.keys().copied().collect::<Vec<_>>());
+    let mut again = Vec::new();
+    wire::tape::put_back(frame, list, |c| rows.get(&c).map(Vec::as_slice), &mut again).unwrap();
+    assert_eq!(again, whole);
+    assert!(matches!(events[1], wire::tape::Event::Digest { .. }), "the digest after the event, as before");
+    // The same frame again: Raft holds its entries, so the step writes no
+    // entry row, and the frame stays whole.
+    let from = t.tape.buf.len();
+    t.heard(TO_PEER, &m);
+    assert!(t.out.rows.iter().all(|r| !matches!(r.body, RowBody::Entry { .. })));
+    let events = events_from(&t.tape, from);
+    assert_eq!(events[0], wire::tape::Event::Frame { link: TO_PEER, frame: &whole });
+}
+
+/// D31's bite: with `input-recorder.3` off the frame stays whole.
+#[cfg(feature = "switch")]
+#[test]
+fn d31_input_recorder_3_off_bites() {
+    bites("input-recorder.3", "d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote");
+}
+
+/// A frame on a link with bit 31 set is the caller's fault, before its
+/// record: the bit marks kind 1's pointer form (SHAPES 10.4).
+#[test]
+fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
+    let mut t = T::inside();
+    let at = t.tape.buf.len();
+    let f = framed(&appended(PEER_ID, ME_ID, 1, 0));
+    let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+        t.node.step(NodeIn::Frame { link: TO_PEER | wire::tape::POINTED, bytes: &f }, &mut t.tape, &mut t.out);
+    }));
+    assert!(r.is_err());
+    assert_eq!(t.tape.buf.len(), at, "nothing recorded");
+}

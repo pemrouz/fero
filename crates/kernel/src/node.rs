@@ -573,8 +573,9 @@ impl Node {
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics
-    /// On a `Frame` whose bytes are not one frame by their length field, a
-    /// call 3 whose message is not one `SUB` or `END` by its length, or a
+    /// On a `Frame` whose bytes are not one frame by their length field, or
+    /// whose link has bit 31 set (since H4c: that bit marks kind 1's pointer
+    /// form on the tape), a call 3 whose message is not one `SUB` or `END` by its length, or a
     /// log's cut whose slots do not rise below 4,096, before its record:
     /// the tape could not read it. After its record, on
     /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
@@ -589,7 +590,12 @@ impl Node {
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;
-        if let NodeIn::Frame { bytes, .. } = &input {
+        if let NodeIn::Frame { link, bytes } = &input {
+            assert!(
+                link & wire::tape::POINTED == 0,
+                "kernel: a Frame on link {link}, with bit 31 set, is the caller's fault: only Node's local links \
+                 have it, and they take no frames (SHAPES 10.4, kind 1)"
+            );
             assert!(
                 one_frame(bytes),
                 "kernel: a Frame that is not one frame by its length field (SHAPES 7.1 field 4) is the caller's \
@@ -641,6 +647,16 @@ impl Node {
         self.run(&mut input, out);
         if !early {
             record(&input, tape);
+        }
+        if let NodeIn::Frame { link, bytes } = &input {
+            if self.drive.is_some() && self.links.role(*link) == Some(wire::link::Role::Member) {
+                // `input-recorder.3`, its third site: a member frame's
+                // batches by the rows the step wrote (R12). Off, the frame
+                // stays whole.
+                if rule!("input-recorder.3", true, off = false) {
+                    tape.point(*link, bytes, &out.rows);
+                }
+            }
         }
         let filled = match &input {
             NodeIn::Line(call) => call.filled(out.line),

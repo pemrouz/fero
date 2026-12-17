@@ -1,7 +1,10 @@
 //! The tape at Node's door (spec/RECORDER.md 2.1, as built at R3).
 //!
 //! Every input Node steps on goes on the tape whole, in SHAPES 10.4's
-//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). After
+//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). Under
+//! `Inside`, a member frame whose batches the step wrote as journal rows is
+//! then put again in its pointer form, in its place ([`Tape::point`];
+//! `input-recorder.3`'s third site, since H4c). After
 //! the step the effects are folded into a running FNV-1a 64 digest, and
 //! every `every` steps the digest goes on the tape too (event 17), so a
 //! replay can name the first input whose effects differ (RECORDER 2.4).
@@ -19,7 +22,7 @@ use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
 use wire::tape::{fact, put_cut, put_event, put_header, Event, Fnv, Group, Header};
 
-use crate::consensus::RowBody;
+use crate::consensus::{Row, RowBody};
 use crate::input::Entry;
 use crate::node::{Fact, LogRead, NodeOut};
 
@@ -37,6 +40,12 @@ pub struct Tape {
     digest: Fnv,
     /// Whether the tape records; [`Tape::off`] does not.
     on: bool,
+    /// Where the last frame put on whole, as one event, begins in `buf`
+    /// ([`Tape::point`]).
+    whole: Option<u64>,
+    /// The pointer form's list and frame, kept between steps.
+    list: Vec<u8>,
+    left: Vec<u8>,
 }
 
 impl Tape {
@@ -50,7 +59,7 @@ impl Tape {
         assert!(every > 0, "kernel: a tape puts its digest on every 1 step or more (spec/RECORDER.md 2.4)");
         let mut buf = Vec::new();
         put_header(&mut buf, header);
-        Tape { buf, inputs: 0, every, digest: Fnv::new(), on: true }
+        Tape { buf, inputs: 0, every, digest: Fnv::new(), on: true, whole: None, list: Vec::new(), left: Vec::new() }
     }
 
     /// A tape that records nothing and folds nothing: a step's effects are
@@ -58,7 +67,16 @@ impl Tape {
     /// two against each other.
     #[must_use]
     pub fn off() -> Tape {
-        Tape { buf: Vec::new(), inputs: 0, every: 1, digest: Fnv::new(), on: false }
+        Tape {
+            buf: Vec::new(),
+            inputs: 0,
+            every: 1,
+            digest: Fnv::new(),
+            on: false,
+            whole: None,
+            list: Vec::new(),
+            left: Vec::new(),
+        }
     }
 
     /// The steps recorded so far.
@@ -96,10 +114,37 @@ impl Tape {
         // `input-recorder.2`: the frame whole, as one event. Off, its 12
         // header bytes go on as an event of their own, then the rest.
         let first = rule!("input-recorder.2", bytes, off = bytes.get(..12).unwrap_or(bytes));
+        self.whole = (first.len() == bytes.len()).then_some(len64(&self.buf));
         put_event(&mut self.buf, &Event::Frame { link, frame: first });
         if let Some(rest) = bytes.get(first.len()..).filter(|r| !r.is_empty()) {
             put_event(&mut self.buf, &Event::Frame { link, frame: rest });
         }
+    }
+
+    /// R12's pointer form (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As
+    /// built at H4c"): the frame `bytes` on member link `link`, put on whole
+    /// at this step's start, goes in its pointer form in its place when the
+    /// step handed out an entry row for each type 1 entry of its `APPEND`s,
+    /// of that group, index, term and batch, in the frame's order, so with
+    /// rising chain numbers. A frame with a batch the step did not write
+    /// stays whole, so the list names only rows written.
+    pub(crate) fn point(&mut self, link: u32, bytes: &[u8], rows: &[Row]) {
+        let Some(at) = self.whole.take() else { return };
+        if !self.on {
+            return;
+        }
+        let mut list = core::mem::take(&mut self.list);
+        list.clear();
+        let count = crate::consensus::rows_of_frame(bytes, rows, &mut list);
+        if count > 0 {
+            let mut left = core::mem::take(&mut self.left);
+            left.clear();
+            wire::tape::leave_out(bytes, &mut left);
+            self.buf.truncate(ix64(at));
+            put_event(&mut self.buf, &Event::Pointed { link, count, rows: &list, frame: &left });
+            self.left = left;
+        }
+        self.list = list;
     }
 
     /// Puts a Raft fact about `group` on the tape (kind 18): its numbers,

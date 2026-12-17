@@ -3,7 +3,7 @@
 // listener's two views are marked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type ServerCount, bars, countServer, holdsAsk, lost, phase, restBytes } from '../pins.ts'
+import { type ServerCount, bars, countServer, holdsAsk, isPointed, lost, phase, restBytes } from '../pins.ts'
 import { Runner, readArgs } from '../run.ts'
 import { type ServerTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
@@ -18,6 +18,18 @@ const frame = (verb: number): Uint8Array => {
 test('a frame holds an ASK when one of its messages has the ASK verb', () => {
   assert.equal(holdsAsk(frame(0x20)), true)
   assert.equal(holdsAsk(frame(0x21)), false)
+})
+
+test('a frame in its pointer form is read after its list, its APPENDs walked by their entries (H4c)', () => {
+  // Link 3 with bit 31, a list of two rows (40, then a step of 3), then a frame of an APPEND of two
+  // type 1 entries, their batches left out, then an ASK.
+  const head = [0xf5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  const append = [0x12, 0, 200, 0, 0, 0, ...new Array<number>(66).fill(0), 2, ...new Array<number>(8).fill(0), 1, ...new Array<number>(8).fill(0), 1]
+  const body = (verb: number): Uint8Array => Uint8Array.from([3, 0, 0, 0x80, 2, 40, 0, 0, 0, 0, 0, 0, 0, 3, ...head, ...append, verb, 0, 0, 0, 0, 0])
+  assert.equal(holdsAsk(body(0x20)), true)
+  assert.equal(holdsAsk(body(0x21)), false)
+  assert.equal(isPointed(body(0x21)), true)
+  assert.equal(isPointed(frame(0x21)), false)
 })
 
 const server = (over: Partial<ServerCount> = {}): ServerCount => ({

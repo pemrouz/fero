@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ASK, HEAD, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
+import { Reader } from '../client/src/codec/num.ts'
 import { Red, Runner, readArgs } from './run.ts'
 import { CALL_KINDS, type SeedTrace, type ServerTrace, events, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
@@ -32,7 +33,10 @@ export interface ServerCount {
   /** Events that are inputs, and the digests (kind 17). */
   inputs: number
   digests: number
-  /** Events by kind; kind 1 is split in two: `1 ask` holds the frames that carry an `ASK`, `1 other` the rest. */
+  /**
+   * Events by kind; kind 1 is split in three: `1 ask` holds the frames that carry an `ASK`, `1 pointed`
+   * the rest in their pointer form (since H4c), `1 other` the rest.
+   */
   kinds: Map<string, Tot>
 }
 
@@ -43,12 +47,38 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. */
+/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1; since H4c). */
+const POINTED = 2 ** 31
+/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
+const APPEND = 0x12, APPEND_FIELDS = 66
+
+/** Whether a frame event's body (a link `u32`, then a frame) is in its pointer form. */
+export const isPointed = (body: Uint8Array): boolean => new DataView(body.buffer, body.byteOffset, body.length).getUint32(0, true) >= POINTED
+
+/**
+ * Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. In the pointer
+ * form the frame comes after the list of rows, and an `APPEND` is walked by its entries, its batches
+ * left out.
+ */
 export const holdsAsk = (body: Uint8Array): boolean => {
   const v = new DataView(body.buffer, body.byteOffset, body.length)
+  const pointed = isPointed(body)
   let at = 4 + HEAD
+  if (pointed) {
+    const r = new Reader(body, 4)
+    const count = r.varint()
+    r.take(8)
+    for (let k = 1; k < count; k++) r.varint()
+    at = r.at + HEAD
+  }
   while (at + MESSAGE_HEAD <= body.length) {
     if (body[at] === ASK) return true
+    if (pointed && body[at] === APPEND) {
+      const r = new Reader(body, at + MESSAGE_HEAD + APPEND_FIELDS)
+      for (let k = r.varint(); k > 0; k--) r.take(9)
+      at = r.at
+      continue
+    }
     at += MESSAGE_HEAD + v.getUint32(at + 2, true)
   }
   return false
@@ -73,7 +103,7 @@ export const countServer = (t: ServerTrace): ServerCount => {
     for (const e of events(tp)) {
       if (e.kind === 17) digests++
       else inputs++
-      add(kinds, e.kind === 1 ? (holdsAsk(e.body) ? '1 ask' : '1 other') : String(e.kind), e.bytes.length)
+      add(kinds, e.kind === 1 ? (holdsAsk(e.body) ? '1 ask' : isPointed(e.body) ? '1 pointed' : '1 other') : String(e.kind), e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
@@ -87,10 +117,10 @@ export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
  * The kinds of the events that hold batches by reference: Raft facts (18) and log reads (21) under
- * `Outside`; under `Inside` (spec/SHELL.md 5.1, as built at H4c) boot pieces (6) and log reads,
- * read-backs among them.
+ * `Outside`; under `Inside` (spec/SHELL.md 5.1, as built at H4c) member frames in their pointer form
+ * (R12), boot pieces (6) and log reads, read-backs among them.
  */
-export const REF_KINDS = ['6', '18', '21'] as const
+export const REF_KINDS = ['1 pointed', '6', '18', '21'] as const
 
 /** The mean bytes of the events that hold batches by reference (`REF_KINDS`). NaN when a server has none. */
 export const refMean = (c: readonly ServerCount[]): number => {

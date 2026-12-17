@@ -907,6 +907,14 @@ impl FullWorld {
                 })
                 .collect()
         };
+        // Under `Inside`, a member frame's bytes, for the `journal`
+        // monitor's check of its pointer form after the step (R12).
+        let member_frame = match &input {
+            NodeIn::Frame { link, bytes } if self.cfg.inside && roles.get(link) == Some(&Role::Member) => {
+                Some(bytes.to_vec())
+            }
+            _ => None,
+        };
         let Srv { node, tapes, out: nout, queue, .. } = &mut self.servers[ix(server)];
         let waiting = !queue.is_empty();
         let tape = tapes.last_mut().expect("a life has a tape");
@@ -946,6 +954,58 @@ impl FullWorld {
         let role = |l: u32| roles.get(&l).copied();
         self.monitor.step(server, &seen, waiting, nout, node, &role);
         self.handed(server, out);
+        if let Some(f) = member_frame {
+            self.pointed(server, len, &f);
+        }
+    }
+
+    /// The `journal` monitor on a member frame's event, after its step and
+    /// its rows are written (R12; spec/SHELL.md 5.1, "As built at H4c"): in
+    /// its pointer form, the rows its list names are entry rows of the
+    /// server's journal, each of the group, index and term of the type 1
+    /// entry it stands for, and the frame put back from them is the frame
+    /// Node took. Each row it names was handed to Node by an input, so the
+    /// fault seed's rot never takes it (5.1, "The fault seed under
+    /// `Inside`", as narrowed at step 2's check).
+    fn pointed(&mut self, server: u32, at: u64, frame: &[u8]) {
+        let tape = self.servers[ix(server)].tapes.last().expect("a life has a tape");
+        let mut r = wire::num::Reader::new(&tape.buf[ix64(at)..]);
+        let Ok(Event::Pointed { rows, frame: left, .. }) = r.tape_event() else { return };
+        self.monitor.counts.pointers += 1;
+        for c in wire::tape::chains(rows) {
+            self.rot.read(server, c);
+        }
+        let journal = &self.journals[ix(server)];
+        let mut whole = Vec::new();
+        let put = wire::tape::put_back(left, rows, |c| journal.batch(c), &mut whole);
+        assert!(
+            put.is_ok() && whole == frame,
+            "monitor: journal: server {server}: a frame in its pointer form does not put back whole from the rows its \
+             list names ({put:?})"
+        );
+        let f = frame::read(frame, frame::CAP).expect("a frame in its pointer form read whole");
+        let mut chains = wire::tape::chains(rows);
+        for m in f.messages().filter(|m| m.verb == frame::APPEND) {
+            let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
+                continue;
+            };
+            let g = a.fields.head.group;
+            for e in a.entries().filter(|e| e.batch.is_some()) {
+                let c = chains.next().expect("a row for each batch: the frame put back whole");
+                let row = journal.row(c).expect("a row named holds an entry: the frame put back whole");
+                assert!(
+                    (row.resource, row.group, row.index, row.term) == (g.resource, g.group, e.index, e.term),
+                    "monitor: journal: server {server}: a frame in its pointer form names chain {c}, index {} of term \
+                     {} of group {}, for entry {} of term {} of group {}",
+                    row.index,
+                    row.term,
+                    row.group,
+                    e.index,
+                    e.term,
+                    g.group
+                );
+            }
+        }
     }
 
     /// What a step handed out: frames, closes, proposals, the wake.

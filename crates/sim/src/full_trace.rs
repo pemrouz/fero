@@ -169,9 +169,9 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], rows: &[Kept
         inputs += 1;
         owed = inputs.is_multiple_of(every);
         let never = matches!(e, Event::Pointer(_) | Event::Fsync { .. } | Event::Store { .. } | Event::Boot { .. })
-            || matches!(e, Event::BadBatch { .. } | Event::Health { .. });
+            || matches!(e, Event::BadBatch { .. } | Event::Health { .. } | Event::Pointed { .. });
         if never {
-            return Err(format!("event {n} is of a kind slice 1a never writes"));
+            return Err(format!("event {n} is of a kind or form `Outside` never writes"));
         }
         match e {
             Event::Raft { group, entries, .. } => {
@@ -233,12 +233,14 @@ fn inside(tapes: &[&[u8]], journal: &[u8]) -> Result<bool, String> {
 }
 
 /// Under `Inside`, one row as the check keeps it: its group, its kind and,
-/// for an entry, its index.
+/// for an entry, its index, its term and its batch, empty for none.
 #[derive(Clone, Copy, Debug)]
-struct Held {
+struct Held<'j> {
     group: Group,
     kind: u8,
     index: u64,
+    term: u64,
+    batch: &'j [u8],
 }
 
 /// [`read_server`] under `Inside`.
@@ -247,7 +249,7 @@ fn read_inside(member: [u8; 16], every: u32, tapes: &[&[u8]], journal: &[u8]) ->
     let segs = read_segments(member, lives, journal)?;
     let mut fnv = Fnv::new();
     let (mut pointers, mut rows) = (0, 0);
-    let mut view: Vec<Held> = Vec::new();
+    let mut view: Vec<Held<'_>> = Vec::new();
     for ((life, t), (first, seg)) in (1u64..).zip(tapes).zip(segs) {
         view.truncate(ix64(first - 1));
         view.extend_from_slice(&seg);
@@ -261,9 +263,9 @@ fn read_inside(member: [u8; 16], every: u32, tapes: &[&[u8]], journal: &[u8]) ->
 
 /// Under `Inside`, the journal's segments, one a life, read strictly: each
 /// its first chain number and its rows.
-fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u64, Vec<Held>)>, String> {
+fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u64, Vec<Held<'_>>)>, String> {
     let mut r = Reader::new(journal);
-    let mut segs: Vec<(u64, Vec<Held>)> = Vec::new();
+    let mut segs: Vec<(u64, Vec<Held<'_>>)> = Vec::new();
     let mut keys = Keys::new();
     // One past the last row of the lives so far, as the next life reads them.
     let mut next = 1;
@@ -301,7 +303,13 @@ fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u6
                     return Err(format!("life {life}: chain {chain}'s batch names another group than its row"));
                 }
             }
-            rows.push(Held { group: row.group, kind: row.kind, index: entry.map_or(0, |e| e.index) });
+            rows.push(Held {
+                group: row.group,
+                kind: row.kind,
+                index: entry.map_or(0, |e| e.index),
+                term: entry.map_or(0, |e| e.term),
+                batch: entry.and_then(|e| e.batch).unwrap_or_default(),
+            });
         }
         next = seg.first + len64(&rows);
         segs.push((seg.first, rows));
@@ -313,9 +321,9 @@ fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u6
 }
 
 /// Under `Inside`, one life's tape, read strictly against its view of the
-/// journal. Gives the pointers checked: boot pieces, read-backs and log
-/// reads.
-fn read_tape_inside(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held]) -> Result<u64, String> {
+/// journal. Gives the pointers checked: boot pieces, read-backs, log reads
+/// and frames in their pointer form.
+fn read_tape_inside(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held<'_>]) -> Result<u64, String> {
     let read = tape::read(bytes).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
         return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
@@ -395,6 +403,10 @@ fn read_tape_inside(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view:
                     entry(chain, *group).map_err(|w| format!("event {n}, a log read: {w}"))?;
                 }
             }
+            Event::Pointed { rows, frame, .. } => {
+                pointers += 1;
+                pointed(rows, frame, view).map_err(|w| format!("event {n}, a frame in its pointer form: {w}"))?;
+            }
             Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
             _ => {}
         }
@@ -403,6 +415,36 @@ fn read_tape_inside(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view:
         return Err(format!("the tape ends with the digest owed after input {inputs}"));
     }
     Ok(pointers)
+}
+
+/// A frame in its pointer form (R12, since H4c): put back whole from the
+/// rows its list names, it reads strictly, and each row holds an entry of
+/// the group, index and term of the type 1 entry it stands for, in the
+/// frame's order (the `journal` monitor's check, read again).
+fn pointed(rows: &[u8], frame: &[u8], view: &[Held<'_>]) -> Result<(), String> {
+    let held = |chain: u64| chain.checked_sub(1).and_then(|k| view.get(ix64(k)));
+    let batch =
+        |c: u64| held(c).filter(|h| h.kind == wire::journal::kind::ENTRY && !h.batch.is_empty()).map(|h| h.batch);
+    let mut whole = Vec::new();
+    tape::put_back(frame, rows, batch, &mut whole).map_err(|b| format!("it does not put back whole: {b:?}"))?;
+    let f = wire::frame::read(&whole, wire::frame::CAP).map_err(|e| format!("put back, it does not read: {e:?}"))?;
+    let mut chains = tape::chains(rows);
+    for m in f.messages().filter(|m| m.verb == wire::frame::APPEND) {
+        let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
+            return Err(String::from("an APPEND that does not read"));
+        };
+        for e in a.entries().filter(|e| e.batch.is_some()) {
+            let c = chains.next().ok_or("fewer rows than batches")?;
+            let h = held(c).ok_or_else(|| format!("chain {c}, which the view does not hold"))?;
+            if h.group != a.fields.head.group || h.index != e.index || h.term != e.term {
+                return Err(format!(
+                    "chain {c} holds index {} of term {}, not the entry {} of term {}",
+                    h.index, h.term, e.index, e.term
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A local subscription on a tape: a `SUB` makes a reader of its group, an

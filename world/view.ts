@@ -108,22 +108,48 @@ export interface Write {
   readonly lease?: boolean
 }
 
+/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count: the common four and three more fields. */
+const APPEND = 0x12, APPEND_FIELDS = 66
+
 /**
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
  * own Raft verbs (under `Inside`, spec/SHELL.md 5.1, as built at H4c), which the client's reader
- * does not read, gives its other messages, each walked by its head.
+ * does not read, gives its other messages, each walked by its head. A frame in its pointer form
+ * (`pointed`: R12, kind 1's form since H4c) has each `APPEND`'s batches left out, so an `APPEND` is
+ * walked by its entries, each a term and a type, since its length counts the batches.
  */
-const messagesOf = (frame: Uint8Array): Message[] => {
+const messagesOf = (frame: Uint8Array, pointed = false): Message[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
   const out: Message[] = []
-  let raft = false
+  let raft = pointed
   for (let at = HEAD; at + MESSAGE_HEAD <= frame.length;) {
     const verb = frame[at] as number, len = v.getUint32(at + 2, true)
+    if (pointed && verb === APPEND) {
+      const r = new Reader(frame, at + MESSAGE_HEAD + APPEND_FIELDS)
+      for (let k = r.varint(); k > 0; k--) r.take(9)
+      at = r.at
+      continue
+    }
     if (verb >= VOTE && verb <= REPAIRED) raft = true
     else out.push({ verb, flags: frame[at + 1] as number, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len) })
     at += MESSAGE_HEAD + len
   }
   return raft ? out : readFrame(frame).messages
+}
+
+/**
+ * A frame event's body (SHAPES 10.4, kind 1): its link, and its frame; in the pointer form (the
+ * link's bit 31 set, since H4c), the link with the bit clear, and the frame after the list of rows,
+ * its batches left out.
+ */
+const frameEvent = (body: Uint8Array): { link: number, frame: Uint8Array, pointed: boolean } => {
+  const r = new Reader(body)
+  const link = r.u32()
+  if (link < LOCAL) return { link, frame: body.subarray(4), pointed: false }
+  const count = r.varint()
+  r.take(8)
+  for (let k = 1; k < count; k++) r.varint()
+  return { link: link - LOCAL, frame: body.subarray(r.at), pointed: true }
 }
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
@@ -246,9 +272,9 @@ export class Trace {
           const link = r.u32()
           roles.set(link, readHello(ev.body.subarray(4)).role)
         } else if (ev.kind === FRAME) {
-          const link = r.u32()
+          const { link, frame, pointed } = frameEvent(ev.body)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
-          for (const m of messagesOf(ev.body.subarray(4))) {
+          for (const m of messagesOf(frame, pointed)) {
             if (m.verb === ASK) this.#ask(at, link, via, readAsk(m.flags, m.body), raw)
             else if (m.verb === SUB) {
               const sb = readSub(m.body)

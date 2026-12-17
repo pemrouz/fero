@@ -150,6 +150,40 @@ pub enum RowBody {
     },
 }
 
+/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As built at
+/// H4c"): for each type 1 entry of the `APPEND`s of the frame `bytes`, in
+/// the frame's order, the next of `rows` that is that entry's row, of its
+/// group, index, term and batch, written into `list` as a read-back's
+/// chain numbers ([`wire::tape::put_chains`]'s form). How many, or 0 when
+/// an entry has no such row, or the frame holds no batch or does not read.
+pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], list: &mut Vec<u8>) -> u64 {
+    let Ok(f) = wire::frame::read(bytes, wire::frame::CAP) else { return 0 };
+    let mut rest = rows.iter();
+    let (mut count, mut last) = (0u64, 0u64);
+    for m in f.messages().filter(|m| m.verb == wire::frame::APPEND) {
+        let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
+            return 0;
+        };
+        let group = a.fields.head.group;
+        for e in a.entries() {
+            let Some(batch) = e.batch else { continue };
+            let row = rest.find(|r| {
+                r.group == group
+                    && matches!(&r.body, RowBody::Entry { index, term, batch: b }
+                        if *index == e.index && *term == e.term && b.as_slice() == batch)
+            });
+            let Some(row) = row else { return 0 };
+            if count == 0 {
+                wire::num::put_u64(list, row.chain);
+            } else {
+                wire::num::put_varint(list, row.chain - last);
+            }
+            (count, last) = (count + 1, row.chain);
+        }
+    }
+    count
+}
+
 /// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs",
 /// as fixed at H4b's review): the entries of a group from `first` to
 /// `last`, for a voter that waits on entries below the floor. The reader

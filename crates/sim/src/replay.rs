@@ -354,6 +354,8 @@ fn replay_life(
     let mut boot: Vec<kernel::Row>;
     let mut back: Vec<Entry<'_>>;
     let mut chains: Vec<u64> = Vec::new();
+    // A frame in its pointer form, put back whole from the life's view.
+    let mut whole: Vec<u8> = Vec::new();
     let mut copies = Copies::default();
     if o.inside && matches!(view, Some(View::Sent(_))) {
         copies.index(rows);
@@ -376,6 +378,15 @@ fn replay_life(
         n += 1;
         let input = match ev {
             Event::Frame { link, frame } => NodeIn::Frame { link, bytes: frame },
+            // Kind 1's pointer form (R12, since H4c): each batch put back
+            // from the row the list names, as the life's view holds it.
+            Event::Pointed { link, rows: list, frame, .. } => {
+                whole.clear();
+                let batch = |c: u64| row_at(rows, c, n).ok().and_then(batch_of);
+                tape::put_back(frame, list, batch, &mut whole)
+                    .map_err(|b| format!("input {n}: a frame's pointer form does not put back whole: {b:?}"))?;
+                NodeIn::Frame { link, bytes: &whole }
+            }
             Event::Tick { steady_ns, wall_ms } => NodeIn::Tick { steady_ns, wall_ms },
             Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
             Event::LinkDown { link } => NodeIn::LinkDown { link },
