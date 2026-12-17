@@ -604,6 +604,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // pinned as turning no table red, and bites in a switched copy of
     // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L, pick 7).
     let unfed: [&str; 2] = ["client-sessions.5", "client-sessions.9"];
+    // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md 2.6,
+    // "Before H4c's switch"): no world of the simulator fills a batch near
+    // 1 MiB, so it is pinned as turning no table red, and bites in a
+    // switched copy of `tests/raft_door.rs` instead (rows D27 to D29).
+    let unfilled: [&str; 1] = ["links.4"];
     let pinned: [(&str, &[&str]); 36] = [
         (
             "batch-checksum.1",
@@ -966,10 +971,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ids.sort();
     ids.dedup();
     let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
-    named.extend(node_only.iter().chain(&unfed).map(|id| (*id).to_string()));
+    named.extend(node_only.iter().chain(&unfed).chain(&unfilled).map(|id| (*id).to_string()));
     named.sort();
     assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
-    for id in node_only.iter().chain(&unfed) {
+    for id in node_only.iter().chain(&unfed).chain(&unfilled) {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(1), "{out}");
         assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 37\n")), "{id}: {out}");
