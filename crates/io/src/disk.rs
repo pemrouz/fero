@@ -79,6 +79,14 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error.
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()>;
+    /// One positioned write of `bytes` at `at`, which may be short: gives
+    /// how many bytes it wrote (`pwrite`). The journal's own loop writes
+    /// again from where it stopped (`journal.6`; SHELL 2.5, "As built at
+    /// H3").
+    ///
+    /// # Errors
+    /// The system's error (`StorageFull` on a full disk).
+    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize>;
     /// Flushes the file's bytes to the disk (`fdatasync`).
     ///
     /// # Errors
@@ -232,6 +240,10 @@ impl Disk for RealDisk {
         h.file.write_all_at(bytes, at)
     }
 
+    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
+        h.file.write_at(bytes, at)
+    }
+
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
         h.file.sync_data()
     }
@@ -357,6 +369,22 @@ mod tests {
         assert_eq!(d.read_all(&r).unwrap(), b"hello\0\0\0\0\0world");
         assert_eq!(d.read_small(&p).unwrap().len(), 15);
         assert_eq!(h.path(), p.as_path());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A flush through a handle opened to read only passes: `fdatasync`
+    /// needs an open file of any mode (SHELL 2.5, "As built at H3").
+    #[test]
+    fn a_flush_through_a_read_only_handle_passes() {
+        let d = RealDisk;
+        let dir = scratch();
+        let p = dir.join("seg");
+        let w = d.create_new(&p).unwrap();
+        assert_eq!(d.write_at(&w, 0, b"rows").unwrap(), 4);
+        let r = d.open_read(&p).unwrap();
+        d.sync_data(&r).unwrap();
+        d.sync_all(&r).unwrap();
+        assert_eq!(d.read_all(&r).unwrap(), b"rows");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -34,7 +34,7 @@ use wire::{journal, Reader};
 
 use crate::clock;
 use crate::disk::{Disk, Handle};
-use crate::lease::{self, Dials, Error, Lease, Me, OnLost};
+use crate::lease::{self, Dials, Error, Lease, Look, Me, OnLost};
 
 /// What an open needs from its caller.
 #[derive(Clone, Debug)]
@@ -58,12 +58,12 @@ pub struct Opened {
 
 /// A journal segment's chain number, from its name in the folder of epoch
 /// `k` (`journal-<k>-<chain>`).
-fn chain_of(name: &str, k: u64) -> Option<u64> {
+pub(crate) fn chain_of(name: &str, k: u64) -> Option<u64> {
     name.strip_prefix(&format!("journal-{k}-"))?.parse().ok()
 }
 
 /// The journal segments of the folder of epoch `k`, in chain order.
-fn segments(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<String>> {
+pub(crate) fn segments(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<String>> {
     let mut found: Vec<(u64, String)> =
         disk.list(folder)?.into_iter().filter_map(|n| chain_of(&n, k).map(|c| (c, n))).collect();
     found.sort_unstable();
@@ -289,11 +289,22 @@ impl Life {
     /// # Errors
     /// `InvalidInput` for a name of another epoch; the disk's error.
     pub fn create(&self, name: &str) -> io::Result<Handle> {
-        if !rule!("dir-lease.14", carries(name, self.epoch), off = true) {
-            let why = format!("{name} does not carry this life's epoch, {}", self.epoch);
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
-        }
-        self.disk.create_new(&self.folder.join(name))
+        self.files().create(name)
+    }
+
+    /// This life's folder for another thread (the journal's, the segment
+    /// maker's): it makes and names only files of this life's epoch.
+    #[must_use]
+    pub fn files(&self) -> Files {
+        Files { disk: Arc::clone(&self.disk), folder: self.folder.clone(), epoch: self.epoch, member: self.member }
+    }
+
+    /// A look at the lock for another thread ([`Lease::look`]).
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn look(&self) -> io::Result<Look> {
+        self.lease.look()
     }
 
     /// Rolls the file `old` of this folder to its first `keep` bytes: a new
@@ -334,6 +345,106 @@ impl Life {
     /// The disk's error.
     pub fn release(self) -> io::Result<bool> {
         self.lease.release()
+    }
+}
+
+/// This life's folder, as a thread other than the open's holds it: it
+/// makes, renames and flushes only names that carry this life's epoch
+/// (`.14`).
+#[derive(Clone, Debug)]
+pub struct Files {
+    disk: Arc<dyn Disk>,
+    folder: PathBuf,
+    epoch: u64,
+    member: [u8; 16],
+}
+
+impl Files {
+    /// This life's epoch.
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The dir's member id.
+    #[must_use]
+    pub const fn member(&self) -> [u8; 16] {
+        self.member
+    }
+
+    /// The folder, `e<epoch>/`.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The disk.
+    #[must_use]
+    pub fn disk(&self) -> &dyn Disk {
+        &*self.disk
+    }
+
+    /// The disk, shared.
+    #[must_use]
+    pub fn shared_disk(&self) -> Arc<dyn Disk> {
+        Arc::clone(&self.disk)
+    }
+
+    /// Whether a name is one this life may make: it carries the epoch.
+    fn own(&self, name: &str) -> io::Result<()> {
+        if !rule!("dir-lease.14", carries(name, self.epoch), off = true) {
+            let why = format!("{name} does not carry this life's epoch, {}", self.epoch);
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
+        Ok(())
+    }
+
+    /// Makes a new file in this life's folder (`.14`, as [`Life::create`]).
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name of another epoch; the disk's error.
+    pub fn create(&self, name: &str) -> io::Result<Handle> {
+        self.own(name)?;
+        self.disk.create_new(&self.folder.join(name))
+    }
+
+    /// Renames one of this life's files to another name of this life.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name of another epoch; the disk's error.
+    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        self.own(from)?;
+        self.own(to)?;
+        self.disk.rename(&self.folder.join(from), &self.folder.join(to))
+    }
+
+    /// Flushes the folder's names.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn sync(&self) -> io::Result<()> {
+        self.disk.sync_dir(&self.folder)
+    }
+
+    /// The names in the folder, sorted.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn list(&self) -> io::Result<Vec<String>> {
+        self.disk.list(&self.folder)
+    }
+
+    /// Opens one of this life's files to read only.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name of another epoch or with a `/`; the
+    /// disk's error.
+    pub fn open_read(&self, name: &str) -> io::Result<Handle> {
+        if name.contains('/') {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{name} is no name of a folder")));
+        }
+        self.own(name)?;
+        self.disk.open_read(&self.folder.join(name))
     }
 }
 
@@ -420,6 +531,23 @@ impl Retired {
     /// file made after the open took the sizes.
     fn limit(&self, name: &str) -> Option<u64> {
         Some(self.limits.get(name).copied().unwrap_or(0))
+    }
+
+    /// How far a file may be read (`.17`): its limit, as [`Retired::read_at`]
+    /// keeps to it.
+    #[must_use]
+    pub fn limit_of(&self, f: &RetiredFile) -> u64 {
+        self.limit(&f.name).unwrap_or(0)
+    }
+
+    /// Flushes a file of the folder through its read-only handle
+    /// (`fdatasync` needs only an open file): boot flushes each segment it
+    /// read before it hands out a row (SHELL 2.5 step 3, "As built at H3").
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn flush(&self, f: &RetiredFile) -> io::Result<()> {
+        self.disk.sync_data(&f.handle)
     }
 
     /// Reads at `at` into `buf`, never past the file's limit; gives how

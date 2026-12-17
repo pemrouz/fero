@@ -31,6 +31,13 @@ impl Refused {
         Refused { name: "dir-held", code: 122, why }
     }
 
+    /// `disk-full` (71): the disk has no room for the next journal segment
+    /// (`journal.18`, SHELL 2.3).
+    #[must_use]
+    pub fn disk_full(why: String) -> Self {
+        Refused { name: "disk-full", code: 71, why }
+    }
+
     /// Stops the process on this refusal: its sentence on the error stream,
     /// and its code as the exit status.
     pub fn stop(&self) -> ! {

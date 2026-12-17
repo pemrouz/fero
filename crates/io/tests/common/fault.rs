@@ -14,7 +14,15 @@
 //!   made, linked, moved or removed, a folder made) that no flush of its
 //!   folder covered is lost; a cut may keep the removals and lose the rest,
 //!   the worst order a filesystem may give;
-//! - steps a process's clock: its touches carry a time this far behind.
+//! - steps a process's clock: its touches carry a time this far behind;
+//! - (from H3, SHELL 2.5, "As built at H3") fails a flush, which drops the
+//!   file's bytes not yet flushed, as Linux may, so a flush tried again
+//!   passes and lies; writes short; has room for so many bytes more, past
+//!   which a write is short and then fails "no space", and a reserve fails;
+//!   and shares what was flushed among the processes of one machine
+//!   ([`FaultDisk::after`]), so a power cut ([`FaultDisk::power_cut_now`])
+//!   loses what no process of the machine flushed, across lives, and a
+//!   flush through any handle, a read-only one too, flushes the file.
 //!
 //! A name in a pause, a crash or a cut matches a file's name whole, or,
 //! ending in `*`, its start. A cut follows only what its own process did,
@@ -42,6 +50,7 @@ pub enum Op {
     ReadAt,
     ReadAll,
     WriteAllAt,
+    WriteAt,
     SyncData,
     SyncAll,
     Reserve,
@@ -246,6 +255,24 @@ struct Durable {
     kept: u64,
 }
 
+impl Durable {
+    fn new() -> Durable {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let stash = std::env::temp_dir().join(format!("io-fault-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&stash);
+        fs::create_dir_all(&stash).unwrap();
+        Durable {
+            flushed: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            names: Vec::new(),
+            seen: BTreeSet::new(),
+            stash,
+            kept: 0,
+        }
+    }
+}
+
 /// The folder a path is in.
 fn parent(path: &Path) -> PathBuf {
     path.parent().map(Path::to_path_buf).unwrap_or_default()
@@ -264,16 +291,41 @@ pub struct FaultDisk {
     behind: AtomicU64,
     cut: Mutex<Option<(Op, String, When, Keep)>>,
     cut_after: Mutex<Option<(ThreadId, Keep)>>,
-    durable: Mutex<Option<Durable>>,
+    /// What was flushed, shared by the processes of one machine.
+    durable: Arc<Mutex<Option<Durable>>>,
+    /// A flush that fails next, by name.
+    fail_flush: Mutex<Option<String>>,
+    /// A write that is short next, by name, and the bytes it writes.
+    short: Mutex<Option<(String, usize)>>,
+    /// The disk's room left, in bytes, when planted.
+    room: Mutex<Option<u64>>,
+    /// Touches land nowhere: a holder paused past its lease, whose
+    /// threads may still wake.
+    quiet: AtomicBool,
 }
 
 fn crashed() -> io::Error {
     io::Error::other("a planted crash")
 }
 
+/// The disk's "no space", as Linux gives it.
+fn no_space() -> io::Error {
+    io::Error::from_raw_os_error(Errno::ENOSPC as i32)
+}
+
 impl FaultDisk {
     /// A process of `world`, running.
     pub fn new(who: Who, world: &Arc<World>) -> Arc<FaultDisk> {
+        FaultDisk::on(who, world, Arc::new(Mutex::new(None)))
+    }
+
+    /// The next process of the machine `before` runs on: it shares that
+    /// one's world and what was flushed, so a power cut follows both.
+    pub fn after(before: &FaultDisk, who: Who) -> Arc<FaultDisk> {
+        FaultDisk::on(who, &before.world, Arc::clone(&before.durable))
+    }
+
+    fn on(who: Who, world: &Arc<World>, durable: Arc<Mutex<Option<Durable>>>) -> Arc<FaultDisk> {
         world.run(who.pid, who.start);
         Arc::new(FaultDisk {
             real: RealDisk,
@@ -286,8 +338,64 @@ impl FaultDisk {
             behind: AtomicU64::new(0),
             cut: Mutex::new(None),
             cut_after: Mutex::new(None),
-            durable: Mutex::new(None),
+            durable,
+            fail_flush: Mutex::new(None),
+            short: Mutex::new(None),
+            room: Mutex::new(None),
+            quiet: AtomicBool::new(false),
         })
+    }
+
+    /// Follows what is flushed from now on, with no cut planted, for a
+    /// later cut, a failed flush or a power cut of the machine.
+    pub fn track(&self) {
+        let mut d = lock(&self.durable);
+        if d.is_none() {
+            *d = Some(Durable::new());
+        }
+    }
+
+    /// The machine's power goes now, between calls: what no process of it
+    /// flushed is lost, and this process stops as at a crash.
+    pub fn power_cut_now(&self, keep: Keep) {
+        self.power_cut(keep);
+    }
+
+    /// The next flush of a file whose name matches fails, and the file's
+    /// bytes not flushed are dropped (`journal.12`'s worst case).
+    pub fn fail_flush(&self, name: &str) {
+        self.track();
+        *lock(&self.fail_flush) = Some(name.into());
+    }
+
+    /// The next `write_at` on a name that matches writes `n` bytes at most.
+    pub fn short_write(&self, name: &str, n: usize) {
+        *lock(&self.short) = Some((name.into(), n));
+    }
+
+    /// From now on the process's touches land nowhere, as a holder's
+    /// paused past its lease: its other calls still run.
+    pub fn quiet_touches(&self) {
+        self.quiet.store(true, Ordering::Release);
+    }
+
+    /// The disk has room for `bytes` more: a file grown past it fails "no
+    /// space" (a write first writes what fits, short).
+    pub fn room(&self, bytes: u64) {
+        *lock(&self.room) = Some(bytes);
+    }
+
+    /// How many of `len` bytes at `at` fit in the room, which they take;
+    /// `None` when no room is planted.
+    fn fit(&self, h: &Handle, at: u64, len: usize) -> io::Result<usize> {
+        let mut room = lock(&self.room);
+        let Some(left) = *room else { return Ok(len) };
+        let size = self.real.size(h)?;
+        let len64 = u64::try_from(len).unwrap_or(u64::MAX);
+        let growth = (at + len64).saturating_sub(size);
+        let cut = growth.saturating_sub(left);
+        *room = Some(left.saturating_sub(growth));
+        Ok(usize::try_from(len64 - cut.min(len64)).unwrap_or(len))
     }
 
     /// Cuts the power just before the next call `op` on a name that
@@ -303,19 +411,7 @@ impl FaultDisk {
     }
 
     fn plant_cut(&self, op: Op, name: &str, when: When, keep: Keep) {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let stash = std::env::temp_dir().join(format!("io-fault-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&stash);
-        fs::create_dir_all(&stash).unwrap();
-        *lock(&self.durable) = Some(Durable {
-            flushed: BTreeMap::new(),
-            dirty: BTreeSet::new(),
-            names: Vec::new(),
-            seen: BTreeSet::new(),
-            stash,
-            kept: 0,
-        });
+        self.track();
         *lock(&self.cut) = Some((op, name.into(), when, keep));
     }
 
@@ -334,7 +430,20 @@ impl FaultDisk {
                 Undo::Back { from, to } => fs::rename(from, to),
             };
         }
+        // A folder seen may have been renamed since (a live folder
+        // retired), so its neighbours are looked in too.
+        let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
         for folder in &d.seen {
+            folders.insert(folder.clone());
+            for near in [Some(folder.as_path()), folder.parent()].into_iter().flatten() {
+                for e in fs::read_dir(near).into_iter().flatten().flatten() {
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        folders.insert(e.path());
+                    }
+                }
+            }
+        }
+        for folder in &folders {
             let Ok(entries) = fs::read_dir(folder) else { continue };
             for e in entries.flatten() {
                 let Ok(id) = self.real.file_id_of(&e.path()) else { continue };
@@ -386,6 +495,35 @@ impl FaultDisk {
             d.flushed.insert(id, now);
             d.dirty.remove(&id);
         });
+        Ok(())
+    }
+
+    /// Whether this flush is the one planted to fail; it is used up.
+    fn failing(&self, h: &Handle) -> bool {
+        let mut f = lock(&self.fail_flush);
+        if f.as_ref().is_some_and(|name| matches(h.path(), name)) {
+            *f = None;
+            return true;
+        }
+        false
+    }
+
+    /// A failed flush: the file's bytes not flushed go back to the last
+    /// flush, and the file counts as flushed, so a flush tried again
+    /// passes over nothing.
+    fn drop_unflushed(&self, h: &Handle) -> io::Result<()> {
+        let id = self.real.file_id(h)?;
+        let back = {
+            let d = lock(&self.durable);
+            d.as_ref().filter(|d| d.dirty.contains(&id)).map(|d| d.flushed.get(&id).cloned().unwrap_or_default())
+        };
+        if let Some(bytes) = back {
+            self.real.cut(h, 0)?;
+            self.real.write_all_at(h, 0, &bytes)?;
+            self.follow(|d| {
+                d.dirty.remove(&id);
+            });
+        }
         Ok(())
     }
 
@@ -532,11 +670,35 @@ impl Disk for FaultDisk {
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
         self.enter(Op::WriteAllAt, h.path())?;
         self.writing(h)?;
-        self.leave(self.real.write_all_at(h, at, bytes))
+        let fits = self.fit(h, at, bytes.len())?;
+        let r = self.real.write_all_at(h, at, bytes.get(..fits).unwrap_or_default());
+        self.leave(r.and_then(|()| if fits < bytes.len() { Err(no_space()) } else { Ok(()) }))
+    }
+
+    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
+        self.enter(Op::WriteAt, h.path())?;
+        self.writing(h)?;
+        let mut n = self.fit(h, at, bytes.len())?;
+        {
+            let mut short = lock(&self.short);
+            if let Some((_, most)) = short.as_ref().filter(|(name, _)| matches(h.path(), name)) {
+                n = n.min(*most);
+                *short = None;
+            }
+        }
+        if n == 0 && !bytes.is_empty() {
+            return self.leave(Err(no_space()));
+        }
+        let r = self.real.write_at(h, at, bytes.get(..n).unwrap_or_default());
+        self.leave(r)
     }
 
     fn sync_data(&self, h: &Handle) -> io::Result<()> {
         self.enter(Op::SyncData, h.path())?;
+        if self.failing(h) {
+            let r = self.drop_unflushed(h).and_then(|()| Err(io::Error::from_raw_os_error(Errno::EIO as i32)));
+            return self.leave(r);
+        }
         let r = self.real.sync_data(h).and_then(|()| self.flushed(h));
         self.leave(r)
     }
@@ -550,6 +712,17 @@ impl Disk for FaultDisk {
     fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
         self.enter(Op::Reserve, h.path())?;
         self.writing(h)?;
+        {
+            let mut room = lock(&self.room);
+            if let Some(left) = *room {
+                let growth = len.saturating_sub(self.real.size(h)?);
+                if growth > left {
+                    drop(room);
+                    return self.leave(Err(no_space()));
+                }
+                *room = Some(left - growth);
+            }
+        }
         self.leave(self.real.reserve(h, len))
     }
 
@@ -576,6 +749,9 @@ impl Disk for FaultDisk {
 
     fn set_modified_ns(&self, h: &Handle, ns: u64) -> io::Result<()> {
         self.enter(Op::SetModified, h.path())?;
+        if self.quiet.load(Ordering::Acquire) {
+            return self.leave(Ok(()));
+        }
         self.leave(self.real.set_modified_ns(h, ns.saturating_sub(self.behind.load(Ordering::Acquire))))
     }
 
@@ -683,6 +859,11 @@ impl Disk for FaultDisk {
 
 impl Drop for FaultDisk {
     fn drop(&mut self) {
+        // What was flushed is the machine's: the last process of it to go
+        // takes it away.
+        if Arc::strong_count(&self.durable) > 1 {
+            return;
+        }
         if let Some(d) = lock(&self.durable).take() {
             let _ = fs::remove_dir_all(&d.stash);
         }

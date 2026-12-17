@@ -791,6 +791,25 @@ impl Inner {
     }
 }
 
+/// A look at the lock: the file this process linked onto `lock`, by its
+/// device and inode, read from the name by one `stat` call.
+#[derive(Clone, Debug)]
+pub struct Look {
+    disk: Arc<dyn Disk>,
+    lock: PathBuf,
+    id: FileId,
+}
+
+impl Look {
+    /// Whether `lock` still names this process's file. A lock that names
+    /// another file or none, and a look that fails, say no: a mark is
+    /// posted only when this life surely still held the dir.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.disk.file_id_of(&self.lock).is_ok_and(|id| id == self.id)
+    }
+}
+
 /// A held lock with its lease thread, which touches it (`.7`).
 #[derive(Debug)]
 pub struct Lease {
@@ -864,6 +883,18 @@ impl Lease {
     #[must_use]
     pub fn record_line(&self) -> &str {
         &self.inner.held.line
+    }
+
+    /// A look at the lock for another thread: whether `lock` still names
+    /// the file this process linked there (SHELL 2.5, "As built at H3": the
+    /// journal thread looks after each flush, before its mark).
+    ///
+    /// # Errors
+    /// The disk's error, when the held file's id cannot be read.
+    pub fn look(&self) -> io::Result<Look> {
+        let i = &self.inner;
+        let id = i.disk.file_id(&i.held.handle)?;
+        Ok(Look { disk: Arc::clone(&i.disk), lock: i.held.lock.clone(), id })
     }
 
     /// One touch, as the lease thread makes it; for a loop with no lease
