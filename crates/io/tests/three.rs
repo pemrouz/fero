@@ -112,6 +112,16 @@ impl Proc {
         last.starts_with("lead").then_some(term)
     }
 
+    /// Whether this copy's last word on group `g` is that it leads it.
+    fn leads(&self, g: u8) -> bool {
+        let (lead, follow) = (format!("lead {g} "), format!("follow {g} "));
+        self.lines()
+            .iter()
+            .rev()
+            .find(|l| l.starts_with(&lead) || l.starts_with(&follow))
+            .is_some_and(|l| l.starts_with("lead"))
+    }
+
     /// The last `at` line: applied and commit of group 0, then of group 1.
     fn at(&self) -> [u64; 4] {
         let lines = self.lines();
@@ -374,6 +384,27 @@ fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
             tokens(stream, batches).get(&last).copied().unwrap_or(0)
         })
         .collect()
+}
+
+/// `FERO_BARE_LEAD` (spec/SHELL.md 5.5, "The server pins"): both groups'
+/// leaders go to the server it names, whichever copies won the elections;
+/// two targets, so chance alone passes one in some 80 runs.
+#[test]
+fn both_leaders_go_to_the_server_the_switch_names() {
+    for k in [1usize, 2] {
+        let hosts = ports(3);
+        let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+        let lead = k.to_string();
+        let env = [("FERO_BARE_LEAD", lead.as_str())];
+        let procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
+        assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+        assert!(until(|| procs[k].leads(0) && procs[k].leads(1)), "server {k} leads both groups");
+        let others = (0..3).filter(|&i| i != k);
+        assert!(until(|| others.clone().all(|i| !procs[i].leads(0) && !procs[i].leads(1))), "no other leads");
+        for p in procs {
+            assert!(p.stop(), "a clean stop");
+        }
+    }
 }
 
 #[test]

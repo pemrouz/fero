@@ -24,7 +24,9 @@
 //! it (a restart after a kill waits out the rest of the dead holder's
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
 //! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_LISTEN=1`, the
-//! listen call on, whole rows, for the hop's fourth case.
+//! listen call on, whole rows, for the hop's fourth case;
+//! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
+//! the transfer's test setting (spec/SHELL.md 5.5, "The server pins").
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -204,7 +206,12 @@ mod linux {
             }),
             journal: journal::Dials::SHELL,
             links: links::Dials::default(),
-            raft: kernel::Dials::default(),
+            raft: kernel::Dials {
+                transfer: switch("FERO_BARE_LEAD")
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .map(|k| (kernel::Dials::EVERY_GROUP, k)),
+                ..kernel::Dials::default()
+            },
             flow: kernel::flow::Dials::default(),
             run: Loop::SHELL,
             wake: Some(thread::current()),
