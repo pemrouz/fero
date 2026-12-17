@@ -1,0 +1,291 @@
+//! Raft's messages to and from SHAPES 7.4's verbs (spec/SHELL.md 2.6 and
+//! 3.2, as built at H4a and H4b), and the read of a member's verb under
+//! `links.7`'s bound.
+//!
+//! Each message Raft sends a peer has one verb: a vote or a pre-vote is a
+//! `VOTE` (flag bit 1 for a transfer's, etcd's `CampaignTransfer` context),
+//! their answers `VOTED`; entries, a heartbeat and a read index asked of
+//! the leader are an `APPEND`, their answers an `APPENDED`; a transfer's
+//! last step is `TIMEOUT-NOW`. A field etcd leaves at zero is written as
+//! zero and read back as absent, as protobuf reads it. A message with no
+//! verb is never sent: the storage never gives a snapshot in slice 1, so
+//! Raft sends no `MsgSnap`; proposals are not forwarded; and a follower's
+//! `MsgTransferLeader` to its leader is dropped (only a test starts a
+//! transfer, on the leader, 2.6).
+
+use alloc::vec::Vec;
+
+use raft::raftpb as pb;
+use rule::rule;
+use wire::raft::{self as verbs, AppendHead, Appended, Head, Kind, Raft as Verb, Vote, Voted};
+use wire::tape::Group;
+use wire::Refused;
+
+/// etcd's context on a vote a transfer starts (`campaignTransfer`).
+const TRANSFER: &[u8] = b"CampaignTransfer";
+
+/// A field that is zero, as protobuf reads it: absent.
+fn some(v: u64) -> Option<u64> {
+    (v != 0).then_some(v)
+}
+
+/// A context's bytes, if any: present and not empty.
+fn context(c: Option<&Vec<u8>>) -> Option<&[u8]> {
+    c.map(Vec::as_slice).filter(|c| !c.is_empty())
+}
+
+/// The read index's context, the data of its one entry.
+fn read_context(m: &pb::Message) -> Option<&[u8]> {
+    m.entries.first().and_then(|e| e.data.as_deref()).filter(|c| !c.is_empty())
+}
+
+/// Writes `m`, a message to a peer about `group`, as its verb at the end of
+/// `out`. Gives whether it had one: a message with no verb writes nothing.
+///
+/// # Panics
+/// On an entry of a type other than etcd's normal one: slice 1 proposes no
+/// member change (2.6).
+pub(crate) fn put(out: &mut Vec<u8>, group: Group, m: &pb::Message) -> bool {
+    let head = Head { group, from: m.get_from(), to: m.get_to(), term: m.get_term() };
+    let t = m.get_type();
+    let done = match t {
+        pb::MsgVote | pb::MsgPreVote => verbs::put_vote(
+            out,
+            &Vote {
+                head,
+                last_term: m.get_log_term(),
+                last_index: m.get_index(),
+                pre: t == pb::MsgPreVote,
+                transfer: m.context.as_deref() == Some(TRANSFER),
+            },
+        ),
+        pb::MsgVoteResp | pb::MsgPreVoteResp => {
+            verbs::put_voted(out, &Voted { head, pre: t == pb::MsgPreVoteResp, refused: m.get_reject() })
+        }
+        pb::MsgApp | pb::MsgHeartbeat | pb::MsgReadIndex => {
+            let (kind, ctx) = match t {
+                pb::MsgApp => (Kind::Entries, None),
+                pb::MsgHeartbeat => (Kind::Heartbeat, context(m.context.as_ref())),
+                _ => (Kind::ReadIndex, read_context(m)),
+            };
+            let a = AppendHead {
+                head,
+                prev_term: m.get_log_term(),
+                prev_index: m.get_index(),
+                commit: m.get_commit(),
+                kind,
+                context: ctx,
+            };
+            let entries: &[pb::Entry] = if kind == Kind::Entries { &m.entries } else { &[] };
+            let at = verbs::begin_append(out, &a, wire::num::len64(entries));
+            for e in entries {
+                assert!(
+                    e.get_type() == pb::EntryNormal,
+                    "kernel: slice 1 proposes no member change (spec/SHELL.md 2.6)"
+                );
+                verbs::put_entry(out, e.get_term(), e.data.as_deref().filter(|d| !d.is_empty()));
+            }
+            verbs::end_append(out, at, &a)
+        }
+        pb::MsgAppResp | pb::MsgHeartbeatResp | pb::MsgReadIndexResp => {
+            let (kind, ctx) = match t {
+                pb::MsgAppResp => (Kind::Entries, None),
+                pb::MsgHeartbeatResp => (Kind::Heartbeat, context(m.context.as_ref())),
+                _ => (Kind::ReadIndex, read_context(m)),
+            };
+            verbs::put_appended(
+                out,
+                &Appended {
+                    head,
+                    index: m.get_index(),
+                    hint_index: m.get_reject_hint(),
+                    hint_term: m.get_log_term(),
+                    kind,
+                    refused: kind == Kind::Entries && m.get_reject(),
+                    context: ctx,
+                },
+            )
+        }
+        pb::MsgTimeoutNow => verbs::put_timeout_now(out, &head),
+        _ => return false,
+    };
+    done.expect("kernel: a Raft message's body fits a message (2^32 bytes)");
+    true
+}
+
+/// The bound `links.7` gives a peer's terms and indexes: 2^62 - 1. Off,
+/// the reader is given none.
+pub(crate) fn bound() -> u64 {
+    rule!("links.7", verbs::MOST, off = u64::MAX)
+}
+
+/// Reads a member's Raft verb under `links.7`'s bound: its group and the
+/// message Raft steps. A term or an index at or past 2^62 is refused
+/// (`RaftTooBig`), so it closes the link and never reaches Raft.
+///
+/// # Errors
+/// The refusal of `wire`'s reader.
+pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Message), Refused> {
+    let v = verbs::read(verb, flags, body, bound())?;
+    let h = v.head();
+    let mut m = pb::Message { to: some(h.to), from: some(h.from), term: some(h.term), ..Default::default() };
+    let text = |c: Option<&[u8]>| c.map(<[u8]>::to_vec);
+    match v {
+        Verb::Vote(x) => {
+            m.r#type = Some(if x.pre { pb::MsgPreVote } else { pb::MsgVote });
+            m.log_term = some(x.last_term);
+            m.index = some(x.last_index);
+            m.context = x.transfer.then(|| TRANSFER.to_vec());
+        }
+        Verb::Voted(x) => {
+            m.r#type = Some(if x.pre { pb::MsgPreVoteResp } else { pb::MsgVoteResp });
+            m.reject = x.refused.then_some(true);
+        }
+        Verb::Append(x) => {
+            let f = x.fields;
+            m.log_term = some(f.prev_term);
+            m.index = some(f.prev_index);
+            m.commit = some(f.commit);
+            match f.kind {
+                Kind::Entries => {
+                    m.r#type = Some(pb::MsgApp);
+                    m.entries = x
+                        .entries()
+                        .map(|e| pb::Entry {
+                            term: some(e.term),
+                            index: some(e.index),
+                            r#type: None,
+                            data: e.batch.map(<[u8]>::to_vec),
+                        })
+                        .collect();
+                }
+                Kind::Heartbeat => {
+                    m.r#type = Some(pb::MsgHeartbeat);
+                    m.context = text(f.context);
+                }
+                Kind::ReadIndex => {
+                    m.r#type = Some(pb::MsgReadIndex);
+                    m.entries = alloc::vec![pb::Entry { data: text(f.context), ..Default::default() }];
+                }
+            }
+        }
+        Verb::Appended(x) => {
+            m.index = some(x.index);
+            m.reject_hint = some(x.hint_index);
+            m.log_term = some(x.hint_term);
+            match x.kind {
+                Kind::Entries => {
+                    m.r#type = Some(pb::MsgAppResp);
+                    m.reject = x.refused.then_some(true);
+                }
+                Kind::Heartbeat => {
+                    m.r#type = Some(pb::MsgHeartbeatResp);
+                    m.context = text(x.context);
+                }
+                Kind::ReadIndex => {
+                    m.r#type = Some(pb::MsgReadIndexResp);
+                    m.entries = alloc::vec![pb::Entry { data: text(x.context), ..Default::default() }];
+                }
+            }
+        }
+        Verb::TimeoutNow(_) => m.r#type = Some(pb::MsgTimeoutNow),
+    }
+    Ok((h.group, m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{put, read, TRANSFER};
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use raft::raftpb as pb;
+    use wire::num::Reader;
+    use wire::tape::Group;
+
+    const G: Group = Group { resource: [7; 16], group: 1 };
+
+    fn msg(t: pb::MessageType) -> pb::Message {
+        pb::Message { r#type: Some(t), from: Some(11), to: Some(22), term: Some(5), ..Default::default() }
+    }
+
+    fn entry(term: u64, index: u64, data: Option<&[u8]>) -> pb::Entry {
+        pb::Entry { term: Some(term), index: Some(index), r#type: None, data: data.map(<[u8]>::to_vec) }
+    }
+
+    /// Writes `m` as its verb, reads it back, and gives what Raft steps.
+    fn again(m: &pb::Message) -> pb::Message {
+        let mut out = Vec::new();
+        assert!(put(&mut out, G, m), "{m:?} has a verb");
+        let mut r = Reader::new(&out);
+        let w = r.message().unwrap();
+        assert!(r.is_done());
+        let (g, back) = read(w.verb, w.flags, w.body).unwrap();
+        assert_eq!(g, G);
+        back
+    }
+
+    #[test]
+    fn each_message_raft_sends_a_peer_reads_back_as_it_was_sent() {
+        let ctx = b"0123456789abcdef".to_vec();
+        let mut cases = Vec::new();
+        for t in [pb::MsgVote, pb::MsgPreVote] {
+            cases.push(pb::Message { log_term: Some(4), index: Some(300), ..msg(t) });
+            cases.push(pb::Message { log_term: Some(4), index: Some(300), context: Some(TRANSFER.to_vec()), ..msg(t) });
+        }
+        for t in [pb::MsgVoteResp, pb::MsgPreVoteResp] {
+            cases.push(msg(t));
+            cases.push(pb::Message { reject: Some(true), ..msg(t) });
+        }
+        // Entries: a batch, Raft's own empty entry, a batch; and a probe.
+        // A batch's first field is its length (SHAPES 5.3), which the walk
+        // reads; the rest is carried as it comes.
+        let batch = |n: u8, fill: u8| {
+            let mut b = vec![fill; usize::from(n)];
+            b[..4].copy_from_slice(&u32::from(n).to_le_bytes());
+            b
+        };
+        let (one, two) = (batch(60, 9), batch(55, 1));
+        let entries = vec![entry(5, 71, Some(&one)), entry(6, 72, None), entry(6, 73, Some(&two))];
+        cases.push(pb::Message { log_term: Some(5), index: Some(70), commit: Some(69), entries, ..msg(pb::MsgApp) });
+        cases.push(pb::Message { log_term: Some(5), index: Some(70), commit: Some(69), ..msg(pb::MsgApp) });
+        cases.push(pb::Message { commit: Some(69), ..msg(pb::MsgHeartbeat) });
+        cases.push(pb::Message { commit: Some(69), context: Some(ctx.clone()), ..msg(pb::MsgHeartbeat) });
+        let asked = vec![pb::Entry { data: Some(ctx.clone()), ..Default::default() }];
+        cases.push(pb::Message { term: None, entries: asked.clone(), ..msg(pb::MsgReadIndex) });
+        cases.push(pb::Message { index: Some(73), ..msg(pb::MsgAppResp) });
+        cases.push(pb::Message {
+            index: Some(70),
+            reject: Some(true),
+            reject_hint: Some(65),
+            log_term: Some(4),
+            ..msg(pb::MsgAppResp)
+        });
+        cases.push(msg(pb::MsgHeartbeatResp));
+        cases.push(pb::Message { context: Some(ctx.clone()), ..msg(pb::MsgHeartbeatResp) });
+        cases.push(pb::Message { index: Some(69), entries: asked, ..msg(pb::MsgReadIndexResp) });
+        cases.push(msg(pb::MsgTimeoutNow));
+        for m in &cases {
+            assert_eq!(&again(m), m);
+        }
+    }
+
+    #[test]
+    fn a_message_with_no_verb_writes_nothing() {
+        for t in [pb::MsgSnap, pb::MsgProp, pb::MsgTransferLeader, pb::MsgStorageAppend, pb::MsgHup] {
+            let mut out = Vec::new();
+            assert!(!put(&mut out, G, &msg(t)));
+            assert!(out.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_term_or_an_index_at_2_62_is_refused() {
+        let past = 1 << 62;
+        let mut out = Vec::new();
+        assert!(put(&mut out, G, &pb::Message { term: Some(past), ..msg(pb::MsgTimeoutNow) }));
+        let w = Reader::new(&out).message().unwrap();
+        assert_eq!(read(w.verb, w.flags, w.body).map(|_| ()), Err(wire::Refused::RaftTooBig));
+        let at = pb::Message { term: Some(past - 1), ..msg(pb::MsgTimeoutNow) };
+        assert_eq!(again(&at), at);
+    }
+}

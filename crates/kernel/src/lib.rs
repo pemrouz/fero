@@ -139,6 +139,7 @@ pub mod big;
 mod bytelog;
 mod calls;
 pub mod chunks;
+mod consensus;
 pub mod effect;
 mod end;
 mod fold;
