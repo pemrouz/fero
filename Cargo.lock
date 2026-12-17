@@ -32,6 +32,7 @@ dependencies = [
 name = "io"
 version = "0.0.0"
 dependencies = [
+ "kernel",
  "nix",
  "rule",
  "wire",

@@ -20,6 +20,15 @@
 //!   folders, each read only and never past its bound (`dir-lease.2`, `.14`
 //!   to `.18`).
 //!
+//! Step H3, the journal (SHELL 2.3 and 2.5, "As built at H3"):
+//! - `journal`: the journal thread, one stream a process, its rounds,
+//!   flushes and marks (`journal.1`, `.2`, `.6`, `.7`, `.12`);
+//! - `segment`: the segment maker, each segment made at full size before
+//!   it is named (`journal.11`, `.18`);
+//! - `boot`: boot's read of the retired folders, the rows handed to Node
+//!   in tape kind 6's pieces (`journal.3`, `.4`, `.5`, `.8`, `.16`, `.17`);
+//! - `reader`: the journal reader, which answers a reopen's restore.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone. `tests/rules.rs` is its wall.
 
@@ -31,12 +40,20 @@ pub mod start;
 pub use refuse::Refused;
 
 #[cfg(target_os = "linux")]
+pub mod boot;
+#[cfg(target_os = "linux")]
 pub mod clock;
 #[cfg(target_os = "linux")]
 pub mod dir;
 #[cfg(target_os = "linux")]
 pub mod disk;
 #[cfg(target_os = "linux")]
+pub mod journal;
+#[cfg(target_os = "linux")]
 pub mod lease;
 #[cfg(target_os = "linux")]
 pub mod port;
+#[cfg(target_os = "linux")]
+pub mod reader;
+#[cfg(target_os = "linux")]
+pub mod segment;

@@ -18,8 +18,13 @@ switch = ["rule/switch"]
 [dependencies]
 # The rule marker (`dir-lease.*`), free in a build without `switch`.
 rule = { path = "../rule" }
-# The boot record's bytes (SHAPES 6.2) and the journal's file header.
+# The boot record's bytes (SHAPES 6.2), the journal's file header, its
+# segments and rows (6.3, 6.6).
 wire = { path = "../wire" }
+# Node's rows and restores (spec/SHELL.md 1.1; 2.5, "As built at H3"): the
+# journal takes Node's rows as a step gives them, and boot and the reader
+# hand back the rows a `Boot` input holds. In-repo, no I/O, no std.
+kernel = { path = "../kernel" }
 
 # Linux only (spec/SHELL.md 0, pick 2): off Linux the crate is its start
 # check alone, which refuses `no-server-here`, and it takes no outside

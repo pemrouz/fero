@@ -87,7 +87,7 @@ const HIDING_WORDS: &[&str] = &["include", "include_bytes", "include_str"];
 
 /// The crate's dependencies: a name, and whether it is an outside crate
 /// (and so in the Linux table alone).
-const DEPS: &[(&str, bool)] = &[("nix", true), ("rule", false), ("wire", false)];
+const DEPS: &[(&str, bool)] = &[("kernel", false), ("nix", true), ("rule", false), ("wire", false)];
 
 /// The modules the root may have off Linux.
 const EVERYWHERE: &[&str] = &["refuse", "start"];
@@ -413,7 +413,7 @@ fn the_checks_can_fail() {
     assert!(names(&code_of("let s = r#\"a \" // b\"#; unsafe {}"), "unsafe"));
     assert!(!names("try_recv", "recv"));
 
-    let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\n\n[dev-dependencies]\nx = \"1\"\n";
+    let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\nkernel = { path = \"../kernel\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\n\n[dev-dependencies]\nx = \"1\"\n";
     assert_eq!(manifest(toml), Vec::<String>::new());
     for (bad, why) in [
         ("[dependencies]\nnix = \"1\"\n", "not in the Linux table"),

@@ -1,6 +1,6 @@
 //! Each of `io`'s rule markers bites (spec/SHELL.md 5.4, gate 2): with the
-//! rule switched off, the rows of the lease table that name it go red, and
-//! with every rule on they are green.
+//! rule switched off, the rows of the lease, journal and boot tables that
+//! name it go red, and with every rule on they are green.
 //!
 //! The switch is one number for the whole process, so this binary has one
 //! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
@@ -50,6 +50,22 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.17", "zombie_extending_a_segment_moves_no_share"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
     ("dir-lease.18", "roll_survives_a_power_cut"),
+    ("journal.1", "rounds_keep_buffers_in_order"),
+    ("journal.2", "a_mark_covers_only_rows_written_before_its_flush"),
+    ("journal.3", "a_bad_row_ends_the_newest_segment"),
+    ("journal.4", "zombie_rows_change_no_size_and_no_read"),
+    ("journal.4", "unnamed_folder_ends_at_the_next_folder"),
+    ("journal.5", "torn_end_is_cut"),
+    ("journal.6", "short_write_is_written_again"),
+    ("journal.7", "a_cut_row_comes_before_the_entries_it_cuts_for"),
+    ("journal.8", "cut_rows_keep_the_group_check"),
+    ("journal.11", "a_named_segment_survives_a_power_cut"),
+    ("journal.11", "segment_is_named_only_at_full_size"),
+    ("journal.12", "failed_flush_condemns_and_posts_no_mark"),
+    ("journal.16", "a_bad_row_taints_every_group_after_it"),
+    ("journal.17", "a_file_of_another_version_is_refused"),
+    ("journal.18", "full_disk_shows_only_at_a_spare"),
+    ("journal.18", "segment_is_named_only_at_full_size"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step.
@@ -63,6 +79,8 @@ fn red() -> Vec<&'static str> {
     std::panic::set_hook(Box::new(|_| {}));
     let red = common::rows::ROWS
         .iter()
+        .chain(common::jrows::JOURNAL_ROWS)
+        .chain(common::jrows::BOOT_ROWS)
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();

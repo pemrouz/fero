@@ -4,6 +4,8 @@
 #![allow(dead_code)]
 
 pub mod fault;
+pub mod jr;
+pub mod jrows;
 pub mod rows;
 
 use std::fs;
