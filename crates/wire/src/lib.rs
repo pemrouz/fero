@@ -88,6 +88,7 @@ pub mod hand;
 pub mod journal;
 pub mod link;
 pub mod num;
+pub mod parts;
 pub mod raft;
 pub mod record;
 pub mod slot;
