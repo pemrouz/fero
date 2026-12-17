@@ -1,5 +1,5 @@
 #!/bin/sh
-# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built"). The owner runs it inside WSL2
+# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built" and "Part 2's first pins"). The owner runs it inside WSL2
 # (Ubuntu 24.04) on the laptop, from a clone of fero on WSL2's own disk; README.md beside it says
 # how, in plain words.
 #
@@ -7,8 +7,12 @@
 #   sh perf/laptop/run.sh part1     the floors, P4 again, the rivals, then the sheet; a second
 #                                   start goes on from the step that stopped
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
+#   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
+#                                   change, then the sheet; a second start goes on as part1's does
+#   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change; the table's other rows
+#                                   (perf08 perf08-load perf09 perf11 p4-real kernel-step no-lock line
+#                                   reads rt1 tls) stop at once, naming the steps they wait on
 #   sh perf/laptop/run.sh status    the steps done so far
-#   sh perf/laptop/run.sh part2     fero's own pins: not built yet (the rest of H11)
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
 # CLOUD=1 names a dry run on a Linux box that is not the laptop: the Windows half of the idle check
@@ -27,6 +31,8 @@ RUSTUP_V=1.29.4
 RUSTUP_SHA=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 GO_V=go1.24.7
 DATA_P4=63fea66
+# data at the pin fero's TypeScript is tested against, for the world (part 2): read from tools/data.mjs.
+DATA_PIN=$(sed -n "s/^export const PIN = '\([0-9a-f]\{40\}\)'.*/\1/p" "$ROOT/tools/data.mjs")
 MEMTIER_SHA=d8d87a6d0d7ba70b81aa2adc549d2af63f315be46ac71853dcb72818c7e94262
 RTT_PORT=27411
 LAP_OUT=$OUT
@@ -112,11 +118,26 @@ setup() {
   "$SP/opt/memtier/bin/memtier_benchmark" --version > /dev/null 2>&1 ||
     die "memtier does not start: $(ldd "$SP/opt/memtier/bin/memtier_benchmark" | grep 'not found' | tr '\n' ' ')"
 
-  say "data at $DATA_P4, for P4"
+  say "data at $DATA_P4, for P4 and the time to change"
   [ -d "$SP/data-p4/.git" ] || git clone -q https://github.com/pemrouz/data "$SP/data-p4"
   git -C "$SP/data-p4" checkout -q "$DATA_P4"
+  data_pin
   date -Is > "$SP/opt/setup-done"
   echo "ok setup: the tools are in $SP/opt; next, sh perf/laptop/run.sh part1"
+}
+
+# data at tools/data.mjs's pin, a second checkout from P4's clone, linked for the world (part 2).
+data_pin() {
+  [ -n "$DATA_PIN" ] || die "no pin in tools/data.mjs"
+  if [ ! -d "$SP/data-pin" ]; then
+    git -C "$SP/data-p4" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$SP/data-p4" fetch -q origin
+    git -C "$SP/data-p4" worktree add -q --detach "$SP/data-pin" "$DATA_PIN"
+  fi
+  if [ "$(git -C "$SP/data-pin" rev-parse HEAD)" != "$DATA_PIN" ]; then
+    git -C "$SP/data-p4" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$SP/data-p4" fetch -q origin
+    git -C "$SP/data-pin" checkout -q --detach "$DATA_PIN"
+  fi
+  DATA_DIR=$SP/data-pin node "$ROOT/tools/data.mjs" >&2
 }
 
 ready() {
@@ -155,6 +176,7 @@ env_txt() {
     [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || dirty="with changes not committed"
     echo "fero: $(git -C "$ROOT" rev-parse --short HEAD), $dirty"
     echo "data for P4: $(git -C "$SP/data-p4" rev-parse --short HEAD 2> /dev/null || echo none)"
+    echo "data for the world: $(git -C "$SP/data-pin" rev-parse --short HEAD 2> /dev/null || echo none)"
     echo "linux: $(uname -sr); $(. /etc/os-release && echo "$PRETTY_NAME")"
     lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket)' || true
     free -m | head -2
@@ -261,8 +283,8 @@ p4() {
 # Each rival runs alone: no other server of the rivals, and no fero server.
 alone() {
   others=$(pgrep -a -x 'redis-server|nats-server|etcd' || true)
-  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)' || true)"
-  [ -z "$others" ] || die "another server is running; stop it and start part 1 again:
+  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)|world/run\.ts|kernel-vs-best' || true)"
+  [ -z "$others" ] || die "another server or bench is running; stop it and start again:
 $others"
 }
 
@@ -289,6 +311,132 @@ rival() {
   done
 }
 
+# Part 2 (5.5, "Part 2's first pins"): only once part 1 has ended, since part 1 comes first.
+part1_ended() {
+  for s in floors p4.judge redis.table nats.table kafka.table etcd.table; do
+    marked "$s" || die "part 1 has not ended ($s is not done): run sh perf/laptop/run.sh part1 first"
+  done
+}
+
+# One timed run: the full idle check, alone, the logger, the command; its output kept only whole.
+# timed <name> <out file> <command...>; leaves rc set.
+timed() {
+  name=$1 file=$2
+  shift 2
+  alone
+  idle "$name"
+  stopped
+  log_start "$name"
+  say "$name"
+  rc=0
+  LAP_STEP=$name "$@" > "$file.part" 2>&1 || rc=$?
+  log_stop "$name"
+  stopped
+}
+
+# TEST-01: solo then base, three runs each with the tapes' digests on and three with --every off,
+# then three first worlds each (one seed, a fresh process). Each run is a step of its own mark.
+test01() {
+  d=$OUT/test01
+  mkdir -p "$d"
+  data_pin
+  if ! marked test01.built; then
+    for c in solo base; do
+      say "TEST-01: $c's runner built and loaded once, untimed"
+      node world/run.ts --config $c --seeds 1..1 > "$d/built-$c.txt" 2>&1 || die "the world's $c runner failed: see $d/built-$c.txt"
+    done
+    mark test01.built
+  fi
+  for c in solo base; do
+    for form in on off; do
+      for n in 1 2 3; do
+        r=$c-$form-$n
+        marked "test01.$r" && continue
+        if [ $form = on ]; then timed "test01-$r" "$d/$r.txt" node world/run.ts --config $c --seeds 1..200
+        else timed "test01-$r" "$d/$r.txt" node world/run.ts --config $c --seeds 1..200 --every off; fi
+        [ $rc = 0 ] || die "TEST-01's $r run failed (exit $rc): see $d/$r.txt.part"
+        mv "$d/$r.txt.part" "$d/$r.txt"
+        mark "test01.$r"
+      done
+    done
+    for n in 1 2 3; do
+      r=first-$c-$n
+      marked "test01.$r" && continue
+      timed "test01-$r" "$d/$r.txt" node world/run.ts --config $c --seeds 1..1
+      [ $rc = 0 ] || die "TEST-01's $r run failed (exit $rc): see $d/$r.txt.part"
+      mv "$d/$r.txt.part" "$d/$r.txt"
+      mark "test01.$r"
+    done
+  done
+}
+
+# E-62: one run of the client's bench, whose lines are each the middle round of nine.
+e62() {
+  marked e62 && return 0
+  d=$OUT/e62
+  mkdir -p "$d"
+  timed e62 "$d/out.txt" node --experimental-strip-types client/bench/version-text.ts
+  # FAIL version-text is a reading for the sheet; a run with no verdict is not.
+  tail -n 1 "$d/out.txt.part" | grep -qE '^(ok|FAIL) version-text' || die "E-62's bench gave no verdict (exit $rc): see $d/out.txt.part"
+  mv "$d/out.txt.part" "$d/out.txt"
+  mark e62
+}
+
+# PK1 to PK6: six kept runs of perf/kernel-vs-best/run.sh, as built and with link-time
+# optimisation in turn, each way in a target folder of its own, built before the idle check.
+pk() {
+  d=$OUT/pk
+  mkdir -p "$d"
+  bench=$ROOT/perf/kernel-vs-best
+  for r in built-1 lto-1 built-2 lto-2 built-3 lto-3; do
+    marked "pk.$r" && continue
+    # As built is the bench's own profile, so no LTO setting at all; the other way is fat LTO.
+    unset CARGO_PROFILE_RELEASE_LTO
+    case $r in
+      built-*) CARGO_TARGET_DIR=$SP/target-pk ;;
+      lto-*) CARGO_TARGET_DIR=$SP/target-pk-lto CARGO_PROFILE_RELEASE_LTO=fat && export CARGO_PROFILE_RELEASE_LTO ;;
+    esac
+    export CARGO_TARGET_DIR
+    say "PK: $r built first, untimed"
+    cargo build -q --release --manifest-path "$bench/Cargo.toml"
+    timed "pk-$r" "$d/$r.txt" sh "$bench/run.sh"
+    unset CARGO_TARGET_DIR CARGO_PROFILE_RELEASE_LTO
+    # A line over its bar is a reading for the sheet; a run that never reached its verdict is not.
+    tail -n 1 "$d/$r.txt.part" | grep -qE '^(ok|FAIL) kernel-vs-best' || die "PK's $r run gave no verdict (exit $rc): see $d/$r.txt.part"
+    mv "$d/$r.txt.part" "$d/$r.txt"
+    mark "pk.$r"
+  done
+}
+
+# The time to change: probe P3 unchanged, data at P2's commit, its series behind the full check.
+change() {
+  marked change && return 0
+  probe=$ROOT/probes/p3
+  d=$OUT/change
+  mkdir -p "$d"
+  git -C "$SP/data-p4" checkout -q "$DATA_P4"
+  alone
+  stopped
+  log_start change
+  say "the time to change (P3): prepare, then the series behind the full idle check"
+  rc=0
+  DATA_DIR=$SP/data-p4 WORK=$SP/p3-work HEAVY= TIMING="sh $LAP/idle.sh" LAP_STEP=change \
+    sh "$probe/run.sh" > "$d/run.txt" 2>&1 || rc=$?
+  log_stop change
+  for f in release.jsonl verdict.md; do
+    if [ -f "$probe/results/$f" ] && ! git -C "$ROOT" diff --quiet -- "probes/p3/results/$f"; then cp "$probe/results/$f" "$d/$f"; fi
+  done
+  git -C "$ROOT" checkout -q -- probes/p3/results
+  stopped
+  tail -n 5 "$d/run.txt" >&2
+  # A verdict with a miss ends judge with exit 1: the verdict is read on the sheet.
+  [ $rc = 0 ] || [ -f "$d/verdict.md" ] || die "the time to change failed (exit $rc): see $d/run.txt"
+  mark change
+}
+
+# The table's other rows: each waits on a step of 1b (spec/SHELL.md 6).
+waits() { die "$1 is not built yet: it waits on $2 (spec/SHELL.md 5.5, part 2's table; 6)"; }
+
 sheet() {
   python3 -I "$LAP/sheet.py" "$OUT" > "$OUT/sheet.md"
   pack=$SP/sheet-$(date +%Y-%m-%d).tar.gz
@@ -307,6 +455,21 @@ step() {
     kafka) rival kafka build default flush1 ;;
     etcd) rival etcd build put range ops ;;
     sheet) sheet ;;
+    test01) test01 ;;
+    e62) e62 ;;
+    pk) pk ;;
+    change) change ;;
+    perf08) waits PERF-08 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    perf08-load) waits "commit latency under load" "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    perf09) waits PERF-09 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    perf11) waits PERF-11 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    p4-real) waits "P4's batch line in the real server" "the addon (H8) and the example (H9)" ;;
+    kernel-step) waits "the kernel step at p99" "the addon (H8): the main thread's reads" ;;
+    no-lock) waits "no lock, no wait" "the threads wired (H6)" ;;
+    line) waits "the line, counted" "the addon (H8)" ;;
+    reads) waits "reads" "the addon (H8)" ;;
+    rt1) waits RT1 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    tls) waits "TLS both ways" "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)" ;;
     *) die "no step $1" ;;
   esac
 }
@@ -321,8 +484,19 @@ case "${1:-}" in
     ready
     rm -f "$OUT/stopped"
     step "$1" ;;
+  part2)
+    ready
+    part1_ended
+    rm -f "$OUT/stopped"
+    for s in env test01 e62 pk change sheet; do step $s; done ;;
+  test01 | e62 | pk | change)
+    ready
+    part1_ended
+    rm -f "$OUT/stopped"
+    step "$1" ;;
+  perf08 | perf08-load | perf09 | perf11 | p4-real | kernel-step | no-lock | line | reads | rt1 | tls)
+    step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  part2) die "part 2, fero's own pins, is not built yet: it comes with the rest of H11 (spec/SHELL.md 6)" ;;
-  *) sed -n '2,17p' "$0"; exit 2 ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

@@ -5,7 +5,7 @@ The scripts the owner runs on their laptop for slice 1b's timed checks ([spec/SH
 The sheet has two parts:
 
 - **Part 1**, built now, needs nothing from slice 1b's code. It measures the laptop's **floors** (how fast its disk flushes and how fast a loopback round trip is, which give **C**, the floor PERF-08's bar is written against), runs the **P4** probe again on the laptop, and records the **rivals**: Redis, NATS, Kafka and etcd, each measured with its own experiment's scripts from the `design` branch. Nothing in part 1 is judged by the script; P4's verdict is read as its probe sheet wrote it.
-- **Part 2**, fero's own pins, comes with the rest of step H11, once there is a real server to time.
+- **Part 2**, fero's own pins. Four of them need nothing new, so they are built now: **TEST-01** (how fast the test world runs a seed), **E-62** (how fast the client reads and makes a version's text), **PK1 to PK6** (the core's step against best, the fastest form the probes found) and **the time to change** (from a one-line rule edit to 200 seeds run again). The other rows of part 2's table wait on the real server and its add-on, and come with the rest of step H11. Part 2 runs only after part 1 has ended, since part 1 comes first.
 
 ## Before you start
 
@@ -25,11 +25,17 @@ sh ~/fero/perf/laptop/run.sh part1                          # about 6 hours; lea
 
 `setup` asks for your Ubuntu password once, to install Ubuntu's own packages (fio, Redis 7.0.15, Java 21, Go, Python, a C compiler). Everything else goes into `~/fero-laptop`: Node.js, Rust, the rivals' programs and every result. Deleting that folder takes it all away again.
 
-If `part1` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done. To run a step again from the start, remove its mark first, for example `rm ~/fero-laptop/sheet/done/floors`.
+Once `part1` has ended, part 2's first pins (about two hours; leave it running too):
+
+```sh
+sh ~/fero/perf/laptop/run.sh part2
+```
+
+If `part1` or `part2` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done. To run a step again from the start, remove its mark first, for example `rm ~/fero-laptop/sheet/done/floors`.
 
 ## Sending the sheet back
 
-At its end `part1` writes `~/fero-laptop/sheet/sheet.md` and packs the whole results folder as `~/fero-laptop/sheet-<date>.tar.gz`. To put a copy on the Windows side as well, pack it again with a folder named:
+At its end each part writes `~/fero-laptop/sheet/sheet.md` and packs the whole results folder as `~/fero-laptop/sheet-<date>.tar.gz`. To put a copy on the Windows side as well, pack it again with a folder named:
 
 ```sh
 SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh sheet
@@ -47,12 +53,16 @@ SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh s
 | `kafka` | E-09c: Kafka 4.4.0, three nodes, the default and a flush on every record | about 45 minutes |
 | `etcd` | E-09e: etcd 3.5.17, three members: put, range, transactions and locks | about 40 minutes |
 | `sheet` | Gathers it all into `sheet.md` | seconds |
+| `test01` | Part 2. TEST-01: the test world's `solo` and `base` configurations, 200 seeds a run, three runs each with the tapes' digests as shipped and three with them off, and three single-seed runs each for the first world | about 45 minutes |
+| `e62` | Part 2. E-62: the client's version-text bench, once | about 5 minutes |
+| `pk` | Part 2. PK1 to PK6: `perf/kernel-vs-best/run.sh` six times, as built and with link-time optimisation in turn, each way built first | about 40 minutes |
+| `change` | Part 2. The time to change: probe P3, unchanged | about 30 minutes |
 
-The times are guesses. Each rival runs alone: the script stops if another server is already running.
+The times are guesses. Part 2's other rows (`perf08`, `perf09`, `perf11` and the rest) are steps that stop at once and say which step of the build they wait on. Each rival runs alone: the script stops if another server is already running.
 
 ## How it checks that the laptop is idle
 
-- **The full check**, before each floors run, each rival's block of runs and each of P4's timed steps: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power before and after that minute. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops. If Windows holds back `typeperf.exe`'s samples and lets them out in a burst, the check cannot be read, and it stops at once and says so.
+- **The full check**, before each floors run, each rival's block of runs, each of P4's timed steps and each timed run of part 2: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power before and after that minute. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops. If Windows holds back `typeperf.exe`'s samples and lets them out in a burst, the check cannot be read, and it stops at once and says so.
 - **The quick check**, before each of P4's many short runs: Windows's last two samples under 10 %, beside the probe's own check that WSL2 is quiet.
 - While each step runs, Windows's processor time is logged every five seconds, and the sheet shows each step's mean and largest value.
 

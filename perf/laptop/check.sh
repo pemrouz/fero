@@ -120,7 +120,24 @@ for d in burst silent; do
 done
 rm -rf "$fake"
 python3 -I "$LAP/floors/floors.py" selftest
+# The sheet's part 2 on a folder made from the bench's kept runs and drain lines written here: the
+# PK lines read in their bar's unit, the middle of three, and TEST-01's judged line.
+fake=$(mktemp -d)
+mkdir -p "$fake/test01" "$fake/pk"
+for n in 1 2 3; do
+  echo "drain solo: 200 seeds in $((900 + n * 100)) ms, 5.$n ms a seed, p99 4.$n ms (provisional); a seed: x" > "$fake/test01/solo-on-$n.txt"
+  cp "$LAP/../kernel-vs-best/results/b11-$n.txt" "$fake/pk/built-$n.txt"
+  cp "$LAP/../kernel-vs-best/results/b11-lto-$n.txt" "$fake/pk/lto-$n.txt"
+done
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | not printed |' \
+  '200 seeds in 1100 ms against 1,000 ms, misses; p99 4.2 ms against 5 ms, holds' \
+  '| PK1 at 1 writer | 2.361 (over), 2.253 (over), 2.252 (over) | 2.253 |' '| PK8 words minus bytes | 25.5, 21.8, 22.8 | 22.8 |' \
+  "Part 2's rows that wait"; do
+  grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's part 2 lacks: $want"; exit 1; }
+done
+rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2"
