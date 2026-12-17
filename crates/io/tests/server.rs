@@ -2,8 +2,9 @@
 //! "As built at H6"): a cluster of one on loopback and the real disk.
 //!
 //! The test thread is the stand-in main thread: it opens `orders` and,
-//! after each wake or each 5 ms, takes until a take ends without kind 13
-//! (`Server::turn`). `load` writes over a real socket; a raw client makes
+//! after each wake, takes until a take ends without kind 13
+//! (`Server::turn`); it waits for a wake 5 ms at a time, never turning
+//! without one (2.2, "H6's review fixes"). `load` writes over a real socket; a raw client makes
 //! one call on a path, which the turn answers with a hand-in. Then the
 //! server stops cleanly, a second life boots the dir, and its open
 //! restores what the first life applied, through the reader's thread.
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::RealDisk;
+use ::io::disk::{RealDisk, SlowFlush};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
@@ -75,16 +76,19 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
     }
 }
 
-/// Turns until `what` holds, at most `ms`: whether it did.
+/// Turns after each wake until `what` holds, at most `ms`: whether it did.
 fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut buf = vec![0; 64 << 10];
     while Instant::now() < end {
-        let _ = s.turn(&mut buf, None);
+        // A turn only after a wake, as the page's main thread (SHELL 2.2,
+        // "H6's review fixes").
+        if s.wait_wake(Duration::from_millis(5)) {
+            let _ = s.turn(&mut buf, None);
+        }
         if what(s) {
             return true;
         }
-        thread::park_timeout(Duration::from_millis(5));
     }
     false
 }
@@ -469,6 +473,72 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
     let (told, halts) = rx.recv_timeout(Duration::from_secs(30)).expect("the caller still waits, 30 s on");
     assert!(told, "the call was answered");
     assert!(halts.len() == 1 && halts[0].starts_with("Fault("), "{halts:?}");
+}
+
+/// The stand-in main thread turns only on a wake (spec/SHELL.md 2.2, "H6's
+/// review fixes", bug 1; `main-wake.1`). A line call's answer unparks its
+/// caller, and that unpark is often left unused while the caller spins; it
+/// is never taken for a wake. A server of one idle for 2 s, and one on a
+/// disk whose every flush takes 100 ms with `load` writing through 2 s: the
+/// turns are at most the wakes given, plus one, each turn makes at most 3
+/// line calls, and idle there are at most 20 turns.
+#[test]
+fn the_stand_in_turns_only_on_a_wake() {
+    // `bare`'s loop for `ms`: a wait for a wake of 100 ms at most, then a
+    // turn if one came. The turns, the wakes given, the most line calls
+    // in a turn.
+    let watch = |s: &Server, ms: u64| {
+        let st = s.stats();
+        let from = st.wakes.load(Ordering::Acquire);
+        let end = Instant::now() + Duration::from_millis(ms);
+        let mut buf = vec![0; 64 << 10];
+        let (mut turns, mut most) = (0u64, 0u64);
+        while Instant::now() < end {
+            if s.wait_wake(Duration::from_millis(100)) {
+                let t = s.turn(&mut buf, None);
+                turns += 1;
+                most = most.max(t.takes + t.hands);
+            }
+        }
+        (turns, st.wakes.load(Ordering::Acquire) - from, most)
+    };
+    let halts: Halts = Arc::default();
+
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let (turns, wakes, most) = watch(&s, 2_000);
+    assert!(turns <= wakes + 1, "idle: {turns} turns for {wakes} wakes");
+    assert!(turns <= 20, "idle: {turns} turns in 2 s");
+    assert!(most <= 3, "idle: {most} line calls in a turn");
+    assert!(s.stop());
+
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::new(SlowFlush { ms: 100 });
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 256;
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(u64::MAX, &st, true).map(|()| l.done().len())
+    });
+    let (turns, wakes, most) = watch(&s, 2_000);
+    stop.store(true, Ordering::Release);
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    let written = writer.join().unwrap().unwrap();
+    assert!(written > 0, "load wrote");
+    assert!(turns <= wakes + 1, "a slow disk: {turns} turns for {wakes} wakes");
+    assert!(most <= 3, "a slow disk: {most} line calls in a turn");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
 }
 
 #[test]

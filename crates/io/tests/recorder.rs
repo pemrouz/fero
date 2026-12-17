@@ -82,16 +82,19 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
     }
 }
 
-/// Turns until `what` holds, at most `ms`: whether it did.
+/// Turns after each wake until `what` holds, at most `ms`: whether it did.
 fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut buf = vec![0; 1 << 20];
     while Instant::now() < end {
-        let _ = s.turn(&mut buf, None);
+        // A turn only after a wake, as the page's main thread (SHELL 2.2,
+        // "H6's review fixes").
+        if s.wait_wake(Duration::from_millis(5)) {
+            let _ = s.turn(&mut buf, None);
+        }
         if what(s) {
             return true;
         }
-        thread::park_timeout(Duration::from_millis(5));
     }
     false
 }

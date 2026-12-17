@@ -689,7 +689,10 @@ impl Run {
         }
         self.owed = false;
         self.woke_at = now;
-        self.k.stats.wakes.fetch_add(1, Ordering::Relaxed);
+        // Counted before the unpark: the main thread reads the count before
+        // it parks, so a wake is never lost and an unpark left over from a
+        // line call's answer is never taken for one (H6's review, bug 1).
+        self.k.stats.wakes.fetch_add(1, Ordering::Release);
         if let Some(t) = &self.k.wake {
             t.unpark();
         }

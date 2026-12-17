@@ -79,11 +79,14 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
 fn turn_until(s: &Server, buf: &mut Vec<u8>, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < end {
-        let _ = s.turn(buf, None);
+        // A turn only after a wake, as the page's main thread (SHELL 2.2,
+        // "H6's review fixes").
+        if s.wait_wake(Duration::from_millis(5)) {
+            let _ = s.turn(buf, None);
+        }
         if what(s) {
             return true;
         }
-        thread::park_timeout(Duration::from_millis(5));
     }
     false
 }

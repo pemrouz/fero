@@ -24,7 +24,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle, Thread};
@@ -158,6 +158,8 @@ pub struct Server {
     epoch: u64,
     member: [u8; 16],
     first_chain: u64,
+    /// The wake count the main thread last turned for.
+    seen: AtomicU64,
 }
 
 /// Why a server did not start.
@@ -307,6 +309,7 @@ impl Server {
             member: life.member(),
             life: Some(life),
             first_chain,
+            seen: AtomicU64::new(0),
         })
     }
 
@@ -373,6 +376,35 @@ impl Server {
         }
     }
 
+    /// Whether a wake came since the last look: the wake count, read and
+    /// kept. The main thread looks before it parks, so an unpark is never
+    /// taken for a wake (H6's review, bug 1: a line call's answer unparks
+    /// its caller too, and that unpark may still be unused).
+    #[must_use]
+    pub fn woke(&self) -> bool {
+        let now = self.stats.wakes.load(Ordering::Acquire);
+        self.seen.swap(now, Ordering::Relaxed) != now
+    }
+
+    /// The main thread's wait for a wake, `most` at the longest: true once
+    /// one came, false when `most` ran out. Parks between looks; an unpark
+    /// that is no wake (a line call's, a stop's) costs one look, never a
+    /// turn. Called on the thread the server wakes ([`Opts::wake`]).
+    #[must_use]
+    pub fn wait_wake(&self, most: Duration) -> bool {
+        let end = clock::steady_ns().saturating_add(u64::try_from(most.as_nanos()).unwrap_or(u64::MAX));
+        loop {
+            if self.woke() {
+                return true;
+            }
+            let now = clock::steady_ns();
+            if now >= end {
+                return false;
+            }
+            thread::park_timeout(Duration::from_nanos(end - now));
+        }
+    }
+
     /// The stand-in main thread's turn after a wake (SHELL 2.2, "As built
     /// at H6"): takes into `buf`, whose length is the room, until a take
     /// ends without kind 13, hands in one write for each call taken (kind
@@ -419,6 +451,7 @@ impl Server {
                 at = end;
             }
             if !hands.is_empty() {
+                t.hands += 1;
                 let _ = timed(self, Call::HandIn(hands), true);
             }
             if !more {
@@ -596,6 +629,8 @@ pub struct Turn {
     pub items: u64,
     /// Calls taken, each answered by a hand-in.
     pub calls: u64,
+    /// Hand-ins made: one for each take that held a call.
+    pub hands: u64,
 }
 
 /// Appends to `out` call 1's entry for a call taken (kind 2's body: the

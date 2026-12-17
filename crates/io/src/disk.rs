@@ -334,6 +334,108 @@ impl Disk for RealDisk {
     }
 }
 
+/// The real disk, with each flush made `ms` long: a test's disk, and
+/// `bare`'s under its test switch (spec/SHELL.md 2.2, "As built at H6"; the
+/// duty's plant, and since H6's review the stand-in's row on a slow disk).
+/// Rows handed during a flush wait for the next round. Never the
+/// product's: a server is started on it only by a test or a test switch.
+#[derive(Clone, Copy, Debug)]
+pub struct SlowFlush {
+    /// Each flush's length, in milliseconds.
+    pub ms: u64,
+}
+
+impl SlowFlush {
+    /// A sleep, not a park: the journal thread is unparked by each send.
+    fn slow(self) {
+        std::thread::sleep(std::time::Duration::from_millis(self.ms));
+    }
+}
+
+impl Disk for SlowFlush {
+    fn create_new(&self, path: &Path) -> io::Result<Handle> {
+        RealDisk.create_new(path)
+    }
+    fn open_read(&self, path: &Path) -> io::Result<Handle> {
+        RealDisk.open_read(path)
+    }
+    fn open_write(&self, path: &Path) -> io::Result<Handle> {
+        RealDisk.open_write(path)
+    }
+    fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        RealDisk.read_at(h, at, buf)
+    }
+    fn read_all(&self, h: &Handle) -> io::Result<Vec<u8>> {
+        RealDisk.read_all(h)
+    }
+    fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
+        RealDisk.write_all_at(h, at, bytes)
+    }
+    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
+        RealDisk.write_at(h, at, bytes)
+    }
+    fn sync_data(&self, h: &Handle) -> io::Result<()> {
+        self.slow();
+        RealDisk.sync_data(h)
+    }
+    fn sync_all(&self, h: &Handle) -> io::Result<()> {
+        self.slow();
+        RealDisk.sync_all(h)
+    }
+    fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
+        RealDisk.reserve(h, len)
+    }
+    fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
+        RealDisk.cut(h, len)
+    }
+    fn size(&self, h: &Handle) -> io::Result<u64> {
+        RealDisk.size(h)
+    }
+    fn size_of(&self, path: &Path) -> io::Result<u64> {
+        RealDisk.size_of(path)
+    }
+    fn modified_ns(&self, h: &Handle) -> io::Result<u64> {
+        RealDisk.modified_ns(h)
+    }
+    fn set_modified_ns(&self, h: &Handle, ns: u64) -> io::Result<()> {
+        RealDisk.set_modified_ns(h, ns)
+    }
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        RealDisk.hard_link(from, to)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        RealDisk.rename(from, to)
+    }
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        RealDisk.remove_file(path)
+    }
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        RealDisk.create_dir(path)
+    }
+    fn sync_dir(&self, path: &Path) -> io::Result<()> {
+        self.slow();
+        RealDisk.sync_dir(path)
+    }
+    fn list(&self, path: &Path) -> io::Result<Vec<String>> {
+        RealDisk.list(path)
+    }
+    fn read_small(&self, path: &Path) -> io::Result<Vec<u8>> {
+        RealDisk.read_small(path)
+    }
+    fn read_link(&self, path: &Path) -> io::Result<String> {
+        RealDisk.read_link(path)
+    }
+    fn hold(&self, h: &Handle) -> io::Result<bool> {
+        RealDisk.hold(h)
+    }
+    fn file_id(&self, h: &Handle) -> io::Result<FileId> {
+        RealDisk.file_id(h)
+    }
+    fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
+        RealDisk.file_id_of(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,9 +5,9 @@
 //! cluster's addresses with commas between, `me` this server's place
 //! among them. The founding is these arguments (7.5's call 8 options stay
 //! the empty object until H8). The main thread opens the resource and,
-//! after each wake or each 100 ms, takes until a take ends without kind 13
-//! and hands in one write for each call taken (only a wake's turn is
-//! timed). It prints, a line each:
+//! after each wake, takes until a take ends without kind 13 and hands in
+//! one write for each call taken; it never turns without a wake (SHELL
+//! 2.2, "H6's review fixes"). It prints, a line each:
 //! `up <first chain>` once open; `lead <group> <term>` and `follow <group>
 //! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
 //! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
@@ -58,7 +58,6 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::fmt;
     use std::io::{self, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,114 +66,11 @@ mod linux {
     use std::time::Duration;
 
     use ::io::clock;
-    use ::io::disk::{Disk, FileId, Handle, RealDisk};
+    use ::io::disk::{Disk, RealDisk, SlowFlush};
     use ::io::kthread::{Call, Loop};
     use ::io::server::{self, Hop, Opts, Server};
     use ::io::timing::AskTimes;
     use ::io::{journal, lease, links, tape};
-
-    /// The real disk, with each flush made `ms` long (the duty plant's disk:
-    /// rows handed during a flush wait for the next round).
-    struct SlowFlush {
-        ms: u64,
-    }
-
-    impl fmt::Debug for SlowFlush {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "SlowFlush({} ms)", self.ms)
-        }
-    }
-
-    impl SlowFlush {
-        /// A sleep, not a park: the journal thread is unparked by each send.
-        fn slow(&self) {
-            thread::sleep(Duration::from_millis(self.ms));
-        }
-    }
-
-    impl Disk for SlowFlush {
-        fn create_new(&self, path: &Path) -> io::Result<Handle> {
-            RealDisk.create_new(path)
-        }
-        fn open_read(&self, path: &Path) -> io::Result<Handle> {
-            RealDisk.open_read(path)
-        }
-        fn open_write(&self, path: &Path) -> io::Result<Handle> {
-            RealDisk.open_write(path)
-        }
-        fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> io::Result<usize> {
-            RealDisk.read_at(h, at, buf)
-        }
-        fn read_all(&self, h: &Handle) -> io::Result<Vec<u8>> {
-            RealDisk.read_all(h)
-        }
-        fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
-            RealDisk.write_all_at(h, at, bytes)
-        }
-        fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<usize> {
-            RealDisk.write_at(h, at, bytes)
-        }
-        fn sync_data(&self, h: &Handle) -> io::Result<()> {
-            self.slow();
-            RealDisk.sync_data(h)
-        }
-        fn sync_all(&self, h: &Handle) -> io::Result<()> {
-            self.slow();
-            RealDisk.sync_all(h)
-        }
-        fn reserve(&self, h: &Handle, len: u64) -> io::Result<()> {
-            RealDisk.reserve(h, len)
-        }
-        fn cut(&self, h: &Handle, len: u64) -> io::Result<()> {
-            RealDisk.cut(h, len)
-        }
-        fn size(&self, h: &Handle) -> io::Result<u64> {
-            RealDisk.size(h)
-        }
-        fn size_of(&self, path: &Path) -> io::Result<u64> {
-            RealDisk.size_of(path)
-        }
-        fn modified_ns(&self, h: &Handle) -> io::Result<u64> {
-            RealDisk.modified_ns(h)
-        }
-        fn set_modified_ns(&self, h: &Handle, ns: u64) -> io::Result<()> {
-            RealDisk.set_modified_ns(h, ns)
-        }
-        fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
-            RealDisk.hard_link(from, to)
-        }
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            RealDisk.rename(from, to)
-        }
-        fn remove_file(&self, path: &Path) -> io::Result<()> {
-            RealDisk.remove_file(path)
-        }
-        fn create_dir(&self, path: &Path) -> io::Result<()> {
-            RealDisk.create_dir(path)
-        }
-        fn sync_dir(&self, path: &Path) -> io::Result<()> {
-            self.slow();
-            RealDisk.sync_dir(path)
-        }
-        fn list(&self, path: &Path) -> io::Result<Vec<String>> {
-            RealDisk.list(path)
-        }
-        fn read_small(&self, path: &Path) -> io::Result<Vec<u8>> {
-            RealDisk.read_small(path)
-        }
-        fn read_link(&self, path: &Path) -> io::Result<String> {
-            RealDisk.read_link(path)
-        }
-        fn hold(&self, h: &Handle) -> io::Result<bool> {
-            RealDisk.hold(h)
-        }
-        fn file_id(&self, h: &Handle) -> io::Result<FileId> {
-            RealDisk.file_id(h)
-        }
-        fn file_id_of(&self, path: &Path) -> io::Result<FileId> {
-            RealDisk.file_id_of(path)
-        }
-    }
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -292,21 +188,22 @@ mod linux {
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
         let mut said_at = 0;
-        let mut wakes = 0;
         while !stop.load(Ordering::Acquire) {
-            thread::park_timeout(Duration::from_millis(100));
+            // A turn only after a wake (SHELL 2.2, "H6's review fixes"): the
+            // count is read before each park, so an unpark left by a line
+            // call's answer is no turn. The 100 ms is for the lines below
+            // and the stop, never a turn.
+            let woke = s.wait_wake(Duration::from_millis(100));
             if fault.as_deref().is_some_and(Path::exists) {
                 // The plant, once: a call with no answer, since the
                 // process stops at it.
                 fault = None;
                 s.post(Call::Fresh { resource: 1_000 });
             }
-            // Only a turn a wake brought is timed (2.8): the 100 ms turn is
-            // this stand-in's own, and finds the kernel thread parked.
+            if woke {
+                let _ = s.turn(&mut buf, timed.as_mut());
+            }
             let st = s.stats();
-            let woke = st.wakes.load(Ordering::Acquire);
-            let _ = s.turn(&mut buf, if woke == wakes { None } else { timed.as_mut() });
-            wakes = woke;
             for (g, was) in leads.iter_mut().enumerate() {
                 let now = st.leads[g].load(Ordering::Acquire);
                 if now != *was {
