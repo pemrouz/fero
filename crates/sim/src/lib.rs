@@ -48,6 +48,7 @@ extern crate alloc;
 pub mod exec;
 pub mod full;
 pub mod full_client;
+pub mod full_disk;
 pub mod full_drive;
 pub mod full_journal;
 pub mod full_lapse;

@@ -159,3 +159,59 @@ fn local_readers_below_a_small_ring_are_fed_the_log() {
         assert!(sum.monitor.pointers > sum.world.feeds / 2, "{}: each log read's pointer checked: {sum:?}", cfg.name);
     }
 }
+
+/// What a run of seeds on the world's `Inside` path reached, summed.
+#[derive(Default, Debug)]
+struct Disk {
+    done: u64,
+    crashes: u64,
+    flushes: u64,
+    rows_lost: u64,
+    restores: u64,
+    backs: u64,
+}
+
+/// Seeds `from..=to` of `cfg` on the world's `Inside` path, each green,
+/// with Node's Raft's memory cap at `cap` when one is given.
+fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
+    let cfg = FullConfig { inside: true, ..cfg };
+    let (mut e, mut d) = world(cfg);
+    e.world_mut().set_memory_cap(cap);
+    let mut sum = Disk::default();
+    for seed in from..=to {
+        let _ = run_full_seed(&mut e, &mut d, seed);
+        let c = e.world().counters;
+        sum.done += d.steps.done;
+        sum.crashes += c.crashes;
+        sum.flushes += c.flushes;
+        sum.rows_lost += c.rows_lost;
+        sum.restores += c.restores;
+        sum.backs += c.backs;
+    }
+    sum
+}
+
+/// H4c's first step (spec/SHELL.md 5.1, as built at H4c): `base` and `solo`
+/// on the world's `Inside` path, beside `Outside`, each seed green, with
+/// writes done, flushes landed, crashes that lose rows no flush covered,
+/// and later lives that restore their copies from the journal.
+#[test]
+fn inside_seeds_run_green_beside_outside() {
+    for cfg in [FullConfig::BASE, FullConfig::SOLO] {
+        let sum = run_inside(cfg, 1, 10, None);
+        let name = cfg.name;
+        assert!(sum.done > 0 && sum.flushes > 0, "{name}: {sum:?}");
+        assert!(sum.crashes > 0 && sum.rows_lost > 0, "{name}: crashes that lose rows: {sum:?}");
+        assert!(sum.restores > 0, "{name}: later lives restore: {sum:?}");
+    }
+}
+
+/// Under `Inside` with Node's memory cap at 1 byte, a leader keeps no batch
+/// above its applied index past a voter's need, so a voter that falls
+/// behind is caught up by read-backs, which the world's disk answers from
+/// the rows written: every seed green.
+#[test]
+fn inside_read_backs_are_answered_from_the_rows_written() {
+    let sum = run_inside(FullConfig::BASE, 1, 10, Some(1));
+    assert!(sum.backs > 0 && sum.done > 0, "{sum:?}");
+}

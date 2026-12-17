@@ -43,6 +43,7 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Chaos, Out, World};
+use crate::full_disk::{flush_ticks, pieces, Disk as Store, Held, Piece, PIECE};
 use crate::full_drive::{digest_raft, jitter_seed, Copy, Disks, Made, RaftFact, TailEntry};
 use crate::full_journal::{Journal, Rot};
 use crate::full_monitor::{Monitor, Role, Seen};
@@ -99,6 +100,15 @@ const T_COPY: u8 = 0x66;
 /// A read index asked for a fresh point: server, group, the point (since
 /// S5c).
 const T_READ: u8 = 0x67;
+/// Under `Inside`, the world's disk (spec/SHELL.md 5.1, as built at H4c):
+/// a flush starts (server, the last chain number it covers, its ticks), a
+/// flush lands (server, that chain number), a restore is answered (server,
+/// its last chain number, its pieces), a read-back is answered (server,
+/// group, its first index, its entries).
+const T_FLUSH: u8 = 0x68;
+const T_LANDED: u8 = 0x69;
+const T_RESTORE: u8 = 0x6a;
+const T_BACK: u8 = 0x6b;
 
 /// How long a Node's fresh point waits, in milliseconds: two election
 /// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13, as built at S5c).
@@ -144,6 +154,13 @@ pub struct FullConfig {
     pub part_cap: u64,
     pub queue_cap: u64,
     pub frame_budget: u64,
+    /// Whether each life's Node drives its own Raft (`Consensus::Inside`)
+    /// over the world's disk, not the world's Raft drive (spec/SHELL.md
+    /// 5.1, as built at H4c).
+    pub inside: bool,
+    /// Under `inside`, whether a flush takes one of E-01's one-writer
+    /// times, drawn, not one tick (`disk`).
+    pub e01: bool,
 }
 
 impl FullConfig {
@@ -174,6 +191,8 @@ impl FullConfig {
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
+        inside: false,
+        e01: false,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -203,6 +222,8 @@ impl FullConfig {
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
+        inside: false,
+        e01: false,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -389,12 +410,45 @@ struct Link {
 /// An input for Node, owned, waiting in its server's queue.
 #[derive(Debug)]
 enum In {
-    LinkUp { link: u32, hello: Vec<u8> },
-    LinkDown { link: u32 },
-    Frame { link: u32, bytes: Vec<u8> },
-    Raft { resource: [u8; 16], group: u16, fact: RaftFact },
-    LogFrom { link: u32, sub: u64, first: u64, cut: Vec<(u16, u64)> },
-    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64 },
+    LinkUp {
+        link: u32,
+        hello: Vec<u8>,
+    },
+    LinkDown {
+        link: u32,
+    },
+    Frame {
+        link: u32,
+        bytes: Vec<u8>,
+    },
+    Raft {
+        resource: [u8; 16],
+        group: u16,
+        fact: RaftFact,
+    },
+    LogFrom {
+        link: u32,
+        sub: u64,
+        first: u64,
+        cut: Vec<(u16, u64)>,
+    },
+    Past {
+        link: u32,
+        sub: u64,
+        index: u64,
+        batch: Vec<u8>,
+        chain: u64,
+    },
+    /// Under `Inside`: the durable mark, a read-back's answer (each entry
+    /// its index, term, batch and chain number) and a restore's piece.
+    Durable {
+        chain: u64,
+    },
+    Back {
+        group: wire::tape::Group,
+        entries: Vec<Held>,
+    },
+    Boot(Piece),
 }
 
 /// One server.
@@ -475,6 +529,13 @@ pub struct Counters {
     /// The most bytes any link's queue held in `flow`, over the lives
     /// that ended (CL5; the client's page 2.21, C9c's pick 9).
     pub flow_peak: u64,
+    /// Under `Inside`, the disk's work (spec/SHELL.md 5.1, as built at
+    /// H4c): flushes started, rows a crash lost, restores and read-backs
+    /// answered.
+    pub flushes: u64,
+    pub rows_lost: u64,
+    pub restores: u64,
+    pub backs: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -506,6 +567,14 @@ pub struct FullWorld {
     now: u32,
     servers: Vec<Srv>,
     journals: Vec<Journal>,
+    /// Under `Inside`, each server's disk: its flushes and its log views.
+    store: Vec<Store>,
+    /// `durable`'s plant: the disk posts the durable mark as it writes the
+    /// rows, before the flush lands (spec/SHELL.md 5.1, as built at H4c).
+    early_mark: bool,
+    /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
+    /// shell's: a small one makes the leaders ask read-backs.
+    memory_cap: Option<u64>,
     disks: Disks,
     /// The world's cuts of logs, by resource and group (the deriver's R4c
     /// pick 4).
@@ -564,6 +633,9 @@ impl FullWorld {
             now: 0,
             servers: Vec::new(),
             journals: Vec::new(),
+            store: Vec::new(),
+            early_mark: false,
+            memory_cap: None,
             disks: Disks::default(),
             cuts: BTreeMap::new(),
             links: BTreeMap::new(),
@@ -608,6 +680,25 @@ impl FullWorld {
     /// (server/DESIGN.md 2.1, as built at S4b, "The heal's length").
     pub fn set_heal_ticks(&mut self, n: u32) {
         self.cfg.heal_ticks = n;
+    }
+
+    /// `durable`'s plant, for the seeds to come: under `Inside`, the disk
+    /// posts the durable mark as it writes the rows, before the flush
+    /// lands.
+    pub fn set_early_mark(&mut self, on: bool) {
+        self.early_mark = on;
+    }
+
+    /// Under `Inside`, a test's memory cap for Node's Raft, for the lives to
+    /// come: a small one makes the leaders ask read-backs.
+    pub fn set_memory_cap(&mut self, cap: Option<u64>) {
+        self.memory_cap = cap;
+    }
+
+    /// Under `Inside`, a server's disk. A view, for tests.
+    #[must_use]
+    pub fn disk(&self, server: u32) -> &Store {
+        &self.store[ix(server)]
     }
 
     /// Switches one rule off before each Node step, from now on.
@@ -737,6 +828,16 @@ impl FullWorld {
         let seed16;
         (s.life_seed, seed16) = life_seed_of(self.seed, server, s.life);
         let members = members(self.cfg.servers);
+        // Under `Inside` a life starts one past the last row a flush
+        // covered: a crash lost the rest (spec/SHELL.md 5.1, as built at
+        // H4c).
+        let first = self.store[ix(server)].durable() + 1;
+        let consensus = if self.cfg.inside {
+            let d = inside_dials(first);
+            Consensus::Inside(kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d })
+        } else {
+            Consensus::Outside
+        };
         let opts = NodeOpts {
             project: PROJECT,
             member: member_id(server),
@@ -746,14 +847,18 @@ impl FullWorld {
             fresh_ms: FRESH_MS,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus: Consensus::Outside,
+            consensus,
         };
         s.node = Some(Node::new(&opts));
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
         s.tapes.push(self.every.map_or_else(Tape::off, |every| Tape::new(&header, every)));
-        self.journals[ix(server)].segment(u64::from(s.life), member_id(server));
+        if self.cfg.inside {
+            self.journals[ix(server)].segment_at(u64::from(s.life), member_id(server), first);
+        } else {
+            self.journals[ix(server)].segment(u64::from(s.life), member_id(server));
+        }
         s.read.push(0);
         s.up = true;
         s.due = None;
@@ -886,7 +991,147 @@ impl FullWorld {
             c.read_index(point, journal, &mut made);
             self.take_made(server, resource, group, made, out);
         }
+        if self.cfg.inside {
+            self.disk_out(server, &mut o, out);
+        }
         self.servers[ix(server)].out = o;
+    }
+
+    // ---- the world's disk, under `Inside` ----
+
+    /// What a step handed the disk (spec/SHELL.md 5.1, as built at H4c):
+    /// its rows written into the life's segment, a flush asked, its
+    /// read-backs answered from the rows written, and its restores waiting
+    /// for the mark; each answer into the queue after the step.
+    fn disk_out(&mut self, server: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        for row in &o.rows {
+            self.journals[k].put_node_row(row);
+        }
+        self.store[k].wrote(&o.rows);
+        for r in o.restores.drain(..) {
+            self.store[k].restore(r);
+        }
+        if o.flush || self.store[k].owed() {
+            self.start_flush(server, out);
+        }
+        // `durable`'s plant: the mark as the rows are written.
+        if o.flush && self.early_mark {
+            let last = self.store[k].last();
+            if let Some(chain) = self.store[k].post(last) {
+                self.servers[k].queue.push_back(In::Durable { chain });
+            }
+        }
+        for b in o.backs.drain(..) {
+            let Some(entries) = self.store[k].back(&b, &self.journals[k]) else { continue };
+            out.trace.u8(T_BACK);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(u64::from(b.group.group));
+            out.trace.varint(entries[0].0);
+            out.trace.varint(len64(&entries));
+            self.counters.backs += 1;
+            self.servers[k].queue.push_back(In::Back { group: b.group, entries });
+        }
+        self.serve_restores(server, out);
+    }
+
+    /// A flush asked: one starts, its ticks drawn, when none is under way;
+    /// else one more is asked.
+    fn start_flush(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count());
+        if let Some(covers) = self.store[k].ask(self.now, ticks) {
+            self.counters.flushes += 1;
+            out.trace.u8(T_FLUSH);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(covers);
+            out.trace.varint(u64::from(ticks));
+        }
+    }
+
+    /// At a server's tick, before its `Tick`: the flush under way lands if
+    /// its time has come, Node is given the mark, a flush asked meanwhile
+    /// starts, and the restores the mark now covers are answered.
+    fn land(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        let Some(covers) = self.store[k].land(self.now, &self.journals[k]) else { return };
+        out.trace.u8(T_LANDED);
+        out.trace.varint(u64::from(server));
+        out.trace.varint(covers);
+        if let Some(chain) = self.store[k].post(covers) {
+            self.servers[k].queue.push_back(In::Durable { chain });
+        }
+        if self.store[k].again() || self.store[k].owed() {
+            self.start_flush(server, out);
+        }
+        self.serve_restores(server, out);
+    }
+
+    /// The restores the durable mark covers, answered as `io`'s reader
+    /// answers them: every row from chain 1 to the restore's last, in kind
+    /// 6's pieces, into the queue.
+    fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let k = ix(server);
+        for r in self.store[k].ready() {
+            let rows = self.journals[k].rows_to(r.last).expect("full: a restore's rows are all in the journal");
+            let ps = pieces(rows, PIECE);
+            out.trace.u8(T_RESTORE);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(r.last);
+            out.trace.varint(len64(&ps));
+            self.counters.restores += 1;
+            for p in ps {
+                self.servers[k].queue.push_back(In::Boot(p));
+            }
+        }
+    }
+
+    // ---- the logs, on either path ----
+
+    /// The batch of entry `index` of a group's log on `server`, empty for
+    /// Raft's own entry: the memory disk's under `Outside`, the journal's as
+    /// written under `Inside`.
+    fn entry_data(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> Option<Vec<u8>> {
+        if self.cfg.inside {
+            self.held(server, id, group, index).map(|(_, b, _)| b.to_vec())
+        } else {
+            self.disks.get(server, id, group)?.entry(index).map(|e| e.data)
+        }
+    }
+
+    /// Under `Inside`, entry `index` of a group's log on `server` as
+    /// written: its term, its batch and its row's chain number.
+    fn held(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> Option<(u64, &[u8], u64)> {
+        let &(term, chain) = self.store[ix(server)].written.get(&(id, group))?.entries.get(&index)?;
+        Some((term, self.journals[ix(server)].batch(chain)?, chain))
+    }
+
+    /// The commit index of a group's hard state on `server`'s disk.
+    fn hard_commit(&self, server: u32, id: [u8; 16], group: u16) -> Option<u64> {
+        if self.cfg.inside {
+            self.store[ix(server)].written.get(&(id, group)).map(|l| l.hard.2)
+        } else {
+            self.disks.get(server, id, group).map(|d| d.hard().1)
+        }
+    }
+
+    /// Each copy up on `server`, in the order started: its group, the last
+    /// index it was given to apply, and whether it leads.
+    fn copies_of(&self, server: u32) -> Vec<(([u8; 16], u16), u64, bool)> {
+        let s = &self.servers[ix(server)];
+        if !self.cfg.inside {
+            return s.copies.iter().map(|c| (c.group(), c.applied(), c.leads())).collect();
+        }
+        let Some(node) = s.node.as_ref() else { return Vec::new() };
+        let mut copies = Vec::new();
+        for (&number, &id) in &s.numbers {
+            for g in 0..2u16 {
+                if let Some(c) = node.copy(number, g) {
+                    copies.push(((id, g), c.applied, c.leads));
+                }
+            }
+        }
+        copies
     }
 
     /// A drain's sends go on the network, its facts in the queue.
@@ -970,6 +1215,13 @@ impl FullWorld {
             }
             let Some(next) = f.next.filter(|n| *n < f.to) else { continue };
             let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
+            if self.cfg.inside {
+                let (_, batch, chain) = self
+                    .held(server, id, f.group, next)
+                    .unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
+                let chain = if batch.is_empty() { 0 } else { chain };
+                return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: batch.to_vec(), chain });
+            }
             let disk = self.disks.get(server, id, f.group).expect("a feed of a group with a disk");
             let e =
                 disk.entry(next).unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
@@ -999,6 +1251,19 @@ impl FullWorld {
             In::Past { link, sub, index, batch, chain } => {
                 let read = LogRead::Past { index, batch: &batch, chain };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
+            }
+            In::Durable { chain } => self.node_step(server, NodeIn::Durable { chain }, 64, out),
+            In::Back { group, entries } => {
+                let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
+                let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();
+                let first = entries[0].0;
+                // The chain numbers go on the tape, each at most 10 bytes.
+                let room = 128 + 10 * len64(&chains);
+                self.node_step(server, NodeIn::Back { group, first, entries: &es, chains: &chains }, room, out);
+            }
+            In::Boot(p) => {
+                let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
+                self.node_step(server, input, 128, out);
             }
         }
     }
@@ -1404,8 +1669,8 @@ impl FullWorld {
         let Some(&id) = self.servers[ix(server)].numbers.get(&number) else { return (number, want) };
         for (g, w) in (0u16..).zip(&mut want) {
             for s in 0..self.cfg.servers {
-                if let Some(d) = self.disks.get(s, id, g) {
-                    *w = (*w).max(d.hard().1);
+                if let Some(commit) = self.hard_commit(s, id, g) {
+                    *w = (*w).max(commit);
                 }
             }
         }
@@ -1503,32 +1768,33 @@ impl FullWorld {
                 continue;
             }
             self.counters.local_batches += 1;
-            let w = self.readers.get_mut(&(server, sub));
+            let w = self.readers.get(&(server, sub)).copied();
             let w =
                 w.unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
             let id = b.take(16).expect("monitor: flow: a batch item names its resource");
             let group = b.u16().expect("monitor: flow: a batch item names its group");
             assert!(id == w.id && group == w.group, "monitor: flow: reader {sub} got a batch of another group");
             let batch = &body[b.since(start).len()..];
-            let disk = self.disks.get(server, w.id, w.group).expect("a reader's group has a disk");
             let mut at = w.last + 1;
             loop {
-                let e = disk.entry(at).unwrap_or_else(|| {
+                let e = self.entry_data(server, w.id, w.group, at).unwrap_or_else(|| {
                     panic!(
                         "monitor: flow: reader {sub} on server {server} got a batch not in its log past index {}",
                         w.last
                     )
                 });
-                if e.data == batch {
+                if e == batch {
                     break;
                 }
                 assert!(
-                    e.data.is_empty() || !w.from_zero,
+                    e.is_empty() || !w.from_zero,
                     "monitor: flow: reader {sub} on server {server} skipped the batch at index {at}"
                 );
                 at += 1;
             }
-            w.last = at;
+            if let Some(w) = self.readers.get_mut(&(server, sub)) {
+                w.last = at;
+            }
         }
     }
 
@@ -1557,6 +1823,11 @@ impl FullWorld {
     fn start_copies(&mut self, server: u32, number: u64, name: &str, out: &mut Out<'_, Msg>) {
         let id = resource_id(PROJECT, name);
         self.servers[ix(server)].numbers.insert(number, id);
+        // Under `Inside` Node starts its own copies, from the journal when
+        // it holds rows.
+        if self.cfg.inside {
+            return;
+        }
         for group in 0..2u16 {
             let disk = self.disks.of(self.cfg.servers, server, id, group);
             out.trace.u8(T_COPY);
@@ -1672,18 +1943,21 @@ impl FullWorld {
             if s.woke {
                 return Some(format!("server {k}'s main thread is owed a turn"));
             }
-            let n = len64(&s.copies);
+            if self.cfg.inside && self.store[ix(k)].busy() {
+                return Some(format!("server {k}'s disk has a flush or a restore under way"));
+            }
+            let copies = self.copies_of(k);
+            let n = len64(&copies);
             if *opened.get_or_insert(n) != n {
                 return Some(format!("server {k} has not opened every resource"));
             }
-            for c in &s.copies {
-                let at = c.applied();
-                match last.get(&c.group()) {
+            for (group, at, _) in copies {
+                match last.get(&group) {
                     Some(&(other, a)) if a != at => {
-                        return Some(format!("group {}: server {other} applied {a}, server {k} {at}", c.group().1));
+                        return Some(format!("group {}: server {other} applied {a}, server {k} {at}", group.1));
                     }
                     _ => {
-                        last.insert(c.group(), (k, at));
+                        last.insert(group, (k, at));
                     }
                 }
             }
@@ -1699,6 +1973,15 @@ impl FullWorld {
             t.push_str(&format!("server {k} life {} up {}:\n", s.life, s.up));
             for c in &s.copies {
                 t.push_str(&format!("  {:02x?} {}\n", &c.group().0[..2], c.describe()));
+            }
+            if let Some(node) = s.node.as_ref().filter(|_| self.cfg.inside) {
+                for (&number, id) in &s.numbers {
+                    for g in 0..2u16 {
+                        t.push_str(&format!("  {:02x?} group {g} {:?}\n", &id[..2], node.copy(number, g)));
+                    }
+                }
+                let d = &self.store[k];
+                t.push_str(&format!("  disk last {} durable {} busy {}\n", d.last(), d.durable(), d.busy()));
             }
             t.push_str(&format!("  ends {:?} upped {:?} queue {}\n", s.ends, s.upped, s.queue.len()));
         }
@@ -1756,8 +2039,8 @@ impl FullWorld {
             let number = number.expect("monitor: flow: a reader's resource is open");
             let node = s.node.as_ref().expect("monitor: finish: a server is down");
             let applied = node.group(number, w.group).expect("an open resource has two groups").0.applied();
-            let disk = self.disks.get(k, w.id, w.group).expect("a reader's group has a disk");
-            let last = (1..=applied).rev().find(|&i| disk.entry(i).is_some_and(|e| !e.data.is_empty())).unwrap_or(0);
+            let has = |i: u64| self.entry_data(k, w.id, w.group, i).is_some_and(|e| !e.is_empty());
+            let last = (1..=applied).rev().find(|&i| has(i)).unwrap_or(0);
             assert!(
                 w.last == last,
                 "monitor: flow: reader {sub} on server {k} got up to index {} of {last} at the end",
@@ -1819,13 +2102,14 @@ impl FullWorld {
         let number = number.ok_or_else(|| format!("{name} is not open on server 0"))?;
         let (g, _) = node.group(number, group).ok_or_else(|| format!("{name} has no group {group} on server 0"))?;
         let applied = g.applied();
-        let disk =
-            self.disks.get(0, id, group).ok_or_else(|| format!("group {group} of {name} has no disk on server 0"))?;
+        if self.hard_commit(0, id, group).is_none() {
+            return Err(format!("group {group} of {name} has no disk on server 0"));
+        }
         for index in 1..=applied {
-            let e = disk
-                .entry(index)
+            let e = self
+                .entry_data(0, id, group, index)
                 .ok_or_else(|| format!("group {group} of {name}: server 0's disk lacks index {index}"))?;
-            out.extend_from_slice(&e.data);
+            out.extend_from_slice(&e);
         }
         Ok(())
     }
@@ -1845,16 +2129,14 @@ impl FullWorld {
     pub fn cut_log(&mut self, name: &str) -> Result<Vec<LogCut>, String> {
         let id = resource_id(PROJECT, name);
         let mut low: BTreeMap<u16, (u64, u32)> = BTreeMap::new();
-        for (k, s) in self.servers.iter().enumerate() {
-            for c in &s.copies {
-                let (r, g) = c.group();
+        for server in 0..self.cfg.servers {
+            for ((r, g), applied, _) in self.copies_of(server) {
                 if r != id {
                     continue;
                 }
-                let server = u32::try_from(k).expect("a server number fits 32 bits");
-                let e = low.entry(g).or_insert((c.applied(), server));
-                if c.applied() < e.0 {
-                    *e = (c.applied(), server);
+                let e = low.entry(g).or_insert((applied, server));
+                if applied < e.0 {
+                    *e = (applied, server);
                 }
             }
         }
@@ -1868,15 +2150,19 @@ impl FullWorld {
                 made.push(had.clone());
                 continue;
             }
-            let disk = self.disks.get(server, id, g).ok_or_else(|| format!("group {g} of {name} has no disk"))?;
+            if self.hard_commit(server, id, g).is_none() {
+                return Err(format!("group {g} of {name} has no disk"));
+            }
             let mut at: BTreeMap<u16, u64> = BTreeMap::new();
             let mut keys = wire::value::Keys::default();
             for i in 1..=index {
-                let e = disk.entry(i).ok_or_else(|| format!("group {g} of {name}: the disk lacks index {i}"))?;
-                if e.data.is_empty() {
+                let e = self
+                    .entry_data(server, id, g, i)
+                    .ok_or_else(|| format!("group {g} of {name}: the disk lacks index {i}"))?;
+                if e.is_empty() {
                     continue;
                 }
-                let b = wire::batch::read(&e.data, &mut keys)
+                let b = wire::batch::read(&e, &mut keys)
                     .map_err(|r| format!("group {g} of {name}: index {i} does not read: {r:?}"))?;
                 for r in b.records() {
                     if let Some(slot) = record_slot(&r) {
@@ -1905,19 +2191,18 @@ impl FullWorld {
         let id = resource_id(PROJECT, name);
         let mut best: Option<(u64, u32)> = None;
         for server in 0..self.cfg.servers {
-            if let Some(d) = self.disks.get(server, id, group) {
-                let (_, commit) = d.hard();
+            if let Some(commit) = self.hard_commit(server, id, group) {
                 if best.is_none_or(|(c, _)| commit > c) {
                     best = Some((commit, server));
                 }
             }
         }
         let Some((commit, server)) = best else { return Ok(0) };
-        let disk = self.disks.get(server, id, group).ok_or_else(|| format!("group {group} of {name} has no disk"))?;
         for index in from.max(1)..=commit {
-            let e =
-                disk.entry(index).ok_or_else(|| format!("group {group} of {name}: the disk lacks index {index}"))?;
-            out.extend_from_slice(&e.data);
+            let e = self
+                .entry_data(server, id, group, index)
+                .ok_or_else(|| format!("group {group} of {name}: the disk lacks index {index}"))?;
+            out.extend_from_slice(&e);
         }
         Ok(commit)
     }
@@ -1927,6 +2212,21 @@ impl FullWorld {
     fn marked_tail(&self, server: u32) -> bool {
         let id = resource_id(PROJECT, "totals");
         let mut keys = wire::value::Keys::default();
+        if self.cfg.inside {
+            for ((r, g), _, leads) in self.copies_of(server) {
+                let Some(log) = self.store[ix(server)].written.get(&(r, g)).filter(|_| r == id && leads) else {
+                    continue;
+                };
+                for &(_, chain) in log.entries.range(log.hard.2 + 1..).map(|e| e.1) {
+                    let Some(batch) = self.journals[ix(server)].batch(chain) else { continue };
+                    let Ok(b) = wire::batch::read(batch, &mut keys) else { continue };
+                    if b.records().any(|r| record_marked(&r)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         for c in &self.servers[ix(server)].copies {
             let (r, g) = c.group();
             if r != id || !c.leads() {
@@ -2016,6 +2316,16 @@ fn room_for(len: u64) -> u64 {
 /// A tail's entries, as Node takes them.
 fn tail_of(t: &[TailEntry]) -> Vec<Entry<'_>> {
     t.iter().map(|e| Entry { index: e.index, term: e.term, data: &e.data }).collect()
+}
+
+/// Node's own Raft under `Inside`, as the world makes each life's: a Raft
+/// tick of 1 ms, the world's tick, the shell's other first values, its
+/// first chain number one past the last row a flush covered, and its
+/// copies restored at their open when the journal holds rows
+/// (spec/SHELL.md 5.1, as built at H4c). A replay makes each life's so.
+#[must_use]
+pub fn inside_dials(first_chain: u64) -> kernel::Dials {
+    kernel::Dials { tick_ms: 1, first_chain, restore_at_open: true, ..kernel::Dials::default() }
 }
 
 /// A Raft fact as Node's input.
@@ -2132,6 +2442,8 @@ impl World for FullWorld {
         self.servers.resize_with(ix(self.cfg.servers), Srv::default);
         self.journals.clear();
         self.journals.resize_with(ix(self.cfg.servers), Journal::default);
+        self.store.clear();
+        self.store.resize_with(ix(self.cfg.servers), Store::default);
         self.disks.clear();
         self.cuts.clear();
         self.links.clear();
@@ -2163,6 +2475,12 @@ impl World for FullWorld {
             .collect();
         for wl in heard {
             self.break_link(wl);
+        }
+        // Under `Inside`, a flush whose time has come lands before the
+        // `Tick`, and before the `Sent`s, so the frames its answers send
+        // are counted (spec/SHELL.md 5.1, as built at H4c).
+        if self.cfg.inside {
+            self.land(server, out);
         }
         self.pump(server, out);
         self.monitor.sents(server);
@@ -2258,6 +2576,11 @@ impl World for FullWorld {
                 _ => self.break_link(wl),
             }
         }
+        // Under `Inside`, the flush under way and what no flush covered are
+        // lost.
+        let d = &mut self.store[ix(server)];
+        self.counters.rows_lost += d.last() - d.durable();
+        d.crash();
         let s = &mut self.servers[ix(server)];
         if let Some(node) = &s.node {
             self.counters.flow_peak = self.counters.flow_peak.max(node.flow().counts().peak);
@@ -2325,16 +2648,16 @@ impl World for FullWorld {
     }
 
     fn dump(&self, trace: &mut Trace) {
-        for s in &self.servers {
+        for (server, s) in (0u32..).zip(&self.servers) {
             trace.varint(u64::from(s.life));
             for t in &s.tapes {
                 trace.u64(t.digest());
                 trace.varint(t.inputs());
             }
-            for c in &s.copies {
-                trace.bytes(&c.group().0);
-                trace.varint(u64::from(c.group().1));
-                trace.varint(c.applied());
+            for ((id, g), applied, _) in self.copies_of(server) {
+                trace.bytes(&id);
+                trace.varint(u64::from(g));
+                trace.varint(applied);
             }
         }
     }

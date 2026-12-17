@@ -774,6 +774,25 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
                         });
                     }
+                    // Under `Inside`, Node's own Raft talks on member links
+                    // alone, each verb read strictly, each batch too
+                    // (spec/SHELL.md 5.1, as built at H4c).
+                    v if wire::raft::is_raft(v) => {
+                        assert!(
+                            r != Some(Role::Client),
+                            "monitor: frames: server {server} sent Raft verb {v:#x} on client link {link}"
+                        );
+                        let rv = wire::raft::read(v, m.flags, m.body, wire::raft::MOST).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent Raft verb {v:#x} that does not read: {e:?}")
+                        });
+                        if let wire::raft::Raft::Append(a) = rv {
+                            for e in a.entries().filter_map(|e| e.batch) {
+                                let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {
+                                    panic!("monitor: frames: server {server} sent a batch that does not read: {e:?}")
+                                });
+                            }
+                        }
+                    }
                     v => panic!("monitor: frames: server {server} sent verb {v:#x}"),
                 }
             }
@@ -782,6 +801,16 @@ impl Monitor {
             let _ = wire::batch::read(batch, &mut self.keys).unwrap_or_else(|e| {
                 panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
             });
+        }
+        // Under `Inside`, each batch Node writes into its journal.
+        for row in &out.rows {
+            if let kernel::RowBody::Entry { batch, .. } = &row.body {
+                if !batch.is_empty() {
+                    let _ = wire::batch::read(batch, &mut self.keys).unwrap_or_else(|e| {
+                        panic!("monitor: frames: server {server} wrote a batch that does not read: {e:?}")
+                    });
+                }
+            }
         }
         life.lapses.step(server, self.sessions, input, out, &mut self.keys);
         for (link, _) in &out.closed {
