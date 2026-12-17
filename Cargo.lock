@@ -42,6 +42,7 @@ name = "kernel"
 version = "0.0.0"
 dependencies = [
  "flow",
+ "raft",
  "rule",
  "wire",
 ]

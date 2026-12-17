@@ -1,0 +1,11 @@
+= {"form":"tape-event","refused":"LogRead"}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+23                       # SHAPES 10.4 field 2 length: varint, 35 bytes of body
+00 00 00 00              # SHAPES 10.4 body: the link u32, 0
+03                       # SHAPES 10.4 body: the sub number varint, 3, not 0; refused
+04                       # SHAPES 10.4 body: the form u8, 4, Raft's read-back
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 10.4 body: the group: the resource id, 16 bytes
+01 00                    # SHAPES 10.4 body: the group: the group number u16, 1
+c8 01                    # SHAPES 10.4 body: the first index varint, 200
+01                       # SHAPES 10.4 body: the count of entries varint, 1
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: the first entry's row, its chain number u64, 40

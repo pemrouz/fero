@@ -39,6 +39,9 @@
 //! - `link`: `HELLO` and `PING`;
 //! - `answer`: `ANSWER`, and the resource check's answer it may carry;
 //! - `flow`: `SUB`, `SNAP`, `DELTA` and `END`;
+//! - `raft`: the Raft verbs of slice 1 (SHAPES 7.4), `VOTE`, `VOTED`,
+//!   `APPEND`, `APPENDED` and `TIMEOUT-NOW`, every term and index held to
+//!   the bound the caller gives (`links.7`'s check, since slice 1b's H4a);
 //! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
 //!   event kind, the strict reader that cuts a torn last event, and a
 //!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
@@ -85,6 +88,7 @@ pub mod hand;
 pub mod journal;
 pub mod link;
 pub mod num;
+pub mod raft;
 pub mod record;
 pub mod slot;
 pub mod tape;
@@ -272,4 +276,11 @@ pub enum Refused {
     /// call's, with outcome 0 or with a change. It names a fault in the
     /// bytes, inside one process: it is no refusal code of SHAPES 11.7.
     BadHand,
+    /// A Raft term or log index past the bound its reader is given: a
+    /// peer's frame is given 2^62 - 1 (SHAPES 7.4, `links.7`), so a
+    /// message's term, a log term, an index, a commit, a hint, an entry's
+    /// term or its index at or above 2^62 does not decode; or an entry's
+    /// index past 2^64, whatever the bound. Like every name here it is no
+    /// refusal code of SHAPES 11.7.
+    RaftTooBig,
 }

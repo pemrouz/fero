@@ -10,14 +10,17 @@
 //!   comes from `wire`'s `num.rs`, the one bridge, so `usize` and `isize`
 //!   are never named in the kernel. (A second bridge would be a change to
 //!   the kernel's design, named here when made.)
-//! - it depends on `wire`, `rule` and, since step S3f, `flow` (which keeps
-//!   like rules, read by its own `tests/rules.rs`), and nothing else, with
+//! - it depends on `wire`, `rule`, since step S3f `flow` (which keeps
+//!   like rules, read by its own `tests/rules.rs`), and since slice 1b's
+//!   step H4b `raft`, the port (spec/SHELL.md 1.2), and nothing else, with
 //!   no build script and the workspace's lints; its features are `switch`
 //!   (which turns on `rule`'s switch) and `tally`, and none is on by
 //!   default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
-//! - no file names the simulator, Raft, a clock, a random source, a
+//! - no file names the simulator, Raft (but the files of `src/consensus/`,
+//!   Node's Raft drive, the one place that may name `raft`, since step
+//!   H4b), a clock, a random source, a
 //!   build-time setting or a file read while building (`include!`,
 //!   `include_bytes!`, `include_str!`, which also bring in code or bytes
 //!   this scan never reads). The kernel reads only its inputs: a clock reading
@@ -93,8 +96,12 @@
 //! only in an attribute, and not inside a string, so a field named `path`
 //! stays fine; `unix`, `windows` and `panic` are banned only in a `cfg`.
 //!
-//! In 1b the kernel drives Raft itself and gains the `raft` edge; this wall
-//! changes then, with the design.
+//! Since slice 1b's step H4b the kernel drives Raft itself, on the `raft`
+//! edge, named only in `src/consensus/` (spec/SHELL.md 1.2). Nothing else
+//! moved: the port's random source is its own seeded one (`raft::seeded`,
+//! which reads nothing from outside, its seed an input), handed into
+//! Raft's settings by a `Config` that holds it, so no kernel file names a
+//! random source; and no kernel file names an `Arc` or an atomic.
 //!
 //! What no test here can check: that a build that ships has the `switch`
 //! feature off. Cargo unifies features over one build, so a workspace-wide
@@ -337,6 +344,10 @@ fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
         }
     }
 }
+
+/// The folder of Node's Raft drive, the only files that may name `raft`
+/// (since step H4b).
+const DRIVE: &str = "consensus/";
 
 /// The words no kernel file may name in its code.
 const BANNED: [&str; 8] = ["HashMap", "HashSet", "f32", "f64", "unsafe", "std", "usize", "isize"];
@@ -765,8 +776,13 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     };
     let lines = shipped(&lines);
     let mut broken: Vec<(usize, String)> = Vec::new();
+    // Only Node's Raft drive may name the port (spec/SHELL.md 1.2).
+    let drive = name.starts_with(DRIVE);
     for &(n, code, bare) in &lines {
         for word in BANNED.iter().chain(OUTSIDE.iter()).chain(TARGET.iter()) {
+            if drive && *word == "raft" {
+                continue;
+            }
             if has_word(code, word) {
                 broken.push((n, word.to_string()));
             }
@@ -1738,7 +1754,7 @@ fn every_test_file_makes_its_groups_through_common() {
 /// holds only `doctest = false`, since a `path` there takes the crate's
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
-/// depends on `wire`, `rule` and `flow` only, with no feature of theirs
+/// depends on `wire`, `rule`, `flow` and `raft` only, with no feature of theirs
 /// turned on; its features are `switch` and `tally`, none on by default;
 /// it takes the workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
@@ -1758,9 +1774,14 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         broken.push(format!("[lib] holds {:?}, not only `doctest = false`", table(manifest, "[lib]")));
     }
     let deps = sorted(table(manifest, "[dependencies]"));
-    let want = ["flow = { path = \"../flow\" }", "rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"];
+    let want = [
+        "flow = { path = \"../flow\" }",
+        "raft = { path = \"../raft\" }",
+        "rule = { path = \"../rule\" }",
+        "wire = { path = \"../wire\" }",
+    ];
     if deps != want {
-        broken.push(format!("the dependencies are {deps:?}, not wire, rule and flow with no feature of theirs"));
+        broken.push(format!("the dependencies are {deps:?}, not wire, rule, flow and raft with no feature of theirs"));
     }
     let features = sorted(table(manifest, "[features]"));
     if features != ["switch = [\"rule/switch\"]", "tally = []"] {
@@ -1800,6 +1821,8 @@ fn the_manifest_check_can_fail() {
         planted("wire = { path = \"../wire\" }", "wire = { path = \"../wire\", features = [\"x\"] }"),
         planted("flow = { path = \"../flow\" }", "flow = { path = \"../flow\", features = [\"switch\"] }"),
         planted("flow = { path = \"../flow\" }\n", ""),
+        planted("raft = { path = \"../raft\" }\n", ""),
+        planted("raft = { path = \"../raft\" }", "raft = { path = \"../raft\", features = [\"x\"] }"),
         planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];
@@ -1938,6 +1961,24 @@ fn the_kernel_scan_can_fail() {
         assert!(!broken_in("judge.rs", &item).is_empty(), "a test-only item not scanned: {line}");
         let after = format!("{}{line}", test_module("use super::*;"));
         assert!(!broken_in("judge.rs", &after).is_empty(), "hidden by a test module above it: {line}");
+    }
+    // The port is named only in Node's Raft drive, `src/consensus/`, and
+    // the drive keeps every other rule: no random source, no `Arc`, no
+    // atomic, no `std`.
+    let port = "fn f(n: &mut raft::RawNode<Log>) {}";
+    for name in ["judge.rs", "node.rs", "link.rs", "consensusx.rs", "consensus.rs", "x/consensus/mod.rs"] {
+        assert_eq!(broken_in(name, port), [format!("{name}:1: `raft`")], "{name} may not name the port");
+    }
+    for name in ["consensus/mod.rs", "consensus/verbs.rs"] {
+        assert!(broken_in(name, port).is_empty(), "{name} may name the port");
+        for line in [
+            "let r = rand::random::<u64>();",
+            "let shared = alloc::sync::Arc::new(rows);",
+            "use core::sync::atomic::Ordering;",
+            "use std::vec::Vec;",
+        ] {
+            assert!(!broken_in(name, line).is_empty(), "{name} took: {line}");
+        }
     }
     // Only the test module is left out, and the lines keep their numbers.
     let file = "#[cfg(test)]\nuse std::vec::Vec;\n#[cfg(test)]\nmod tests {}\npub struct Span { at: usize }";

@@ -15,12 +15,23 @@
 //!
 //! **The verbs read here** are the link messages of slice 1a: `HELLO` and
 //! `PING` (7.3, [`crate::link`]), `ASK` and `ANSWER` (7.5, [`crate::ask`]),
-//! and `SUB`, `SNAP`, `DELTA` and `END` (7.6, [`crate::flow`]). A verb
-//! SHAPES 11.1 lists that is not built here (`DOOR` and `DIAG`, slice 7;
-//! the Raft family, whose links come in slice 1b; `CREDIT`, slice 4) is
-//! refused by name ([`Refused::VerbNotYet`]), and a verb it does not list
-//! ends the link ([`Refused::BadVerb`]). So no batch rides a frame read
-//! here, and the checksum covers every byte after field 5.
+//! and `SUB`, `SNAP`, `DELTA` and `END` (7.6, [`crate::flow`]); and, since
+//! slice 1b's step H4a, the five Raft verbs slice 1 sends between members
+//! (7.4, [`crate::raft`]): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and
+//! `TIMEOUT-NOW`. A verb SHAPES 11.1 lists that is not built here (`DOOR`
+//! and `DIAG`, slice 7; `SNAPSHOT`, `QUIET`, `REPAIR` and `REPAIRED`, slice
+//! 2; `CREDIT`, slice 4) is refused by name ([`Refused::VerbNotYet`]), and a
+//! verb it does not list ends the link ([`Refused::BadVerb`]). Which link
+//! may carry a Raft verb is the caller's: a client's may not (7.2).
+//!
+//! **What the checksum covers.** Every byte after field 5 but the batches
+//! an `APPEND` carries, which have their own checksum. A reader finds them
+//! by a loose walk of each `APPEND`'s fields ([`crate::raft`]): where the
+//! walk cannot go on, the rest of that message is covered. So the checksum
+//! is checked before the messages are read, and the seal of a frame with no
+//! spliced part leaves out the same batches. A frame with spliced parts
+//! (`flow`'s, to a client) carries no Raft message: its seal covers every
+//! byte (spec/SHELL.md 3.2, as built at H4a).
 //!
 //! **Writing.** [`begin`] clears the buffer and reserves the header;
 //! [`begin_message`] and [`end_message`] put each message in place, its
@@ -68,7 +79,21 @@ pub const PING: u8 = 0x03;
 pub const DIAG: u8 = 0x04;
 /// `VOTE`, the first of the Raft family (7.4), `0x10` to `0x18`.
 pub const VOTE: u8 = 0x10;
-/// `REPAIRED`, the last of the Raft family (7.4).
+/// `VOTED` (7.4).
+pub const VOTED: u8 = 0x11;
+/// `APPEND` (7.4).
+pub const APPEND: u8 = 0x12;
+/// `APPENDED` (7.4).
+pub const APPENDED: u8 = 0x13;
+/// `SNAPSHOT` (7.4), slice 2.
+pub const SNAPSHOT: u8 = 0x14;
+/// `TIMEOUT-NOW` (7.4).
+pub const TIMEOUT_NOW: u8 = 0x15;
+/// `QUIET` (7.4), slice 2.
+pub const QUIET: u8 = 0x16;
+/// `REPAIR` (7.4), slice 2.
+pub const REPAIR: u8 = 0x17;
+/// `REPAIRED`, the last of the Raft family (7.4), slice 2.
 pub const REPAIRED: u8 = 0x18;
 /// `ASK` (7.5).
 pub const ASK: u8 = 0x20;
@@ -88,20 +113,24 @@ pub const CREDIT: u8 = 0x34;
 /// The flag bits `verb` names, for a verb read here: `PING`'s state (bit 0
 /// draining, bit 1 retiring), `ASK`'s resource check (bit 0; bit 1 is kept
 /// for slice 7's trace context, so it is not named yet), `ANSWER`'s four,
-/// and `SNAP`'s part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece).
-/// `HELLO`, `SUB`, `DELTA` and `END` name none.
+/// and `SNAP`'s part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece);
+/// and the Raft verbs' (7.4): `VOTE`'s and `VOTED`'s bits 0 and 1,
+/// `APPEND`'s bits 0, 3 and 4, and `APPENDED`'s bits 0, 1, 3 and 4.
+/// `HELLO`, `SUB`, `DELTA`, `END` and `TIMEOUT-NOW` name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb SHAPES 11.1 lists that is not read
 /// here, and [`Refused::BadVerb`] for one it does not list.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
-        HELLO | SUB | DELTA | END => Ok(0),
-        PING => Ok(0b11),
+        HELLO | SUB | DELTA | END | TIMEOUT_NOW => Ok(0),
+        PING | VOTE | VOTED => Ok(0b11),
         SNAP => Ok(0b1111),
         ASK => Ok(0b1),
         ANSWER => Ok(0b1111),
-        DOOR | DIAG | VOTE..=REPAIRED | CREDIT => Err(Refused::VerbNotYet),
+        APPEND => Ok(0b1_1001),
+        APPENDED => Ok(0b1_1011),
+        DOOR | DIAG | SNAPSHOT | QUIET | REPAIR | REPAIRED | CREDIT => Err(Refused::VerbNotYet),
         _ => Err(Refused::BadVerb),
     }
 }
@@ -158,6 +187,8 @@ pub struct Splice {
 /// protocol version `version`, the body's length (the buffer's bytes after
 /// the header, plus each spliced part's) and the checksum over fields 1 to
 /// 4 and then the body, each part's checksum combined in at its place.
+/// With no part, the checksum leaves out the batches each `APPEND` carries,
+/// as [`read`] finds them; a frame with parts carries no Raft message.
 /// `parts` are in the order they go, none before the header or past the
 /// buffer's end; two may go at one place, in the order given.
 ///
@@ -181,6 +212,11 @@ pub fn seal(out: &mut [u8], version: u8, parts: &[Splice]) -> Result<(), Refused
         *b = field;
     }
     let mut crc = crc32(&out[..8]);
+    if parts.is_empty() {
+        let crc = body_crc(crc, &out[ix(HEAD)..]);
+        out[8..12].copy_from_slice(&crc.to_le_bytes());
+        return Ok(());
+    }
     let mut from = u64::from(HEAD);
     for p in parts {
         crc = update(crc, &out[ix64(from)..ix64(p.at)]);
@@ -305,7 +341,8 @@ impl<'a> Reader<'a> {
 /// As [`head`]; [`Refused::PastEnd`] for bytes that end before the body
 /// does, and [`Refused::Trailing`] for bytes after it;
 /// [`Refused::BadCrc`] for a checksum that is not the CRC of fields 1 to 4
-/// and the body; as [`Reader::message`] for each message, and
+/// and the body, the batches each `APPEND` carries left out
+/// ([`body_crc`]); as [`Reader::message`] for each message, and
 /// [`Refused::PastEnd`] for one that runs past the body.
 pub fn read(bytes: &[u8], cap: u32) -> Result<Frame<'_>, Refused> {
     let h = head(bytes, cap)?;
@@ -316,7 +353,7 @@ pub fn read(bytes: &[u8], cap: u32) -> Result<Frame<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    if update(crc32(fields), body) != h.crc {
+    if body_crc(crc32(fields), body) != h.crc {
         return Err(Refused::BadCrc);
     }
     let mut walk = Reader::new(body);
@@ -324,4 +361,39 @@ pub fn read(bytes: &[u8], cap: u32) -> Result<Frame<'_>, Refused> {
         walk.message()?;
     }
     Ok(Frame { head: h, body })
+}
+
+/// The checksum of a frame's body as field 5 takes it, from `crc`, the CRC
+/// of fields 1 to 4: the messages' bytes in order, leaving out the batches
+/// each `APPEND` carries, found by a loose walk ([`crate::raft`]). Where the
+/// messages cannot be walked (the bytes end before a message's head or
+/// body does), the rest is covered whole. The bytes between two batches
+/// go in one run, so a frame with no `APPEND` is covered by one call, as
+/// before slice 1b.
+#[must_use]
+pub fn body_crc(mut crc: u32, body: &[u8]) -> u32 {
+    let mut r = Reader::new(body);
+    // The bytes of `body` covered or left out so far.
+    let mut done = 0;
+    while let Ok((verb, b)) = loose_message(&mut r) {
+        if verb == APPEND {
+            let at = len64(body) - r.left() - len64(b);
+            crate::raft::batches(b, |start, end| {
+                crc = update(crc, body.get(ix64(done)..ix64(at + start)).unwrap_or(&[]));
+                done = at + end;
+            });
+        }
+    }
+    update(crc, body.get(ix64(done)..).unwrap_or(&[]))
+}
+
+/// One message by its length alone: its verb and its body.
+fn loose_message<'a>(r: &mut Reader<'a>) -> Result<(u8, &'a [u8]), Refused> {
+    let mut w = *r;
+    let verb = w.u8()?;
+    w.u8()?;
+    let len = w.u32()?;
+    let body = w.take(u64::from(len))?;
+    *r = w;
+    Ok((verb, body))
 }

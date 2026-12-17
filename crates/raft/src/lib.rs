@@ -41,6 +41,7 @@ pub mod raft;
 pub mod raftpb;
 mod rawnode;
 mod read_only;
+pub mod seeded;
 mod status;
 pub mod storage;
 pub mod tracker;

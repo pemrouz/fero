@@ -24,6 +24,7 @@ use wire::num::len64;
 use wire::slot::fnv1a64;
 use wire::{Keys, Refused};
 
+use crate::consensus::verbs;
 use crate::node::{NodeOut, LOCAL};
 
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
@@ -68,13 +69,27 @@ pub(crate) struct Links {
     room: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
+    /// Under `Inside`, this server's peer id and each member's, by its
+    /// member id: a member's Raft verbs are read then (since H4b).
+    ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
+    /// The last frame's `PING`s from members: each member's id and its
+    /// clock (since H4b, for writer time).
+    pings: Vec<([u8; 16], u64)>,
 }
 
 impl Links {
+    /// Under `Inside`: this server's peer id, and each member's by its
+    /// member id, which a member's Raft verbs name (spec/SHELL.md 2.6, as
+    /// built at H4b).
+    pub(crate) fn inside(&mut self, me: u64, peers: BTreeMap<[u8; 16], u64>) {
+        self.ids = Some((me, peers));
+    }
+
     /// Forgets the last step's asks.
     pub(crate) fn clear(&mut self) {
         self.asks.clear();
         self.spans.clear();
+        self.pings.clear();
     }
 
     /// A link comes up, with its peer's `HELLO` body.
@@ -137,7 +152,7 @@ impl Links {
         let Some(l) = self.up.get(&link).copied() else {
             return;
         };
-        let read = self.read(link, l.role, bytes);
+        let read = self.read(link, l, bytes);
         // `links.3`: a frame that does not decode closes its link, and none
         // of it goes on. Off, the link stays up and what was read goes on.
         if rule!("links.3", !read, off = false) {
@@ -148,7 +163,8 @@ impl Links {
 
     /// Reads a frame whole: the frame, its version, then each message's
     /// body by its verb's reader. Whether it all reads.
-    fn read(&mut self, link: u32, role: Role, bytes: &[u8]) -> bool {
+    fn read(&mut self, link: u32, l: Link, bytes: &[u8]) -> bool {
+        let role = l.role;
         let Ok(f) = frame::read(bytes, frame::CAP) else {
             return false;
         };
@@ -156,7 +172,15 @@ impl Links {
             return false;
         }
         f.messages().all(|m| match m.verb {
-            PING => wire::link::ping(m.flags, m.body).is_ok(),
+            PING => match wire::link::ping(m.flags, m.body) {
+                Ok(p) => {
+                    if role == Role::Member {
+                        self.pings.push((l.member, p.clock));
+                    }
+                    true
+                }
+                Err(_) => false,
+            },
             ASK => self.take_ask(link, m.flags, m.body),
             // An answer to a relayed ask comes only from a member, for the
             // relays.
@@ -170,9 +194,37 @@ impl Links {
             END => wire::flow::end(m.body).is_ok() && self.keep(link, END, m.flags, m.body),
             // A second `HELLO`, and what a server never takes.
             HELLO | SNAP | DELTA => false,
-            // The frame's read refused every other verb.
+            // A Raft verb (SHAPES 7.4), from a member under `Inside`, read
+            // under `links.7`'s bound and naming the link's member and this
+            // server (spec/SHELL.md 2.6, as built at H4b).
+            v if verbs::is_verb(v) => role == Role::Member && self.take_verb(link, l.member, m.verb, m.flags, m.body),
+            // The frame's read refused every verb not yet built.
             _ => false,
         })
+    }
+
+    /// A member's Raft verb: read, its sender the link's member and its
+    /// receiver this server, and kept as it came. Under `Outside` it closes
+    /// the link, as in 1a.
+    fn take_verb(&mut self, link: u32, member: [u8; 16], verb: u8, flags: u8, body: &[u8]) -> bool {
+        let Some((me, peers)) = &self.ids else { return false };
+        let Some(&from) = peers.get(&member) else { return false };
+        verbs::check(verb, flags, body, from, *me) && self.keep(link, verb, flags, body)
+    }
+
+    /// The clocks the last frame's `PING`s from a member read, each with
+    /// the member's id.
+    pub(crate) fn pings(&self) -> &[([u8; 16], u64)] {
+        &self.pings
+    }
+
+    /// The Raft verbs the last frame brought, each its verb, its flags and
+    /// its body, in the order they came.
+    pub(crate) fn verbs(&self) -> impl Iterator<Item = (u8, u8, &[u8])> {
+        self.spans
+            .iter()
+            .filter(|k| verbs::is_verb(k.verb))
+            .map(|k| (k.verb, k.flags, &self.asks[wire::num::ix64(k.from)..wire::num::ix64(k.to)]))
     }
 
     /// An `ASK`'s body: read strictly, and kept in its legal form.

@@ -44,6 +44,8 @@ const MEMBER: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 const ZERO16: [u8; 16] = [0; 16];
 const H: Header = Header { epoch: 3, member: MEMBER };
 const G1: Group = Group { resource: ZERO16, group: 1 };
+/// The read-back files' group: resource id 1 to 16, group 1.
+const G_BACK: Group = Group { resource: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], group: 1 };
 
 /// A frame: SHAPES 7.1's header, body length 6, then one message (7.2) of 6
 /// bytes, a `PING` (verb 0x03) with no body. The tape reads only the
@@ -80,7 +82,10 @@ const CASES: &[(&str, Case)] = &[
     ("tape-tick", Case::Event(Event::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 })),
     ("tape-fsync", Case::Event(Event::Fsync { durable: 4096 })),
     ("tape-store", Case::Event(Event::Store { call: 300, code: 2 })),
-    ("tape-boot", Case::Event(Event::Boot { last: 77 })),
+    ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
+    ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
+    ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
+    ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
     ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, offset: 12 })),
     ("tape-hand-in", Case::Event(Event::HandIn(&[1, 2, 3, 4, 5]))),
     ("tape-link-up", Case::Event(Event::LinkUp { link: 2, hello: &[0x01, 0x02, 0x03] })),
@@ -303,6 +308,21 @@ const CASES: &[(&str, Case)] = &[
     ("tape-log-from-uncut", Case::Event(Event::LogFrom { link: 0, sub: 300, first: 1, cut: &[0] })),
     ("tape-log-past", Case::Event(Event::Past { link: 5, sub: 3, index: 200, entry: Pointer { first: 40, count: 1 } })),
     ("tape-log-past-empty", Case::Event(Event::Past { link: 0, sub: 3, index: 7, entry: NONE })),
+    // Raft's read-back (since step H4b): rows 40, 43 and 300; and one row
+    // at the last chain number.
+    (
+        "tape-log-back",
+        Case::Event(Event::Back { group: G_BACK, first: 200, count: 3, rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3, 0x81, 2] }),
+    ),
+    ("tape-log-back-one", Case::Event(Event::Back { group: G_BACK, first: 7, count: 1, rows: &[0xff; 8] })),
+    ("bad-tape-log-back-link", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-back-sub", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-back-empty", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-back-step-0", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-back-chain-past", BadEvent(Bad::TooBig)),
+    ("bad-tape-log-back-index-past", BadEvent(Bad::TooBig)),
+    ("bad-tape-log-back-short", BadEvent(Bad::Field(Refused::PastEnd))),
+    ("bad-tape-log-back-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-log-form-0", BadEvent(Bad::LogRead)),
     ("bad-tape-log-form-3", BadEvent(Bad::LogRead)),
     ("bad-tape-log-cut-falls", BadEvent(Bad::LogRead)),
@@ -374,7 +394,9 @@ mod json {
             Event::Store { call, code } => {
                 format!("{{\"kind\":\"store\",\"call\":{},\"code\":{}}}", num(call), num(code))
             }
-            Event::Boot { last } => format!("{{\"kind\":\"boot\",\"last\":{}}}", num(last)),
+            Event::Boot { first, last, end } => {
+                format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
+            }
             Event::BadBatch { group: g, offset } => {
                 format!("{{\"kind\":\"bad-batch\",\"group\":{},\"offset\":{}}}", group(g), num(offset))
             }
@@ -432,6 +454,13 @@ mod json {
                 num(sub),
                 num(index),
                 pointer(entry)
+            ),
+            Event::Back { group: g, first, count, rows } => format!(
+                "{{\"kind\":\"back\",\"group\":{},\"first\":{},\"count\":{},\"rows\":{}}}",
+                group(g),
+                num(first),
+                num(count),
+                hex(rows)
             ),
             Event::Fresh { resource } => format!("{{\"kind\":\"fresh\",\"resource\":{}}}", num(resource)),
         }
@@ -587,7 +616,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
         Event::Store { call: u64::MAX, code: 255 },
-        Event::Boot { last: 0 },
+        Event::Boot { first: 0, last: u64::MAX, end: true },
         Event::BadBatch { group: g, offset: u64::MAX },
         Event::HandIn(&[9; 200]),
         Event::LinkUp { link: 0, hello: &[] },
@@ -646,6 +675,8 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::LogFrom { link: u32::MAX, sub: 0, first: 0, cut: &[0] },
         Event::Past { link: 0, sub: 3, index: u64::MAX, entry: Pointer { first: u64::MAX, count: 1 } },
         Event::Past { link: 1, sub: 3, index: 0, entry: NONE },
+        Event::Back { group: g, first: u64::MAX, count: 1, rows: &[0; 8] },
+        Event::Back { group: g, first: 1 << 40, count: 3, rows: &[1, 0, 0, 0, 0, 0, 0, 0, 0xff, 0x7f, 1] },
         Event::Fresh { resource: u64::MAX },
     ]
 }
@@ -996,4 +1027,27 @@ fn a_cut_names_each_slot_once_rising_inside_the_slots_and_an_entry_one_batch_at_
             assert_eq!(read, Err(Bad::LogRead), "form {f}");
         }
     }
+}
+
+#[test]
+fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
+    // The golden file's rows: 40, then steps of 3 and 257.
+    let mut out = Vec::new();
+    tape::put_chains(&mut out, &[40, 43, 300]);
+    assert_eq!(out, [40, 0, 0, 0, 0, 0, 0, 0, 3, 0x81, 2]);
+    assert_eq!(tape::chains(&out).collect::<Vec<_>>(), [40, 43, 300]);
+    // One row at the last chain number; and the walk stops at bytes it
+    // cannot read, or a step past the last.
+    tape::put_chains(&mut out, &[]);
+    let mut one = Vec::new();
+    tape::put_chains(&mut one, &[u64::MAX]);
+    assert_eq!(tape::chains(&one).collect::<Vec<_>>(), [u64::MAX]);
+    one.push(1);
+    assert_eq!(tape::chains(&one).collect::<Vec<_>>(), [u64::MAX]);
+    assert_eq!(tape::chains(&[1, 2, 3]).count(), 0);
+    // What the writer gives, the reader takes as the same event.
+    let e = Event::Back { group: G_BACK, first: 9, count: 3, rows: &out };
+    let mut bytes = Vec::new();
+    put_event(&mut bytes, &e);
+    assert_eq!(Reader::new(&bytes).tape_event(), Ok(e));
 }

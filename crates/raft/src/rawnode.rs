@@ -128,7 +128,15 @@ impl<S: Storage> RawNode<S> {
     /// and sending messages. The returned Ready() *must* be handled and subsequently
     /// passed back via Advance().
     pub fn ready(&mut self) -> Ready {
-        let rd = self.ready_without_accept();
+        // Not Go's: the outgoing messages are taken, not copied
+        // (spec/SHELL.md 2.6, CP1's cuts). `accept_ready` empties them in
+        // any case, and nothing between reads them: the Ready built
+        // without them gets them back in front, in their order, before
+        // the local storage messages.
+        let msgs = core::mem::take(&mut self.raft.msgs);
+        let mut rd = self.ready_without_accept();
+        let local = core::mem::replace(&mut rd.messages, msgs);
+        rd.messages.extend(local);
         self.accept_ready(&rd);
         rd
     }

@@ -77,15 +77,25 @@ count an entry's encoded size.
 | `status.go`, `bootstrap.go` | [src/status.rs](src/status.rs), [src/bootstrap.rs](src/bootstrap.rs) | done |
 | `node.go` | [src/node.rs](src/node.rs) | only what the core needs: `SoftState`, `Ready`, `Peer`, `SnapshotStatus` and helpers. The goroutine `Node` is left out. |
 
-Two files are not Go files: [src/num.rs](src/num.rs) and
-[src/gostd.rs](src/gostd.rs). They hold what Go's `int` and Go's standard
-library give for free.
+Three files are not Go files: [src/num.rs](src/num.rs) and
+[src/gostd.rs](src/gostd.rs) hold what Go's `int` and Go's standard
+library give for free; [src/seeded.rs](src/seeded.rs) (since slice 1b's
+step H4b) holds a seeded random source for the election timeouts,
+splitmix64 behind the port's `Rand`, and a `Config` that holds it, so a
+host that replays a run draws the same timeouts. etcd draws from Go's
+global source. Its state is an `AtomicU64`, since `Rand` takes `&self`
+and must be `Send + Sync`; it is the crate's one atomic, which the rules
+test holds. The port's Go-matching tests do not touch it.
 
 ## Known costs of this round
 
 - Entries and messages are copied where Go shares pointers (`Ready` copies
-  the outgoing messages and the entries). The contents are the same. Making
-  an entry's data cheap to share is left to slice 1, with the wire crate.
+  the entries, the storage messages' entries and their answers). The
+  contents are the same. Making an entry's data cheap to share is left to
+  slice 1, with the wire crate. Since slice 1b's step H4b, `RawNode::ready`
+  takes the outgoing messages instead of copying them, as `accept_ready`
+  empties them in any case (spec/SHELL.md 2.6, CP1's cuts); the order of
+  `Ready.messages` is Go's.
 - A conf change copies the whole progress tracker (Go copies the struct and
   shares the `Inflights`).
 

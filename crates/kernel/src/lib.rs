@@ -139,6 +139,7 @@ pub mod big;
 mod bytelog;
 mod calls;
 pub mod chunks;
+mod consensus;
 pub mod effect;
 mod end;
 mod fold;
@@ -172,6 +173,7 @@ mod window;
 
 pub use big::Big;
 pub use chunks::{Chunks, Share};
+pub use consensus::{Back, Consensus, Dials, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};

@@ -19,6 +19,7 @@ use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
 use wire::tape::{fact, put_cut, put_event, put_header, Event, Fnv, Group, Header};
 
+use crate::consensus::RowBody;
 use crate::input::Entry;
 use crate::node::{Fact, LogRead, NodeOut};
 
@@ -241,6 +242,46 @@ impl Tape {
                 d.fold(resource);
                 d.fold(&group.to_le_bytes());
                 d.fold_u64(*point);
+            }
+        }
+        // Since H4b, under `Inside`, the rows handed out and whether one
+        // needs a flush, only when there are any, as the read indexes.
+        if !out.rows.is_empty() {
+            d.fold_u64(len64(&out.rows));
+            for r in &out.rows {
+                d.fold_u64(r.chain);
+                d.fold(&r.group.resource);
+                d.fold(&r.group.group.to_le_bytes());
+                match &r.body {
+                    RowBody::Entry { index, term, batch } => {
+                        d.fold(&[0]);
+                        d.fold_u64(*index);
+                        d.fold_u64(*term);
+                        d.fold_u64(len64(batch));
+                    }
+                    RowBody::Cut { from } => {
+                        d.fold(&[1]);
+                        d.fold_u64(*from);
+                    }
+                    RowBody::Hard { term, vote, commit } => {
+                        d.fold(&[2]);
+                        d.fold_u64(*term);
+                        d.fold_u64(*vote);
+                        d.fold_u64(*commit);
+                    }
+                }
+            }
+            d.fold(&[u8::from(out.flush)]);
+        }
+        // And the read-backs asked, only when there are any.
+        if !out.backs.is_empty() {
+            d.fold_u64(len64(&out.backs));
+            for b in &out.backs {
+                d.fold(&b.group.resource);
+                d.fold(&b.group.group.to_le_bytes());
+                d.fold(&b.voter.to_le_bytes());
+                d.fold_u64(b.first);
+                d.fold_u64(b.last);
             }
         }
         self.inputs += 1;

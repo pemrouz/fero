@@ -1,14 +1,16 @@
 //! A frame (SHAPES 7.1) and its message walk (7.2): a frame written reads
 //! back its messages; one sealed around spliced parts has the checksum of
-//! the frame written whole; each header, checksum and walk refusal is by
-//! name; and seeded changes to frames, their length and checksum made right
-//! again, are read strictly. The walk reads no body, so the bodies here are
-//! any bytes.
+//! the frame written whole; the checksum leaves out the batches each
+//! `APPEND` carries, found by a loose walk (spec/SHELL.md 3.2, as built at
+//! H4a), which this test models on its own; each header, checksum and walk
+//! refusal is by name; and seeded changes to frames, their length and
+//! checksum made right again, are read strictly. The walk reads no body, so
+//! the bodies here are any bytes.
 
 use wire::crc::crc32;
 use wire::frame::{
-    self, begin, begin_message, end_message, flags_named, seal, Splice, ANSWER, ASK, CAP, DELTA, END, HELLO, PING,
-    SNAP, SUB,
+    self, begin, begin_message, end_message, flags_named, seal, Splice, ANSWER, APPEND, APPENDED, ASK, CAP, DELTA, END,
+    HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
 };
 use wire::num::len64;
 use wire::{Reader, Refused};
@@ -33,11 +35,72 @@ fn whole(messages: &[Vec<u8>]) -> Vec<u8> {
     f
 }
 
-/// The checksum field 5 must hold: the CRC of fields 1 to 4 and the body.
+/// The checksum field 5 must hold: the CRC of fields 1 to 4 and the body,
+/// the batches each `APPEND` carries left out.
 fn crc_of(f: &[u8]) -> u32 {
     let mut covered = f[..8].to_vec();
-    covered.extend_from_slice(&f[12..]);
+    covered.extend_from_slice(&model_covered(&f[12..]));
     crc32(&covered)
+}
+
+/// The bytes of a frame's body the checksum covers, by this test's own
+/// reading of the page: message by message, by each one's length; an
+/// `APPEND`'s batches left out, each found past the 66 bytes of its fields,
+/// its count and each entry's term and type, by its own length. Where a
+/// message or an `APPEND` cannot be walked so, the rest of it is covered.
+fn model_covered(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < body.len() {
+        let rest = &body[at..];
+        if rest.len() < 6 {
+            out.extend_from_slice(rest);
+            break;
+        }
+        let len = u32::from_le_bytes(rest[2..6].try_into().unwrap()) as usize;
+        if rest.len() - 6 < len {
+            out.extend_from_slice(rest);
+            break;
+        }
+        out.extend_from_slice(&rest[..6]);
+        let m = &rest[6..6 + len];
+        if rest[0] == APPEND {
+            model_append(m, &mut out);
+        } else {
+            out.extend_from_slice(m);
+        }
+        at += 6 + len;
+    }
+    out
+}
+
+/// An `APPEND`'s body as the checksum covers it.
+fn model_append(m: &[u8], out: &mut Vec<u8>) {
+    let mut from = 0;
+    let mut at = 66;
+    let count = Reader::new(m.get(66..).unwrap_or_default()).varint();
+    if let (true, Ok(count)) = (m.len() >= 66, count) {
+        at += wire::num::varint_len(count) as usize;
+        for _ in 0..count {
+            if m.len() < at + 9 {
+                break;
+            }
+            let ty = m[at + 8];
+            at += 9;
+            if ty != 1 {
+                continue;
+            }
+            let Some(len) = m.get(at..at + 4) else { break };
+            let len = u32::from_le_bytes(len.try_into().unwrap()) as usize;
+            if len < 4 || m.len() - at < len {
+                break;
+            }
+            out.extend_from_slice(&m[from..at]);
+            at += len;
+            from = at;
+        }
+    }
+    out.extend_from_slice(&m[from..]);
 }
 
 /// A changed frame with its length and checksum made right again.
@@ -86,12 +149,15 @@ fn a_frame_written_reads_back_its_header_and_messages() {
 fn the_walk_names_each_verb_s_flags() {
     for verb in 0..=255u8 {
         let named = match verb {
-            HELLO | SUB | DELTA | END => Ok(0),
-            PING => Ok(0b11),
+            HELLO | SUB | DELTA | END | TIMEOUT_NOW => Ok(0),
+            PING | VOTE | VOTED => Ok(0b11),
             SNAP => Ok(0b1111),
             ASK => Ok(1),
             ANSWER => Ok(0b1111),
-            0x02 | 0x04 | 0x10..=0x18 | 0x34 => Err(Refused::VerbNotYet),
+            // Bits 0, 3 and 4; and 0, 1, 3 and 4 (SHAPES 7.4).
+            APPEND => Ok(0x19),
+            APPENDED => Ok(0x1b),
+            0x02 | 0x04 | 0x14 | 0x16..=0x18 | 0x34 => Err(Refused::VerbNotYet),
             _ => Err(Refused::BadVerb),
         };
         assert_eq!(flags_named(verb), named, "verb {verb:#04x}");
@@ -228,7 +294,7 @@ fn each_frame_refusal_is_named() {
     }
     // The walk, under a checksum made right.
     let mut bad = good.clone();
-    bad[12] = 0x10;
+    bad[12] = 0x14;
     cases.push((resealed(bad), CAP, Refused::VerbNotYet));
     let mut bad = good.clone();
     bad[12] = 0x40;
@@ -277,7 +343,7 @@ impl Rng {
 /// refused by name, and a frame read gives back its messages' bytes.
 #[test]
 fn seeded_changed_frames_are_read_strictly() {
-    let verbs = [HELLO, PING, ASK, ANSWER, SUB, SNAP, DELTA, END];
+    let verbs = [HELLO, PING, ASK, ANSWER, SUB, SNAP, DELTA, END, VOTE, VOTED, APPEND, APPENDED, TIMEOUT_NOW];
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut read, mut refused) = (0u32, 0u32);
     for _ in 0..20_000 {
@@ -320,4 +386,161 @@ fn seeded_changed_frames_are_read_strictly() {
         }
     }
     assert!(read > 3_000 && refused > 3_000, "{read} read, {refused} refused");
+}
+
+/// An `APPEND` of `entries`, each a term and a batch or none, as the page
+/// lays it out: the common four, three fields, the count, then each entry.
+fn append(entries: &[(u64, Option<&[u8]>)]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let fields = wire::raft::AppendHead {
+        head: wire::raft::Head { group: wire::tape::Group { resource: [3; 16], group: 0 }, from: 1, to: 2, term: 7 },
+        prev_term: 6,
+        prev_index: 40,
+        commit: 39,
+        kind: wire::raft::Kind::Entries,
+        context: None,
+    };
+    let at = wire::raft::begin_append(&mut m, &fields, u64::try_from(entries.len()).unwrap());
+    for (term, batch) in entries {
+        wire::raft::put_entry(&mut m, *term, *batch);
+    }
+    wire::raft::end_append(&mut m, at, &fields).unwrap();
+    m
+}
+
+/// A batch-like run of `len` bytes, its first four its length: the frame
+/// reads no batch, so its records need not be good.
+fn batch_like(len: u32, fill: u8) -> Vec<u8> {
+    let mut b = len.to_le_bytes().to_vec();
+    b.resize(len as usize, fill);
+    b
+}
+
+#[test]
+fn the_checksum_leaves_out_each_append_s_batches() {
+    let (one, two) = (batch_like(60, 0xaa), batch_like(55, 0xbb));
+    let app = append(&[(6, Some(&one)), (7, None), (7, Some(&two))]);
+    let f = whole(&[msg(PING, 0, &[1; 8]), app.clone(), msg(END, 0, &[1, 143])]);
+    // The checksum is the CRC of the frame with both batches cut out, put
+    // together by hand here from where they sit.
+    let start = f.windows(one.len()).position(|w| w == one.as_slice()).unwrap();
+    let start2 = f.windows(two.len()).position(|w| w == two.as_slice()).unwrap();
+    let mut covered = f[..8].to_vec();
+    covered.extend_from_slice(&f[12..start]);
+    covered.extend_from_slice(&f[start + one.len()..start2]);
+    covered.extend_from_slice(&f[start2 + two.len()..]);
+    assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc32(&covered));
+    assert_eq!(crc_of(&f), crc32(&covered));
+    assert_eq!(frame::body_crc(crc32(&f[..8]), &f[12..]), crc32(&covered));
+    assert!(frame::read(&f, CAP).is_ok());
+    // A byte of a batch past its length is not the frame's: the frame reads,
+    // and the batch's own checksum is the receiver's to read.
+    for at in [start + 4, start + 59, start2 + 54] {
+        let mut b = f.clone();
+        b[at] ^= 0x10;
+        assert!(frame::read(&b, CAP).is_ok(), "batch byte {at}");
+    }
+    // Any other byte changed is named by the checksum: a batch's length, an
+    // entry's term or type, the count, the APPEND's fields and its head.
+    let app_at = 12 + 6 + 8 + 6;
+    for at in
+        [start, start + 1, start2 + 3, app_at, app_at + 41, app_at + 6 + 66, app_at + 6 + 67, start - 1, start - 9]
+    {
+        let mut b = f.clone();
+        b[at] ^= 0x10;
+        assert_eq!(frame::read(&b, CAP).map(|_| ()), Err(Refused::BadCrc), "byte {at}");
+    }
+}
+
+#[test]
+fn an_append_that_cannot_be_walked_is_covered_from_where_the_walk_stopped() {
+    let one = batch_like(60, 0xaa);
+    // Bytes that end inside the fields, inside an entry, inside a batch's
+    // length and inside a batch; a batch's length below 4.
+    let app = append(&[(6, Some(&one)), (7, None)]);
+    let body = &app[6..];
+    let mut cuts = vec![30, 66, 67, 70, 76, 77, 79, 90];
+    cuts.push(body.len() - 1);
+    let mut tiny = body.to_vec();
+    tiny[76..80].copy_from_slice(&3u32.to_le_bytes());
+    for cut in cuts {
+        let m = msg(APPEND, 0, &body[..cut]);
+        let f = resealed(whole(core::slice::from_ref(&m)));
+        assert!(frame::read(&f, CAP).is_ok(), "cut at {cut}");
+        assert_eq!(frame::body_crc(crc32(&f[..8]), &f[12..]), crc_of(&f), "cut at {cut}");
+    }
+    let f = resealed(whole(&[msg(APPEND, 0, &tiny)]));
+    assert!(frame::read(&f, CAP).is_ok());
+    // Its strict read refuses it by name.
+    assert_eq!(wire::raft::read(APPEND, 0, &tiny, wire::raft::MOST).map(|_| ()), Err(Refused::BadLength));
+}
+
+#[test]
+fn a_frame_with_parts_is_sealed_over_every_byte() {
+    // flow's frames, to clients, carry no Raft message: with parts, the
+    // seal covers every byte, an APPEND's batches too.
+    let one = batch_like(60, 0xaa);
+    let mut f = Vec::new();
+    begin(&mut f);
+    f.extend_from_slice(&append(&[(6, Some(&one))]));
+    let at = len64(&f);
+    seal(&mut f, 1, &[Splice { at, len: 0, crc: 0 }]).unwrap();
+    let mut whole_body = f[..8].to_vec();
+    whole_body.extend_from_slice(&f[12..]);
+    assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc32(&whole_body));
+    assert_eq!(frame::read(&f, CAP).map(|_| ()), Err(Refused::BadCrc));
+}
+
+/// Seeded frames of real `APPEND`s among other messages, changed in a few
+/// bytes, their length and checksum made right by this test's own model:
+/// each reads, and its seal gives the same bytes, or it is refused by name.
+#[test]
+fn seeded_changed_frames_with_batches_are_read_strictly() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut read, mut refused) = (0u32, 0u32);
+    for _ in 0..20_000 {
+        let n = 1 + rng.below(3);
+        let messages: Vec<_> = (0..n)
+            .map(|_| {
+                if rng.below(2) == 0 {
+                    return msg(PING, 0, &[rng.byte(); 8]);
+                }
+                let batches: Vec<Vec<u8>> =
+                    (0..rng.below(3)).map(|_| batch_like(55 + u32::from(rng.byte() % 9), rng.byte())).collect();
+                let entries: Vec<(u64, Option<&[u8]>)> =
+                    batches.iter().map(|b| (7, if rng.below(4) == 0 { None } else { Some(b.as_slice()) })).collect();
+                append(&entries)
+            })
+            .collect();
+        let mut f = whole(&messages);
+        assert_eq!(crc_of(&f), u32::from_le_bytes(f[8..12].try_into().unwrap()));
+        for _ in 0..rng.below(3) {
+            let at = 12 + rng.below(f.len() - 12);
+            match rng.below(3) {
+                0 => f[at] = rng.byte(),
+                1 => f.insert(at, rng.byte()),
+                _ => {
+                    f.remove(at);
+                }
+            }
+        }
+        if f.len() == 12 {
+            continue;
+        }
+        let f = resealed(f);
+        match frame::read(&f, CAP) {
+            Ok(r) => {
+                let mut again = Vec::new();
+                begin(&mut again);
+                for m in r.messages() {
+                    again.extend_from_slice(&msg(m.verb, m.flags, m.body));
+                }
+                seal(&mut again, 1, &[]).unwrap();
+                assert_eq!(again, f);
+                read += 1;
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    assert!(read > 3_000 && refused > 1_000, "{read} read, {refused} refused");
 }

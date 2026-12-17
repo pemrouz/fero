@@ -98,8 +98,8 @@ use std::path::Path;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Tape,
-    BAD_SHAPE, ENDED, WRONG_PROJECT,
+    resource_id, Consensus, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice,
+    Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
 use wire::ask::{
@@ -139,6 +139,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: FRESH_MS,
     session_ms: SESSION_MS,
     election_ms: ELECTION_MS,
+    consensus: Consensus::Outside,
 };
 
 /// How long a fresh point waits, as the world gives it.

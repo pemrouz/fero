@@ -23,7 +23,9 @@ use wire::flow::{
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
+use wire::raft::{self, AppendHead, Appended, Head as RaftHead, Kind, Vote, Voted};
 use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
+use wire::tape::Group as RaftGroup;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
 
@@ -263,6 +265,94 @@ fn corpus() -> Vec<Vec<u8>> {
     put_end(&mut m, 1, flow::MOVED, Some("10.0.0.3:7000"), None).unwrap();
     all.push(core::mem::take(&mut m));
     put_end(&mut m, 1, flow::EXPIRED, None, Some(&[(3, v(0, 2))])).unwrap();
+    all.push(core::mem::take(&mut m));
+    all.extend(raft_corpus());
+    all
+}
+
+/// A Raft message's common fields.
+fn raft_head(term: u64) -> RaftHead {
+    RaftHead { group: RaftGroup { resource: RES, group: 1 }, from: 0x1111, to: 0x2222, term }
+}
+
+/// A sealed batch of one record, the bytes an `APPEND` carries whole.
+fn a_batch(term: u64) -> Vec<u8> {
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&[0x05, 0x0a]));
+    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
+    let mut b = Vec::new();
+    wire::batch::begin(&mut b);
+    put_change_record(&mut b, 5, &Numbers { stream: 9, number: 3, floor: 2 }, &c);
+    let head = wire::batch::Head { resource: RES, group: 1, term, base: 5, time: 1_700_000_000_000 };
+    wire::batch::seal(&mut b, &head, 1).unwrap();
+    b
+}
+
+/// The Raft verbs of slice 1 (SHAPES 7.4), each form and flag.
+fn raft_corpus() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut m = Vec::new();
+    for (pre, transfer) in [(false, false), (true, false), (false, true), (true, true)] {
+        raft::put_vote(&mut m, &Vote { head: raft_head(5), last_term: 4, last_index: 300, pre, transfer }).unwrap();
+        all.push(core::mem::take(&mut m));
+        raft::put_voted(&mut m, &Voted { head: raft_head(5), pre, refused: transfer }).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
+    // Entries: a batch, Raft's own empty entry, another batch; none; a
+    // heartbeat with a context and without; a read index with its context.
+    let (one, two) = (a_batch(5), a_batch(6));
+    let fields =
+        AppendHead { head: raft_head(6), prev_term: 5, prev_index: 70, commit: 69, kind: Kind::Entries, context: None };
+    let at = raft::begin_append(&mut m, &fields, 3);
+    raft::put_entry(&mut m, 5, Some(&one));
+    raft::put_entry(&mut m, 6, None);
+    raft::put_entry(&mut m, 6, Some(&two));
+    raft::end_append(&mut m, at, &fields).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = raft::begin_append(&mut m, &fields, 0);
+    raft::end_append(&mut m, at, &fields).unwrap();
+    all.push(core::mem::take(&mut m));
+    for (kind, context) in
+        [(Kind::Heartbeat, Some(&[1u8, 2, 3][..])), (Kind::Heartbeat, None), (Kind::ReadIndex, Some(&[0; 16][..]))]
+    {
+        let f = AppendHead { kind, context, prev_term: 0, prev_index: 0, ..fields };
+        let at = raft::begin_append(&mut m, &f, 0);
+        raft::end_append(&mut m, at, &f).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
+    let answer = Appended {
+        head: raft_head(6),
+        index: 73,
+        hint_index: 0,
+        hint_term: 0,
+        kind: Kind::Entries,
+        refused: false,
+        context: None,
+    };
+    for a in [
+        answer,
+        Appended { refused: true, index: 70, hint_index: 65, hint_term: 4, ..answer },
+        Appended { kind: Kind::Heartbeat, index: 0, context: Some(&[1, 2, 3]), ..answer },
+        Appended { kind: Kind::Heartbeat, index: 0, ..answer },
+        Appended { kind: Kind::ReadIndex, index: 69, context: Some(&[0; 16]), ..answer },
+    ] {
+        raft::put_appended(&mut m, &a).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
+    raft::put_timeout_now(&mut m, &raft_head(6)).unwrap();
+    all.push(core::mem::take(&mut m));
+    // At the bound: every term and index 2^62 - 1.
+    let most = raft::MOST;
+    raft::put_vote(
+        &mut m,
+        &Vote { head: raft_head(most), last_term: most, last_index: most, pre: false, transfer: false },
+    )
+    .unwrap();
+    all.push(core::mem::take(&mut m));
+    let top = AppendHead { head: raft_head(most), prev_term: most, prev_index: most - 1, commit: most, ..fields };
+    let at = raft::begin_append(&mut m, &top, 1);
+    raft::put_entry(&mut m, most, None);
+    raft::end_append(&mut m, at, &top).unwrap();
     all.push(core::mem::take(&mut m));
     all
 }
@@ -638,12 +728,24 @@ fn each_refusal_is_named() {
     // body past the end.
     cases.push((msg(0x05, 0, &[]), Refused::BadVerb));
     cases.push((msg(0x40, 0, &[]), Refused::BadVerb));
-    for verb in [0x02, 0x04, 0x10, 0x12, 0x18, 0x34] {
+    for verb in [0x02, 0x04, 0x14, 0x16, 0x17, 0x18, 0x34] {
         cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
     }
-    for (verb, flags) in
-        [(HELLO, 1), (PING, 4), (ASK, 2), (ANSWER, 0x10), (SUB, 1), (SNAP, 16), (DELTA, 1), (END, 0x80)]
-    {
+    for (verb, flags) in [
+        (HELLO, 1),
+        (PING, 4),
+        (ASK, 2),
+        (ANSWER, 0x10),
+        (SUB, 1),
+        (SNAP, 16),
+        (DELTA, 1),
+        (END, 0x80),
+        (frame::VOTE, 4),
+        (frame::VOTED, 4),
+        (frame::APPEND, 2),
+        (frame::APPENDED, 4),
+        (frame::TIMEOUT_NOW, 1),
+    ] {
         cases.push((msg(verb, flags, &[]), Refused::BadFlags));
     }
     let mut short = c[2].clone();
@@ -973,8 +1075,19 @@ fn a_frame_reads_back_its_messages_and_each_reads() {
         n += 1;
     }
     assert_eq!(n, corpus.len());
-    // The header's checksum is the CRC of fields 1 to 4 and the body.
+    // The header's checksum is the CRC of fields 1 to 4 and the body, the
+    // batches an `APPEND` carries left out: each found where the corpus
+    // put it, the CRC of its own last 4 bytes beside it.
     let mut covered = f[..8].to_vec();
-    covered.extend_from_slice(&f[12..]);
+    let mut at = 12;
+    for b in [a_batch(5), a_batch(6)] {
+        let place = at + f[at..].windows(b.len()).position(|w| w == b.as_slice()).unwrap();
+        covered.extend_from_slice(&f[at..place]);
+        at = place + b.len();
+    }
+    covered.extend_from_slice(&f[at..]);
     assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc32(&covered));
+    let mut whole = f[..8].to_vec();
+    whole.extend_from_slice(&f[12..]);
+    assert_ne!(crc32(&whole), crc32(&covered), "the corpus carries batches");
 }

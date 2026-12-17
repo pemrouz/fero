@@ -56,7 +56,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
-use kernel::{resource_id, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Consensus, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use raft::raftpb as pb;
 use wire::answer::Member;
 use wire::frame;
@@ -746,6 +746,7 @@ impl FullWorld {
             fresh_ms: FRESH_MS,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
+            consensus: Consensus::Outside,
         };
         s.node = Some(Node::new(&opts));
         // A life numbers its points from 1: the last life's are gone.
@@ -2029,6 +2030,8 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::Tick { .. } => 3,
         NodeIn::LinkUp { .. } => 9,
         NodeIn::LinkDown { .. } => 10,
+        NodeIn::Durable { .. } => 4,
+        NodeIn::Back { .. } => 21,
         NodeIn::Raft { .. } => 18,
         NodeIn::Sent { .. } => 20,
         NodeIn::Log { .. } => 21,

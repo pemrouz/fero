@@ -89,6 +89,7 @@ const FILES: &[&str] = &[
     "answer.rs",
     "flow.rs",
     "hand.rs",
+    "raft.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -509,6 +510,57 @@ fn a_frame_begun_and_sealed_around_a_part_keeps_the_buffer_s_block() {
     let f = frame::read(&buf, frame::CAP).unwrap();
     assert_eq!(f.messages().count(), 21);
     assert!(f.messages().all(|m| buf.as_ptr_range().contains(&m.body.as_ptr())));
+}
+
+#[test]
+fn the_raft_writers_keep_the_buffer_s_block_and_the_reads_make_none() {
+    use wire::raft::{self, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
+    let head = Head { group: wire::tape::Group { resource: [7; 16], group: 1 }, from: 1, to: 2, term: 5 };
+    let mut batch = 60u32.to_le_bytes().to_vec();
+    batch.resize(60, 9);
+    let fields = AppendHead { head, prev_term: 4, prev_index: 10, commit: 9, kind: Kind::Entries, context: None };
+    let beat = AppendHead { kind: Kind::Heartbeat, context: Some(&[1, 2]), ..fields };
+    let ans = Appended {
+        head,
+        index: 12,
+        hint_index: 0,
+        hint_term: 0,
+        kind: Kind::ReadIndex,
+        refused: false,
+        context: Some(&[3]),
+    };
+    let mut buf: Vec<u8> = Vec::with_capacity(1 << 14);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    for _ in 0..10 {
+        raft::put_vote(&mut buf, &Vote { head, last_term: 4, last_index: 10, pre: true, transfer: false }).unwrap();
+        raft::put_voted(&mut buf, &Voted { head, pre: false, refused: true }).unwrap();
+        let at = raft::begin_append(&mut buf, &fields, 2);
+        raft::put_entry(&mut buf, 5, None);
+        raft::put_entry(&mut buf, 5, Some(&batch));
+        raft::end_append(&mut buf, at, &fields).unwrap();
+        let at = raft::begin_append(&mut buf, &beat, 0);
+        raft::end_append(&mut buf, at, &beat).unwrap();
+        raft::put_appended(&mut buf, &ans).unwrap();
+        raft::put_timeout_now(&mut buf, &head).unwrap();
+    }
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    // Each read is in place: its parts are slices of the buffer.
+    let mut r = Reader::new(&buf);
+    let mut n = 0;
+    while !r.is_done() {
+        let m = r.message().unwrap();
+        match raft::read(m.verb, m.flags, m.body, raft::MOST).unwrap() {
+            Raft::Append(a) => {
+                for e in a.entries() {
+                    assert!(e.batch.is_none_or(|b| buf.as_ptr_range().contains(&b.as_ptr())));
+                }
+            }
+            Raft::Appended(a) => assert!(a.context.is_some_and(|c| buf.as_ptr_range().contains(&c.as_ptr()))),
+            _ => {}
+        }
+        n += 1;
+    }
+    assert_eq!(n, 60);
 }
 
 #[test]
