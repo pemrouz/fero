@@ -230,7 +230,10 @@ pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
 }
 
 /// A buffer's rows as the journal writes them: in Node's order (`.7`: a
-/// cut row before the entries that replace the tail it cuts).
+/// cut row before the entries that replace the tail it cuts). This is the
+/// journal's half of `.7`, a pass-through: Node puts the cut row first, at
+/// a storage append in the kernel's `consensus/mod.rs` (raft-door D26),
+/// where the rule's text is held (SHELL 2.5, "H3's review fixes").
 fn in_order(rows: Vec<Row>) -> Vec<Row> {
     rule!("journal.7", rows, off = cut_after_its_entries(rows))
 }
