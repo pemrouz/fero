@@ -398,11 +398,17 @@ impl Retired {
         self.limits.keys().cloned().collect()
     }
 
-    /// Opens one of its files, to read only.
+    /// Opens one of its files, to read only. A name with a `/` in it, which
+    /// could reach out of the folder, and a name that does not carry the
+    /// folder's epoch are refused before the disk is touched.
     ///
     /// # Errors
-    /// The disk's error.
+    /// `InvalidInput` for such a name; else the disk's error.
     pub fn open(&self, name: &str) -> io::Result<RetiredFile> {
+        if name.contains('/') || !carries(name, self.epoch) {
+            let why = format!("{name} is not a file of the retired folder of epoch {}", self.epoch);
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
         Ok(RetiredFile { name: name.to_string(), handle: self.disk.open_read(&self.path.join(name))? })
     }
 

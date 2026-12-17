@@ -62,6 +62,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("member_from_a_segment_when_no_boot_record_reads", member_from_a_segment_when_no_boot_record_reads),
     ("member_comes_from_the_newest_boot_record", member_comes_from_the_newest_boot_record),
     ("retired_reads_stop_at_the_bound", retired_reads_stop_at_the_bound),
+    ("retired_open_refuses_other_names", retired_open_refuses_other_names),
     ("bound_is_shared_in_chain_order", bound_is_shared_in_chain_order),
     ("older_folders_keep_the_bound_their_boot_record_names", older_folders_keep_the_bound_their_boot_record_names),
     ("unnamed_folder_is_bounded_at_the_open", unnamed_folder_is_bounded_at_the_open),
@@ -995,6 +996,29 @@ fn zombie_extending_a_segment_moves_no_share() -> Result<(), String> {
         (read_in(&o, 3, "journal-3-1", 0)?, read_in(&o, 3, "journal-3-1", 100)?, read_in(&o, 3, "journal-3-50", 0)?);
     check!(first == 100 && past == 0, "the first segment: {first} from 0, {past} from 100");
     check!(second == 70, "the second segment: {second} of 70");
+    Ok(())
+}
+
+/// A retired folder opens only its own files: a name with a `/` in it and a
+/// name of another epoch are refused before the disk is touched, so no
+/// read reaches past the folder or a file its limits do not name.
+fn retired_open_refuses_other_names() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "retired-3", 3, M3, &[(1, 100)]);
+    fs::write(dir.join("retired-3").join("journal-2-1"), [0xcd; 50]).unwrap();
+    fs::write(dir.join("x-3"), [0xcd; 50]).unwrap();
+    plant(&dir, "lock", &lock_line(&who(4100), 3), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let r = o.retired.first().ok_or("no retired folder")?;
+    for name in ["../x-3", "journal-2-1", "journal-3-1/"] {
+        let before = a.log().len();
+        let e = r.open(name).err().ok_or(format!("{name} opened"))?;
+        check!(e.kind() == std::io::ErrorKind::InvalidInput, "{name}: {e}");
+        check!(a.log().len() == before, "{name}: the disk was touched");
+    }
+    check!(r.open("journal-3-1").is_ok(), "its own segment refused");
     Ok(())
 }
 
