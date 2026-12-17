@@ -251,6 +251,7 @@ fn in_order(rows: Vec<Row>) -> Vec<Row> {
 
 /// `.7`'s off form: each cut row moved after the entries of its group that
 /// follow it in the buffer, the chain numbers given again in the new order.
+#[cfg_attr(not(feature = "switch"), allow(dead_code))]
 fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
     let chains: Vec<u64> = rows.iter().map(|r| r.chain).collect();
     let mut k = 0;
@@ -563,12 +564,15 @@ impl Writer {
             }
             self.switch()?;
         }
-        let (bytes, mut flush, mut taken) = self.take_round();
+        let (bytes, flush, taken) = self.take_round();
         let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
         let at = seg.end;
         // `.1`: one write a round, in the order the rows came.
-        let writes =
-            rule!("journal.1", vec![(at, bytes)], off = self.two_rounds_swapped(at, bytes, &mut flush, &mut taken));
+        let (writes, flush, taken) = rule!(
+            "journal.1",
+            (vec![(at, bytes)], flush, taken),
+            off = self.two_rounds_swapped(at, bytes, flush, taken)
+        );
         for (at, bytes) in &writes {
             self.write(*at, bytes)?;
         }
@@ -620,21 +624,21 @@ impl Writer {
     /// rows taken too, when they are queued and a margin is left after
     /// this round, and the two written by two positioned writes in swapped
     /// order, the later round's bytes first, at this round's place.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
+    #[allow(clippy::type_complexity)]
     fn two_rounds_swapped(
         &mut self,
         at: u64,
         first: Vec<u8>,
-        flush: &mut bool,
-        taken: &mut u64,
-    ) -> Vec<(u64, Vec<u8>)> {
-        if self.queue.is_empty() || self.room().saturating_sub(*taken) < self.dials.margin {
-            return vec![(at, first)];
+        flush: bool,
+        taken: u64,
+    ) -> (Vec<(u64, Vec<u8>)>, bool, u64) {
+        if self.queue.is_empty() || self.room().saturating_sub(taken) < self.dials.margin {
+            return (vec![(at, first)], flush, taken);
         }
         let (second, f, t) = self.take_round();
-        *flush |= f;
-        *taken += t;
         let len = u64::try_from(second.len()).unwrap_or(u64::MAX);
-        vec![(at, second), (at + len, first)]
+        (vec![(at, second), (at + len, first)], flush | f, taken + t)
     }
 
     /// The room left in the segment being written.
@@ -685,6 +689,7 @@ impl Writer {
 
     /// `.2`'s off form: the last chain number queued when the flush ended,
     /// the rows taken during it among them.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
     fn queued_last(&mut self) -> u64 {
         self.take_queued();
         self.queue.back().map_or(self.written, |q| q.row.chain)

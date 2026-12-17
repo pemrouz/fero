@@ -411,6 +411,7 @@ impl Taker<'_> {
     }
 
     /// `.1`'s off form: the record written in place under its own name.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
     fn put_in_place(&self, kind: Kind, line: &str) -> io::Result<Handle> {
         let h = self.disk.create_new(&self.path(kind))?;
         self.hold_new(kind, &h)?;
@@ -462,6 +463,7 @@ impl Taker<'_> {
 
     /// `.11`'s off form: a stale marker unlinked by its name, with no hold
     /// and no look.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
     fn unlink_stale(&self) -> io::Result<Move> {
         self.unlink(Kind::Marker)?;
         Ok(Move::Done)
@@ -778,6 +780,7 @@ impl Inner {
     }
 
     /// `.8`'s off form: the lock touched by its name, whatever it holds.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
     fn touch_by_name(&self) -> Result<(), Refused> {
         if let Ok(h) = self.disk.open_write(&self.held.lock) {
             let _ = self.disk.set_modified_ns(&h, clock::wall_ns());

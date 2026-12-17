@@ -218,6 +218,16 @@ fn banned(files: &[(String, String)], words: &[&str], applies: impl Fn(&str) -> 
     found
 }
 
+/// Whether a `cfg_attr` in `code` names `path` inside its brackets: a
+/// `#[path]` put on by a condition.
+fn path_in_cfg_attr(code: &str) -> bool {
+    code.match_indices("cfg_attr").any(|(i, _)| {
+        let attr = &code[i..];
+        let end = attr.find(']').unwrap_or(attr.len());
+        names(&attr[..end], "path")
+    })
+}
+
 fn is_kthread(file: &str) -> bool {
     file == "kthread.rs" || file.starts_with("kthread/")
 }
@@ -232,7 +242,7 @@ fn wall(files: &[(String, String)]) -> Vec<String> {
     found.extend(banned(files, KTHREAD_WORDS, is_kthread));
     found.extend(banned(files, HIDING_WORDS, |_| true));
     for (file, code) in files {
-        if code.contains("#[path") || (code.contains("cfg_attr") && names(code, "path")) {
+        if code.contains("#[path") || path_in_cfg_attr(code) {
             found.push(format!("{file}: #[path]"));
         }
     }
@@ -392,6 +402,7 @@ fn the_checks_can_fail() {
         ("kthread.rs", "fn f(h: J) { h.join(); }", "join"),
         ("disk.rs", "include!(\"x.rs\");", "include"),
         ("disk.rs", "#[path = \"x.rs\"] mod x;", "#[path]"),
+        ("disk.rs", "#[cfg_attr(unix, path = \"x.rs\")] mod x;", "#[path]"),
         ("lib.rs", "#![forbid(unsafe_code)]\nmod refuse;\npub mod start;\npub mod disk;\n", "not Linux only"),
         ("lib.rs", "mod refuse;\npub mod start;\n", "forbid"),
     ];
@@ -412,6 +423,8 @@ fn the_checks_can_fail() {
     assert!(names(&code_of("fn f<'a>(x: &'a str) { unsafe {} }"), "unsafe"));
     assert!(names(&code_of("let s = r#\"a \" // b\"#; unsafe {}"), "unsafe"));
     assert!(!names("try_recv", "recv"));
+    let off_form = "#[cfg_attr(not(feature = \"switch\"), allow(dead_code))]\nfn f(path: &Path) {}";
+    assert_eq!(wall(&clean(&[("boot.rs", off_form)])), Vec::<String>::new());
 
     let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\nkernel = { path = \"../kernel\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\nmio = { version = \"=1.2.6\" }\n\n[dev-dependencies]\nx = \"1\"\n";
     assert_eq!(manifest(toml), Vec::<String>::new());

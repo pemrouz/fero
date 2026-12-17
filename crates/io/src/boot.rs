@@ -246,14 +246,14 @@ fn look(bytes: &[u8], start: usize, (low, base): (u64, u64), groups: &mut BTreeS
     }
 }
 
-/// Reads one segment's rows from chain `from`, to chain `end` when the
+/// Reads one segment's rows from chain `from`, to chain `ends` when the
 /// segment has one, else to where its chain stops, with a look past that
 /// place through the rest and the folder's `later` segments. Gives the
 /// next chain.
-fn read_segment(seg: &Found, from: u64, end: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
+fn read_segment(seg: &Found, from: u64, ends: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
     let mut r = Reader::new(seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
     let mut next = from;
-    let end = rule!("journal.4", end, off = None);
+    let end = rule!("journal.4", ends, off = None);
     while end.is_none_or(|e| next <= e) {
         let mut probe = r;
         match probe.journal_row() {
@@ -310,6 +310,7 @@ pub(crate) fn whole(row: &WireRow<'_>) -> bool {
 
 /// `.3`'s off form: a bad row skipped by its length, the read carried on.
 /// False when it skipped one.
+#[cfg_attr(not(feature = "switch"), allow(dead_code))]
 fn skip_bad(r: &mut Reader<'_>) -> bool {
     let rest = r.rest();
     let Some(len) = rest.get(4..8).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes) else { return true };

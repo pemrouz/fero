@@ -332,6 +332,7 @@ impl Life {
     }
 
     /// `.18`'s off form: the file cut short in place.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
     fn cut_in_place(&self, old: &str, keep: u64) -> io::Result<Handle> {
         let h = self.disk.open_write(&self.folder.join(old))?;
         self.disk.cut(&h, keep)?;
