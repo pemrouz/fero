@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"boot","first":"1","last":"1","end":false}}
+06                       # SHAPES 10.4 field 1 kind: 6, boot replay (11.10)
+11                       # SHAPES 10.4 field 2 length: varint, 17 bytes of body
+01 00 00 00 00 00 00 00  # SHAPES 10.4 body: the piece's first chain number u64, 1
+01 00 00 00 00 00 00 00  # SHAPES 10.4 body: its last chain number u64, 1
+00                       # SHAPES 10.4 body: u8, 0, not its last piece

@@ -210,6 +210,8 @@ pub mod log {
     pub const FROM: u8 = 1;
     /// One entry: `Past`.
     pub const PAST: u8 = 2;
+    /// Raft's read-back (since step H4b): a group's entries by their rows.
+    pub const BACK: u8 = 4;
 }
 
 /// One event of a tape: an input the kernel stepped on, or the digest.
@@ -232,9 +234,10 @@ pub enum Event<'a> {
         /// The wall clock, in milliseconds since 1970.
         wall_ms: u64,
     },
-    /// Kind 4: an fsync done; the journal byte offset it started from.
+    /// Kind 4: an fsync done (since step H4b, slice 1b's body).
     Fsync {
-        /// The durable mark.
+        /// The durable mark: the chain number of the last row the flush
+        /// covers.
         durable: u64,
     },
     /// Kind 5: a store call done.
@@ -244,10 +247,15 @@ pub enum Event<'a> {
         /// Its result code.
         code: u8,
     },
-    /// Kind 6: a boot's replay; the last chain number read.
+    /// Kind 6: one piece of the rows a boot read (since step H4b, slice
+    /// 1b's body). The rows are in the journal.
     Boot {
-        /// The last chain number read.
+        /// The piece's first chain number.
+        first: u64,
+        /// Its last; never below `first`.
         last: u64,
+        /// Whether it is the boot's last piece.
+        end: bool,
     },
     /// Kind 7: a bad batch found.
     BadBatch {
@@ -389,6 +397,21 @@ pub enum Event<'a> {
         /// first chain number of 0 for an entry that holds none.
         entry: Pointer,
     },
+    /// Kind 21, form 4: Raft's read-back of a group's entries below the
+    /// memory floor (since step H4b; spec/SHELL.md 2.6). Its link and sub
+    /// number are 0 on the tape and not kept here.
+    Back {
+        /// The group.
+        group: Group,
+        /// The first entry's index.
+        first: u64,
+        /// How many entries, at least 1.
+        count: u64,
+        /// Each entry's row by its chain number, a strictly rising list:
+        /// the first a `u64`, then each next as a `varint` step up from the
+        /// one before ([`chains`]).
+        rows: &'a [u8],
+    },
     /// Kind 22: a fresh point (call 9), by the resource's number.
     Fresh {
         /// The resource's number.
@@ -446,10 +469,14 @@ pub enum Bad {
     /// A local subscription that is not one `SUB` or `END` message: another
     /// verb, or not as long as its length says.
     NotOneMessage,
-    /// A log read (kind 21) of a form other than 1 or 2; a cut whose slots
-    /// do not rise strictly or name one past 4,095; or an entry with more
-    /// than one batch.
+    /// A log read (kind 21) of a form other than 1, 2 or 4; a cut whose
+    /// slots do not rise strictly or name one past 4,095; an entry with
+    /// more than one batch; or a read-back with a link or sub number other
+    /// than 0, no entry, or chain numbers that do not rise strictly.
     LogRead,
+    /// A boot piece whose first chain number is past its last (since step
+    /// H4b).
+    Boot,
 }
 
 /// A read's form (SHAPES 10.1 call 6).
@@ -624,6 +651,51 @@ impl Iterator for Cut<'_> {
     }
 }
 
+/// Writes a read-back's rows ([`Event::Back`]): the first chain number as
+/// a `u64`, then each next as a `varint` step up from the one before. It
+/// writes what it is given; the reader is the check.
+pub fn put_chains(out: &mut Vec<u8>, chains: &[u64]) {
+    let mut last = None;
+    for &c in chains {
+        match last {
+            None => put_u64(out, c),
+            Some(l) => put_varint(out, c.wrapping_sub(l)),
+        }
+        last = Some(c);
+    }
+}
+
+/// The chain numbers of a read-back's rows, read before ([`Event::Back`]),
+/// in order. It walks by the structure the read checked, and gives nothing
+/// past a byte it cannot read.
+#[must_use]
+pub fn chains(rows: &[u8]) -> Chains<'_> {
+    Chains { r: Reader::new(rows), last: None }
+}
+
+/// The chain numbers of a read-back ([`chains`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Chains<'a> {
+    r: Reader<'a>,
+    last: Option<u64>,
+}
+
+impl Iterator for Chains<'_> {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        if self.r.is_done() {
+            return None;
+        }
+        let c = match self.last {
+            None => self.r.u64().ok()?,
+            Some(l) => l.checked_add(self.r.varint().ok()?)?,
+        };
+        self.last = Some(c);
+        Some(c)
+    }
+}
+
 impl Event<'_> {
     /// The event's kind (SHAPES 11.10).
     #[must_use]
@@ -649,7 +721,7 @@ impl Event<'_> {
             Event::Raft { .. } => kind::RAFT,
             Event::Sub { .. } => kind::SUB,
             Event::Sent { .. } => kind::SENT,
-            Event::LogFrom { .. } | Event::Past { .. } => kind::LOG,
+            Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
             Event::Fresh { .. } => kind::FRESH,
         }
     }
@@ -667,7 +739,8 @@ impl Event<'_> {
             }
             Event::Pointer(p) => pointer(p),
             Event::Tick { .. } | Event::Digest { .. } => 16,
-            Event::Fsync { .. } | Event::Boot { .. } => 8,
+            Event::Fsync { .. } => 8,
+            Event::Boot { .. } => 17,
             Event::Store { call, .. } => v(*call) + 1,
             Event::BadBatch { .. } => GROUP + 8,
             Event::HandIn(b) => len64(b),
@@ -687,6 +760,7 @@ impl Event<'_> {
             Event::Sent { count, .. } => 4 + v(*count),
             Event::LogFrom { sub, first, cut, .. } => 4 + v(*sub) + 1 + v(*first) + len64(cut),
             Event::Past { sub, index, entry, .. } => 4 + v(*sub) + 1 + v(*index) + pointer(entry),
+            Event::Back { first, count, rows, .. } => 4 + 1 + 1 + GROUP + v(*first) + v(*count) + len64(rows),
         }
     }
 }
@@ -706,7 +780,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u64(out, *a);
             put_u64(out, *b);
         }
-        Event::Fsync { durable: n } | Event::Boot { last: n } => put_u64(out, *n),
+        Event::Fsync { durable } => put_u64(out, *durable),
+        Event::Boot { first, last, end } => {
+            put_u64(out, *first);
+            put_u64(out, *last);
+            out.push(u8::from(*end));
+        }
         Event::Store { call, code } => {
             put_varint(out, *call);
             out.push(*code);
@@ -764,6 +843,15 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.push(log::PAST);
             put_varint(out, *index);
             put_pointer(out, entry);
+        }
+        Event::Back { group, first, count, rows } => {
+            put_u32(out, 0);
+            put_varint(out, 0);
+            out.push(log::BACK);
+            put_group(out, group);
+            put_varint(out, *first);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
         }
         Event::Fresh { resource } => put_varint(out, *resource),
     }
@@ -877,6 +965,21 @@ impl<'a> Reader<'a> {
         Ok(self.since(start))
     }
 
+    /// A read-back's rows: `count` chain numbers, the first a `u64`, then
+    /// each next as a `varint` step up of at least 1, none past `u64::MAX`.
+    fn chains(&mut self, count: u64) -> Result<&'a [u8], Bad> {
+        let start = *self;
+        let mut at = self.u64()?;
+        for _ in 1..count {
+            let step = self.varint()?;
+            if step == 0 {
+                return Err(Bad::LogRead);
+            }
+            at = at.checked_add(step).ok_or(Bad::TooBig)?;
+        }
+        Ok(self.since(start))
+    }
+
     /// A byte that is 0 or 1.
     fn flag(&mut self) -> Result<bool, Bad> {
         match self.u8()? {
@@ -970,7 +1073,13 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::TICK => Event::Tick { steady_ns: b.u64()?, wall_ms: b.u64()? },
         kind::FSYNC => Event::Fsync { durable: b.u64()? },
         kind::STORE => Event::Store { call: b.varint()?, code: b.u8()? },
-        kind::BOOT => Event::Boot { last: b.u64()? },
+        kind::BOOT => {
+            let (first, last, end) = (b.u64()?, b.u64()?, b.flag()?);
+            if first > last {
+                return Err(Bad::Boot);
+            }
+            Event::Boot { first, last, end }
+        }
         kind::BAD_BATCH => Event::BadBatch { group: b.group()?, offset: b.u64()? },
         kind::HAND_IN => Event::HandIn(b.take(b.left())?),
         kind::LINK_UP => Event::LinkUp { link: b.u32()?, hello: b.take(b.left())? },
@@ -1056,6 +1165,19 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
                         return Err(Bad::LogRead);
                     }
                     Event::Past { link, sub, index, entry }
+                }
+                log::BACK => {
+                    if link != 0 || sub != 0 {
+                        return Err(Bad::LogRead);
+                    }
+                    let group = b.group()?;
+                    let first = b.varint()?;
+                    let count = b.varint()?;
+                    if count == 0 {
+                        return Err(Bad::LogRead);
+                    }
+                    first.checked_add(count - 1).ok_or(Bad::TooBig)?;
+                    Event::Back { group, first, count, rows: b.chains(count)? }
                 }
                 _ => return Err(Bad::LogRead),
             }
