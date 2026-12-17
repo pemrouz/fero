@@ -7,7 +7,8 @@
 //! prints the rows each id turns red, `LATER`'s ids too. The heavy rows,
 //! the power-cut sweep, run once with every rule on, then only for the ids
 //! that name them (SHELL 2.5, "H3's review fixes"); so do the links
-//! table's rows on sockets (SHELL 2.7, "As built at H5").
+//! table's rows on sockets (SHELL 2.7, "As built at H5") and the rows on
+//! one server's threads (2.2, "As built at H6").
 
 mod common;
 
@@ -30,6 +31,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.6", "dead_by_pid_but_touched_gives_way"),
     ("dir-lease.6", "other_namespace_touching_holder_refuses"),
     ("dir-lease.6", "forward_clock_step_still_watches_a_lease_holder"),
+    ("dir-lease.7", "a_long_step_on_the_kernel_thread_keeps_the_lease"),
     ("dir-lease.8", "lease_thread_stops_on_a_foreign_record"),
     ("dir-lease.8", "lease_thread_stops_when_the_lock_is_gone"),
     ("dir-lease.9", "two_heirs_one_holds"),
@@ -86,10 +88,9 @@ const PLANTS: &[(&str, &str)] = &[
     ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
 ];
 
-/// Ids with a marker whose bite comes at a later step, with that step.
-/// `.7`'s off form, touches from the kernel's loop, needs a kernel thread
-/// to touch from: its bite is H6's long replay (SHELL 4).
-const LATER: &[(&str, &str)] = &[("dir-lease.7", "H6")];
+/// Ids with a marker whose bite comes at a later step, with that step;
+/// none since H6 gave `dir-lease.7` its kernel thread to touch from.
+const LATER: &[(&str, &str)] = &[];
 
 /// The rows that are red now, a panic counted as red; the heavy rows (the
 /// power-cut sweep, and the links table's rows on sockets) only when
@@ -104,6 +105,7 @@ fn red(heavy: bool) -> Vec<&'static str> {
         .chain(common::lrows::LINK_ROWS)
         .chain(if heavy { common::jrows::HEAVY_ROWS } else { &[] })
         .chain(if heavy { common::lrows::SOCKET_ROWS } else { &[] })
+        .chain(if heavy { common::srows::SERVER_ROWS } else { &[] })
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();
@@ -120,7 +122,11 @@ fn each_marker_bites() {
     for &(id, row) in PLANTS.iter().chain(if show { LATER } else { &[] }) {
         rule::switch_off(id);
         // A heavy row runs only for the id that names it.
-        let heavy = common::jrows::HEAVY_ROWS.iter().chain(common::lrows::SOCKET_ROWS).any(|(name, _)| *name == row);
+        let heavy = common::jrows::HEAVY_ROWS
+            .iter()
+            .chain(common::lrows::SOCKET_ROWS)
+            .chain(common::srows::SERVER_ROWS)
+            .any(|(name, _)| *name == row);
         let red = red(heavy);
         rule::switch_all_on();
         if show {
@@ -141,15 +147,22 @@ fn each_marker_bites() {
 /// marked: a marker added without a plant fails here.
 #[test]
 fn every_marker_has_a_plant() {
-    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let mut ids = BTreeSet::new();
-    for f in std::fs::read_dir(src).unwrap() {
-        let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
-        for part in text.split("rule!(").skip(1) {
-            let part = part.trim_start().strip_prefix('"').unwrap();
-            ids.insert(part.split('"').next().unwrap().to_string());
+    fn walk(dir: &std::path::Path, ids: &mut BTreeSet<String>) {
+        for f in std::fs::read_dir(dir).unwrap() {
+            let path = f.unwrap().path();
+            if path.is_dir() {
+                walk(&path, ids);
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap();
+            for part in text.split("rule!(").skip(1) {
+                let part = part.trim_start().strip_prefix('"').unwrap();
+                ids.insert(part.split('"').next().unwrap().to_string());
+            }
         }
     }
+    let mut ids = BTreeSet::new();
+    walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut ids);
     let listed: BTreeSet<String> = PLANTS.iter().chain(LATER).map(|(id, _)| id.to_string()).collect();
     assert_eq!(ids, listed);
 }

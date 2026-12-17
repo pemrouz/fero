@@ -8,6 +8,7 @@ pub mod jr;
 pub mod jrows;
 pub mod lrows;
 pub mod rows;
+pub mod srows;
 
 use std::fs;
 use std::path::{Path, PathBuf};

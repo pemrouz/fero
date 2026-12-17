@@ -7,7 +7,9 @@
 //! one call on a path, which the turn answers with a hand-in. Then the
 //! server stops cleanly, a second life boots the dir, and its open
 //! restores what the first life applied, through the reader's thread.
-//! The counted block (5.5) is read in both lives: it must be 0.
+//! The counted block (5.5) is read in both lives: it must be 0. The rows
+//! on one server's threads (`tests/common/srows.rs`, `dir-lease.7`'s
+//! bite) run here with every rule on.
 
 mod common;
 
@@ -245,4 +247,17 @@ fn a_send_whose_wake_comes_late_is_counted_a_block() {
     assert!(st.blocks.load(Ordering::Acquire) > 0, "no block counted in {tries} tries");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
+}
+
+#[test]
+fn the_rows_on_one_servers_threads() {
+    let mut red = Vec::new();
+    for (name, row) in common::srows::SERVER_ROWS {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(row)) {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => red.push(format!("{name}: {why}")),
+            Err(_) => red.push(format!("{name}: panicked")),
+        }
+    }
+    assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
