@@ -259,8 +259,8 @@ impl T {
         let mut t = T::new(Consensus::Inside(dials));
         let mut ms = 0;
         while t.tick(ms).is_empty() {
-            ms += 1;
-            assert!(ms < 40, "no pre-vote in 40 ticks");
+            ms += dials.tick_ms;
+            assert!(ms < 40 * dials.tick_ms, "no pre-vote in 40 ticks");
         }
         t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true));
         t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
@@ -754,6 +754,11 @@ fn write() -> Vec<u8> {
 
 /// The same, ask `n`, number `n`.
 fn write_n(n: u64) -> Vec<u8> {
+    write_guarded(n, wire::ask::Guard::None)
+}
+
+/// The same write under `guard`.
+fn write_guarded(n: u64, guard: wire::ask::Guard<'_>) -> Vec<u8> {
     let head = AskHead {
         ask: n,
         kind: AskKind::Write,
@@ -776,7 +781,7 @@ fn write_n(n: u64) -> Vec<u8> {
     put_value(&mut v, &Value::Int(1));
     let part = part0();
     let rows = [Step::Text(&part), Step::Text("r")];
-    put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&v), wire::ask::Guard::None);
+    put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&v), guard);
     end_message(&mut out, at, 0).unwrap();
     wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("the write reads strictly");
     out
@@ -841,7 +846,12 @@ fn client_write(t: &mut T, link: u32) -> Vec<(u64, u8, Option<String>)> {
 
 /// The same, ask and number `n`.
 fn client_write_n(t: &mut T, link: u32, n: u64) -> Vec<(u64, u8, Option<String>)> {
-    assert_eq!(t.frame(link, &write_n(n)), []);
+    client_write_bytes(t, link, &write_n(n))
+}
+
+/// The same, the write's bytes given.
+fn client_write_bytes(t: &mut T, link: u32, write: &[u8]) -> Vec<(u64, u8, Option<String>)> {
+    assert_eq!(t.frame(link, write), []);
     let mut answers = Vec::new();
     for (l, f) in &t.out.frames {
         if *l != link {
@@ -1453,4 +1463,144 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
     assert_eq!(t.node.ping_links(), [TO_PEER, TO_OTHER], "a client's link is not kept");
     t.step(NodeIn::LinkDown { link: TO_OTHER });
     assert_eq!(t.node.ping_links(), [TO_PEER], "forgotten at its LinkDown");
+}
+
+// The rows below came of the review of H4b: each one a one-line plant of
+// it found no test to turn red.
+
+/// D22 (`raft-leader-transfer.2`'s site, no switch): during a transfer a
+/// write the judge would answer at once, with no batch (a version guard
+/// that fails), is refused `moved`, naming the target, by the route's
+/// site. Raft has no proposal to drop here, so only the site names the
+/// target; without the dial the same write is refused `conflict` at once.
+#[test]
+fn d22_raft_leader_transfer_2_a_write_with_no_batch_is_refused_naming_the_target() {
+    const CONFLICT: u8 = 50;
+    let guarded = write_guarded(1, wire::ask::Guard::Version(wire::Version::new(0, 9).unwrap()));
+    let (mut t, _) = T::leader(Dials { transfer: Some((0, 1)), ..dials() });
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_bytes(&mut t, 7, &guarded), [(1, MOVED, Some("peer:2".to_string()))]);
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_bytes(&mut t, 7, &guarded), [(1, CONFLICT, None)]);
+}
+
+/// D23 (the floor, 2.6): under the memory cap the floor is the slowest
+/// voter's match, so entries a voter that is down lacks stay in memory.
+#[test]
+fn d23_under_the_cap_the_floor_is_the_slowest_voter_s_match() {
+    let (mut t, ms) = T::leader(dials());
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=2 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+    }
+    t.tick(ms + 1);
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 3);
+    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "the floor at the other voter's match, 1");
+}
+
+/// A message to group `g` from `from` to `to` in `term`.
+fn head_in(g: u16, from: u64, to: u64, term: u64) -> Head {
+    Head { group: Group { resource: id(), group: g }, from, to, term }
+}
+
+/// D24 (2.6, "The drain"): under `Inside` a read state whose context names
+/// another life is dropped, and one of this life reaches its point.
+#[test]
+fn d24_a_read_state_of_another_life_is_dropped() {
+    let mut t = T::inside();
+    // PEER leads both groups in term 1.
+    for g in 0..2 {
+        let mut m = Vec::new();
+        let a = AppendHead {
+            head: head_in(g, PEER_ID, ME_ID, 1),
+            prev_term: 0,
+            prev_index: 0,
+            commit: 0,
+            kind: Kind::Heartbeat,
+            context: None,
+        };
+        let at = rv::begin_append(&mut m, &a, 0);
+        rv::end_append(&mut m, at, &a).unwrap();
+        t.heard(TO_PEER, &m);
+    }
+    let last = *t.journal.keys().last().unwrap();
+    t.durable(last);
+    assert_eq!(kinds(&mut t), [10]);
+    t.step(NodeIn::Line(LineCall::Fresh { resource: 1 }));
+    assert_eq!(t.out.line, 1, "point 1");
+    // The leader's answers to the read index, by group, with a context.
+    let answer = |g: u16, life: [u8; 8]| {
+        let mut ctx = life.to_vec();
+        ctx.extend_from_slice(&1u64.to_le_bytes());
+        let mut m = Vec::new();
+        let a = Appended {
+            head: head_in(g, PEER_ID, ME_ID, 1),
+            index: 0,
+            hint_index: 0,
+            hint_term: 0,
+            kind: Kind::ReadIndex,
+            refused: false,
+            context: Some(&ctx),
+        };
+        rv::put_appended(&mut m, &a).unwrap();
+        m
+    };
+    for g in 0..2 {
+        t.heard(TO_PEER, &answer(g, [6; 8]));
+    }
+    assert_eq!(kinds(&mut t), [], "another life's read states are dropped");
+    for g in 0..2 {
+        t.heard(TO_PEER, &answer(g, [7; 8]));
+    }
+    assert_eq!(kinds(&mut t), [12], "this life's reach the point");
+}
+
+/// The heartbeats to PEER among `s`.
+fn beats(s: &[(u32, V)]) -> usize {
+    s.iter().filter(|(l, v)| *l == TO_PEER && matches!(v, V::Append { kind: Kind::Heartbeat, .. })).count()
+}
+
+/// D25 (2.6, "Settings"): a `Tick` gives a copy one Raft tick for each
+/// whole `tick_ms` since the last, keeping the remainder, and at most an
+/// election timeout's worth (10), dropping the rest. A leader beats each
+/// Raft tick, so its heartbeats count them.
+#[test]
+fn d25_a_tick_gives_its_whole_raft_ticks_keeps_a_remainder_and_drops_past_ten() {
+    let (mut t, ms) = T::leader(Dials { tick_ms: 10, ..dials() });
+    t.durable(2);
+    let at = |t: &mut T, now: u64| {
+        let n = beats(&t.tick(ms + now));
+        t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+        n
+    };
+    assert_eq!(at(&mut t, 35), 3, "three whole ticks; 5 ms kept");
+    assert_eq!(at(&mut t, 40), 1, "the 5 ms kept and 5 more");
+    assert_eq!(at(&mut t, 195), 10, "fifteen ticks: ten given");
+    assert_eq!(at(&mut t, 204), 0, "the rest dropped: 9 ms since");
+    assert_eq!(at(&mut t, 205), 1);
+}
+
+/// D26 (2.6, "Rows"; `journal.7`'s order from Node): a follower whose
+/// tail a new leader's entries replace hands out a cut row first, then
+/// the entries, then the hard state.
+#[test]
+fn d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1, 1]));
+    let last = *t.journal.keys().last().unwrap();
+    t.durable(last);
+    // OTHER leads term 2: its entry 2 replaces the copy's.
+    t.heard(TO_OTHER, &append(OTHER_ID, ME_ID, 2, (1, 1), 1, Kind::Entries, &[2]));
+    let c = last + 1;
+    let cut = Row { chain: c, group: g0(), body: RowBody::Cut { from: 2 } };
+    assert_eq!(t.rows(), (vec![cut, entry(c + 1, 2, 2), hard(c + 2, 2, 0, 1)], true));
 }
