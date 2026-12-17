@@ -1,0 +1,26 @@
+--- design/docs/v5-space/experiments/E09b-nats/run.sh
++++ perf/laptop/rivals/nats/run.sh
+@@ -9,9 +9,9 @@
+ cd "$HERE"
+ B="python3 -I $HERE/bench.py"
+ case "${1:-all}" in
+-  core)    "$SP/bin/timing" $B run core core-route ;;
+-  always)  "$SP/bin/timing" $B run js-always ;;
+-  default) "$SP/bin/timing" $B run js-default ;;
++  core)    sh "$HERE/../../idle.sh" $B run core core-route ;;
++  always)  sh "$HERE/../../idle.sh" $B run js-always ;;
++  default) sh "$HERE/../../idle.sh" $B run js-default ;;
+   table)   $B table ;;
+   all)     sh "$0" core; sh "$0" always; sh "$0" default; $B table ;;
+   *) echo "unknown block $1"; exit 1 ;;
+--- design/docs/v5-space/experiments/E09b-nats/bench.py
++++ perf/laptop/rivals/nats/bench.py
+@@ -22,7 +22,7 @@
+ NSRV = SP + '/dl/nats/nats-server-v2.10.22-linux-amd64/nats-server'
+ WORK = SP + '/e09/nats'
+ HERE = os.path.dirname(os.path.abspath(__file__))
+-RES = HERE + '/results'
++RES = os.environ.get('RES', HERE + '/results')
+ TCK = os.sysconf('SC_CLK_TCK')
+ CPORT = [34222, 34223, 34224]
+ RPORT = [36222, 36223, 36224]

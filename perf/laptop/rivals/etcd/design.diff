@@ -1,0 +1,30 @@
+--- design/docs/v5-space/experiments/E09e-etcd/run.sh
++++ perf/laptop/rivals/etcd/run.sh
+@@ -11,11 +11,11 @@
+ cd "$HERE"
+ B="python3 -I $HERE/bench.py"
+ case "${1:-all}" in
+-  build)     mkdir -p "$SP/e09/bin"; (cd lockbench && GOTOOLCHAIN=local "$SP/bin/heavy" go build -mod=readonly -trimpath -o "$SP/e09/bin/lockbench" .) ;;
+-  calibrate) "$SP/bin/heavy" $B calibrate ;;
+-  put)   "$SP/bin/timing" $B run put-1c put-1000c put-1000c-all put-1c-nofsync put-1000c-nofsync ;;
+-  range) "$SP/bin/timing" $B run range-l-1c range-l-1000c range-s-1c range-s-1000c ;;
+-  ops)   "$SP/bin/timing" $B run txn-put-1c txn-put-1000c lease-keepalive-1000c stm-1c stm-1000c stm-lock-1c lock-1c lock-100c ;;
++  build)     mkdir -p "$SP/e09/bin"; (cd lockbench && GOTOOLCHAIN=local go build -mod=readonly -trimpath -o "$SP/e09/bin/lockbench" .) ;;
++  calibrate) $B calibrate ;;
++  put)   sh "$HERE/../../idle.sh" $B run put-1c put-1000c put-1000c-all put-1c-nofsync put-1000c-nofsync ;;
++  range) sh "$HERE/../../idle.sh" $B run range-l-1c range-l-1000c range-s-1c range-s-1000c ;;
++  ops)   sh "$HERE/../../idle.sh" $B run txn-put-1c txn-put-1000c lease-keepalive-1000c stm-1c stm-1000c stm-lock-1c lock-1c lock-100c ;;
+   table) $B table ;;
+   all)   sh "$0" put; sh "$0" range; sh "$0" ops; $B table ;;
+   *) echo "unknown block $1"; exit 1 ;;
+--- design/docs/v5-space/experiments/E09e-etcd/bench.py
++++ perf/laptop/rivals/etcd/bench.py
+@@ -18,7 +18,7 @@
+ LOCKB = SP + '/e09/bin/lockbench'
+ WORK = SP + '/e09/etcd'
+ HERE = os.path.dirname(os.path.abspath(__file__))
+-RES = HERE + '/results'
++RES = os.environ.get('RES', HERE + '/results')
+ TCK = os.sysconf('SC_CLK_TCK')
+ 
+ MEMBERS = [('m1', 32379, 32380), ('m2', 32479, 32480), ('m3', 32579, 32580)]

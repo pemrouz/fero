@@ -1,0 +1,12 @@
+--- design/docs/v5-space/experiments/tools-fetch.sh
++++ perf/laptop/rivals/tools-fetch.sh
+@@ -61,7 +61,8 @@
+   # sha512 from https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz.sha512 (Apache publishes sha512 only).
+   local want=f5ceba8a265ab6bb2d68362b1f6859a95e15d60ef92ba83b43fdf065b557dc18e98d6383c15b9977320e25b3a2c8b6f11decb17b0fa6c0f163423793a0eb95cb
+   if ! { [ -f "$DL/kafka/kafka.tgz" ] && echo "$want  $DL/kafka/kafka.tgz" | sha512sum -c --quiet -; }; then
+-    curl -sSfL --retry 3 --max-time 900 -o "$DL/kafka/kafka.tgz" https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz
++    curl -sSfL --retry 3 --max-time 900 -o "$DL/kafka/kafka.tgz" https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz ||
++      curl -sSfL --retry 3 --max-time 900 -o "$DL/kafka/kafka.tgz" https://archive.apache.org/dist/kafka/4.4.0/kafka_2.13-4.4.0.tgz
+     echo "$want  $DL/kafka/kafka.tgz" | sha512sum -c --quiet - || { echo "Kafka sha512 mismatch" >&2; exit 1; }
+   fi
+   [ -d "$DL/kafka/kafka_2.13-4.4.0" ] || tar -xzf "$DL/kafka/kafka.tgz" -C "$DL/kafka"
