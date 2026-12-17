@@ -17,7 +17,9 @@
 //! seconds counted from there (with 0 seconds, the fill alone); `--marks`, after each answer the next write
 //! waits for the next 1 ms mark; `--frame <n>`, at most `n` asks a frame;
 //! `--every`, a line each second of the timed part, `at <s> answered <n>
-//! most <k>`, `k` the most writes in flight at any send in that second.
+//! most <k>`: `n` every write answered so far, the fill's among them, and
+//! `k` the most writes in flight at any send in that second (0 in a second
+//! with no send).
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.

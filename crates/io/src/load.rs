@@ -25,7 +25,7 @@
 //! each answer for the next mark of the steady clock (`marks`), and put at
 //! most `frame` asks in one frame.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -196,6 +196,11 @@ pub struct Load {
     /// The next write's number.
     next: u64,
     pending: BTreeMap<u64, Pending>,
+    /// Each write in flight by its slot, so a slot's lowest is found at
+    /// once, not by a walk of every write in flight.
+    by_slot: BTreeSet<(u16, u64)>,
+    /// The writes in flight to go again, in order.
+    again: BTreeSet<u64>,
     /// Each latest copy's ask number, to its write's number.
     asks: BTreeMap<u64, u64>,
     /// The ask numbers' count on the links.
@@ -232,6 +237,8 @@ impl Load {
             part: part0(),
             next: 1,
             pending: BTreeMap::new(),
+            by_slot: BTreeSet::new(),
+            again: BTreeSet::new(),
             asks: BTreeMap::new(),
             ask: 0,
             last: vec![0; 4096],
@@ -354,6 +361,7 @@ impl Load {
         for p in self.pending.values_mut() {
             p.ask = None;
         }
+        self.again = self.pending.keys().copied().collect();
         self.link = Some(s);
         true
     }
@@ -381,7 +389,7 @@ impl Load {
     /// and the marks.
     fn frames(&mut self, upto: u64) -> Vec<Vec<u8>> {
         let cap = if self.o.frame == 0 { usize::MAX } else { self.o.frame };
-        let again: Vec<u64> = self.pending.iter().filter(|(_, p)| p.ask.is_none()).map(|(n, _)| *n).collect();
+        let again = std::mem::take(&mut self.again);
         let mut out = Vec::new();
         let mut f = Vec::new();
         let mut asks = 0;
@@ -432,6 +440,7 @@ impl Load {
             let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), 4095);
             let before = std::mem::replace(&mut self.last[usize::from(slot)], n);
             self.pending.insert(n, Pending { copy: 0, went: false, ask: None, slot, before });
+            self.by_slot.insert((slot, n));
             self.put(&mut f, n);
             asks += 1;
             if self.o.marks > 0 && !filling {
@@ -460,7 +469,7 @@ impl Load {
         let ask = self.ask;
         let Some(&Pending { slot, before, .. }) = self.pending.get(&n) else { return };
         // The lowest number of its slot not yet answered: `n` at most.
-        let floor = self.pending.iter().find(|(_, p)| p.slot == slot).map_or(n, |(m, _)| *m);
+        let floor = self.floor(slot, n);
         let Some(p) = self.pending.get_mut(&n) else { return };
         let copy = if p.went { p.copy + 1 } else { 0 };
         p.copy = copy;
@@ -548,17 +557,7 @@ impl Load {
                 continue;
             }
             if code == DONE {
-                self.pending.remove(&n);
-                self.done.push((n, skipped));
-                self.shown.answered.fetch_add(1, Ordering::Release);
-                if self.is_fill(n) {
-                    self.fill_left -= 1;
-                    if self.fill_left == 0 {
-                        self.shown.filled.store(true, Ordering::Release);
-                    }
-                } else if let Some(k) = clock::steady_ns().checked_div(self.o.marks) {
-                    self.mark_at = (k + 1).saturating_mul(self.o.marks);
-                }
+                self.answered(n, skipped);
                 continue;
             }
             let again = matches!(code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&code);
@@ -567,6 +566,7 @@ impl Load {
             }
             if let Some(p) = self.pending.get_mut(&n) {
                 p.ask = None;
+                self.again.insert(n);
             }
             let wait = retry.unwrap_or(AGAIN_MS).max(1);
             self.hold = self.hold.max(clock::steady_ns() + wait * 1_000_000);
@@ -578,6 +578,31 @@ impl Load {
             }
         }
         Ok(())
+    }
+}
+
+impl Load {
+    /// Write `n`'s latest copy is answered done: it leaves the writes in
+    /// flight, and counts toward the fill, or sets the next mark.
+    fn answered(&mut self, n: u64, skipped: bool) {
+        if let Some(p) = self.pending.remove(&n) {
+            self.by_slot.remove(&(p.slot, n));
+        }
+        self.done.push((n, skipped));
+        self.shown.answered.fetch_add(1, Ordering::Release);
+        if self.is_fill(n) {
+            self.fill_left -= 1;
+            if self.fill_left == 0 {
+                self.shown.filled.store(true, Ordering::Release);
+            }
+        } else if let Some(k) = clock::steady_ns().checked_div(self.o.marks) {
+            self.mark_at = (k + 1).saturating_mul(self.o.marks);
+        }
+    }
+
+    /// The lowest write in flight in `slot`, `n` at most (an ask's floor).
+    fn floor(&self, slot: u16, n: u64) -> u64 {
+        self.by_slot.range((slot, 0)..=(slot, n)).next().map_or(n, |&(_, m)| m)
     }
 }
 
@@ -649,6 +674,28 @@ mod tests {
     }
 
     #[test]
+    fn a_floor_is_the_lowest_write_in_flight_in_its_slot() {
+        let mut l = load(|o| {
+            o.window = 600;
+            o.rows = 900;
+            o.spread = true;
+            o.draw = 3;
+        });
+        assert_eq!(asks(&l.frames(u64::MAX)), vec![600]);
+        // Answer every third write, then hold each floor to a walk of all.
+        for n in (1..=600).step_by(3) {
+            l.answered(n, false);
+        }
+        let walk = |l: &Load, slot: u16, n: u64| l.pending.iter().find(|(_, p)| p.slot == slot).map_or(n, |(m, _)| *m);
+        let mut shared = 0;
+        for (&n, p) in &l.pending {
+            assert_eq!(l.floor(p.slot, n), walk(&l, p.slot, n), "write {n}");
+            shared += u32::from(l.floor(p.slot, n) < n);
+        }
+        assert!(shared > 0, "some slot holds two writes in flight");
+    }
+
+    #[test]
     fn a_frame_holds_at_most_its_cap_of_asks() {
         let mut l = load(|o| {
             o.window = 8;
@@ -658,8 +705,9 @@ mod tests {
         assert_eq!(asks(&f), vec![3, 3, 2]);
         assert_eq!(l.pending.len(), 8);
         // Every write goes again, in frames under the same cap.
-        for p in l.pending.values_mut() {
+        for (n, p) in &mut l.pending {
             p.ask = None;
+            l.again.insert(*n);
         }
         assert_eq!(asks(&l.frames(0)), vec![3, 3, 2]);
         let mut few = load(|o| o.window = 8);
@@ -689,11 +737,13 @@ mod tests {
         // The fill answered: the first timed write goes, then no other
         // until its answer and the next mark.
         l.pending.clear();
+        l.by_slot.clear();
         l.fill_left = 0;
         l.next = 301;
         assert_eq!(asks(&l.frames(u64::MAX)), vec![1]);
         assert_eq!(l.mark_at, u64::MAX);
         l.pending.clear();
+        l.by_slot.clear();
         assert!(l.frames(u64::MAX).is_empty(), "held until the answer names the next mark");
         l.mark_at = clock::steady_ns() + 60_000_000_000;
         assert!(l.frames(u64::MAX).is_empty(), "held until the mark");
