@@ -2,7 +2,7 @@
 //! sockets, clocks, threads), so the kernel itself stays pure
 //! ([spec/SHELL.md](../../spec/SHELL.md)).
 //!
-//! Built so far (SHELL 6, step H1, the frame):
+//! Built so far (SHELL 6). Step H1, the frame:
 //! - [`Refused`]: a named refusal of SHAPES 11.7, what a caller meets when
 //!   the shell says no;
 //! - [`start`]: the start's check, which refuses `no-server-here` off
@@ -12,6 +12,13 @@
 //!   the product's one form of it (SHELL 2.4);
 //! - `port`: the `Port` type, the kernel thread's two ends of a queue, with
 //!   no call that waits (SHELL 2.1).
+//!
+//! Step H2, the dir and its lease (SHELL 2.4, "As built at H2"):
+//! - `lease`: the dir's lock, its takeover and the lease thread that
+//!   touches it (`dir-lease.1` and `.3` to `.13`);
+//! - `dir`: the open of a dir, this life's own files and the retired
+//!   folders, each read only and never past its bound (`dir-lease.2`, `.14`
+//!   to `.18`).
 //!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone. `tests/rules.rs` is its wall.
@@ -26,6 +33,10 @@ pub use refuse::Refused;
 #[cfg(target_os = "linux")]
 pub mod clock;
 #[cfg(target_os = "linux")]
+pub mod dir;
+#[cfg(target_os = "linux")]
 pub mod disk;
+#[cfg(target_os = "linux")]
+pub mod lease;
 #[cfg(target_os = "linux")]
 pub mod port;

@@ -1,0 +1,683 @@
+//! The rows of the lease table (spec/SHELL.md 5.3): lock states (none,
+//! live, stale by pid, stale by lease, another machine's, a marker held, a
+//! marker stale) against what a starting process does, and an open's steps
+//! after the lock. Each row is a dir on a real temporary folder, and one or
+//! more processes, each a `FaultDisk` with its own planted identity.
+
+use std::fs;
+use std::io::Read;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use ::io::dir::Opened;
+use wire::boot;
+
+use super::fault::{Op, Who, World};
+use super::*;
+use crate::check;
+
+/// Every row, by name.
+pub const ROWS: &[(&str, Row)] = &[
+    ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
+    ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
+    ("crash_while_writing_leaves_no_lock", crash_while_writing_leaves_no_lock),
+    ("live_holder_refuses_before_any_read", live_holder_refuses_before_any_read),
+    ("live_pid_in_this_namespace_refuses", live_pid_in_this_namespace_refuses),
+    ("foreign_machine_refused_however_old", foreign_machine_refused_however_old),
+    ("unknown_machine_after_another_boot_is_foreign", unknown_machine_after_another_boot_is_foreign),
+    ("this_machine_after_a_reboot_is_judged_by_lease", this_machine_after_a_reboot_is_judged_by_lease),
+    ("dead_pid_is_taken_after_the_rest_of_its_lease", dead_pid_is_taken_after_the_rest_of_its_lease),
+    ("pid_reused_is_stale", pid_reused_is_stale),
+    ("zombie_is_stale", zombie_is_stale),
+    ("dead_by_pid_but_touched_gives_way", dead_by_pid_but_touched_gives_way),
+    ("other_namespace_touching_holder_refuses", other_namespace_touching_holder_refuses),
+    ("other_namespace_quiet_lease_is_taken_whatever_its_pid", other_namespace_quiet_lease_is_taken_whatever_its_pid),
+    ("unreadable_lock_is_never_taken", unreadable_lock_is_never_taken),
+    ("marker_held_refuses", marker_held_refuses),
+    ("marker_stale_is_moved_and_the_lock_taken", marker_stale_is_moved_and_the_lock_taken),
+    ("two_heirs_one_holds", two_heirs_one_holds),
+    ("heir_paused_before_its_marker_gives_way", heir_paused_before_its_marker_gives_way),
+    ("stale_marker_race_one_holds", stale_marker_race_one_holds),
+    ("release_removes_its_own_record", release_removes_its_own_record),
+    ("release_leaves_a_record_not_its_own", release_leaves_a_record_not_its_own),
+    ("lease_thread_keeps_touching", lease_thread_keeps_touching),
+    ("lease_thread_stops_on_a_foreign_record", lease_thread_stops_on_a_foreign_record),
+    ("epoch_is_one_past_every_name", epoch_is_one_past_every_name),
+    ("only_own_epoch_names_are_made", only_own_epoch_names_are_made),
+    ("old_folder_is_renamed_before_any_read", old_folder_is_renamed_before_any_read),
+    ("boot_record_is_flushed_before_the_folder_is_read", boot_record_is_flushed_before_the_folder_is_read),
+    ("boot_record_names_the_folder_its_bound_and_the_member", boot_record_names_the_folder_its_bound_and_the_member),
+    ("member_from_a_segment_when_no_boot_record_reads", member_from_a_segment_when_no_boot_record_reads),
+    ("retired_reads_stop_at_the_bound", retired_reads_stop_at_the_bound),
+    ("older_folders_keep_the_bound_their_boot_record_names", older_folders_keep_the_bound_their_boot_record_names),
+    ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
+];
+
+const ME: u32 = 4101;
+const OTHER: u32 = 4102;
+const M3: [u8; 16] = [3; 16];
+
+/// The retired folders an open gave, as (epoch, bound).
+fn retired_of(o: &Opened) -> Vec<(u64, Option<u64>)> {
+    o.retired.iter().map(|r| (r.epoch(), r.bound())).collect()
+}
+
+/// The boot record this life wrote.
+fn boot_of(o: &Opened) -> Result<(u64, u64, u64, [u8; 16], String), String> {
+    let e = o.life.epoch();
+    let bytes = fs::read(o.life.folder().join(format!("boot-{e}"))).map_err(|x| format!("boot-{e}: {x}"))?;
+    let b = boot::read(&bytes).map_err(|x| format!("boot-{e} does not read: {x:?}"))?;
+    check!(b.header.epoch == e && b.project == "shop" && b.peer == 7, "boot-{e} holds {b:?}");
+    Ok((b.retired, b.end, b.header.epoch, b.header.member, b.project.to_string()))
+}
+
+/// A stale lock: process 4100 of this namespace, not running, untouched
+/// for an hour, at epoch 3.
+fn stale_lock(dir: &Scratch) -> String {
+    let l = lock_line(&who(4100), 3);
+    plant(dir, "lock", &l, OLD);
+    l
+}
+
+// ---- none ----
+
+/// An empty dir: the lock is taken at epoch 1, `e1/boot-1` names no
+/// retired folder, and a member id is drawn.
+fn empty_dir_takes_epoch_1_and_draws_a_member() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 1, "epoch {}", o.life.epoch());
+    check!(lock_now(&dir) == o.life.lease().record_line(), "the lock holds {:?}", lock_now(&dir));
+    let (retired, end, _, member, _) = boot_of(&o)?;
+    check!(retired == 0 && end == 0, "boot-1 names {retired} and {end}");
+    check!(member == o.life.member() && member != [0; 16], "member {member:?}");
+    check!(o.retired.is_empty(), "retired {:?}", retired_of(&o));
+    Ok(())
+}
+
+/// `.1`: the record is written to a side file and linked onto `lock`; the
+/// name `lock` is never written.
+fn record_goes_whole_by_a_side_file() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let log = a.log();
+    let lock = dir.join("lock");
+    check!(
+        !log.iter().any(|c| c.path == lock && c.op != Op::HardLink && c.op != Op::OpenRead && c.op != Op::ReadSmall),
+        "lock written by name: {log:?}"
+    );
+    let side = log.iter().position(|c| c.op == Op::WriteAllAt && c.path.to_string_lossy().contains("/lock.1.4101."));
+    let link = log.iter().position(|c| c.op == Op::HardLink && c.path == lock);
+    check!(side.is_some() && link.is_some() && side < link, "no side file before the link: {log:?}");
+    check!(lock_now(&dir) == o.life.lease().record_line(), "the lock holds {:?}", lock_now(&dir));
+    Ok(())
+}
+
+/// `.1`: a process that crashes while it writes its record leaves no lock,
+/// so the next one takes the dir.
+fn crash_while_writing_leaves_no_lock() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    a.crash_at(Op::WriteAllAt, "lock*");
+    let r = open(&a, &dir);
+    check!(r.is_err(), "the crashed open took the dir");
+    w.kill(ME);
+    let b = process(&w, who(OTHER));
+    let r = open(&b, &dir);
+    check!(r.is_ok(), "the next process: {}", shown(&r));
+    Ok(())
+}
+
+// ---- live ----
+
+/// `.2`: a live holder refuses the start before it reads anything of the
+/// dir's folders.
+fn live_holder_refuses_before_any_read() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100)]);
+    let _holder = process(&w, who(OTHER));
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), NOW);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused dir-held: {}", shown(&r));
+    let read = a.log().into_iter().find(|c| c.path.starts_with(dir.join("e3")));
+    check!(read.is_none(), "read the folder before the lock: {read:?}");
+    check!(dir.join("e3").is_dir(), "e3 moved");
+    Ok(())
+}
+
+/// `.4`: a holder in this namespace whose pid runs with its start time is
+/// live, however old its touch.
+fn live_pid_in_this_namespace_refuses() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let _holder = process(&w, who(OTHER));
+    let l = lock_line(&who(OTHER), 3);
+    plant(&dir, "lock", &l, OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lock_now(&dir) == l, "the lock changed");
+    Ok(())
+}
+
+// ---- another machine ----
+
+/// `.3`: a lock from another machine is never taken, however old.
+fn foreign_machine_refused_however_old() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let far = Who { boot: "boot-b".into(), host: Some("host-b".into()), ..who(4100) };
+    let l = lock_line(&far, 3);
+    plant(&dir, "lock", &l, OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lock_now(&dir) == l, "the lock changed");
+    Ok(())
+}
+
+/// A record of another boot from a machine with no machine id cannot be
+/// told from another machine's: never taken.
+fn unknown_machine_after_another_boot_is_foreign() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let far = Who { boot: "boot-b".into(), host: None, ..who(4100) };
+    plant(&dir, "lock", &lock_line(&far, 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    Ok(())
+}
+
+/// A record of this machine's earlier boot is judged by its lease: an
+/// hour untouched, it is taken.
+fn this_machine_after_a_reboot_is_judged_by_lease() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let before = Who { boot: "boot-0".into(), ..who(ME) };
+    plant(&dir, "lock", &lock_line(&before, 3), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 4, "epoch {}", o.life.epoch());
+    Ok(())
+}
+
+// ---- stale by pid ----
+
+/// `.4` and `.6`: a holder of this namespace whose pid is gone, touched
+/// just now, is taken once the rest of its lease passes untouched.
+fn dead_pid_is_taken_after_the_rest_of_its_lease() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[]);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), NOW);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 4, "epoch {}", o.life.epoch());
+    check!(retired_of(&o) == [(3, Some(0))], "retired {:?}", retired_of(&o));
+    Ok(())
+}
+
+/// `.4`: a pid that runs with another start time is another process: the
+/// holder is gone.
+fn pid_reused_is_stale() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    w.run(OTHER, 99_999);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    Ok(())
+}
+
+/// `.4`: a zombie, ended and not reaped, does not live.
+fn zombie_is_stale() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    w.zombie(OTHER, who(OTHER).start);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    Ok(())
+}
+
+/// `.6`: a holder judged dead by its pid that touches its lock while it is
+/// watched is live: the start gives way.
+fn dead_by_pid_but_touched_gives_way() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let l = lock_line(&who(OTHER), 3);
+    plant(&dir, "lock", &l, NOW);
+    let lock = dir.join("lock");
+    let toucher = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(40));
+        touch_ago(&lock, Duration::ZERO);
+    });
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    let _ = toucher.join();
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lock_now(&dir) == l, "the lock changed");
+    Ok(())
+}
+
+// ---- stale by lease ----
+
+/// `.6`: a holder in another namespace that goes on touching is live: the
+/// watch sees its touch.
+fn other_namespace_touching_holder_refuses() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let b = process(&w, who_ns2(4103));
+    let (held, lost) = open_with(&b, &dir).map_err(|e| format!("the holder: {e}"))?;
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lost_of(&lost).is_none(), "the holder lost its lease");
+    check!(lock_now(&dir) == held.life.lease().record_line(), "the lock changed");
+    Ok(())
+}
+
+/// `.5`: a holder in another namespace untouched for a whole lease is
+/// stale, even when a process here has its pid and start time.
+fn other_namespace_quiet_lease_is_taken_whatever_its_pid() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let there = who_ns2(4103);
+    w.run(there.pid, there.start);
+    plant(&dir, "lock", &lock_line(&there, 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    Ok(())
+}
+
+/// A lock line the start cannot read is never taken.
+fn unreadable_lock_is_never_taken() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    plant(&dir, "lock", "garbage\n", OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lock_now(&dir) == "garbage\n", "the lock changed");
+    Ok(())
+}
+
+// ---- markers ----
+
+/// A live heir's marker refuses the start, and nothing is moved.
+fn marker_held_refuses() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let l = stale_lock(&dir);
+    let _heir = process(&w, who(4103));
+    let m = marker_line(&who(4103), 4);
+    plant(&dir, "takeover", &m, NOW);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    check!(lock_now(&dir) == l, "the lock changed");
+    check!(fs::read_to_string(dir.join("takeover")).unwrap_or_default() == m, "the marker changed");
+    Ok(())
+}
+
+/// `.11`: a stale marker is moved by a rename and a look, never by a plain
+/// unlink, and the lock is taken.
+fn marker_stale_is_moved_and_the_lock_taken() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    stale_lock(&dir);
+    plant(&dir, "takeover", &marker_line(&who(4105), 4), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(lock_now(&dir) == o.life.lease().record_line(), "the lock holds {:?}", lock_now(&dir));
+    check!(!dir.join("takeover").exists(), "a marker is left");
+    let marker = dir.join("takeover");
+    let log = a.log();
+    check!(log.iter().any(|c| c.op == Op::Rename && c.path == marker), "the marker was not renamed: {log:?}");
+    check!(!log.iter().any(|c| c.op == Op::RemoveFile && c.path == marker), "the marker was unlinked by name");
+    Ok(())
+}
+
+/// `.9`: two heirs of one stale lock; one pauses under its marker, between
+/// its second look and its removal. Exactly one holds the dir.
+fn two_heirs_one_holds() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let pause = a.pause(&[Op::RemoveFile], "lock");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(pause.arrived(), "the first heir never came to its removal");
+    let b = process(&w, who(OTHER));
+    let second = open(&b, &dir);
+    pause.go();
+    let first = first.join().map_err(|_| "the first heir panicked".to_string())?;
+    check!(first.is_ok() != second.is_ok(), "first: {}; second: {}", shown(&first), shown(&second));
+    let holder = first.as_ref().or(second.as_ref()).map_err(|_| "no holder".to_string())?;
+    check!(lock_now(&dir) == holder.life.lease().record_line(), "the lock is not the holder's");
+    Ok(())
+}
+
+/// `.10`: an heir that judged the lock stale, then paused before its
+/// marker, finds another holder under the marker, and gives way.
+fn heir_paused_before_its_marker_gives_way() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let pause = a.pause(&[Op::CreateNew], "takeover*");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(pause.arrived(), "the first heir never came to its marker");
+    let b = process(&w, who(OTHER));
+    let second = open(&b, &dir);
+    pause.go();
+    let first = first.join().map_err(|_| "the first heir panicked".to_string())?;
+    let second = second.map_err(|e| format!("the second heir: {e}"))?;
+    check!(held_off(&first), "the first heir: {}", shown(&first));
+    check!(lock_now(&dir) == second.life.lease().record_line(), "the lock is not the holder's");
+    Ok(())
+}
+
+/// `.11`: two heirs meet a stale marker; the first pauses before it moves
+/// it, the second moves it, claims its own and pauses before it removes the
+/// lock. The first must not move the second's marker: one holds.
+fn stale_marker_race_one_holds() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    stale_lock(&dir);
+    plant(&dir, "takeover", &marker_line(&who(4105), 4), OLD);
+    let a = process(&w, who(ME));
+    let pa = a.pause(&[Op::Rename, Op::RemoveFile], "takeover");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d2));
+    check!(pa.arrived(), "the first heir never came to the marker");
+    let b = process(&w, who(OTHER));
+    let pb = b.pause(&[Op::RemoveFile], "lock");
+    let (b2, d3) = (Arc::clone(&b), Arc::clone(&dir));
+    let second = thread::spawn(move || open(&b2, &d3));
+    check!(pb.arrived(), "the second heir never came to its removal");
+    pa.go();
+    let first = first.join().map_err(|_| "the first heir panicked".to_string())?;
+    pb.go();
+    let second = second.join().map_err(|_| "the second heir panicked".to_string())?;
+    check!(first.is_ok() != second.is_ok(), "first: {}; second: {}", shown(&first), shown(&second));
+    let holder = first.as_ref().or(second.as_ref()).map_err(|_| "no holder".to_string())?;
+    check!(lock_now(&dir) == holder.life.lease().record_line(), "the lock is not the holder's");
+    Ok(())
+}
+
+// ---- release and the lease thread ----
+
+/// `.12`: a release removes its own record.
+fn release_removes_its_own_record() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let gone = o.life.release().map_err(|e| format!("release: {e}"))?;
+    check!(gone && !dir.join("lock").exists(), "the lock is left");
+    let o = open(&a, &dir).map_err(|e| format!("not taken again: {e}"))?;
+    check!(o.life.epoch() == 2, "epoch {}", o.life.epoch());
+    Ok(())
+}
+
+/// Replaces `lock` with another process's record, as a takeover would.
+fn take_over_by_hand(dir: &Scratch, l: &str) {
+    fs::write(dir.join("lock.side"), l).unwrap();
+    touch_ago(&dir.join("lock.side"), OLD);
+    fs::rename(dir.join("lock.side"), dir.join("lock")).unwrap();
+}
+
+/// `.12`: a release removes only its own record: one that another process
+/// took over stays.
+fn release_leaves_a_record_not_its_own() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let other = lock_line(&who(OTHER), 2);
+    take_over_by_hand(&dir, &other);
+    let gone = o.life.release().map_err(|e| format!("release: {e}"))?;
+    check!(!gone && lock_now(&dir) == other, "the other's record went: {:?}", lock_now(&dir));
+    Ok(())
+}
+
+/// The modified time of a file, as nanoseconds since 1970.
+fn touched(path: &Path) -> u128 {
+    let t = fs::metadata(path).and_then(|m| m.modified()).unwrap();
+    t.duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+
+/// `.7`: the lease thread touches the lock on its own.
+fn lease_thread_keeps_touching() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let (o, lost) = open_with(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    touch_ago(&dir.join("lock"), OLD);
+    let before = touched(&dir.join("lock"));
+    thread::sleep(Duration::from_millis(100));
+    check!(touched(&dir.join("lock")) > before, "no touch in 100 ms");
+    check!(lost_of(&lost).is_none(), "the lease was lost");
+    drop(o);
+    Ok(())
+}
+
+/// `.8`: the lease thread touches only its own record; when the lock holds
+/// another's, the process is told it lost the dir, and the other record is
+/// not touched.
+fn lease_thread_stops_on_a_foreign_record() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let (o, lost) = open_with(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    take_over_by_hand(&dir, &lock_line(&who(OTHER), 2));
+    let before = touched(&dir.join("lock"));
+    thread::sleep(Duration::from_millis(150));
+    let r = lost_of(&lost);
+    check!(r.as_ref().is_some_and(|r| r.name == "dir-held" && r.code == 122), "not told: {r:?}");
+    check!(touched(&dir.join("lock")) == before, "the other's record was touched");
+    drop(o);
+    Ok(())
+}
+
+// ---- epochs and folders ----
+
+/// `.13`: the new epoch is one past every epoch the dir names.
+fn epoch_is_one_past_every_name() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    fs::create_dir(dir.join("retired-2")).unwrap();
+    life_folder(&dir, "e3", 3, M3, &[]);
+    plant(&dir, "lock.5.999.0", "", OLD);
+    plant(&dir, "lock", &lock_line(&who(4100), 4), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 6, "epoch {}", o.life.epoch());
+    Ok(())
+}
+
+/// `.14`: a life makes only names of its own epoch.
+fn only_own_epoch_names_are_made() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.create("journal-1-1").is_ok(), "its own name refused");
+    let r = o.life.create("journal-2-1");
+    check!(r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidInput), "another epoch's name: {r:?}");
+    check!(!o.life.folder().join("journal-2-1").exists(), "another epoch's file made");
+    Ok(())
+}
+
+/// `.15`: the live folder is renamed to `retired-<k>` before anything in
+/// it is read.
+fn old_folder_is_renamed_before_any_read() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100)]);
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(dir.join("retired-3").is_dir() && !dir.join("e3").exists(), "e3 not renamed");
+    check!(o.retired.first().is_some_and(|r| r.path() == dir.join("retired-3")), "retired {:?}", retired_of(&o));
+    let log = a.log();
+    let renamed = log.iter().position(|c| c.op == Op::Rename && c.path == dir.join("e3"));
+    let read = log.iter().position(|c| {
+        matches!(c.op, Op::OpenRead | Op::ReadSmall | Op::SizeOf)
+            && (c.path.starts_with(dir.join("e3")) || c.path.starts_with(dir.join("retired-3")))
+    });
+    check!(
+        renamed.is_some() && read.is_some_and(|r| Some(r) > renamed),
+        "renamed at {renamed:?}, first read at {read:?}"
+    );
+    Ok(())
+}
+
+/// `.16`: the boot record is written and flushed, with its folder and the
+/// dir, before the retired folder is handed out.
+fn boot_record_is_flushed_before_the_folder_is_read() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100)]);
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let boot = dir.join("e4").join("boot-4");
+    let log = a.log();
+    let wrote = log.iter().position(|c| c.op == Op::WriteAllAt && c.path == boot);
+    let flushed = log.iter().position(|c| c.op == Op::SyncAll && c.path == boot);
+    let folder = log.iter().rposition(|c| c.op == Op::SyncDir && c.path == dir.join("e4"));
+    let root = log.iter().rposition(|c| c.op == Op::SyncDir && c.path == dir.path());
+    check!(
+        wrote.is_some() && flushed > wrote && folder > flushed && root > folder,
+        "{wrote:?} {flushed:?} {folder:?} {root:?}"
+    );
+    let (retired, end, ..) = boot_of(&o)?;
+    check!(retired == 3 && end == 100, "boot-4 names {retired} and {end}");
+    Ok(())
+}
+
+/// The boot record names the renamed folder and its bound, the segments'
+/// sizes summed, and carries the member id of the folder's boot record.
+fn boot_record_names_the_folder_its_bound_and_the_member() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100), (50, 70)]);
+    fs::write(dir.join("e3").join("tape-3-1"), [0u8; 10]).unwrap();
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    let (retired, end, epoch, member, _) = boot_of(&o)?;
+    check!((retired, end, epoch) == (3, 170, 4), "boot-4 names {retired}, {end}, epoch {epoch}");
+    check!(member == M3 && o.life.member() == M3, "member {member:?}");
+    check!(retired_of(&o) == [(3, Some(170))], "retired {:?}", retired_of(&o));
+    Ok(())
+}
+
+/// With no boot record that reads, the member id comes from a segment's
+/// header.
+fn member_from_a_segment_when_no_boot_record_reads() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let f = dir.join("e3");
+    fs::create_dir(&f).unwrap();
+    fs::write(f.join("boot-3"), b"").unwrap();
+    let mut seg = Vec::new();
+    wire::file::put_header(
+        &mut seg,
+        wire::journal::FILE_KIND,
+        wire::journal::VERSION,
+        &Header { epoch: 3, member: [5; 16] },
+    );
+    fs::write(f.join("journal-3-1"), seg).unwrap();
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.member() == [5; 16], "member {:?}", o.life.member());
+    Ok(())
+}
+
+/// Reads a retired file from `at`, into a buffer of 256 bytes.
+fn read_from(o: &Opened, name: &str, at: u64) -> Result<usize, String> {
+    let r = o.retired.first().ok_or("no retired folder")?;
+    let f = r.open(name).map_err(|e| format!("{name}: {e}"))?;
+    r.read_at(&f, at, &mut [0u8; 256]).map_err(|e| format!("{name}: {e}"))
+}
+
+/// `.17`: a retired folder is never read past its bound: not past a
+/// segment's size at the rename, and not in a segment made after it.
+fn retired_reads_stop_at_the_bound() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100), (50, 70)]);
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    // The old holder, paused and woken, writes on after the rename.
+    let late = dir.join("retired-3").join("journal-3-50");
+    let mut f = fs::OpenOptions::new().append(true).open(&late).unwrap();
+    std::io::Write::write_all(&mut f, &[0xcd; 30]).unwrap();
+    fs::write(dir.join("retired-3").join("journal-3-90"), [0xcd; 20]).unwrap();
+    check!(read_from(&o, "journal-3-1", 0)? == 100, "the first segment");
+    let n = read_from(&o, "journal-3-50", 0)?;
+    check!(n == 70, "read {n} of the last segment, past its 70");
+    check!(read_from(&o, "journal-3-50", 70)? == 0, "read past the bound");
+    check!(read_from(&o, "journal-3-90", 0)? == 0, "read a segment made after the bound");
+    check!(read_from(&o, "boot-3", 0)? > 0, "the boot record is not bounded");
+    Ok(())
+}
+
+/// Each retired folder keeps the bound the boot record that renamed it
+/// names, life after life.
+fn older_folders_keep_the_bound_their_boot_record_names() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("life 1: {e}"))?;
+    let h = o.life.create("journal-1-1").map_err(|e| format!("{e}"))?;
+    drop(h);
+    fs::write(o.life.folder().join("journal-1-1"), [1u8; 100]).unwrap();
+    o.life.release().map_err(|e| format!("{e}"))?;
+    let o = open(&a, &dir).map_err(|e| format!("life 2: {e}"))?;
+    check!(retired_of(&o) == [(1, Some(100))], "life 2: {:?}", retired_of(&o));
+    o.life.release().map_err(|e| format!("{e}"))?;
+    let o = open(&a, &dir).map_err(|e| format!("life 3: {e}"))?;
+    check!(retired_of(&o) == [(1, Some(100)), (2, Some(0))], "life 3: {:?}", retired_of(&o));
+    check!(o.life.member() != [0; 16], "member");
+    Ok(())
+}
+
+/// `.18`: a roll makes a new file and unlinks the old: a reader of the old
+/// file reads it whole.
+fn roll_leaves_a_reader_whole() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    drop(o.life.create("tape-1-1").map_err(|e| format!("{e}"))?);
+    let old = o.life.folder().join("tape-1-1");
+    fs::write(&old, [7u8; 100]).unwrap();
+    let mut reader = fs::File::open(&old).unwrap();
+    o.life.roll("tape-1-1", "tape-1-2", 40).map_err(|e| format!("roll: {e}"))?;
+    let mut all = Vec::new();
+    reader.read_to_end(&mut all).unwrap();
+    check!(all.len() == 100, "the reader read {} of 100", all.len());
+    let new = fs::read(o.life.folder().join("tape-1-2")).unwrap_or_default();
+    check!(new == [7u8; 40] && !old.exists(), "the new file holds {} bytes", new.len());
+    Ok(())
+}

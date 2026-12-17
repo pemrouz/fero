@@ -1,0 +1,98 @@
+//! Each of `io`'s rule markers bites (spec/SHELL.md 5.4, gate 2): with the
+//! rule switched off, the rows of the lease table that name it go red, and
+//! with every rule on they are green.
+//!
+//! The switch is one number for the whole process, so this binary has one
+//! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
+//! prints the rows each id turns red, `LATER`'s ids too.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// Each id with a switch in `io`, and a row its off form must turn red; an
+/// id listed twice must turn both red.
+const PLANTS: &[(&str, &str)] = &[
+    ("dir-lease.1", "record_goes_whole_by_a_side_file"),
+    ("dir-lease.1", "crash_while_writing_leaves_no_lock"),
+    ("dir-lease.2", "live_holder_refuses_before_any_read"),
+    ("dir-lease.3", "foreign_machine_refused_however_old"),
+    ("dir-lease.4", "pid_reused_is_stale"),
+    ("dir-lease.4", "zombie_is_stale"),
+    ("dir-lease.5", "other_namespace_quiet_lease_is_taken_whatever_its_pid"),
+    ("dir-lease.6", "dead_by_pid_but_touched_gives_way"),
+    ("dir-lease.6", "other_namespace_touching_holder_refuses"),
+    ("dir-lease.8", "lease_thread_stops_on_a_foreign_record"),
+    ("dir-lease.9", "two_heirs_one_holds"),
+    ("dir-lease.10", "heir_paused_before_its_marker_gives_way"),
+    ("dir-lease.11", "stale_marker_race_one_holds"),
+    ("dir-lease.11", "marker_stale_is_moved_and_the_lock_taken"),
+    ("dir-lease.12", "release_leaves_a_record_not_its_own"),
+    ("dir-lease.13", "epoch_is_one_past_every_name"),
+    ("dir-lease.14", "only_own_epoch_names_are_made"),
+    ("dir-lease.15", "old_folder_is_renamed_before_any_read"),
+    ("dir-lease.16", "boot_record_is_flushed_before_the_folder_is_read"),
+    ("dir-lease.17", "retired_reads_stop_at_the_bound"),
+    ("dir-lease.18", "roll_leaves_a_reader_whole"),
+];
+
+/// Ids with a marker whose bite comes at a later step, with that step.
+/// `.7`'s off form, touches from the kernel's loop, needs a kernel thread
+/// to touch from: its bite is H6's long replay (SHELL 4).
+const LATER: &[(&str, &str)] = &[("dir-lease.7", "H6")];
+
+/// The rows that are red now, a panic counted as red.
+fn red() -> Vec<&'static str> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let red = common::rows::ROWS
+        .iter()
+        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
+        .map(|(name, _)| *name)
+        .collect();
+    std::panic::set_hook(hook);
+    red
+}
+
+#[test]
+fn each_marker_bites() {
+    rule::switch_all_on();
+    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
+    let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
+    let mut missed = Vec::new();
+    for &(id, row) in PLANTS.iter().chain(if show { LATER } else { &[] }) {
+        rule::switch_off(id);
+        let red = red();
+        rule::switch_all_on();
+        if show {
+            // Shown on request: which rows each id's off form turns red.
+            let _ = writeln!(std::io::stderr(), "{id} off: {red:?}");
+        }
+        if LATER.iter().any(|(l, _)| *l == id) {
+            continue;
+        }
+        if !red.contains(&row) {
+            missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
+        }
+    }
+    assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
+}
+
+/// Every id the source marks is in the lists above, and each listed id is
+/// marked: a marker added without a plant fails here.
+#[test]
+fn every_marker_has_a_plant() {
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut ids = BTreeSet::new();
+    for f in std::fs::read_dir(src).unwrap() {
+        let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+        for part in text.split("rule!(").skip(1) {
+            let part = part.trim_start().strip_prefix('"').unwrap();
+            ids.insert(part.split('"').next().unwrap().to_string());
+        }
+    }
+    let listed: BTreeSet<String> = PLANTS.iter().chain(LATER).map(|(id, _)| id.to_string()).collect();
+    assert_eq!(ids, listed);
+}

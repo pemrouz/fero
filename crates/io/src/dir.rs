@@ -1,0 +1,418 @@
+//! Opening a dir: the lock, a new epoch, the old folder retired, the boot
+//! record, and a life's own files: `dir-lease.2` and `.14` to `.18`
+//! (spec/SHELL.md 2.4 and 2.5, "As built at H2").
+//!
+//! The open, in order: take the lock and start the lease thread (`.2`:
+//! before any boot record is read); rename each live folder `e<k>/` to
+//! `retired-<k>/` (`.15`) and flush the dir; read the member id; work out
+//! the bound (the renamed folder's journal segments, their sizes summed in
+//! chain order); make `e<E>/`; write and flush `boot-<E>`, then flush
+//! `e<E>/` and the dir (`.16`); only then hand out the retired folders,
+//! each read only, never past its bound (`.17`). A life makes only names of
+//! its own epoch (`.14`) and rolls a file by a new file and an unlink
+//! (`.18`).
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rule::rule;
+use wire::boot::{self, Boot};
+use wire::file::Header;
+use wire::{journal, Reader};
+
+use crate::clock;
+use crate::disk::{Disk, Handle};
+use crate::lease::{self, Dials, Error, Lease, Me, OnLost};
+
+/// What an open needs from its caller.
+#[derive(Clone, Debug)]
+pub struct Opts {
+    /// The project the dir belongs to (the boot record's field 1).
+    pub project: String,
+    /// This copy's Raft peer id (the boot record's field 4).
+    pub peer: u64,
+    /// The lease's dials.
+    pub dials: Dials,
+}
+
+/// An open dir: this life's own files, and the folders earlier lives left.
+#[derive(Debug)]
+pub struct Opened {
+    /// This life.
+    pub life: Life,
+    /// The retired folders, in epoch order.
+    pub retired: Vec<Retired>,
+}
+
+/// A journal segment's chain number, from its name in the folder of epoch
+/// `k` (`journal-<k>-<chain>`).
+fn chain_of(name: &str, k: u64) -> Option<u64> {
+    name.strip_prefix(&format!("journal-{k}-"))?.parse().ok()
+}
+
+/// The journal segments of the folder of epoch `k`, in chain order.
+fn segments(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<String>> {
+    let mut found: Vec<(u64, String)> =
+        disk.list(folder)?.into_iter().filter_map(|n| chain_of(&n, k).map(|c| (c, n))).collect();
+    found.sort_unstable();
+    Ok(found.into_iter().map(|(_, n)| n).collect())
+}
+
+/// The folders of earlier lives: `retired-<k>/`, and `e<k>/` with k below
+/// `below`, by epoch.
+fn folders(disk: &dyn Disk, dir: &Path, below: u64) -> io::Result<Vec<(u64, PathBuf)>> {
+    let mut out = Vec::new();
+    for name in disk.list(dir)? {
+        let k = match name.strip_prefix("retired-") {
+            Some(k) => k.parse().ok(),
+            None => name.strip_prefix('e').and_then(|k| k.parse().ok()).filter(|&k| k < below),
+        };
+        if let Some(k) = k {
+            out.push((k, dir.join(name)));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// A whole file's bytes, read through a handle opened to read only.
+fn read_file(disk: &dyn Disk, path: &Path) -> io::Result<Vec<u8>> {
+    disk.read_all(&disk.open_read(path)?)
+}
+
+/// The boot record of the folder of epoch `k`, if it has one that reads.
+fn boot_in(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<(Header, u64, u64)>> {
+    let bytes = match read_file(disk, &folder.join(format!("boot-{k}"))) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(boot::read(&bytes).ok().map(|b| (b.header, b.retired, b.end)))
+}
+
+/// The dir's member id (SHAPES 6.2 field 6): from the newest folder's boot
+/// record that reads, else from the newest journal segment's header that
+/// reads, else 16 bytes drawn, since no row was ever written.
+fn member_of(disk: &dyn Disk, dir: &Path) -> io::Result<[u8; 16]> {
+    let found = folders(disk, dir, u64::MAX)?;
+    for (k, folder) in found.iter().rev() {
+        if let Some((h, _, _)) = boot_in(disk, folder, *k)? {
+            return Ok(h.member);
+        }
+    }
+    for (k, folder) in found.iter().rev() {
+        for name in segments(disk, folder, *k)?.iter().rev() {
+            let h = disk.open_read(&folder.join(name))?;
+            let mut head = vec![0u8; usize::try_from(wire::file::HEADER).unwrap_or(36)];
+            let n = disk.read_at(&h, 0, &mut head)?;
+            let head = head.get(..n).unwrap_or_default();
+            if let Ok(h) = Reader::new(head).file_header(journal::FILE_KIND, journal::VERSION) {
+                return Ok(h.member);
+            }
+        }
+    }
+    clock::random16()
+}
+
+/// Opens the dir at `dir` for this process: see the module's page.
+///
+/// # Errors
+/// `dir-held` when the dir is held (`crate::lease::take`); the disk's error.
+pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Result<Opened, Error> {
+    let d = &*disk;
+    let me = Me::read(d)?;
+    // `.2`'s off form reads the boot record before the lock is taken.
+    let early = rule!("dir-lease.2", None, off = Some(member_of(d, dir)?));
+    let held = lease::take(d, dir, &me, opts.dials)?;
+    let epoch = held.record().epoch;
+    let lease = Lease::start(Arc::clone(&disk), dir, held, opts.dials, on_lost)?;
+    match after_the_lock(&disk, dir, opts, epoch, early) {
+        Ok((folder, member, retired)) => Ok(Opened { life: Life { disk, folder, epoch, member, lease }, retired }),
+        Err(e) => {
+            // The open failed with the lock held: it goes, if still ours.
+            let _ = lease.release();
+            Err(e)
+        }
+    }
+}
+
+/// The open's steps after the lock is held and its lease thread runs.
+fn after_the_lock(
+    disk: &Arc<dyn Disk>,
+    dir: &Path,
+    opts: &Opts,
+    epoch: u64,
+    early: Option<[u8; 16]>,
+) -> Result<(PathBuf, [u8; 16], Vec<Retired>), Error> {
+    let d = &**disk;
+    // `.15`: each live folder renamed before anything in it is read.
+    let mut renamed = 0;
+    for (k, folder) in folders(d, dir, epoch)? {
+        if folder.file_name().is_some_and(|n| n.to_string_lossy().starts_with('e')) {
+            rule!("dir-lease.15", {
+                d.rename(&folder, &dir.join(format!("retired-{k}")))?;
+            });
+            renamed = renamed.max(k);
+        }
+    }
+    d.sync_dir(dir)?;
+
+    let member = match early {
+        Some(m) => m,
+        None => member_of(d, dir)?,
+    };
+    // The bound: the renamed folder's segments, their sizes summed in
+    // chain order, as they stand now.
+    let mut end = 0;
+    if let Some((_, folder)) = folders(d, dir, epoch)?.into_iter().find(|(k, _)| renamed > 0 && *k == renamed) {
+        for name in segments(d, &folder, renamed)? {
+            end += d.size_of(&folder.join(name))?;
+        }
+    }
+
+    let folder = dir.join(format!("e{epoch}"));
+    d.create_dir(&folder)?;
+    let mut bytes = Vec::new();
+    let header = Header { epoch, member };
+    boot::put_boot(&mut bytes, &Boot { header, project: &opts.project, retired: renamed, end, peer: opts.peer });
+    let h = d.create_new(&folder.join(format!("boot-{epoch}")))?;
+    d.write_all_at(&h, 0, &bytes)?;
+    rule!("dir-lease.16", {
+        d.sync_all(&h)?;
+        d.sync_dir(&folder)?;
+        d.sync_dir(dir)?;
+    });
+
+    // Each folder's bound: the boot record that names it.
+    let mut bounds = BTreeMap::new();
+    if renamed > 0 {
+        bounds.insert(renamed, end);
+    }
+    let found = folders(d, dir, epoch)?;
+    for (k, f) in &found {
+        if let Some((_, named, end)) = boot_in(d, f, *k)? {
+            if named > 0 {
+                bounds.entry(named).or_insert(end);
+            }
+        }
+    }
+    let mut retired = Vec::new();
+    for (k, f) in found {
+        retired.push(Retired::new(Arc::clone(disk), k, f, bounds.get(&k).copied())?);
+    }
+    Ok((folder, member, retired))
+}
+
+/// This life: its epoch, its folder `e<E>/`, the dir's member id, and the
+/// lease it holds the dir by.
+#[derive(Debug)]
+pub struct Life {
+    disk: Arc<dyn Disk>,
+    folder: PathBuf,
+    epoch: u64,
+    member: [u8; 16],
+    lease: Lease,
+}
+
+/// Whether a file name carries epoch `e`: `<kind>-<e>` or `<kind>-<e>-<n>`.
+fn carries(name: &str, e: u64) -> bool {
+    let mut parts = name.split('-');
+    let kind = parts.next().unwrap_or_default();
+    !kind.is_empty() && parts.next() == Some(&e.to_string()) && parts.all(|p| p.parse::<u64>().is_ok())
+}
+
+impl Life {
+    /// This life's epoch.
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The dir's member id, written into every file this life makes.
+    #[must_use]
+    pub const fn member(&self) -> [u8; 16] {
+        self.member
+    }
+
+    /// This life's folder, `e<epoch>/`.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The lease this life holds the dir by.
+    #[must_use]
+    pub const fn lease(&self) -> &Lease {
+        &self.lease
+    }
+
+    /// Makes a new file in this life's folder. Only a name that carries
+    /// this life's epoch (`.14`); any other is refused before the disk is
+    /// touched.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a name of another epoch; the disk's error.
+    pub fn create(&self, name: &str) -> io::Result<Handle> {
+        if !rule!("dir-lease.14", carries(name, self.epoch), off = true) {
+            let why = format!("{name} does not carry this life's epoch, {}", self.epoch);
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+        }
+        self.disk.create_new(&self.folder.join(name))
+    }
+
+    /// Rolls the file `old` of this folder to its first `keep` bytes: a new
+    /// file `new` with them, flushed, the folder flushed, then `old`
+    /// removed (`.18`). A reader of `old` keeps reading it whole.
+    ///
+    /// # Errors
+    /// As [`Life::create`]; the disk's error.
+    pub fn roll(&self, old: &str, new: &str, keep: u64) -> io::Result<Handle> {
+        rule!("dir-lease.18", self.roll_by_new_file(old, new, keep), off = self.cut_in_place(old, keep))
+    }
+
+    fn roll_by_new_file(&self, old: &str, new: &str, keep: u64) -> io::Result<Handle> {
+        let d = &*self.disk;
+        let src = d.open_read(&self.folder.join(old))?;
+        let mut bytes = d.read_all(&src)?;
+        bytes.truncate(usize::try_from(keep).unwrap_or(usize::MAX));
+        let h = self.create(new)?;
+        d.write_all_at(&h, 0, &bytes)?;
+        d.sync_data(&h)?;
+        d.sync_dir(&self.folder)?;
+        d.remove_file(&self.folder.join(old))?;
+        d.sync_dir(&self.folder)?;
+        Ok(h)
+    }
+
+    /// `.18`'s off form: the file cut short in place.
+    fn cut_in_place(&self, old: &str, keep: u64) -> io::Result<Handle> {
+        let h = self.disk.open_write(&self.folder.join(old))?;
+        self.disk.cut(&h, keep)?;
+        Ok(h)
+    }
+
+    /// Ends this life's hold on the dir: the lease thread stops and the
+    /// lock goes, if its record is still this life's (`.12`).
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn release(self) -> io::Result<bool> {
+        self.lease.release()
+    }
+}
+
+/// An earlier life's folder, read only: never written, and never read past
+/// the bound the boot record that names it gives (`.17`).
+#[derive(Debug)]
+pub struct Retired {
+    disk: Arc<dyn Disk>,
+    epoch: u64,
+    path: PathBuf,
+    bound: Option<u64>,
+    /// Each journal segment's share of the bound, in chain order.
+    limits: BTreeMap<String, u64>,
+}
+
+/// A file of a retired folder, open to read.
+#[derive(Debug)]
+pub struct RetiredFile {
+    name: String,
+    handle: Handle,
+}
+
+impl Retired {
+    fn new(disk: Arc<dyn Disk>, epoch: u64, path: PathBuf, bound: Option<u64>) -> io::Result<Retired> {
+        let mut limits = BTreeMap::new();
+        if let Some(bound) = bound {
+            let mut used = 0u64;
+            for name in segments(&*disk, &path, epoch)? {
+                let share = disk.size_of(&path.join(&name))?.min(bound - used);
+                used += share;
+                limits.insert(name, share);
+            }
+        }
+        Ok(Retired { disk, epoch, path, bound, limits })
+    }
+
+    /// The epoch of the life that wrote it.
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Where it is.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The bound a boot record names for it, if one does.
+    #[must_use]
+    pub const fn bound(&self) -> Option<u64> {
+        self.bound
+    }
+
+    /// The names in it, sorted.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn names(&self) -> io::Result<Vec<String>> {
+        self.disk.list(&self.path)
+    }
+
+    /// Opens one of its files, to read only.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn open(&self, name: &str) -> io::Result<RetiredFile> {
+        Ok(RetiredFile { name: name.to_string(), handle: self.disk.open_read(&self.path.join(name))? })
+    }
+
+    /// How far a file may be read: a journal segment of a bounded folder
+    /// up to its share of the bound (nothing, for a segment made after the
+    /// bound was named); any other file to its end.
+    fn limit(&self, name: &str) -> Option<u64> {
+        self.bound?;
+        chain_of(name, self.epoch)?;
+        Some(self.limits.get(name).copied().unwrap_or(0))
+    }
+
+    /// Reads at `at` into `buf`, never past the file's limit; gives how
+    /// many bytes it read, 0 at the limit or the end.
+    ///
+    /// # Errors
+    /// The disk's error.
+    pub fn read_at(&self, f: &RetiredFile, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        let limit = rule!("dir-lease.17", self.limit(&f.name), off = None);
+        let Some(limit) = limit else { return self.disk.read_at(&f.handle, at, buf) };
+        let room = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
+        match buf.get_mut(..room.min(buf.len())) {
+            Some(b) if !b.is_empty() => self.disk.read_at(&f.handle, at, b),
+            _ => Ok(0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_carries_its_epoch() {
+        for good in ["journal-4-7", "spare-4-1", "tape-4-9", "condemned-4", "boot-4"] {
+            assert!(carries(good, 4), "{good}");
+        }
+        for bad in ["journal-3-7", "journal-44-7", "boot-4x", "-4", "boot", "journal-4-x", "e4"] {
+            assert!(!carries(bad, 4), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_segment_name_gives_its_chain() {
+        assert_eq!(chain_of("journal-3-170", 3), Some(170));
+        assert_eq!(chain_of("journal-3-170", 4), None);
+        assert_eq!(chain_of("boot-3", 3), None);
+    }
+}

@@ -93,6 +93,12 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error.
     fn size(&self, h: &Handle) -> io::Result<u64>;
+    /// The size in bytes of the file a path names, read from its facts
+    /// with no file opened: a look at a folder, not a read of the file.
+    ///
+    /// # Errors
+    /// The system's error.
+    fn size_of(&self, path: &Path) -> io::Result<u64>;
     /// The file's modified time, in nanoseconds since 1970.
     ///
     /// # Errors
@@ -214,6 +220,10 @@ impl Disk for RealDisk {
         Ok(h.file.metadata()?.len())
     }
 
+    fn size_of(&self, path: &Path) -> io::Result<u64> {
+        Ok(fs::metadata(path)?.len())
+    }
+
     fn modified_ns(&self, h: &Handle) -> io::Result<u64> {
         Ok(clock::ns_of(h.file.metadata()?.modified()?))
     }
@@ -290,6 +300,7 @@ mod tests {
         d.sync_data(&h).unwrap();
         d.sync_all(&h).unwrap();
         assert_eq!(d.size(&h).unwrap(), 15);
+        assert_eq!(d.size_of(&p).unwrap(), 15);
         let r = d.open_read(&p).unwrap();
         let mut buf = [0u8; 5];
         assert_eq!(d.read_at(&r, 10, &mut buf).unwrap(), 5);

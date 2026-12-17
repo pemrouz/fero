@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::io::Write;
 
 /// What the shell refused, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,20 @@ impl Refused {
     #[must_use]
     pub fn no_server_here(why: String) -> Self {
         Refused { name: "no-server-here", code: 126, why }
+    }
+
+    /// `dir-held` (122): another process holds the dir, or took it over.
+    #[must_use]
+    pub fn dir_held(why: String) -> Self {
+        Refused { name: "dir-held", code: 122, why }
+    }
+
+    /// Stops the process on this refusal: its sentence on the error stream,
+    /// and its code as the exit status.
+    pub fn stop(&self) -> ! {
+        // The process stops either way; a sentence it cannot write is lost.
+        let _ = writeln!(std::io::stderr(), "{self}");
+        std::process::exit(i32::from(self.code))
     }
 }
 

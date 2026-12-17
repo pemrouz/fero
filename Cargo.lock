@@ -33,6 +33,8 @@ name = "io"
 version = "0.0.0"
 dependencies = [
  "nix",
+ "rule",
+ "wire",
 ]
 
 [[package]]

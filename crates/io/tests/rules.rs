@@ -7,6 +7,9 @@
 //! - only `src/clock.rs` reads a clock or random bytes: no other file names
 //!   a clock's type or a random source (`CLOCK_WORDS`), so a replay never
 //!   meets a reading the shell did not hand Node as a number;
+//!   the one path under `random/` another file may name is the boot id's
+//!   (`BOOT_ID`), an id fixed for the machine's boot, which the lock
+//!   record holds (SHELL 2.4, "As built at H2");
 //! - no thread waits inside a channel's own receive (SHELL 2.1): no file
 //!   names `recv`, `recv_timeout` or `recv_deadline`; a thread parks, or
 //!   waits in its readiness loop, and takes with `try_recv`;
@@ -47,6 +50,10 @@ const CLOCK_WORDS: &[&str] = &[
     "gettimeofday",
 ];
 
+/// The boot id's path, which the lock record reads: the one name under
+/// `random/` that is no random source.
+const BOOT_ID: &str = "\"/proc/sys/kernel/random/boot_id\"";
+
 /// Words no file names: a wait inside a channel's own receive.
 const RECV_WORDS: &[&str] = &["recv", "recv_timeout", "recv_deadline"];
 
@@ -80,7 +87,7 @@ const HIDING_WORDS: &[&str] = &["include", "include_bytes", "include_str"];
 
 /// The crate's dependencies: a name, and whether it is an outside crate
 /// (and so in the Linux table alone).
-const DEPS: &[(&str, bool)] = &[("nix", true)];
+const DEPS: &[(&str, bool)] = &[("nix", true), ("rule", false), ("wire", false)];
 
 /// The modules the root may have off Linux.
 const EVERYWHERE: &[&str] = &["refuse", "start"];
@@ -218,7 +225,9 @@ fn is_kthread(file: &str) -> bool {
 /// Every break the wall finds in these files.
 fn wall(files: &[(String, String)]) -> Vec<String> {
     let mut found = banned(files, &["unsafe"], |_| true);
-    found.extend(banned(files, CLOCK_WORDS, |f| f != "clock.rs"));
+    let read_as_clock: Vec<(String, String)> =
+        files.iter().map(|(f, c)| (f.clone(), c.replace(BOOT_ID, "\"\""))).collect();
+    found.extend(banned(&read_as_clock, CLOCK_WORDS, |f| f != "clock.rs"));
     found.extend(banned(files, RECV_WORDS, |_| true));
     found.extend(banned(files, KTHREAD_WORDS, is_kthread));
     found.extend(banned(files, HIDING_WORDS, |_| true));
@@ -362,6 +371,9 @@ fn the_checks_can_fail() {
         files
     };
     assert_eq!(wall(&clean(&[])), Vec::<String>::new());
+    // The boot id's path is no random source.
+    let boot = [("lease.rs", "fn f() { read(\"/proc/sys/kernel/random/boot_id\"); }")];
+    assert_eq!(wall(&clean(&boot)), Vec::<String>::new());
     let plants: &[(&str, &str, &str)] = &[
         ("disk.rs", "fn f() { unsafe { g() } }", "unsafe"),
         ("disk.rs", "fn f() { let t = std::time::Instant::now(); }", "Instant"),
@@ -369,6 +381,8 @@ fn the_checks_can_fail() {
         ("disk.rs", "fn f(t: T) { t.elapsed(); }", "elapsed"),
         ("disk.rs", "fn f() { read(\"/dev/random\"); }", "random"),
         ("disk.rs", "fn f() { read(\"/dev/urandom\"); }", "urandom"),
+        ("lease.rs", "fn f() { read(\"/proc/sys/kernel/random/uuid\"); }", "random"),
+        ("lease.rs", "fn f() { read(\"/proc/sys/kernel/random/boot_id/../uuid\"); }", "random"),
         ("lease.rs", "fn f(rx: R) { rx.recv(); }", "recv"),
         ("lease.rs", "fn f(rx: R) { rx.recv_timeout(d); }", "recv_timeout"),
         ("kthread.rs", "fn f(m: &Mutex<u8>) {}", "Mutex"),
@@ -399,7 +413,7 @@ fn the_checks_can_fail() {
     assert!(names(&code_of("let s = r#\"a \" // b\"#; unsafe {}"), "unsafe"));
     assert!(!names("try_recv", "recv"));
 
-    let toml = "[dependencies]\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\n\n[dev-dependencies]\nx = \"1\"\n";
+    let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\n\n[dev-dependencies]\nx = \"1\"\n";
     assert_eq!(manifest(toml), Vec::<String>::new());
     for (bad, why) in [
         ("[dependencies]\nnix = \"1\"\n", "not in the Linux table"),
