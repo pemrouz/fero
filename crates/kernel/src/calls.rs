@@ -56,18 +56,18 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::Steps;
-use wire::num::{ix, len32};
+use wire::num::{ix, len32, len64};
 use wire::record::{Numbers, Outcome};
 use wire::{Reader, Version};
 
-use crate::batch::Put;
+use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
-use crate::judge::{count, judged, version_of, Sent};
+use crate::judge::{count, judged, version_of, Sent, TOO_LARGE};
 use crate::lead::UNKNOWN;
-use crate::run_stream::Part;
+use crate::run_stream::{Part, RETRY};
 use crate::streams::{Kept, Side};
 use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
@@ -419,6 +419,33 @@ impl Group {
             "kernel: a call with no row step is a root call, which no group's kernel takes (SHAPES 7.5 field 5)"
         );
         assert!(self.term.is_some(), "kernel: a call on a copy that leads in no term; Input::Gained comes first");
+        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
+        // switch"), before anything of the call is judged: its take record
+        // is its row steps. One that does not fit what is left of a batch
+        // that holds records waits for the seal, or is refused `retry`
+        // while the batch before waits for its place.
+        let fit = self.fit(RECORD_MOST + len64(call.rows.bytes()));
+        match fit {
+            Fit::Full => {
+                fx.full = Some(0);
+                return;
+            }
+            Fit::Wait => {
+                let a = Answer {
+                    reply: call.reply,
+                    copy: call.copy,
+                    code: RETRY,
+                    version: None,
+                    current: None,
+                    skipped: false,
+                    server: None,
+                };
+                fx.answers.push(a);
+                judged(fx, Verdict::Retry, None, 0);
+                return;
+            }
+            Fit::Fits | Fit::Never => {}
+        }
         if call.stream == OWN {
             leave_out_own(call.reply, call.copy, fx);
             return;
@@ -434,6 +461,24 @@ impl Group {
         };
         let Some((slot, sid, mark)) = self.stream(&call.rows, &sent, fx) else { return };
         if self.behind(|| call.rows, &sent, false, mark, fx) {
+            return;
+        }
+        // More than any batch takes in: refused `too-large`, a final
+        // refusal. Its record would be its row steps, which could never fit
+        // either, so it is never logged: it rests on the log end as a first
+        // send's does, and starts no run.
+        if fit == Fit::Never {
+            let a = Answer {
+                reply: call.reply,
+                copy: call.copy,
+                code: TOO_LARGE,
+                version: None,
+                current: None,
+                skipped: false,
+                server: None,
+            };
+            self.tail.rest(a, self.open.count, true, fx);
+            judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
         let (link, ask) = (call.reply.link, call.reply.ask);

@@ -237,6 +237,14 @@ pub struct Effects {
     /// read or the open it made, so a later reader of the same bytes opens
     /// them by it (`batch-checksum.1`); none from tail rows.
     pub checked: Option<wire::batch::Checked>,
+    /// With `Asks`, a `Call` or a `HandIn` (since the leader's seal at 1
+    /// MiB, `links.4`): an item that did not fit what is left of the open
+    /// batch, which holds records and may be sealed now. The door took
+    /// nothing of it or after it: its place among the step's asks, 0 for
+    /// a call, or among a hand-in's writes. The caller seals the group and
+    /// steps the item and those after it again (spec/SHELL.md 2.6,
+    /// "Before H4c's switch").
+    pub full: Option<u32>,
     /// Which answers are handed-in writes', in rising place.
     pub hands: Vec<HandAnswer>,
     /// Which answers are calls' at their handler's end, in rising place.
@@ -268,6 +276,7 @@ impl Effects {
         self.listened = false;
         self.made = 0;
         self.checked = None;
+        self.full = None;
         self.hands.clear();
         self.ends.clear();
         self.results.clear();

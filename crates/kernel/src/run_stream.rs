@@ -54,7 +54,7 @@ use crate::group::Group;
 use crate::judge::{judged, Sent};
 
 /// Retry (SHAPES 11.7: 142).
-const RETRY: u8 = 142;
+pub(crate) const RETRY: u8 = 142;
 
 /// A partition's name: the tag and the payload of a row key's first step
 /// (SHAPES 5.1). The payload is a text's UTF-8 or a number's `varint`,

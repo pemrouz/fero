@@ -897,6 +897,54 @@ impl Node {
         }
     }
 
+    /// Since the leader's seal at 1 MiB (`links.4`'s batch half;
+    /// spec/SHELL.md 2.6, "Before H4c's switch"): the door said an item
+    /// does not fit what is left of group `group`'s open batch, which holds
+    /// records ([`crate::Effects::full`]). The group seals it now, and the
+    /// batch goes to Raft. Under `Inside` it takes its place in the same
+    /// step: the copy takes the proposal, and what the copy says of it, its
+    /// `Appended` or its `Dropped`, is stepped at once, as the step's end
+    /// steps it, so the group may seal again. Under `Outside` the batch
+    /// goes out with the step's proposals, and its place comes later.
+    ///
+    /// # Panics
+    /// When the group leads in no term, its batch before waits, or its
+    /// open batch holds no record: the door says full of none of these.
+    pub(crate) fn seal_full(&mut self, number: u64, group: u16, out: &mut NodeOut) {
+        let clock = if self.drive.is_some() { self.readings.median(self.wall, self.now) } else { self.wall };
+        let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+        let h = &mut r.groups[ix(u32::from(group))];
+        assert!(
+            h.term.is_some() && !h.waits,
+            "kernel: the door said a batch is full on a group that leads in no term or whose batch before waits"
+        );
+        h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
+        assert!(!self.fx.batch.is_empty(), "kernel: the door said a batch is full that holds no record");
+        let o = h.g.opts();
+        let key = (o.resource, o.group);
+        let next = Vec::with_capacity(self.fx.batch.len());
+        let batch = core::mem::replace(&mut self.fx.batch, next);
+        h.waits = true;
+        let Some(mut d) = self.drive.take() else {
+            out.proposals.push((key.0, key.1, batch));
+            return;
+        };
+        let before = d.said.len();
+        d.propose(key, batch);
+        // What the copy said of it, stepped with the drive out, as the
+        // step's end steps what the copies said.
+        let mut said = core::mem::take(&mut d.heard);
+        said.extend(d.said.drain(before..));
+        for ((resource, group), s) in &said {
+            self.said(resource, *group, s, out);
+        }
+        said.clear();
+        d.heard = said;
+        self.drive = Some(d);
+        let waits = self.resources[&number].groups[ix(u32::from(group))].waits;
+        assert!(!waits, "kernel: under Inside a batch proposed takes its place, or is dropped, in the same step");
+    }
+
     /// Under `Inside`, the step's end before the frames go: the batches
     /// sealed and the read indexes asked go into their copies, and what
     /// the copies say comes back as `Outside`'s facts, until none is left;

@@ -262,9 +262,42 @@ impl Node {
             group < 2,
             "kernel: a hand-in for group {group} is the caller's fault: a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
         );
-        let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
-        r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::HandIn(bytes), &mut self.fx);
-        self.answers(number, out);
+        // A hand-in that does not fit what is left of the open batch stops
+        // before a write (`links.4`; spec/SHELL.md 2.6, "Before H4c's
+        // switch"): the group seals, and is handed in again the writes from
+        // that one on, with the same head and outcome.
+        let mut rest: Option<Vec<u8>> = None;
+        loop {
+            let now = rest.as_deref().unwrap_or(bytes);
+            let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
+            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::HandIn(now), &mut self.fx);
+            let full = self.fx.full;
+            self.answers(number, out);
+            let Some(at) = full else { break };
+            let next = (at > 0).then(|| self.writes_from(now, at));
+            self.seal_full(number, group, out);
+            if next.is_some() {
+                rest = next;
+            }
+        }
+    }
+
+    /// A hand-in of the same head and outcome as `bytes`, which the door
+    /// read whole, holding its writes from the `at`th on, cut from the
+    /// bytes as read (`links.4`).
+    #[cold]
+    fn writes_from(&mut self, bytes: &[u8], at: u32) -> Vec<u8> {
+        let mut keys = core::mem::take(&mut self.keys);
+        let h = wire::hand::read(bytes, &mut keys).expect("kernel: a hand-in the door read reads again");
+        self.keys = keys;
+        let mut writes = h.writes();
+        for _ in 0..at {
+            writes.next();
+        }
+        let mut out = Vec::with_capacity(bytes.len());
+        wire::hand::put_hand_in(&mut out, &h.head(), h.outcome(), writes.left());
+        out.extend_from_slice(writes.bytes());
+        out
     }
 
     /// A root call's end, a hand-in of group "none" (2.9, as built at

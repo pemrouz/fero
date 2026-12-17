@@ -82,7 +82,7 @@ use wire::record::{Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX};
 use wire::{Refused, Version};
 
-use crate::batch::{Put, Written};
+use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, end_of, logs, At, Store, Warmed};
@@ -92,6 +92,7 @@ use crate::input::Ask;
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::{KeyWords, INLINE};
+use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
@@ -114,6 +115,9 @@ pub const ABSENT_ROW: u8 = 15;
 pub const CONFLICT: u8 = 50;
 /// `gap`.
 pub const GAP: u8 = 144;
+/// `too-large`: since the leader's seal at 1 MiB, a write more than any
+/// batch takes in (`links.4`; SHAPES 11.7 and question 27).
+pub const TOO_LARGE: u8 = 11;
 
 /// Counts one event in the group's tally, when it is built.
 macro_rules! count {
@@ -191,7 +195,30 @@ impl Group {
         self.warm(c, asks);
         // The warming's lists hold the asks with a key; `k` counts them.
         let mut k = 0u32;
-        for ask in asks {
+        for (i, ask) in (0u32..).zip(asks) {
+            // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before
+            // H4c's switch"), before anything of the ask is judged: one that
+            // does not fit what is left of a batch that holds records stops
+            // the step, to be stepped again once the batch is sealed, or is
+            // refused `retry` while the batch before waits for its place. A
+            // hand-in's writes were reckoned together (`hand.rs`), so only
+            // one that could never fit is told here.
+            let fit = self.fit(most(ask));
+            if !own {
+                match fit {
+                    Fit::Full => {
+                        fx.full = Some(i);
+                        return;
+                    }
+                    Fit::Wait => {
+                        fx.answers.push(answer(ask, RETRY, None, None, false));
+                        judged(fx, Verdict::Retry, None, 0);
+                        k += u32::from(key_of(ask).is_some());
+                        continue;
+                    }
+                    Fit::Fits | Fit::Never => {}
+                }
+            }
             // The own stream is a hand-in's alone: an ask from outside that
             // names it, a write or a bare mark, is left out before anything
             // of the stream is read.
@@ -201,7 +228,7 @@ impl Group {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
                     } else {
-                        self.judge(c, ask, w, k, own, fx);
+                        self.judge(c, ask, w, k, own, fit == Fit::Never, fx);
                     }
                     k += 1;
                 }
@@ -351,9 +378,19 @@ impl Group {
 
     /// Judges `ask`, whose item is the write `w`, the `k`th of the step's
     /// asks with a key. `own`: it is a hand-in's write, which the check
-    /// for a live run passes over (`run_stream.rs`).
+    /// for a live run passes over (`run_stream.rs`). `never`: it is more
+    /// than any batch takes in, so it is refused `too-large` (`links.4`).
     #[allow(clippy::too_many_arguments)]
-    fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, k: u32, own: bool, fx: &mut Effects) {
+    fn judge(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        k: u32,
+        own: bool,
+        never: bool,
+        fx: &mut Effects,
+    ) {
         let p = &ask.parts;
         let ch = w.change;
         let sent = Sent {
@@ -390,6 +427,13 @@ impl Group {
             }
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        // More than any batch takes in: refused `too-large`, a final
+        // refusal, logged on a resend (spec/SHELL.md 2.6, "Before H4c's
+        // switch"; SHAPES question 27).
+        if never {
+            self.too_large(ask, w, slot, sid, &numbers, spot_of(end.at), mark, fx);
+            return;
+        }
         // A field write whose path steps below bytes by a name that is not
         // an index or `length` at the log end: refused `bad-shape`, a final
         // refusal, logged on a resend (2.5, V5-50). Off, the field write is
@@ -574,6 +618,33 @@ impl Group {
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
+    /// A write more than any batch takes in, `ask`'s `w`: refused
+    /// `too-large` as any final refusal is, its resend's record the row
+    /// steps alone. One whose row steps alone could never fit an empty
+    /// batch either is not logged, on a resend too: it is answered as a
+    /// first send's is, and a resend is refused again (spec/SHELL.md 2.6,
+    /// "Before H4c's switch").
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    fn too_large(
+        &mut self,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        slot: u16,
+        sid: u32,
+        n: &Numbers,
+        spot: Spot,
+        mark: u64,
+        fx: &mut Effects,
+    ) {
+        if RECORD_MOST + wire::num::len64(w.change.rows().bytes()) > ROOM_MOST {
+            self.rest(answer(ask, TOO_LARGE, None, None, false), fx);
+            judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
+            return;
+        }
+        self.refuse(ask, w, slot, sid, n, spot, TOO_LARGE, Version::ZERO, mark, fx);
+    }
+
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
     /// stands. Off, nothing is logged, and the answer rests on the log end
@@ -706,6 +777,16 @@ fn spot_of(at: At) -> Spot {
 
 /// The bytes of an ask's row key: its write's row steps. A bare mark has
 /// none.
+/// The most bytes `a` can add to the open batch (`links.4`): a record's
+/// most past its body, and the bytes it copies, a write's change or a
+/// bare mark's slot.
+fn most(a: &Ask<'_>) -> u64 {
+    match &a.parts.item {
+        Item::Write(w) => RECORD_MOST + wire::num::len64(w.change.bytes()),
+        Item::Mark(_) => RECORD_MOST + 2,
+    }
+}
+
 fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
     match &a.parts.item {
         Item::Write(w) => Some(w.change.rows().bytes()),
