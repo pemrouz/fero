@@ -37,6 +37,10 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.15", "old_folder_is_renamed_before_any_read"),
     ("dir-lease.16", "boot_record_is_flushed_before_the_folder_is_read"),
     ("dir-lease.17", "retired_reads_stop_at_the_bound"),
+    ("dir-lease.17", "unnamed_folder_is_bounded_at_the_open"),
+    ("dir-lease.17", "two_live_folders_are_both_bounded"),
+    ("dir-lease.17", "torn_boot_record_leaves_its_folder_bounded"),
+    ("dir-lease.17", "zombie_extending_a_segment_moves_no_share"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
 ];
 

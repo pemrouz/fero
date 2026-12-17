@@ -4,13 +4,23 @@
 //!
 //! The open, in order: take the lock and start the lease thread (`.2`:
 //! before any boot record is read); rename each live folder `e<k>/` to
-//! `retired-<k>/` (`.15`) and flush the dir; read the member id; work out
-//! the bound (the renamed folder's journal segments, their sizes summed in
-//! chain order); make `e<E>/`; write and flush `boot-<E>`, then flush
-//! `e<E>/` and the dir (`.16`); only then hand out the retired folders,
-//! each read only, never past its bound (`.17`). A life makes only names of
-//! its own epoch (`.14`) and rolls a file by a new file and an unlink
-//! (`.18`).
+//! `retired-<k>/` (`.15`) and flush the dir; take the size of each file of
+//! each retired folder, once; read the member id; work out the bound (the
+//! renamed folder's journal segments, their sizes then summed in chain
+//! order); make `e<E>/`; write and flush `boot-<E>`, then flush `e<E>/` and
+//! the dir (`.16`); only then hand out the retired folders, each read only,
+//! never past its bound (`.17`) nor past the sizes taken once. A life makes
+//! only names of its own epoch (`.14`) and rolls a file by a new file and
+//! an unlink (`.18`).
+//!
+//! **The sizes taken once** (SHELL 2.4, "H2's review fixes"). A paused
+//! holder may still grow a file of its folder after the rename. Every read
+//! of a retired folder in this life stops at the sizes the open took right
+//! after its renames, and the bound is shared over those same sizes, so a
+//! segment's share never moves within a life. A folder no boot record names
+//! is bounded so too; across lives its end is H3's chain rule (SHELL 2.5).
+//! Across lives a segment's size never changes once it is named, since H3
+//! makes it at full size first (`journal.18`).
 
 use std::collections::BTreeMap;
 use std::io;
@@ -80,6 +90,24 @@ fn folders(disk: &dyn Disk, dir: &Path, below: u64) -> io::Result<Vec<(u64, Path
 /// A whole file's bytes, read through a handle opened to read only.
 fn read_file(disk: &dyn Disk, path: &Path) -> io::Result<Vec<u8>> {
     disk.read_all(&disk.open_read(path)?)
+}
+
+/// The files of the folder of epoch `k` whose names carry its epoch, with
+/// their sizes as they stand now. The open takes them once, right after
+/// its renames.
+fn sizes(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    for name in disk.list(folder)? {
+        if !carries(&name, k) {
+            continue;
+        }
+        match disk.size_of(&folder.join(&name)) {
+            Ok(n) => out.push((name, n)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 /// The boot record of the folder of epoch `k`, if it has one that reads.
@@ -158,19 +186,25 @@ fn after_the_lock(
         }
     }
     d.sync_dir(dir)?;
+    // The sizes, taken once, before anything else in the folders is read.
+    let mut found = Vec::new();
+    for (k, f) in folders(d, dir, epoch)? {
+        let s = sizes(d, &f, k)?;
+        found.push((k, f, s));
+    }
 
     let member = match early {
         Some(m) => m,
         None => member_of(d, dir)?,
     };
-    // The bound: the renamed folder's segments, their sizes summed in
-    // chain order, as they stand now.
-    let mut end = 0;
-    if let Some((_, folder)) = folders(d, dir, epoch)?.into_iter().find(|(k, _)| renamed > 0 && *k == renamed) {
-        for name in segments(d, &folder, renamed)? {
-            end += d.size_of(&folder.join(name))?;
-        }
-    }
+    // The bound: the renamed folder's segments, their sizes at the rename
+    // laid end to end.
+    let end = found
+        .iter()
+        .filter(|(k, ..)| renamed > 0 && *k == renamed)
+        .flat_map(|(k, _, s)| s.iter().filter(|(n, _)| chain_of(n, *k).is_some()))
+        .map(|(_, size)| size)
+        .sum();
 
     let folder = dir.join(format!("e{epoch}"));
     d.create_dir(&folder)?;
@@ -190,18 +224,15 @@ fn after_the_lock(
     if renamed > 0 {
         bounds.insert(renamed, end);
     }
-    let found = folders(d, dir, epoch)?;
-    for (k, f) in &found {
+    for (k, f, _) in &found {
         if let Some((_, named, end)) = boot_in(d, f, *k)? {
             if named > 0 {
                 bounds.entry(named).or_insert(end);
             }
         }
     }
-    let mut retired = Vec::new();
-    for (k, f) in found {
-        retired.push(Retired::new(Arc::clone(disk), k, f, bounds.get(&k).copied())?);
-    }
+    let retired =
+        found.into_iter().map(|(k, f, s)| Retired::new(Arc::clone(disk), k, f, bounds.get(&k).copied(), &s)).collect();
     Ok((folder, member, retired))
 }
 
@@ -303,15 +334,18 @@ impl Life {
     }
 }
 
-/// An earlier life's folder, read only: never written, and never read past
-/// the bound the boot record that names it gives (`.17`).
+/// An earlier life's folder, read only: never written, never read past the
+/// bound the boot record that names it gives (`.17`), and never past the
+/// sizes the open took once.
 #[derive(Debug)]
 pub struct Retired {
     disk: Arc<dyn Disk>,
     epoch: u64,
     path: PathBuf,
     bound: Option<u64>,
-    /// Each journal segment's share of the bound, in chain order.
+    /// How far each file may be read: its size at the open, and for a
+    /// journal segment of a bounded folder its share of the bound, in chain
+    /// order.
     limits: BTreeMap<String, u64>,
 }
 
@@ -323,17 +357,21 @@ pub struct RetiredFile {
 }
 
 impl Retired {
-    fn new(disk: Arc<dyn Disk>, epoch: u64, path: PathBuf, bound: Option<u64>) -> io::Result<Retired> {
-        let mut limits = BTreeMap::new();
+    /// A folder with the sizes the open took once, `sizes`, and its bound.
+    fn new(disk: Arc<dyn Disk>, epoch: u64, path: PathBuf, bound: Option<u64>, sizes: &[(String, u64)]) -> Retired {
+        let mut limits: BTreeMap<String, u64> = sizes.iter().cloned().collect();
         if let Some(bound) = bound {
+            let mut segs: Vec<(u64, &str, u64)> =
+                sizes.iter().filter_map(|(n, size)| chain_of(n, epoch).map(|c| (c, n.as_str(), *size))).collect();
+            segs.sort_unstable();
             let mut used = 0u64;
-            for name in segments(&*disk, &path, epoch)? {
-                let share = disk.size_of(&path.join(&name))?.min(bound - used);
+            for (_, name, size) in segs {
+                let share = size.min(bound - used);
                 used += share;
-                limits.insert(name, share);
+                limits.insert(name.to_string(), share);
             }
         }
-        Ok(Retired { disk, epoch, path, bound, limits })
+        Retired { disk, epoch, path, bound, limits }
     }
 
     /// The epoch of the life that wrote it.
@@ -354,12 +392,10 @@ impl Retired {
         self.bound
     }
 
-    /// The names in it, sorted.
-    ///
-    /// # Errors
-    /// The disk's error.
-    pub fn names(&self) -> io::Result<Vec<String>> {
-        self.disk.list(&self.path)
+    /// The names in it that carry its epoch, as the open found them, sorted.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        self.limits.keys().cloned().collect()
     }
 
     /// Opens one of its files, to read only.
@@ -370,12 +406,10 @@ impl Retired {
         Ok(RetiredFile { name: name.to_string(), handle: self.disk.open_read(&self.path.join(name))? })
     }
 
-    /// How far a file may be read: a journal segment of a bounded folder
-    /// up to its share of the bound (nothing, for a segment made after the
-    /// bound was named); any other file to its end.
+    /// How far a file may be read: its size at the open, or a journal
+    /// segment's share of the bound where that is less; nothing, for a
+    /// file made after the open took the sizes.
     fn limit(&self, name: &str) -> Option<u64> {
-        self.bound?;
-        chain_of(name, self.epoch)?;
         Some(self.limits.get(name).copied().unwrap_or(0))
     }
 

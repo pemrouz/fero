@@ -53,6 +53,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("member_from_a_segment_when_no_boot_record_reads", member_from_a_segment_when_no_boot_record_reads),
     ("retired_reads_stop_at_the_bound", retired_reads_stop_at_the_bound),
     ("older_folders_keep_the_bound_their_boot_record_names", older_folders_keep_the_bound_their_boot_record_names),
+    ("unnamed_folder_is_bounded_at_the_open", unnamed_folder_is_bounded_at_the_open),
+    ("two_live_folders_are_both_bounded", two_live_folders_are_both_bounded),
+    ("torn_boot_record_leaves_its_folder_bounded", torn_boot_record_leaves_its_folder_bounded),
+    ("zombie_extending_a_segment_moves_no_share", zombie_extending_a_segment_moves_no_share),
     ("roll_leaves_a_reader_whole", roll_leaves_a_reader_whole),
 ];
 
@@ -743,6 +747,98 @@ fn retired_reads_stop_at_the_bound() -> Result<(), String> {
     check!(read_from(&o, "journal-3-50", 70)? == 0, "read past the bound");
     check!(read_from(&o, "journal-3-90", 0)? == 0, "read a segment made after the bound");
     check!(read_from(&o, "boot-3", 0)? > 0, "the boot record is not bounded");
+    Ok(())
+}
+
+/// Reads the file `name` of the retired folder of epoch `k` from `at`,
+/// into a buffer of 256 bytes.
+fn read_in(o: &Opened, k: u64, name: &str, at: u64) -> Result<usize, String> {
+    let r = o.retired.iter().find(|r| r.epoch() == k).ok_or(format!("no retired folder {k}"))?;
+    let f = r.open(name).map_err(|e| format!("{name}: {e}"))?;
+    r.read_at(&f, at, &mut [0u8; 256]).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Appends `n` bytes to a file, as a paused holder that woke would.
+fn grow(path: &Path, n: usize) {
+    let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+    std::io::Write::write_all(&mut f, &vec![0xcd; n]).unwrap();
+}
+
+/// Gap 3: a folder renamed by a life that crashed before its boot record
+/// is named by no boot record, but this life still never reads past the
+/// sizes it found at its open.
+fn unnamed_folder_is_bounded_at_the_open() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "retired-5", 5, M3, &[(1, 100)]);
+    plant(&dir, "lock", &lock_line(&who(4100), 6), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 7 && retired_of(&o) == [(5, None)], "epoch {}, {:?}", o.life.epoch(), retired_of(&o));
+    grow(&dir.join("retired-5").join("journal-5-1"), 30);
+    let n = read_in(&o, 5, "journal-5-1", 0)?;
+    check!(n == 100, "read {n} of a segment of 100 at the open");
+    check!(read_in(&o, 5, "journal-5-1", 100)? == 0, "read past the size at the open");
+    Ok(())
+}
+
+/// Gap 3: two live folders renamed in one open; the boot record names the
+/// newer, and the older is bounded at the open all the same.
+fn two_live_folders_are_both_bounded() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "e4", 4, M3, &[(1, 100)]);
+    life_folder(&dir, "e5", 5, M3, &[(1, 80)]);
+    plant(&dir, "lock", &lock_line(&who(4100), 5), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(retired_of(&o) == [(4, None), (5, Some(80))], "retired {:?}", retired_of(&o));
+    grow(&dir.join("retired-4").join("journal-4-1"), 30);
+    grow(&dir.join("retired-5").join("journal-5-1"), 30);
+    let (four, five) = (read_in(&o, 4, "journal-4-1", 0)?, read_in(&o, 5, "journal-5-1", 0)?);
+    check!(four == 100 && five == 80, "read {four} of 100 and {five} of 80");
+    Ok(())
+}
+
+/// Gap 3: a torn boot record names nothing, so the folder it named has no
+/// bound of its own, and is still never read past its size at the open.
+fn torn_boot_record_leaves_its_folder_bounded() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "retired-3", 3, M3, &[(1, 100)]);
+    fs::create_dir(dir.join("retired-4")).unwrap();
+    fs::write(dir.join("retired-4").join("boot-4"), [9u8; 5]).unwrap();
+    plant(&dir, "lock", &lock_line(&who(4100), 4), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(retired_of(&o) == [(3, None), (4, None)], "retired {:?}", retired_of(&o));
+    grow(&dir.join("retired-3").join("journal-3-1"), 30);
+    let n = read_in(&o, 3, "journal-3-1", 0)?;
+    check!(n == 100, "read {n} of a segment of 100 at the open");
+    Ok(())
+}
+
+/// Gap 4: a paused holder grows its first segment after the bound is
+/// named and before the folder is handed out. Each segment's share stays
+/// what it was at the rename: the first is not read past its 100 bytes,
+/// and the second is read whole.
+fn zombie_extending_a_segment_moves_no_share() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    life_folder(&dir, "e3", 3, M3, &[(1, 100), (50, 70)]);
+    stale_lock(&dir);
+    let a = process(&w, who(ME));
+    let pause = a.pause(&[Op::CreateDir], "e4");
+    let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
+    let opener = thread::spawn(move || open(&a2, &d2));
+    check!(pause.arrived(), "the open never came to its own folder");
+    grow(&dir.join("retired-3").join("journal-3-1"), 30);
+    pause.go();
+    let o = joined(opener, "the open")?.map_err(|e| format!("not taken: {e}"))?;
+    let (first, past, second) =
+        (read_in(&o, 3, "journal-3-1", 0)?, read_in(&o, 3, "journal-3-1", 100)?, read_in(&o, 3, "journal-3-50", 0)?);
+    check!(first == 100 && past == 0, "the first segment: {first} from 0, {past} from 100");
+    check!(second == 70, "the second segment: {second} of 70");
     Ok(())
 }
 
