@@ -122,7 +122,7 @@ pub struct TailEntry {
 }
 
 fn tail_entry(e: &pb::Entry) -> TailEntry {
-    TailEntry { index: e.get_index(), term: e.get_term(), data: e.data.clone().unwrap_or_default() }
+    TailEntry { index: e.get_index(), term: e.get_term(), data: e.get_data().to_vec() }
 }
 
 /// A fact a copy hands Node, in the drive's own types (`kernel::Fact`'s

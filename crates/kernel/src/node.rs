@@ -742,6 +742,20 @@ impl Node {
     /// A Raft fact into its group (server/DESIGN.md 2.5, "Raft facts into
     /// groups").
     fn fact(&mut self, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
+        self.fact_marked(id, group, fact, None, out);
+    }
+
+    /// The same, an apply's batch with the mark of the link's strict read
+    /// of it, if one was made: the group opens it by the mark
+    /// (`Input::Opened`, `batch-checksum.1`).
+    fn fact_marked(
+        &mut self,
+        id: &[u8; 16],
+        group: u16,
+        fact: &Fact<'_>,
+        mark: Option<wire::batch::Checked>,
+        out: &mut NodeOut,
+    ) {
         let number = *self
             .ids
             .get(id)
@@ -777,7 +791,11 @@ impl Node {
                 h.loads.get_or_insert(index);
             }
             Fact::Apply { entry, .. } => {
-                h.g.step(&mut r.chunks, Input::Apply(entry), fx);
+                let input = match mark {
+                    Some(mark) => Input::Opened(entry, mark),
+                    None => Input::Apply(entry),
+                };
+                h.g.step(&mut r.chunks, input, fx);
                 h.made |= fx.made > 0;
             }
             Fact::Gained { term, tail, .. } => {
@@ -829,7 +847,10 @@ impl Node {
         let mut lapsed = Vec::new();
         match *fact {
             Fact::Apply { entry, .. } => {
-                self.applied(number, group, entry.data, entry.index);
+                // `flow` opens the batch by the mark of the apply's read or
+                // open; from tail rows there is none, and it reads them.
+                let checked = self.fx.checked;
+                self.applied(number, group, entry.data, entry.index, checked);
                 self.reach(number, group);
                 lapsed = self.sessions_applied(number, group, entry.data);
             }
@@ -862,11 +883,66 @@ impl Node {
                 h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
                 if !self.fx.batch.is_empty() {
                     let o = h.g.opts();
-                    out.proposals.push((o.resource, o.group, core::mem::take(&mut self.fx.batch)));
+                    // The sealed buffer goes to Raft, which keeps it; the
+                    // next seal swaps this one in as a group's open batch,
+                    // made once with the room of the batch just sealed, so
+                    // a batch's buffer is one heap call and does not grow
+                    // from nothing (spec/SHELL.md 2.6, CP1's cuts as built).
+                    let next = Vec::with_capacity(self.fx.batch.len());
+                    let batch = core::mem::replace(&mut self.fx.batch, next);
+                    out.proposals.push((o.resource, o.group, batch));
                     h.waits = true;
                 }
             }
         }
+    }
+
+    /// Since the leader's seal at 1 MiB (`links.4`'s batch half;
+    /// spec/SHELL.md 2.6, "Before H4c's switch"): the door said an item
+    /// does not fit what is left of group `group`'s open batch, which holds
+    /// records ([`crate::Effects::full`]). The group seals it now, and the
+    /// batch goes to Raft. Under `Inside` it takes its place in the same
+    /// step: the copy takes the proposal, and what the copy says of it, its
+    /// `Appended` or its `Dropped`, is stepped at once, as the step's end
+    /// steps it, so the group may seal again. Under `Outside` the batch
+    /// goes out with the step's proposals, and its place comes later.
+    ///
+    /// # Panics
+    /// When the group leads in no term, its batch before waits, or its
+    /// open batch holds no record: the door says full of none of these.
+    pub(crate) fn seal_full(&mut self, number: u64, group: u16, out: &mut NodeOut) {
+        let clock = if self.drive.is_some() { self.readings.median(self.wall, self.now) } else { self.wall };
+        let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+        let h = &mut r.groups[ix(u32::from(group))];
+        assert!(
+            h.term.is_some() && !h.waits,
+            "kernel: the door said a batch is full on a group that leads in no term or whose batch before waits"
+        );
+        h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
+        assert!(!self.fx.batch.is_empty(), "kernel: the door said a batch is full that holds no record");
+        let o = h.g.opts();
+        let key = (o.resource, o.group);
+        let next = Vec::with_capacity(self.fx.batch.len());
+        let batch = core::mem::replace(&mut self.fx.batch, next);
+        h.waits = true;
+        let Some(mut d) = self.drive.take() else {
+            out.proposals.push((key.0, key.1, batch));
+            return;
+        };
+        let before = d.said.len();
+        d.propose(key, batch);
+        // What the copy said of it, stepped with the drive out, as the
+        // step's end steps what the copies said.
+        let mut said = core::mem::take(&mut d.heard);
+        said.extend(d.said.drain(before..));
+        for ((resource, group), s) in &said {
+            self.said(resource, *group, s, out);
+        }
+        said.clear();
+        d.heard = said;
+        self.drive = Some(d);
+        let waits = self.resources[&number].groups[ix(u32::from(group))].waits;
+        assert!(!waits, "kernel: under Inside a batch proposed takes its place, or is dropped, in the same step");
     }
 
     /// Under `Inside`, the step's end before the frames go: the batches
@@ -883,20 +959,31 @@ impl Node {
             for (resource, group, point) in out.reads.drain(..) {
                 d.read_index((resource, group), point);
             }
-            let said = core::mem::take(&mut d.said);
-            if said.is_empty() && !d.applied() {
-                break;
-            }
+            // What the copies said, swapped with the drive's spare list,
+            // so both keep their room (CP1's cuts).
+            let mut said = core::mem::take(&mut d.heard);
+            core::mem::swap(&mut said, &mut d.said);
+            let quiet = said.is_empty() && !d.applied();
             for ((resource, group), s) in &said {
                 self.said(resource, *group, s, out);
             }
+            said.clear();
+            d.heard = said;
+            if quiet {
+                break;
+            }
             self.seal(out);
         }
-        for (to, msg) in d.sends.drain(..) {
+        let mut at = 0;
+        for &(to, len) in &d.sends {
+            let msg = &d.sent[at..at + ix(len)];
+            at += ix(len);
             if let Some(link) = self.links.member(&self.cluster[ix(to)].id) {
-                self.send(link, &msg, out);
+                self.send(link, msg, out);
             }
         }
+        d.sends.clear();
+        d.sent.clear();
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
@@ -913,7 +1000,9 @@ impl Node {
                 self.fact(resource, group, &Fact::Appended { index: *index, term: *term }, out);
             }
             Said::Committed { index } => self.fact(resource, group, &Fact::Committed { index: *index }, out),
-            Said::Apply(e) => self.fact(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, out),
+            Said::Apply(e) => {
+                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, e.mark(), out);
+            }
             Said::Gained { term, tail: t } => {
                 let t = tail(t);
                 self.fact(resource, group, &Fact::Gained { term: *term, tail: &t, first: 0 }, out);
@@ -991,8 +1080,9 @@ impl Node {
     /// 2.6, as built at H4b).
     fn verbs_in(&mut self) {
         let Some(d) = self.drive.as_mut() else { return };
+        let mut marks = self.links.marks().iter();
         for (verb, flags, body) in self.links.verbs() {
-            let (g, m) = crate::consensus::verbs::read(verb, flags, body)
+            let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
             if g.group < 2 && d.holds((g.resource, g.group)) {
                 d.step((g.resource, g.group), m);
@@ -1101,6 +1191,41 @@ impl Node {
     pub fn group(&self, resource: u64, group: u16) -> Option<(&Group, &Chunks)> {
         let r = self.resources.get(&resource)?;
         r.groups.get(ix(u32::from(group))).map(|h| (&h.g, &r.chunks))
+    }
+
+    /// The room of Node's buffers that go round under `Inside`, when the
+    /// tally is built, for CP1's check with whole batches through Raft
+    /// (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's switch"), in
+    /// three sums: the groups' (each but its open batch's, whose buffer
+    /// goes to Raft at each seal while Node makes the next one, the
+    /// batch's one heap call, and but its long rows' buffers); the groups'
+    /// long rows' buffers, apart, since their warm-up holds for one draw
+    /// (kernel DESIGN 7.2); and Node's own: the effects' lists but the
+    /// batch, and the drive's lists.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn room(&self) -> (u64, u64, u64) {
+        use crate::tally::cap;
+        let (mut groups, mut big) = (0, 0);
+        for r in self.resources.values() {
+            for h in &r.groups {
+                let room = h.g.room();
+                groups += room.steady() - room.open - room.big;
+                big += room.big;
+            }
+        }
+        let fx = &self.fx;
+        let own = cap(&fx.answers)
+            + cap(&fx.notices)
+            + cap(&fx.arena)
+            + cap(&fx.before)
+            + cap(&fx.again)
+            + cap(&fx.calls)
+            + cap(&fx.hands)
+            + cap(&fx.ends)
+            + cap(&fx.results)
+            + cap(&fx.judged);
+        (groups, big, own + self.drive.as_ref().map_or(0, Drive::room))
     }
 }
 

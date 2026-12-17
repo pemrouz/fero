@@ -65,12 +65,12 @@ fn entry_sizes() {
         term: Some(300),
         index: Some(70000),
         r#type: Some(pb::EntryConfChangeV2),
-        data: Some(b"hello".to_vec()),
+        data: Some(b"hello".to_vec().into()),
     };
     assert_eq!(e3.size(), 16);
-    let e4 = pb::Entry { term: Some(0), index: Some(0), r#type: Some(pb::EntryNormal), data: Some(Vec::new()) };
+    let e4 = pb::Entry { term: Some(0), index: Some(0), r#type: Some(pb::EntryNormal), data: Some(Vec::new().into()) };
     assert_eq!(e4.size(), 8);
-    assert_eq!(pb::Entry { data: Some(vec![0; 200]), ..Default::default() }.size(), 203);
+    assert_eq!(pb::Entry { data: Some(vec![0; 200].into()), ..Default::default() }.size(), 203);
 }
 
 #[test]

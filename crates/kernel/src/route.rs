@@ -111,9 +111,19 @@ impl Node {
         for (number, group) in groups {
             asks.clear();
             asks.extend(judge.iter().filter(|j| j.0 == number && j.1 == group).map(|j| j.2));
-            let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks), &mut self.fx);
-            self.answers(number, out);
+            // An ask that does not fit what is left of the open batch stops
+            // the step (`links.4`): the group seals, and the asks from it on
+            // are stepped again, into the next batch.
+            let mut from = 0;
+            loop {
+                let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+                r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks[from..]), &mut self.fx);
+                let full = self.fx.full;
+                self.answers(number, out);
+                let Some(at) = full else { break };
+                from += ix(at);
+                self.seal_full(number, group, out);
+            }
         }
     }
 
@@ -245,9 +255,18 @@ impl Node {
             before: a.before,
             rows: a.rows,
         };
-        let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-        r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Call(call), &mut self.fx);
-        self.answers(number, out);
+        // A call that does not fit what is left of the open batch waits for
+        // the seal, and is stepped again (`links.4`).
+        loop {
+            let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Call(call), &mut self.fx);
+            let full = self.fx.full;
+            self.answers(number, out);
+            if full.is_none() {
+                break;
+            }
+            self.seal_full(number, group, out);
+        }
     }
 
     /// A root call of resource `number`, from `link` (server/DESIGN.md

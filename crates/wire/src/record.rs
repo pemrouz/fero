@@ -88,6 +88,17 @@ pub const MARK_STREAM: u64 = 1 << 63;
 /// Kind byte bit 7: more flags follow the kind byte.
 pub const HAS_MORE: u8 = 1 << 7;
 
+/// The most bytes a record's fields before its body can take as this
+/// crate's writers write them: field 1's length and fields 4, 6 and 7 at
+/// a `varint`'s widest, 10 bytes each, the kind byte and the stream's 8
+/// (SHAPES 5.2; slice 1 writes no more flags). A record's bytes are this at
+/// most, then its body: a change's bytes, an outcome's row steps and at
+/// most 3 bytes more, or a bare mark's 2. It is loose by up to 9 bytes,
+/// since a record's length never takes a `varint`'s widest; the leader's
+/// seal at 1 MiB reckons an item's bound from it (spec/SHELL.md 2.6,
+/// "Before H4c's switch").
+pub const HEAD_MOST: u64 = 10 + 1 + 10 + 8 + 10 + 10;
+
 /// The change's type: bits 0 to 1 of a kind byte.
 const TYPE_BITS: u8 = 0b11;
 

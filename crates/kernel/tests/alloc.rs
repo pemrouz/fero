@@ -908,59 +908,354 @@ mod room {
     fn where_a_call_always_runs_a_drop_gives_its_names_room_back() {
         a_run_that_leaves_gives_its_names_room_back(Leaves::Drop);
     }
+
+    /// CP1 with whole batches through Raft (spec/SHELL.md 2.6, "Before
+    /// H4c's switch", pick 7): three `Inside` Nodes in a ring, every frame
+    /// carried at once and every flush landing at once. The leader of the
+    /// known keys' group takes `PER` steady writes a step from a client
+    /// link, as the group's steady test draws them, each an ask of its own
+    /// in one frame; the step's batch is proposed, sent, answered,
+    /// committed and applied on all three, each Node takes what its main
+    /// thread is owed, and each ticks once a step. After a warm-up of
+    /// [`WARM`] steps, in none of the three does Node's own room grow, nor
+    /// the groups' room, both read by [`kernel::Node::room`], in
+    /// [`STEPS`] steps in all.
+    ///
+    /// As first written the test drew its steps unlike the group's own
+    /// test in two ways, which its first run showed: its writers never
+    /// raised their floor, so each stream kept every answer, and it had no
+    /// warm-up of its worst case, the windows of the longest rows. Both
+    /// are as the group's test has them now. The groups' long rows'
+    /// buffers are read apart and printed, not held: they grew a buffer at
+    /// steps 2,014, 2,624, 2,844 and 6,469 of a run of 8,000, the open
+    /// point that their warm-up holds for one draw (kernel DESIGN 7.2,
+    /// "CP1's warm-up holds for one draw"), which this draw meets too
+    /// (spec/SHELL.md 2.6, "CP1's cuts as built").
+    mod through_raft {
+        use alloc::collections::VecDeque;
+
+        use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+        use wire::answer::{Member, DONE};
+        use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
+        use wire::frame::{self, end_message, ANSWER};
+        use wire::link::{put_hello, Hello, Role};
+        use wire::raft::{self as rv, Kind, Raft};
+        use wire::Keys;
+
+        use super::{put_write, steady, Seeded, KEYS, PER, STREAMS};
+
+        const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];
+        const THREE: [Member<'static>; 3] = [
+            Member { peer: 1, id: IDS[0], address: "a:1" },
+            Member { peer: 2, id: IDS[1], address: "b:2" },
+            Member { peer: 3, id: IDS[2], address: "c:3" },
+        ];
+        const CLIENT: u32 = 100;
+        const NAME: &str = "orders";
+        /// The steps of the warm-up, and all the steps.
+        const WARM: u64 = 500;
+        const STEPS: u64 = WARM + 2_000;
+
+        fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
+            let mut m = Vec::new();
+            put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+            m[6..].to_vec()
+        }
+
+        /// Three Nodes, their frames on the way, and the leader each group's
+        /// `APPEND`s named last.
+        struct Ring {
+            nodes: Vec<(Node, Tape, NodeOut)>,
+            wire: VecDeque<(u32, u32, Vec<u8>)>,
+            leaders: [Option<u32>; 2],
+            /// The client's answers `done`, and every answer.
+            done: u64,
+            answers: u64,
+            /// Each Node's take buffer.
+            take: Vec<Vec<u8>>,
+            /// Each Node's durable mark.
+            durable: [u64; 3],
+        }
+
+        impl Ring {
+            fn new() -> Ring {
+                super::super::common::arm();
+                let mut nodes = Vec::new();
+                for (n, me) in IDS.iter().enumerate() {
+                    let o = NodeOpts {
+                        project: "shop",
+                        member: *me,
+                        seed: [u8::try_from(n).unwrap() + 1; 16],
+                        members: &THREE,
+                        dials: flow::Dials::default(),
+                        fresh_ms: 20,
+                        session_ms: 1_500,
+                        election_ms: 10,
+                        consensus: Consensus::Inside(Dials { tick_ms: 1, ..Dials::default() }),
+                    };
+                    nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));
+                }
+                let mut ring = Ring {
+                    nodes,
+                    wire: VecDeque::new(),
+                    leaders: [None; 2],
+                    done: 0,
+                    answers: 0,
+                    take: vec![vec![0; 1 << 20]; 3],
+                    durable: [0; 3],
+                };
+                for n in 0..3u32 {
+                    ring.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+                    for m in (0..3u32).filter(|&m| m != n) {
+                        let h = hello(Role::Member, IDS[m as usize]);
+                        ring.step(n, NodeIn::LinkUp { link: m + 1, hello: &h });
+                    }
+                    ring.step(n, NodeIn::LinkUp { link: CLIENT, hello: &hello(Role::Client, [0; 16]) });
+                }
+                ring
+            }
+
+            /// One step of server `n`, then each frame it sent carried, and
+            /// each flush landed, until all is quiet.
+            fn step(&mut self, n: u32, i: NodeIn<'_>) {
+                self.one(n, i);
+                while let Some((to, link, f)) = self.wire.pop_front() {
+                    self.one(to, NodeIn::Frame { link, bytes: &f });
+                }
+            }
+
+            fn one(&mut self, n: u32, i: NodeIn<'_>) {
+                let (node, tape, out) = &mut self.nodes[n as usize];
+                node.step(i, tape, out);
+                assert_eq!(out.closed, [], "server {n} closed a link");
+                let last = out.rows.last().map(|r| r.chain);
+                for (link, f) in &out.frames {
+                    let messages = frame::read(f, frame::CAP).unwrap();
+                    if *link == CLIENT {
+                        for m in messages.messages() {
+                            assert_eq!(m.verb, ANSWER);
+                            let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                            self.answers += 1;
+                            self.done += u64::from(a.code == DONE);
+                        }
+                        continue;
+                    }
+                    for m in messages.messages() {
+                        if let Ok(Raft::Append(a)) = rv::read(m.verb, m.flags, m.body, rv::MOST) {
+                            let h = a.fields.head;
+                            if a.fields.kind != Kind::ReadIndex {
+                                self.leaders[usize::from(h.group.group)] = Some(u32::try_from(h.from - 1).unwrap());
+                            }
+                        }
+                    }
+                    self.wire.push_back((link - 1, n + 1, f.clone()));
+                }
+                // Each flush lands at once: the mark moves to the last row
+                // handed out, if it is past the mark.
+                if let Some(chain) = last.filter(|&c| c > self.durable[n as usize]) {
+                    self.durable[n as usize] = chain;
+                    self.one(n, NodeIn::Durable { chain });
+                }
+            }
+
+            /// A tick at `ms` on every server, and each server's take until
+            /// it gives nothing.
+            fn tick(&mut self, ms: u64) {
+                for n in 0..3u32 {
+                    self.step(n, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+                    loop {
+                        let mut buf = core::mem::take(&mut self.take[n as usize]);
+                        self.step(n, NodeIn::Line(LineCall::Take(&mut buf)));
+                        self.take[n as usize] = buf;
+                        if self.nodes[n as usize].2.line == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            fn room(&self) -> Vec<(u64, u64, u64)> {
+                self.nodes.iter().map(|(node, ..)| node.room()).collect()
+            }
+        }
+
+        #[test]
+        #[allow(clippy::print_stdout)]
+        fn whole_batches_through_raft_grow_no_buffer_after_their_warm_up() {
+            let mut ring = Ring::new();
+            let id = resource_id("shop", NAME);
+            // The known keys' partition, and so its group.
+            let slot = wire::slot::slot_of(b"part", 4095);
+            let group = usize::from(slot >= 2048);
+            let mut ms = 0;
+            while ring.leaders[group].is_none() {
+                ring.tick(ms);
+                ms += 1;
+                assert!(ms < 200, "no leader in 200 ms");
+            }
+            let mut r = Seeded(7);
+            let mut here = vec![true; usize::try_from(KEYS).unwrap()];
+            let mut numbers = [0u64; STREAMS];
+            let (mut asks, mut n) = (0u64, 0u64);
+            // A frame of `PER` asks: steady writes, or, from key `made` on,
+            // whole sets of a short row (`kind` 0) or of the longest (1).
+            let mut frame_of = |r: &mut Seeded, made: Option<u64>, here: &mut [bool], kind: u64| {
+                let mut f = Vec::new();
+                frame::begin(&mut f);
+                for k in 0..PER {
+                    let w = match made {
+                        Some(base) => super::W {
+                            ty: wire::change::Type::Update,
+                            key: (base + k) % KEYS,
+                            path: vec![],
+                            value: Some(if kind == 0 { super::row(0, k) } else { super::row(1, 39) }),
+                        },
+                        None => {
+                            n += 1;
+                            steady(r, n, here)
+                        }
+                    };
+                    asks += 1;
+                    let s = usize::try_from(asks % u64::try_from(STREAMS).unwrap()).unwrap();
+                    numbers[s] += 1;
+                    // Every ask before is answered within its step, so the
+                    // floor is the ask's own number.
+                    let head = AskHead {
+                        ask: asks,
+                        kind: AskKind::Write,
+                        resource: id,
+                        check: None,
+                        stream: u64::try_from(s).unwrap() + 1,
+                        number: numbers[s],
+                        floor: numbers[s],
+                        copy: 0,
+                        call_id: asks,
+                        time_left: 1_000,
+                        before: numbers[s] - 1,
+                        stage: 0,
+                        path: NO_PATH,
+                        count: 1,
+                    };
+                    let at = begin_ask(&mut f, &head);
+                    put_write(&mut f, &w);
+                    end_message(&mut f, at, 0).unwrap();
+                }
+                frame::seal(&mut f, 1, &[]).unwrap();
+                f
+            };
+            for base in (0..KEYS).step_by(usize::try_from(PER).unwrap()) {
+                let leader = ring.leaders[group].unwrap();
+                let f = frame_of(&mut r, Some(base), &mut here, 0);
+                ring.step(leader, NodeIn::Frame { link: CLIENT, bytes: &f });
+                ring.tick(ms);
+                ms += 1;
+            }
+            // Not steady, as in the group's own test: windows of the
+            // longest rows, here on every known key in turn, so the buffers
+            // a batch goes round in and the long rows' reach the room a
+            // steady step can need.
+            for i in 0..u64::try_from(super::LAG).unwrap() + 3 {
+                let leader = ring.leaders[group].unwrap();
+                let f = frame_of(&mut r, Some((i * PER) % KEYS), &mut here, 1);
+                ring.step(leader, NodeIn::Frame { link: CLIENT, bytes: &f });
+                ring.tick(ms);
+                ms += 1;
+            }
+            let mut last = ring.room();
+            let mut grew = Vec::new();
+            for step in 0..STEPS {
+                let leader = ring.leaders[group].unwrap();
+                let f = frame_of(&mut r, None, &mut here, 0);
+                ring.step(leader, NodeIn::Frame { link: CLIENT, bytes: &f });
+                ring.tick(ms);
+                ms += 1;
+                let now = ring.room();
+                for (n, (was, is)) in last.iter().zip(&now).enumerate() {
+                    if was.0 != is.0 {
+                        grew.push(("groups", step, n, is.0));
+                    }
+                    if was.1 != is.1 {
+                        grew.push(("long rows", step, n, is.1));
+                    }
+                    if was.2 != is.2 {
+                        grew.push(("node", step, n, is.2));
+                    }
+                }
+                last = now;
+            }
+            assert_eq!(ring.leaders[group], Some(ring.leaders[group].unwrap()), "one leader throughout");
+            assert_eq!(ring.done, ring.answers, "every write answered done");
+            assert_eq!(
+                ring.done,
+                STEPS * PER + KEYS + (u64::try_from(super::LAG).unwrap() + 3) * PER,
+                "every write answered"
+            );
+            let applied: Vec<u64> =
+                (0..3).map(|n| ring.nodes[n].0.group(1, u16::try_from(group).unwrap()).unwrap().0.applied()).collect();
+            assert!(applied.iter().all(|&a| a > STEPS), "every server applied the batches: {applied:?}");
+            let last_of = |what: &str| grew.iter().filter(|g| g.0 == what).map(|g| g.1).max();
+            println!(
+                "cp1 reading through raft: {} rooms grew in {STEPS} steps of {PER} writes; the last: Node's own in \
+                 step {:?}, the groups' in step {:?}, their long rows' buffers in step {:?}",
+                grew.len(),
+                last_of("node"),
+                last_of("groups"),
+                last_of("long rows")
+            );
+            let late: Vec<_> = grew.iter().filter(|g| g.0 != "long rows" && g.1 >= WARM).collect();
+            assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} steps: {late:?}");
+        }
+    }
 }
 
 /// CP1 over `src/consensus/` (spec/SHELL.md 2.6, "CP1 with Raft in Node";
-/// as built at H4b): each word of [`MAKES`] in its shipped code, by file,
-/// counted, with whether it is on the steady path (each batch, each entry
-/// or each Raft message) and why it is there. The batch half's bar is one
-/// heap call a batch at most; each steady line here is a call past it, a
-/// miss for the owner until the port shares an entry's data (2.6), never a
-/// looser bar.
+/// as built at H4b, and since the cuts before H4c's switch): each word of
+/// [`MAKES`] in its shipped code, by file, counted, with whether it is a
+/// heap call on the steady path (each batch, each entry or each Raft
+/// message) and why it is there. The batch half's bar is one heap call a
+/// batch at most, the buffer Raft keeps; each steady line here is a call
+/// past it, a miss for the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 9, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back"),
     ("mod.rs", "BTreeSet", 3, false, "the resources whose copies handed out a row this life: grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 9, true, "the drive's lists, made once (7), and room a tick fills (1); each message to a peer is a new buffer, a heap call a message (1, steady)"),
+    ("mod.rs", "Vec::new", 12, false, "the drive's lists, made once (11), each kept with its room since the cuts before H4c's switch; and a tick's list of the voters' progress (1), once a tick"),
     ("mod.rs", "collect(", 6, false, "the copies' keys at a tick (2), a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),
-    ("mod.rs", ".clone()", 5, true, "a copy's log handle (1); each entry row's batch and each applied entry's bytes are copied from Raft's entry (2, steady); a restore's batches, copied in (2)"),
-    ("mod.rs", "to_vec", 1, false, "a read-back's batches, copied in"),
+    ("mod.rs", ".clone()", 4, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1)"),
+    ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
     ("mod.rs", "with_capacity", 1, false, "a read index's context, one a fresh point"),
-    ("mod.rs", "mem::take", 1, true, "the answers to applies, taken and stepped back: the list grows anew each step (steady)"),
-    ("mod.rs", "vec!", 1, true, "the drain's list of copies to drain, one a drain (steady)"),
+    ("mod.rs", "mem::take", 4, false, "the kept lists taken out of the drive while it calls itself and put back with their room: no heap block"),
     ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
     ("log.rs", "Default::default", 2, false, "a new or a restored log's voters"),
     ("log.rs", "to_vec", 2, false, "a new or a restored log's voters"),
     ("log.rs", "Vec::new", 1, false, "no entries: an empty list makes no heap block"),
     ("log.rs", "collect(", 1, false, "a read-back's entries below the floor"),
     ("verbs.rs", "Default::default", 3, false, "a message's absent fields: no heap block"),
-    ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame into Raft's entry (1, steady on a follower); a context (2)"),
+    ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame, whose buffer the link reuses, into the entry's handle: the copy and the handle, two heap calls a batch (1, steady on a follower); a context (2)"),
     ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
     ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
 ];
 
-/// The port's own copies left on the steady path after H4b's cut (a
-/// `Ready` takes its messages since `perf(raft)` at H4b), each a function
-/// of `crates/raft/src` that must still be there, and why it copies: the
+/// The port's heap calls left on the steady path after the cuts before
+/// H4c's switch (an entry's data a shared handle, a `Ready`'s lists kept
+/// by `ready_into`, the unstable log's list kept), each a function of
+/// `crates/raft/src` that must still be there, and why it makes one: the
 /// list CP1 owes until the owner allows the counting allocator (kernel
-/// DESIGN 7.3 item 12) or an entry's data is shared.
+/// DESIGN 7.3 item 12). Each is a list of handles: no batch's bytes are
+/// copied in the port.
 const PORT_STEADY: &[(&str, &str, &str)] = &[
-    (
-        "rawnode.rs",
-        "fn ready_without_accept",
-        "the Ready's entries copied from the unstable log, and its committed entries",
-    ),
+    ("rawnode.rs", "pub fn propose", "the proposal's list of one entry (Go's `MsgProp`), and the entry's handle, which the sealed buffer is moved into"),
+    ("raft.rs", "fn maybe_send_append", "each follower's APPEND list, from the log's entries"),
+    ("log.rs", "fn next_committed_ents", "the committed entries' list, the log's slice of the storage's entries"),
     (
         "rawnode.rs",
         "fn new_storage_append_msg",
-        "the storage append's entries copied from the Ready's, and its answers",
+        "the storage append's list of the Ready's entries, and its answers' list, which the message owns as etcd's does",
     ),
-    ("rawnode.rs", "fn new_storage_apply_msg", "the storage apply's entries copied from the Ready's committed entries"),
-    ("rawnode.rs", "fn new_storage_apply_resp_msg", "the apply's answer carries the entries again"),
-    ("raft.rs", "fn maybe_send_append", "each follower's APPEND copies the entries out of the log"),
-    ("storage.rs", "pub fn append", "the memory storage copies each entry in"),
-    ("log.rs", "fn next_committed_ents", "the committed entries copied out of the log"),
+    ("rawnode.rs", "fn new_storage_apply_msg", "the storage apply's list of the committed entries, and its answer's"),
+    ("rawnode.rs", "fn new_storage_apply_resp_msg", "the apply's answer carries the entries' list again"),
+    ("storage.rs", "pub fn compact", "the memory storage's new list at each compaction (Go's `Compact`), once a tick that raises a floor"),
 ];
 
 #[test]

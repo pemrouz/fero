@@ -62,7 +62,9 @@
 use rule::rule;
 use wire::ask::{AskParts, Item, Write};
 use wire::hand::{read, Head, Outcome};
+use wire::num::len64;
 
+use crate::batch::{Fit, RECORD_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
@@ -122,17 +124,46 @@ impl Group {
                  {last}, the last number an earlier hand-in of the run gave"
             );
         }
+        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
+        // switch"): the hand-in's writes together, first by its bytes, which
+        // is never under the sum of their bounds, and only when that does
+        // not fit by the sum. One that does not fit what is left of a batch
+        // that holds records waits for the seal, nothing of it judged; one
+        // that could never fit an empty batch is judged write by write.
+        let writes = h.writes();
+        let fit = match self.fit(len64(writes.bytes()) + writes.left() * RECORD_MOST) {
+            Fit::Fits => Fit::Fits,
+            _ => self.fit(writes.map(|w| RECORD_MOST + len64(w.write.change.bytes())).sum()),
+        };
+        if fit == Fit::Full {
+            fx.full = Some(0);
+            return;
+        }
+        let split = fit == Fit::Never;
         // The token a write's answer carries: its call's, or the hand-in's
         // two numbers alone when no call runs.
         let reply = run.map_or_else(|| token(&head), |i| self.calls.reply(i));
         let mut last = 0;
-        for w in h.writes() {
+        let mut stopped = false;
+        for (k, w) in (0u32..).zip(h.writes()) {
+            // Past an empty batch's room, the hand-in stops before the
+            // first write that does not fit what is left of a batch that
+            // holds records, its place said; the caller seals, and hands
+            // in the writes left with the outcome.
+            if split && self.fit(RECORD_MOST + len64(w.write.change.bytes())) == Fit::Full {
+                fx.full = Some(k);
+                stopped = true;
+                break;
+            }
             self.hand_write(c, reply, run, w.number, &w.write, fx);
             last = w.number;
         }
         let Some(i) = run else { return };
         if last != 0 {
             self.calls.numbered(i, last);
+        }
+        if stopped {
+            return;
         }
         match h.outcome() {
             Outcome::Goes => {}

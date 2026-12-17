@@ -17,9 +17,10 @@ use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use rule::rule;
+use wire::batch::Checked;
 use wire::raft::{self as verbs, AppendHead, Appended, Head, Kind, Raft as Verb, Vote, Voted};
 use wire::tape::Group;
-use wire::Refused;
+use wire::{Keys, Refused};
 
 /// etcd's context on a vote a transfer starts (`campaignTransfer`).
 const TRANSFER: &[u8] = b"CampaignTransfer";
@@ -124,34 +125,79 @@ pub(crate) const fn is_verb(verb: u8) -> bool {
     verbs::is_raft(verb)
 }
 
+/// A member's batch, copied out of its frame into an entry's data, with
+/// the mark of the strict read the link's read made of it (spec/SHELL.md
+/// 2.6, "Before H4c's switch"): the mark rides through Raft, its log, its
+/// rows and its applies with the bytes, and Raft never reads it. The apply
+/// opens the batch by it (`Input::Opened`), so a follower runs the
+/// checksum and the strict read once (`batch-checksum.1`).
+#[derive(Debug)]
+pub(crate) struct Marked {
+    bytes: Vec<u8>,
+    mark: Checked,
+}
+
+impl pb::Payload for Marked {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// The mark of the link's strict read that an entry's data carries, if
+/// one was made.
+pub(crate) fn mark(data: &pb::Data) -> Option<Checked> {
+    data.payload::<Marked>().map(|m| m.mark)
+}
+
 /// Whether a member's Raft verb reads under `links.7`'s bound, sent by
 /// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether
-/// each entry's batch passes its length and checksum (`batch-checksum.1`,
-/// spec/SHELL.md 2.6, "H4b's review fixes"): the frame's checksum leaves
+/// each entry's batch reads strictly (`batch-checksum.1`; spec/SHELL.md
+/// 2.6, "H4b's review fixes" and "Before H4c's switch"): its length, its
+/// checksum, its head and every record. The frame's checksum leaves
 /// batches out, so a bad one is caught here, at the link's read, before
-/// Raft takes it, never a row, an answer or a count toward a commit. Off,
-/// no batch is checked here; the apply still reads each strictly.
-pub(crate) fn check(verb: u8, flags: u8, body: &[u8], from: u64, to: u64) -> bool {
+/// Raft takes it, never a row, an answer or a count toward a commit. Each
+/// read's mark goes on `marks`, in the order the batches came, for
+/// [`read`]. Off, no batch is read here and none is marked: the apply
+/// reads each strictly.
+pub(crate) fn check(
+    verb: u8,
+    flags: u8,
+    body: &[u8],
+    (from, to): (u64, u64),
+    keys: &mut Keys,
+    marks: &mut Vec<Option<Checked>>,
+) -> bool {
     let Ok(v) = verbs::read(verb, flags, body, bound()) else { return false };
     if v.head().from != from || v.head().to != to {
         return false;
     }
-    match v {
-        Verb::Append(x) if x.fields.kind == Kind::Entries => x
-            .entries()
-            .filter_map(|e| e.batch)
-            .all(|b| rule!("batch-checksum.1", wire::batch::check(b).is_ok(), off = true)),
-        _ => true,
+    if let Verb::Append(x) = v {
+        if x.fields.kind == Kind::Entries {
+            for b in x.entries().filter_map(|e| e.batch) {
+                let read =
+                    rule!("batch-checksum.1", wire::batch::read(b, keys).map(|r| Some(r.checked())), off = Ok(None));
+                let Ok(mark) = read else { return false };
+                marks.push(mark);
+            }
+        }
     }
+    true
 }
 
 /// Reads a member's Raft verb under `links.7`'s bound: its group and the
 /// message Raft steps. A term or an index at or past 2^62 is refused
-/// (`RaftTooBig`), so it closes the link and never reaches Raft.
+/// (`RaftTooBig`), so it closes the link and never reaches Raft. Each
+/// entry's batch is copied out of the frame into its data, with the mark
+/// [`check`] made of it, the next of `marks`, in order.
 ///
 /// # Errors
 /// The refusal of `wire`'s reader.
-pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Message), Refused> {
+pub(crate) fn read(
+    verb: u8,
+    flags: u8,
+    body: &[u8],
+    marks: &mut core::slice::Iter<'_, Option<Checked>>,
+) -> Result<(Group, pb::Message), Refused> {
     let v = verbs::read(verb, flags, body, bound())?;
     let h = v.head();
     let mut m = pb::Message { to: some(h.to), from: some(h.from), term: some(h.term), ..Default::default() };
@@ -181,7 +227,16 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                             term: some(e.term),
                             index: some(e.index),
                             r#type: None,
-                            data: e.batch.map(<[u8]>::to_vec),
+                            // Copied out of the frame, whose buffer the link
+                            // reuses, into the entry's handle, with its mark.
+                            data: e.batch.map(|b| {
+                                let mark = marks.next().copied().flatten();
+                                let bytes = b.to_vec();
+                                match mark {
+                                    Some(mark) => pb::Data::new(Marked { bytes, mark }),
+                                    None => pb::Data::from(bytes),
+                                }
+                            }),
                         })
                         .collect();
                 }
@@ -191,7 +246,8 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                 }
                 Kind::ReadIndex => {
                     m.r#type = Some(pb::MsgReadIndex);
-                    m.entries = alloc::vec![pb::Entry { data: text(f.context), ..Default::default() }];
+                    m.entries =
+                        alloc::vec![pb::Entry { data: text(f.context).map(pb::Data::from), ..Default::default() }];
                 }
             }
         }
@@ -210,7 +266,8 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                 }
                 Kind::ReadIndex => {
                     m.r#type = Some(pb::MsgReadIndexResp);
-                    m.entries = alloc::vec![pb::Entry { data: text(x.context), ..Default::default() }];
+                    m.entries =
+                        alloc::vec![pb::Entry { data: text(x.context).map(pb::Data::from), ..Default::default() }];
                 }
             }
         }
@@ -235,7 +292,7 @@ mod tests {
     }
 
     fn entry(term: u64, index: u64, data: Option<&[u8]>) -> pb::Entry {
-        pb::Entry { term: Some(term), index: Some(index), r#type: None, data: data.map(<[u8]>::to_vec) }
+        pb::Entry { term: Some(term), index: Some(index), r#type: None, data: data.map(|d| d.to_vec().into()) }
     }
 
     /// Writes `m` as its verb, reads it back, and gives what Raft steps.
@@ -245,7 +302,7 @@ mod tests {
         let mut r = Reader::new(&out);
         let w = r.message().unwrap();
         assert!(r.is_done());
-        let (g, back) = read(w.verb, w.flags, w.body).unwrap();
+        let (g, back) = read(w.verb, w.flags, w.body, &mut [].iter()).unwrap();
         assert_eq!(g, G);
         back
     }
@@ -276,7 +333,7 @@ mod tests {
         cases.push(pb::Message { log_term: Some(5), index: Some(70), commit: Some(69), ..msg(pb::MsgApp) });
         cases.push(pb::Message { commit: Some(69), ..msg(pb::MsgHeartbeat) });
         cases.push(pb::Message { commit: Some(69), context: Some(ctx.clone()), ..msg(pb::MsgHeartbeat) });
-        let asked = vec![pb::Entry { data: Some(ctx.clone()), ..Default::default() }];
+        let asked = vec![pb::Entry { data: Some(ctx.clone().into()), ..Default::default() }];
         cases.push(pb::Message { term: None, entries: asked.clone(), ..msg(pb::MsgReadIndex) });
         cases.push(pb::Message { index: Some(73), ..msg(pb::MsgAppResp) });
         cases.push(pb::Message {
@@ -310,7 +367,7 @@ mod tests {
         let mut out = Vec::new();
         assert!(put(&mut out, G, &pb::Message { term: Some(past), ..msg(pb::MsgTimeoutNow) }));
         let w = Reader::new(&out).message().unwrap();
-        assert_eq!(read(w.verb, w.flags, w.body).map(|_| ()), Err(wire::Refused::RaftTooBig));
+        assert_eq!(read(w.verb, w.flags, w.body, &mut [].iter()).map(|_| ()), Err(wire::Refused::RaftTooBig));
         let at = pb::Message { term: Some(past - 1), ..msg(pb::MsgTimeoutNow) };
         assert_eq!(again(&at), at);
     }

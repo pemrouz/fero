@@ -85,11 +85,14 @@ impl<S: Storage> RawNode<S> {
     }
 
     /// Propose proposes data be appended to the raft log.
+    ///
+    /// The bytes are moved into the entry's shared handle, not copied
+    /// (`raftpb/data.rs`).
     pub fn propose(&mut self, data: Option<Vec<u8>>) -> Result<(), Error> {
         self.raft.step(pb::Message {
             r#type: Some(pb::MsgProp),
             from: Some(self.raft.id),
-            entries: vec![pb::Entry { data, ..Default::default() }],
+            entries: vec![pb::Entry { data: data.map(pb::Data::from), ..Default::default() }],
             ..Default::default()
         })
     }
@@ -141,17 +144,45 @@ impl<S: Storage> RawNode<S> {
         rd
     }
 
+    /// Not Go's: [`ready`](Self::ready) into a `Ready` the host keeps
+    /// (spec/SHELL.md 2.6, "Before H4c's switch", CP1's cuts). It fills
+    /// `rd` as `ready` makes one, field for field, and each of its lists
+    /// keeps its room from call to call: its messages are moved out of
+    /// Raft's own list, which keeps its room too; its entries and read
+    /// states are copied into it (an entry's data is a shared handle, so
+    /// no byte is copied). Its committed entries are the log's slice, as
+    /// `ready` gives them. What the host left in `rd` is dropped, as a
+    /// `Ready` let go of is.
+    pub fn ready_into(&mut self, rd: &mut Ready) {
+        rd.messages.clear();
+        rd.messages.append(&mut self.raft.msgs);
+        rd.entries.clear();
+        rd.read_states.clear();
+        self.fill_ready(rd);
+        self.accept_ready(rd);
+    }
+
     /// readyWithoutAccept returns a Ready. This is a read-only operation, i.e. there
     /// is no obligation that the Ready must be handled.
     pub(crate) fn ready_without_accept(&self) -> Ready {
+        let mut rd = Ready::default();
+        self.fill_ready(&mut rd);
+        rd
+    }
+
+    /// readyWithoutAccept's body (not Go's split): it fills `rd`, whose
+    /// lists hold nothing Raft has not given, appending Raft's messages,
+    /// entries and read states to what they hold, so a list the host keeps
+    /// keeps its room.
+    fn fill_ready(&self, rd: &mut Ready) {
         let r = &self.raft;
 
-        let mut rd = Ready {
-            entries: r.raft_log.next_unstable_ents().to_vec(),
-            committed_entries: r.raft_log.next_committed_ents(self.apply_unstable_entries()),
-            messages: r.msgs.clone(),
-            ..Default::default()
-        };
+        rd.entries.extend_from_slice(r.raft_log.next_unstable_ents());
+        rd.committed_entries = r.raft_log.next_committed_ents(self.apply_unstable_entries());
+        rd.messages.extend_from_slice(&r.msgs);
+        rd.soft_state = None;
+        rd.hard_state = None;
+        rd.snapshot = None;
         let soft_st = r.soft_state();
         if !soft_st.equal(&self.prev_soft_st) {
             // Allocate only when SoftState changes.
@@ -165,19 +196,19 @@ impl<S: Storage> RawNode<S> {
             rd.snapshot = r.raft_log.next_unstable_snapshot();
         }
         if !r.read_states.is_empty() {
-            rd.read_states = r.read_states.clone();
+            rd.read_states.extend_from_slice(&r.read_states);
         }
         rd.must_sync = must_sync(&r.hard_state(), &self.prev_hard_st, len64(&rd.entries));
 
         if self.async_storage_writes {
             // If async storage writes are enabled, enqueue messages to
             // local storage threads, where applicable.
-            if need_storage_append_msg(r, &rd) {
-                let m = new_storage_append_msg(r, &rd);
+            if need_storage_append_msg(r, rd) {
+                let m = new_storage_append_msg(r, rd);
                 rd.messages.push(m);
             }
-            if need_storage_apply_msg(&rd) {
-                let m = new_storage_apply_msg(r, &rd);
+            if need_storage_apply_msg(rd) {
+                let m = new_storage_apply_msg(r, rd);
                 rd.messages.push(m);
             }
         } else {
@@ -191,8 +222,6 @@ impl<S: Storage> RawNode<S> {
                 }
             }
         }
-
-        rd
     }
 
     /// acceptReady is called when the consumer of the RawNode has decided to go
@@ -208,17 +237,19 @@ impl<S: Storage> RawNode<S> {
             }
         }
         if !rd.read_states.is_empty() {
-            self.raft.read_states = Vec::new();
+            // Not Go's: cleared, so the list keeps its room.
+            self.raft.read_states.clear();
         }
-        // Go reads msgsAfterAppend below and sets it to nil after. Taking it
-        // here does both, without a copy of the messages.
-        let msgs_after_append = core::mem::take(&mut self.raft.msgs_after_append);
+        // Go reads msgsAfterAppend below and sets it to nil after. Draining
+        // it here does both, without a copy of the messages; not Go's, the
+        // list keeps its room.
         if !self.async_storage_writes {
             if !self.steps_on_advance.is_empty() {
                 self.raft.logger.panicf(format_args!("two accepted Ready structs without call to Advance"));
             }
-            for m in msgs_after_append {
-                if m.get_to() == self.raft.id {
+            let id = self.raft.id;
+            for m in self.raft.msgs_after_append.drain(..) {
+                if m.get_to() == id {
                     self.steps_on_advance.push(m);
                 }
             }
@@ -231,7 +262,9 @@ impl<S: Storage> RawNode<S> {
                 self.steps_on_advance.push(m);
             }
         }
-        self.raft.msgs = Vec::new();
+        // Not Go's: cleared, so each list keeps its room (`ready_into`).
+        self.raft.msgs_after_append.clear();
+        self.raft.msgs.clear();
         self.raft.raft_log.accept_unstable();
         if let Some(last) = rd.committed_entries.last() {
             let ents = &rd.committed_entries;
@@ -360,7 +393,7 @@ impl<S: Storage> RawNode<S> {
     pub fn read_index(&mut self, rctx: Option<Vec<u8>>) {
         let _ = self.raft.step(pb::Message {
             r#type: Some(pb::MsgReadIndex),
-            entries: vec![pb::Entry { data: rctx, ..Default::default() }],
+            entries: vec![pb::Entry { data: rctx.map(pb::Data::from), ..Default::default() }],
             ..Default::default()
         });
     }
@@ -640,5 +673,112 @@ mod tests {
         let go = kinds(&rn.ready_without_accept().messages);
         assert_eq!(go, [(pb::MsgVote, 2), (pb::MsgVote, 3), (pb::MsgStorageAppend, LocalAppendThread)]);
         assert_eq!(kinds(&rn.ready().messages), go);
+    }
+
+    /// A copy of server `id` of three, in async storage writes.
+    fn copy(id: u64) -> RawNode<MemoryStorage> {
+        let mut ms = MemoryStorage::new();
+        let conf_state = pb::ConfState { voters: vec![1, 2, 3], ..Default::default() };
+        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: None, term: None };
+        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).unwrap();
+        let mut c = crate::seeded::config(id, ms, id);
+        c.election_tick = 10;
+        c.heartbeat_tick = 1;
+        c.async_storage_writes = true;
+        c.max_size_per_msg = 1 << 20;
+        c.max_committed_size_per_ready = 64;
+        c.max_uncommitted_entries_size = 1 << 20;
+        c.max_inflight_msgs = 256;
+        c.max_inflight_bytes = 1 << 20;
+        RawNode::new(c).unwrap()
+    }
+
+    /// What one `Ready` hands on, as its host does: a storage append goes
+    /// into the copy's storage, then its answers; a storage apply's answers;
+    /// each other message to its peer.
+    fn handle(rn: &mut RawNode<MemoryStorage>, rd: &mut super::Ready, mail: &mut Vec<pb::Message>) {
+        for m in rd.messages.drain(..) {
+            match m.get_type() {
+                pb::MsgStorageAppend => {
+                    let st = &mut rn.raft.raft_log.storage;
+                    if m.term.is_some() {
+                        let hs = pb::HardState { term: m.term, vote: m.vote, commit: m.commit };
+                        st.set_hard_state(Some(hs)).unwrap();
+                    }
+                    st.append(&m.entries).unwrap();
+                    mail.extend(m.responses);
+                }
+                pb::MsgStorageApply => mail.extend(m.responses),
+                _ => mail.push(m),
+            }
+        }
+    }
+
+    /// Not Go's test: `ready_into` (spec/SHELL.md 2.6, "Before H4c's
+    /// switch", CP1's cuts) gives every `Ready` that `ready` gives. Two
+    /// clusters of three run side by side from the same seeds, one through
+    /// `ready` and one through `ready_into` with a `Ready` kept for each
+    /// copy, each handed on in the same way: through an election,
+    /// proposals, read indexes, ticks, lost messages and a leader whose
+    /// Readies wait until another is elected, every `Ready` of the two is
+    /// equal; and the kept lists keep their room.
+    #[test]
+    fn ready_into_gives_the_readies_ready_gives() {
+        let mut a: Vec<RawNode<MemoryStorage>> = (1..=3).map(copy).collect();
+        let mut b: Vec<RawNode<MemoryStorage>> = (1..=3).map(copy).collect();
+        let mut kept: Vec<super::Ready> = (0..3).map(|_| super::Ready::default()).collect();
+        let (mut mail_a, mut mail_b): (Vec<pb::Message>, Vec<pb::Message>) = (Vec::new(), Vec::new());
+        let mut readies = 0;
+        for round in 0u64..400 {
+            for i in 0..3 {
+                if round % 3 == 0 {
+                    a[i].tick();
+                    b[i].tick();
+                }
+                if a[i].raft.state == crate::StateType::StateLeader && round % 2 == 0 {
+                    let data = vec![u8::try_from(round % 251).unwrap(); crate::num::ix(round % 40)];
+                    let (ra, rb) = (a[i].propose(Some(data.clone())), b[i].propose(Some(data)));
+                    assert_eq!(ra, rb);
+                    if round % 7 == 0 {
+                        a[i].read_index(Some(round.to_le_bytes().to_vec()));
+                        b[i].read_index(Some(round.to_le_bytes().to_vec()));
+                    }
+                }
+                if (200..300).contains(&round) && a[i].raft.state == crate::StateType::StateLeader {
+                    // The leader's Readies wait a while: its peers elect
+                    // another.
+                    continue;
+                }
+                while a[i].has_ready() {
+                    assert!(b[i].has_ready());
+                    let mut rd = a[i].ready();
+                    b[i].ready_into(&mut kept[i]);
+                    assert_eq!(rd, kept[i], "round {round}, copy {}", i + 1);
+                    readies += 1;
+                    handle(&mut a[i], &mut rd, &mut mail_a);
+                    handle(&mut b[i], &mut kept[i], &mut mail_b);
+                }
+                assert!(!b[i].has_ready());
+            }
+            assert_eq!(mail_a, mail_b);
+            let (now_a, now_b) = (core::mem::take(&mut mail_a), core::mem::take(&mut mail_b));
+            for (n, (ma, mb)) in now_a.into_iter().zip(now_b).enumerate() {
+                // Every 13th message between two copies is lost, in both
+                // clusters; a local storage thread's answer never is.
+                let peers = (1..=3).contains(&ma.get_to()) && (1..=3).contains(&ma.get_from());
+                if peers && ma.get_to() != ma.get_from() && n % 13 == 5 {
+                    continue;
+                }
+                let at = crate::num::ix(ma.get_to() - 1);
+                let (ra, rb) = (a[at].step(ma), b[at].step(mb));
+                assert_eq!(ra, rb);
+            }
+        }
+        assert!(readies > 500, "only {readies} readies");
+        let terms: Vec<u64> = a.iter().map(|r| r.raft.term).collect();
+        assert!(terms.iter().all(|&t| t > 2), "no second election: {terms:?}");
+        let commits: Vec<u64> = a.iter().map(|r| r.raft.raft_log.committed).collect();
+        assert!(commits.iter().all(|&c| c > 50), "too few entries committed: {commits:?}");
+        assert!(kept.iter().all(|r| r.messages.capacity() > 0), "a kept list keeps its room");
     }
 }

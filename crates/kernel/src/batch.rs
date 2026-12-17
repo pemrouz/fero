@@ -23,18 +23,61 @@
 //! sealed bytes into [`Effects::batch`]. The open batch takes the buffer
 //! the caller left there, which keeps its room: the caller hands the
 //! sealed batch on by swap, and its free list is the buffer it gives back.
+//!
+//! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
+//! switch"). A sealed batch is at most 2^20 bytes, its head and its
+//! checksum counted. Before the door judges an item, it reckons the most
+//! bytes the item can add ([`RECORD_MOST`] and the bytes it copies) and
+//! asks [`Group::fit`]: it fits what is left; or the open batch holds
+//! records, and the caller seals it and steps the item again
+//! ([`Effects::full`]), or, while the batch before waits for its place,
+//! the item is refused `retry`; or it could never fit, and is refused
+//! `too-large`.
 use alloc::vec::Vec;
 use rule::rule;
-use wire::batch::{begin, fill_head, Head};
+use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
 use wire::num::{len32, len64, put_u32};
-use wire::record::{put_change_record, put_mark_record, put_outcome_record, Numbers, Outcome};
+use wire::record::{put_change_record, put_mark_record, put_outcome_record, Numbers, Outcome, HEAD_MOST};
 
 use crate::effect::Effects;
 use crate::group::Group;
 use crate::seq::Seq;
 use crate::tail::Bytes;
+
+/// A sealed batch's cap: 2^20 bytes, its head and its checksum counted
+/// (`links.4`; SHAPES 1's 1 MB, read as MiB, and 5.3 field 1).
+pub(crate) const CAP: u64 = 1 << 20;
+
+/// The most bytes a record adds to a batch past the bytes it copies: its
+/// fields before its body at their widest, and 3 for an outcome's own
+/// bytes past its row steps. So the largest change a batch takes is
+/// 2^20 - 55 - 52 bytes.
+pub(crate) const RECORD_MOST: u64 = HEAD_MOST + 3;
+
+/// The most bytes an empty batch takes in: the cap, less its head and its
+/// checksum.
+pub(crate) const ROOM_MOST: u64 = CAP - EMPTY as u64;
+
+/// What the door does with an item, by the most bytes it can add to the
+/// open batch ([`Group::fit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// It fits what is left: judged as before.
+    Fits,
+    /// It does not, the open batch holds records, and the batch before
+    /// has its place: the door takes nothing of it and says so
+    /// ([`Effects::full`]), and the caller seals and steps it again.
+    Full,
+    /// It does not, the open batch holds records, and the batch before
+    /// waits for its place, which only `Outside` gives later: an ask or a
+    /// call is refused `retry`; a hand-in is judged past the cap.
+    Wait,
+    /// It could never fit: the open batch is empty, and the item is more
+    /// than any batch takes in. Refused `too-large`.
+    Never,
+}
 
 /// What one record holds.
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +194,27 @@ fn len32_of(b: &[u8]) -> u32 {
 }
 
 impl Group {
+    /// What the door does with an item that can add `most` bytes to the
+    /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6, "Before
+    /// H4c's switch"): it fits what is left of the cap, or the open batch
+    /// holds records and must be sealed first ([`Fit::Full`], or
+    /// [`Fit::Wait`] while the batch before waits for its place), or the
+    /// item could never fit ([`Fit::Never`]).
+    pub(crate) fn fit(&self, most: u64) -> Fit {
+        let used = if self.open.count == 0 { u64::from(EMPTY) } else { len64(&self.open.bytes) + u64::from(CRC_LEN) };
+        // The bound against what is left. Off, every item fits, so a batch
+        // may pass the cap, as before the cut.
+        if rule!("links.4", used.saturating_add(most) <= CAP, off = true) {
+            Fit::Fits
+        } else if self.open.count == 0 {
+            Fit::Never
+        } else if self.tail.unplaced() {
+            Fit::Wait
+        } else {
+            Fit::Full
+        }
+    }
+
     /// E5: seals the open batch, if it holds records, into `fx.batch`, with
     /// writer time from `clock`.
     ///

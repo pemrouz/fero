@@ -682,7 +682,7 @@ const fn reads(i: &Input<'_>) -> u8 {
         Input::Seal { .. } => BATCH,
         Input::Dropped { .. } | Input::Lost => ANSWERS | HANDS,
         Input::Committed { .. } => ANSWERS | HANDS | ENDS,
-        Input::Apply(_) => MADE,
+        Input::Apply(_) | Input::Opened(..) => MADE,
         Input::Take => TAKE,
         // No world of the simulator feeds a lapse (the kernel's DESIGN 6,
         // stage L); one fills nothing.
@@ -725,6 +725,7 @@ fn input_name(i: &Input<'_>) -> &'static str {
         Input::Dropped { .. } => "Dropped",
         Input::Committed { .. } => "Committed",
         Input::Apply(_) => "Apply",
+        Input::Opened(..) => "Opened",
         Input::Gained { .. } => "Gained",
         Input::Lost => "Lost",
         Input::Cut { .. } => "Cut",
@@ -753,6 +754,10 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
         (HANDS, "handed-in writes' answers", !fx.hands.is_empty()),
         (ENDS, "calls' ends", !fx.ends.is_empty()),
         (ENDS, "calls' values", !fx.results.is_empty()),
+        // No world writes near 1 MiB, so no path call reads a batch the
+        // door said is full (`links.4`; spec/SHELL.md 2.6, "Before H4c's
+        // switch").
+        (0, "a batch to seal at 1 MiB", fx.full.is_some()),
     ];
     for (bit, what, filled) in parts {
         assert!(

@@ -67,7 +67,7 @@ impl<S: Storage> RawNode<S> {
                 r#type: Some(pb::EntryConfChange),
                 term: Some(1),
                 index: Some(i + 1),
-                data: Some(data),
+                data: Some(data.into()),
             });
             i += 1;
         }

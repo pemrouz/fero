@@ -122,7 +122,7 @@ fn msg(ty: i32, from: u64, term: u64, idx: u64, lt: u64, c: u64, h: u64, rej: u6
     let entry = |term, index| pb::Entry {
         term: Some(term),
         index: Some(index),
-        data: Some(b"x".to_vec()),
+        data: Some(b"x".to_vec().into()),
         ..Default::default()
     };
     if e == 1 {

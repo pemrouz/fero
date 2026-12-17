@@ -121,6 +121,13 @@ pub enum Input<'a> {
     Committed { index: u64 },
     /// E7, E11: apply the next committed entry.
     Apply(Entry<'a>),
+    /// E7, E11: apply the next committed entry, a batch this process read
+    /// strictly before (a member's, at the link's read), opened by that
+    /// read's mark: its length, its head and the checksum it carries are
+    /// checked against the mark, but the checksum is not run again nor are
+    /// its records read again (`batch-checksum.1`; spec/SHELL.md 2.6,
+    /// "Before H4c's switch"). From tail rows it applies as `Apply` does.
+    Opened(Entry<'a>, wire::batch::Checked),
     /// E8: this copy leads in `term`; `tail` is the log past the applied
     /// index, folded before any judgement.
     Gained { term: u64, tail: &'a [Entry<'a>] },

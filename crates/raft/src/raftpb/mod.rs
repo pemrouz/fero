@@ -14,11 +14,13 @@
 mod alias;
 mod confchange;
 mod confstate;
+mod data;
 mod raft;
 mod util;
 
 pub use alias::*;
 pub use confchange::{conf_changes_from_string, conf_changes_to_string, marshal_conf_change, ConfChangeI};
+pub use data::{Data, Payload};
 pub use raft::{
     ConfChange, ConfChangeSingle, ConfChangeTransition, ConfChangeType, ConfChangeV2, ConfState, Entry, EntryType,
     HardState, Message, MessageType, Snapshot, SnapshotMetadata,

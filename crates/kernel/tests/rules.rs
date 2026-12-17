@@ -944,9 +944,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     (
         "calls.rs",
         "push",
-        6,
+        7,
         "a running call, a call handed up, the `unknown` of a loss and of a drop, a buffer given back and a new \
-         buffer: tokens and numbers",
+         buffer, and the `retry` of a call that does not fit what is left of the open batch while the batch \
+         before waits (`links.4`): tokens and numbers",
     ),
     (
         "calls.rs",
@@ -978,7 +979,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ),
     ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 9, "into those lists, the step's answers (a write's, a bare mark's and, with its switch off, a lapsed session's) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch"),
+    ("judge.rs", "push", 10, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
@@ -1200,12 +1201,18 @@ const HASH_READ_WORDS: [&str; 8] = ["hash", "fnv1a64", "slot_of", "slot", "read"
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 9] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 10] = [
     (
         "apply.rs",
         "read",
         4,
         "`wire`'s batch read, brought in and called once, inside `Room::read`, which counts each record it reads; `Room::read` made, and called once, by the apply from bytes",
+    ),
+    (
+        "apply.rs",
+        "open",
+        4,
+        "`wire`'s batch open, brought in and called once, inside `Room::open`; `Room::open` made, and called once, by the apply from bytes of a batch the link's read read strictly and marked (`Input::Opened`): it runs no checksum and reads no record, and the records it then walks are counted as `records` is",
     ),
     ("apply.rs", "records", 2, "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied"),
     ("apply.rs", "hash", 2, "the key index's counted hash, by the apply from bytes; and the overlay's kept hash, which moves a key's index entry with no new hash"),

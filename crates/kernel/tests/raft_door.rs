@@ -1326,6 +1326,73 @@ fn d19_batch_checksum_1_off_bites() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
 }
 
+/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): the link's
+/// read reads a member's batch strictly, its records too, so a batch whose
+/// checksum is right but whose records do not read closes the link
+/// `bad-shape` there, never a row; before, the apply faulted on it after
+/// its row was written.
+#[test]
+fn d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    let mut bad = Vec::new();
+    wire::batch::begin(&mut bad);
+    // One record's length, then bytes that are no record.
+    bad.extend_from_slice(&[3, 0xff, 0xff, 0xff]);
+    let h = wire::batch::Head { resource: id(), group: 0, term: 1, base: 1, time: 1 };
+    wire::batch::seal(&mut bad, &h, 1).unwrap();
+    assert_eq!(wire::batch::check(&bad), Ok(()), "its length and checksum are right");
+    assert_eq!(t.frame(TO_PEER, &append_batch(&bad)), [(TO_PEER, BAD_SHAPE)]);
+    assert_eq!(t.rows(), (vec![], false), "no row");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d19_batch_checksum_1_off_bites_the_records() {
+    bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link");
+}
+
+/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): a follower
+/// runs each batch's checksum once. The link's strict read marks a
+/// member's batch, the mark rides with the entry through Raft, and the
+/// apply opens the batch by it: with the tally built, no follower's apply
+/// reads a record, where without the mark it reads each. Every server
+/// applies the write at the same index.
+#[test]
+fn d19_batch_checksum_1_a_follower_applies_a_member_s_batch_by_its_mark() {
+    let mut c = Three::new();
+    let mut ms = 0;
+    while !c.leaders.contains_key(&0) {
+        c.tick(ms);
+        ms += 1;
+        assert!(ms < 100, "no leader in 100 ms");
+    }
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let leader = c.leaders[&0];
+    c.step(leader, NodeIn::Frame { link: CLIENT, bytes: &framed(&write()) });
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let applied: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.applied()).collect();
+    assert_eq!(applied, [2, 2, 2], "every server applied the write");
+    #[cfg(feature = "tally")]
+    {
+        let reads: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.tally().apply_reads).collect();
+        assert_eq!(reads, [0, 0, 0], "the leader applies from its tail rows, each follower by the mark");
+    }
+}
+
+#[cfg(all(feature = "switch", feature = "tally"))]
+#[test]
+fn d19_batch_checksum_1_off_bites_the_mark() {
+    bites("batch-checksum.1", "d19_batch_checksum_1_a_follower_applies_a_member_s_batch_by_its_mark");
+}
+
 /// The kinds of the items a take gives.
 fn kinds(t: &mut T) -> Vec<u8> {
     let mut buf = vec![0; 1 << 16];
@@ -1603,4 +1670,235 @@ fn d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail() {
     let c = last + 1;
     let cut = Row { chain: c, group: g0(), body: RowBody::Cut { from: 2 } };
     assert_eq!(t.rows(), (vec![cut, entry(c + 1, 2, 2), hard(c + 2, 2, 0, 1)], true));
+}
+
+// D27 to D29: the leader's seal at 1 MiB (`links.4`'s batch half;
+// spec/SHELL.md 2.6, "Before H4c's switch"; SHAPES question 27).
+
+/// 400 KiB.
+const KIB_400: usize = 400 << 10;
+/// `too-large` (SHAPES 11.7).
+const TOO_LARGE: u8 = 11;
+
+/// A client's write of bytes of `len` bytes to `[part0, row]`, ask `n`,
+/// number `n` of stream 5.
+fn big_write(n: u64, row: &str, len: usize) -> Vec<u8> {
+    let head = AskHead {
+        ask: n,
+        kind: AskKind::Write,
+        resource: id(),
+        check: None,
+        stream: 5,
+        number: n,
+        floor: 0,
+        copy: 0,
+        call_id: n,
+        time_left: 1_000,
+        before: n - 1,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Bytes(vec![7; len]));
+    let part = part0();
+    put_ask_write(
+        &mut out,
+        Type::Update,
+        &[Step::Text(&part), Step::Text(row)],
+        &[],
+        None,
+        Some(&v),
+        wire::ask::Guard::None,
+    );
+    end_message(&mut out, at, 0).unwrap();
+    out
+}
+
+/// The batches the last step's entry rows hold: each its bytes and its
+/// records.
+fn sealed(t: &T) -> Vec<(usize, u32)> {
+    let mut keys = Keys::new();
+    t.out
+        .rows
+        .iter()
+        .filter_map(|r| match &r.body {
+            RowBody::Entry { batch, .. } if !batch.is_empty() => {
+                Some((batch.len(), wire::batch::read(batch, &mut keys).unwrap().count()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The last step's answers on `link`: each its ask and its code.
+fn answered(t: &T, link: u32) -> Vec<(u64, u8)> {
+    let mut out = Vec::new();
+    for (l, f) in t.out.frames.iter().filter(|(l, _)| *l == link) {
+        assert_eq!(*l, link);
+        for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == ANSWER) {
+            let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+            out.push((a.ask, a.code));
+        }
+    }
+    out
+}
+
+/// Every row handed out flushed, then the peer holding the log to
+/// `index`: the leader commits it.
+fn commit_to(t: &mut T, index: u64) {
+    let chain = *t.journal.keys().last().unwrap();
+    t.durable(chain);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, index));
+}
+
+/// D27 (`links.4`): a leader that takes three writes of 400 KiB in one
+/// frame seals the first two in a batch when the third does not fit, the
+/// batch takes its place in the same step, and the third goes into the
+/// next: two batches, each at most 2^20 bytes, and every write answered
+/// `done` at the commit. Off, one batch of about 1.2 MiB.
+#[test]
+fn d27_links_4_a_leader_seals_at_1_mib_and_steps_the_next_ask_into_the_next_batch() {
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    let asks = [big_write(1, "a", KIB_400), big_write(2, "b", KIB_400), big_write(3, "c", KIB_400)].concat();
+    assert_eq!(client_write_bytes(&mut t, 7, &asks), []);
+    let batches = sealed(&t);
+    assert_eq!(batches.iter().map(|b| b.1).collect::<Vec<_>>(), [2, 1], "{batches:?}");
+    assert!(batches.iter().all(|b| b.0 <= 1 << 20), "{batches:?}");
+    commit_to(&mut t, 3);
+    assert_eq!(answered(&t, 7), [(1, DONE), (2, DONE), (3, DONE)]);
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d27_links_4_off_bites() {
+    bites("links.4", "d27_links_4_a_leader_seals_at_1_mib_and_steps_the_next_ask_into_the_next_batch");
+}
+
+/// D28 (`links.4`; SHAPES question 27): a write more than any batch takes
+/// in is refused `too-large` at once, with no row. Off, it is taken and
+/// its batch passes the cap.
+#[test]
+fn d28_links_4_a_write_too_large_for_any_batch_is_refused_too_large_with_no_row() {
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_bytes(&mut t, 7, &big_write(1, "a", 1 << 20)), [(1, TOO_LARGE, None)]);
+    assert_eq!(t.rows(), (vec![], false), "no row");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d28_links_4_off_bites() {
+    bites("links.4", "d28_links_4_a_write_too_large_for_any_batch_is_refused_too_large_with_no_row");
+}
+
+/// A path call of method `m` on `[part0, "r"]`, ask `n` on its link,
+/// number `n` of stream 6.
+fn call_ask(n: u64) -> Vec<u8> {
+    let part = part0();
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[Step::Text(&part), Step::Text("r")], &[]);
+    let head = AskHead {
+        ask: n,
+        kind: AskKind::Call,
+        resource: id(),
+        check: None,
+        stream: 6,
+        number: n,
+        floor: 0,
+        copy: 0,
+        call_id: n,
+        time_left: 1_000,
+        before: n - 1,
+        stage: 0,
+        path: &path,
+        count: 0,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    wire::ask::put_call(&mut out, "m", &v);
+    end_message(&mut out, at, 0).unwrap();
+    out
+}
+
+/// The kind 9 items a take gives: each a handed-in write's number in its
+/// run and its answer's code.
+fn hand_answers(t: &mut T) -> Vec<(u64, u8)> {
+    let mut buf = vec![0; 1 << 16];
+    t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+    buf.truncate(usize::try_from(t.out.line).unwrap());
+    let mut out = Vec::new();
+    let mut b = &buf[..];
+    while !b.is_empty() {
+        let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+        if b[0] == 9 {
+            let mut r = wire::Reader::new(&b[5..5 + len]);
+            r.u32().unwrap();
+            r.varint().unwrap();
+            let number = r.varint().unwrap();
+            assert_eq!(r.u8().unwrap(), ANSWER);
+            let flags = r.u8().unwrap();
+            let n = r.u32().unwrap();
+            let a = wire::answer::answer(flags, r.take(u64::from(n)).unwrap(), &mut Keys::new()).unwrap();
+            out.push((number, a.code));
+        }
+        b = &b[5 + len..];
+    }
+    out
+}
+
+/// D29 (`links.4`): a hand-in of three writes of 400 KiB, more than one
+/// batch takes in, spans two batches in order, each at most 2^20 bytes:
+/// the door stops before the third and Node hands in the rest with the
+/// end. At the commit every write is answered `done` and the call ends.
+/// Off, one batch of about 1.2 MiB.
+#[test]
+fn d29_links_4_a_hand_in_past_one_batch_spans_two_in_order() {
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write_bytes(&mut t, 7, &call_ask(1)), [], "a call taken answers at its end");
+    let mut h = Vec::new();
+    let mut one = Vec::new();
+    put_value(&mut one, &Value::Int(8));
+    let head = wire::hand::Head { resource: id(), group: 0, link: 7, ask: 1 };
+    wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&one), 3);
+    let part = part0();
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Bytes(vec![7; KIB_400]));
+    for n in 1..=3u64 {
+        wire::hand::put_number(&mut h, n);
+        let row = format!("h{n}");
+        put_ask_write(
+            &mut h,
+            Type::Update,
+            &[Step::Text(&part), Step::Text(&row)],
+            &[],
+            None,
+            Some(&v),
+            wire::ask::Guard::None,
+        );
+    }
+    let len = u32::try_from(h.len()).unwrap().to_le_bytes();
+    let entry = [&0u32.to_le_bytes()[..], &[0, 0], &len, &h].concat();
+    t.step(NodeIn::Line(LineCall::HandIn(&entry)));
+    let batches = sealed(&t);
+    assert_eq!(batches.iter().map(|b| b.1).collect::<Vec<_>>(), [2, 1], "{batches:?}");
+    assert!(batches.iter().all(|b| b.0 <= 1 << 20), "{batches:?}");
+    commit_to(&mut t, 4);
+    assert_eq!(answered(&t, 7), [(1, DONE)], "the call's end");
+    assert_eq!(hand_answers(&mut t), [(1, DONE), (2, DONE), (3, DONE)]);
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d29_links_4_off_bites() {
+    bites("links.4", "d29_links_4_a_hand_in_past_one_batch_spans_two_in_order");
 }
