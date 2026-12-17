@@ -241,7 +241,9 @@ def pins(d):
         else:
             rate = dict((x[0], x[1]) for x in runs)[mid]
             line = 'The middle is %d a second against %d: %s.' % (rate, bar, 'holds' if rate >= bar else 'misses')
-            if any(not x[3].startswith('none') for x in runs):
+            if any(x[3] == '-' for x in runs):
+                line += ' A run did not say whether a session was held below its window.'
+            elif any(not x[3].startswith('none') for x in runs):
                 line += ' A session was held below its window: the growth rule applies before a reading is kept.'
             out += [line + ' ' + (say if judged else 'Recorded.'), '']
     stops = [m for t in every for m in STOPPED.findall(t)]

@@ -85,13 +85,17 @@ to1="$h1,$h0,$h2"
 echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "servers: three bare on $hosts, dirs under $base, leaders on server 1"
 
-# Waits up to $3 s for a line of file $1 that starts with $2; $4 names who.
+# Waits up to $3 s for a line of file $1 that starts with $2; $4 names who,
+# and $5, if given, is its process, which must stay alive meanwhile.
 wait_for() {
   i=0
   until grep -q "^$2" "$1"; do
     i=$((i + 1))
-    if [ $i -gt $(($3 * 10)) ]; then
-      echo "FAIL pins: no '$2' from $4 in $3 s"
+    gone=
+    if [ -n "${5:-}" ] && ! kill -0 "$5" 2>/dev/null; then gone=1; fi
+    if [ $i -gt $(($3 * 10)) ] || [ -n "$gone" ]; then
+      if [ -n "$gone" ]; then echo "FAIL pins: $4 ended before '$2'"; else echo "FAIL pins: no '$2' from $4 in $3 s"; fi
+      [ -f "$1" ] && echo "--- $1" && tail -5 "$1"
       for f in "$work"/out* "$work"/err*; do
         [ -f "$f" ] && echo "--- $f" && tail -5 "$f"
       done
@@ -150,11 +154,13 @@ fill() {
   echo "fill: $1 rows in $(($(date +%s) - t0)) s; $(grep '^answered' "$work/fill")"
 }
 
-# Server 1's asks, from its `asks` line: p50, p99 and the longest, in us.
+# Server 1's asks, from its `asks` line: p50, p99 and the longest, in us;
+# then the asks refused, which are not timed (their writes go again).
 asks() {
   line=$(grep '^asks ' "$work/out1" || true)
-  echo "$line" | awk -v pin="$1" '
-    NF == 5 { printf "%s: %d writes timed at server 1; p50 %.0f us, p99 %.0f us, max %.0f us\n", pin, $2, $3 / 1000, $4 / 1000, $5 / 1000; next }
+  refused=$(sed -n 's/^ask-refused \([0-9]*\)$/\1/p' "$work/out1")
+  echo "$line" | awk -v pin="$1" -v refused="${refused:-?}" '
+    NF == 5 { printf "%s: %d writes timed at server 1; p50 %.0f us, p99 %.0f us, max %.0f us; %s asks refused, not timed\n", pin, $2, $3 / 1000, $4 / 1000, $5 / 1000, refused; next }
     { printf "%s: no asks line from server 1\n", pin }'
 }
 
@@ -201,7 +207,7 @@ perf08)
   "$bin/load" "$to1" $((secs8 + 5)) 1 $rows8 0 0 1 --fill --marks --bytes 100 --draw 1 --every >"$work/load" 2>&1 &
   lp=$!
   pids="$pids $lp"
-  wait_for "$work/load" "filled" 600 "load's fill"
+  wait_for "$work/load" "filled" 600 "load's fill" $lp
   echo "fill: $rows8 rows in $(($(date +%s) - t0)) s, one session at a window of 256"
   sleep 5
   echo time >&4
