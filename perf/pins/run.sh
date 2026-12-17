@@ -1,0 +1,269 @@
+#!/bin/sh
+# The server pins (spec/SHELL.md 5.5, "The server pins on `bare` and
+# `load`"), on whatever box this is: three `bare` servers on loopback, each
+# with a dir of its own, both groups' leaders handed to server 1
+# (`FERO_BARE_LEAD=1`), and `load` clients that talk to server 1. One pin a
+# run:
+#
+#   sh perf/pins/run.sh <pin> > out.txt
+#
+#   perf08         one session, one write in flight, each after the next
+#                  1 ms mark, 100-byte values over 100,000 rows drawn at
+#                  random, all written once first; 5 s of warm-up, then 60 s
+#                  timed inside server 1 (`FERO_BARE_ASKS=1`, from the link
+#                  thread reading the ask to its writing the answer); p99
+#                  against C + 0.5 ms.
+#   perf08-load    the commit latency under load: the same rows, the fill
+#                  made once first, then 64 sessions, each at 782 writes a
+#                  second with up to 256 in flight; p50 and p99 recorded.
+#   perf09         64 sessions, each with 256 in flight, frames of at most
+#                  64 asks, 100-byte values over 1,000,000 rows (a seed a
+#                  session), the fill made once first; 15 s, the answered
+#                  writes of seconds 3 to 13 a second, against 500,000.
+#   perf09-writer  one session with 4,096 in flight, the same rows; against
+#                  2M, recorded.
+#
+# Every run also reads each server's `stopped` line: no lock, no wait, its
+# `blocks` at 0 on all three, its pauses recorded.
+#
+# Until the recorder runs in the shell (H7), a reading is recorded, never
+# judged: the first lines say so. PINS_C_MS gives C (the floors' C on this
+# machine) for PERF-08's bar. PINS_DIR is where the servers' dirs go (a
+# folder made under it, removed at the end; by default the temporary
+# folder), PINS_PORT the first of three loopback ports (47411), and
+# PINS_SHORT=1 makes a short check of the runner, not a reading: a tenth of
+# the rows, 8 sessions, 10 s timed.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cd "$root"
+pin=${1:-}
+case $pin in
+perf08 | perf08-load | perf09 | perf09-writer) ;;
+*)
+  echo "usage: sh perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer" >&2
+  exit 2
+  ;;
+esac
+# H7 sets this to yes once the recorder runs in the shell.
+recorder=no
+echo "pin $pin"
+judged="judged"
+if [ "$recorder" = no ]; then
+  echo "before the recorder: recorded, never judged"
+  judged="not judged: before the recorder"
+fi
+short=${PINS_SHORT:-}
+[ -n "$short" ] && echo "short: a check of the runner, not a reading"
+if commit=$(git rev-parse --short HEAD 2>/dev/null); then
+  if dirty=$(git status --porcelain --untracked-files=all -- crates perf/pins Cargo.toml) && [ -z "$dirty" ]; then
+    echo "commit $commit"
+  else
+    echo "commit $commit, with changes not committed"
+  fi
+fi
+echo "toolchain $(rustc --version)"
+cargo build -q --release -p io --bins
+bin=${CARGO_TARGET_DIR:-$root/target}/release
+base=${PINS_DIR:-${TMPDIR:-/tmp}}
+mkdir -p "$base"
+work=$(mktemp -d "$base/pins.XXXXXX")
+pids=""
+cleanup() {
+  for p in $pids; do kill "$p" 2>/dev/null || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+port=${PINS_PORT:-47411}
+h0=127.0.0.1:$port
+h1=127.0.0.1:$((port + 1))
+h2=127.0.0.1:$((port + 2))
+hosts="$h0,$h1,$h2"
+# `load` talks to the first host it is given: server 1.
+to1="$h1,$h0,$h2"
+echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "servers: three bare on $hosts, dirs under $base, leaders on server 1"
+
+# Waits up to $3 s for a line of file $1 that starts with $2; $4 names who.
+wait_for() {
+  i=0
+  until grep -q "^$2" "$1"; do
+    i=$((i + 1))
+    if [ $i -gt $(($3 * 10)) ]; then
+      echo "FAIL pins: no '$2' from $4 in $3 s"
+      for f in "$work"/out* "$work"/err*; do
+        [ -f "$f" ] && echo "--- $f" && tail -5 "$f"
+      done
+      exit 1
+    fi
+    sleep 0.1
+  done
+}
+
+# The three servers, up, both leaders on server 1; each reads its input
+# from a pipe the runner holds open (3, 4 and 5).
+start() {
+  for i in 0 1 2; do
+    mkdir -p "$work/s$i"
+    mkfifo "$work/in$i"
+    FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    eval "bare$i=\$!"
+    pids="$pids $!"
+  done
+  exec 3>"$work/in0" 4>"$work/in1" 5>"$work/in2"
+  for i in 0 1 2; do wait_for "$work/out$i" "up " 60 "server $i"; done
+  wait_for "$work/out1" "lead 0 " 60 "server 1"
+  wait_for "$work/out1" "lead 1 " 60 "server 1"
+}
+
+# Stops the three by closing their inputs, and reads each `stopped` line:
+# no lock, no wait.
+stop() {
+  exec 3>&- 4>&- 5>&-
+  # shellcheck disable=SC2154
+  for p in $bare0 $bare1 $bare2; do wait "$p" || true; done
+  pids=""
+  blocks=0
+  for i in 0 1 2; do
+    line=$(grep '^stopped ' "$work/out$i" || echo "stopped ? blocks ? pauses ?")
+    echo "server $i: $line"
+    b=$(echo "$line" | sed -n 's/^stopped [a-z?]* blocks \([0-9]*\) .*/\1/p')
+    if [ -z "$b" ]; then
+      blocks=unread
+    elif [ "$blocks" != unread ]; then
+      blocks=$((blocks + b))
+    fi
+  done
+  if [ "$blocks" = 0 ]; then
+    echo "no lock, no wait: blocks 0 on all three ($judged)"
+  else
+    echo "no lock, no wait: blocks $blocks ($judged)"
+  fi
+}
+
+# The fill: one session writes each of $1 rows once, at a window of 256,
+# and stops; its time.
+fill() {
+  t0=$(date +%s)
+  "$bin/load" "$to1" 0 256 "$1" 0 0 1 --fill --bytes 100 >"$work/fill" 2>&1
+  echo "fill: $1 rows in $(($(date +%s) - t0)) s; $(grep '^answered' "$work/fill")"
+}
+
+# Server 1's asks, from its `asks` line: p50, p99 and the longest, in us.
+asks() {
+  line=$(grep '^asks ' "$work/out1" || true)
+  echo "$line" | awk -v pin="$1" '
+    NF == 5 { printf "%s: %d writes timed at server 1; p50 %.0f us, p99 %.0f us, max %.0f us\n", pin, $2, $3 / 1000, $4 / 1000, $5 / 1000; next }
+    { printf "%s: no asks line from server 1\n", pin }'
+}
+
+# The answered writes a second over seconds $1 to $2, summed over the
+# sessions' files $4...: `at <s> answered <n> most <k>` lines. With $3 above
+# 0, also says whether a session was held below $3 in flight in any of
+# those seconds.
+rate() {
+  from=$1
+  to=$2
+  want=$3
+  shift 3
+  awk -v from="$from" -v to="$to" -v want="$want" '
+    FNR == 1 { files++ }
+    $1 == "at" && $2 == from { a[FILENAME] = $4 }
+    $1 == "at" && $2 == to { b[FILENAME] = $4 }
+    want > 0 && $1 == "at" && $2 > from && $2 <= to && $6 < want { held[FILENAME] = 1 }
+    END {
+      n = 0; read = 0
+      for (f in b) if (f in a) { n += b[f] - a[f]; read++ }
+      h = 0; for (f in held) h++
+      printf "answered %d over seconds %d to %d, %d a second, from %d of %d sessions\n", n, from, to, n / (to - from), read, files
+      if (want == 0) exit
+      if (h > 0) printf "held: %d sessions below %d in flight in some second; the growth rule applies before a reading is kept\n", h, want
+      else printf "held: none; each session reached %d in flight each second\n", want
+    }' "$@"
+}
+
+rows8=100000
+rows9=1000000
+sessions=64
+secs8=60
+if [ -n "$short" ]; then
+  rows8=10000
+  rows9=100000
+  sessions=8
+  secs8=10
+fi
+
+case $pin in
+perf08)
+  start
+  t0=$(date +%s)
+  "$bin/load" "$to1" $((secs8 + 5)) 1 $rows8 0 0 1 --fill --marks --bytes 100 --draw 1 --every >"$work/load" 2>&1 &
+  lp=$!
+  pids="$pids $lp"
+  wait_for "$work/load" "filled" 600 "load's fill"
+  echo "fill: $rows8 rows in $(($(date +%s) - t0)) s, one session at a window of 256"
+  sleep 5
+  echo time >&4
+  echo "timing from $(date -u +%H:%M:%SZ) for $secs8 s"
+  wait $lp || echo "the load ended badly"
+  echo "load: $(tail -1 "$work/load")"
+  stop
+  asks perf08
+  if [ -n "${PINS_C_MS:-}" ]; then
+    awk -v c="$PINS_C_MS" -v j="$judged" '
+      $1 == "asks" { p99 = $4 / 1e6; bar = c + 0.5
+        printf "bar: C %.3f ms + 0.5 ms = %.3f ms; p99 %.3f ms: %s (%s)\n", c, bar, p99, (p99 <= bar ? "within" : "over"), j }' "$work/out1"
+  else
+    echo "bar: C + 0.5 ms; C not given (PINS_C_MS)"
+  fi
+  ;;
+perf08-load)
+  start
+  fill $rows8
+  i=1
+  lps=""
+  while [ $i -le $sessions ]; do
+    "$bin/load" "$to1" $((secs8 + 5)) 256 $rows8 0 782 1 --bytes 100 --draw $i --every >"$work/l$i" 2>&1 &
+    lps="$lps $!"
+    pids="$pids $!"
+    i=$((i + 1))
+  done
+  sleep 5
+  echo time >&4
+  echo "timing from $(date -u +%H:%M:%SZ) for about $secs8 s: $sessions sessions at 782 writes a second each"
+  for p in $lps; do wait "$p" || echo "a load ended badly: $p"; done
+  stop
+  asks perf08-load
+  printf 'perf08-load: '
+  rate 5 $((secs8 + 5)) 0 "$work"/l*
+  ;;
+perf09)
+  start
+  fill $rows9
+  i=1
+  lps=""
+  while [ $i -le $sessions ]; do
+    "$bin/load" "$to1" 15 256 $rows9 0 0 1 --bytes 100 --frame 64 --draw $i --every >"$work/l$i" 2>&1 &
+    lps="$lps $!"
+    pids="$pids $!"
+    i=$((i + 1))
+  done
+  echo "$sessions sessions, 256 in flight each, frames of 64 asks, 15 s"
+  for p in $lps; do wait "$p" || echo "a load ended badly: $p"; done
+  stop
+  printf 'perf09: '
+  rate 3 13 256 "$work"/l*
+  awk '$1 == "answered" { n++ } END { printf "sessions ended: %d\n", n }' "$work"/l*
+  ;;
+perf09-writer)
+  start
+  fill $rows9
+  "$bin/load" "$to1" 15 4096 $rows9 0 0 1 --bytes 100 --frame 64 --draw 1 --every >"$work/l1" 2>&1 || echo "the load ended badly"
+  echo "one session, 4,096 in flight, frames of 64 asks, 15 s"
+  stop
+  printf 'perf09-writer: '
+  rate 3 13 4096 "$work/l1"
+  ;;
+esac
+echo "ended $(date -u +%Y-%m-%dT%H:%M:%SZ), load $(cut -d' ' -f1-3 /proc/loadavg)"
