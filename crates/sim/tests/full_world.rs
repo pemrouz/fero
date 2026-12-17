@@ -224,6 +224,32 @@ fn inside_monitors_read_node_s_copies() {
     }
 }
 
+/// `durable`'s bite (spec/SHELL.md 5.1, as built at H4c): with the plant
+/// `early_mark` the disk posts the durable mark as it writes the rows,
+/// before the flush lands, so a copy may apply an entry a majority has not
+/// flushed; `durable` turns red within 20 seeds of `disk`. Without it the
+/// same seeds are green.
+#[test]
+fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
+    let (mut e, mut d) = world(FullConfig::DISK);
+    for seed in 1..=20 {
+        let _ = run_full_seed(&mut e, &mut d, seed);
+    }
+    let (mut e, mut d) = world(FullConfig::DISK);
+    e.world_mut().set_early_mark(true);
+    let red = (1..=20).find_map(|seed| {
+        let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, seed)));
+        let p = r.err()?;
+        let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|t| (*t).to_owned()));
+        let (w, dr) = world(FullConfig::DISK);
+        (e, d) = (w, dr);
+        e.world_mut().set_early_mark(true);
+        Some((seed, text.unwrap_or_default()))
+    });
+    let (seed, text) = red.expect("durable is red within 20 seeds of disk with the early mark");
+    assert!(text.starts_with("monitor: durable: "), "seed {seed}: {text}");
+}
+
 /// Under `Inside` with Node's memory cap at 1 byte, a leader keeps no batch
 /// above its applied index past a voter's need, so a voter that falls
 /// behind is caught up by read-backs, which the world's disk answers from

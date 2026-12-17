@@ -588,6 +588,9 @@ pub struct FullWorld {
     /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
     /// shell's: a small one makes the leaders ask read-backs.
     memory_cap: Option<u64>,
+    /// Under `Inside` (`durable`), each entry any copy applied this seed,
+    /// by group and index: its term.
+    applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     disks: Disks,
     /// The world's cuts of logs, by resource and group (the deriver's R4c
     /// pick 4).
@@ -648,6 +651,7 @@ impl FullWorld {
             journals: Vec::new(),
             store: Vec::new(),
             early_mark: false,
+            applied: BTreeMap::new(),
             memory_cap: None,
             disks: Disks::default(),
             cuts: BTreeMap::new(),
@@ -1020,7 +1024,29 @@ impl FullWorld {
             let &(term, chain) = store.written.get(&(id, group))?.entries.get(&index)?;
             Some((term, journal.batch(chain)?))
         };
-        self.monitor.inside(server, &views, &entry, &o.rows);
+        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows) {
+            if self.applied.insert((key, index), term).is_none() {
+                self.durable(key, index, term);
+            }
+        }
+    }
+
+    /// `durable` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: an
+    /// entry a copy applied, of group `key` at `index` in `term`, is in the
+    /// flushed log of a majority of the servers. Checked at each apply,
+    /// after each crash, and at the seed's end.
+    ///
+    /// # Panics
+    /// `monitor: durable: ...` when it is not.
+    fn durable(&self, key: ([u8; 16], u16), index: u64, term: u64) {
+        let held = |d: &Store| d.flushed.get(&key).and_then(|l| l.entries.get(&index)).is_some_and(|e| e.0 == term);
+        let n = len64(&self.store.iter().filter(|d| held(d)).collect::<Vec<_>>());
+        assert!(
+            2 * n > u64::from(self.cfg.servers),
+            "monitor: durable: group {} index {index} of term {term}, applied, is in the flushed log of {n} of {} servers",
+            key.1,
+            self.cfg.servers
+        );
     }
 
     /// Under `Inside`, Node's view of each copy up on `server`, by
@@ -2057,6 +2083,9 @@ impl FullWorld {
     /// its version.
     pub fn finish(&self, acked: &[(String, Vec<u8>, wire::Version)]) {
         self.monitor.turns_ran();
+        for (&(key, index), &term) in &self.applied {
+            self.durable(key, index, term);
+        }
         let mut rows: BTreeMap<([u8; 16], u16), Rows> = BTreeMap::new();
         for k in 0..self.cfg.servers {
             let s = &self.servers[ix(k)];
@@ -2502,6 +2531,7 @@ impl World for FullWorld {
         self.fresh.clear();
         self.counters = Counters::default();
         self.rot.reset();
+        self.applied.clear();
         for t in &mut self.trap {
             *t = 0;
         }
@@ -2633,6 +2663,10 @@ impl World for FullWorld {
         let d = &mut self.store[ix(server)];
         self.counters.rows_lost += d.last() - d.durable();
         d.crash();
+        // `durable`: what a copy applied outlives the crash.
+        for (&(key, index), &term) in &self.applied {
+            self.durable(key, index, term);
+        }
         let s = &mut self.servers[ix(server)];
         if let Some(node) = &s.node {
             self.counters.flow_peak = self.counters.flow_peak.max(node.flow().counts().peak);
