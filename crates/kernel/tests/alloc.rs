@@ -110,6 +110,8 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
+    ("time.rs", "use alloc::vec;", "the path that brings `vec!` in, for the readings' list"),
+    ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     ("apply.rs", "mod tests {", "unit tests"),
     ("window.rs", "mod tests {", "unit tests"),
     ("fold.rs", "mod tests {", "unit tests"),

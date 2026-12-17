@@ -16,6 +16,7 @@
 //!   back in once Node has applied them.
 
 pub(crate) mod log;
+pub(crate) mod ping;
 pub(crate) mod verbs;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -52,6 +53,12 @@ pub struct Dials {
     pub inflight_bytes: u64,
     /// The most bytes of entries not yet committed.
     pub uncommitted: u64,
+    /// How long a member link may go with no frame before Node sends it a
+    /// `PING`, in milliseconds (`link-pings.1`).
+    pub ping_ms: u64,
+    /// The longest a member link goes with no `PING`, whatever else went,
+    /// in milliseconds.
+    pub ping_most_ms: u64,
     /// The chain number of the first row this life hands out: 1 for a new
     /// dir; a boot gives the next one (H6).
     pub first_chain: u64,
@@ -68,6 +75,8 @@ impl Default for Dials {
             committed_per_ready: 64 << 10,
             inflight_bytes: 8 << 20,
             uncommitted: 16 << 20,
+            ping_ms: 100,
+            ping_most_ms: 1_000,
             first_chain: 1,
             transfer: None,
         }
@@ -224,6 +233,8 @@ pub(crate) struct Drive {
     pub(crate) flush: bool,
     /// Answers to applies, stepped back once Node applied the entries.
     applied: Vec<(Key, pb::Message)>,
+    /// What went on each member link, for the pings.
+    pub(crate) pings: ping::Pings,
 }
 
 /// FNV-1a 64 over `bytes`, from `h`.
@@ -262,7 +273,26 @@ impl Drive {
             rows: Vec::new(),
             flush: false,
             applied: Vec::new(),
+            pings: ping::Pings::default(),
         }
+    }
+
+    /// The dials.
+    pub(crate) const fn dials(&self) -> &Dials {
+        &self.dials
+    }
+
+    /// Whether any copy is here: a member shares a group with this server
+    /// only then, as every server holds every group in slice 1.
+    pub(crate) fn any(&self) -> bool {
+        !self.copies.is_empty()
+    }
+
+    /// The server a copy's Raft hands its leadership to, while a transfer
+    /// runs (`raft-leader-transfer.2`, read by Node's route).
+    pub(crate) fn transferee(&self, key: Key) -> Option<u32> {
+        let c = self.copies.get(&key)?;
+        self.server(c.node.basic_status().lead_transferee)
     }
 
     /// This server's Raft id.

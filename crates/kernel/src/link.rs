@@ -72,6 +72,9 @@ pub(crate) struct Links {
     /// Under `Inside`, this server's peer id and each member's, by its
     /// member id: a member's Raft verbs are read then (since H4b).
     ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
+    /// The last frame's `PING`s from members: each member's id and its
+    /// clock (since H4b, for writer time).
+    pings: Vec<([u8; 16], u64)>,
 }
 
 impl Links {
@@ -86,6 +89,7 @@ impl Links {
     pub(crate) fn clear(&mut self) {
         self.asks.clear();
         self.spans.clear();
+        self.pings.clear();
     }
 
     /// A link comes up, with its peer's `HELLO` body.
@@ -168,7 +172,15 @@ impl Links {
             return false;
         }
         f.messages().all(|m| match m.verb {
-            PING => wire::link::ping(m.flags, m.body).is_ok(),
+            PING => match wire::link::ping(m.flags, m.body) {
+                Ok(p) => {
+                    if role == Role::Member {
+                        self.pings.push((l.member, p.clock));
+                    }
+                    true
+                }
+                Err(_) => false,
+            },
             ASK => self.take_ask(link, m.flags, m.body),
             // An answer to a relayed ask comes only from a member, for the
             // relays.
@@ -198,6 +210,12 @@ impl Links {
         let Some((me, peers)) = &self.ids else { return false };
         let Some(&from) = peers.get(&member) else { return false };
         verbs::check(verb, flags, body, from, *me) && self.keep(link, verb, flags, body)
+    }
+
+    /// The clocks the last frame's `PING`s from a member read, each with
+    /// the member's id.
+    pub(crate) fn pings(&self) -> &[([u8; 16], u64)] {
+        &self.pings
     }
 
     /// The Raft verbs the last frame brought, each its verb, its flags and

@@ -246,6 +246,24 @@ impl T {
         T::new(Consensus::Inside(dials()))
     }
 
+    /// Under `Inside` with `dials`, this server elected leader of group 0
+    /// in term 1 by its peer's hand-written votes, its own entry at index 1
+    /// handed out as row 2 and its flush not landed; the last tick at the
+    /// steady time it gives.
+    fn leader(dials: Dials) -> (T, u64) {
+        let mut t = T::new(Consensus::Inside(dials));
+        let mut ms = 0;
+        while t.tick(ms).is_empty() {
+            ms += 1;
+            assert!(ms < 40, "no pre-vote in 40 ticks");
+        }
+        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true));
+        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false));
+        t.durable(1);
+        assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
+        (t, ms)
+    }
+
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
     }
@@ -762,4 +780,157 @@ fn d10_three_nodes_elect_a_leader_and_commit_a_write() {
             .collect();
         assert_eq!(batches.len(), 1, "server {n}");
     }
+}
+
+// D11-D13: the transfer, writer time and pings.
+
+/// SHAPES 11.7's `moved`.
+const MOVED: u8 = 141;
+
+/// A client's write on client link `link`, as one frame: the answers it
+/// got in the same step, each its ask, its code and the server it names.
+fn client_write(t: &mut T, link: u32) -> Vec<(u64, u8, Option<String>)> {
+    assert_eq!(t.frame(link, &write()), []);
+    let mut answers = Vec::new();
+    for (l, f) in &t.out.frames {
+        if *l != link {
+            continue;
+        }
+        for m in frame::read(f, frame::CAP).unwrap().messages() {
+            assert_eq!(m.verb, ANSWER);
+            let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+            answers.push((a.ask, a.code, a.moved_to.map(String::from)));
+        }
+    }
+    answers
+}
+
+/// D11 (`raft-leader-transfer.2`, no switch): a copy that gains the test
+/// dial's group hands it to the dial's server at once; while the transfer
+/// runs, a write is refused `moved`, naming the target, never dropped or
+/// held; once the target holds the log, it is told to campaign.
+#[test]
+fn d11_a_write_during_a_transfer_is_refused_naming_the_target() {
+    let (mut t, _) = T::leader(Dials { transfer: Some((0, 1)), ..dials() });
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write(&mut t, 7), [(1, MOVED, Some("peer:2".to_string()))]);
+    assert_eq!(t.rows(), (vec![], false), "nothing proposed");
+    let s = t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    assert!(s.contains(&(TO_PEER, V::TimeoutNow { from: ME_ID, to: PEER_ID, term: 1 })), "{s:?}");
+    // Without the dial the same write is judged and proposed, not answered.
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write(&mut t, 7).len(), 0);
+    assert_eq!(t.rows().0.len(), 1, "the write's entry");
+}
+
+/// The time in the batch of the last step's entry row.
+fn batch_time(t: &T) -> u64 {
+    let rows: Vec<&Row> =
+        t.out.rows.iter().filter(|r| matches!(&r.body, RowBody::Entry { batch, .. } if !batch.is_empty())).collect();
+    assert_eq!(rows.len(), 1, "{:?}", t.out.rows);
+    let RowBody::Entry { batch, .. } = &rows[0].body else { unreachable!() };
+    wire::batch::read(batch, &mut Keys::new()).unwrap().head().time
+}
+
+/// A `PING` carrying `clock`.
+fn ping(clock: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    wire::link::put_ping(&mut m, wire::link::Ping { clock, draining: false, retiring: false }).unwrap();
+    m
+}
+
+/// The wall clock a test's tick at `ms` gives.
+const fn wall(ms: u64) -> u64 {
+    1_700_000_000_000 + ms
+}
+
+/// D12 (`writer-time.1`, `.2`, no switch): each member's `PING` reading is
+/// carried forward by this server's steady clock, and a leader stamps the
+/// median of its own clock and the readings; with an even count, the
+/// lower of the two in the middle.
+#[test]
+fn d12_writer_time_is_the_median_of_the_readings_carried_forward() {
+    // Three clocks: its own, a peer's 1,000 ms ahead and another's 2,000.
+    let (mut t, ms) = T::leader(dials());
+    t.durable(2);
+    t.heard(TO_PEER, &ping(wall(ms) + 1_000));
+    t.heard(TO_OTHER, &ping(wall(ms) + 2_000));
+    t.tick(ms + 7);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    client_write(&mut t, 7);
+    assert_eq!(batch_time(&t), wall(ms) + 1_007, "the middle one, carried forward by 7 ms");
+    // Two clocks: the lower in the middle, its own.
+    let (mut t, ms) = T::leader(dials());
+    t.durable(2);
+    t.heard(TO_PEER, &ping(wall(ms) + 1_000));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    client_write(&mut t, 7);
+    assert_eq!(batch_time(&t), wall(ms));
+    // A reading behind: the median is the peer's, carried forward.
+    let (mut t, ms) = T::leader(dials());
+    t.durable(2);
+    t.heard(TO_PEER, &ping(wall(ms) - 500));
+    t.heard(TO_OTHER, &ping(wall(ms) - 900));
+    t.tick(ms + 3);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    client_write(&mut t, 7);
+    assert_eq!(batch_time(&t), wall(ms) - 497);
+}
+
+/// The steady times at which each member link got a `PING`.
+fn pings_of(s: &[(u32, V)], at: u64, pinged: &mut BTreeMap<u32, Vec<u64>>) {
+    for (link, v) in s {
+        if *v == V::Other(frame::PING) {
+            pinged.entry(*link).or_default().push(at);
+        }
+    }
+}
+
+/// D13 (`link-pings.1`): a member link gets a `PING` when nothing went on
+/// it for `ping_ms`, and at least one every `ping_most_ms` whatever else
+/// went. Raft's tick is set long, so only the peer's heartbeats move.
+#[test]
+fn d13_link_pings_1_members_ping_when_quiet_and_at_least_once_a_second() {
+    let mut t = T::new(Consensus::Inside(Dials { tick_ms: 1 << 40, ..dials() }));
+    let mut pinged = BTreeMap::new();
+    for ms in (0..=1_300).step_by(50) {
+        let s = t.tick(ms);
+        pings_of(&s, ms, &mut pinged);
+        // From 150 on, the peer leads and beats every 50 ms: its link
+        // always has a frame out, the answer.
+        if ms >= 150 {
+            let s = t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Heartbeat, &[]));
+            assert!(s.iter().any(|(l, v)| *l == TO_PEER && matches!(v, V::Appended { .. })), "{s:?}");
+        }
+    }
+    // Quiet at 100; then a frame every 50 ms, so only the longest gap
+    // brings one, 1,000 ms after the last.
+    assert_eq!(pinged[&TO_PEER], [100, 1_100]);
+    assert_eq!(pinged[&TO_OTHER], (1..=13).map(|k| k * 100).collect::<Vec<u64>>());
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d13_link_pings_1_off_bites() {
+    bites("link-pings.1", "d13_link_pings_1_members_ping_when_quiet_and_at_least_once_a_second");
+}
+
+/// D14: a Raft tick is `tick_ms` of the steady clock: at 50 ms a tick, the
+/// first pre-vote comes between 10 and 20 ticks after the first `Tick`
+/// (the election timeout's draw), so between 500 and 1,000 ms.
+#[test]
+fn d14_a_raft_tick_is_the_dial_s_length() {
+    let mut t = T::new(Consensus::Inside(Dials { tick_ms: 50, ..dials() }));
+    let mut first = None;
+    for ms in (0..1_200).step_by(10) {
+        let s = t.tick(ms);
+        if first.is_none() && s.iter().any(|(_, v)| matches!(v, V::Vote { pre: true, .. })) {
+            first = Some(ms);
+        }
+    }
+    let first = first.expect("a pre-vote");
+    assert!((500..1_000).contains(&first), "the first pre-vote at {first} ms");
 }

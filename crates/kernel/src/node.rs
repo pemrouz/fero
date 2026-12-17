@@ -35,6 +35,7 @@ use crate::live::{Feed, FlowFault, Out};
 use crate::relay::Relays;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
+use crate::time::Readings;
 
 /// What Node is, given once when it is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -445,6 +446,8 @@ pub struct Node {
     pub(crate) fresh_ms: u64,
     /// Under `Inside`, Node's own Raft: a copy a group (since H4b).
     pub(crate) drive: Option<Drive>,
+    /// Under `Inside`, each member's last clock reading (since H4b).
+    pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
     /// the sessions lapsed (since S5b).
     pub(crate) sessions: Sessions,
@@ -526,6 +529,7 @@ impl Node {
             ended: Vec::new(),
             fresh_ms: o.fresh_ms,
             drive,
+            readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
         }
     }
@@ -605,6 +609,7 @@ impl Node {
                 self.links.frame(*link, bytes, out);
                 self.route(out);
                 self.verbs_in();
+                self.clocks_in();
             }
             NodeIn::Sent { link, count } => self.sent(*link, *count),
             NodeIn::Tick { steady_ns, wall_ms } => {
@@ -623,6 +628,7 @@ impl Node {
                 if let Some(d) = self.drive.as_mut() {
                     d.tick(self.now);
                 }
+                self.pings(out);
             }
             NodeIn::Durable { chain } => self
                 .drive
@@ -646,6 +652,14 @@ impl Node {
         self.seal(out);
         self.settle(out);
         self.flush(out);
+        if let Some(d) = self.drive.as_mut() {
+            for (link, _) in &out.frames {
+                d.pings.went(*link, self.now);
+            }
+            for (link, _) in &out.closed {
+                d.pings.gone(*link);
+            }
+        }
         self.relays.ended(&self.links);
         self.wake(take, out);
     }
@@ -762,12 +776,15 @@ impl Node {
     /// does not wait for its place seals its open batch, stamped with the
     /// last tick's wall clock; a batch goes to Raft.
     fn seal(&mut self, out: &mut NodeOut) {
+        // Under `Inside`, the leader's writer time (`kernel/src/time.rs`);
+        // under `Outside`, the world's, as the tick gave it.
+        let clock = if self.drive.is_some() { self.readings.median(self.wall, self.now) } else { self.wall };
         for r in self.resources.values_mut() {
             for h in &mut r.groups {
                 if h.term.is_none() || h.waits {
                     continue;
                 }
-                h.g.step(&mut r.chunks, Input::Seal { clock: self.wall }, &mut self.fx);
+                h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
                 if !self.fx.batch.is_empty() {
                     let o = h.g.opts();
                     out.proposals.push((o.resource, o.group, core::mem::take(&mut self.fx.batch)));
@@ -836,6 +853,44 @@ impl Node {
             Said::Read { index, point } => {
                 self.fact(resource, group, &Fact::Read { index: *index, point: *point }, out);
             }
+        }
+    }
+
+    /// Under `Inside`, the clocks the last frame's `PING`s read, each
+    /// kept with the steady time it came (`writer-time.1`).
+    fn clocks_in(&mut self) {
+        if self.drive.is_none() {
+            return;
+        }
+        for &(member, clock) in self.links.pings() {
+            if let Some(n) = (0u32..).zip(&self.cluster).find(|(_, s)| s.id == member).map(|(n, _)| n) {
+                self.readings.came(n, clock, self.now);
+            }
+        }
+    }
+
+    /// Under `Inside`, at a tick, a `PING` to each member whose link is due
+    /// one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
+    /// wall clock.
+    fn pings(&mut self, out: &mut NodeOut) {
+        let Some(d) = self.drive.as_mut() else { return };
+        if !d.any() {
+            return;
+        }
+        let (ping_ms, most_ms) = (d.dials().ping_ms, d.dials().ping_most_ms);
+        let mut due = Vec::new();
+        for s in self.cluster.iter().filter(|s| s.id != self.member) {
+            if let Some(link) = self.links.member(&s.id) {
+                if d.pings.due(link, self.now, ping_ms, most_ms) {
+                    due.push(link);
+                }
+            }
+        }
+        let mut msg = Vec::new();
+        let p = wire::link::Ping { clock: self.wall, draining: false, retiring: false };
+        wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
+        for link in due {
+            self.send(link, &msg, out);
         }
     }
 

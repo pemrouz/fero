@@ -174,6 +174,16 @@ impl Node {
         // 5. This copy leads: the judge, a write with the frame's other
         // asks, a call alone.
         if h.term.is_some() {
+            // `raft-leader-transfer.2` (no switch, server/DESIGN.md 4.4):
+            // while this copy's Raft hands its leadership on, a write is
+            // refused `moved`, naming the target, never dropped or held.
+            let to = self.drive.as_ref().and_then(|d| d.transferee((self.resources[&number].id, group)));
+            if let (Some(t), Some(_)) = (to, &parts) {
+                let address = self.cluster[ix(t)].address.clone();
+                let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
+                self.answer_with(link, &said, owed.then_some(number), out);
+                return;
+            }
             let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };
             match parts {
                 Some(parts) => judge.push((number, group, Judged { reply, parts })),
