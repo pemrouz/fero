@@ -26,7 +26,11 @@
 //! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_LISTEN=1`, the
 //! listen call on, whole rows, for the hop's fourth case;
 //! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
-//! the transfer's test setting (spec/SHELL.md 5.5, "The server pins").
+//! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
+//! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
+//! `time` on the standard input on (`io::timing`), and printed before the
+//! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
+//! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -45,7 +49,7 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fmt;
-    use std::io::{self, Read, Write};
+    use std::io::{self, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -56,6 +60,7 @@ mod linux {
     use ::io::disk::{Disk, FileId, Handle, RealDisk};
     use ::io::kthread::{Call, Loop};
     use ::io::server::{self, Hop, Opts, Server};
+    use ::io::timing::AskTimes;
     use ::io::{journal, lease, links};
 
     /// The real disk, with each flush made `ms` long (the duty plant's disk:
@@ -194,6 +199,7 @@ mod linux {
             None => Arc::new(RealDisk),
         };
         let hop = switch("FERO_BARE_HOP").is_some();
+        let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let opts = Opts {
             project,
             hosts,
@@ -218,6 +224,7 @@ mod linux {
             on_lost: lease::stop_process(),
             halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),
+            asks: asks.clone(),
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -227,13 +234,22 @@ mod linux {
                 std::process::exit(1)
             }
         };
-        // The standard input's end is the clean stop.
+        // The standard input's end is the clean stop; a line `time` starts
+        // the asks' timing.
         let stop = Arc::new(AtomicBool::new(false));
         let main = thread::current();
         let st = Arc::clone(&stop);
+        let timer = asks.clone();
         thread::spawn(move || {
-            let mut sink = [0u8; 256];
-            while matches!(io::stdin().read(&mut sink), Ok(n) if n > 0) {}
+            let mut line = String::new();
+            while matches!(io::stdin().read_line(&mut line), Ok(n) if n > 0) {
+                if line.trim() == "time" {
+                    if let Some(t) = &timer {
+                        t.start();
+                    }
+                }
+                line.clear();
+            }
             st.store(true, Ordering::Release);
             main.unpark();
         });
@@ -296,6 +312,20 @@ mod linux {
                 }
                 say(&line);
             }
+        }
+        if let Some(t) = &asks {
+            say(&format!(
+                "asks {} {} {} {}",
+                t.count(),
+                t.quantile(500_000),
+                t.quantile(990_000),
+                t.quantile(1_000_000)
+            ));
+            let mut line = String::from("ask-buckets");
+            for (i, c) in t.counts().iter().enumerate().filter(|(_, c)| **c > 0) {
+                line.push_str(&format!(" {i}:{c}"));
+            }
+            say(&line);
         }
         let st = Arc::clone(s.stats());
         let released = s.stop();

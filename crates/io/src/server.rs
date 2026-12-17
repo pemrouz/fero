@@ -35,6 +35,7 @@ use crate::links::{self, Links, Ups};
 use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
+use crate::timing::AskTimes;
 
 /// The digest's spacing on a live tape (RECORDER, event 9).
 pub const DIGEST_EVERY: u32 = 1024;
@@ -73,6 +74,9 @@ pub struct Opts {
     /// A test's plant of the shell's one duty (section 4): `Durable` as
     /// the rows go out. Off in the product.
     pub early: bool,
+    /// A test's timing of each client ask inside the server (the server
+    /// pins, spec/SHELL.md 5.5); `None` in the product.
+    pub asks: Option<Arc<AskTimes>>,
 }
 
 impl std::fmt::Debug for Opts {
@@ -179,7 +183,7 @@ impl Server {
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
-        let lopts = links::Opts { cluster: cluster.clone(), open: false, seed, dials: o.links };
+        let lopts = links::Opts { cluster: cluster.clone(), open: false, seed, dials: o.links, asks: o.asks.clone() };
         let mine = cluster.mine().clone();
         let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
         let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };

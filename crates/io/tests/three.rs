@@ -21,7 +21,7 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -110,6 +110,13 @@ impl Proc {
         let last = lines.iter().rev().find(|l| l.starts_with("lead 0 ") || l.starts_with("follow 0 "))?;
         let term = last.rsplit(' ').next()?.parse().ok()?;
         last.starts_with("lead").then_some(term)
+    }
+
+    /// Writes `line` on the server's standard input.
+    fn tell(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("the input is open");
+        writeln!(stdin, "{line}").expect("bare reads its input");
+        stdin.flush().unwrap();
     }
 
     /// Whether this copy's last word on group `g` is that it leads it.
@@ -388,21 +395,43 @@ fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
 
 /// `FERO_BARE_LEAD` (spec/SHELL.md 5.5, "The server pins"): both groups'
 /// leaders go to the server it names, whichever copies won the elections;
-/// two targets, so chance alone passes one in some 80 runs.
+/// two targets, so chance alone passes one in some 80 runs. With
+/// `FERO_BARE_ASKS`, the leader times each write a client sends it after
+/// `time`, and prints the count before its `stopped` line.
 #[test]
 fn both_leaders_go_to_the_server_the_switch_names() {
     for k in [1usize, 2] {
         let hosts = ports(3);
         let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
         let lead = k.to_string();
-        let env = [("FERO_BARE_LEAD", lead.as_str())];
-        let procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
+        let env = [("FERO_BARE_LEAD", lead.as_str()), ("FERO_BARE_ASKS", "1")];
+        let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
         assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
         assert!(until(|| procs[k].leads(0) && procs[k].leads(1)), "server {k} leads both groups");
         let others = (0..3).filter(|&i| i != k);
         assert!(until(|| others.clone().all(|i| !procs[i].leads(0) && !procs[i].leads(1))), "no other leads");
+        procs[k].tell("time");
+        let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7173 + k as u64);
+        o.first = k;
+        o.window = 1;
+        let mut l = Load::new(o);
+        l.run(100, &AtomicBool::new(false), true).unwrap();
+        assert_eq!(l.done().len(), 100);
+        let outs: Vec<_> = procs.iter().map(|p| Arc::clone(&p.lines)).collect();
         for p in procs {
             assert!(p.stop(), "a clean stop");
+        }
+        let out = |i: usize| outs[i].lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let at = |lines: &[String], head: &str| lines.iter().position(|l| l.starts_with(head));
+        let mine = out(k);
+        let a = at(&mine, "asks ").expect("the leader prints its asks");
+        assert_eq!(mine[a].split(' ').nth(1), Some("100"), "each write timed once: {}", mine[a]);
+        assert_eq!(at(&mine, "ask-buckets"), Some(a + 1));
+        assert!(at(&mine, "stopped ") > Some(a), "the asks before the stop");
+        for i in (0..3).filter(|&i| i != k) {
+            let theirs = out(i);
+            let a = at(&theirs, "asks ").expect("each prints its asks");
+            assert!(theirs[a].starts_with("asks 0 "), "no time started there: {}", theirs[a]);
         }
     }
 }

@@ -24,6 +24,7 @@ use ::io::disk::RealDisk;
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
+use ::io::timing::AskTimes;
 use ::io::{journal, lease, links};
 use common::Scratch;
 use kernel::resource_id;
@@ -66,6 +67,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
         early: false,
+        asks: None,
     }
 }
 
@@ -219,6 +221,53 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert!(caught, "the second life applies past {applied}: {}", st.applied[0].load(Ordering::Acquire));
     assert!(st.restores.load(Ordering::Acquire) >= 1, "the open asked a restore");
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The asks' timing (spec/SHELL.md 5.5, "The server pins"): nothing is
+/// counted before it starts; after, each answered write is counted once,
+/// matched by its link and ask number, in time no longer than the client
+/// saw.
+#[test]
+fn each_ask_is_timed_once_from_its_read_to_its_answer() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let times = Arc::new(AskTimes::default());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.asks = Some(Arc::clone(&times));
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let run = |s: &Server, writes: u64, window: usize, stream: u64| {
+        let mut o = load::Opts::new(PROJECT, &hosts, NAME, stream);
+        o.window = window;
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = thread::spawn(move || {
+            let mut l = Load::new(o);
+            let t = Instant::now();
+            l.run(writes, &stop, true).map(|()| (l.done().len(), t.elapsed()))
+        });
+        assert!(turn_until(s, 20_000, |_| writer.is_finished()), "load ends");
+        writer.join().unwrap().unwrap()
+    };
+    let (before, _) = run(&s, 30, 4, 0x5eed);
+    assert_eq!(before, 30);
+    assert_eq!(times.count(), 0, "nothing timed before the start");
+    times.start();
+    let (after, took) = run(&s, 50, 1, 0x5eee);
+    assert_eq!(after, 50);
+    // The link thread counts an answer just after the socket takes it, so
+    // the client may read the last before it is counted.
+    assert!(turn_until(&s, 1_000, |_| times.count() >= 50), "{}", times.count());
+    assert_eq!(times.count(), 50, "each answered write timed once");
+    let longest = times.quantile(1_000_000);
+    assert!(longest > 0 && u128::from(longest) <= took.as_nanos() + 1_000, "{longest} ns within {took:?}");
+    let (more, _) = run(&s, 20, 8, 0x5eef);
+    assert_eq!(more, 20);
+    assert!(turn_until(&s, 1_000, |_| times.count() >= 70), "{}", times.count());
+    assert_eq!(times.count(), 70, "a window of 8: each still once");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }
