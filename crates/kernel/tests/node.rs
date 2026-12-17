@@ -721,6 +721,8 @@ struct W {
     slot: u16,
     /// The value is bytes, `[1, 2]`, not `value`.
     bytes: bool,
+    /// With `bytes`, this many bytes instead, when not 0.
+    pad: usize,
     value: i32,
     /// The row key's second step, after the partition.
     row: &'static str,
@@ -747,6 +749,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         marked: false,
         slot: 7,
         bytes: false,
+        pad: 0,
         value: 1,
         row: "r",
     }
@@ -784,7 +787,11 @@ impl W {
         match self.kind {
             AskKind::Write if self.mark => put_ask_mark(&mut out, self.slot),
             AskKind::Write => {
-                let value = if self.bytes { Value::Bytes(vec![1, 2]) } else { Value::Int(self.value) };
+                let value = match (self.bytes, self.pad) {
+                    (true, 0) => Value::Bytes(vec![1, 2]),
+                    (true, n) => Value::Bytes(vec![7; n]),
+                    _ => Value::Int(self.value),
+                };
                 put_value(&mut v, &value);
                 let path: Vec<Step<'_>> = self.field.iter().map(|f| Step::Text(f)).collect();
                 let guard = match self.guard {
@@ -1115,6 +1122,32 @@ fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
     assert_eq!(t.step(NodeIn::LinkDown { link: 1 }), []);
     assert_eq!(t.fact(0, Fact::Appended { index: 3, term: 1 }), []);
     assert_eq!(t.fact(0, Fact::Committed { index: 3 }), []);
+    t.done();
+}
+
+/// The leader's seal at 1 MiB under `Outside` (`links.4`'s batch half;
+/// spec/SHELL.md 2.6, "Before H4c's switch"): three writes of 400 KiB in
+/// one frame seal the first two mid-step, the batch goes out with the
+/// step's proposals, and its place comes later. The third waits in the
+/// open batch, not sealed at the step's end while the batch before waits
+/// (an `Outside` group's sealed batch waits until `Appended`), and goes
+/// once the first has its place.
+#[test]
+fn n_route_a_leader_under_outside_seals_mid_step_and_the_next_batch_waits_for_the_place() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    let big = |ask, number| W { bytes: true, pad: 400 << 10, ..w(ask, 0, number).plain() };
+    assert_eq!(t.send(1, &[big(0, 1), big(1, 2), big(2, 3)]), []);
+    let first = t.proposed();
+    assert_eq!(first.len(), 1, "one batch, the other waits for the place of the first");
+    let mut keys = Keys::new();
+    let read = wire::batch::read(&first[0].1, &mut keys).unwrap();
+    assert_eq!((read.count(), first[0].1.len() <= 1 << 20), (2, true));
+    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
+    let next = t.proposed();
+    assert_eq!(next.len(), 1, "the third goes once the first has its place");
+    assert_eq!(wire::batch::read(&next[0].1, &mut keys).unwrap().count(), 1);
     t.done();
 }
 

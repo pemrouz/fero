@@ -752,6 +752,9 @@ mod tests {
                 while a[i].has_ready() {
                     assert!(b[i].has_ready());
                     let mut rd = a[i].ready();
+                    // A message the host left in the kept list is dropped, not
+                    // carried into the next `Ready`.
+                    kept[i].messages.push(pb::Message { to: Some(99), ..Default::default() });
                     b[i].ready_into(&mut kept[i]);
                     assert_eq!(rd, kept[i], "round {round}, copy {}", i + 1);
                     readies += 1;

@@ -1779,6 +1779,28 @@ fn d27_links_4_off_bites() {
     bites("links.4", "d27_links_4_a_leader_seals_at_1_mib_and_steps_the_next_ask_into_the_next_batch");
 }
 
+/// D27b (`links.4`): a frame whose asks seal three batches in one step:
+/// five writes of 400 KiB and a small one make batches of two, two and two
+/// records, and every write is answered once, in order. The loop's place
+/// in the asks moves on by what each pass took (`from += at`).
+#[test]
+fn d27b_links_4_one_step_that_seals_three_batches_answers_each_write_once_in_order() {
+    let (mut t, _) = T::leader(dials());
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    let mut asks = Vec::new();
+    for n in 1..=5u64 {
+        asks.extend(big_write(n, &format!("r{n}"), KIB_400));
+    }
+    asks.extend(big_write(6, "r6", 10));
+    assert_eq!(client_write_bytes(&mut t, 7, &asks), []);
+    let batches = sealed(&t);
+    assert_eq!(batches.iter().map(|b| b.1).collect::<Vec<_>>(), [2, 2, 2], "{batches:?}");
+    assert!(batches.iter().all(|b| b.0 <= 1 << 20), "{batches:?}");
+    commit_to(&mut t, 4);
+    assert_eq!(answered(&t, 7), (1..=6).map(|n| (n, DONE)).collect::<Vec<_>>());
+}
+
 /// D28 (`links.4`; SHAPES question 27): a write more than any batch takes
 /// in is refused `too-large` at once, with no row. Off, it is taken and
 /// its batch passes the cap.

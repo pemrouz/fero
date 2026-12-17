@@ -278,7 +278,7 @@ pub(crate) fn read(
 
 #[cfg(test)]
 mod tests {
-    use super::{put, read, TRANSFER};
+    use super::{check, mark, put, read, TRANSFER};
     use alloc::vec;
     use alloc::vec::Vec;
     use raft::raftpb as pb;
@@ -350,6 +350,39 @@ mod tests {
         for m in &cases {
             assert_eq!(&again(m), m);
         }
+    }
+
+    /// One empty batch whose time is `time`: the same length as any other,
+    /// its own checksum.
+    fn batch(time: u64) -> Vec<u8> {
+        let mut b = Vec::new();
+        wire::batch::begin(&mut b);
+        let h = wire::batch::Head { resource: [7; 16], group: 1, term: 5, base: 1, time };
+        wire::batch::seal(&mut b, &h, 0).unwrap();
+        b
+    }
+
+    /// An `APPEND` frame that carries two different batches, with Raft's
+    /// own empty entry between them: each entry takes the mark of its own
+    /// bytes, in the order the batches came (`batch-checksum.1`).
+    #[test]
+    fn an_append_of_two_batches_gives_each_entry_the_mark_of_its_own_bytes() {
+        let (one, two) = (batch(1), batch(2));
+        let want = |b: &[u8]| wire::batch::read(b, &mut wire::Keys::new()).unwrap().checked();
+        assert_ne!(want(&one), want(&two), "the two marks differ");
+        let entries = vec![entry(5, 71, Some(&one)), entry(5, 72, None), entry(5, 73, Some(&two))];
+        let m = pb::Message { log_term: Some(5), index: Some(70), commit: Some(69), entries, ..msg(pb::MsgApp) };
+        let mut out = Vec::new();
+        assert!(put(&mut out, G, &m));
+        let w = Reader::new(&out).message().unwrap();
+        let mut marks = Vec::new();
+        assert!(check(w.verb, w.flags, w.body, (11, 22), &mut wire::Keys::new(), &mut marks));
+        assert_eq!(marks, [Some(want(&one)), Some(want(&two))]);
+        let (_, back) = read(w.verb, w.flags, w.body, &mut marks.iter()).unwrap();
+        let got: Vec<_> = back.entries.iter().map(|e| e.data.as_ref().and_then(mark)).collect();
+        assert_eq!(got, [Some(want(&one)), None, Some(want(&two))]);
+        assert_eq!(back.entries[0].data.as_deref(), Some(&one[..]));
+        assert_eq!(back.entries[2].data.as_deref(), Some(&two[..]));
     }
 
     #[test]
