@@ -29,8 +29,9 @@
 //! outside in the own stream"). An ask that comes in by the door's ask
 //! inputs and names [`OWN`] is left out ([`leave_out_own`]): a write
 //! where the judge walks a step's asks (`judge.rs`), a call in `calls.rs`.
-//! It is refused at once by the code that never ships
-//! (`judge::LEFT_OUT`), before the stream check, so it neither reads nor
+//! It is refused at once `forbidden` (`judge::FORBIDDEN`, since slice 1b's
+//! H6; before, the code that never ships, `judge::LEFT_OUT`), before the
+//! stream check, so it neither reads nor
 //! moves the stream's state. Else an outside ask numbered above a
 //! slot's sequence would make each later handed-in write to that slot a
 //! repeat, never logged, and one at the number of a handler's record would
@@ -69,7 +70,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::Ask;
-use crate::judge::{count, judged, LEFT_OUT};
+use crate::judge::{count, judged, FORBIDDEN};
 use crate::lead::UNKNOWN;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
@@ -234,13 +235,22 @@ impl Group {
 }
 
 /// Leaves out an ask from outside that names the own stream, a write or a
-/// call: refused at once by [`LEFT_OUT`], with no record and no change to
-/// the log end. Nothing of the stream is read, so the judgement's mark is
-/// 0. The world never sends one, so the path that calls this is cold.
+/// call: refused at once `forbidden` ([`FORBIDDEN`], since slice 1b's H6;
+/// before, [`crate::judge::LEFT_OUT`]), with no record and no change to the
+/// log end. Nothing of the stream is read, so the judgement's mark is 0.
+/// The world never sends one, so the path that calls this is cold.
 #[cold]
 pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
-    fx.answers.push(Answer { reply, copy, code: LEFT_OUT, version: None, current: None, skipped: false, server: None });
-    judged(fx, Verdict::Refused(LEFT_OUT), None, 0);
+    fx.answers.push(Answer {
+        reply,
+        copy,
+        code: FORBIDDEN,
+        version: None,
+        current: None,
+        skipped: false,
+        server: None,
+    });
+    judged(fx, Verdict::Refused(FORBIDDEN), None, 0);
 }
 
 /// The token of a hand-in with no running call: its link and ask number

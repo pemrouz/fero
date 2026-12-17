@@ -35,7 +35,7 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::judge::LEFT_OUT;
+use kernel::judge::FORBIDDEN;
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
@@ -1044,8 +1044,9 @@ fn a_loss_answers_unknown_for_each_handed_in_write_that_waits_then_for_each_call
 #[test]
 fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_write_still_passes() {
     // DESIGN 2.5, "An ask from outside in the own stream": only a
-    // hand-in's write is judged in stream 0.
-    let left_out = |ask: u64, copy: u64| (1, ask, copy, LEFT_OUT, None, None);
+    // hand-in's write is judged in stream 0; the others are answered
+    // `forbidden` (21) since slice 1b's H6.
+    let left_out = |ask: u64, copy: u64| (1, ask, copy, FORBIDDEN, None, None);
     let mut t = T::new(2);
     let c = t.running("y");
     let before = (t.whole_end(), t.rows());
@@ -1054,7 +1055,7 @@ fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_wr
     // which is 1: left out at once, before the stream check.
     assert_eq!(t.outside(0, 100, 0, 900, "z"), [left_out(900, 0)]);
     #[cfg(feature = "tally")]
-    assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)], "no stamp, and mark 0: no state is read");
+    assert_eq!(t.judged(), [(kernel::Verdict::Refused(FORBIDDEN), None, 0)], "no stamp, and mark 0: no state is read");
     assert!(t.hands().is_empty() && t.ends().is_empty() && t.waiting().is_empty());
     assert_eq!(t.end_of(P, 0), (0, vec![]), "stream 0's mark is as it was");
     assert_eq!((t.whole_end(), t.rows()), before, "the log end and the rows are as they were");
@@ -1079,7 +1080,7 @@ fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_wr
     for (ask, before) in [(901, 0), (902, 1)] {
         assert_eq!(t.outside(0, 2, before, ask, "z"), [left_out(ask, 0)]);
         #[cfg(feature = "tally")]
-        assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)]);
+        assert_eq!(t.judged(), [(kernel::Verdict::Refused(FORBIDDEN), None, 0)]);
     }
     // One right after the mark is left out too, so it takes no record's
     // place in the stream.
@@ -1090,7 +1091,7 @@ fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_wr
     let reply = Reply { link: 1, tag: 4, ask: 904, session: 9 };
     assert_eq!(t.call_in(0, 3, reply, P, "z"), [left_out(904, 2)]);
     #[cfg(feature = "tally")]
-    assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)]);
+    assert_eq!(t.judged(), [(kernel::Verdict::Refused(FORBIDDEN), None, 0)]);
     assert!(t.take().is_empty(), "no call goes up");
     assert_eq!(t.hand((1, 904), End::Goes, &[set(1, "z", 1)]), [(1, 904, 0, UNKNOWN, None, None)]);
     assert!(t.seal().is_empty(), "none of them left a record");

@@ -104,6 +104,12 @@ use crate::tally::size;
 /// item 6).
 pub const LEFT_OUT: u8 = 255;
 
+/// SHAPES 11.7's `forbidden` (21): an ask from outside that names a slot
+/// leader's own stream, a write or a call, the link's refusal name since
+/// slice 1b's H6 (spec/SHELL.md 2.2, "As built at H6"; 2.14), where it was
+/// [`LEFT_OUT`] (the kernel's design, 2.5).
+pub const FORBIDDEN: u8 = 21;
+
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
 /// `bad-shape`: since V5-50, a field write below bytes by a name
