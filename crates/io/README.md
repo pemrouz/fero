@@ -28,9 +28,9 @@ its start check alone, which refuses to start a server with
 | `src/lease.rs` | H3 | `Look`, a look at `lock` for another thread: whether it still names this process's file, by one `stat` call |
 | `src/disk.rs` | H3 | `write_at`, one positioned write that may be short |
 | `src/journal.rs` | H3 | the journal thread, one stream a process: Node's rows a buffer a step, in rounds of one positioned write each, a short write written again (`journal.6`), in buffer order (`.1`), a cut row before the entries it cuts for (`.7`), the cut row's last offset kept worked out from the batches; after a round with a row asking a flush, one `sync_data`, the look at the lock, and the durable mark, the last chain number written before the flush began (`.2`); a failed write or flush condemns the dir and posts no mark (`.12`); a buffer with no rows asking a flush flushes what came before it; the dials checked before any disk call (SHELL 2.3, 2.5) |
-| `src/segment.rs` | H3 | the segment maker: one spare kept, made at full size by `fallocate` and flushed with its folder (`.18`, `.11`), named `journal-<E>-<N>` only once its head is on disk; a full disk shows only there, as `disk-full` (71) |
-| `src/boot.rs` | H3 | boot: the refusals (a condemned dir, another dir's file, a version it cannot read, `.17`), every segment by epoch and name, a folder ended at the next folder's first chain number and a segment at the next one's name (`.4`), the newest read to where its chain stops (`.3`), a torn end cut (`.5`), each batch under its own checksum, the group check through cut rows (`.8`), every group after a bad row tainted (`.16`), each segment read flushed, and the rows handed back as tape kind 6's pieces |
-| `src/reader.rs` | H3 | the journal reader: a reopen's restore (`NodeOut.restores`) answered with every row up to its last chain number, read as boot reads, in pieces |
+| `src/segment.rs` | H3 | the segment maker: one spare kept, made at full size by `fallocate` and flushed with its folder (`.18`, `.11`), named `journal-<E>-<N>` only once its head is on disk, the folder flushed after the rename at a site of its own; a full disk shows only there, as `disk-full` (71); at a clean stop the spare is removed and the folder flushed |
+| `src/boot.rs` | H3 | boot: the refusals (a condemned dir, another dir's file, a version it cannot read, `.17`), every segment by epoch and name, a folder ended at the next folder's first chain number and a segment at the next one's name (`.4`), the newest read to where its chain stops (`.3`), a torn end cut (`.5`), but a bad row with a whole row of a later chain number after it, found by a look past it in reach of the least row, tainted (`.16`), each batch under its own checksum, the group check through cut rows (`.8`), every group after a bad row tainted (`.16`), each segment read flushed, and the rows handed back as tape kind 6's pieces |
+| `src/reader.rs` | H3 | the journal reader: a reopen's restore (`NodeOut.restores`) answered with every row up to its last chain number, read as boot reads, each batch checked, in pieces |
 
 ## Its gates
 
@@ -56,11 +56,17 @@ its start check alone, which refuses to start a server with
   children racing for a stale lock and a stale marker, never two holding
   at once.
 - Since H3, `cargo test --release -p io` also runs the journal table,
-  `tests/journal.rs`, and the boot table, `tests/boot.rs` (SHELL 5.3: 11
-  and 10 rows in `tests/common/jrows.rs`, each a machine of `FaultDisk`
+  `tests/journal.rs`, and the boot table, `tests/boot.rs` (SHELL 5.3: 18
+  and 11 rows in `tests/common/jrows.rs`, each a machine of `FaultDisk`
   processes, its lives sharing what was flushed, in `tests/common/jr.rs`,
   with a failed flush, a short write, a disk with so much room and a power
-  cut across lives); the bite with each `journal.*` id; `tests/restore.rs`,
+  cut across lives that stops every process of the machine and may keep a
+  torn prefix or leave a zeroed hole of what was not flushed); the
+  power-cut sweep, `power_cut_at_every_call`, a heavy row of the journal
+  table that cuts the power before and after each disk call of one
+  scenario (about 680 runs, about 13 s on the cloud box,
+  `IO_SWEEP_SHOW=1` prints its counts); the bite with each `journal.*` id,
+  the sweep only for the ids that name it; `tests/restore.rs`,
   an `Inside` Node over the journal thread whose reopen's restore the
   journal reader answers; and `tests/crash.rs`, a child process writing the
   journal on the real disk, killed by `SIGKILL` at a drawn mark, then
