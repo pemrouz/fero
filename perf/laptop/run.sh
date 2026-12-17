@@ -284,7 +284,7 @@ p4() {
 # Each rival runs alone: no other server of the rivals, and no fero server.
 alone() {
   others=$(pgrep -a -x 'redis-server|nats-server|etcd' || true)
-  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)|world/run\.ts|kernel-vs-best' || true)"
+  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)|node .*world/run\.ts|kernel-vs-best/run\.sh|release/kernel-vs-best( |$)' || true)"
   [ -z "$others" ] || die "another server or bench is running; stop it and start again:
 $others"
 }
