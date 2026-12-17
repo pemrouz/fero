@@ -48,6 +48,13 @@
 //! - `bin/bare.rs`, one server with a stand-in main thread, and
 //!   `bin/load.rs`.
 //!
+//! Step H7, the recorder in the shell (SHELL 2.9, "As built at H7"):
+//! - `tape`: the tape writer thread, its files, roll and window, what each
+//!   life's Node was made with (`node-<E>`), and a dir read back as a
+//!   trace;
+//! - `kthread`'s hand-off to the writer and its catch of a kernel fault
+//!   (`input-recorder.5`); `server`'s panic hook.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.

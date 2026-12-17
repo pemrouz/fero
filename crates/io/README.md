@@ -45,6 +45,10 @@ its start check alone, which refuses to start a server with
 | `src/load.rs` | H6 | a client of one session over real sockets: writes numbered in each slot's stream, a window in flight, a rate, a share of calls, rows in one partition or each in its own (`spread`); a write told "not now" sent again after its wait, `moved` followed, every open write sent again on the next server when a link ends |
 | `src/bin/bare.rs` | H6 | one server and the stand-in main thread, for `three.rs` and the hop; its lines say when it is up, when a copy starts or stops leading, its applied indexes, the hop's buckets and the counted block at its stop; test switches from the environment: the duty's plant, a slow flush, a short lease, the hop, the listen call |
 | `src/bin/load.rs` | H6 | `load`'s client for a set time, printing what it was answered |
+| `src/tape.rs` | H7 | the tape writer thread (SHELL 2.9, "As built at H7"): buffers of 64 KiB or more handed by the kernel thread through a bounded queue it never waits on, each written whole by one positioned write behind the file's header, files `tape-<E>-<n>` named by their first event and rolled at 64 MiB, this life's files kept to a window of 1 GiB, never flushed, the buffers handed back emptied; a failed write ends the tape and counts the bytes let go; `Made`, the `node-<E>` line of what each life's Node was made with; `Trace`, a dir read back as a trace (each life's tape files joined and checked, its `node-<E>`, each folder's journal rows in chain order) |
+| `src/kthread.rs` | H7 | the hand-off to the tape writer after each step, its outbox a fourth cause of the ask inbox's pause; the last digest at a clean stop; Node stepped inside `catch_unwind`, and on a fault every buffer written, the faulting input last, before the halt `Fault` (`input-recorder.5`) |
+| `src/server.rs` | H7 | the tape writer started with the other threads and stopped last; `node-<E>` written before the kernel thread starts; `panic_hook()`, which aborts on a panic on any thread but the kernel thread; the halt `Fault` written and aborted on; a call's wait parks 10 ms at most at a time, so a caller sees a kernel thread that ended |
+| `src/bin/bare.rs` | H7 | the panic hook installed first; `FERO_BARE_FAULT=<path>`, R11's plant: once the file is there, a fresh point of a resource never opened; the stop line's fourth pause number (the tape) and `tape-lost <bytes>` |
 
 ## Its gates
 
@@ -112,6 +116,15 @@ its start check alone, which refuses to start a server with
   ignored in the suite. The thread hop's timed run is
   [perf/hop/run.sh](../../perf/hop/run.sh) (SHELL 2.8): run it alone under
   the box's timing lock; its numbers are provisional (V5-41).
+- Since H7, `cargo test --release -p io` also runs `tests/tape.rs`, the
+  tape writer's table (7 rows on `FaultDisk`), the tape checks of
+  `tests/server.rs`'s two lives, R11's row (`input-recorder.5`'s bite in
+  `tests/plants.rs`), and `tests/recorder.rs` (SHELL 2.9, "As built at
+  H7"; about 10 s): a server of one's lives replayed through `sim`'s loop
+  (`sim` is a test dependency only), pick 16's wait, the split-socket test
+  (red with `input-recorder.2` off), and three `bare` processes with group
+  0's leader faulted, every life replayed. Its tests run one at a time: a
+  replay sets the rule switches for the whole process.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
