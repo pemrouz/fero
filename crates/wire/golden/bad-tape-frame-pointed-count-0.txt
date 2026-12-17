@@ -1,0 +1,6 @@
+= {"form":"tape-event","refused":"EmptyPointer"}
+01                       # SHAPES 10.4 field 1 kind: 1, frame received (11.10)
+17                       # SHAPES 10.4 field 2 length: varint, 23 bytes of body
+07 00 00 80              # SHAPES 10.4 body: link u32, 7 with bit 31 set: the pointer form
+00                       # SHAPES 10.4 body: the list: its count varint, 0, refused: at least 1
+f5 01 00 00 06 00 00 00 aa bb cc dd 03 00 00 00 00 00  # SHAPES 10.4 body: a frame of one 6-byte message

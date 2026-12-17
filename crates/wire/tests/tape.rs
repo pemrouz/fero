@@ -53,6 +53,18 @@ const G_BACK: Group = Group { resource: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 
 const PING: &[u8] =
     &[0xf5, 0x01, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00];
 
+/// `tape-frame-pointed`'s frame, its two batches left out: the header and
+/// an `APPEND`'s head as the whole frame has them, then its fields, its
+/// count and each entry's term and type (SHAPES 7.1, 7.4).
+const POINTED_FRAME: &[u8] = &[
+    0xf5, 0x01, 0x00, 0x00, 0xc9, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc3, 0x00, 0x00, 0x00, 0x01,
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x05,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+];
+
 /// A pointer that names no batch, inside a Raft fact.
 const NONE: Pointer = Pointer { first: 0, count: 0 };
 
@@ -75,6 +87,16 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-frame-short", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-frame-long", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-frame-no-header", BadEvent(Bad::NotOneFrame)),
+    // The pointer form (since step H4c): two batches left out, rows 40
+    // and 43, from one APPEND of two type 1 entries of empty batches.
+    (
+        "tape-frame-pointed",
+        Case::Event(Event::Pointed { link: 7, count: 2, rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3], frame: POINTED_FRAME }),
+    ),
+    ("bad-tape-frame-pointed-count-0", BadEvent(Bad::EmptyPointer)),
+    ("bad-tape-frame-pointed-step-0", BadEvent(Bad::EmptyPointer)),
+    ("bad-tape-frame-pointed-long", BadEvent(Bad::NotOneFrame)),
+    ("bad-tape-frame-pointed-no-header", BadEvent(Bad::NotOneFrame)),
     ("tape-pointer", Case::Event(Event::Pointer(Pointer { first: 40, count: 3 }))),
     ("bad-tape-pointer-zero", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-pointer-wraps", BadEvent(Bad::TooBig)),
@@ -386,6 +408,13 @@ mod json {
             Event::Frame { link, frame } => {
                 format!("{{\"kind\":\"frame\",\"link\":{},\"frame\":{}}}", num(link), hex(frame))
             }
+            Event::Pointed { link, count, rows, frame } => format!(
+                "{{\"kind\":\"pointed\",\"link\":{},\"count\":{},\"rows\":{},\"frame\":{}}}",
+                num(link),
+                num(count),
+                hex(rows),
+                hex(frame)
+            ),
             Event::Pointer(p) => format!("{{\"kind\":\"pointer\",\"pointer\":{}}}", pointer(p)),
             Event::Tick { steady_ns, wall_ms } => {
                 format!("{{\"kind\":\"tick\",\"steady_ns\":{},\"wall_ms\":{}}}", num(steady_ns), num(wall_ms))
@@ -611,7 +640,10 @@ fn one_of_each() -> Vec<Event<'static>> {
     let one = Pointer { first: 1 << 40, count: 1 };
     let g = Group { resource: MEMBER, group: 0xfffe };
     vec![
-        Event::Frame { link: u32::MAX, frame: PING },
+        // A frame received has bit 31 of its link clear; the pointer form
+        // names the link with it clear too, and the tape sets it.
+        Event::Frame { link: tape::POINTED - 1, frame: PING },
+        Event::Pointed { link: tape::POINTED - 1, count: 2, rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3], frame: POINTED_FRAME },
         Event::Pointer(p),
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
@@ -1050,4 +1082,74 @@ fn a_read_back_s_rows_are_written_and_walked_as_chain_numbers() {
     let mut bytes = Vec::new();
     put_event(&mut bytes, &e);
     assert_eq!(Reader::new(&bytes).tape_event(), Ok(e));
+}
+
+/// A frame of an `APPEND` of a batch, Raft's own entry and a batch, an
+/// `APPENDED`, then an `APPEND` of one batch: whole, read strictly.
+fn member_frame() -> (Vec<u8>, Vec<Vec<u8>>) {
+    use wire::raft::{self, AppendHead, Appended, Head, Kind};
+    let batch = |len: u32, fill: u8| {
+        let mut b = len.to_le_bytes().to_vec();
+        b.resize(usize::try_from(len).unwrap(), fill);
+        b
+    };
+    let batches = vec![batch(60, 1), batch(300, 2), batch(55, 3)];
+    let head = Head { group: Group { resource: MEMBER, group: 1 }, from: 2, to: 1, term: 5 };
+    let fields = AppendHead { head, prev_term: 5, prev_index: 9, commit: 9, kind: Kind::Entries, context: None };
+    let mut f = Vec::new();
+    wire::frame::begin(&mut f);
+    let at = raft::begin_append(&mut f, &fields, 3);
+    raft::put_entry(&mut f, 5, Some(&batches[0]));
+    raft::put_entry(&mut f, 5, None);
+    raft::put_entry(&mut f, 5, Some(&batches[1]));
+    raft::end_append(&mut f, at, &fields).unwrap();
+    let a =
+        Appended { head, index: 9, hint_index: 0, hint_term: 0, kind: Kind::Entries, refused: false, context: None };
+    raft::put_appended(&mut f, &a).unwrap();
+    let next = AppendHead { prev_index: 12, ..fields };
+    let at = raft::begin_append(&mut f, &next, 1);
+    raft::put_entry(&mut f, 5, Some(&batches[2]));
+    raft::end_append(&mut f, at, &next).unwrap();
+    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    wire::frame::read(&f, wire::frame::CAP).unwrap();
+    (f, batches)
+}
+
+#[test]
+fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
+    let (whole, batches) = member_frame();
+    let mut left = Vec::new();
+    assert_eq!(tape::leave_out(&whole, &mut left), 3, "three batches, Raft's own entry has none");
+    let gone: usize = batches.iter().map(Vec::len).sum();
+    assert_eq!(left.len() + gone, whole.len());
+    // Rows 40, 41 and 300 hold the three batches.
+    let chains = [40, 41, 300];
+    let mut rows = Vec::new();
+    tape::put_chains(&mut rows, &chains);
+    let e = Event::Pointed { link: 4, count: 3, rows: &rows, frame: &left };
+    let mut out = Vec::new();
+    put_event(&mut out, &e);
+    // The kind, a two-byte length, then the link with bit 31 set.
+    assert_eq!(out[3..7], (4 | tape::POINTED).to_le_bytes(), "bit 31 marks the form on the tape");
+    let mut r = Reader::new(&out);
+    let read = r.tape_event().unwrap();
+    assert_eq!(read, e);
+    let batch_of = |c: u64| chains.iter().position(|&x| x == c).map(|k| batches[k].as_slice());
+    let mut again = Vec::new();
+    tape::put_back(&left, &rows, batch_of, &mut again).unwrap();
+    assert_eq!(again, whole);
+    // A row that holds another batch of another length, a missing row, or
+    // a row too many, is refused.
+    let short = |c: u64| if c == 41 { Some(batches[2].as_slice()) } else { batch_of(c) };
+    let mut x = Vec::new();
+    assert_eq!(tape::put_back(&left, &rows, short, &mut x), Err(Bad::NotOneFrame));
+    let none = |c: u64| if c == 300 { None } else { batch_of(c) };
+    assert_eq!(tape::put_back(&left, &rows, none, &mut Vec::new()), Err(Bad::NotOneFrame));
+    let mut more = Vec::new();
+    tape::put_chains(&mut more, &[40, 41, 300, 301]);
+    assert_eq!(tape::put_back(&left, &more, batch_of, &mut Vec::new()), Err(Bad::NotOneFrame));
+    // A frame with no APPEND leaves nothing out, and is put back as it was.
+    let mut ping = Vec::new();
+    assert_eq!(tape::leave_out(PING, &mut ping), 0);
+    assert_eq!(ping, PING);
 }

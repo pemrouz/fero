@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"NotOneFrame"}
+01                       # SHAPES 10.4 field 1 kind: 1, frame received (11.10)
+1f                       # SHAPES 10.4 field 2 length: varint, 31 bytes of body
+07 00 00 80              # SHAPES 10.4 body: link u32, 7 with bit 31 set: the pointer form
+01                       # SHAPES 10.4 body: the list: its count varint, 1
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: the list: the first chain number u64, 40
+f5 01 00 00 06 00 00 00 aa bb cc dd 03 00 00 00 00 00  # SHAPES 10.4 body: a frame whose length, 6, leaves no room for a 55-byte batch left out, refused
