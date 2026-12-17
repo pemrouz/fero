@@ -1212,6 +1212,13 @@ impl Node {
         self.drive.as_ref()?.view((id, group))
     }
 
+    /// Under `Inside`, every copy up, by its group's resource id and
+    /// number, in that order, each as [`Node::copy`] gives it. A view, for
+    /// tests and replays (spec/SHELL.md 5.1, as built at H4c).
+    pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
+        self.drive.iter().flat_map(|d| d.views())
+    }
+
     /// A group of an open resource, by the resource's number. A view, for
     /// tests and the world's monitors.
     #[must_use]

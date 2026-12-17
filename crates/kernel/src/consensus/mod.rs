@@ -817,6 +817,12 @@ impl Drive {
         })
     }
 
+    /// Every copy as [`Drive::view`] gives it, in key order: a view for
+    /// tests and replays.
+    pub(crate) fn views(&self) -> impl Iterator<Item = (Key, CopyView)> + '_ {
+        self.copies.keys().filter_map(|k| self.view(*k).map(|v| (*k, v)))
+    }
+
     /// A batch Node sealed for a group: Raft takes it, or drops it, which
     /// Node hears as `Dropped` with Raft's transfer target and the tail
     /// past the applied index.
