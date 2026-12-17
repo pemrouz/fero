@@ -7,14 +7,17 @@
 //! journal's first to the chain number Node asks, given once the durable
 //! mark has reached it: as boot read them, then this life's own, in tape
 //! kind 6's pieces, the last marked. Node takes the rows of the resource it
-//! restores and passes over the rest.
+//! restores and passes over the rest. Each entry's batch is checked under
+//! its own checksum, as boot checks it: a row head's checksum does not
+//! cover the batch, and this life's own segments were never read before
+//! (SHELL 2.5, "H3's review fixes").
 
 use std::io;
 
 use kernel::Restore;
 use wire::Reader;
 
-use crate::boot::{node_row, pieces, read_whole, Booted, Piece, Span};
+use crate::boot::{node_row, pieces, read_whole, whole, Booted, Piece, Span};
 use crate::dir::{chain_of, Files, Retired};
 use crate::segment::HEAD;
 
@@ -46,7 +49,7 @@ impl JournalReader {
     ///
     /// # Errors
     /// The disk's error; `InvalidData` when a row the mark covers does not
-    /// read.
+    /// read, or its batch fails its checksum.
     pub fn restore(&self, r: &Restore, mark: u64) -> io::Result<Vec<Piece>> {
         assert!(
             r.last <= mark,
@@ -100,7 +103,7 @@ fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<kernel::Row>) -> io::Re
     let mut next = from;
     while next <= to {
         match r.journal_row() {
-            Ok(row) if row.chain == next => {
+            Ok(row) if row.chain == next && whole(&row) => {
                 rows.push(node_row(&row).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?);
                 next += 1;
             }

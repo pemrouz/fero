@@ -300,10 +300,11 @@ fn read_segment(seg: &Found, from: u64, end: Option<u64>, later: &[Found], read:
     next
 }
 
-/// Whether a row boot read is whole: an entry's batch under its own
-/// checksum too (SHAPES 6.3: every byte boot trusts sits under one), so a
-/// row torn inside its batch ends the chain as a torn head does.
-fn whole(row: &WireRow<'_>) -> bool {
+/// Whether a row boot or the reader read is whole: an entry's batch under
+/// its own checksum too (SHAPES 6.3: every byte boot trusts sits under
+/// one), so a row torn inside its batch ends the chain as a torn head
+/// does.
+pub(crate) fn whole(row: &WireRow<'_>) -> bool {
     row.entry().and_then(|e| e.batch).is_none_or(|b| wire::batch::check(b).is_ok())
 }
 

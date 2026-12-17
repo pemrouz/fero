@@ -370,3 +370,31 @@ fn a_restore_reads_only_to_its_last() {
     }
     j.stop();
 }
+
+/// The restore checks each entry's batch under its own checksum, as boot
+/// does (spec/SHELL.md 2.5, "H3's review fixes"): this life's own
+/// segments were never read before, and a row head's checksum does not
+/// cover its batch. A byte of an own row's batch flipped on disk, after
+/// its mark: the restore that reaches it gives `InvalidData`.
+#[test]
+fn a_restore_checks_each_batch() {
+    let mut m = Machine::new();
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let (rows, mark) = three_resources(&j, &mut Rows::from(b.start.next), 2);
+    let r = Restore { resource: GA.resource, last: rows[1].chain };
+    assert!(reader.restore(&r, mark).is_ok(), "the restore before the flip");
+    let seg = life.folder().join(format!("journal-{}-{}", life.epoch(), rows[0].chain));
+    let mut bytes = std::fs::read(&seg).unwrap();
+    // The segment's head, the row's head, its entry's 17 bytes, then the
+    // batch.
+    let at = usize::try_from(::io::segment::HEAD).unwrap() + 40 + 17 + 10;
+    bytes[at] ^= 0x5a;
+    std::fs::write(&seg, bytes).unwrap();
+    let e = reader.restore(&r, mark).expect_err("a restore over a batch that fails its checksum");
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    j.stop();
+}
