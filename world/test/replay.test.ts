@@ -86,6 +86,16 @@ test('the fault seed made again: one server faults at its last input with the ru
   assert.equal(c.line, readFileSync(path.join(kept, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
 })
 
+// Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: the first batch a restore on
+// server 1 applies, of a row no earlier input of its handed Node, goes bad, so the faulting
+// replay's last input is a boot piece (kind 6). Seed 2 is the first from 1 with such a restore.
+test('the fault seed under Inside: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
+  const c = await faultSeed(module, null, { config: 'disk', seed: 2, server: 1 })
+  assert.equal(c.red, null, c.red ?? '')
+  assert.match(c.text, /^batch-checksum\.1: /)
+  assert.match(c.line, /server 1 fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: /)
+})
+
 test('run.txt: written and read back; a line of another form is refused; a trace without one is not replayed', (t) => {
   const run = { config: 'methods' as const, seed: 7n, every: null, ringCap: 1, ruleOff: 'input-recorder.1', rot: 2 }
   assert.equal(runText(run), 'config methods seed 7 every off ring-cap 1 rule-off input-recorder.1 rot 2')

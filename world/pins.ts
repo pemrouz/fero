@@ -85,9 +85,16 @@ const tot = (c: ServerCount, ...ks: string[]): Tot => ks.reduce((a, k) => { cons
 export const askBytes = (c: ServerCount): number => tot(c, '1 ask').bytes
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
-/** The mean bytes of the events that hold batches by reference: kinds 18 and 21. NaN when a server has none. */
+/**
+ * The kinds of the events that hold batches by reference: Raft facts (18) and log reads (21) under
+ * `Outside`; under `Inside` (spec/SHELL.md 5.1, as built at H4c) boot pieces (6) and log reads,
+ * read-backs among them.
+ */
+export const REF_KINDS = ['6', '18', '21'] as const
+
+/** The mean bytes of the events that hold batches by reference (`REF_KINDS`). NaN when a server has none. */
 export const refMean = (c: readonly ServerCount[]): number => {
-  const t = c.reduce((a, s) => { const x = tot(s, '18', '21'); return { n: a.n + x.n, bytes: a.bytes + x.bytes } }, { n: 0, bytes: 0 })
+  const t = c.reduce((a, s) => { const x = tot(s, ...REF_KINDS); return { n: a.n + x.n, bytes: a.bytes + x.bytes } }, { n: 0, bytes: 0 })
   return t.n === 0 ? NaN : t.bytes / t.n
 }
 const refMeanOf = (s: ServerCount): number => refMean([s])
@@ -110,7 +117,7 @@ export const bars = (a: readonly ServerCount[], b: readonly ServerCount[]): Bar[
   out.push({
     name: 'B1',
     met: less(all[0], all[1]) && d1.every(([x, y]) => Number.isNaN(x) || Number.isNaN(y) || less(x, y)),
-    text: `mean bytes of a kind 18 or 21 event: ${f1(all[0])} then ${f1(all[1])}; by server ${d1.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}`,
+    text: `mean bytes of a kind ${REF_KINDS.join(', ')} event: ${f1(all[0])} then ${f1(all[1])}; by server ${d1.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}`,
   })
   const r = [...a.keys()].map((k) => [restBytes(a[k] as ServerCount) / (a[k] as ServerCount).inputs, restBytes(b[k] as ServerCount) / (b[k] as ServerCount).inputs] as const)
   out.push({ name: 'B2', met: r.every(([x, y]) => less(x, y)), text: `tape bytes outside the ask frames, an input: ${r.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}` })
@@ -159,7 +166,7 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
 /** One run's kept numbers: a seed at a size with a listener. */
 interface Run { seed: number, bytes: number, listen: string, line: string, ms: number, servers: ServerCount[], late: { first: Phase, second: Phase } | null }
 
-const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '18': 'Raft facts', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
+const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '18': 'Raft facts', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
 
 const share = (x: number, of: number): string => `${f1(100 * x / of)} %`
 

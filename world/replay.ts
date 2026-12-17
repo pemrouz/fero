@@ -11,8 +11,9 @@
 //       makes the fault seed again in this tree (`base` seed 1, one batch gone bad on server 1's
 //       disk) and holds 2.5's test: the run is red by a trap naming `batch-checksum.1`; exactly
 //       one server's replay faults, with the run's text, at its last tape's last input, a Raft
-//       fact with no digest after it; every other replay is the same. Ends `ok replay fault: ...`,
-//       or `FAIL replay fault: ...`. With `--keep` the trace is written there, with `want.txt`.
+//       fact (under `Inside`, a boot piece) with no digest after it; every other replay is the
+//       same. Ends `ok replay fault: ...`, or `FAIL replay fault: ...`. With `--keep` the trace is
+//       written there, with `want.txt`.
 //   RULE_OFF=<id>:rust node world/replay.ts --fault --plant
 //       the same with a rule off in the Rust half: ends `ok plant <id>: red, ...` when the check
 //       is red, `FAIL plant <id>: ...` when it stays green.
@@ -28,7 +29,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Red, Runner, readArgs } from './run.ts'
 import { type SeedTrace, type ServerTrace, events, layout, panicText, readTrace, replayServer, writeTrace, HEADER, faultText } from './tape.ts'
-import { PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { type ConfigName, PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
 import { type Draws, replayCalls, worldTables } from './calls.ts'
 import { install, worldOn } from '../client/src/world.ts'
 
@@ -37,7 +38,8 @@ export const SEEDS = path.join(ROOT, 'world', 'seeds')
 /** The fault seed: its configuration, its seed and the server whose disk goes bad. */
 export const FAULT = { config: 'base', seed: 1, server: 1 } as const
 /** A digest's tape kind, and a Raft fact's (SHAPES 11.10). */
-const DIGEST = 17, RAFT = 18
+/** Under `Inside` (spec/SHELL.md 5.1, as built at H4c) a restore's batches come in boot pieces (kind 6), not Raft facts. */
+const DIGEST = 17, RAFT = 18, BOOT = 6
 
 /** One trace's replay line: each server's result, in server order. */
 export const replayTrace = (module: WasmModule, trace: SeedTrace): string => {
@@ -87,21 +89,26 @@ const replayFolders = (module: WasmModule, folders: readonly string[]): number =
 /** What the fault seed's check found: its red text, or null when it holds; the trace and its replay line. */
 export interface FaultCheck { red: string | null, text: string, trace: SeedTrace | null, line: string }
 
+/** Where a fault seed is made: its configuration, its seed and the server whose disk goes bad. */
+export interface FaultAt { readonly config: ConfigName, readonly seed: number, readonly server: number }
+
 /**
  * Makes the fault seed in this tree and holds 2.5's test (see the head of this file). With `off`,
- * that rule is switched off in the run, as a plant.
+ * that rule is switched off in the run, as a plant. `at` is the fault seed's, unless a test names
+ * another (under `Inside`, spec/SHELL.md 5.1, as built at H4c, the first batch a restore on its
+ * server applies goes bad).
  */
-export const faultSeed = async (module: WasmModule, off: string | null): Promise<FaultCheck> => {
+export const faultSeed = async (module: WasmModule, off: string | null, at: FaultAt = FAULT): Promise<FaultCheck> => {
   const env = off === null ? {} : { RULE_OFF: off }
-  const args = off === null ? ['--config', FAULT.config, '--seeds', `${FAULT.seed}..${FAULT.seed}`] : ['--plant', FAULT.config, '--seeds', `${FAULT.seed}..${FAULT.seed}`]
+  const args = off === null ? ['--config', at.config, '--seeds', `${at.seed}..${at.seed}`] : ['--plant', at.config, '--seeds', `${at.seed}..${at.seed}`]
   const r = new Runner(module, readArgs(args, env))
   let red: Red
   try {
     await r.load()
-    r.sim.rot(FAULT.config, FAULT.server)
+    r.sim.rot(at.config, at.server)
     if (off !== null) r.plant(true)
     try {
-      await r.seed(FAULT.config, FAULT.seed)
+      await r.seed(at.config, at.seed)
       return { red: 'the seed did not fault', text: '', trace: null, line: '' }
     } catch (e) {
       if (!(e instanceof Red)) throw e
@@ -140,7 +147,7 @@ export const faultSeed = async (module: WasmModule, off: string | null): Promise
   const last = tapes[tapes.length - 1] as Uint8Array
   const ev = events(last)
   const kind = ev[ev.length - 1]?.kind ?? 0
-  if (kind === DIGEST || kind !== RAFT) return out(`server ${f.s}'s last tape does not end in a Raft fact with no digest after it`)
+  if (kind !== RAFT && kind !== BOOT) return out(`server ${f.s}'s last tape does not end in a Raft fact or a boot piece with no digest after it`)
   const inputs = ev.filter((e) => e.kind !== DIGEST).length
   const want = faultText({ life: tapes.length, input: inputs, event: ev.length - 1, kind }, text)
   if (f.text !== want) return out(`server ${f.s}'s replay is not the fault at its last input: ${f.text} / want ${want}`)

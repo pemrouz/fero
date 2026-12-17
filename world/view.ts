@@ -7,7 +7,8 @@
 // each line call gave the main thread. The hops: the call (the client's `invoke` line, or the
 // hand-in of a server's own ask); each copy of its ask arriving (a frame on a client's link, a
 // forward on a member's link, or the hand-in); each batch proposed that holds it (sealed); the
-// leader's `appended` fact at its index; each copy's commit and apply of that index; the
+// leader's `appended` fact at its index; each copy's commit and apply of that index (under
+// `Inside`, where no tape holds a Raft fact, read from the sent view: what the copies did); the
 // `ANSWER` on its latest copy's link to that copy's ask number, then the history's `ok`; each
 // other client's `DELTA` (or picture) and callback; and, where a deriver runs, its take, its
 // marked write, that write's record and its answer. A write is named by its resource, stream,
@@ -28,7 +29,7 @@ import path from 'node:path'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
-import { ANSWER, ASK, DELTA, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
+import { ANSWER, ASK, DELTA, HEAD, MESSAGE_HEAD, type Message, REPAIRED, SNAP, SUB, VOTE, readFrame } from '../client/src/codec/frame.ts'
 import { PARTITION, WHOLE, readDelta, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readHello } from '../client/src/codec/link.ts'
 import { Reader } from '../client/src/codec/num.ts'
@@ -44,8 +45,12 @@ const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17, RAF
 const APPENDED = 1, COMMITTED = 2, APPLY = 3
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
-/** A sent view's records (`sim::replay::replay_sent`). */
-const SENT_FRAME = 1, SENT_BATCH = 2
+/**
+ * A sent view's records (`sim::replay::replay_sent`). Under `Inside` (spec/SHELL.md 5.1, as built at
+ * H4c) no tape holds a Raft fact: the replay gives what the copies did instead, each its fact's
+ * name: a leader's own entry (`Appended`), a commit index risen, an entry with a batch applied.
+ */
+const SENT_FRAME = 1, SENT_BATCH = 2, SENT_APPENDED = 3, SENT_COMMITTED = 4, SENT_APPLY = 5
 /** A local link inside Node has bit 31 set (server/DESIGN.md 2.10), so it is never a socket's. */
 const LOCAL = 2 ** 31
 /** A deriver reader's stream, bit 63 (SHAPES 5.2 field 5); its source slot is in bits 0 to 11. */
@@ -101,6 +106,24 @@ export interface Write {
   readonly told: Line | null
   /** An own write of a life's lease, to `#sessions` (since the server's S5b); absent for a client's. */
   readonly lease?: boolean
+}
+
+/**
+ * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
+ * own Raft verbs (under `Inside`, spec/SHELL.md 5.1, as built at H4c), which the client's reader
+ * does not read, gives its other messages, each walked by its head.
+ */
+const messagesOf = (frame: Uint8Array): Message[] => {
+  const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
+  const out: Message[] = []
+  let raft = false
+  for (let at = HEAD; at + MESSAGE_HEAD <= frame.length;) {
+    const verb = frame[at] as number, len = v.getUint32(at + 2, true)
+    if (verb >= VOTE && verb <= REPAIRED) raft = true
+    else out.push({ verb, flags: frame[at + 1] as number, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len) })
+    at += MESSAGE_HEAD + len
+  }
+  return raft ? out : readFrame(frame).messages
 }
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
@@ -225,7 +248,7 @@ export class Trace {
         } else if (ev.kind === FRAME) {
           const link = r.u32()
           const via = roles.get(link) === 'client' ? 'client' : 'member'
-          for (const m of readFrame(ev.body.subarray(4)).messages) {
+          for (const m of messagesOf(ev.body.subarray(4))) {
             if (m.verb === ASK) this.#ask(at, link, via, readAsk(m.flags, m.body), raw)
             else if (m.verb === SUB) {
               const sb = readSub(m.body)
@@ -334,12 +357,24 @@ export class Trace {
           if (r !== null) push(this.seals, r.id, { ...at, group, key, index: 0 })
         }
         i += 27 + len
+      } else if (kind === SENT_APPENDED || kind === SENT_COMMITTED || kind === SENT_APPLY) {
+        const group = `${hex(v.subarray(i + 5, i + 21))}:${dv.getUint16(i + 21, true)}`
+        const index = Number(dv.getBigUint64(i + 23, true))
+        if (kind === SENT_APPENDED) this.appended.push({ ...at, group, index })
+        else if (kind === SENT_COMMITTED) this.commits.push({ ...at, group, index })
+        if (kind !== SENT_APPLY) {
+          i += 31
+          continue
+        }
+        const len = dv.getUint32(i + 31, true)
+        this.#apply(at, group, index, v.subarray(i + 35, i + 35 + len))
+        i += 35 + len
       } else throw new Error(`view: a sent view's record of kind ${kind}`)
     }
   }
 
   #frame(at: At, link: number, bytes: Uint8Array): void {
-    for (const m of readFrame(bytes).messages) {
+    for (const m of messagesOf(bytes)) {
       if (m.verb === ANSWER) {
         const a = readAnswer(m.flags, m.body)
         this.answers.push(answered(at, link, a))
@@ -501,7 +536,8 @@ export const follow = (tr: Trace, w: Write): Path => {
   if (p !== undefined) {
     for (const a of applies) {
       if (commits.some((c) => c.s === a.s && c.l === a.l)) continue
-      const c = tr.commits.find((f) => f.s === a.s && f.l === a.l && f.group === p.group && f.index >= p.index && f.n < a.n)
+      // Under `Inside` a commit and its apply come in one input; under `Outside` never.
+      const c = tr.commits.find((f) => f.s === a.s && f.l === a.l && f.group === p.group && f.index >= p.index && f.n <= a.n)
       if (c !== undefined) commits.push(c)
     }
   }
