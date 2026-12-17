@@ -688,9 +688,15 @@ fn a_clients_hello_and_ask_in_one_frame_go_up_in_order() -> Result<(), String> {
     check!(read_frame(&mut c).ok() == Some(f.clone()), "the client did not read the frame");
     let len = u64::try_from(f.len()).unwrap();
     check!(side.until(WAIT_MS, |s| s.sent.get(&link) == Some(&len)), "sent {:?}, not {len}", side.sent);
+    // Two outside asks in stream 0, a write and a call, and one in stream
+    // 9: the frame goes up whole, and the two are counted `forbidden`.
+    c.write_all(&frame_of(&[an_ask(AskKind::Write, 0, 1), an_ask(AskKind::Call, 0, 0), an_ask(AskKind::Write, 9, 1)]))
+        .unwrap();
+    check!(side.until(WAIT_MS, |s| s.a.len() == 3), "the frame did not come: {:?}", side.a);
+    check!(side.links().forbidden() == 2, "{} marked forbidden, not 2", side.links().forbidden());
     drop(c);
-    check!(side.until(WAIT_MS, |s| s.a.len() == 3), "no down: {:?}", side.a);
-    check!(side.a[2] == Arrived::Down { link }, "not the down last: {:?}", side.a[2]);
+    check!(side.until(WAIT_MS, |s| s.a.len() == 4), "no down: {:?}", side.a);
+    check!(side.a[3] == Arrived::Down { link }, "not the down last: {:?}", side.a[3]);
     check!(side.m.is_empty(), "the member inbox has {:?}", side.m);
     check!(side.links().closes(Close::Ended) == 1, "closes: {}", side.links().closes(Close::Ended));
     side.stop()

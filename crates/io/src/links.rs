@@ -129,8 +129,6 @@ pub enum Arrived {
         frame: Vec<u8>,
         /// Its parts.
         parts: Parts,
-        /// The places in `parts.messages` of the asks refused `forbidden`.
-        forbidden: Vec<u32>,
     },
     /// A link the link thread closed (`LinkDown`), after its frames.
     Down {
@@ -356,6 +354,8 @@ struct Counts {
     links: Vec<AtomicUsize>,
     /// The dials made.
     dials: AtomicU64,
+    /// Outside asks marked `forbidden`: a write or a call in stream 0.
+    forbidden: AtomicU64,
 }
 
 /// A server's link threads, running.
@@ -400,6 +400,7 @@ impl Links {
             closes: Default::default(),
             links: (0..threads).map(|_| AtomicUsize::new(0)).collect(),
             dials: AtomicU64::new(0),
+            forbidden: AtomicU64::new(0),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let cluster = Arc::new(opts.cluster);
@@ -489,6 +490,14 @@ impl Links {
     #[must_use]
     pub fn dials(&self) -> u64 {
         self.counts.dials.load(Ordering::Relaxed)
+    }
+
+    /// The outside asks marked `forbidden`, a write or a call in stream 0
+    /// (SHELL 2.14), counted for tests and H11's sheet; Node judges each
+    /// from its parts (SHELL 2.2, "H6's review fixes").
+    #[must_use]
+    pub fn forbidden(&self) -> u64 {
+        self.counts.forbidden.load(Ordering::Relaxed)
     }
 
     /// Stops every link thread and closes its links: true when each ended
@@ -938,7 +947,9 @@ impl Worker {
                                 c.asked.insert(p.number, at);
                             }
                         }
-                        c.held.push_back(Arrived::Frame { link, frame, parts, forbidden });
+                        let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
+                        self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
+                        c.held.push_back(Arrived::Frame { link, frame, parts });
                     }
                     Err(why) => {
                         self.lift(c)?;

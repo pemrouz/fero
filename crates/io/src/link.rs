@@ -16,7 +16,9 @@
 //! meaning in a form that is not the legal one written again (`links.5`);
 //! a frame that fails its read closes the link `bad-shape` and none of it
 //! goes on (`links.3`). An outside ask, a write or a call, in stream 0, the
-//! slot leader's own, is marked `forbidden` for Node to answer (SHELL 2.14).
+//! slot leader's own, is marked `forbidden` (SHELL 2.14); the link thread
+//! counts the marks, and Node answers each such ask from its parts (2.2,
+//! "H6's review fixes").
 //!
 //! [`hello`] writes this server's own `HELLO`, the bytes `Node::hello`
 //! writes, which the link thread sends first on every link.

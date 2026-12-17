@@ -508,7 +508,7 @@ impl Run {
         match a {
             Arrived::Up { link, hello } => self.step(NodeIn::LinkUp { link, hello: &hello }),
             Arrived::Down { link } => self.step(NodeIn::LinkDown { link }),
-            Arrived::Frame { link, frame, mut parts, .. } => {
+            Arrived::Frame { link, frame, mut parts } => {
                 self.guarded(|node, tape, out| node.step_frame(link, &frame, &mut parts, tape, out));
             }
         }
