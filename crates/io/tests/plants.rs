@@ -66,6 +66,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.11", "segment_is_named_only_at_full_size"),
     ("journal.11", "power_cut_at_every_call"),
     ("journal.11", "a_renamed_segment_survives_a_power_cut_before_the_next_spare"),
+    ("journal.11", "a_clean_stop_leaves_no_spare"),
     ("journal.12", "failed_flush_condemns_and_posts_no_mark"),
     ("journal.12", "failed_flush_condemns_across_a_power_cut"),
     ("journal.16", "a_bad_row_taints_every_group_after_it"),
