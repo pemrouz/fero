@@ -62,6 +62,23 @@ impl Log {
         Log(Rc::new(RefCell::new(ms)), Rc::new(RefCell::new(Sizes::default())))
     }
 
+    /// A log restored from the journal (spec/SHELL.md 2.6, "H4b's review
+    /// fixes"): its floor at `floor`, an index and its term, the hard state
+    /// `hard`, and the entries above the floor.
+    pub(crate) fn restored(voters: &[u64], floor: (u64, u64), hard: pb::HardState, entries: &[pb::Entry]) -> Log {
+        let mut ms = MemoryStorage::new();
+        let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };
+        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: Some(floor.0), term: Some(floor.1) };
+        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).expect("kernel: a floor is taken");
+        ms.set_hard_state(Some(hard)).expect("kernel: a hard state is taken");
+        ms.append(entries).expect("kernel: a restore's entries follow its floor");
+        let mut sizes = Sizes::default();
+        for e in entries {
+            sizes.push(e);
+        }
+        Log(Rc::new(RefCell::new(ms)), Rc::new(RefCell::new(sizes)))
+    }
+
     /// The last index held.
     pub(crate) fn last(&self) -> u64 {
         self.0.borrow().last_index().unwrap_or(0)

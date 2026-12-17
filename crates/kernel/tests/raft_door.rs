@@ -21,7 +21,9 @@ use alloc::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
-use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape, BAD_SHAPE};
+use kernel::{
+    resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE,
+};
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
@@ -1312,4 +1314,96 @@ fn d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row(
 #[test]
 fn d19_batch_checksum_1_off_bites() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
+}
+
+/// The kinds of the items a take gives.
+fn kinds(t: &mut T) -> Vec<u8> {
+    let mut buf = vec![0; 1 << 16];
+    t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+    buf.truncate(usize::try_from(t.out.line).unwrap());
+    let mut b = &buf[..];
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+        out.push(b[0]);
+        b = &b[5 + len..];
+    }
+    out
+}
+
+/// D20 (as fixed at H4b's review): a resource closed and opened again in
+/// one life restores its copies from the journal, so they keep their
+/// vote, their term and the entries they acked. Its copies start only at
+/// the restore's last piece; until then a member's verb for them is
+/// dropped, and the open's kind 10 waits for the replay.
+#[test]
+fn d20_a_reopen_restores_its_copies_from_the_journal() {
+    let mut t = T::inside();
+    // A vote for PEER in term 1, then entries 1 and 2, 1 committed.
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 1, Kind::Entries, &[1, 1]));
+    let last = *t.journal.keys().last().unwrap();
+    t.durable(last);
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
+    assert_eq!(kinds(&mut t), [10]);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    assert_eq!(t.out.line, 2);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last }]);
+    assert_eq!(t.node.kept(2, 0), None, "no copy before the restore's last piece");
+    // OTHER asks for a vote in term 1 meanwhile: dropped.
+    assert_eq!(t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (1, 2), false)), []);
+    assert_eq!(t.rows(), (vec![], false));
+    // The journal's answer, in two pieces.
+    let rows: Vec<Row> = t.journal.values().cloned().collect();
+    t.step(NodeIn::Boot { first: 1, last: 2, end: false, rows: &rows[..2] });
+    assert_eq!(t.node.kept(2, 0), None);
+    assert_eq!(kinds(&mut t), [], "no kind 10 before the replay ends");
+    t.step(NodeIn::Boot { first: 3, last, end: true, rows: &rows[2..] });
+    assert_eq!(t.node.kept(2, 0), Some((2, 2)), "applied 1, entry 2 above it");
+    assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 1);
+    assert_eq!(kinds(&mut t), [10]);
+    // OTHER's vote in the same term is refused: the copy voted for PEER.
+    let s = t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (1, 2), false));
+    assert_eq!(s, [(TO_OTHER, V::Voted { from: ME_ID, to: OTHER_ID, term: 1, pre: false, refused: true })]);
+    // PEER's next entry follows entry 2: taken, and acked once flushed.
+    t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (1, 2), 2, Kind::Entries, &[1]));
+    assert_eq!(t.rows().0.first(), Some(&entry(last + 1, 3, 1)));
+    let chain = t.out.rows.last().unwrap().chain;
+    let s = t.durable(chain);
+    assert!(s.iter().any(|(_, v)| matches!(v, V::Appended { index: 3, refused: false, .. })), "{s:?}");
+}
+
+/// D20: a resource closed while its restore runs drops it; its pieces are
+/// still taken and passed over, and a reopen asks again.
+#[test]
+fn d20_a_close_during_a_restore_drops_it() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1 }]);
+    t.step(NodeIn::Line(LineCall::Close { resource: 2 }));
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1 }], "asked again");
+    let rows: Vec<Row> = t.journal.values().cloned().collect();
+    t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
+    assert_eq!(t.node.kept(3, 0), None, "the first answer is passed over");
+    t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
+    assert_eq!(t.node.kept(3, 0), Some((1, 0)));
+    let s = t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (0, 0), false));
+    assert_eq!(s, [(TO_OTHER, V::Voted { from: ME_ID, to: OTHER_ID, term: 1, pre: false, refused: true })]);
+}
+
+/// D20: a piece with no restore waiting is the caller's fault until H6
+/// builds boot.
+#[test]
+#[should_panic(expected = "no restore waiting")]
+fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    let rows: Vec<Row> = t.journal.values().cloned().collect();
+    t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
 }

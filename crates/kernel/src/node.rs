@@ -24,7 +24,7 @@ use wire::slot::fnv1a64;
 use wire::tape::{Event, Group as TapeGroup};
 
 use crate::chunks::Chunks;
-use crate::consensus::{Back, Consensus, Drive, Row, Said};
+use crate::consensus::{Back, Consensus, Drive, Restore, Row, Said};
 use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
@@ -130,6 +130,20 @@ pub enum NodeIn<'a> {
         entries: &'a [Entry<'a>],
         /// Each entry's row, by its chain number, strictly rising.
         chains: &'a [u64],
+    },
+    /// Tape 6: one piece of a reopen's restore, under `Inside`
+    /// (spec/SHELL.md 2.6, "H4b's review fixes"): every row of the journal
+    /// from chain number `first` to `last`, as the journal holds them;
+    /// `end` on the restore's last piece. Boot's input at H6.
+    Boot {
+        /// The piece's first chain number.
+        first: u64,
+        /// Its last; never below `first`.
+        last: u64,
+        /// Whether it is the restore's last piece.
+        end: bool,
+        /// Each row from `first` to `last`, in chain order.
+        rows: &'a [Row],
     },
     /// Tape 18: a Raft fact about one group, 1a's stand-in for Raft in Node.
     Raft {
@@ -274,6 +288,10 @@ pub struct NodeOut {
     pub flush: bool,
     /// Under `Inside`, the read-backs asked of the journal.
     pub backs: Vec<Back>,
+    /// Under `Inside`, the restores asked of the journal, one a reopen of
+    /// a resource whose copies handed out a row in this life
+    /// (spec/SHELL.md 2.6, "H4b's review fixes").
+    pub restores: Vec<Restore>,
 }
 
 impl NodeOut {
@@ -288,6 +306,7 @@ impl NodeOut {
         self.rows.clear();
         self.flush = false;
         self.backs.clear();
+        self.restores.clear();
     }
 }
 
@@ -594,6 +613,15 @@ impl Node {
                  do not rise one each is the caller's fault (spec/SHELL.md 2.6)"
             );
         }
+        if let NodeIn::Boot { first, last, rows, .. } = &input {
+            assert!(
+                first <= last
+                    && wire::num::len64(rows) == last - first + 1
+                    && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c),
+                "kernel: a boot's piece whose rows are not every chain number from its first to its last is the \
+                 caller's fault (spec/SHELL.md 2.6)"
+            );
+        }
         if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
             assert!(
                 cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| u32::from(c.0) < SLOTS),
@@ -669,6 +697,11 @@ impl Node {
                 .as_mut()
                 .expect("kernel: a durable mark under Outside is the caller's fault (spec/SHELL.md 2.6)")
                 .durable(*chain),
+            NodeIn::Boot { first, last, end, rows } => self
+                .drive
+                .as_mut()
+                .expect("kernel: a boot's piece under Outside is the caller's fault (spec/SHELL.md 2.6)")
+                .boot(*first, *last, *end, rows),
             NodeIn::Raft { resource, group, fact } => {
                 assert!(
                     self.drive.is_none(),
@@ -859,6 +892,7 @@ impl Node {
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
+        out.restores.append(&mut d.restores);
         self.drive = Some(d);
     }
 
@@ -1090,6 +1124,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Sent { link, count } => tape.put(&Event::Sent { link: *link, count: *count }),
         NodeIn::Tick { steady_ns, wall_ms } => tape.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
         NodeIn::Durable { chain } => tape.put(&Event::Fsync { durable: *chain }),
+        NodeIn::Boot { first, last, end, .. } => tape.put(&Event::Boot { first: *first, last: *last, end: *end }),
         NodeIn::Back { group, first, entries, chains } => {
             let mut rows = Vec::new();
             wire::tape::put_chains(&mut rows, chains);

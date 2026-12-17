@@ -19,7 +19,7 @@ pub(crate) mod log;
 pub(crate) mod ping;
 pub(crate) mod verbs;
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
@@ -160,6 +160,43 @@ pub struct Back {
     pub last: u64,
 }
 
+/// A reopen's restore Node asks of the journal (spec/SHELL.md 2.6, "H4b's
+/// review fixes"): every row up to chain number `last`, the last Node
+/// handed out, read as boot reads, once the durable mark reaches it. The
+/// answer is tape kind 6's pieces, in chain order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restore {
+    /// The resource whose copies the rows restore.
+    pub resource: [u8; 16],
+    /// The last chain number to read.
+    pub last: u64,
+}
+
+/// A restore under way: its resource (none once a close dropped it, its
+/// pieces still taken and passed over), the last chain number it reads,
+/// the next chain number a piece must start at (none before the first),
+/// and each group's state so far.
+#[derive(Debug)]
+struct Restoring {
+    resource: Option<[u8; 16]>,
+    last: u64,
+    next: Option<u64>,
+    groups: [Replay; 2],
+}
+
+/// One group's state as its rows replay: the hard state (the commit the
+/// highest any row gave), the last entry applied and its term, and the
+/// entries above it.
+#[derive(Debug, Default)]
+struct Replay {
+    term: u64,
+    vote: u64,
+    commit: u64,
+    applied: u64,
+    applied_term: u64,
+    tail: VecDeque<Owned>,
+}
+
 /// An entry a copy hands Node, owned: its index, its term and its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Owned {
@@ -270,6 +307,13 @@ pub(crate) struct Drive {
     pub(crate) pings: ping::Pings,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
+    /// Each resource whose copies handed out a row in this life: its
+    /// reopen restores them from the journal.
+    wrote: BTreeSet<[u8; 16]>,
+    /// The restores under way, in the order asked.
+    restoring: VecDeque<Restoring>,
+    /// The restores asked since Node last took them.
+    pub(crate) restores: Vec<Restore>,
 }
 
 /// FNV-1a 64 over `bytes`, from `h`.
@@ -310,6 +354,9 @@ impl Drive {
             applied: Vec::new(),
             pings: ping::Pings::default(),
             backs: Vec::new(),
+            wrote: BTreeSet::new(),
+            restoring: VecDeque::new(),
+            restores: Vec::new(),
         }
     }
 
@@ -349,48 +396,152 @@ impl Drive {
     /// A copy of each group of a resource starts, on an empty log whose
     /// voters are the cluster's servers: Node is told the leader known
     /// (term 0, none) and the commit index (0), as `Outside`'s start does.
+    /// A resource whose copies handed out a row in this life starts from
+    /// the journal instead: a restore is asked, and its copies start at
+    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes").
     pub(crate) fn open(&mut self, resource: [u8; 16]) {
+        if self.wrote.contains(&resource) {
+            let last = self.next - 1;
+            let groups = [Replay::default(), Replay::default()];
+            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups });
+            self.restores.push(Restore { resource, last });
+            return;
+        }
         for group in 0..2u16 {
             let key = (resource, group);
-            let log = Log::new(&self.peers);
-            let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &resource), &group.to_le_bytes());
-            let mut c = raft::seeded::config(self.id(), log.clone(), seed);
-            c.election_tick = 10;
-            c.heartbeat_tick = 1;
-            c.async_storage_writes = true;
-            c.max_size_per_msg = MAX_SIZE_PER_MSG;
-            c.max_committed_size_per_ready = self.dials.committed_per_ready;
-            c.max_uncommitted_entries_size = self.dials.uncommitted;
-            c.max_inflight_msgs = MAX_INFLIGHT_MSGS;
-            c.max_inflight_bytes = self.dials.inflight_bytes;
-            c.check_quorum = true;
-            c.pre_vote = true;
-            c.read_only_option = raft::ReadOnlyOption::ReadOnlySafe;
-            // Off, or a write a follower forwards would be appended without
-            // the judge seeing it.
-            c.disable_proposal_forwarding = true;
-            let node = RawNode::new(c).expect("kernel: a copy's settings are valid");
-            let copy = Copy {
-                node,
-                log,
-                lt: None,
-                known: (0, None),
-                commit: 0,
-                applied: 0,
-                proposed: false,
-                matches: BTreeMap::new(),
-                pins: BTreeMap::new(),
-                asked: BTreeMap::new(),
-            };
-            self.copies.insert(key, copy);
+            self.start(key, Log::new(&self.peers), 0);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
+        }
+    }
+
+    /// A copy of `key` starts on `log`, applied to `applied`.
+    fn start(&mut self, key: Key, log: Log, applied: u64) {
+        let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &key.0), &key.1.to_le_bytes());
+        let mut c = raft::seeded::config(self.id(), log.clone(), seed);
+        c.election_tick = 10;
+        c.heartbeat_tick = 1;
+        c.applied = applied;
+        c.async_storage_writes = true;
+        c.max_size_per_msg = MAX_SIZE_PER_MSG;
+        c.max_committed_size_per_ready = self.dials.committed_per_ready;
+        c.max_uncommitted_entries_size = self.dials.uncommitted;
+        c.max_inflight_msgs = MAX_INFLIGHT_MSGS;
+        c.max_inflight_bytes = self.dials.inflight_bytes;
+        c.check_quorum = true;
+        c.pre_vote = true;
+        c.read_only_option = raft::ReadOnlyOption::ReadOnlySafe;
+        // Off, or a write a follower forwards would be appended without
+        // the judge seeing it.
+        c.disable_proposal_forwarding = true;
+        let node = RawNode::new(c).expect("kernel: a copy's settings are valid");
+        let st = node.basic_status();
+        let copy = Copy {
+            node,
+            log,
+            lt: None,
+            known: (st.hard_state.get_term(), None),
+            commit: st.hard_state.get_commit(),
+            applied,
+            proposed: false,
+            matches: BTreeMap::new(),
+            pins: BTreeMap::new(),
+            asked: BTreeMap::new(),
+        };
+        self.copies.insert(key, copy);
+    }
+
+    /// One piece of a restore's rows (tape kind 6): every row from chain
+    /// `first` to `last`, `end` on the last piece. Node takes the rows of
+    /// the groups the restore is for and passes over the rest: a hard
+    /// state's row gives the term and the vote, and the commit is the
+    /// highest any row gave; a cut drops the entries from its index on; an
+    /// entry is added. Each entry up to the commit known so far is applied,
+    /// and only those above it are kept. At the last piece each copy starts
+    /// with its hard state, applied at the last entry applied, its storage
+    /// from just after it; then its group hears the leader known (the hard
+    /// state's term, none) and the commit.
+    ///
+    /// # Panics
+    /// The caller's fault: a piece with no restore waiting (until H6
+    /// builds boot), one that does not start where the last ended, a last
+    /// piece that does not end at the restore's last chain number, and
+    /// rows no copy could have handed out (an entry that does not follow,
+    /// a cut at or below the commit).
+    pub(crate) fn boot(&mut self, first: u64, last: u64, end: bool, rows: &[Row]) {
+        let r = self.restoring.front_mut().expect(
+            "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
+             2.6)",
+        );
+        assert!(
+            r.next.is_none_or(|n| n == first) && last <= r.last && (!end || last == r.last),
+            "kernel: a restore's piece from {first} to {last} that does not follow the last, or ends past or short of \
+             its last chain number {}, is the caller's fault (spec/SHELL.md 2.6)",
+            r.last
+        );
+        r.next = Some(last + 1);
+        let resource = r.resource;
+        for row in rows.iter().filter(|row| Some(row.group.resource) == resource && row.group.group < 2) {
+            let key = (row.group.resource, row.group.group);
+            let g = &mut r.groups[ix(u32::from(row.group.group))];
+            match &row.body {
+                RowBody::Hard { term, vote, commit } => {
+                    g.term = *term;
+                    g.vote = *vote;
+                    g.commit = g.commit.max(*commit);
+                }
+                RowBody::Cut { from } => {
+                    assert!(
+                        *from > g.commit,
+                        "kernel: a cut row at {from}, at or below the commit, is the journal's fault"
+                    );
+                    g.tail.retain(|e| e.index < *from);
+                }
+                RowBody::Entry { index, term, batch } => {
+                    let at = g.tail.back().map_or(g.applied, |e| e.index);
+                    assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
+                    g.tail.push_back(Owned { index: *index, term: *term, data: batch.clone() });
+                }
+            }
+            while g.tail.front().is_some_and(|e| e.index <= g.commit) {
+                let Some(e) = g.tail.pop_front() else { break };
+                g.applied = e.index;
+                g.applied_term = e.term;
+                self.said.push((key, Said::Apply(e)));
+            }
+        }
+        if !end {
+            return;
+        }
+        let Some(r) = self.restoring.pop_front() else { return };
+        let Some(resource) = r.resource else { return };
+        for (group, g) in (0u16..).zip(r.groups) {
+            let key = (resource, group);
+            let tail: Vec<pb::Entry> = g
+                .tail
+                .iter()
+                .map(|e| pb::Entry {
+                    term: Some(e.term),
+                    index: Some(e.index),
+                    r#type: None,
+                    data: (!e.data.is_empty()).then(|| e.data.clone()),
+                })
+                .collect();
+            let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
+            let log = Log::restored(&self.peers, (g.applied, g.applied_term), hard, &tail);
+            self.start(key, log, g.applied);
+            self.said.push((key, Said::Leader { term: g.term, leader: None }));
+            self.said.push((key, Said::Committed { index: g.commit }));
+            self.drain(key);
         }
     }
 
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
         self.copies.retain(|k, _| k.0 != resource);
+        for r in self.restoring.iter_mut().filter(|r| r.resource == Some(resource)) {
+            r.resource = None;
+        }
         self.held.retain(|h| h.key.0 != resource);
         self.applied.retain(|a| a.0 .0 != resource);
         self.said.retain(|s| s.0 .0 != resource);
@@ -773,6 +924,9 @@ impl Drive {
             c.log.hard(hs);
             self.rows.push(Row { chain: self.next, group, body });
             self.next += 1;
+        }
+        if self.next > before {
+            self.wrote.insert(key.0);
         }
         if must_sync && self.next > before {
             self.needs = self.next - 1;
