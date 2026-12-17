@@ -2,18 +2,21 @@
 //! "As built at H6"), for `three.rs`, the thread hop and `bin/load.rs`.
 //!
 //! Each write is one item, an update of `[part, "r"]` (or of one of
-//! `rows` rows) to a text that names it (`token`), so a journal shows each
-//! write it holds; a share of the asks may be calls on the row's path
-//! (`calls`), and a rate may hold them back (`rate`). Writes are
-//! numbered from 1 in one stream, with a window of them in flight; each
-//! is sent with its number before it (all earlier ones, since none is
-//! given up) and the lowest number not yet answered as its floor. A write
-//! refused for now (`no-leader`, `retry`, `gap`, `unknown`, the "not now"
-//! codes) goes again, a new copy with the same number, once its wait is
-//! over; `moved` goes to the server it names; a link that ends sends
-//! every write not yet answered again, in order, on the next server. Only
-//! the answer to a write's latest copy is taken. Any other refusal stops
-//! the client: `load` refuses nothing a server may refuse it for.
+//! `rows` rows, in that one partition or, with `spread`, each row in a
+//! partition of its own, over both groups) to a text that names it
+//! (`token`), so a journal shows each write it holds; a share of the asks
+//! may be calls on the row's path (`calls`), and a rate may hold them back
+//! (`rate`). Writes are numbered from 1 in one session, with a window of
+//! them in flight; each is sent with the number before it in its slot's
+//! stream (a session and a slot name one stream, SHAPES 5.2's field 5;
+//! all earlier ones, since none is given up) and the lowest number of
+//! that slot not yet answered as its floor. A write refused for now
+//! (`no-leader`, `retry`, `gap`, `unknown`, the "not now" codes) goes
+//! again, a new copy with the same number, once its wait is over; `moved`
+//! goes to the server it names; a link that ends sends every write not
+//! yet answered again, in order, on the next server. Only the answer to a
+//! write's latest copy is taken. Any other refusal stops the client:
+//! `load` refuses nothing a server may refuse it for.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
@@ -66,6 +69,9 @@ pub struct Opts {
     pub calls: u64,
     /// Asks a second at most; 0 for as many as the window lets go.
     pub rate: u64,
+    /// Each of the `rows` rows in a partition of its own, `p<k>`, so a
+    /// live call holds back no other row's write (`stream-numbers.16`).
+    pub spread: bool,
 }
 
 impl Opts {
@@ -83,6 +89,7 @@ impl Opts {
             rows: 0,
             calls: 0,
             rate: 0,
+            spread: false,
         }
     }
 }
@@ -111,6 +118,10 @@ struct Pending {
     went: bool,
     /// The ask number of its latest copy, while that copy waits.
     ask: Option<u64>,
+    /// Its partition's slot.
+    slot: u16,
+    /// The number before it in its slot's stream, 0 for none.
+    before: u64,
 }
 
 /// What a running client shows another thread.
@@ -137,6 +148,8 @@ pub struct Load {
     asks: BTreeMap<u64, u64>,
     /// The ask numbers' count on the links.
     ask: u64,
+    /// Each slot's last number sent.
+    last: Vec<u64>,
     /// Each write answered, in the order answered: its number and whether
     /// it was answered skipped.
     done: Vec<(u64, bool)>,
@@ -165,6 +178,7 @@ impl Load {
             pending: BTreeMap::new(),
             asks: BTreeMap::new(),
             ask: 0,
+            last: vec![0; 4096],
             done: Vec::new(),
             link: None,
             at,
@@ -261,12 +275,11 @@ impl Load {
     fn send(&mut self, more: bool) {
         let mut f = Vec::new();
         begin(&mut f);
-        let floor = self.pending.keys().next().copied().unwrap_or(self.next);
         let again: Vec<u64> = self.pending.iter().filter(|(_, p)| p.ask.is_none()).map(|(n, _)| *n).collect();
         let mut wrote = false;
         for n in again {
             self.shown.again.fetch_add(1, Ordering::Relaxed);
-            self.put(&mut f, n, floor);
+            self.put(&mut f, n);
             wrote = true;
         }
         if self.began == 0 {
@@ -281,8 +294,10 @@ impl Load {
         while more && self.pending.len() < self.o.window && self.next <= allowed {
             let n = self.next;
             self.next += 1;
-            self.pending.insert(n, Pending { copy: 0, went: false, ask: None });
-            self.put(&mut f, n, floor.min(n));
+            let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), 4095);
+            let before = std::mem::replace(&mut self.last[usize::from(slot)], n);
+            self.pending.insert(n, Pending { copy: 0, went: false, ask: None, slot, before });
+            self.put(&mut f, n);
             wrote = true;
         }
         if !wrote {
@@ -297,18 +312,31 @@ impl Load {
         }
     }
 
+    /// Write `n`'s partition.
+    fn part_of(&self, n: u64) -> String {
+        if self.o.spread && self.o.rows > 0 {
+            format!("p{}", n % self.o.rows)
+        } else {
+            self.part.clone()
+        }
+    }
+
     /// Appends write `n`'s next copy.
-    fn put(&mut self, f: &mut Vec<u8>, n: u64, floor: u64) {
+    fn put(&mut self, f: &mut Vec<u8>, n: u64) {
         self.ask += 1;
         let ask = self.ask;
+        let Some(&Pending { slot, before, .. }) = self.pending.get(&n) else { return };
+        // The lowest number of its slot not yet answered: `n` at most.
+        let floor = self.pending.iter().find(|(_, p)| p.slot == slot).map_or(n, |(m, _)| *m);
         let Some(p) = self.pending.get_mut(&n) else { return };
         let copy = if p.went { p.copy + 1 } else { 0 };
         p.copy = copy;
         p.went = true;
         p.ask = Some(ask);
         self.asks.insert(ask, n);
-        let row = if self.o.rows == 0 { "r".to_string() } else { format!("r{}", n % self.o.rows) };
-        let rows = [Step::Text(&self.part), Step::Text(&row)];
+        let part = self.part_of(n);
+        let row = if self.o.rows == 0 || self.o.spread { "r".to_string() } else { format!("r{}", n % self.o.rows) };
+        let rows = [Step::Text(&part), Step::Text(&row)];
         let call = (n * 37) % 100 < self.o.calls;
         let mut path = Vec::new();
         if call {
@@ -325,7 +353,7 @@ impl Load {
             copy,
             call_id: n,
             time_left: 5_000,
-            before: n - 1,
+            before,
             stage: 0,
             path: if call { &path } else { NO_PATH },
             count: u64::from(!call),

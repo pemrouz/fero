@@ -1,13 +1,14 @@
 //! `load`: a client of one session over real sockets (spec/SHELL.md 2.2,
 //! "As built at H6"; the client is `io::load`).
 //!
-//! `load <hosts> <seconds> [<window> [<rows> [<calls> [<rate>]]]]`: writes
-//! to `orders` of project `shop` on the servers `hosts` (addresses with
-//! commas between) for that many seconds, `window` asks in flight (8),
-//! over `rows` rows (0, the one row `r`), `calls` of each 100 asks calls
-//! (0), at most `rate` asks a second (0, as fast as the window lets). It
-//! then waits for the asks in flight and prints `answered <n> again <n>
-//! links <n>`.
+//! `load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]]`:
+//! writes to `orders` of project `shop` on the servers `hosts` (addresses
+//! with commas between) for that many seconds, `window` asks in flight
+//! (8), over `rows` rows (0, the one row `r`), `calls` of each 100 asks
+//! calls (0), at most `rate` asks a second (0, as fast as the window
+//! lets), with `spread` 1 each row in a partition of its own (0). It then
+//! waits for the asks in flight and prints `answered <n> again <n> links
+//! <n>`.
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +20,7 @@ use ::io::clock;
 use ::io::load::{Load, Opts};
 
 fn usage() -> ! {
-    let _ = writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate>]]]]");
+    let _ = writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]]");
     std::process::exit(2)
 }
 
@@ -40,10 +41,19 @@ fn main() {
     o.rows = num(3, 0);
     o.calls = num(4, 0);
     o.rate = num(5, 0);
+    o.spread = num(6, 0) == 1;
     let stop = Arc::new(AtomicBool::new(false));
     let st = Arc::clone(&stop);
     thread::spawn(move || {
-        thread::park_timeout(Duration::from_secs(seconds));
+        // A park may end early, so it parks again until the time is up.
+        let end = clock::steady_ns().saturating_add(seconds.saturating_mul(1_000_000_000));
+        loop {
+            let now = clock::steady_ns();
+            if now >= end {
+                break;
+            }
+            thread::park_timeout(Duration::from_nanos(end - now));
+        }
         st.store(true, Ordering::Release);
     });
     let mut l = Load::new(o);
