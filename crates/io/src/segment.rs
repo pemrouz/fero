@@ -158,7 +158,9 @@ impl Making {
     }
 
     /// Names a spare `journal-<E>-<n>`: the head's fields 2 and 3, flushed,
-    /// then the rename, flushed (`.11`).
+    /// then the rename, flushed (`.11`), at a site of its own: the next
+    /// spare's make flushes the folder a moment later, but a power cut in
+    /// between would lose the name (SHELL 2.5, "H3's review fixes").
     fn name(&self, h: &Handle, spare: &str, n: u64) -> io::Result<()> {
         let d = self.files.disk();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };
@@ -168,10 +170,13 @@ impl Making {
         d.write_all_at(h, u64::from(HEADER), rest)?;
         d.sync_data(h)?;
         self.files.rename(spare, &format!("journal-{}-{n}", self.files.epoch()))?;
-        self.sync_folder()
+        rule!("journal.11", {
+            self.files.sync()?;
+        });
+        Ok(())
     }
 
-    /// Flushes the folder after a file is made or named (`.11`).
+    /// Flushes the folder after a spare is made (`.11`).
     fn sync_folder(&self) -> io::Result<()> {
         rule!("journal.11", {
             self.files.sync()?;

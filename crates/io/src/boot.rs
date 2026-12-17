@@ -519,4 +519,16 @@ mod tests {
         cut_short.extend(torn.get(..50).unwrap_or_default());
         assert!(rows_past(&cut_short, 10, &[]).is_empty(), "a row cut short does not read whole");
     }
+
+    /// The review's P17 (SHELL 2.5, "H3's review fixes"): rows whose bodies
+    /// fill a piece's cap exactly go in one piece.
+    #[test]
+    fn pieces_fill_to_their_cap() {
+        // Bodies of 1,000 bytes: the entry's 17 and a batch of 983.
+        let row = |chain| Row { chain, group: G, body: RowBody::Entry { index: chain, term: 1, batch: vec![7; 983] } };
+        let four = pieces((1..=4).map(row).collect(), 4000);
+        assert_eq!(four.iter().map(|p| (p.first, p.last, p.end)).collect::<Vec<_>>(), [(1, 4, true)]);
+        let five = pieces((1..=5).map(row).collect(), 4000);
+        assert_eq!(five.iter().map(|p| (p.first, p.last, p.end)).collect::<Vec<_>>(), [(1, 4, false), (5, 5, true)]);
+    }
 }

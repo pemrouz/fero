@@ -44,6 +44,12 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("a_power_cut_stops_every_process_of_the_machine", a_power_cut_stops_every_process_of_the_machine),
     ("a_torn_prefix_is_cut", a_torn_prefix_is_cut),
     ("a_zeroed_hole_with_rows_after_it_taints", a_zeroed_hole_with_rows_after_it_taints),
+    ("rows_that_asked_no_flush_are_flushed_at_a_switch", rows_that_asked_no_flush_are_flushed_at_a_switch),
+    (
+        "a_renamed_segment_survives_a_power_cut_before_the_next_spare",
+        a_renamed_segment_survives_a_power_cut_before_the_next_spare,
+    ),
+    ("failed_flush_condemns_across_a_power_cut", failed_flush_condemns_across_a_power_cut),
 ];
 
 /// The heavy rows: the power-cut sweep (SHELL 2.5, "H3's review fixes").
@@ -65,6 +71,10 @@ pub const BOOT_ROWS: &[(&str, super::Row)] = &[
     ("read_only_flush_survives_a_power_cut", read_only_flush_survives_a_power_cut),
     ("unnamed_folder_ends_at_the_next_folder", unnamed_folder_ends_at_the_next_folder),
     ("a_named_empty_segment_is_passed_over", a_named_empty_segment_is_passed_over),
+    (
+        "a_segment_whose_first_row_is_not_its_own_is_passed_over",
+        a_segment_whose_first_row_is_not_its_own_is_passed_over,
+    ),
 ];
 
 /// The first life of a machine: its process, the dir open, its journal
@@ -514,6 +524,71 @@ fn a_zeroed_hole_with_rows_after_it_taints() -> Result<(), String> {
     Ok(())
 }
 
+/// The review's P3 (H3's review fixes): rows that asked no flush, in the
+/// old segment when the journal switches, are flushed before its first
+/// write into the new one, so the new segment's mark covers them. Rows of
+/// 1,057 bytes: after the 48th less than the margin is left; rows 47 and
+/// 48 ask no flush, rows 49 and 50 one, in the new segment. After their
+/// mark, a power cut; boot reads every row.
+fn rows_that_asked_no_flush_are_flushed_at_a_switch() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let mut all = r.entries(GA, 46, 1000);
+    write_all(&j, &all, 2)?;
+    let loose = r.entries(GB, 2, 1000);
+    send(&j, loose.clone(), false)?;
+    wait_row(&m.path("e1/journal-1-1"), loose.last().map_or(0, |r| r.chain))?;
+    let after = r.entries(GA, 2, 1000);
+    all.extend(loose);
+    all.extend(after.clone());
+    write_all(&j, &after, 2)?;
+    check!(m.path("e1/journal-1-49").exists(), "rows 49 and 50 are not in a segment of their own");
+    j.stop();
+    d.power_cut_now(Keep::Nothing);
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
+}
+
+/// The review's P6 (H3's review fixes), `.11`: the folder is flushed right
+/// after a segment's rename, not only by the next spare's make. The maker
+/// waits before it makes the spare after segment 49's, so the rename's own
+/// flush is the only one after it; rows are marked in segment 49, then the
+/// power is cut. Boot reads them.
+fn a_renamed_segment_survives_a_power_cut_before_the_next_spare() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let pause = d.pause(&[Op::CreateNew], "spare-1-3");
+    let all = r.entries(GA, 52, 1000);
+    write_all(&j, &all, 2)?;
+    check!(m.path("e1/journal-1-49").exists(), "segment 49 was never named");
+    check!(pause.arrived(), "the maker never came to its next spare");
+    d.power_cut_now(Keep::Nothing);
+    pause.go();
+    drop(j);
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
+}
+
+/// The review's P23 (H3's review fixes), `.12`: `condemned-<E>` is made,
+/// flushed and its folder flushed, so a power cut after a failed flush
+/// still leaves the dir refused.
+fn failed_flush_condemns_across_a_power_cut() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    write_all(&j, &r.entries(GA, 2, 100), 2)?;
+    d.fail_flush(SEG);
+    let lost = r.entries(GA, 2, 100);
+    send(&j, lost.clone(), true)?;
+    let (_, stop) = until(&j, lost.last().map_or(0, |r| r.chain));
+    check!(matches!(stop, Some(Stop::Condemned(_))), "the journal's stop: {stop:?}");
+    d.power_cut_now(Keep::Nothing);
+    drop(j);
+    let (_d2, o2) = m.life()?;
+    let refusal = refused(&o2)?;
+    check!(matches!(refusal, Refusal::Condemned(_)), "boot: {refusal:?}");
+    Ok(())
+}
+
 // ---- the boot table ----
 
 /// `.5`: a torn row at the very end of the newest segment is cut: boot
@@ -764,6 +839,40 @@ fn a_named_empty_segment_is_passed_over() -> Result<(), String> {
     all.extend(own);
     let (_d3, o3) = m.life()?;
     reads_as(&o3, &all)
+}
+
+/// The review's P19 (H3's review fixes): a trailing segment is passed over
+/// when its first row does not read with its own first chain number, not
+/// only when no row reads there. Segment 1's last row is lost (a torn
+/// tail), and segment 49, named, holds at its start a whole row of chain 1.
+/// Boot passes over segment 49 and cuts segment 1's torn tail; were the
+/// chain number not checked, segment 1 would end at 48 and boot would
+/// taint.
+fn a_segment_whose_first_row_is_not_its_own_is_passed_over() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (_d, _o, j, mut r) = first(&mut m)?;
+    let all = r.entries(GA, 48, 1000);
+    write_all(&j, &all, 2)?;
+    let named = m.path("e1/journal-1-49");
+    let end = Instant::now() + Duration::from_secs(3);
+    while !named.exists() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    j.stop();
+    check!(named.exists(), "segment 49 was never named");
+    let seg = m.path("e1/journal-1-1");
+    let mut bytes = fs::read(&seg).unwrap();
+    let first_row = offset_of(&seg, 1).ok_or("row 1 is not there")?;
+    let last_row = offset_of(&seg, 48).ok_or("row 48 is not there")?;
+    let stale = bytes[first_row..offset_of(&seg, 2).ok_or("row 2 is not there")?].to_vec();
+    bytes[last_row..].fill(0);
+    fs::write(&seg, bytes).unwrap();
+    let mut next = fs::read(&named).unwrap();
+    let head = usize::try_from(::io::segment::HEAD).unwrap();
+    next[head..head + stale.len()].copy_from_slice(&stale);
+    fs::write(&named, next).unwrap();
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all[..47])
 }
 
 // ---- the power-cut sweep ----

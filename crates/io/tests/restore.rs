@@ -17,7 +17,7 @@ use ::io::boot::Piece;
 use ::io::dir::{Life, Opened};
 use ::io::journal::{Buffer, Dials as JDials, Journal};
 use ::io::reader::JournalReader;
-use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA};
+use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC};
 use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
 use wire::answer::Member;
 use wire::frame;
@@ -302,4 +302,71 @@ fn rows_that_asked_no_flush_get_their_mark() {
     assert!(run.mark < last, "the commit's hard state asked a flush");
     run.journal.send(Buffer { rows: Vec::new(), flush: true }).unwrap();
     assert!(mark(&run.journal, last).is_ok());
+}
+
+/// The first chain numbers of the journal segments in a folder, in order.
+fn firsts(folder: &std::path::Path, epoch: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok()?.strip_prefix(&format!("journal-{epoch}-"))?.parse().ok())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Sends rows of three resources in turn, `n` buffers of two, each asking
+/// a flush, and waits for the last mark; the rows, and the mark.
+fn three_resources(j: &Journal, r: &mut Rows, n: usize) -> (Vec<Row>, u64) {
+    let mut rows = Vec::new();
+    for k in 0..n {
+        let b = r.entries([GA, GB, GC][k % 3], 2, 60);
+        send(j, b.clone(), true).unwrap();
+        rows.extend(b);
+    }
+    let marks = mark(j, rows.last().unwrap().chain).unwrap();
+    (rows, *marks.last().unwrap())
+}
+
+/// The review's P15, P16 and P27 (spec/SHELL.md 2.5, "H3's review
+/// fixes"): Node asks a restore up to the last chain number it handed out
+/// for one resource, which in real use sits below later rows of other
+/// resources. Rows of three resources across segment ends, in the life
+/// before and in this life; restores whose last sits inside a retired
+/// segment with rows after it, at this life's first chain number, inside
+/// one of this life's segments that is not its last, and at the first row
+/// of one of this life's later segments: each gives exactly the rows up to
+/// its last.
+#[test]
+fn a_restore_reads_only_to_its_last() {
+    let mut m = Machine::new();
+    let before = {
+        let (_d, o) = m.life().unwrap();
+        let b = booted(&o).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let (rows, _) = three_resources(&j, &mut Rows::from(b.start.next), 6);
+        j.stop();
+        rows
+    };
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    assert_eq!(rows_of(&b), before, "boot read the life before");
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let (own, mark) = three_resources(&j, &mut Rows::from(b.start.next), 9);
+    let all: Vec<Row> = before.iter().chain(&own).cloned().collect();
+
+    let old = firsts(&m.path("retired-1"), 1);
+    let new = firsts(life.folder(), 2);
+    assert!(old.len() >= 2 && new.len() >= 3, "segments: {old:?} before, {new:?} now");
+    assert!(old[0] + 1 < old[1] - 1, "the first retired segment holds rows after its second");
+    let lasts = [old[0] + 1, b.start.next, new[0] + 1, new[1]];
+    for last in lasts {
+        let r = Restore { resource: GA.resource, last };
+        let pieces = reader.restore(&r, mark).unwrap_or_else(|e| panic!("a restore to {last}: {e}"));
+        let rows: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
+        assert_eq!(rows, all[..usize::try_from(last).unwrap()], "a restore to {last}");
+    }
+    j.stop();
 }
