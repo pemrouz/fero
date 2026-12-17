@@ -777,17 +777,33 @@ pub struct Lease {
 
 impl Lease {
     /// Starts the lease thread on a lock just taken. A lost lease calls
-    /// `on_lost` once, and the thread ends.
+    /// `on_lost` once, and the thread ends. A thread that cannot start lets
+    /// the lock go, as an open that fails after the lock does, so the next
+    /// process need not wait out the lease.
     ///
     /// # Errors
     /// The system's error when the thread cannot start.
     pub fn start(disk: Arc<dyn Disk>, dir: &Path, held: Held, dials: Dials, on_lost: OnLost) -> io::Result<Lease> {
+        Lease::start_with(disk, dir, held, dials, on_lost, |run| {
+            thread::Builder::new().name("fero-lease".into()).spawn(run)
+        })
+    }
+
+    /// As `start`, with the thread made by `spawn`.
+    fn start_with(
+        disk: Arc<dyn Disk>,
+        dir: &Path,
+        held: Held,
+        dials: Dials,
+        on_lost: OnLost,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>,
+    ) -> io::Result<Lease> {
         let inner = Arc::new(Inner { disk, held, dir: dir.to_path_buf(), dials, stop: AtomicBool::new(false) });
-        let mut thread = None;
+        let mut lease = Lease { inner, thread: None };
         rule!("dir-lease.7", {
-            let i = Arc::clone(&inner);
+            let i = Arc::clone(&lease.inner);
             let period = Duration::from_nanos(dials.touch_ns);
-            let spawned = thread::Builder::new().name("fero-lease".into()).spawn(move || loop {
+            let spawned = spawn(Box::new(move || loop {
                 thread::park_timeout(period);
                 if i.stop.load(Ordering::Acquire) {
                     return;
@@ -796,10 +812,18 @@ impl Lease {
                     on_lost(r);
                     return;
                 }
-            })?;
-            thread = Some(spawned);
+            }));
+            match spawned {
+                Ok(t) => lease.thread = Some(t),
+                Err(e) => {
+                    // The release's own error is lost here: the thread's
+                    // is the one the open gives.
+                    let _ = lease.release();
+                    return Err(e);
+                }
+            }
         });
-        Ok(Lease { inner, thread })
+        Ok(lease)
     }
 
     /// The record this process holds the dir by.
@@ -904,6 +928,22 @@ mod tests {
         assert_eq!(epoch_in("lock"), None);
         assert_eq!(epoch_in("takeover"), None);
         assert_eq!(epoch_in("else"), None);
+    }
+
+    #[test]
+    fn a_lease_thread_that_cannot_start_lets_the_lock_go() {
+        let d = crate::disk::RealDisk;
+        let dir = std::env::temp_dir().join(format!("io-lease-spawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = Me::read(&d).unwrap();
+        let held = take(&d, &dir, &me, Dials::SHELL).unwrap();
+        assert!(dir.join("lock").exists());
+        let no_thread = |_| Err(io::Error::other("no thread"));
+        let r = Lease::start_with(Arc::new(d), &dir, held, Dials::SHELL, Box::new(|_| {}), no_thread);
+        assert_eq!(r.err().map(|e| e.to_string()), Some("no thread".to_string()));
+        assert!(!dir.join("lock").exists(), "the lock waits out its lease");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
