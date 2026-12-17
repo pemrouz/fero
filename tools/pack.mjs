@@ -3,6 +3,7 @@
 // TypeScript as one npm package, with `data` 5 inside it.
 // Run: node tools/pack.mjs [--addon <file>]           build target/pack/fero/ and its tarball
 //      node tools/pack.mjs --test [--addon <file>]    the build, then the install test
+//      node tools/pack.mjs --selftest                 each gate seen to bite on a planted mistake
 //
 // The build: the import cones of the entries below, walked from the stripped text, each `.ts`
 // file type-stripped file for file by Node's stripTypeScriptTypes (strip mode: types become
@@ -23,7 +24,11 @@
 // repo, and each entry imported there with plain `node`, no flags, on Node 22 (NODE22, or the
 // Node that runs this tool) and on Node 26 (NODE26; with none named the test says so).
 //
-// It ends `ok pack: ...` or `FAIL pack: <why>`. Plain Node, nothing installed.
+// The self test copies server/ and client/src/ to a scratch folder, plants one mistake at a time
+// in a server file and runs the build there: each plant must fail by the gate named beside it,
+// and comments and strings that name paths must build green.
+//
+// It ends `ok pack: ...` (`ok pack selftest: ...`) or `FAIL pack: <why>`. Plain Node, nothing installed.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -60,7 +65,7 @@ const argv = process.argv.slice(2)
 const testing = argv.includes('--test')
 const addonAt = argv.indexOf('--addon')
 const addonArg = addonAt >= 0 ? argv[addonAt + 1] : undefined
-argv.forEach((a, i) => { if (a !== '--test' && a !== '--addon' && !(addonAt >= 0 && i === addonAt + 1)) fail(`unknown argument ${a}`) })
+argv.forEach((a, i) => { if (a !== '--test' && a !== '--selftest' && a !== '--addon' && !(addonAt >= 0 && i === addonAt + 1)) fail(`unknown argument ${a}`) })
 if (addonAt >= 0 && (addonArg === undefined || addonArg.startsWith('--'))) fail('--addon needs a file')
 const addon = addonArg !== undefined ? path.resolve(addonArg) : null
 
@@ -115,6 +120,7 @@ const walk = (dir, acc = []) => {
 const pinText = fs.readFileSync(path.join(root, 'tools', 'data.mjs'), 'utf8')
 const PIN = /export const PIN = '([0-9a-f]{40})'/.exec(pinText)?.[1] ?? fail('no PIN in tools/data.mjs')
 const dataDir = path.resolve(process.env.DATA_DIR ?? path.join(root, '..', 'data'))
+if (argv.includes('--selftest')) selftest()
 const git = (...args) => run('git', ['-C', dataDir, ...args]).trim()
 if (!fs.existsSync(path.join(dataDir, '.git'))) fail(`no git checkout of data at ${dataDir}: set DATA_DIR`)
 const head = git('rev-parse', 'HEAD')
@@ -260,3 +266,48 @@ for (const [, node] of nodes) {
 }
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; the example's check: H9`)
+
+/** The plants: a line put at the end of server/items.ts, and the words its FAIL must hold, or `ok`. */
+function selftest () {
+  const PLANTS = [
+    ['a bare import', "import _x from 'lodash'", 'only data and node:'],
+    ['an import after code on its line', "export const zz = 1; import 'evilsame'", 'only data and node:'],
+    ['a comment inside an import', "import {\n  a, // a note\n  b\n} from 'evilml'", 'only data and node:'],
+    ['export * from a package', "export * from 'evilstar'", 'only data and node:'],
+    ['import() with options', "export const f = () => import('evildyn', { with: {} })", 'not a literal relative path'],
+    ['import() of a template', 'export const f = () => import(`eviltpl`)', 'not a literal relative path'],
+    ['import() of a name', 'export const f = (n) => import(n)', 'not a literal relative path'],
+    ['createRequire', "export const f = () => createRequire(import.meta.url)('evilreq')", 'by a road'],
+    ['import.meta.resolve', "export const f = () => import.meta.resolve('x')", 'by a road'],
+    ['a path out of the package', "export const f = () => import('../../tools/data.mjs')", 'not a TypeScript source'],
+    ['a missing file', "export const f = () => import('./nothere.ts')", 'does not exist'],
+    ['a world file', "import { w } from '../world/w.ts'", "not the product's"],
+    ['a syntax error', 'export const bad = (', 'cannot be stripped'],
+    ['a comment naming paths', "// see './world/run.ts' and import x from 'y'", 'ok'],
+    ['a block comment with an import', "/*\nimport x from 'y'\n*/", 'ok'],
+    ['a string naming a path', "export const s = 'see ./world/run.ts'", 'ok'],
+    ['nothing', '', 'ok'],
+  ]
+  const copy = scratchDir('fero-pack-self-')
+  for (const d of ['server', path.join('client', 'src')]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
+  fs.mkdirSync(path.join(copy, 'tools'))
+  for (const f of ['pack.mjs', 'data.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
+  fs.mkdirSync(path.join(copy, 'world'))
+  fs.writeFileSync(path.join(copy, 'world', 'w.ts'), 'export const w = 1\n')
+  const target = path.join(copy, 'server', 'items.ts')
+  const base = fs.readFileSync(target, 'utf8')
+  for (const [name, line, want] of PLANTS) {
+    fs.writeFileSync(target, `${base}\n${line}\n`)
+    let said = ''
+    try {
+      said = execFileSync(process.execPath, [path.join(copy, 'tools', 'pack.mjs')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DATA_DIR: dataDir } })
+    } catch (e) {
+      said = String(e.stdout ?? '')
+    }
+    const last = said.trim().split('\n').pop() ?? ''
+    const good = want === 'ok' ? last.startsWith('ok pack') : last.startsWith('FAIL pack') && last.includes(want)
+    if (!good) fail(`selftest: ${name} gave "${last}", not ${want === 'ok' ? 'ok' : `a FAIL naming "${want}"`}`)
+  }
+  console.log(`ok pack selftest: ${PLANTS.filter(p => p[2] !== 'ok').length} plants failed by their gates, ${PLANTS.filter(p => p[2] === 'ok').length} good builds green`)
+  process.exit(0)
+}
