@@ -1,0 +1,650 @@
+//! The tape on disk (spec/SHELL.md 2.9, "As built at H7"): the tape writer
+//! thread, the kernel thread's end of it, and the record of what a life's
+//! Node was made with.
+//!
+//! The kernel's `Tape` is filled at Node's door (RECORDER 2.1). After a
+//! step whose buffer holds `hand` bytes or more, the kernel thread swaps
+//! it for an empty one and hands it to the writer through a `PortOut`
+//! ([`TapeEnd`]), as it hands rows to the journal. The writer writes each
+//! buffer whole at the end of the life's tape file by one positioned
+//! write, never flushed, and hands the buffer back emptied. A file is
+//! SHAPES 6.2's header and whole events, named `tape-<E>-<n>` by the
+//! number of its first event in the life; a new one begins before a
+//! buffer once the one being written holds `roll` bytes, and after each
+//! roll the life's oldest files go while its files hold more than
+//! `window`. A write that fails ends the life's tape: the writer lets every
+//! later buffer go, counted, and still hands each back, so the kernel
+//! thread never waits on it.
+//!
+//! Each life also writes `node-<E>` ([`Made`]), one line of text: what its
+//! Node was made with, so a replay of its tape makes the same Node.
+
+use std::collections::VecDeque;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+
+use kernel::{Consensus, NodeOpts};
+use wire::num::len64;
+use wire::tape::Header;
+
+use crate::dir::Files;
+use crate::disk::{Disk, Handle};
+use crate::port::{Gone, PortIn, PortOut, Taker};
+
+/// The tape's dials (SHELL 2.9, "As built at H7"; each a guess until H11's
+/// runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dials {
+    /// A buffer is handed once it holds this many bytes: 64 KiB.
+    pub hand: usize,
+    /// The writer's queue, in buffers: 256.
+    pub queue: usize,
+    /// A file's roll size, in bytes: 64 MiB.
+    pub roll: u64,
+    /// The most bytes this life's tape files hold together after a roll:
+    /// 1 GiB.
+    pub window: u64,
+    /// The emptied buffers the kernel thread keeps for its next swaps: 4.
+    pub keep: usize,
+    /// The longest a kernel fault's stop gives the writer, in nanoseconds:
+    /// 10 s.
+    pub fault_ns: u64,
+}
+
+impl Dials {
+    /// The shell's first values.
+    pub const SHELL: Dials =
+        Dials { hand: 64 << 10, queue: 256, roll: 64 << 20, window: 1 << 30, keep: 4, fault_ns: 10_000_000_000 };
+
+    /// Whether the dials hold together: a buffer of one byte or more, a
+    /// queue, and a roll past a file's header, within the window.
+    ///
+    /// # Errors
+    /// `InvalidInput`, saying which.
+    pub fn check(&self) -> io::Result<()> {
+        let bad = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, format!("tape dials: {why}")));
+        if self.hand == 0 || self.queue == 0 {
+            return bad("a buffer and a queue of one or more");
+        }
+        if self.roll <= u64::from(wire::file::HEADER) || self.roll > self.window {
+            return bad("a roll past a header and within the window");
+        }
+        Ok(())
+    }
+}
+
+/// What the writer counts, for tests and `bare`'s stop line.
+#[derive(Debug, Default)]
+pub struct Counts {
+    /// Buffers the writer took and is done with, written or let go.
+    pub done: AtomicU64,
+    /// Bytes written, the files' headers among them.
+    pub written: AtomicU64,
+    /// Events written, digests among them.
+    pub events: AtomicU64,
+    /// Bytes let go once a failed write ended the tape.
+    pub lost: AtomicU64,
+    /// Tape files made.
+    pub files: AtomicU64,
+    /// Tape files the window removed.
+    pub removed: AtomicU64,
+    /// The error that ended the tape, once one did.
+    pub failed: OnceLock<String>,
+}
+
+/// The tape writer's thread, and its queues until the kernel thread takes
+/// its end.
+#[derive(Debug)]
+pub struct TapeWriter {
+    tx: Option<SyncSender<Vec<u8>>>,
+    back: Option<Receiver<Vec<u8>>>,
+    counts: Arc<Counts>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    dials: Dials,
+}
+
+impl TapeWriter {
+    /// Starts the writer for this life's folder.
+    ///
+    /// # Errors
+    /// `InvalidInput` for dials that do not hold together; the system's
+    /// error when the thread cannot start.
+    pub fn start(files: Files, dials: Dials) -> io::Result<TapeWriter> {
+        dials.check()?;
+        let (tx, rx) = mpsc::sync_channel(dials.queue);
+        let (btx, back) = mpsc::channel();
+        let counts = Arc::new(Counts::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let header = Header { epoch: files.epoch(), member: files.member() };
+        let mut w = Writer {
+            files,
+            header,
+            dials,
+            counts: Arc::clone(&counts),
+            events: 0,
+            open: None,
+            kept: VecDeque::new(),
+            held: 0,
+            ended: false,
+        };
+        let st = Arc::clone(&stop);
+        let thread = thread::Builder::new().name("fero-tape".into()).spawn(move || w.run(&rx, &btx, &st))?;
+        Ok(TapeWriter { tx: Some(tx), back: Some(back), counts, stop, thread: Some(thread), dials })
+    }
+
+    /// The kernel thread's end, with an outbox of `cap` bytes; taken once.
+    pub fn end(&mut self, cap: usize) -> Option<TapeEnd> {
+        let tx = self.tx.take()?;
+        let back = self.back.take()?;
+        let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
+        Some(TapeEnd {
+            out: PortOut::new(tx, cap, taker),
+            back: PortIn::new(back),
+            spares: Vec::new(),
+            handed: 0,
+            counts: Arc::clone(&self.counts),
+            dials: self.dials,
+        })
+    }
+
+    /// What the writer counts.
+    #[must_use]
+    pub fn counts(&self) -> &Arc<Counts> {
+        &self.counts
+    }
+
+    /// Stops the thread once it has written every buffer it was given.
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            // A writer that panicked has nothing left to stop.
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for TapeWriter {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// The file being written: its handle and its size.
+#[derive(Debug)]
+struct Open {
+    handle: Handle,
+    size: u64,
+}
+
+/// The writer thread's state.
+#[derive(Debug)]
+struct Writer {
+    files: Files,
+    header: Header,
+    dials: Dials,
+    counts: Arc<Counts>,
+    /// Events written so far in the life: the next file's number.
+    events: u64,
+    open: Option<Open>,
+    /// This life's tape files, oldest first, with their sizes.
+    kept: VecDeque<(String, u64)>,
+    /// Their sizes together.
+    held: u64,
+    /// A write failed: the tape has ended.
+    ended: bool,
+}
+
+impl Writer {
+    /// Takes buffers until the kernel thread's end hangs up, or the stop
+    /// comes with none left; parks when there is none.
+    fn run(&mut self, rx: &Receiver<Vec<u8>>, back: &Sender<Vec<u8>>, stop: &AtomicBool) {
+        loop {
+            match rx.try_recv() {
+                Ok(mut b) => {
+                    self.write(&b);
+                    self.counts.done.fetch_add(1, Ordering::AcqRel);
+                    b.clear();
+                    // An end that hung up keeps no spares.
+                    let _ = back.send(b);
+                }
+                Err(TryRecvError::Empty) => {
+                    if stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::park();
+                }
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+    }
+
+    /// One buffer: written, or let go once the tape has ended.
+    fn write(&mut self, b: &[u8]) {
+        if !self.ended {
+            match self.put(b) {
+                Ok(()) => return,
+                Err(e) => {
+                    self.ended = true;
+                    let _ = self.counts.failed.set(e.to_string());
+                }
+            }
+        }
+        self.counts.lost.fetch_add(len64(b), Ordering::AcqRel);
+    }
+
+    fn put(&mut self, b: &[u8]) -> io::Result<()> {
+        if self.open.as_ref().is_none_or(|o| o.size >= self.dials.roll) {
+            self.roll()?;
+        }
+        let Some(o) = self.open.as_mut() else { return Err(io::Error::other("no tape file")) };
+        self.files.disk().write_all_at(&o.handle, o.size, b)?;
+        let len = len64(b);
+        o.size += len;
+        self.held += len;
+        if let Some(k) = self.kept.back_mut() {
+            k.1 += len;
+        }
+        self.events += events_in(b);
+        self.counts.written.fetch_add(len, Ordering::AcqRel);
+        self.counts.events.store(self.events, Ordering::Release);
+        Ok(())
+    }
+
+    /// A new file, its header first; then the window.
+    fn roll(&mut self) -> io::Result<()> {
+        let name = format!("tape-{}-{}", self.header.epoch, self.events);
+        let handle = self.files.create(&name)?;
+        let mut head = Vec::new();
+        wire::tape::put_header(&mut head, &self.header);
+        self.files.disk().write_all_at(&handle, 0, &head)?;
+        let size = len64(&head);
+        self.open = Some(Open { handle, size });
+        self.kept.push_back((name, size));
+        self.held += size;
+        self.counts.files.fetch_add(1, Ordering::AcqRel);
+        self.counts.written.fetch_add(size, Ordering::AcqRel);
+        // The oldest go while the life's files hold more than the window;
+        // never the one just begun.
+        while self.held > self.dials.window && self.kept.len() > 1 {
+            let Some((old, size)) = self.kept.pop_front() else { break };
+            self.files.remove(&old)?;
+            self.held -= size;
+            self.counts.removed.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
+    }
+}
+
+/// How many whole events `b` holds, walked by their kinds and lengths.
+#[must_use]
+pub fn events_in(b: &[u8]) -> u64 {
+    let mut r = wire::Reader::new(b);
+    let mut n = 0;
+    while !r.is_done() {
+        let whole = r.u8().is_ok() && r.varint().is_ok_and(|len| r.take(len).is_ok());
+        if !whole {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// The kernel thread's end of the tape writer: its queue's `PortOut`, the
+/// buffers it hands back, and the spares kept for the next swaps.
+#[derive(Debug)]
+pub struct TapeEnd {
+    out: PortOut<Vec<u8>>,
+    back: PortIn<Vec<u8>>,
+    spares: Vec<Vec<u8>>,
+    /// Buffers handed, the outbox's among them.
+    handed: u64,
+    counts: Arc<Counts>,
+    dials: Dials,
+}
+
+impl TapeEnd {
+    /// After a step: `buf` handed and swapped for an empty one, once it
+    /// holds the dial's bytes or more.
+    ///
+    /// # Errors
+    /// [`Gone`] when the writer hung up.
+    pub fn after(&mut self, buf: &mut Vec<u8>) -> Result<(), Gone> {
+        if buf.len() < self.dials.hand {
+            return Ok(());
+        }
+        self.give(buf)
+    }
+
+    /// Hands `buf` now, whatever it holds (a stop's last bytes), and swaps
+    /// it for an empty one; nothing when it is empty. The buffers back are
+    /// taken here: they are no work, so they ring no bell.
+    ///
+    /// # Errors
+    /// [`Gone`] when the writer hung up.
+    pub fn give(&mut self, buf: &mut Vec<u8>) -> Result<(), Gone> {
+        while let Ok(Some(b)) = self.back.try_recv() {
+            if self.spares.len() < self.dials.keep {
+                self.spares.push(b);
+            }
+        }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let next = self.spares.pop().unwrap_or_else(|| Vec::with_capacity(self.dials.hand * 2));
+        let full = std::mem::replace(buf, next);
+        self.handed += 1;
+        self.out.try_send(full)
+    }
+
+    /// Tries the outbox; true when it is empty.
+    ///
+    /// # Errors
+    /// [`Gone`] when the writer hung up.
+    pub fn flush(&mut self) -> Result<bool, Gone> {
+        self.out.flush()
+    }
+
+    /// The outbox is past its cap (SHELL 2.1's pause, its fourth cause).
+    #[must_use]
+    pub fn over(&self) -> bool {
+        self.out.over()
+    }
+
+    /// The outbox is at half its cap or under.
+    #[must_use]
+    pub fn under_half(&self) -> bool {
+        self.out.under_half()
+    }
+
+    /// Whether the writer is done with every buffer handed: none waits in
+    /// the outbox, and the writer counted each.
+    #[must_use]
+    pub fn written(&self) -> bool {
+        self.out.waiting() == 0 && self.counts.done.load(Ordering::Acquire) >= self.handed
+    }
+
+    /// The buffers kept for the next swaps.
+    #[must_use]
+    pub fn spares(&self) -> usize {
+        self.spares.len()
+    }
+
+    /// The dials.
+    #[must_use]
+    pub const fn dials(&self) -> &Dials {
+        &self.dials
+    }
+}
+
+/// What a life's Node was made with (SHELL 2.9, "As built at H7"; SHAPES
+/// 6.1, `node-<E>`): one line of text, written once before the life's
+/// first step, so a replay of the life's tape makes the same Node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    /// The tape's digest spacing.
+    pub every: u32,
+    /// This server's place in `hosts`.
+    pub me: usize,
+    /// The cluster's addresses, in order.
+    pub hosts: Vec<String>,
+    /// `NodeOpts.seed`.
+    pub seed: [u8; 16],
+    /// Node's Raft dials, the life's first chain number among them.
+    pub raft: kernel::Dials,
+    /// `flow`'s dials.
+    pub flow: kernel::flow::Dials,
+    /// `NodeOpts.fresh_ms`.
+    pub fresh_ms: u64,
+    /// `NodeOpts.session_ms`.
+    pub session_ms: u64,
+    /// `NodeOpts.election_ms`.
+    pub election_ms: u64,
+    /// The project.
+    pub project: String,
+}
+
+/// The record's first words.
+const MADE_HEAD: &str = "fero-node 1";
+
+impl Made {
+    /// The record's name in the folder of life `epoch`.
+    #[must_use]
+    pub fn name(epoch: u64) -> String {
+        format!("node-{epoch}")
+    }
+
+    /// The record's line, with its end.
+    #[must_use]
+    pub fn line(&self) -> String {
+        let r = &self.raft;
+        let f = &self.flow;
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
+        format!(
+            "{MADE_HEAD} every={} me={} hosts={} seed={} first={} tick-ms={} committed={} inflight={} \
+             uncommitted={} memory={} ping-ms={} ping-most-ms={} restore-at-open={} ping-idle={} transfer={} \
+             ring={} queue={} part={} frame={} past={} fresh-ms={} session-ms={} election-ms={} project={}\n",
+            self.every,
+            self.me,
+            self.hosts.join(","),
+            hex(&self.seed),
+            r.first_chain,
+            r.tick_ms,
+            r.committed_per_ready,
+            r.inflight_bytes,
+            r.uncommitted,
+            r.memory_cap,
+            r.ping_ms,
+            r.ping_most_ms,
+            u8::from(r.restore_at_open),
+            u8::from(r.ping_idle),
+            transfer,
+            f.ring_cap,
+            f.queue_cap,
+            f.part_cap,
+            f.frame_budget,
+            f.past_cap,
+            self.fresh_ms,
+            self.session_ms,
+            self.election_ms,
+            hex(self.project.as_bytes()),
+        )
+    }
+
+    /// Reads a record's text.
+    ///
+    /// # Errors
+    /// What does not read, by name.
+    pub fn parse(text: &str) -> Result<Made, String> {
+        let body = text
+            .strip_suffix('\n')
+            .and_then(|t| t.strip_prefix(MADE_HEAD))
+            .and_then(|t| t.strip_prefix(' '))
+            .ok_or("node settings: not one line that begins `fero-node 1`")?;
+        let mut fields = body.split(' ');
+        let mut next = |key: &str| -> Result<&str, String> {
+            let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
+            f.strip_prefix(key).and_then(|v| v.strip_prefix('=')).ok_or(format!("node settings: `{f}` is not `{key}`"))
+        };
+        let num = |key: &str, v: &str| v.parse::<u64>().map_err(|_| format!("node settings: `{key}={v}`"));
+        let flag = |key: &str, v: &str| match v {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            _ => Err(format!("node settings: `{key}={v}`")),
+        };
+        let unhex = |key: &str, v: &str| -> Result<Vec<u8>, String> {
+            let bad = || format!("node settings: `{key}={v}`");
+            if !v.len().is_multiple_of(2) {
+                return Err(bad());
+            }
+            (0..v.len())
+                .step_by(2)
+                .map(|i| v.get(i..i + 2).and_then(|d| u8::from_str_radix(d, 16).ok()).ok_or_else(bad))
+                .collect()
+        };
+        let every = num("every", next("every")?)?;
+        let me = num("me", next("me")?)?;
+        let hosts: Vec<String> = next("hosts")?.split(',').map(String::from).collect();
+        let seed = unhex("seed", next("seed")?)?;
+        let seed: [u8; 16] = seed.try_into().map_err(|_| "node settings: a seed not of 16 bytes".to_string())?;
+        let mut raft = kernel::Dials { first_chain: num("first", next("first")?)?, ..kernel::Dials::default() };
+        raft.tick_ms = num("tick-ms", next("tick-ms")?)?;
+        raft.committed_per_ready = num("committed", next("committed")?)?;
+        raft.inflight_bytes = num("inflight", next("inflight")?)?;
+        raft.uncommitted = num("uncommitted", next("uncommitted")?)?;
+        raft.memory_cap = num("memory", next("memory")?)?;
+        raft.ping_ms = num("ping-ms", next("ping-ms")?)?;
+        raft.ping_most_ms = num("ping-most-ms", next("ping-most-ms")?)?;
+        raft.restore_at_open = flag("restore-at-open", next("restore-at-open")?)?;
+        raft.ping_idle = flag("ping-idle", next("ping-idle")?)?;
+        raft.transfer = match next("transfer")? {
+            "none" => None,
+            t => {
+                let bad = || format!("node settings: `transfer={t}`");
+                let (g, s) = t.split_once(':').ok_or_else(bad)?;
+                Some((g.parse().map_err(|_| bad())?, s.parse().map_err(|_| bad())?))
+            }
+        };
+        let flow = kernel::flow::Dials {
+            ring_cap: num("ring", next("ring")?)?,
+            queue_cap: num("queue", next("queue")?)?,
+            part_cap: num("part", next("part")?)?,
+            frame_budget: num("frame", next("frame")?)?,
+            past_cap: num("past", next("past")?)?,
+        };
+        let fresh_ms = num("fresh-ms", next("fresh-ms")?)?;
+        let session_ms = num("session-ms", next("session-ms")?)?;
+        let election_ms = num("election-ms", next("election-ms")?)?;
+        let project = unhex("project", next("project")?)?;
+        let project = String::from_utf8(project).map_err(|_| "node settings: a project not UTF-8".to_string())?;
+        if let Some(f) = fields.next() {
+            return Err(format!("node settings: `{f}` past the last field"));
+        }
+        Ok(Made {
+            every: u32::try_from(every).map_err(|_| format!("node settings: `every={every}`"))?,
+            me: usize::try_from(me).map_err(|_| format!("node settings: `me={me}`"))?,
+            hosts,
+            seed,
+            raft,
+            flow,
+            fresh_ms,
+            session_ms,
+            election_ms,
+            project,
+        })
+    }
+
+    /// Writes the record in this life's folder, once, with no flush.
+    ///
+    /// # Errors
+    /// The disk's error (`AlreadyExists` for a second write).
+    pub fn write(&self, files: &Files) -> io::Result<()> {
+        let h = files.create(&Made::name(files.epoch()))?;
+        files.disk().write_all_at(&h, 0, self.line().as_bytes())
+    }
+
+    /// Reads the record of life `epoch` from its folder.
+    ///
+    /// # Errors
+    /// The disk's error; `InvalidData` for a record that does not read.
+    pub fn read(disk: &dyn Disk, folder: &Path, epoch: u64) -> io::Result<Made> {
+        let h = disk.open_read(&folder.join(Made::name(epoch)))?;
+        let bytes = disk.read_all(&h)?;
+        let text = String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))?;
+        Made::parse(&text).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))
+    }
+
+    /// Node's options: these, with this server's member id and the
+    /// cluster's members (`names::Cluster::for_node`).
+    #[must_use]
+    pub fn opts<'a>(&'a self, member: [u8; 16], members: &'a [wire::answer::Member<'a>]) -> NodeOpts<'a> {
+        NodeOpts {
+            project: &self.project,
+            member,
+            seed: self.seed,
+            members,
+            dials: self.flow,
+            fresh_ms: self.fresh_ms,
+            session_ms: self.session_ms,
+            election_ms: self.election_ms,
+            consensus: Consensus::Inside(self.raft),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn made() -> Made {
+        Made {
+            every: 1024,
+            me: 1,
+            hosts: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
+            seed: [0xab; 16],
+            raft: kernel::Dials { first_chain: 77, transfer: Some((1, 2)), ..kernel::Dials::default() },
+            flow: kernel::flow::Dials::default(),
+            fresh_ms: 1000,
+            session_ms: 1500,
+            election_ms: 500,
+            project: "a shop = ü".into(),
+        }
+    }
+
+    #[test]
+    fn the_made_record_reads_back() {
+        let m = made();
+        assert_eq!(Made::parse(&m.line()), Ok(m.clone()));
+        let none = Made { raft: kernel::Dials { transfer: None, ..m.raft }, ..m };
+        assert_eq!(Made::parse(&none.line()), Ok(none.clone()));
+        assert!(none.line().starts_with("fero-node 1 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed=abab"));
+        assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
+    }
+
+    #[test]
+    fn a_made_record_that_does_not_read_is_refused() {
+        let line = made().line();
+        for bad in [
+            line.trim_end().to_string(),
+            line.replace("fero-node 1", "fero-node 2"),
+            line.replace("every=", "evry="),
+            line.replace("seed=abab", "seed=zzab"),
+            line.replace("ping-idle=0", "ping-idle=2"),
+            line.replace("transfer=1:2", "transfer=1"),
+            line.replace('\n', " more=1\n"),
+            line.replace("restore-at-open=0 ", ""),
+        ] {
+            assert!(Made::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn events_are_counted_by_their_lengths() {
+        let mut b = Vec::new();
+        wire::tape::put_event(&mut b, &wire::tape::Event::Tick { steady_ns: 1, wall_ms: 2 });
+        wire::tape::put_event(&mut b, &wire::tape::Event::Digest { inputs: 1, digest: 9 });
+        assert_eq!(events_in(&b), 2);
+        assert_eq!(events_in(&b[..b.len() - 1]), 1);
+        assert_eq!(events_in(&[]), 0);
+    }
+
+    #[test]
+    fn the_shell_dials_hold_together() {
+        assert!(Dials::SHELL.check().is_ok());
+        assert!(Dials { roll: 36, ..Dials::SHELL }.check().is_err());
+        assert!(Dials { window: 1, ..Dials::SHELL }.check().is_err());
+        assert!(Dials { queue: 0, ..Dials::SHELL }.check().is_err());
+    }
+}

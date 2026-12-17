@@ -12,7 +12,9 @@
 //! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
 //! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
 //! cleanly when its standard input ends, and prints `stopped <released>
-//! blocks <n> pauses <journal>/<links>/<reader>` (5.5's counted block),
+//! blocks <n> pauses <journal>/<links>/<reader>/<tape> tape-lost <bytes>`
+//! (5.5's counted block; the tape's bytes let go after a failed write,
+//! 2.9, "As built at H7"),
 //! with the hop's buckets first (`hop <count> <p50 ns> <p99 ns> <max ns>`,
 //! then `buckets <i>:<count> ...`, and the same of the hand-ins alone,
 //! `hands` and `hand-buckets`) when it timed them.
@@ -54,7 +56,7 @@ mod linux {
     use ::io::disk::{Disk, FileId, Handle, RealDisk};
     use ::io::kthread::{Call, Loop};
     use ::io::server::{self, Hop, Opts, Server};
-    use ::io::{journal, lease, links};
+    use ::io::{journal, lease, links, tape};
 
     /// The real disk, with each flush made `ms` long (the duty plant's disk:
     /// rows handed during a flush wait for the next round).
@@ -207,6 +209,7 @@ mod linux {
             raft: kernel::Dials::default(),
             flow: kernel::flow::Dials::default(),
             run: Loop::SHELL,
+            tape: tape::Dials::SHELL,
             wake: Some(thread::current()),
             on_lost: lease::stop_process(),
             halt: server::stop_process(),
@@ -291,8 +294,14 @@ mod linux {
             }
         }
         let st = Arc::clone(s.stats());
+        let tape = Arc::clone(s.tape_counts());
         let released = s.stop();
         let pauses: Vec<String> = st.pauses.iter().map(|p| p.load(Ordering::Acquire).to_string()).collect();
-        say(&format!("stopped {released} blocks {} pauses {}", st.blocks.load(Ordering::Acquire), pauses.join("/")));
+        say(&format!(
+            "stopped {released} blocks {} pauses {} tape-lost {}",
+            st.blocks.load(Ordering::Acquire),
+            pauses.join("/"),
+            tape.lost.load(Ordering::Acquire)
+        ));
     }
 }

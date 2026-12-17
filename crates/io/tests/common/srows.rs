@@ -54,6 +54,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         raft: kernel::Dials::default(),
         flow: kernel::flow::Dials::default(),
         run: Loop::SHELL,
+        tape: ::io::tape::Dials::SHELL,
         wake: Some(thread::current()),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),

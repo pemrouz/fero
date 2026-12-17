@@ -13,15 +13,21 @@
 //! restore reads them again (risk 5). A clean stop ends the kernel
 //! thread, then the links, the reader and the journal, and releases the
 //! lock.
+//!
+//! Since H7 (2.9, "As built at H7") the tape writer starts with the
+//! journal, and stops after the kernel thread, once it has written every
+//! buffer it was given; before the kernel thread starts, the life writes
+//! `node-<E>`, what its Node is made with, and Node is made from that
+//! record ([`Made`]), so the two cannot differ.
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle, Thread};
 
-use kernel::{Consensus, Node, NodeOpts, Tape};
+use kernel::{Node, Tape};
 use wire::tape::Header;
 
 use crate::boot::{self, Error as BootError, Refusal};
@@ -35,6 +41,7 @@ use crate::links::{self, Links, Ups};
 use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
+use crate::tape::{self, Counts, Made, TapeWriter};
 
 /// The digest's spacing on a live tape (RECORDER, event 9).
 pub const DIGEST_EVERY: u32 = 1024;
@@ -64,6 +71,8 @@ pub struct Opts {
     pub flow: kernel::flow::Dials,
     /// The loop's dials.
     pub run: Loop,
+    /// The tape's dials.
+    pub tape: tape::Dials,
     /// The thread a wake unparks: the main thread.
     pub wake: Option<Thread>,
     /// What a lost lease does (the product: the process stops `dir-held`).
@@ -106,7 +115,12 @@ pub struct Server {
     links: Option<Links>,
     reader: Option<ReaderThread>,
     journal: Option<Journal>,
+    tape: Option<TapeWriter>,
+    tape_counts: Arc<Counts>,
     life: Option<Life>,
+    folder: PathBuf,
+    epoch: u64,
+    member: [u8; 16],
     first_chain: u64,
 }
 
@@ -183,24 +197,32 @@ impl Server {
         let mine = cluster.mine().clone();
         let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
         let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };
-        let (project, flow) = (o.project.clone(), o.flow);
-        // Node holds `Rc`s, so it is made on the kernel thread.
+        let election_ms = raft.tick_ms * 10;
+        let made = Made {
+            every: DIGEST_EVERY,
+            me: o.me,
+            hosts: o.hosts.clone(),
+            seed,
+            raft,
+            flow: o.flow,
+            fresh_ms: 2 * election_ms,
+            session_ms: 1_500,
+            election_ms,
+            project: o.project.clone(),
+        };
+        made.write(&life.files())?;
+        let mut writer = TapeWriter::start(life.files(), o.tape)?;
+        let tape_end = writer.end(o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
+        let tape_counts = Arc::clone(writer.counts());
+        // Node holds `Rc`s, so it is made on the kernel thread, from the
+        // record just written.
         let make = move || {
             let members = cluster.for_node();
-            let election_ms = raft.tick_ms * 10;
-            Node::new(&NodeOpts {
-                project: &project,
-                member: mine.name,
-                seed,
-                members: &members,
-                dials: flow,
-                fresh_ms: 2 * election_ms,
-                session_ms: 1_500,
-                election_ms,
-                consensus: Consensus::Inside(raft),
-            })
+            Node::new(&made.opts(mine.name, &members))
         };
-        let tape = Tape::new(&Header { epoch: life.epoch(), member: mine.name }, DIGEST_EVERY);
+        let mut tape = Tape::new(&Header { epoch: life.epoch(), member: life.member() }, DIGEST_EVERY);
+        // The writer writes each file's header itself.
+        tape.buf.clear();
         let (ltx, lrx) = mpsc::channel();
         let (atx, answers_rx) = mpsc::channel();
         let stats = Arc::new(Stats::default());
@@ -208,6 +230,7 @@ impl Server {
         let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
         let kit = Kit {
             tape,
+            writer: tape_end,
             journal: jport,
             said,
             reads,
@@ -241,6 +264,11 @@ impl Server {
             links: Some(links),
             reader: Some(reader),
             journal: Some(journal),
+            tape: Some(writer),
+            tape_counts,
+            folder: life.folder().to_path_buf(),
+            epoch: life.epoch(),
+            member: life.member(),
             life: Some(life),
             first_chain,
         })
@@ -377,6 +405,30 @@ impl Server {
         self.first_chain
     }
 
+    /// What the tape writer counts.
+    #[must_use]
+    pub fn tape_counts(&self) -> &Arc<Counts> {
+        &self.tape_counts
+    }
+
+    /// This life's folder, `e<epoch>/`.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// This life's epoch.
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The dir's member id, which every file of the dir carries.
+    #[must_use]
+    pub const fn member(&self) -> [u8; 16] {
+        self.member
+    }
+
     /// Whether the kernel thread has ended: stopped, or halted.
     #[must_use]
     pub fn ended(&self) -> bool {
@@ -405,6 +457,9 @@ impl Server {
         }
         if let Some(j) = self.journal.take() {
             j.stop();
+        }
+        if let Some(t) = self.tape.take() {
+            t.stop();
         }
     }
 }

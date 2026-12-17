@@ -14,9 +14,15 @@
 //! so no call here can wait, and `io`'s wall holds that this file names
 //! no lock, no wait and no channel.
 //!
+//! The tape (SHELL 2.9, "As built at H7"): after a step whose tape buffer
+//! holds the dial's bytes, the buffer goes to the tape writer through its
+//! own `PortOut` (`tape.rs`'s `TapeEnd`), and a clean stop puts the last
+//! digest on and hands the rest.
+//!
 //! Back-pressure: while any outbox is past its cap, the ask inbox is not
 //! read, until every outbox is at half its cap or under; each pause is
-//! counted by its cause, with its time. The counted block: before it
+//! counted by its cause, with its time; the tape's outbox is the fourth
+//! cause. The counted block: before it
 //! parks the loop sees whether every item sent to it was taken, and does
 //! not park if one was not; a park that runs to its timeout while an item
 //! came during it, whose sender's unpark has still not come 10 ms later,
@@ -37,6 +43,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::port::{Bell, PortBack, PortIn, PortOut};
 use crate::reader::{ReadAnswer, ReadAsk};
+use crate::tape::TapeEnd;
 use crate::Refused;
 
 /// The loop's dials (SHELL 2.2; each a guess until H11's runs).
@@ -158,8 +165,8 @@ pub struct Stats {
     /// Lost wakes: parks that ran out while an item came (the pin: 0).
     pub blocks: AtomicU64,
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
-    /// thread's, the reader's.
-    pub pauses: [AtomicU64; 3],
+    /// thread's, the reader's, the tape writer's.
+    pub pauses: [AtomicU64; 4],
     /// The pauses' total time, in nanoseconds.
     pub paused_ns: AtomicU64,
     /// The durable mark.
@@ -185,8 +192,11 @@ pub struct Stats {
 /// Everything the loop holds but Node, which holds `Rc`s and so is made
 /// on the kernel thread itself.
 pub struct Kit {
-    /// The tape; its buffer is emptied after each step until H7's writer.
+    /// The tape, its buffer holding no header: the writer writes each
+    /// file's.
     pub tape: Tape,
+    /// Tape buffers to the tape writer.
+    pub writer: TapeEnd,
     /// Rows to the journal.
     pub journal: PortOut<Buffer>,
     /// The journal's marks and stops.
@@ -290,6 +300,9 @@ pub fn run(node: Node, k: Kit) {
     };
     r.k.stats.mark.store(mark, Ordering::Release);
     r.go();
+    if !r.done {
+        r.close_tape();
+    }
 }
 
 impl Run {
@@ -497,12 +510,27 @@ impl Run {
         self.after();
     }
 
+    /// A clean stop's tape (SHELL 2.9, "As built at H7"): the last digest
+    /// on, the rest handed, and the tape's outbox tried until it is empty,
+    /// a park of a millisecond between tries, since the loop is over. The
+    /// server stops the writer after this thread, and the writer writes
+    /// every buffer it was given.
+    fn close_tape(&mut self) {
+        self.k.tape.stop();
+        if self.k.writer.give(&mut self.k.tape.buf).is_err() {
+            return;
+        }
+        while let Ok(false) = self.k.writer.flush() {
+            thread::park_timeout(Duration::from_millis(1));
+        }
+    }
+
     /// A step's effects (step 5), each through its port.
     fn after(&mut self) {
         self.k.stats.steps.fetch_add(1, Ordering::Relaxed);
-        // The tape's writer is H7's: its buffer is emptied here.
-        self.k.tape.buf.clear();
-        let mut gone = false;
+        // The tape's buffer goes to its writer once it holds the dial's
+        // bytes.
+        let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
         if !self.out.rows.is_empty() || self.out.flush {
             let rows = std::mem::take(&mut self.out.rows);
             if self.k.early {
@@ -553,21 +581,30 @@ impl Run {
     /// Back-pressure (SHELL 2.1): the ask inbox pauses while any outbox is
     /// past its cap, until every one is at half its cap or under.
     fn pressure(&mut self) {
-        let flushed = self.k.journal.flush().is_ok() & self.k.links.flush().is_ok() & self.k.reads.flush().is_ok();
+        let flushed = self.k.journal.flush().is_ok()
+            & self.k.links.flush().is_ok()
+            & self.k.reads.flush().is_ok()
+            & self.k.writer.flush().is_ok();
         if !flushed {
             self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
             return;
         }
         match self.paused {
             None => {
-                let cause = [self.k.journal.over(), self.k.links.over(), self.k.reads.over()].iter().position(|&o| o);
+                let cause = [self.k.journal.over(), self.k.links.over(), self.k.reads.over(), self.k.writer.over()]
+                    .iter()
+                    .position(|&o| o);
                 if let Some(c) = cause {
                     self.paused = Some((clock::steady_ns(), c));
                     self.k.stats.pauses[c].fetch_add(1, Ordering::Relaxed);
                 }
             }
             Some((since, _)) => {
-                if self.k.journal.under_half() && self.k.links.under_half() && self.k.reads.under_half() {
+                if self.k.journal.under_half()
+                    && self.k.links.under_half()
+                    && self.k.reads.under_half()
+                    && self.k.writer.under_half()
+                {
                     self.paused = None;
                     let ns = clock::steady_ns().saturating_sub(since);
                     self.k.stats.paused_ns.fetch_add(ns, Ordering::Relaxed);

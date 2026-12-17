@@ -7,9 +7,11 @@
 //! one call on a path, which the turn answers with a hand-in. Then the
 //! server stops cleanly, a second life boots the dir, and its open
 //! restores what the first life applied, through the reader's thread.
-//! The counted block (5.5) is read in both lives: it must be 0. The rows
-//! on one server's threads (`tests/common/srows.rs`, `dir-lease.7`'s
-//! bite) run here with every rule on.
+//! The counted block (5.5) is read in both lives: it must be 0. Each life's
+//! clean stop leaves its tape whole, its last event a digest of every
+//! input, and `node-<E>`, what its Node was made with (2.9, "As built at
+//! H7"). The rows on one server's threads (`tests/common/srows.rs`,
+//! `dir-lease.7`'s bite) run here with every rule on.
 
 mod common;
 
@@ -24,6 +26,7 @@ use ::io::disk::RealDisk;
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
+use ::io::tape::Made;
 use ::io::{journal, lease, links};
 use common::Scratch;
 use kernel::resource_id;
@@ -62,6 +65,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         raft: kernel::Dials::default(),
         flow: kernel::flow::Dials::default(),
         run: Loop::SHELL,
+        tape: ::io::tape::Dials::SHELL,
         wake: Some(thread::current()),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
@@ -86,6 +90,59 @@ fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
 fn leads(s: &Server) -> bool {
     let st = s.stats();
     st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// What a stopped life left: its tape files' events joined, checked whole
+/// and behind headers that name the life; and its `node-<E>`.
+fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, Made) {
+    let mut files: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(folder)
+        .unwrap()
+        .filter_map(|e| {
+            let p = e.unwrap().path();
+            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-"))?.parse().ok()?;
+            Some((n, p))
+        })
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no tape file in {}", folder.display());
+    let mut events = Vec::new();
+    for (n, p) in &files {
+        let bytes = std::fs::read(p).unwrap();
+        let read = wire::tape::read(&bytes).unwrap();
+        assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-{n}'s header");
+        assert_eq!(read.torn, 0, "a clean stop leaves no torn event");
+        assert_eq!(*n, ::io::tape::events_in(&events), "a file named by its first event");
+        events.extend_from_slice(read.events);
+    }
+    let made = Made::read(&RealDisk, folder, epoch).unwrap();
+    (events, made)
+}
+
+/// The tape's events, as (kind, inputs) for a digest and (kind, 0) for the
+/// rest.
+fn kinds(events: &[u8]) -> Vec<(u8, u64)> {
+    let mut r = wire::Reader::new(events);
+    let mut out = Vec::new();
+    while !r.is_done() {
+        match r.tape_event().unwrap() {
+            wire::tape::Event::Digest { inputs, .. } => out.push((wire::tape::kind::DIGEST, inputs)),
+            e => out.push((wire::tape::Event::kind(&e), 0)),
+        }
+    }
+    out
+}
+
+/// A clean stop's tape: whole, and its last event a digest of every input.
+fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
+    let (events, made) = tape_of(folder, epoch, member);
+    let kinds = kinds(&events);
+    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST).count();
+    assert!(inputs > 0, "the tape holds no input");
+    assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
+    assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
+    assert_eq!((made.project.as_str(), made.every), (PROJECT, ::io::server::DIGEST_EVERY));
+    assert!(made.raft.restore_at_open && made.raft.ping_idle);
+    made
 }
 
 /// A raw client's call of method `m` on `[part0, "r"]`: its `HELLO` and
@@ -208,7 +265,9 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(st.parks.load(Ordering::Acquire) > 0, "the loop parked");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    let (folder, epoch, member, first) = (s.folder().to_path_buf(), s.epoch(), s.member(), s.first_chain());
     assert!(s.stop(), "the clean stop releases its own record");
+    let made = clean_tape_at(&folder, epoch, member, first, &hosts);
 
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
@@ -220,7 +279,11 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert!(st.restores.load(Ordering::Acquire) >= 1, "the open asked a restore");
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    let (folder, epoch, member2, first) = (s.folder().to_path_buf(), s.epoch(), s.member(), s.first_chain());
     assert!(s.stop());
+    assert_eq!(member2, member, "one dir, one member id");
+    let again = clean_tape_at(&folder, epoch, member, first, &hosts);
+    assert_ne!(again.seed, made.seed, "each life reads its own seed");
 }
 
 /// The counted block can count (5.5's pin, planted): a line call whose
