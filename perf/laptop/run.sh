@@ -17,6 +17,7 @@
 set -eu
 LAP=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$LAP/../.." && pwd)
+cd "$ROOT"     # cargo finds the repo's pinned toolchain from here
 SP=${SP:-$HOME/fero-laptop}
 OUT=$SP/sheet
 CLOUD=${CLOUD:-0}
@@ -39,11 +40,18 @@ where_ok() {
   case "$SP$ROOT" in *[[:space:]]*) die "a folder name with a space ($SP, $ROOT): use one without" ;; esac
   case "$SP" in /mnt/*) die "SP is under /mnt ($SP): it must sit on WSL2's own disk, such as ~/fero-laptop" ;; esac
   case "$ROOT" in /mnt/*) die "this clone is under /mnt ($ROOT): clone fero inside WSL2's own disk (README.md)" ;; esac
+  mkdir -p "$SP"
   [ "$CLOUD" = 1 ] && return 0
-  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null ||
-    die "this is not WSL2: run it inside WSL2 on the laptop, or with CLOUD=1 for a dry run elsewhere"
+  grep -qiE 'microsoft-standard|wsl2' /proc/sys/kernel/osrelease 2> /dev/null ||
+    die "this is not WSL2 (WSL1 or plain Linux): run it inside WSL2 on the laptop, or with CLOUD=1 for a dry run elsewhere"
   os=$(. /etc/os-release && echo "$ID $VERSION_ID")
   [ "$os" = "ubuntu 24.04" ] || die "WSL2 runs $os here; part 1 needs Ubuntu 24.04, whose Redis is the rivals' 7.0.15"
+  [ "$(findmnt -no FSTYPE --target "$SP")" = ext4 ] || die "SP ($SP) is not on WSL2's own ext4 disk"
+}
+
+# Windows reached from WSL2, once paths() has added Windows's own folders.
+windows_ok() {
+  [ "$CLOUD" = 1 ] && return 0
   command -v typeperf.exe > /dev/null && command -v powershell.exe > /dev/null ||
     die "typeperf.exe or powershell.exe cannot be found: WSL2's Windows interop is off (README.md)"
 }
@@ -60,6 +68,7 @@ setup() {
   where_ok
   mkdir -p "$SP/opt" "$SP/dl"
   paths
+  windows_ok
   SUDO=sudo
   [ "$(id -u)" = 0 ] && SUDO=
   say "Ubuntu's own packages (sudo may ask for your password, once)"
@@ -114,6 +123,7 @@ ready() {
   where_ok
   [ -f "$SP/opt/setup-done" ] || die "the tools are not set up: run sh perf/laptop/run.sh setup first"
   paths
+  windows_ok
   mkdir -p "$OUT/done"
   trap cleanup EXIT
   trap 'exit 130' INT TERM
@@ -125,8 +135,10 @@ idle() { LAP_STEP=$1 python3 -I "$LAP/idle.py" full; }
 log_start() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-start "$1"; }
 log_stop() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-stop "$1"; }
 stopped() { if [ -f "$OUT/stopped" ]; then cat "$OUT/stopped" >&2; exit 75; fi; }
-# A logger left running by a stop or a Ctrl-C is stopped on the way out.
+# A logger or a round-trip server left running by a stop or a Ctrl-C is stopped on the way out.
+RTT_SRV=
 cleanup() {
+  [ -z "$RTT_SRV" ] || kill "$RTT_SRV" 2> /dev/null || true
   for f in "$OUT"/wincpu/*.pid; do
     [ -f "$f" ] || continue
     s=${f##*/}
@@ -189,7 +201,7 @@ floors() {
     idle floors
     say "floors round $i: the loopback round trip, 1 KiB, 10 s"
     "$rtt" server $RTT_PORT &
-    srv=$!
+    RTT_SRV=$!
     python3 -I -c 'import socket,sys,time
 for _ in range(100):
     try: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.1).close(); break
@@ -197,8 +209,9 @@ for _ in range(100):
     sleep 0.2
     load=$(cat /proc/loadavg)
     "$rtt" client $RTT_PORT 1024 10 | python3 -I "$LAP/floors/floors.py" rtt "$i" "$load" >> "$d/rtt.jsonl"
-    kill $srv 2> /dev/null || true
-    wait $srv 2> /dev/null || true
+    kill "$RTT_SRV" 2> /dev/null || true
+    wait "$RTT_SRV" 2> /dev/null || true
+    RTT_SRV=
   done
   log_stop floors
   python3 -I "$LAP/floors/floors.py" c "$d" >&2
@@ -206,7 +219,9 @@ for _ in range(100):
   mark floors
 }
 
-# P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time.
+# P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
+# own file is copied out of the clone's results folder, which then goes back to the commit's, so a
+# stop leaves the clone clean; judge reads the laptop's files, put back in first.
 p4() {
   probe=$ROOT/probes/p4-perf/best
   mkdir -p "$OUT/p4/results"
@@ -214,22 +229,33 @@ p4() {
   export DATA_DIR WORK HEAVY TIMING
   for s in build check lines reads memory judge; do
     marked "p4.$s" && continue
-    case $s in lines | reads | memory) idle "p4-$s" ;; esac
+    case $s in
+      lines | reads | memory) idle "p4-$s" ;;
+      judge) for f in check.txt timing.jsonl reads.jsonl memory.jsonl; do
+          [ -f "$OUT/p4/results/$f" ] || die "P4's judge needs this laptop's $f, which an earlier step writes"
+          cp "$OUT/p4/results/$f" "$probe/results/$f"
+        done ;;
+    esac
     stopped
     log_start "p4-$s"
     say "P4: $s"
     rc=0
     LAP_STEP=p4-$s sh "$probe/run.sh" "$s" > "$OUT/p4/$s.out" 2>&1 || rc=$?
     log_stop "p4-$s"
+    case $s in
+      check) own=check.txt ;; lines) own=timing.jsonl ;; reads) own=reads.jsonl ;;
+      memory) own=memory.jsonl ;; judge) own=verdict.txt ;; *) own= ;;
+    esac
+    if [ $rc = 0 ] && [ -n "$own" ]; then cp "$probe/results/$own" "$OUT/p4/results/$own"; fi
+    # A verdict with a miss ends judge with exit 1 before its copy into results: take it from WORK.
+    if [ $s = judge ] && [ -f "$WORK/verdict.txt" ]; then cp "$WORK/verdict.txt" "$OUT/p4/results/verdict.txt"; fi
+    git -C "$ROOT" checkout -q -- probes/p4-perf/best/results
     stopped
     tail -n 5 "$OUT/p4/$s.out" >&2
-    cp -R "$probe/results/." "$OUT/p4/results/"
     # A P4 miss stops nothing here: judge's verdict is read on the sheet, as the probe sheet wrote it.
-    [ $rc = 0 ] || [ $s = judge ] || die "P4's $s failed (exit $rc): see $OUT/p4/$s.out"
+    if [ $rc != 0 ] && [ $s != judge ]; then die "P4's $s failed (exit $rc): see $OUT/p4/$s.out"; fi
     mark "p4.$s"
   done
-  # The clone's own copy of the probe's results goes back to the commit's, so later stamps read clean.
-  git -C "$ROOT" checkout -q -- probes/p4-perf/best/results
 }
 
 # Each rival runs alone: no other server of the rivals, and no fero server.
@@ -254,7 +280,8 @@ rival() {
     log_start "$name-$h"
     say "$name: $h"
     rc=0
-    LAP_STEP=$name-$h sh "$LAP/rivals/$name/run.sh" "$h" >> "$RES/run.log" 2>&1 || rc=$?
+    # bash with pipefail: a copied run.sh pipes a hold through grep and tee, which would hide its failure.
+    LAP_STEP=$name-$h bash -o pipefail "$LAP/rivals/$name/run.sh" "$h" >> "$RES/run.log" 2>&1 || rc=$?
     log_stop "$name-$h"
     stopped
     [ $rc = 0 ] || die "$name's $h failed (exit $rc): see $RES/run.log"

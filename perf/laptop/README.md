@@ -25,7 +25,7 @@ sh ~/fero/perf/laptop/run.sh part1                          # about 6 hours; lea
 
 `setup` asks for your Ubuntu password once, to install Ubuntu's own packages (fio, Redis 7.0.15, Java 21, Go, Python, a C compiler). Everything else goes into `~/fero-laptop`: Node.js, Rust, the rivals' programs and every result. Deleting that folder takes it all away again.
 
-If `part1` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done.
+If `part1` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done. To run a step again from the start, remove its mark first, for example `rm ~/fero-laptop/sheet/done/floors`.
 
 ## Sending the sheet back
 
@@ -52,7 +52,7 @@ The times are guesses. Each rival runs alone: the script stops if another server
 
 ## How it checks that the laptop is idle
 
-- **The full check**, before each floors run, each rival's block of runs and each of P4's timed steps: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops.
+- **The full check**, before each floors run, each rival's block of runs and each of P4's timed steps: twelve samples five seconds apart, in each of which WSL2's 1-minute load is under 0.5 and Windows's own processor time is under 10 % (read with `typeperf.exe`), with the laptop on mains power before and after that minute. A busy sample starts the minute again. After ten minutes without a quiet minute, the step stops. If Windows holds back `typeperf.exe`'s samples and lets them out in a burst, the check cannot be read, and it stops at once and says so.
 - **The quick check**, before each of P4's many short runs: Windows's last two samples under 10 %, beside the probe's own check that WSL2 is quiet.
 - While each step runs, Windows's processor time is logged every five seconds, and the sheet shows each step's mean and largest value.
 

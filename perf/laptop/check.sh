@@ -10,7 +10,8 @@
 #    no other: the study box's timing lock becomes idle.sh, its build lock nothing, the results folder
 #    RES, Kafka's download a second address; E-01's round trip gains its own [workspace] table.
 #    The copy must equal the source with those changes made, byte for byte.
-# 2. Each design.diff beside the copies is that difference, made again here.
+# 2. Each design.diff beside the copies is that difference, made again here, and no other file
+#    sits beside the copies.
 # 3. The idle check's and the floors' self tests, and every shell script parses.
 set -eu
 LAP=$(cd "$(dirname "$0")" && pwd)
@@ -90,10 +91,34 @@ for dfile, files in groups.items():
         open(path, 'w').write(text)
     elif open(path).read() != text:
         bad.append('%s is not the difference made again (sh perf/laptop/check.sh --write)' % dfile)
+# No file beside the copies but the copies and their diffs (a stray module could change a run).
+import os
+want = {dst for files in groups.values() for _, dst, _ in files} | set(groups)
+for top in ('rivals', 'floors/rtt'):
+    for d, dirs, fs in os.walk('%s/%s' % (lap, top)):
+        dirs[:] = [x for x in dirs if x not in ('__pycache__', 'target')]
+        for f in fs:
+            rel = os.path.relpath(os.path.join(d, f), lap)
+            if rel not in want:
+                bad.append('%s is not one of the copies or their diffs' % rel)
 if bad:
     print('\n'.join(bad)); print('FAIL laptop-check'); sys.exit(1)
 PY
 python3 -I "$LAP/idle.py" selftest
+# The idle check's Windows half against stand-ins for typeperf.exe and powershell.exe: samples let
+# out in a burst, and none at all, must each stop the check at once (exit 75), never pass it.
+fake=$(mktemp -d)
+mkdir -p "$fake/burst" "$fake/silent"
+for d in burst silent; do printf '#!/bin/sh\necho "Online 1"\n' > "$fake/$d/powershell.exe"; done
+printf '#!/bin/sh\nsleep 1\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf "\\"12/17/2026 17:00:05\\",\\"2.0\\"\\r\\n"; done\nsleep 30\n' > "$fake/burst/typeperf.exe"
+printf '#!/bin/sh\necho "\\"(PDH-CSV 4.0)\\",\\"x\\""\nsleep 40\n' > "$fake/silent/typeperf.exe"
+chmod +x "$fake"/*/*
+for d in burst silent; do
+  rc=0
+  PATH=$fake/$d:$PATH LAP_OUT=$fake/out-$d LAP_STEP=check python3 -I "$LAP/idle.py" full 2> "$fake/$d.err" || rc=$?
+  [ $rc = 75 ] && [ -f "$fake/out-$d/stopped" ] || { cat "$fake/$d.err"; echo "FAIL laptop-check: the idle check did not stop on samples that came $d (exit $rc)"; exit 1; }
+done
+rm -rf "$fake"
 python3 -I "$LAP/floors/floors.py" selftest
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
