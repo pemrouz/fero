@@ -15,9 +15,10 @@ use ::io::journal::{Journal, Stop};
 use kernel::Row;
 use wire::file::put_header;
 use wire::journal as wj;
+use wire::tape::Group;
 use wire::Reader;
 
-use super::fault::{FaultDisk, Keep, Op};
+use super::fault::{FaultDisk, Keep, Op, Tear};
 use super::jr::*;
 use super::{life_folder, plant, Scratch, OLD};
 use crate::check;
@@ -40,6 +41,8 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
         an_empty_buffer_asking_a_flush_flushes_what_came_before,
     ),
     ("a_power_cut_stops_every_process_of_the_machine", a_power_cut_stops_every_process_of_the_machine),
+    ("a_torn_prefix_is_cut", a_torn_prefix_is_cut),
+    ("a_zeroed_hole_with_rows_after_it_taints", a_zeroed_hole_with_rows_after_it_taints),
 ];
 
 /// The boot table: torn ends, ends from names, cut rows, taint, the
@@ -451,6 +454,58 @@ fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     drop(o1);
     let (_d3, o3) = m.life()?;
     reads_as(&o3, &rows)
+}
+
+/// Rows of `g` no flush covers, after three marked ones, waited for in
+/// the first segment; then the journal stops and the power is cut with
+/// `tear`. Gives every row sent, the marked ones first.
+fn unflushed_then_cut(m: &mut Machine, loose: &[(Group, usize)], tear: Tear) -> Result<Vec<Row>, String> {
+    let (d, _o, j, mut r) = first(m)?;
+    let mut all = r.entries(GA, 3, 300);
+    write_all(&j, &all, 3)?;
+    let mut rows = Vec::new();
+    for &(g, n) in loose {
+        rows.extend(r.entries(g, n, 300));
+    }
+    send(&j, rows.clone(), false)?;
+    wait_row(&m.path("e1/journal-1-1"), rows.last().map_or(0, |r| r.chain))?;
+    j.stop();
+    d.tear(tear);
+    d.power_cut_now(Keep::Nothing);
+    all.extend(rows);
+    Ok(all)
+}
+
+/// The crash model (H3's review fixes), `.5`: a power cut that keeps a
+/// torn prefix of the rows no flush covered. Boot reads every marked row
+/// and the whole rows of the prefix, and cuts at the torn row.
+fn a_torn_prefix_is_cut() -> Result<(), String> {
+    let mut m = Machine::new();
+    let all = unflushed_then_cut(&mut m, &[(GB, 5)], Tear::Prefix)?;
+    let (_d2, o2) = m.life()?;
+    let got = rows_of(&booted(&o2)?);
+    check!(
+        got.len() > 3 && got.len() < all.len() && got[..] == all[..got.len()],
+        "boot read chains {:?} of {:?}",
+        chains(&got),
+        chains(&all)
+    );
+    Ok(())
+}
+
+/// The crash model's cost (H3's review fixes), `.16`: a power cut that
+/// leaves a zeroed hole inside the rows no flush covered, with whole rows
+/// after it. The bytes cannot say no flush covered those rows, so boot
+/// taints, naming the group of the rows after the hole, though no marked
+/// row is lost.
+fn a_zeroed_hole_with_rows_after_it_taints() -> Result<(), String> {
+    let mut m = Machine::new();
+    unflushed_then_cut(&mut m, &[(GA, 3), (GB, 3)], Tear::Hole)?;
+    let (_d2, o2) = m.life()?;
+    let refusal = refused(&o2)?;
+    let after = (GB.resource, GB.group);
+    check!(matches!(&refusal, Refusal::Tainted { groups, .. } if groups.contains(&after)), "boot: {refusal:?}");
+    Ok(())
 }
 
 // ---- the boot table ----
