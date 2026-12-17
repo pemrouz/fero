@@ -284,6 +284,14 @@ impl Tape {
                 d.fold_u64(b.last);
             }
         }
+        // Since H4b's review, the restores asked, only when there are any.
+        if !out.restores.is_empty() {
+            d.fold_u64(len64(&out.restores));
+            for r in &out.restores {
+                d.fold(&r.resource);
+                d.fold_u64(r.last);
+            }
+        }
         self.inputs += 1;
         if self.inputs.is_multiple_of(u64::from(self.every)) {
             self.put_digest();

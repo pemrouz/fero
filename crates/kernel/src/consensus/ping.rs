@@ -7,7 +7,10 @@
 //! member's link for `ping_ms`, which it knows from its own frames out;
 //! and at least one every `ping_most_ms` whatever else went, since a
 //! follower answers each heartbeat and would otherwise never ping its
-//! leader, whose reading of it would then grow old for ever.
+//! leader, whose reading of it would then grow old for ever. Since H4b's
+//! review, a member link's first frame after `HELLO` is a `PING`, so a
+//! reading exists before the first write, and the pings keep only member
+//! links, each forgotten when it goes down.
 
 use alloc::collections::BTreeMap;
 
@@ -30,6 +33,24 @@ impl Pings {
     /// A link is gone: it starts again from its next frame.
     pub(crate) fn gone(&mut self, link: u32) {
         self.links.remove(&link);
+    }
+
+    /// Member link `link` came up at `now`: whether it gets a `PING` at
+    /// once, its first frame after `HELLO`. Off, none.
+    pub(crate) fn up(&mut self, link: u32, now: u64) -> bool {
+        rule!(
+            "link-pings.1",
+            {
+                self.links.insert(link, (now, now));
+                true
+            },
+            off = false
+        )
+    }
+
+    /// The links kept, in order: a view for tests.
+    pub(crate) fn kept(&self) -> impl Iterator<Item = u32> + '_ {
+        self.links.keys().copied()
     }
 
     /// Whether member link `link` is due a `PING` at `now`: nothing went

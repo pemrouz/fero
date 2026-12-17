@@ -7,7 +7,8 @@
 //! by name, or read in their one legal form. A batch read before is opened
 //! with the mark its read gave, its length and head checked, not its
 //! checksum or its records; bytes that do not carry the mark's length and
-//! checksum are refused.
+//! checksum are refused. A batch checked as it comes has its length and
+//! checksum checked alone.
 
 use wire::batch::{self, Head, EMPTY, HEAD};
 use wire::change::{put_change, put_steps, Step, Type};
@@ -184,6 +185,18 @@ fn each_refusal_is_named() {
     cases.push((fixed(bad), Refused::MustUnderstand));
     for (bytes, why) in cases {
         assert_eq!(batch::read(&bytes, &mut Keys::new()), Err(why), "{bytes:02x?}");
+        // The check as it comes refuses what the length and the checksum
+        // refuse, as the read does, and takes the rest: it reads neither the
+        // head nor the records.
+        let checked = match why {
+            Refused::PastEnd if bytes.len() < 4 => Err(why),
+            Refused::BadLength | Refused::BadCrc => Err(why),
+            _ => Ok(()),
+        };
+        assert_eq!(batch::check(&bytes), checked, "{bytes:02x?}");
+    }
+    for n in [0, 1, 3] {
+        assert_eq!(batch::check(&sealed(n)), Ok(()));
     }
 }
 

@@ -679,7 +679,7 @@ A tape file is a file header (6.2), file kind 3 and format version 1 in slice 1,
 | tick | the steady clock in nanoseconds `u64`; the wall clock in milliseconds `u64` | S (a tick is an input), P (encoding) |
 | fsync done | the durable mark, a `u64`: since slice 1b's draft edit, the chain number of the last row the flush covers. The byte offset the fsync started from goes, since one stream gives the order (before the edit, and in `wire` until step H4b, the body is that offset) | S (the durable mark), P (as a chain number) |
 | store call done | call number `varint`, result code `u8` | S (the input), slice 2 or later |
-| boot replay | since slice 1b's draft edit, one piece of the rows boot read: its first and last chain numbers `u64`, then a `u8`, 1 on the boot's last piece and 0 on any other. The rows are in the journal (before the edit, and in `wire` until step H4b, the body is the last chain number read `u64`) | S (the input), P |
+| boot replay | since slice 1b's draft edit, one piece of the rows boot read, or a reopen's restore read (spec/SHELL.md 2.6, "H4b's review fixes"): its first and last chain numbers `u64`, then a `u8`, 1 on the read's last piece and 0 on any other. The rows are in the journal (before the edit, and in `wire` until step H4b, the body is the last chain number read `u64`) | S (the input), P |
 | bad batch found | group, offset `u64` | S (the input), P |
 | writes handed in | call 1's buffer as it was handed in: 10.2's writes and the main thread's own asks (10.1 call 1). Not a journal pointer: the batches do not exist before the kernel steps on the input (`input-recorder.1`) | N |
 | link up, link down | link `u32`; for up, the peer's `HELLO` body | N |

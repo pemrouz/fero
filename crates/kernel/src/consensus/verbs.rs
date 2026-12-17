@@ -125,9 +125,24 @@ pub(crate) const fn is_verb(verb: u8) -> bool {
 }
 
 /// Whether a member's Raft verb reads under `links.7`'s bound, sent by
-/// `from` to `to`, by peer id.
+/// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether
+/// each entry's batch passes its length and checksum (`batch-checksum.1`,
+/// spec/SHELL.md 2.6, "H4b's review fixes"): the frame's checksum leaves
+/// batches out, so a bad one is caught here, at the link's read, before
+/// Raft takes it, never a row, an answer or a count toward a commit. Off,
+/// no batch is checked here; the apply still reads each strictly.
 pub(crate) fn check(verb: u8, flags: u8, body: &[u8], from: u64, to: u64) -> bool {
-    verbs::read(verb, flags, body, bound()).is_ok_and(|v| v.head().from == from && v.head().to == to)
+    let Ok(v) = verbs::read(verb, flags, body, bound()) else { return false };
+    if v.head().from != from || v.head().to != to {
+        return false;
+    }
+    match v {
+        Verb::Append(x) if x.fields.kind == Kind::Entries => x
+            .entries()
+            .filter_map(|e| e.batch)
+            .all(|b| rule!("batch-checksum.1", wire::batch::check(b).is_ok(), off = true)),
+        _ => true,
+    }
 }
 
 /// Reads a member's Raft verb under `links.7`'s bound: its group and the
