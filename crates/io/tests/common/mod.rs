@@ -124,10 +124,24 @@ pub const NOW: Duration = Duration::ZERO;
 /// `member`, naming `retired` and `end`) and journal segments of these
 /// sizes, by first chain number.
 pub fn life_folder(dir: &Scratch, name: &str, k: u64, member: [u8; 16], segs: &[(u64, usize)]) {
+    life_folder_naming(dir, name, k, member, segs, (0, 0));
+}
+
+/// As `life_folder`, with a boot record that names the retired folder
+/// `named.0` and its bound `named.1`.
+pub fn life_folder_naming(
+    dir: &Scratch,
+    name: &str,
+    k: u64,
+    member: [u8; 16],
+    segs: &[(u64, usize)],
+    named: (u64, u64),
+) {
     let f = dir.join(name);
     fs::create_dir_all(&f).unwrap();
     let mut b = Vec::new();
-    put_boot(&mut b, &Boot { header: Header { epoch: k, member }, project: "shop", retired: 0, end: 0, peer: 7 });
+    let (retired, end) = named;
+    put_boot(&mut b, &Boot { header: Header { epoch: k, member }, project: "shop", retired, end, peer: 7 });
     fs::write(f.join(format!("boot-{k}")), b).unwrap();
     for (chain, size) in segs {
         fs::write(f.join(format!("journal-{k}-{chain}")), vec![0xab; *size]).unwrap();

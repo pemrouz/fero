@@ -28,10 +28,12 @@ pub const ROWS: &[(&str, Row)] = &[
     ("live_pid_in_this_namespace_refuses", live_pid_in_this_namespace_refuses),
     ("foreign_machine_refused_however_old", foreign_machine_refused_however_old),
     ("unknown_machine_after_another_boot_is_foreign", unknown_machine_after_another_boot_is_foreign),
+    ("two_machines_with_no_id_are_never_one", two_machines_with_no_id_are_never_one),
     ("this_machine_after_a_reboot_is_judged_by_lease", this_machine_after_a_reboot_is_judged_by_lease),
     ("dead_pid_is_taken_after_the_rest_of_its_lease", dead_pid_is_taken_after_the_rest_of_its_lease),
     ("pid_reused_is_stale", pid_reused_is_stale),
     ("zombie_is_stale", zombie_is_stale),
+    ("dead_state_is_stale", dead_state_is_stale),
     ("dead_by_pid_but_touched_gives_way", dead_by_pid_but_touched_gives_way),
     ("other_namespace_touching_holder_refuses", other_namespace_touching_holder_refuses),
     ("other_namespace_quiet_lease_is_taken_whatever_its_pid", other_namespace_quiet_lease_is_taken_whatever_its_pid),
@@ -48,14 +50,18 @@ pub const ROWS: &[(&str, Row)] = &[
     ("release_leaves_a_record_not_its_own", release_leaves_a_record_not_its_own),
     ("lease_thread_keeps_touching", lease_thread_keeps_touching),
     ("lease_thread_stops_on_a_foreign_record", lease_thread_stops_on_a_foreign_record),
+    ("lease_thread_stops_when_the_lock_is_gone", lease_thread_stops_when_the_lock_is_gone),
     ("epoch_is_one_past_every_name", epoch_is_one_past_every_name),
+    ("epoch_is_one_past_a_markers_claim", epoch_is_one_past_a_markers_claim),
     ("only_own_epoch_names_are_made", only_own_epoch_names_are_made),
     ("old_folder_is_renamed_before_any_read", old_folder_is_renamed_before_any_read),
     ("rename_is_on_disk_before_the_folder_is_read", rename_is_on_disk_before_the_folder_is_read),
     ("boot_record_is_flushed_before_the_folder_is_read", boot_record_is_flushed_before_the_folder_is_read),
     ("boot_record_names_the_folder_its_bound_and_the_member", boot_record_names_the_folder_its_bound_and_the_member),
     ("member_from_a_segment_when_no_boot_record_reads", member_from_a_segment_when_no_boot_record_reads),
+    ("member_comes_from_the_newest_boot_record", member_comes_from_the_newest_boot_record),
     ("retired_reads_stop_at_the_bound", retired_reads_stop_at_the_bound),
+    ("bound_is_shared_in_chain_order", bound_is_shared_in_chain_order),
     ("older_folders_keep_the_bound_their_boot_record_names", older_folders_keep_the_bound_their_boot_record_names),
     ("unnamed_folder_is_bounded_at_the_open", unnamed_folder_is_bounded_at_the_open),
     ("two_live_folders_are_both_bounded", two_live_folders_are_both_bounded),
@@ -227,6 +233,19 @@ fn unknown_machine_after_another_boot_is_foreign() -> Result<(), String> {
     Ok(())
 }
 
+/// `.3`: two machines that both have no machine id (`-`) are never taken
+/// for one: a record of another boot from such a machine is refused.
+fn two_machines_with_no_id_are_never_one() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let far = Who { boot: "boot-b".into(), host: None, ..who(4100) };
+    plant(&dir, "lock", &lock_line(&far, 3), OLD);
+    let a = process(&w, Who { host: None, ..who(ME) });
+    let r = open(&a, &dir);
+    check!(held_off(&r), "not refused: {}", shown(&r));
+    Ok(())
+}
+
 /// A record of this machine's earlier boot is judged by its lease: an
 /// hour untouched, it is taken.
 fn this_machine_after_a_reboot_is_judged_by_lease() -> Result<(), String> {
@@ -274,6 +293,18 @@ fn zombie_is_stale() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     w.zombie(OTHER, who(OTHER).start);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    Ok(())
+}
+
+/// `.4`: a process in state `X`, dead and about to go, does not live.
+fn dead_state_is_stale() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    w.dead(OTHER, who(OTHER).start);
     plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
     let a = process(&w, who(ME));
     let r = open(&a, &dir);
@@ -653,6 +684,21 @@ fn lease_thread_stops_on_a_foreign_record() -> Result<(), String> {
     Ok(())
 }
 
+/// `.8`: a lock removed by hand leaves the holder no record of its own:
+/// the process is told it lost the dir.
+fn lease_thread_stops_when_the_lock_is_gone() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let (o, lost) = open_with(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    fs::remove_file(dir.join("lock")).unwrap();
+    thread::sleep(Duration::from_millis(150));
+    let r = lost_of(&lost);
+    check!(r.as_ref().is_some_and(|r| r.name == "dir-held" && r.code == 122), "not told: {r:?}");
+    drop(o);
+    Ok(())
+}
+
 // ---- epochs and folders ----
 
 /// `.13`: the new epoch is one past every epoch the dir names.
@@ -666,6 +712,20 @@ fn epoch_is_one_past_every_name() -> Result<(), String> {
     let a = process(&w, who(ME));
     let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
     check!(o.life.epoch() == 6, "epoch {}", o.life.epoch());
+    Ok(())
+}
+
+/// `.13`: a marker's epoch counts too. An heir at work holds the marker,
+/// with epoch 9, and has removed the lock it took over; a starter that
+/// finds no lock takes epoch 10.
+fn epoch_is_one_past_a_markers_claim() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let _heir = process(&w, who(4103));
+    plant(&dir, "takeover", &marker_line(&who(4103), 9), NOW);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.epoch() == 10, "epoch {}", o.life.epoch());
     Ok(())
 }
 
@@ -784,6 +844,20 @@ fn member_from_a_segment_when_no_boot_record_reads() -> Result<(), String> {
     let a = process(&w, who(ME));
     let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
     check!(o.life.member() == [5; 16], "member {:?}", o.life.member());
+    Ok(())
+}
+
+/// The member id comes from the newest retired folder's boot record that
+/// reads, not the oldest's.
+fn member_comes_from_the_newest_boot_record() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "retired-3", 3, M3, &[(1, 100)]);
+    life_folder(&dir, "retired-4", 4, [4; 16], &[(101, 100)]);
+    plant(&dir, "lock", &lock_line(&who(4100), 4), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(o.life.member() == [4; 16], "member {:?}", o.life.member());
     Ok(())
 }
 
@@ -906,6 +980,24 @@ fn zombie_extending_a_segment_moves_no_share() -> Result<(), String> {
         (read_in(&o, 3, "journal-3-1", 0)?, read_in(&o, 3, "journal-3-1", 100)?, read_in(&o, 3, "journal-3-50", 0)?);
     check!(first == 100 && past == 0, "the first segment: {first} from 0, {past} from 100");
     check!(second == 70, "the second segment: {second} of 70");
+    Ok(())
+}
+
+/// `.17`: a bound is shared by the segments in chain order: one that ends
+/// in the middle of the second of three segments gives the first its
+/// whole size, the second the rest of the bound, the third nothing.
+fn bound_is_shared_in_chain_order() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    life_folder(&dir, "retired-3", 3, M3, &[(1, 100), (50, 70), (90, 50)]);
+    life_folder_naming(&dir, "retired-4", 4, M3, &[], (3, 130));
+    plant(&dir, "lock", &lock_line(&who(4100), 4), OLD);
+    let a = process(&w, who(ME));
+    let o = open(&a, &dir).map_err(|e| format!("not taken: {e}"))?;
+    check!(retired_of(&o) == [(3, Some(130)), (4, None)], "retired {:?}", retired_of(&o));
+    let reads =
+        [read_in(&o, 3, "journal-3-1", 0)?, read_in(&o, 3, "journal-3-50", 0)?, read_in(&o, 3, "journal-3-90", 0)?];
+    check!(reads == [100, 30, 0], "read {reads:?} of the bound 130");
     Ok(())
 }
 

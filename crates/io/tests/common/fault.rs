@@ -105,6 +105,11 @@ impl World {
         lock(&self.procs).insert(pid, stat_line(pid, 'Z', start));
     }
 
+    /// A process dead and about to go: `/proc` shows it in state `X`.
+    pub fn dead(&self, pid: u32, start: u64) {
+        lock(&self.procs).insert(pid, stat_line(pid, 'X', start));
+    }
+
     /// A process gone.
     pub fn kill(&self, pid: u32) {
         lock(&self.procs).remove(&pid);
