@@ -6,7 +6,8 @@
   "exceptions": ["LLVM-exception"],
   "crates": [
     { "name": "nix", "version": "0.32.0", "licence": "MIT", "for": "io", "why": "fallocate for the journal's segments made at full size (SHELL 2.3), a safe call over libc; picked over rustix at H1 by size (SHELL 1.1)" },
-    { "name": "libc", "version": "0.2.191", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix, and under mio from H5: the system's C interface" },
+    { "name": "mio", "version": "1.2.6", "licence": "MIT", "for": "io", "why": "the link threads' readiness loops (Linux's epoll) and their sockets (SHELL 2.7, As built at H5), with only os-poll and net; on Linux it brings libc alone" },
+    { "name": "libc", "version": "0.2.191", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix and mio: the system's C interface" },
     { "name": "bitflags", "version": "2.13.2", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: its flag types" },
     { "name": "cfg-if", "version": "1.0.5", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: picks code by platform while compiling" },
     { "name": "cfg_aliases", "version": "0.2.2", "licence": "MIT", "for": "io", "why": "nix's build script: short names for its platform tests; runs while building only" }
