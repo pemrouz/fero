@@ -23,7 +23,9 @@
 //! - nothing hides code from these scans: no `#[path]` and no `include!`,
 //!   `include_bytes!` or `include_str!`;
 //! - off Linux the crate is its start check alone: every module of the root
-//!   but `refuse` and `start` is under `cfg(target_os = "linux")`;
+//!   but `refuse` and `start` is under `cfg(target_os = "linux")`, and each
+//!   binary under `src/bin/` holds at its top only a `main` off Linux, a
+//!   `main` on it and its module `linux`, each under its `cfg`;
 //! - its dependencies are exactly `DEPS`, each outside crate in the Linux
 //!   table alone, with no build script and none of its features on by
 //!   default. A step that adds a dependency changes `DEPS` with it, and the
@@ -277,6 +279,9 @@ fn wall(files: &[(String, String)]) -> Vec<String> {
             found.push(format!("{file}: #[path]"));
         }
     }
+    for (file, code) in files.iter().filter(|(f, _)| f.starts_with("bin/")) {
+        found.extend(bin_linux_only(code).into_iter().map(|l| format!("{file}: not Linux only at {l:?}")));
+    }
     match files.iter().find(|(f, _)| f == "lib.rs") {
         None => found.push("no lib.rs".into()),
         Some((_, lib)) => {
@@ -309,6 +314,27 @@ fn linux_only(lib: &str) -> Vec<String> {
             }
         }
         linux = false;
+    }
+    found
+}
+
+/// A binary's top lines that are not its two `main`s and its module
+/// `linux`, each under its `cfg`, nor their ends; and the form's lines
+/// missing. Read from the binary as rustfmt lays it out: anything else
+/// starts in its first column.
+fn bin_linux_only(code: &str) -> Vec<String> {
+    const OFF: &str = "#[cfg(not(target_os = \"linux\"))]";
+    const ON: &str = "#[cfg(target_os = \"linux\")]";
+    const TOP: &[&str] = &[OFF, ON, "fn main() {", "mod linux {", "}"];
+    let mut found: Vec<String> = code
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with(' ') && !TOP.contains(l))
+        .map(String::from)
+        .collect();
+    for form in [format!("{OFF}\nfn main() {{"), format!("{ON}\nfn main() {{"), format!("{ON}\nmod linux {{")] {
+        if !code.contains(&form) {
+            found.push(form);
+        }
     }
     found
 }
@@ -395,6 +421,9 @@ fn the_manifest_keeps_its_wall() {
     assert!(toml.contains("[lints.rust]\nunsafe_code = \"forbid\""));
 }
 
+/// A binary in its one form off Linux, for the plants.
+const BIN: &str = "//! A tool.\n\n#[cfg(not(target_os = \"linux\"))]\nfn main() {\n    if let Err(r) = ::io::start::check() {\n        r.stop()\n    }\n}\n\n#[cfg(target_os = \"linux\")]\nfn main() {\n    linux::main();\n}\n\n#[cfg(target_os = \"linux\")]\nmod linux {\n    use std::fs;\n\n    pub fn main() {}\n}\n";
+
 /// Each check, on a small clean crate, and with each break planted in it.
 #[test]
 fn the_checks_can_fail() {
@@ -405,6 +434,7 @@ fn the_checks_can_fail() {
             ("clock.rs".into(), code_of("use std::time::Instant; fn f() { File::open(\"/dev/urandom\"); }")),
             ("disk.rs".into(), code_of("// Instant, unsafe, recv in a comment\nfn f() -> u64 { clock::wall_ns() }")),
             ("kthread.rs".into(), code_of("fn run(p: &PortIn<u8>) { p.try_recv(); std::thread::park_timeout(d); }")),
+            ("bin/x.rs".into(), code_of(BIN)),
         ];
         for (f, c) in extra {
             files.push(((*f).into(), code_of(c)));
@@ -438,6 +468,9 @@ fn the_checks_can_fail() {
         ("disk.rs", "#[cfg_attr(unix, path = \"x.rs\")] mod x;", "#[path]"),
         ("lib.rs", "#![forbid(unsafe_code)]\nmod refuse;\npub mod start;\npub mod disk;\n", "not Linux only"),
         ("lib.rs", "mod refuse;\npub mod start;\n", "forbid"),
+        ("bin/x.rs", &format!("{BIN}static X: u8 = 0;\n"), "static X"),
+        ("bin/x.rs", &BIN.replace("not(target_os = \"linux\")", "unix"), "not Linux only"),
+        ("bin/y.rs", "//! A tool.\nfn main() {\n    run();\n}\n", "not Linux only"),
     ];
     for (file, code, word) in plants {
         let mut files = clean(&[]);
