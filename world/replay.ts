@@ -10,8 +10,8 @@
 //   node world/replay.ts --fault [--keep <dir>]
 //       makes the fault seed again in this tree (`base` seed 1, one batch gone bad on server 1's
 //       disk) and holds 2.5's test: the run is red by a trap naming `batch-checksum.1`; exactly
-//       one server's replay faults, with the run's text, at its last tape's last input, a Raft
-//       fact (under `Inside`, a boot piece) with no digest after it; every other replay is the
+//       one server's replay faults, with the run's text, at its last tape's last input, a boot
+//       piece (a Raft fact until H4c's step 4) with no digest after it; every other replay is the
 //       same. Ends `ok replay fault: ...`, or `FAIL replay fault: ...`. With `--keep` the trace is
 //       written there, with `want.txt`.
 //   RULE_OFF=<id>:rust node world/replay.ts --fault --plant
@@ -37,9 +37,8 @@ import { install, worldOn } from '../client/src/world.ts'
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
 /** The fault seed: its configuration, its seed and the server whose disk goes bad. */
 export const FAULT = { config: 'base', seed: 1, server: 1 } as const
-/** A digest's tape kind, and a Raft fact's (SHAPES 11.10). */
-/** Under `Inside` (spec/SHELL.md 5.1, as built at H4c) a restore's batches come in boot pieces (kind 6), not Raft facts. */
-const DIGEST = 17, RAFT = 18, BOOT = 6
+/** A digest's tape kind, and a boot piece's (SHAPES 11.10): a restore's batches come in boot pieces (spec/SHELL.md 5.1, as built at H4c). */
+const DIGEST = 17, BOOT = 6
 
 /** One trace's replay line: each server's result, in server order. */
 export const replayTrace = (module: WasmModule, trace: SeedTrace): string => {
@@ -147,7 +146,7 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
   const last = tapes[tapes.length - 1] as Uint8Array
   const ev = events(last)
   const kind = ev[ev.length - 1]?.kind ?? 0
-  if (kind !== RAFT && kind !== BOOT) return out(`server ${f.s}'s last tape does not end in a Raft fact or a boot piece with no digest after it`)
+  if (kind !== BOOT) return out(`server ${f.s}'s last tape does not end in a boot piece with no digest after it`)
   const inputs = ev.filter((e) => e.kind !== DIGEST).length
   const want = faultText({ life: tapes.length, input: inputs, event: ev.length - 1, kind }, text)
   if (f.text !== want) return out(`server ${f.s}'s replay is not the fault at its last input: ${f.text} / want ${want}`)

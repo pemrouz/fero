@@ -34,17 +34,17 @@ test('a frame in its pointer form is read after its list, its APPENDs walked by 
 
 const server = (over: Partial<ServerCount> = {}): ServerCount => ({
   tape: 700, journal: 800, rows: 10, inputs: 50, digests: 50,
-  kinds: new Map([['1 ask', { n: 5, bytes: 400 }], ['18', { n: 10, bytes: 340 }], ['3', { n: 35, bytes: 260 }]]), ...over,
+  kinds: new Map([['1 ask', { n: 5, bytes: 400 }], ['21', { n: 10, bytes: 340 }], ['3', { n: 35, bytes: 260 }]]), ...over,
 })
 
 test('the bars read what the page fixed', () => {
   const a = [server(), server()]
   const same = bars(a, [server(), server()])
   assert.ok(same.every((b) => b.met), same.map((b) => `${b.name} ${b.text}`).join('\n'))
-  // The rest of a tape grows by 3 bytes an input: B2 misses; a kind 18 event grows by a byte: B1 misses.
+  // The rest of a tape grows by 3 bytes an input: B2 misses; a kind 21 event grows by a byte: B1 misses.
   const grown = bars(a, [server({ tape: 700 + 150 }), server()])
   assert.equal(grown.find((b) => b.name === 'B2')?.met, false)
-  const fat = bars(a, [server({ kinds: new Map([['18', { n: 10, bytes: 350 }]]) }), server()])
+  const fat = bars(a, [server({ kinds: new Map([['21', { n: 10, bytes: 350 }]]) }), server()])
   assert.equal(fat.find((b) => b.name === 'B1')?.met, false)
   // Under `Inside` (spec/SHELL.md 5.1, as built at H4c) a boot piece holds rows by reference too.
   const inside = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })

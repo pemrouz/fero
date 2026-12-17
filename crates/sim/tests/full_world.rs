@@ -38,7 +38,6 @@ impl Sum {
         self.monitor.applies += m.applies;
         self.monitor.sents += m.sents;
         self.monitor.leaders += m.leaders;
-        self.monitor.starts += m.starts;
         self.monitor.turns += m.turns;
         self.steps.turns += s.turns;
         self.steps.done += s.done;
@@ -155,8 +154,8 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     // Under `Inside` (since H4c's switch) no Raft fact names a journal row:
     // `journal` checks the rows each frame in its pointer form names, and
     // `raft` reads each index a copy applied against the log as written,
-    // the replays of each restore among them, at `Outside`'s bar for the
-    // pointers, over 40 seeds, as H4c's switch made fewer writes done. `world` checked each `Sent`; `leader` each copy's leader known
+    // the replays of each restore among them, at the bar `Outside` had for
+    // the pointers, over 40 seeds, as H4c's switch made fewer writes done. `world` checked each `Sent`; `leader` each copy's leader known
     // at each tick (no copy's start is a fact under `Inside`).
     assert!(m.pointers > 0, "{sum:?}");
     let applies = m.applies + run(FullConfig::BASE, 31, 40, false).monitor.applies;
@@ -190,7 +189,7 @@ fn local_readers_below_a_small_ring_are_fed_the_log() {
     }
 }
 
-/// What a run of seeds on the world's `Inside` path reached, summed.
+/// What a run of seeds with Node's Raft reached, summed.
 #[derive(Default, Debug)]
 struct Disk {
     done: u64,
@@ -205,10 +204,9 @@ struct Disk {
     leaders: u64,
 }
 
-/// Seeds `from..=to` of `cfg` on the world's `Inside` path, each green,
-/// with Node's Raft's memory cap at `cap` when one is given.
+/// Seeds `from..=to` of `cfg`, each green, with Node's Raft's memory cap
+/// at `cap` when one is given.
 fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
-    let cfg = FullConfig { inside: true, ..cfg };
     let (mut e, mut d) = world(cfg);
     e.world_mut().set_memory_cap(cap);
     let mut sum = Disk::default();
@@ -229,11 +227,11 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
 }
 
 /// H4c's first step (spec/SHELL.md 5.1, as built at H4c): `base` and `solo`
-/// on the world's `Inside` path, beside `Outside`, each seed green, with
-/// writes done, flushes landed, crashes that lose rows no flush covered,
-/// and later lives that restore their copies from the journal.
+/// with Node's Raft, each seed green, with writes done, flushes landed,
+/// crashes that lose rows no flush covered, and later lives that restore
+/// their copies from the journal.
 #[test]
-fn inside_seeds_run_green_beside_outside() {
+fn inside_seeds_run_green() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
         let sum = run_inside(cfg, 1, 10, None);
         let name = cfg.name;
@@ -243,9 +241,9 @@ fn inside_seeds_run_green_beside_outside() {
     }
 }
 
-/// H4c's second step: under `Inside`, the monitors that read Raft's facts
-/// under `Outside` read Node's copies and the logs as written: `raft` each
-/// index applied, `leader` each copy's leader known after a tick.
+/// H4c's second step: the monitors that read Raft's facts until then read
+/// Node's copies and the logs as written: `raft` each index applied,
+/// `leader` each copy's leader known after a tick.
 #[test]
 fn inside_monitors_read_node_s_copies() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {

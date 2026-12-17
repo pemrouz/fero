@@ -116,11 +116,11 @@ export const askBytes = (c: ServerCount): number => tot(c, '1 ask').bytes
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
- * The kinds of the events that hold batches by reference: Raft facts (18) and log reads (21) under
- * `Outside`; under `Inside` (spec/SHELL.md 5.1, as built at H4c) member frames in their pointer form
- * (R12), boot pieces (6) and log reads, read-backs among them.
+ * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1, as built at H4c):
+ * member frames in their pointer form (R12), boot pieces (6) and log reads (21), read-backs among
+ * them. Raft facts (18) held them until H4c's step 4 took `Outside` out.
  */
-export const REF_KINDS = ['1 pointed', '6', '18', '21'] as const
+export const REF_KINDS = ['1 pointed', '6', '21'] as const
 
 /** The mean bytes of the events that hold batches by reference (`REF_KINDS`). NaN when a server has none. */
 export const refMean = (c: readonly ServerCount[]): number => {
@@ -196,7 +196,7 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
 /** One run's kept numbers: a seed at a size with a listener. */
 interface Run { seed: number, bytes: number, listen: string, line: string, ms: number, servers: ServerCount[], late: { first: Phase, second: Phase } | null }
 
-const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '18': 'Raft facts', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
+const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
 
 const share = (x: number, of: number): string => `${f1(100 * x / of)} %`
 

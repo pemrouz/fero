@@ -52,7 +52,7 @@ pub(crate) fn opts(
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant, inside: cfg.inside }
+    Opts { servers: cfg.servers, seed, server, every, dials, plant }
 }
 
 fn ix(n: u32) -> usize {

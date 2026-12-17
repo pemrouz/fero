@@ -1,18 +1,18 @@
 //! The stand-in journal of the full-stack world (spec/RECORDER.md 2.3, and
 //! 5.1, as built at R4; server/DESIGN.md 2.1, as built at S4a).
 //!
-//! Each server keeps one, across its crashes, as the memory disk keeps
-//! Raft's log. It holds a row for each batch Raft saves there: its chain
-//! number, counted from 1, its group, its index, its term and its bytes. A
-//! Raft fact names its batches by the first one's chain number (SHAPES
-//! 10.4's kind 18), so the tape holds a pointer, not the bytes.
+//! Each server keeps one, across its crashes, as `io`'s journal does. It
+//! holds each row Node hands out, as `io`'s journal thread writes it
+//! (spec/SHELL.md 2.5 and 5.1, as built at H3 and H4c): its chain number,
+//! counted from 1, its group, and an entry, a hard state or a cut. A log
+//! read, a read-back, a boot piece and a frame in its pointer form name
+//! rows by chain number (SHAPES 10.4), so the tape holds a pointer, not the
+//! bytes. The world's `journal` monitor checks each log read's pointer it
+//! hands Node against the rows ([`Journal::names`]).
 //!
-//! A tail a gain or a drop hands Node may hold batches saved at different
-//! times, with other groups' rows between them; the world puts a tail's
-//! batches in again, side by side, before it hands Node the fact, so one
-//! pointer names them (the recorder page's 7.2 item 5, its draft taken).
-//! The world's `journal` monitor checks each pointer it hands Node against
-//! the rows ([`Journal::names`]).
+//! Until H4c's step 4 the world's own Raft (`Outside`) wrote a row for each
+//! batch it saved and named a fact's batches by the first one's chain
+//! number (kind 18); that form is gone with `Outside`.
 //!
 //! **Its bytes** (since R4). The journal is one buffer in SHAPES's bytes,
 //! as a seed's trace holds it: one 6.6 segment a life, back to back, each
@@ -27,11 +27,11 @@
 //! 2.5).
 //!
 //! **A row gone bad** (since R5, the fault seed; RECORDER 2.7, as built at
-//! R5). [`Rot`], a dial of the world, flips the last byte of one batch's
-//! row, a byte of its checksum, as a disk whose bytes changed after the
-//! write: the first batch one server's copy applies from its bytes, in the
-//! row and in the entry Node is given alike, so the kernel faults naming
-//! `batch-checksum.1` and a replay of the trace faults there too.
+//! R5, and at H4c). [`Rot`], a dial of the world, flips the last byte of one
+//! batch's row, a byte of its checksum, as a disk whose bytes changed after
+//! the write: the first batch a restore of one server hands its Node to
+//! apply that no Node of the server read before, so the kernel faults
+//! naming `batch-checksum.1` and a replay of the trace faults there too.
 
 use crate::num::{addr, ix64, len64};
 use alloc::boxed::Box;
@@ -79,8 +79,6 @@ pub struct Journal {
     bytes: Vec<u8>,
     /// The segments, one a life, in order.
     segs: Vec<Seg>,
-    /// The chain number of the last row written for each entry (`Outside`).
-    latest: BTreeMap<([u8; 16], u16, u64), u64>,
     /// Each group's record offsets, for a cut row's field 1 (`Inside`).
     offsets: Offsets,
     /// The buffer's address and length, kept up to date at each write: the
@@ -94,16 +92,8 @@ impl Journal {
     pub fn clear(&mut self) {
         self.bytes.clear();
         self.segs.clear();
-        self.latest.clear();
         self.offsets = Offsets::default();
         self.mark();
-    }
-
-    /// Begins a life's segment, its first chain number one past the last
-    /// row (`Outside`): from here, rows are that life's.
-    pub fn segment(&mut self, life: u64, member: [u8; 16]) {
-        let first = self.next();
-        self.segment_at(life, member, first);
     }
 
     /// Begins a life's segment whose first chain number is `first`, at most
@@ -149,19 +139,7 @@ impl Journal {
         self.segs.last_mut().expect("a segment is here")
     }
 
-    /// Writes an entry's row and gives its chain number (`Outside`).
-    pub fn put(&mut self, resource: [u8; 16], group: u16, (index, term): (u64, u64), bytes: &[u8]) -> u64 {
-        let chain = self.next();
-        let at = len64(&self.bytes);
-        let entry = Entry { index, term, batch: Some(bytes) };
-        put_entry(&mut self.bytes, chain, &Group { resource, group }, &entry);
-        self.last_seg().rows.push(at);
-        self.latest.insert((resource, group, index), chain);
-        self.mark();
-        chain
-    }
-
-    /// Writes one of Node's rows under `Inside` as `io`'s journal thread
+    /// Writes one of Node's rows as `io`'s journal thread
     /// writes it (spec/SHELL.md 2.5, as built at H3): an entry row whole, a
     /// hard state as kind 2, and a cut as kind 3 with the last record
     /// offset kept, worked out from the batches as `io`'s `Offsets` does,
@@ -234,13 +212,6 @@ impl Journal {
             }
             None => false,
         }
-    }
-
-    /// The chain number of the last row written for an entry; 0 for none,
-    /// as for Raft's own empty entry (`Outside`).
-    #[must_use]
-    pub fn chain_of(&self, resource: [u8; 16], group: u16, index: u64) -> u64 {
-        self.latest.get(&(resource, group, index)).copied().unwrap_or(0)
     }
 
     /// A row's bytes, head and body, as the journal is read now.
@@ -326,11 +297,11 @@ impl Journal {
         addr(self.cell.as_ptr().cast())
     }
 
-    /// The `journal` monitor's check of one fact's pointer (server/DESIGN.md
-    /// 5.2): the entries that hold a batch, in order, are the rows from
-    /// `first` on, each of this resource, group and index, with these bytes;
-    /// a fact with no batch names 0. Its text names what differs: the row's
-    /// group and index, or its bytes.
+    /// The `journal` monitor's check of one pointer handed Node, a log
+    /// read's (server/DESIGN.md 5.2): the entries that hold a batch, in
+    /// order, are the rows from `first` on, each of this resource, group and
+    /// index, with these bytes; a read with no batch names 0. Its text names
+    /// what differs: the row's group and index, or its bytes.
     ///
     /// # Errors
     /// What is wrong, in words.
@@ -355,7 +326,7 @@ impl Journal {
             }
         }
         if !any && first != 0 {
-            return Err(format!("a fact with no batch names chain {first}"));
+            return Err(format!("a read with no batch names chain {first}"));
         }
         Ok(())
     }
@@ -439,21 +410,17 @@ impl Offsets {
     }
 }
 
-/// The fault seed's dial (spec/RECORDER.md 2.7, as built at R5): on one
-/// server, the first batch its copy of a group applies from its bytes goes
-/// bad on the disk. A copy applies from its bytes every entry of a term it
-/// never led in, so an entry of a term the server led in, in any life, is
-/// passed over: a leader applies its own batches from its tail rows, and
-/// only its `flow` would read the bad bytes.
+/// The fault seed's dial (spec/RECORDER.md 2.7, as built at R5; under
+/// `Inside` since H4c, spec/SHELL.md 5.1): on one server, the first batch a
+/// restore hands its Node to apply that no Node of the server was handed
+/// before goes bad on the disk.
 #[derive(Debug, Default)]
 pub struct Rot {
     /// The server whose disk goes bad, if any; kept across seeds.
     server: Option<u32>,
     /// Whether this seed's batch went bad.
     done: bool,
-    /// The terms each group of that server led in, this seed.
-    led: BTreeSet<([u8; 16], u16, u64)>,
-    /// Under `Inside`, the rows that server's Nodes were handed this seed:
+    /// The rows that server's Nodes were handed this seed:
     /// every row up to `read_to` (a restore reads from chain 1), and each
     /// row of a read-back or a log read, by chain number.
     read_to: u64,
@@ -466,22 +433,21 @@ impl Rot {
         self.server = server;
     }
 
-    /// A new seed: no batch gone bad yet, no term led.
+    /// A new seed: no batch gone bad yet, no row handed.
     pub fn reset(&mut self) {
         self.done = false;
-        self.led.clear();
         self.read_to = 0;
         self.read.clear();
     }
 
-    /// Under `Inside`, `server`'s disk answered a restore to `last`.
+    /// `server`'s disk answered a restore to `last`.
     pub fn read_to(&mut self, server: u32, last: u64) {
         if self.armed(server) {
             self.read_to = self.read_to.max(last);
         }
     }
 
-    /// Under `Inside`, `server`'s Node is handed the row at `chain`, by a
+    /// `server`'s Node is handed the row at `chain`, by a
     /// read-back or a log read.
     pub fn read(&mut self, server: u32, chain: u64) {
         if self.armed(server) {
@@ -489,19 +455,12 @@ impl Rot {
         }
     }
 
-    /// Under `Inside`, whether the rot server's Nodes were never handed the
+    /// Whether the rot server's Nodes were never handed the
     /// row at `chain` this seed: a row one of them read before would go bad
     /// in a replay of that earlier input too, which the run read whole.
     #[must_use]
     pub fn unread(&self, chain: u64) -> bool {
         chain > self.read_to && !self.read.contains(&chain)
-    }
-
-    /// A group of `server` gained leadership in `term`.
-    pub fn gained(&mut self, server: u32, resource: [u8; 16], group: u16, term: u64) {
-        if self.server == Some(server) {
-            self.led.insert((resource, group, term));
-        }
     }
 
     /// Whether `server`'s disk is the one to go bad and no batch has yet.
@@ -510,8 +469,7 @@ impl Rot {
         self.server == Some(server) && !self.done
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1, as built at H4c): a restore
-    /// `server`'s disk is about to answer, whose first batch applied that
+    /// A restore `server`'s disk is about to answer, whose first batch applied that
     /// no Node of the server was handed before is the row at `chain`
     /// ([`crate::full_disk::first_applied`], [`Rot::unread`]). When it is
     /// the one, that row goes bad in `journal`, so the restore hands Node
@@ -522,28 +480,6 @@ impl Rot {
         self.done = true;
         true
     }
-
-    /// An `Apply` that `server` is about to hand Node: when it is the one,
-    /// its row in `journal` goes bad and the bad bytes are given, else none.
-    pub fn apply(
-        &mut self,
-        server: u32,
-        (resource, group): ([u8; 16], u16),
-        (term, chain, data): (u64, u64, &[u8]),
-        journal: &mut Journal,
-    ) -> Option<Vec<u8>> {
-        let one = self.server == Some(server) && !self.done && !data.is_empty() && chain != 0;
-        if !one || self.led.contains(&(resource, group, term)) {
-            return None;
-        }
-        assert!(journal.rot(chain), "full: an apply names chain {chain}, which the journal does not hold");
-        self.done = true;
-        let mut bad = data.to_vec();
-        if let Some(b) = bad.last_mut() {
-            *b ^= 0xff;
-        }
-        Some(bad)
-    }
 }
 
 #[cfg(test)]
@@ -551,12 +487,27 @@ mod tests {
     use super::*;
     use alloc::vec;
 
+    /// Writes an entry row of `bytes` as Node hands one out, at the next
+    /// chain number, and gives that number.
+    fn put(j: &mut Journal, resource: [u8; 16], group: u16, (index, term): (u64, u64), bytes: &[u8]) -> u64 {
+        let chain = j.next();
+        let body = RowBody::Entry { index, term, batch: bytes.to_vec() };
+        j.put_node_row(&kernel::Row { chain, group: Group { resource, group }, body });
+        chain
+    }
+
+    /// Begins a life's segment one past the last row.
+    fn segment(j: &mut Journal, life: u64, member: [u8; 16]) {
+        let first = j.next();
+        j.segment_at(life, member, first);
+    }
+
     #[test]
     fn a_row_gone_bad_flips_its_last_byte_and_still_reads() {
         let mut j = Journal::default();
-        j.segment(1, [1; 16]);
-        j.put([1; 16], 0, (1, 1), b"abc");
-        j.put([1; 16], 0, (2, 1), b"de");
+        segment(&mut j, 1, [1; 16]);
+        put(&mut j, [1; 16], 0, (1, 1), b"abc");
+        put(&mut j, [1; 16], 0, (2, 1), b"de");
         assert!(j.rot(1));
         assert_eq!(j.row(1).map(|r| r.bytes), Some(vec![b'a', b'b', b'c' ^ 0xff]));
         assert_eq!(j.row(2).map(|r| r.bytes), Some(b"de".to_vec()), "the next row is as it was");
@@ -568,37 +519,12 @@ mod tests {
     }
 
     #[test]
-    fn rot_takes_the_first_apply_of_a_term_the_server_never_led_in() {
-        let mut j = Journal::default();
-        j.segment(1, [2; 16]);
-        j.put([1; 16], 0, (1, 1), b"xy");
-        j.put([1; 16], 0, (2, 1), b"zw");
-        let mut rot = Rot::default();
-        let g = ([1; 16], 0);
-        assert_eq!(rot.apply(1, g, (3, 1, b"xy"), &mut j), None, "no server named");
-        rot.set(Some(1));
-        rot.gained(1, [1; 16], 0, 3);
-        rot.gained(0, [1; 16], 0, 4);
-        assert_eq!(rot.apply(0, g, (4, 1, b"xy"), &mut j), None, "another server");
-        assert_eq!(rot.apply(1, g, (3, 1, b"xy"), &mut j), None, "a term it led in");
-        assert_eq!(rot.apply(1, g, (4, 0, b""), &mut j), None, "Raft's own entry");
-        assert_eq!(rot.apply(1, g, (4, 2, b"zw"), &mut j), Some(vec![b'z', b'w' ^ 0xff]));
-        assert_eq!(j.row(2).map(|r| r.bytes), Some(vec![b'z', b'w' ^ 0xff]));
-        assert_eq!(rot.apply(1, g, (4, 1, b"xy"), &mut j), None, "one a seed");
-        rot.reset();
-        assert_eq!(rot.apply(1, g, (4, 1, b"xy"), &mut j), Some(vec![b'x', b'y' ^ 0xff]), "a new seed");
-    }
-
-    #[test]
-    fn rows_are_numbered_from_1_and_the_last_write_of_an_entry_wins() {
+    fn rows_are_numbered_from_1() {
         let mut j = Journal::default();
         assert!(j.is_empty());
-        assert_eq!(j.put([1; 16], 0, (1, 1), b"a"), 1);
-        assert_eq!(j.put([1; 16], 1, (1, 1), b"b"), 2);
-        assert_eq!(j.put([1; 16], 0, (1, 1), b"a"), 3, "a tail's batch written again");
-        assert_eq!(j.chain_of([1; 16], 0, 1), 3);
-        assert_eq!(j.chain_of([1; 16], 1, 1), 2);
-        assert_eq!(j.chain_of([1; 16], 0, 2), 0);
+        assert_eq!(put(&mut j, [1; 16], 0, (1, 1), b"a"), 1);
+        assert_eq!(put(&mut j, [1; 16], 1, (1, 1), b"b"), 2);
+        assert_eq!(put(&mut j, [1; 16], 0, (2, 1), b"c"), 3);
         assert_eq!(j.row(2).map(|r| r.bytes.clone()), Some(b"b".to_vec()));
         assert_eq!((j.row(0), j.row(4)), (None, None));
         assert_eq!(j.len(), 3);
@@ -613,12 +539,12 @@ mod tests {
         use wire::journal::kind;
         use wire::Reader;
         let mut j = Journal::default();
-        j.segment(1, [7; 16]);
-        assert_eq!(j.put([1; 16], 0, (1, 1), b"a"), 1);
-        assert_eq!(j.put([1; 16], 1, (1, 1), b"bc"), 2);
-        j.segment(2, [7; 16]);
-        j.segment(3, [7; 16]);
-        assert_eq!(j.put([1; 16], 0, (2, 1), b"d"), 3);
+        segment(&mut j, 1, [7; 16]);
+        assert_eq!(put(&mut j, [1; 16], 0, (1, 1), b"a"), 1);
+        assert_eq!(put(&mut j, [1; 16], 1, (1, 1), b"bc"), 2);
+        segment(&mut j, 2, [7; 16]);
+        segment(&mut j, 3, [7; 16]);
+        assert_eq!(put(&mut j, [1; 16], 0, (2, 1), b"d"), 3);
         assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), len64(j.bytes())]);
         let mut r = Reader::new(j.bytes());
         let mut seen = Vec::new();
@@ -645,11 +571,11 @@ mod tests {
     #[test]
     fn the_cell_follows_a_bare_segment() {
         let mut j = Journal::default();
-        j.segment(1, [7; 16]);
+        segment(&mut j, 1, [7; 16]);
         assert!(len64(j.bytes()) > 0);
         assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), len64(j.bytes())]);
-        j.put([1; 16], 0, (1, 1), b"a");
-        j.segment(2, [7; 16]);
+        put(&mut j, [1; 16], 0, (1, 1), b"a");
+        segment(&mut j, 2, [7; 16]);
         assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), len64(j.bytes())]);
     }
 
@@ -724,11 +650,11 @@ mod tests {
     #[test]
     fn a_pointer_names_the_rows_of_its_batches_or_0() {
         let mut j = Journal::default();
-        j.put([1; 16], 0, (2, 1), b"a");
-        j.put([1; 16], 1, (2, 1), b"x");
-        j.put([1; 16], 0, (3, 1), b"b");
-        j.put([1; 16], 0, (2, 1), b"a");
-        j.put([1; 16], 0, (3, 1), b"b");
+        put(&mut j, [1; 16], 0, (2, 1), b"a");
+        put(&mut j, [1; 16], 1, (2, 1), b"x");
+        put(&mut j, [1; 16], 0, (3, 1), b"b");
+        put(&mut j, [1; 16], 0, (2, 1), b"a");
+        put(&mut j, [1; 16], 0, (3, 1), b"b");
         let es: [(u64, &[u8]); 3] = [(1, b""), (2, b"a"), (3, b"b")];
         assert_eq!(j.names([1; 16], 0, 4, es.iter().copied()), Ok(()), "the tail put in again");
         assert!(j.names([1; 16], 0, 1, es.iter().copied()).is_err(), "row 2 is another group's");

@@ -7,8 +7,8 @@
 // each line call gave the main thread. The hops: the call (the client's `invoke` line, or the
 // hand-in of a server's own ask); each copy of its ask arriving (a frame on a client's link, a
 // forward on a member's link, or the hand-in); each batch proposed that holds it (sealed); the
-// leader's `appended` fact at its index; each copy's commit and apply of that index (under
-// `Inside`, where no tape holds a Raft fact, read from the sent view: what the copies did); the
+// leader's own entry at its index; each copy's commit and apply of that index (read from the sent
+// view: what Node's copies did, since no tape holds a Raft fact under `Inside`, spec/SHELL.md 5.1); the
 // `ANSWER` on its latest copy's link to that copy's ask number, then the history's `ok`; each
 // other client's `DELTA` (or picture) and callback; and, where a deriver runs, its take, its
 // marked write, that write's record and its answer. A write is named by its resource, stream,
@@ -36,13 +36,11 @@ import { Reader } from '../client/src/codec/num.ts'
 import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { HEADER, type SeedTrace, events, layout, panicText, readTrace, segments } from './tape.ts'
+import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
 import { CONFIG, ROOT, type RunInfo, START_MS, Sim, loadModule, modulePath } from './wasm.ts'
 
 /** The tape's kinds the viewer reads (SHAPES 11.10). */
-const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17, RAFT = 18
-/** Raft facts (SHAPES 10.4): appended, committed, an entry to apply. */
-const APPENDED = 1, COMMITTED = 2, APPLY = 3
+const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
@@ -225,10 +223,9 @@ export class Trace {
     this.lines = trace.history === undefined ? null : trace.history.split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as Line)
     const raw: Arrival[] = []
     for (const [s, st] of trace.entries()) {
-      const rows = rowsOf(st.journal)
       this.own[s] = []
       this.takes[s] = []
-      for (const [k, tape] of st.tapes.entries()) this.#life(s, k + 1, tape, rows, raw)
+      for (const [k, tape] of st.tapes.entries()) this.#life(s, k + 1, tape, raw)
       for (const [k, tape] of st.tapes.entries()) this.#effects(sim, s, k + 1, layout({ tapes: [tape], journal: st.journal }))
     }
     for (const [id, name] of this.names) this.ids.set(name, id)
@@ -253,8 +250,8 @@ export class Trace {
     return { s, l, n, e: x?.e ?? -1, t: x?.t ?? -1 }
   }
 
-  /** One life's tape: its links, arrivals, subs, Raft facts, applies and own asks. */
-  #life(s: number, l: number, tape: Uint8Array, rows: Map<number, Uint8Array>, raw: Arrival[]): void {
+  /** One life's tape: its links, arrivals, subs and own asks. */
+  #life(s: number, l: number, tape: Uint8Array, raw: Arrival[]): void {
     const evs = events(tape)
     const first = evs.find((ev) => ev.kind === TICK)
     let t = first === undefined ? 0 : tick(first.body)
@@ -290,16 +287,6 @@ export class Trace {
             const body = r.take(r.u32())
             if (verb === ASK) this.#ask(at, link + LOCAL, 'hand-in', readAsk(flags, body), raw)
           }
-        } else if (ev.kind === RAFT) {
-          const group = `${hex(r.take(16))}:${r.u16()}`
-          const fact = r.u8()
-          const index = r.varint()
-          r.varint()
-          r.varint()
-          const chain = Number(r.u64())
-          if (fact === APPENDED) this.appended.push({ ...at, group, index })
-          else if (fact === COMMITTED) this.commits.push({ ...at, group, index })
-          else if (fact === APPLY && chain !== 0) this.#apply(at, group, index, rows.get(chain))
         }
       } catch {
         // A frame that does not read, a scripted bad one among them, is passed over (2.10, R7's picks).
@@ -505,24 +492,6 @@ const tick = (body: Uint8Array): number => Number(new DataView(body.buffer, body
 
 const answered = (at: At, link: number, a: Answer): Answered => ({ ...at, link, ask: a.ask, code: a.code, version: a.version })
 
-/** The bytes of an entry row's body before its batch: index, term and type (SHAPES 6.3, since slice 1b's H3). */
-const ENTRY_HEAD = 17
-
-/** A server's journal rows by chain number: the batch of each entry row (SHAPES 6.3, 6.6). */
-const rowsOf = (journal: Uint8Array): Map<number, Uint8Array> => {
-  const rows = new Map<number, Uint8Array>()
-  for (const seg of segments(journal)) {
-    const b = seg.bytes
-    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
-    for (let at = HEADER + 9; at + 40 <= b.length;) {
-      const len = dv.getUint32(at + 4, true)
-      if (b[at] === 1 && len >= ENTRY_HEAD) rows.set(Number(dv.getBigUint64(at + 8, true)), b.subarray(at + 40 + ENTRY_HEAD, at + 40 + len))
-      at += 40 + len
-    }
-  }
-  return rows
-}
-
 /** What a write came to: every hop found, for the lines and for TEST-08's check. */
 export interface Path {
   readonly w: Write
@@ -562,7 +531,7 @@ export const follow = (tr: Trace, w: Write): Path => {
   if (p !== undefined) {
     for (const a of applies) {
       if (commits.some((c) => c.s === a.s && c.l === a.l)) continue
-      // Under `Inside` a commit and its apply come in one input; under `Outside` never.
+      // A commit and its apply come in one input.
       const c = tr.commits.find((f) => f.s === a.s && f.l === a.l && f.group === p.group && f.index >= p.index && f.n <= a.n)
       if (c !== undefined) commits.push(c)
     }

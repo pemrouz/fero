@@ -17,8 +17,8 @@
 //!
 //! **The log views** ([`GroupLog`]): for each group, each index's term and
 //! row, and the hard state, both as written and as the landed flushes cover
-//! them. The monitors, the log feed and the seed's end read them where
-//! `Outside` reads the memory disks.
+//! them. The monitors, the log feed and the seed's end read them (where
+//! `Outside`, until H4c's step 4, read the world's memory disks).
 //!
 //! **Answers.** A restore is answered as `io`'s reader answers one, in kind
 //! 6's pieces ([`pieces`]), once the durable mark covers its last; a

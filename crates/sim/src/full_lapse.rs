@@ -9,18 +9,16 @@
 //!   batch from its last proposal in the life, or from its gain, so a batch
 //!   whose judging began after the apply holds no record of the session but
 //!   its end, a refusal `lapsed`. Each apply, gain and proposal is a moment
-//!   of its own, in the order Node took them: under `Outside` a step's input
-//!   comes before its proposals; under `Inside` Node gives the order within
-//!   a step (`kernel::Done`; spec/SHELL.md 5.1, "Finishing H4c").
+//!   of its own, in the order Node took them within its step
+//!   (`kernel::Done`; spec/SHELL.md 5.1, "Finishing H4c").
 //! - **Ended only once applied** (`client-sessions.9`). Each end in a batch
 //!   a server proposes names a session whose remove this life applied.
 //!
 //! Each red fails the seed with `monitor: after-lapse: ...`, at the step
 //! that proposed the batch.
 
-use crate::full_monitor::{LogEntry, Seen};
+use crate::full_monitor::LogEntry;
 use alloc::collections::BTreeMap;
-use kernel::NodeOut;
 use wire::answer::LAPSED;
 use wire::batch::read;
 use wire::change::{Step, Steps, Type};
@@ -40,28 +38,7 @@ pub struct Lapses {
 }
 
 impl Lapses {
-    /// One Node step of `server`, its input and what it handed out;
-    /// `sessions` is the id of the resource opened as `#sessions`. Under
-    /// `Inside` the step's input is never an apply or a gain and it hands
-    /// out no proposal: the world gives what Node did, in its order, by
-    /// [`Lapses::done`].
-    ///
-    /// # Panics
-    /// `monitor: after-lapse: ...` when a proposal breaks either rule.
-    pub fn step(&mut self, server: u32, sessions: [u8; 16], input: &Seen<'_>, out: &NodeOut, keys: &mut Keys) {
-        match *input {
-            Seen::Apply { resource, data, .. } if resource == sessions => self.applied(server, data, keys),
-            Seen::Gained { resource, group, .. } => self.gained((resource, group)),
-            _ => {}
-        }
-        for (resource, group, batch) in &out.proposals {
-            if *resource != sessions {
-                self.proposed(server, (*resource, *group), batch, keys);
-            }
-        }
-    }
-
-    /// Under `Inside`, what a step of `server` did, in Node's order
+    /// What a step of `server` did, in Node's order
     /// (`kernel::Node::take_done`): each entry of `#sessions` applied, read
     /// by `entry` (the server's log as written: an index's term and batch), each
     /// gain, and each batch sealed of a group not `#sessions`.
@@ -182,7 +159,6 @@ fn session_of(steps: Steps<'_>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
     use alloc::vec::Vec;
     use kernel::resource_id;
     use wire::batch::{begin, seal, Head};
@@ -237,59 +213,7 @@ mod tests {
         out
     }
 
-    /// Steps of server 0, each an input and what it proposed of `orders`:
-    /// a gain of `orders`, the apply of `S`'s lapse, or another input.
-    fn run(steps: &[(&str, &[R])]) {
-        let mut l = Lapses::default();
-        let mut keys = Keys::new();
-        let none = NodeOut::default();
-        for &(input, recs) in steps {
-            let lapse = batch(sessions(), &[R::Lapse]);
-            let seen = match input {
-                "gain" => Seen::Gained { resource: orders(), group: 0, term: 1 },
-                "apply" => Seen::Apply { resource: sessions(), group: 0, index: 1, term: 1, data: &lapse },
-                _ => Seen::Other,
-            };
-            let out = (input != "gain" && !recs.is_empty())
-                .then(|| NodeOut { proposals: vec![(orders(), 0, batch(orders(), recs))], ..NodeOut::default() });
-            l.step(0, sessions(), &seen, out.as_ref().unwrap_or(&none), &mut keys);
-        }
-    }
-
-    /// A batch judged before the apply may hold the session's writes; the
-    /// next holds only its end.
-    #[test]
-    fn a_batch_judged_before_the_apply_may_write_and_the_next_ends() {
-        run(&[("gain", &[]), ("apply", &[]), ("propose", &[R::Write]), ("propose", &[R::End])]);
-    }
-
-    #[test]
-    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn a_write_judged_after_the_apply_is_red() {
-        run(&[("gain", &[]), ("apply", &[]), ("propose", &[R::Write]), ("propose", &[R::Write])]);
-    }
-
-    /// The batch sealed in the apply's own step was judged before its
-    /// feed; the next was not.
-    #[test]
-    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn a_batch_sealed_in_the_apply_s_step_may_write_and_the_next_not() {
-        run(&[("gain", &[]), ("apply", &[R::Write]), ("propose", &[R::Write])]);
-    }
-
-    #[test]
-    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn a_write_after_a_gain_past_the_apply_is_red() {
-        run(&[("apply", &[]), ("gain", &[]), ("propose", &[R::Write])]);
-    }
-
-    #[test]
-    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed an end of session 0x1234")]
-    fn an_end_with_no_lapse_applied_is_red() {
-        run(&[("gain", &[]), ("propose", &[R::End])]);
-    }
-
-    /// Under `Inside`, what steps of server 0 did, in Node's order: a gain
+    /// what steps of server 0 did, in Node's order: a gain
     /// of `orders`, the apply of `S`'s lapse, or a batch of `orders` sealed,
     /// as `kernel::Node::take_done` gives them; `|` ends a step.
     fn run_done(done: &[&str], batches: &[&[R]]) {
@@ -309,7 +233,6 @@ mod tests {
                     step.push(kernel::Done::Sealed { group: (orders(), 0), batch: batch(orders(), recs) });
                 }
                 _ => {
-                    l.step(0, sessions(), &Seen::Other, &NodeOut::default(), &mut keys);
                     l.done(0, sessions(), &step, &entry, &mut keys);
                     step.clear();
                 }
@@ -317,7 +240,7 @@ mod tests {
         }
     }
 
-    /// Under `Inside`, a batch whose judging began before the apply, in
+    /// a batch whose judging began before the apply, in
     /// the apply's own step, may hold the session's write; the next holds
     /// only its end.
     #[test]
@@ -325,7 +248,7 @@ mod tests {
         run_done(&["gain", "|", "seal", "apply", "seal", "seal"], &[&[R::Write], &[R::Write], &[R::End]]);
     }
 
-    /// Under `Inside`, the batch judged from a seal after the apply, in the
+    /// the batch judged from a seal after the apply, in the
     /// apply's own step, is judged (spec/SHELL.md 5.1, "Finishing H4c"):
     /// the step-by-step form left it out.
     #[test]
@@ -334,14 +257,14 @@ mod tests {
         run_done(&["gain", "|", "apply", "seal", "seal"], &[&[R::Write], &[R::Write]]);
     }
 
-    /// Under `Inside`, a write judged a step after the apply is red.
+    /// a write judged a step after the apply is red.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
     fn inside_a_write_judged_a_step_after_the_apply_is_red() {
         run_done(&["gain", "|", "apply", "seal", "|", "seal"], &[&[R::Write], &[R::Write]]);
     }
 
-    /// Under `Inside`, a gain after the apply, in its step, begins a
+    /// a gain after the apply, in its step, begins a
     /// judging the lapse binds.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
@@ -349,7 +272,14 @@ mod tests {
         run_done(&["apply", "gain", "seal"], &[&[R::Write]]);
     }
 
-    /// Under `Inside`, an apply of `#sessions` its log does not hold.
+    /// An end of a session whose lapse this life has not applied.
+    #[test]
+    #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed an end of session 0x1234")]
+    fn an_end_with_no_lapse_applied_is_red() {
+        run_done(&["gain", "seal"], &[&[R::End]]);
+    }
+
+    /// An apply of `#sessions` its log does not hold.
     #[test]
     #[should_panic(
         expected = "monitor: after-lapse: server 0 applied index 1 of `#sessions` group 0, which its log does not hold"
