@@ -47,7 +47,7 @@
 //       Ends `ok plant <id>: red on <config> seed <s>, <text>`, or `FAIL plant <id>: no seed of <n> red`.
 //
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
-// alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
+// alone, the module built and loaded), its p99 and its largest seed, and a seed's outside steps, line calls, macrotasks
 // waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
 // own writes told done, and the share of the time a seed the client's monitors took (inside
 // it), and on `methods` CL7's counts (C8: calls on the client's frames, the still ones and
@@ -1188,7 +1188,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
   const per = (k: number): string => (n === 0 ? '0' : (k / n).toFixed(1))
   const t = c.tally
   process.stderr.write(
-    `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed, p99 ${quantile(times, 0.99).toFixed(1)} ms (provisional); a seed: ` +
+    `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed, p99 ${quantile(times, 0.99).toFixed(1)} ms, ` +
+    `largest ${(n === 0 ? 0 : Math.max(...times)).toFixed(1)} ms (provisional); a seed: ` +
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
     `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
