@@ -173,6 +173,8 @@ mod window;
 
 pub use big::Big;
 pub use chunks::{Chunks, Share};
+#[cfg(feature = "tally")]
+pub use consensus::Done;
 pub use consensus::{Back, Consensus, CopyView, Dials, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;

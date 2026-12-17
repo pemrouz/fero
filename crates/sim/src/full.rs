@@ -881,7 +881,13 @@ impl FullWorld {
             election_ms: ELECTION_MS,
             consensus,
         };
-        s.node = Some(Node::new(&opts));
+        let mut node = Node::new(&opts);
+        if self.cfg.inside {
+            // What each step did in its order, for `after-lapse`
+            // (spec/SHELL.md 5.1, "Finishing H4c").
+            node.keep_done();
+        }
+        s.node = Some(node);
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
@@ -1094,12 +1100,13 @@ impl FullWorld {
     /// and the world's write of its rows (`raft`, `after-lapse`).
     fn watch_copies(&mut self, server: u32, o: &NodeOut) {
         let views = self.views(server);
+        let done = self.servers[ix(server)].node.as_mut().map(Node::take_done).unwrap_or_default();
         let (store, journal) = (&self.store[ix(server)], &self.journals[ix(server)]);
         let entry = |(id, group): ([u8; 16], u16), index: u64| {
             let &(term, chain) = store.written.get(&(id, group))?.entries.get(&index)?;
             Some((term, journal.batch(chain)?))
         };
-        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows) {
+        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done) {
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }

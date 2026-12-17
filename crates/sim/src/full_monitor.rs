@@ -52,8 +52,9 @@
 //!   proposes holds a record of a session judged after its life applied the
 //!   session's lapse, but the session's end, and every end names a session
 //!   whose lapse the life applied. Under `Inside` it reads the same
-//!   after each step ([`Monitor::inside`]): the applies, the gains, and
-//!   each batch the server's copy wrote as its leader's entry.
+//!   after each step ([`Monitor::inside`]), in the order Node did them
+//!   (`kernel::Node::take_done`): each apply, each gain, and each batch
+//!   Node sealed.
 //! - `one-leader` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: no
 //!   two servers' copies of one group lead in one term, read from each
 //!   copy's role after every step; and no two rows of one group, index and
@@ -142,10 +143,8 @@ struct Life {
     /// (`full_lapse.rs`, since S5b2's review).
     lapses: Lapses,
     /// Under `Inside`, the last index each copy was seen to apply
-    /// (`raft`, `after-lapse`).
+    /// (`raft`).
     applied: BTreeMap<([u8; 16], u16), u64>,
-    /// Under `Inside`, each group and term a copy of this life led.
-    led: BTreeSet<(([u8; 16], u16), u64)>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -436,9 +435,8 @@ impl Monitor {
     /// after the step, `copies`, and the step's rows. `raft`: each index a
     /// copy applied since the last step, read from `entry` (the server's
     /// log as written: an index's term and batch), and each copy that
-    /// leads, in its term. `after-lapse`: the lapses those applies hold,
-    /// each gain of the lead, and each batch the server's own copy wrote
-    /// as a leader's entry, its own proposal.
+    /// leads, in its term. `after-lapse`: what the step did in Node's
+    /// order, `done` (each apply, gain and seal; [`Lapses::done`]).
     ///
     /// # Panics
     /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
@@ -450,6 +448,7 @@ impl Monitor {
         copies: &[(([u8; 16], u16), kernel::CopyView)],
         entry: &LogEntry<'a>,
         rows: &[kernel::Row],
+        done: &[kernel::Done],
     ) -> Vec<(([u8; 16], u16), u64, u64)> {
         self.one_leader(server, copies, rows);
         let mut applied = Vec::new();
@@ -472,24 +471,12 @@ impl Monitor {
                 let _ = self.raft.entry(key).or_default().applies(g, server, index, d.value());
                 self.counts.applies += 1;
                 applied.push((key, index, term));
-                if key.0 == self.sessions {
-                    life.lapses.applied(server, data, &mut self.keys);
-                }
             }
             if v.leads {
                 self.raft.entry(key).or_default().leads(g, v.term, u64::from(server) + 1);
-                if life.led.insert((key, v.term)) {
-                    life.lapses.gained(key);
-                }
             }
         }
-        for row in rows {
-            let kernel::RowBody::Entry { term, batch, .. } = &row.body else { continue };
-            let key = (row.group.resource, row.group.group);
-            if !batch.is_empty() && key.0 != self.sessions && life.led.contains(&(key, *term)) {
-                life.lapses.proposed(server, key, batch, true, &mut self.keys);
-            }
-        }
+        life.lapses.done(server, self.sessions, done, entry, &mut self.keys);
         applied
     }
 
