@@ -256,9 +256,9 @@ Every file name carries the lease epoch of the process that wrote it, but `lock`
 
 | File | Name (draft pick) | Holds | State |
 |---|---|---|---|
-| lock | `lock` | The holder: pid, host, start time. Put in place in one atomic step | S (fields), O question 16 for the encoding |
+| lock | `lock` | The holder: pid, host, start time. Put in place in one atomic step. In words (slice 1b, spec/SHELL.md 2.4, as built at H2): one line of text, `fero-lock 1 pid=<pid> start=<ticks> boot=<boot id> ns=<pid namespace> host=<machine id> epoch=<epoch> made=<ns>`; its touch time is the file's modified time, never a write of the line | S (fields), O question 16 for the encoding |
 | side file | `lock.<epoch>.<pid>.<n>`, `takeover.<epoch>.<pid>.<n>` | A lock record or a takeover marker, written whole, then hard-linked onto `lock` or `takeover`, then removed (`dir-lease.1`, `dir-lease.9`) | S (field, `dir-lease.1`), P (name) |
-| takeover marker | `takeover` | The heir that holds the takeover of a stale lock (`dir-lease.9`). Put in place as the lock is | S (field, `dir-lease.9`), P (name) |
+| takeover marker | `takeover` | The heir that holds the takeover of a stale lock (`dir-lease.9`). Put in place as the lock is; the lock's line, starting `fero-takeover 1` (spec/SHELL.md 2.4) | S (field, `dir-lease.9`), P (name) |
 | live folder | `e<epoch>/` | This holder's own files, under the names below | S (the folder, `dir-lease.15`), P (name) |
 | boot record | `boot-<epoch>` | 6.2 | S (fields), P (name) |
 | journal segment | `journal-<epoch>-<first chain number>` | Journal rows, 6.4 | S (epoch in the name), P (the rest) |
