@@ -1496,6 +1496,8 @@ const ELSEWHERE: &[&str] = &[
     "bad-again-",   // tests/again.rs
     "journal-",     // tests/journal.rs: a journal segment and its rows (SHAPES 6.3, 6.6)
     "bad-journal-", // tests/journal.rs
+    "boot-",        // tests/boot.rs: the boot record (SHAPES 6.2)
+    "bad-boot-",    // tests/boot.rs
 ];
 
 /// Every record file's length (SHAPES 5.2 field 1) counts the bytes after

@@ -46,6 +46,8 @@
 //!   one writer and one reader for the tape and the journal;
 //! - `journal`: a journal segment and its rows (SHAPES 6.3 to 6.6), the
 //!   stand-in journal's bytes in slice 1a (`spec/RECORDER.md` 2.3);
+//! - `boot`: the boot record (SHAPES 6.2, file kind 1), which a dir's new
+//!   holder writes before it reads the folder it retired (slice 1b's H2);
 //! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
 //!   hands down: the group, the ask it answers, how the turn ended, and
 //!   its changes, each its number in the run and one write as an ask holds
@@ -71,6 +73,7 @@ pub mod again;
 pub mod answer;
 pub mod ask;
 pub mod batch;
+pub mod boot;
 pub mod change;
 pub mod crc;
 pub mod cursor;
