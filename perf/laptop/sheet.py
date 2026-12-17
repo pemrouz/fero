@@ -213,7 +213,8 @@ def main(d):
                 'Six runs of `perf/kernel-vs-best/run.sh`, as built and with link-time optimisation in turn. Each number is the line\'s median, in the unit of its bar (ns, or the kernel over best); "(over)" marks a run where it went over its bar, and each middle says whether it holds its bar. PK1 and PK2 are read before the kernel\'s cuts, so recorded (owed by 1b\'s end); PK3 to PK6 judged on the middle of three.', '']
         out += pk(os.path.join(d, 'pk'))
         out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).', '',
-                (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), '']
+                re.sub(r'^(#+) ', lambda m: '#' * (len(m.group(1)) + 2) + ' ',
+                       (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), flags=re.M), '']
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)
