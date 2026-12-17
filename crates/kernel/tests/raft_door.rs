@@ -1263,3 +1263,53 @@ fn d18_a_read_back_answered_in_parts_completes() {
     t.tick(at);
     assert_eq!(t.node.kept(1, 0), Some((13, 12)), "caught up, the pin let go");
 }
+
+/// An `APPEND` from PEER in term 1 holding one entry, its batch `batch`.
+fn append_batch(batch: &[u8]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = AppendHead {
+        head: head(PEER_ID, ME_ID, 1),
+        prev_term: 0,
+        prev_index: 0,
+        commit: 0,
+        kind: Kind::Entries,
+        context: None,
+    };
+    let at = rv::begin_append(&mut m, &a, 1);
+    rv::put_entry(&mut m, 1, Some(batch));
+    rv::end_append(&mut m, at, &a).unwrap();
+    m
+}
+
+/// D19 (`batch-checksum.1`, as fixed at H4b's review): a member's batch is
+/// checked as it comes, at the link's read: one whose checksum is wrong
+/// (the frame's checksum leaves batches out) closes the link `bad-shape`
+/// before Raft takes it, so it is never a row, an answer or a count
+/// toward a commit. A good batch is taken.
+#[test]
+fn d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    let mut good = Vec::new();
+    wire::batch::begin(&mut good);
+    let h = wire::batch::Head { resource: id(), group: 0, term: 1, base: 1, time: 1 };
+    wire::batch::seal(&mut good, &h, 0).unwrap();
+    // A byte of its checksum changed on the way.
+    let mut bad = good.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert_eq!(t.frame(TO_PEER, &append_batch(&bad)), [(TO_PEER, BAD_SHAPE)]);
+    assert_eq!(t.rows(), (vec![], false), "no row");
+    assert_eq!(t.durable(1), [], "no answer");
+    // Its length and checksum right, a good batch is taken.
+    assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+    assert_eq!(t.frame(TO_PEER, &append_batch(&good)), []);
+    let row = Row { chain: 2, group: g0(), body: RowBody::Entry { index: 1, term: 1, batch: good } };
+    assert_eq!(t.rows(), (vec![row], true));
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d19_batch_checksum_1_off_bites() {
+    bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
+}
