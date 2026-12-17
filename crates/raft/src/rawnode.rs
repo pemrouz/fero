@@ -600,3 +600,45 @@ pub enum ProgressType {
     /// ProgressTypeLearner accompanies a Progress for a learner replica.
     ProgressTypeLearner = 1,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::RawNode;
+    use crate::raft::LocalAppendThread;
+    use crate::raftpb as pb;
+    use crate::storage::MemoryStorage;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    /// Each message's type and receiver, in order.
+    fn kinds(ms: &[pb::Message]) -> Vec<(pb::MessageType, u64)> {
+        ms.iter().map(|m| (m.get_type(), m.get_to())).collect()
+    }
+
+    /// Not Go's test: `ready` takes the outgoing messages (CP1's cut,
+    /// spec/SHELL.md 2.6), and must keep etcd's order, the messages to
+    /// peers first, in Raft's order, then the local storage messages, as
+    /// `ready_without_accept` gives them (found at H4b's review: only
+    /// `raft-datadriven` caught a `Ready` that put them the other way).
+    #[test]
+    fn a_ready_s_messages_to_peers_come_before_its_local_ones() {
+        let mut ms = MemoryStorage::new();
+        let conf_state = pb::ConfState { voters: vec![1, 2, 3], ..Default::default() };
+        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: None, term: None };
+        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).unwrap();
+        let mut c = crate::seeded::config(1, ms, 7);
+        c.election_tick = 10;
+        c.heartbeat_tick = 1;
+        c.async_storage_writes = true;
+        c.max_size_per_msg = 1 << 20;
+        c.max_committed_size_per_ready = 1 << 20;
+        c.max_uncommitted_entries_size = 1 << 20;
+        c.max_inflight_msgs = 256;
+        c.max_inflight_bytes = 1 << 20;
+        let mut rn = RawNode::new(c).unwrap();
+        rn.campaign().unwrap();
+        let go = kinds(&rn.ready_without_accept().messages);
+        assert_eq!(go, [(pb::MsgVote, 2), (pb::MsgVote, 3), (pb::MsgStorageAppend, LocalAppendThread)]);
+        assert_eq!(kinds(&rn.ready().messages), go);
+    }
+}
