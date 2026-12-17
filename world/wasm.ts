@@ -18,7 +18,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
  * client's C9c, 10 `still` since the recorder's R6). `lapse`, since the server's S5b, and `text-key`, since S6, have none of their
  * own: each runs `base`'s world (`rustIndex`).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'lapse', 'text-key'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -56,6 +56,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
+  // H4c (spec/SHELL.md 5.1, as built at H4c): `base`'s world under `Inside`, the Rust half's own,
+  // whose flushes take E-01's times, drawn, and whose crashes are three times as likely.
+  disk: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
   // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },

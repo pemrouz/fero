@@ -20,7 +20,14 @@
 //! a journal pointer, a first chain number and a count of rows, never as its
 //! bytes (`input-recorder.3`). In slice 1a the pointers are a Raft fact's
 //! entries (kind 18) and a log read's entry (kind 21), into the stand-in
-//! journal the world keeps.
+//! journal the world keeps. Since step H4c a member frame whose batches the
+//! step wrote as rows goes on in its pointer form (SHAPES 10.4, kind 1):
+//! the link with bit 31 set ([`POINTED`]), the list of rows as a
+//! read-back's, then the frame with each batch left out ([`leave_out`],
+//! [`put_back`]). Its reader checks the list as a read-back's and that the
+//! frame's header says at least an empty batch's 55 bytes more for each
+//! row named than the bytes left; the rest is the replay's, which puts
+//! each batch back from the journal and reads the frame whole.
 //!
 //! **The digest.** [`Fnv`] is FNV-1a 64 made running: the kernel folds each
 //! step's effects into it, and puts it on the tape every so many inputs as
@@ -91,6 +98,16 @@ pub const FRAME_HEAD: u32 = 12;
 
 /// A message's head (SHAPES 7.2): verb 1, flags 1, length 4.
 pub const MESSAGE_HEAD: u32 = 6;
+
+/// Bit 31 of a frame event's link: the event is in its pointer form
+/// ([`Event::Pointed`]). A frame received never has it: only Node's local
+/// links do, and they take no frames.
+pub const POINTED: u32 = 1 << 31;
+
+/// An `APPEND`'s bytes before its entries' count (SHAPES 7.4): the group
+/// 18, from, to and term 8 each, then the previous term, the previous
+/// index and the commit, 8 each.
+const APPEND_FIELDS: u64 = 66;
 
 /// SHAPES 11.1: the verb of a `SUB`.
 pub const VERB_SUB: u8 = 0x30;
@@ -223,6 +240,22 @@ pub enum Event<'a> {
         /// The link's number.
         link: u32,
         /// The frame: its 12-byte header, then exactly the body its length says.
+        frame: &'a [u8],
+    },
+    /// Kind 1 in its pointer form (since step H4c; SHAPES 10.4, kind 1):
+    /// a member frame whose batches the step wrote as journal rows, each
+    /// left out and named by its row. On the tape the link has bit 31 set
+    /// ([`POINTED`]); here it is the link's number, bit 31 clear.
+    Pointed {
+        /// The link's number, bit 31 clear.
+        link: u32,
+        /// How many batches were left out, at least 1.
+        count: u64,
+        /// Each left-out batch's row by its chain number, a strictly rising
+        /// list in the frame's order, as [`Event::Back`]'s ([`chains`]).
+        rows: &'a [u8],
+        /// The frame's bytes with each named batch left out
+        /// ([`leave_out`]); [`put_back`] makes it whole again.
         frame: &'a [u8],
     },
     /// Kind 2: a journal pointer standing alone.
@@ -701,7 +734,7 @@ impl Event<'_> {
     #[must_use]
     pub const fn kind(&self) -> u8 {
         match self {
-            Event::Frame { .. } => kind::FRAME,
+            Event::Frame { .. } | Event::Pointed { .. } => kind::FRAME,
             Event::Pointer(_) => kind::POINTER,
             Event::Tick { .. } => kind::TICK,
             Event::Fsync { .. } => kind::FSYNC,
@@ -737,6 +770,7 @@ impl Event<'_> {
             Event::Frame { frame: b, .. } | Event::LinkUp { hello: b, .. } | Event::Sub { message: b, .. } => {
                 4 + len64(b)
             }
+            Event::Pointed { count, rows, frame, .. } => 4 + v(*count) + len64(rows) + len64(frame),
             Event::Pointer(p) => pointer(p),
             Event::Tick { .. } | Event::Digest { .. } => 16,
             Event::Fsync { .. } => 8,
@@ -774,6 +808,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
         Event::Frame { link, frame: b } | Event::LinkUp { link, hello: b } | Event::Sub { link, message: b } => {
             put_u32(out, *link);
             out.extend_from_slice(b);
+        }
+        Event::Pointed { link, count, rows, frame } => {
+            put_u32(out, *link | POINTED);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
+            out.extend_from_slice(frame);
         }
         Event::Pointer(p) => put_pointer(out, p),
         Event::Tick { steady_ns: a, wall_ms: b } | Event::Digest { inputs: a, digest: b } => {
@@ -1050,6 +1090,131 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// A frame event in its pointer form, after its link: the count, at least
+/// 1, the list as a read-back's (each step up at least 1), then the frame
+/// with its batches left out, at least its header, whose length says at
+/// least [`crate::batch::EMPTY`] bytes more for each batch named than are
+/// left.
+fn pointed<'a>(link: u32, b: &mut Reader<'a>) -> Result<Event<'a>, Bad> {
+    let count = b.varint()?;
+    if count == 0 {
+        return Err(Bad::EmptyPointer);
+    }
+    let start = *b;
+    let mut at = b.u64()?;
+    for _ in 1..count {
+        let step = b.varint()?;
+        if step == 0 {
+            return Err(Bad::EmptyPointer);
+        }
+        at = at.checked_add(step).ok_or(Bad::TooBig)?;
+    }
+    let rows = b.since(start);
+    let frame = b.take(b.left())?;
+    let whole = match frame.get(4..8) {
+        Some(&[a, c, d, e]) => u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(FRAME_HEAD),
+        _ => return Err(Bad::NotOneFrame),
+    };
+    let least = count.checked_mul(u64::from(crate::batch::EMPTY)).and_then(|n| n.checked_add(len64(frame)));
+    if least.is_none_or(|n| n > whole) {
+        return Err(Bad::NotOneFrame);
+    }
+    Ok(Event::Pointed { link, count, rows, frame })
+}
+
+/// Each batch of a frame's `APPEND`s, as offsets into the whole frame, in
+/// order: a loose walk of its messages by their lengths, as the frame's
+/// checksum's ([`crate::frame::body_crc`]). Where the walk cannot go on, it
+/// stops.
+fn batch_spans(frame: &[u8], mut on: impl FnMut(u64, u64)) {
+    let Some(body) = frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..) else { return };
+    let mut r = Reader::new(body);
+    while !r.is_done() {
+        let mut w = r;
+        let (Ok(verb), Ok(_), Ok(len)) = (w.u8(), w.u8(), w.u32()) else { return };
+        let Ok(b) = w.take(u64::from(len)) else { return };
+        if verb == crate::frame::APPEND {
+            let at = u64::from(FRAME_HEAD) + len64(body) - w.left() - len64(b);
+            crate::raft::batches(b, |start, end| on(at + start, at + end));
+        }
+        r = w;
+    }
+}
+
+/// Puts `frame` with each batch its `APPEND`s carry left out into `out`:
+/// the bytes [`Event::Pointed`] holds. How many batches it left out.
+pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
+    let mut done = 0;
+    let mut count = 0;
+    batch_spans(frame, |start, end| {
+        out.extend_from_slice(frame.get(crate::num::ix64(done)..crate::num::ix64(start)).unwrap_or(&[]));
+        done = end;
+        count += 1;
+    });
+    out.extend_from_slice(frame.get(crate::num::ix64(done)..).unwrap_or(&[]));
+    count
+}
+
+/// Puts the frame of an [`Event::Pointed`] back together into `out`: its
+/// bytes, each type 1 entry of an `APPEND` followed by the batch `batch`
+/// gives for the next row of `rows` (the event's list). It walks the
+/// messages by their lengths, an `APPEND`'s by its entries, since its
+/// batches are not there.
+///
+/// # Errors
+/// [`Bad::NotOneFrame`] when the bytes do not walk so, when `batch` has no
+/// batch for a row, when a batch given is shorter than its length field
+/// says or not that long, or when rows are left over or run out.
+pub fn put_back<'b>(
+    frame: &[u8],
+    rows: &[u8],
+    mut batch: impl FnMut(u64) -> Option<&'b [u8]>,
+    out: &mut Vec<u8>,
+) -> Result<(), Bad> {
+    let bad = |_| Bad::NotOneFrame;
+    let mut list = chains(rows);
+    let mut r = Reader::new(frame);
+    out.extend_from_slice(r.take(u64::from(FRAME_HEAD)).map_err(bad)?);
+    while !r.is_done() {
+        let head = r;
+        let verb = r.u8().map_err(bad)?;
+        r.u8().map_err(bad)?;
+        let len = u64::from(r.u32().map_err(bad)?);
+        out.extend_from_slice(r.since(head));
+        if verb != crate::frame::APPEND {
+            out.extend_from_slice(r.take(len).map_err(bad)?);
+            continue;
+        }
+        // The message's bytes so far, as the whole frame holds them.
+        let from = len64(out);
+        let start = r;
+        r.take(APPEND_FIELDS).map_err(bad)?;
+        let n = r.varint().map_err(bad)?;
+        out.extend_from_slice(r.since(start));
+        for _ in 0..n {
+            let e = r;
+            r.take(8).map_err(bad)?;
+            let kind = r.u8().map_err(bad)?;
+            out.extend_from_slice(r.since(e));
+            if kind == 1 {
+                let b = list.next().and_then(&mut batch).ok_or(Bad::NotOneFrame)?;
+                let said = b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+                if said.is_none_or(|l| u64::from(l) != len64(b)) {
+                    return Err(Bad::NotOneFrame);
+                }
+                out.extend_from_slice(b);
+            }
+        }
+        let put = len64(out) - from;
+        let rest = len.checked_sub(put).ok_or(Bad::NotOneFrame)?;
+        out.extend_from_slice(r.take(rest).map_err(bad)?);
+    }
+    if list.next().is_some() {
+        return Err(Bad::NotOneFrame);
+    }
+    Ok(())
+}
+
 /// An event's body of kind `k`, from `b`, which holds the body and nothing
 /// else. A loop over a count reads one item a turn, each two bytes or more
 /// but a row number's one, so a count past the bytes left ends in a
@@ -1058,6 +1223,9 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
     Ok(match k {
         kind::FRAME => {
             let link = b.u32()?;
+            if link & POINTED != 0 {
+                return pointed(link & !POINTED, b);
+            }
             let frame = b.take(b.left())?;
             // SHAPES 7.1 field 4, the body length, sits at bytes 4 to 8.
             let whole = match frame.get(4..8) {

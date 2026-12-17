@@ -22,8 +22,12 @@ const PLANTS: [(&str, &str, &str); 9] = [
     // N4: a copy forwarded again, caught by `frames`' forwarded-once
     // check (before it, by `node-asks`' deadline).
     ("client-sessions.14", "frames", "a copy it forwarded before"),
-    // The kernel's site: a leader's answers go before their commit.
-    ("writer-judging.10", "finish", "told `done` at"),
+    // The kernel's site: a leader's answers go before their commit. Under
+    // `Inside` (since H4c's switch) a write told `done` and then lost
+    // leaves its stream a gap no later write fills: each copy after it is
+    // told `gap`, and the client's next is still open at the heal's last
+    // calm tick, before `finish` would read the lost write.
+    ("writer-judging.10", "node-asks", "with no answer after"),
 ];
 
 /// The first seed of `cfg` a plant of `id` turns red, and its text.

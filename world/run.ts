@@ -67,7 +67,7 @@ import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import type { Outputs } from './outputs.ts'
 import type { Data, MakeData } from '../server/backing.ts'
@@ -91,7 +91,7 @@ import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, R
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
  * point's end after the answers (S5c); a kind 8 item in its group's notices' place (S6).
  */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /**
@@ -280,7 +280,7 @@ interface Server {
  * The server step running now, as the `turn` monitor reads its line calls; since S6 the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
-interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
+interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
 
 /** A seed's counts, for the drain measure. */
 interface Counts {
@@ -416,7 +416,8 @@ export class Runner {
     const red = (text: string): never => { throw new Red(`tick ${this.#tick}`, `monitor: ${text}`) }
     if (kind === KIND.take) {
       if (st.kind !== TURN) red(`turn: server ${st.at} took with no wake, in its ${st.kind === START ? 'start' : 'step'}`)
-      if (st.takes > 0 && st.lastTake === 0) red(`turn: server ${st.at} took again after a take that gave nothing`)
+      // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7; since H4c).
+      if (st.takes > 0 && !st.more) red(`turn: server ${st.at} took again after a take that ${st.lastTake === 0 ? 'gave nothing' : 'left nothing behind (no kind 13)'}`)
     } else if (kind === KIND.handIn) {
       st.handIns++
       this.counts.handIns++
@@ -456,6 +457,7 @@ export class Runner {
     if (st.takes === 0) st.firstTake = n
     st.takes++
     st.lastTake = n
+    st.more = false
     this.counts.takes++
     try {
       let rank = 0
@@ -465,6 +467,7 @@ export class Runner {
         const r = RANK[it.kind] ?? 0
         if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
         rank = r
+        if (it.kind === MORE) st.more = true
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
         // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8,
         // as built at S6, pick 19): elsewhere nothing listens, so notices hold flags, row and
@@ -1002,7 +1005,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
+    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -1033,7 +1036,7 @@ export class Runner {
       const st = this.#step as Step
       if (woke) {
         if (st.firstTake === 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} woke to nothing: its turn's first take gave nothing`)
-        if (st.lastTake !== 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with its last take giving ${st.lastTake} bytes`)
+        if (st.more) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with a take that left items behind (kind 13)`)
       } else if (kind === TURN && st.takes !== 0) {
         throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} took in a turn that only fell due`)
       }

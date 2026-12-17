@@ -31,7 +31,7 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 }
 
 /** Runs one seed with its history kept beside its tapes, and reads it as the viewer does; gives its line too. */
-const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
+const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
   const line = await r.seed(config, seed)
   const trace = r.tapes.trace as SeedTrace
   return { tr: new Trace(sim, `${config}-${seed}`, trace), line, trace }
@@ -66,6 +66,31 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
   assert.ok(sum.forwards > 0, 'a forward')
   assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
   assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')
+})
+
+// Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: no tape holds a Raft fact, so the
+// appended, commit and apply hops come from the replay's sent view, and the check holds the same.
+test('TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order', async (t) => {
+  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const sim = new Sim(module)
+  let done = 0, appended = 0, commits = 0
+  try {
+    await r.load()
+    for (const seed of SEEDS) {
+      const done0 = r.counts.tally.done
+      const { tr } = await seedTrace(r, sim, 'disk', seed)
+      assert.deepEqual(tr.gaps, [], `disk seed ${seed}: every life replays`)
+      const c = checkTrace(tr)
+      assert.equal(c.red, null, `disk seed ${seed}`)
+      assert.equal(c.counts.done - c.counts.own, r.counts.tally.done - done0, `disk seed ${seed}: client writes done`)
+      done += c.counts.done
+      appended += tr.appended.length
+      commits += tr.commits.length
+    }
+  } finally {
+    r.close()
+  }
+  assert.ok(done > 0 && appended > 0 && commits > 0, `done ${done}, appended ${appended}, commits ${commits}`)
 })
 
 test('the check\'s rows: each fault planted in what the viewer found is red by its name', async (t) => {

@@ -187,7 +187,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
 
 test('the copy of FullConfig is full.rs\'s, field for field, and the heal is run.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 11)
+  assert.equal(rust.all.length, 12)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
   for (const c of CONFIGS) assert.ok(WORLDS[CONFIG[c].world ?? c] !== undefined, `configuration ${c} has a world`)

@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use raft::{Error, RawNode, StateType};
+use rule::rule;
 use wire::num::{ix, len64};
 use wire::tape::Group;
 
@@ -69,6 +70,12 @@ pub struct Dials {
     /// A test's transfer: a group and a server, by its number; a copy that
     /// gains that group of any resource transfers it there at once.
     pub transfer: Option<(u16, u32)>,
+    /// Whether a life that began on a journal holding rows (`first_chain`
+    /// above 1) restores each resource's copies from the journal at its
+    /// open, as a reopen in one life does: on under the world, which has no
+    /// boot before H6; off in the shell's first values, until H6's boot
+    /// sets it (spec/SHELL.md 5.1, "As built at H4c", and 7.2).
+    pub restore_at_open: bool,
 }
 
 impl Default for Dials {
@@ -84,6 +91,7 @@ impl Default for Dials {
             ping_most_ms: 1_000,
             first_chain: 1,
             transfer: None,
+            restore_at_open: false,
         }
     }
 }
@@ -142,6 +150,40 @@ pub enum RowBody {
     },
 }
 
+/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As built at
+/// H4c"): for each type 1 entry of the `APPEND`s of the frame `bytes`, in
+/// the frame's order, the next of `rows` that is that entry's row, of its
+/// group, index, term and batch, written into `list` as a read-back's
+/// chain numbers ([`wire::tape::put_chains`]'s form). How many, or 0 when
+/// an entry has no such row, or the frame holds no batch or does not read.
+pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], list: &mut Vec<u8>) -> u64 {
+    let Ok(f) = wire::frame::read(bytes, wire::frame::CAP) else { return 0 };
+    let mut rest = rows.iter();
+    let (mut count, mut last) = (0u64, 0u64);
+    for m in f.messages().filter(|m| m.verb == wire::frame::APPEND) {
+        let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
+            return 0;
+        };
+        let group = a.fields.head.group;
+        for e in a.entries() {
+            let Some(batch) = e.batch else { continue };
+            let row = rest.find(|r| {
+                r.group == group
+                    && matches!(&r.body, RowBody::Entry { index, term, batch: b }
+                        if *index == e.index && *term == e.term && b.as_slice() == batch)
+            });
+            let Some(row) = row else { return 0 };
+            if count == 0 {
+                wire::num::put_u64(list, row.chain);
+            } else {
+                wire::num::put_varint(list, row.chain - last);
+            }
+            (count, last) = (count + 1, row.chain);
+        }
+    }
+    count
+}
+
 /// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs",
 /// as fixed at H4b's review): the entries of a group from `first` to
 /// `last`, for a voter that waits on entries below the floor. The reader
@@ -158,6 +200,25 @@ pub struct Back {
     pub first: u64,
     /// The last: the floor.
     pub last: u64,
+}
+
+/// One copy of a group under `Inside`, as its Raft and Node know it
+/// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md 5.1,
+/// "As built at H4c").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyView {
+    /// Its Raft's term.
+    pub term: u64,
+    /// The leader its Raft knows, by server number; none for none.
+    pub leader: Option<u32>,
+    /// Whether it leads.
+    pub leads: bool,
+    /// Its Raft's commit index.
+    pub commit: u64,
+    /// The last index Node was given to apply.
+    pub applied: u64,
+    /// The term and leader Node was last told (fact 8's).
+    pub told: (u64, Option<u32>),
 }
 
 /// A reopen's restore Node asks of the journal (spec/SHELL.md 2.6, "H4b's
@@ -494,9 +555,12 @@ impl Drive {
     /// (term 0, none) and the commit index (0), as `Outside`'s start does.
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
-    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes").
+    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
+    /// every resource, with [`Dials::restore_at_open`], in a life that
+    /// began on a journal holding rows (5.1, "As built at H4c").
     pub(crate) fn open(&mut self, resource: [u8; 16]) {
-        if self.wrote.contains(&resource) {
+        let journal = self.dials.restore_at_open && self.dials.first_chain > 1;
+        if journal || self.wrote.contains(&resource) {
             let last = self.next - 1;
             let groups = [Replay::default(), Replay::default()];
             self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups });
@@ -774,6 +838,26 @@ impl Drive {
         self.copies.get(&key).map(|c| (c.log.first(), c.log.last()))
     }
 
+    /// A copy as its Raft and Node know it: a view for tests and worlds.
+    pub(crate) fn view(&self, key: Key) -> Option<CopyView> {
+        let c = self.copies.get(&key)?;
+        let st = c.node.basic_status();
+        Some(CopyView {
+            term: st.hard_state.get_term(),
+            leader: self.server(st.soft_state.lead),
+            leads: st.soft_state.raft_state == StateType::StateLeader,
+            commit: st.hard_state.get_commit(),
+            applied: c.applied,
+            told: c.known,
+        })
+    }
+
+    /// Every copy as [`Drive::view`] gives it, in key order: a view for
+    /// tests and replays.
+    pub(crate) fn views(&self) -> impl Iterator<Item = (Key, CopyView)> + '_ {
+        self.copies.keys().filter_map(|k| self.view(*k).map(|v| (*k, v)))
+    }
+
     /// A batch Node sealed for a group: Raft takes it, or drops it, which
     /// Node hears as `Dropped` with Raft's transfer target and the tail
     /// past the applied index.
@@ -997,10 +1081,15 @@ impl Drive {
         let before = self.next;
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
         if let Some(first) = m.entries.first().map(pb::Entry::get_index) {
-            if first <= c.log.last() {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from: first } });
+            // `journal.7`: a follower writes the cut row before the entries
+            // that replace its tail (spec/SHELL.md 2.5, "H3's review
+            // fixes"). Off, it goes after them.
+            let cut = (first <= c.log.last()).then_some(first);
+            let early = rule!("journal.7", true, off = false);
+            if let Some(from) = cut.filter(|_| early) {
+                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
                 self.next += 1;
-                self.said.push((key, Said::Cut { from: first }));
+                self.said.push((key, Said::Cut { from }));
             }
             for e in &m.entries {
                 // The row's own bytes, copied from the entry's handle: a row
@@ -1010,6 +1099,11 @@ impl Drive {
                 let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
+            }
+            if let Some(from) = cut.filter(|_| !early) {
+                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
+                self.next += 1;
+                self.said.push((key, Said::Cut { from }));
             }
             c.log.append(&m.entries);
             if c.proposed {

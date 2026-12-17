@@ -25,7 +25,10 @@
 //! - `leader`: a copy's first facts are fact 8, with its disk's term and no
 //!   leader, then `Committed` with its disk's commit index; after each
 //!   server tick, the last fact 8 given each copy is what its Raft knows.
-//!   It reads each fact as Node takes it.
+//!   It reads each fact as Node takes it. Under `Inside` (spec/SHELL.md
+//!   5.1, as built at H4c), after each server tick with its queue empty,
+//!   the leader known that Node's own Raft drive last told Node of each
+//!   copy is what its Raft knows ([`Monitor::told`]).
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
@@ -38,14 +41,26 @@
 //!   deadline's tick. Since S7b (server/DESIGN.md 2.9, as built at S7b) a
 //!   client's root call, and an own call, is open as a write is, until its
 //!   end's answer leaves on its link or comes up as its kind 9.
-//! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
+//! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain;
+//!   under `Inside`, on each index a copy applied and each copy that leads,
+//!   read after each step from Node's view of its copies and the server's
+//!   log as written ([`Monitor::inside`]).
 //! - `journal`: each journal pointer a Raft fact or a log read hands Node
 //!   names the rows of its batches, read on the input Node takes. The
 //!   world's (`full.rs`), since it holds the journals.
 //! - `after-lapse`, Node's half (`full_lapse.rs`): no batch a server
 //!   proposes holds a record of a session judged after its life applied the
 //!   session's lapse, but the session's end, and every end names a session
-//!   whose lapse the life applied.
+//!   whose lapse the life applied. Under `Inside` it reads the same
+//!   after each step ([`Monitor::inside`]): the applies, the gains, and
+//!   each batch the server's copy wrote as its leader's entry.
+//! - `one-leader` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: no
+//!   two servers' copies of one group lead in one term, read from each
+//!   copy's role after every step; and no two rows of one group, index and
+//!   term, on any server, hold different batches ([`Monitor::one_leader`]).
+//! - `durable`, under `Inside`, is the world's (`full.rs`), since it reads
+//!   every server's disk: each entry a copy applied is, from then on, in
+//!   the flushed log of a majority of the servers.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //!
@@ -126,6 +141,11 @@ struct Life {
     /// The lapses this life applied, for `after-lapse`'s Node half
     /// (`full_lapse.rs`, since S5b2's review).
     lapses: Lapses,
+    /// Under `Inside`, the last index each copy was seen to apply
+    /// (`raft`, `after-lapse`).
+    applied: BTreeMap<([u8; 16], u16), u64>,
+    /// Under `Inside`, each group and term a copy of this life led.
+    led: BTreeSet<(([u8; 16], u16), u64)>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -185,6 +205,14 @@ pub enum Seen<'a> {
     Other,
 }
 
+/// Under `Inside`, a server's log as written, as the monitors read it: a
+/// group's entry at an index, its term and its batch (empty for Raft's
+/// own).
+pub type LogEntry<'a> = dyn Fn(([u8; 16], u16), u64) -> Option<(u64, &'a [u8])> + 'a;
+
+/// A row as `one-leader` keys it: its group, index and term.
+type RowKey = (([u8; 16], u16), u64, u64);
+
 /// What the world tells the monitors about a step's links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -197,6 +225,11 @@ pub enum Role {
 pub struct Monitor {
     lives: BTreeMap<u32, Life>,
     raft: BTreeMap<([u8; 16], u16), RaftMonitor>,
+    /// Under `Inside` (`one-leader`): the server whose copy led each group
+    /// in each term, and the digest of each row of a group, index and term
+    /// any server wrote.
+    led: BTreeMap<(([u8; 16], u16), u64), u32>,
+    rows: BTreeMap<RowKey, u64>,
     keys: Keys,
     /// `Dials::past_cap` of the world's Nodes.
     past_cap: u64,
@@ -298,6 +331,8 @@ impl Monitor {
     pub fn reset(&mut self, past_cap: u64) {
         self.lives.clear();
         self.raft.clear();
+        self.led.clear();
+        self.rows.clear();
         self.past_cap = past_cap;
         self.sessions = resource_id(PROJECT, "#sessions");
         self.counts = Counts::default();
@@ -325,6 +360,7 @@ impl Monitor {
     pub fn copies_end(&mut self, server: u32, resource: [u8; 16]) {
         if let Some(life) = self.lives.get_mut(&server) {
             life.copies.retain(|(r, _), _| *r != resource);
+            life.applied.retain(|(r, _), _| *r != resource);
         }
     }
 
@@ -372,6 +408,127 @@ impl Monitor {
             "monitor: leader: server {server} group {group}: Node was last told {told:?}, Raft says {raft:?}"
         );
         self.counts.leaders += 1;
+    }
+
+    /// Under `Inside`, after a server's tick with its queue empty
+    /// (`leader`): the leader known that Node's Raft drive last told Node
+    /// of a copy, `told`, is what its Raft knows, `raft` (spec/SHELL.md
+    /// 5.1, as built at H4c).
+    ///
+    /// # Panics
+    /// `monitor: leader: ...` when it is not.
+    pub fn told(
+        &mut self,
+        server: u32,
+        (_, group): ([u8; 16], u16),
+        told: (u64, Option<u32>),
+        raft: (u64, Option<u32>),
+    ) {
+        assert!(
+            told == raft,
+            "monitor: leader: server {server} group {group}: Node was last told {told:?}, Raft says {raft:?}"
+        );
+        self.counts.leaders += 1;
+    }
+
+    /// Under `Inside`, after a step of `server` and the world's write of
+    /// its rows (spec/SHELL.md 5.1, as built at H4c): each copy's view
+    /// after the step, `copies`, and the step's rows. `raft`: each index a
+    /// copy applied since the last step, read from `entry` (the server's
+    /// log as written: an index's term and batch), and each copy that
+    /// leads, in its term. `after-lapse`: the lapses those applies hold,
+    /// each gain of the lead, and each batch the server's own copy wrote
+    /// as a leader's entry, its own proposal.
+    ///
+    /// # Panics
+    /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
+    /// monitors fail, and `monitor: raft: ...` for an index applied that
+    /// the server's log does not hold.
+    pub fn inside<'a>(
+        &mut self,
+        server: u32,
+        copies: &[(([u8; 16], u16), kernel::CopyView)],
+        entry: &LogEntry<'a>,
+        rows: &[kernel::Row],
+    ) -> Vec<(([u8; 16], u16), u64, u64)> {
+        self.one_leader(server, copies, rows);
+        let mut applied = Vec::new();
+        let life = self.lives.entry(server).or_default();
+        for &(key, v) in copies {
+            let g = u32::from(key.1);
+            let last = life.applied.insert(key, v.applied).unwrap_or(0);
+            // A copy made again (a resource closed and opened) applies
+            // from its start.
+            let from = if v.applied < last { 1 } else { last + 1 };
+            for index in from..=v.applied {
+                let (term, data) = entry(key, index).unwrap_or_else(|| {
+                    panic!(
+                        "monitor: raft: group {g}, server {server} applied index {index}, which its log does not hold"
+                    )
+                });
+                let mut d = crate::trace::Trace::new();
+                d.varint(term);
+                d.bytes(data);
+                let _ = self.raft.entry(key).or_default().applies(g, server, index, d.value());
+                self.counts.applies += 1;
+                applied.push((key, index, term));
+                if key.0 == self.sessions {
+                    life.lapses.applied(server, data, &mut self.keys);
+                }
+            }
+            if v.leads {
+                self.raft.entry(key).or_default().leads(g, v.term, u64::from(server) + 1);
+                if life.led.insert((key, v.term)) {
+                    life.lapses.gained(key);
+                }
+            }
+        }
+        for row in rows {
+            let kernel::RowBody::Entry { term, batch, .. } = &row.body else { continue };
+            let key = (row.group.resource, row.group.group);
+            if !batch.is_empty() && key.0 != self.sessions && life.led.contains(&(key, *term)) {
+                life.lapses.proposed(server, key, batch, true, &mut self.keys);
+            }
+        }
+        applied
+    }
+
+    /// Under `Inside`, how many terms of a group a copy was seen leading
+    /// in, after a step: the seed line's gains, as `Outside`'s `Gained`
+    /// facts are.
+    #[must_use]
+    pub fn leads_seen(&self) -> u64 {
+        self.led.keys().map(|_| 1u64).sum()
+    }
+
+    /// `one-leader` (spec/SHELL.md 5.1, as built at H4c), after a step of
+    /// `server` under `Inside`: no two servers' copies of one group lead in
+    /// one term, read from each copy's role; and no two rows of one group,
+    /// index and term, on any server, hold different batches.
+    ///
+    /// # Panics
+    /// `monitor: one-leader: ...` when either breaks.
+    pub fn one_leader(&mut self, server: u32, copies: &[(([u8; 16], u16), kernel::CopyView)], rows: &[kernel::Row]) {
+        for (key, v) in copies.iter().filter(|c| c.1.leads) {
+            let first = *self.led.entry((*key, v.term)).or_insert(server);
+            assert!(
+                first == server,
+                "monitor: one-leader: group {} has two leaders in term {}: servers {first} and {server}",
+                key.1,
+                v.term
+            );
+        }
+        for row in rows {
+            let kernel::RowBody::Entry { index, term, batch } = &row.body else { continue };
+            let key = ((row.group.resource, row.group.group), *index, *term);
+            let d = crate::trace::digest(batch);
+            let first = *self.rows.entry(key).or_insert(d);
+            assert!(
+                first == d,
+                "monitor: one-leader: server {server} wrote index {index} of group {} in term {term} with a batch another row of it does not hold",
+                row.group.group
+            );
+        }
     }
 
     /// Node set `out.wake` in a step at tick `now` (`world`): its server
@@ -774,6 +931,25 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
                         });
                     }
+                    // Under `Inside`, Node's own Raft talks on member links
+                    // alone, each verb read strictly, each batch too
+                    // (spec/SHELL.md 5.1, as built at H4c).
+                    v if wire::raft::is_raft(v) => {
+                        assert!(
+                            r != Some(Role::Client),
+                            "monitor: frames: server {server} sent Raft verb {v:#x} on client link {link}"
+                        );
+                        let rv = wire::raft::read(v, m.flags, m.body, wire::raft::MOST).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent Raft verb {v:#x} that does not read: {e:?}")
+                        });
+                        if let wire::raft::Raft::Append(a) = rv {
+                            for e in a.entries().filter_map(|e| e.batch) {
+                                let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {
+                                    panic!("monitor: frames: server {server} sent a batch that does not read: {e:?}")
+                                });
+                            }
+                        }
+                    }
                     v => panic!("monitor: frames: server {server} sent verb {v:#x}"),
                 }
             }
@@ -782,6 +958,16 @@ impl Monitor {
             let _ = wire::batch::read(batch, &mut self.keys).unwrap_or_else(|e| {
                 panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
             });
+        }
+        // Under `Inside`, each batch Node writes into its journal.
+        for row in &out.rows {
+            if let kernel::RowBody::Entry { batch, .. } = &row.body {
+                if !batch.is_empty() {
+                    let _ = wire::batch::read(batch, &mut self.keys).unwrap_or_else(|e| {
+                        panic!("monitor: frames: server {server} wrote a batch that does not read: {e:?}")
+                    });
+                }
+            }
         }
         life.lapses.step(server, self.sessions, input, out, &mut self.keys);
         for (link, _) in &out.closed {
@@ -863,6 +1049,40 @@ mod tests {
         let g = Seen::Gained { resource: [7; 16], group: 1, term: 3 };
         step(&mut m, 0, &g, Vec::new());
         step(&mut m, 1, &g, Vec::new());
+    }
+
+    /// A copy's view as `one-leader` reads it, forged: its term and role.
+    fn view(term: u64, leads: bool) -> kernel::CopyView {
+        kernel::CopyView { term, leader: None, leads, commit: 0, applied: 0, told: (term, None) }
+    }
+
+    /// An entry row of group 1, forged.
+    fn row(chain: u64, index: u64, term: u64, batch: &[u8]) -> kernel::Row {
+        let group = wire::tape::Group { resource: [7; 16], group: 1 };
+        kernel::Row { chain, group, body: kernel::RowBody::Entry { index, term, batch: batch.to_vec() } }
+    }
+
+    /// `one-leader` (spec/SHELL.md 5.1, as built at H4c): its bite, on
+    /// forged views, before `raft` reads them.
+    #[test]
+    #[should_panic(expected = "monitor: one-leader: group 1 has two leaders in term 3: servers 0 and 1")]
+    fn one_leader_fails_two_copies_that_lead_one_group_in_one_term() {
+        let mut m = Monitor::default();
+        m.one_leader(0, &[(([7; 16], 1), view(3, true))], &[]);
+        m.one_leader(1, &[(([7; 16], 1), view(2, false))], &[]);
+        m.one_leader(2, &[(([7; 16], 1), view(4, true))], &[]);
+        m.one_leader(1, &[(([7; 16], 1), view(3, true))], &[]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "monitor: one-leader: server 2 wrote index 5 of group 1 in term 3 with a batch another row"
+    )]
+    fn one_leader_fails_two_rows_of_one_index_and_term_with_other_batches() {
+        let mut m = Monitor::default();
+        m.one_leader(0, &[], &[row(1, 5, 3, b"a"), row(2, 5, 4, b"b")]);
+        m.one_leader(1, &[], &[row(1, 5, 3, b"a")]);
+        m.one_leader(2, &[], &[row(9, 5, 3, b"c")]);
     }
 
     /// `world`: a turn phase 8 gave is paid only by a take; one with no

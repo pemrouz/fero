@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ASK, HEAD, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
+import { Reader } from '../client/src/codec/num.ts'
 import { Red, Runner, readArgs } from './run.ts'
 import { CALL_KINDS, type SeedTrace, type ServerTrace, events, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
@@ -32,7 +33,10 @@ export interface ServerCount {
   /** Events that are inputs, and the digests (kind 17). */
   inputs: number
   digests: number
-  /** Events by kind; kind 1 is split in two: `1 ask` holds the frames that carry an `ASK`, `1 other` the rest. */
+  /**
+   * Events by kind; kind 1 is split in three: `1 ask` holds the frames that carry an `ASK`, `1 pointed`
+   * the rest in their pointer form (since H4c), `1 other` the rest.
+   */
   kinds: Map<string, Tot>
 }
 
@@ -43,12 +47,38 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. */
+/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1; since H4c). */
+const POINTED = 2 ** 31
+/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
+const APPEND = 0x12, APPEND_FIELDS = 66
+
+/** Whether a frame event's body (a link `u32`, then a frame) is in its pointer form. */
+export const isPointed = (body: Uint8Array): boolean => new DataView(body.buffer, body.byteOffset, body.length).getUint32(0, true) >= POINTED
+
+/**
+ * Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. In the pointer
+ * form the frame comes after the list of rows, and an `APPEND` is walked by its entries, its batches
+ * left out.
+ */
 export const holdsAsk = (body: Uint8Array): boolean => {
   const v = new DataView(body.buffer, body.byteOffset, body.length)
+  const pointed = isPointed(body)
   let at = 4 + HEAD
+  if (pointed) {
+    const r = new Reader(body, 4)
+    const count = r.varint()
+    r.take(8)
+    for (let k = 1; k < count; k++) r.varint()
+    at = r.at + HEAD
+  }
   while (at + MESSAGE_HEAD <= body.length) {
     if (body[at] === ASK) return true
+    if (pointed && body[at] === APPEND) {
+      const r = new Reader(body, at + MESSAGE_HEAD + APPEND_FIELDS)
+      for (let k = r.varint(); k > 0; k--) r.take(9)
+      at = r.at
+      continue
+    }
     at += MESSAGE_HEAD + v.getUint32(at + 2, true)
   }
   return false
@@ -73,7 +103,7 @@ export const countServer = (t: ServerTrace): ServerCount => {
     for (const e of events(tp)) {
       if (e.kind === 17) digests++
       else inputs++
-      add(kinds, e.kind === 1 ? (holdsAsk(e.body) ? '1 ask' : '1 other') : String(e.kind), e.bytes.length)
+      add(kinds, e.kind === 1 ? (holdsAsk(e.body) ? '1 ask' : isPointed(e.body) ? '1 pointed' : '1 other') : String(e.kind), e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
@@ -85,9 +115,16 @@ const tot = (c: ServerCount, ...ks: string[]): Tot => ks.reduce((a, k) => { cons
 export const askBytes = (c: ServerCount): number => tot(c, '1 ask').bytes
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
-/** The mean bytes of the events that hold batches by reference: kinds 18 and 21. NaN when a server has none. */
+/**
+ * The kinds of the events that hold batches by reference: Raft facts (18) and log reads (21) under
+ * `Outside`; under `Inside` (spec/SHELL.md 5.1, as built at H4c) member frames in their pointer form
+ * (R12), boot pieces (6) and log reads, read-backs among them.
+ */
+export const REF_KINDS = ['1 pointed', '6', '18', '21'] as const
+
+/** The mean bytes of the events that hold batches by reference (`REF_KINDS`). NaN when a server has none. */
 export const refMean = (c: readonly ServerCount[]): number => {
-  const t = c.reduce((a, s) => { const x = tot(s, '18', '21'); return { n: a.n + x.n, bytes: a.bytes + x.bytes } }, { n: 0, bytes: 0 })
+  const t = c.reduce((a, s) => { const x = tot(s, ...REF_KINDS); return { n: a.n + x.n, bytes: a.bytes + x.bytes } }, { n: 0, bytes: 0 })
   return t.n === 0 ? NaN : t.bytes / t.n
 }
 const refMeanOf = (s: ServerCount): number => refMean([s])
@@ -110,7 +147,7 @@ export const bars = (a: readonly ServerCount[], b: readonly ServerCount[]): Bar[
   out.push({
     name: 'B1',
     met: less(all[0], all[1]) && d1.every(([x, y]) => Number.isNaN(x) || Number.isNaN(y) || less(x, y)),
-    text: `mean bytes of a kind 18 or 21 event: ${f1(all[0])} then ${f1(all[1])}; by server ${d1.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}`,
+    text: `mean bytes of a kind ${REF_KINDS.join(', ')} event: ${f1(all[0])} then ${f1(all[1])}; by server ${d1.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}`,
   })
   const r = [...a.keys()].map((k) => [restBytes(a[k] as ServerCount) / (a[k] as ServerCount).inputs, restBytes(b[k] as ServerCount) / (b[k] as ServerCount).inputs] as const)
   out.push({ name: 'B2', met: r.every(([x, y]) => less(x, y)), text: `tape bytes outside the ask frames, an input: ${r.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}` })
@@ -159,7 +196,7 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
 /** One run's kept numbers: a seed at a size with a listener. */
 interface Run { seed: number, bytes: number, listen: string, line: string, ms: number, servers: ServerCount[], late: { first: Phase, second: Phase } | null }
 
-const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '18': 'Raft facts', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
+const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '18': 'Raft facts', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
 
 const share = (x: number, of: number): string => `${f1(100 * x / of)} %`
 

@@ -86,6 +86,18 @@ test('the fault seed made again: one server faults at its last input with the ru
   assert.equal(c.line, readFileSync(path.join(kept, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
 })
 
+// Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: the first batch a restore on
+// server 1 applies, of a row no earlier input of its handed Node, goes bad, so the faulting
+// replay's last input is a boot piece (kind 6). Seed 4 is the first from 1 with such a restore
+// since R12's pointers: a row a frame in its pointer form names was handed to Node by that frame,
+// and seed 2's was one.
+test('the fault seed under Inside: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
+  const c = await faultSeed(module, null, { config: 'disk', seed: 4, server: 1 })
+  assert.equal(c.red, null, c.red ?? '')
+  assert.match(c.text, /^batch-checksum\.1: /)
+  assert.match(c.line, /server 1 fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: /)
+})
+
 test('run.txt: written and read back; a line of another form is refused; a trace without one is not replayed', (t) => {
   const run = { config: 'methods' as const, seed: 7n, every: null, ringCap: 1, ruleOff: 'input-recorder.1', rot: 2 }
   assert.equal(runText(run), 'config methods seed 7 every off ring-cap 1 rule-off input-recorder.1 rot 2')
@@ -120,7 +132,8 @@ test('a replay that traps names the fault, and its instance is made fresh, so th
   const sim = new Sim(module)
   const faulted = replayServer(sim, run, FAULT.server, kept[FAULT.server] as ServerTrace)
   assert.equal(faulted.same, false)
-  assert.match(faulted.text, /^fault at life 1 input \d+ \(event \d+, kind 18\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
+  // Under `Inside` (since H4c's switch) the bad batch comes in a later life's boot piece, kind 6.
+  assert.match(faulted.text, /^fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
   assert.equal(sim.panicText(), '', 'a fresh instance')
   assert.equal(replayServer(sim, run, 0, kept[0] as ServerTrace).same, true)
 })

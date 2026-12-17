@@ -1,10 +1,11 @@
 // The main thread (server/DESIGN.md 2.7; 2.10, as built at S5): one a server life. It waits for
-// its wake and never polls (`main-wake.1`): woken, it takes until a take gives nothing, hands
-// each item on in the order it came, and at the step's end hands its writes down in one
+// its wake and never polls (`main-wake.1`): woken, it takes until a take ends without kind 13
+// (SHAPES 10.3; since H4c), hands each item on in the order it came, and at the step's end hands its writes down in one
 // crossing. The shell makes it with the founding the server runs and names it with useMain; in
 // slice 1a the shell is a test world's runner, which steps each server life itself.
 //
-//   turn()    only from a wake: take into the room until a take gives 0, each item handed on
+//   turn()    only from a wake: take into the room until a take ends without kind 13, each item
+//             handed on
 //   finish()  every server step's end: the life's client ticked and, when it asked, drained,
 //             and one hand-in when the step left own asks; with main-wake.1 off, a poll after it
 //
@@ -34,7 +35,7 @@
 // Runtime a life (server/backing.ts, the one file that loads `data`); a resource's source is
 // made at the first read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
@@ -314,9 +315,16 @@ export class Main {
     const l = line()
     const loop = ++this.#loops
     let took = false
-    for (let n = l.take(this.#room); n > 0; n = l.take(this.#room)) {
+    // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
+    for (let more = true; more;) {
+      const n = l.take(this.#room)
+      if (n === 0) break
       took = true
-      for (const it of readItems(this.#room, n)) this.#item(it)
+      more = false
+      for (const it of readItems(this.#room, n)) {
+        if (it.kind === MORE) more = true
+        else this.#item(it)
+      }
       // Items not yet told are copied: the next call 2 fills the room again (pick 8).
       const p = this.#pending
       if (p !== null && !p.copied) {

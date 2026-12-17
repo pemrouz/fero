@@ -20,7 +20,7 @@
 // thread steps in turns that take nothing (a reader's due, a deriver's pause) has steps a tape
 // cannot show, and none of those runs a method.
 import { Run, type Handler, type Own, type Place } from '../server/run.ts'
-import { ANSWERS, CALL, LEADERSHIP, OPENED, type Group, type Item, readItems } from '../server/items.ts'
+import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
 import type { Client, Resource } from '../client/src/client.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/session.ts'
@@ -545,8 +545,16 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     }
     at = last = { input, event: e }
     if (ev.kind === TAKE) {
-      if (rec.line > 0) for (const it of readItems(rec.bytes as Uint8Array, rec.line)) item(it)
-      else if (st.phase === 'turn') {
+      // A take that ends without kind 13 left nothing behind (SHAPES 10.3; since H4c): the turn's
+      // takes are over, as at a take that gave nothing.
+      let more = false
+      if (rec.line > 0) {
+        for (const it of readItems(rec.bytes as Uint8Array, rec.line)) {
+          if (it.kind === MORE) more = true
+          else item(it)
+        }
+      }
+      if (!more && st.phase === 'turn') {
         // The turn's takes are over: the runner waits one macrotask before `finish()`.
         st.phase = 'after'
         await macrotask()

@@ -14,6 +14,7 @@ import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
+import { MORE } from '../items.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
@@ -103,13 +104,17 @@ export class Script implements Line {
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
   /** The runs' hand-ins of every call 1, in order. */
   hands(): Hand[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])) }
+  /** Whether a take ends with kind 13 while takes wait, as Node's does when it leaves items behind (SHAPES 10.3); a test that scripts kind 13 itself sets it false. */
+  more = true
   take(buf: Uint8Array): number {
     this.guard('take')
     this.calls.push({ call: 'take' })
     const t = this.takes.shift()
     if (t === undefined) return 0
     buf.set(t)
-    return t.length
+    if (!this.more || this.takes.length === 0) return t.length
+    buf.set([MORE, 0, 0, 0, 0], t.length)
+    return t.length + 5
   }
   sub(body: Uint8Array): number { this.guard('sub'); this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
   drainTape(): number { this.calls.push({ call: 'other', name: 'drainTape' }); return 0 }

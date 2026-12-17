@@ -363,7 +363,7 @@ test('a lean take while data listens is not told; a take while nothing listens i
     line.takes.push(rows.take([['p0', 2]], 'lean'))
     m.turn()
     assert.equal(m.told, 0)
-    assert.deepEqual(line.names(), ['take', 'take'], 'no read: the lean take is never told')
+    assert.deepEqual(line.names(), ['take'], 'no read: the lean take is never told')
     assert.deepEqual(sets, [{ p0: 1 }])
   })
 })

@@ -1506,13 +1506,32 @@ fn n_wake_a_take_hands_its_items_in_order_and_whole() {
     let runs = [&[2u8][..], &[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0], &[0, 8, 0x80, 0x10, 1, 0, 0, 0, 0, 0]].concat();
     let opened = [vec![1], id().to_vec(), runs, vec![1]].concat();
     assert_eq!(got, [(3, gained(0)), (3, gained(1)), (7, notice.clone()), (10, opened.clone())]);
-    // The same items, through a buffer that holds one at a time.
+    // The same items, through a buffer that holds one at a time: each
+    // but the last with kind 13's five bytes after it, so a take ends
+    // with kind 13 when items remain, and a take without it left nothing
+    // behind (SHAPES 10.3, kind 13).
     let mut t = applied();
     let lens: Vec<usize> = got.iter().map(|i| i.1.len() + 5).collect();
+    let last = got.len() - 1;
     for (n, item) in got.iter().enumerate() {
-        let one = t.take(lens[n]);
-        assert_eq!(items(&one), core::slice::from_ref(item));
+        if n < last {
+            let one = t.take(lens[n] + 5);
+            assert_eq!(items(&one), [item.clone(), (13, vec![])]);
+        } else {
+            let one = t.take(lens[n]);
+            assert_eq!(items(&one), core::slice::from_ref(item));
+        }
     }
+    assert_eq!(t.take(64), []);
+    // Two items with room for both but not kind 13 after the second:
+    // the take keeps room for kind 13 and stops after one, so kind 13
+    // never comes alone.
+    let mut t = applied();
+    let one = t.take(lens[0] + lens[1] + 4);
+    assert_eq!(items(&one), [got[0].clone(), (13, vec![])]);
+    // The rest, with room for every item: no kind 13.
+    let rest = t.take(1 << 16);
+    assert_eq!(items(&rest), got[1..]);
     assert_eq!(t.take(64), []);
     // A buffer that cannot hold the next item, though empty, is the
     // caller's fault, after its record.
@@ -1524,6 +1543,17 @@ fn n_wake_a_take_hands_its_items_in_order_and_whole() {
     assert!(r.is_err());
     let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
     assert!(matches!(events.last(), Some(tape::Event::Take { room: 8 })));
+    // So is one that holds the first item whole but not kind 13 after
+    // it, when items remain: kind 13 alone would say "more" for ever.
+    let mut t = applied();
+    let mut tight = vec![0u8; lens[0] + 4];
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        t.node.step(NodeIn::Line(LineCall::Take(&mut tight)), &mut t.tape, &mut t.out)
+    }));
+    assert!(r.is_err());
+    let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
+    let room = u64::try_from(lens[0] + 4).unwrap();
+    assert!(matches!(events.last(), Some(tape::Event::Take { room: r }) if *r == room));
     t.done();
 }
 

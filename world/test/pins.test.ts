@@ -3,7 +3,7 @@
 // listener's two views are marked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type ServerCount, bars, countServer, holdsAsk, lost, phase, restBytes } from '../pins.ts'
+import { type ServerCount, bars, countServer, holdsAsk, isPointed, lost, phase, restBytes } from '../pins.ts'
 import { Runner, readArgs } from '../run.ts'
 import { type ServerTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
@@ -20,6 +20,18 @@ test('a frame holds an ASK when one of its messages has the ASK verb', () => {
   assert.equal(holdsAsk(frame(0x21)), false)
 })
 
+test('a frame in its pointer form is read after its list, its APPENDs walked by their entries (H4c)', () => {
+  // Link 3 with bit 31, a list of two rows (40, then a step of 3), then a frame of an APPEND of two
+  // type 1 entries, their batches left out, then an ASK.
+  const head = [0xf5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  const append = [0x12, 0, 200, 0, 0, 0, ...new Array<number>(66).fill(0), 2, ...new Array<number>(8).fill(0), 1, ...new Array<number>(8).fill(0), 1]
+  const body = (verb: number): Uint8Array => Uint8Array.from([3, 0, 0, 0x80, 2, 40, 0, 0, 0, 0, 0, 0, 0, 3, ...head, ...append, verb, 0, 0, 0, 0, 0])
+  assert.equal(holdsAsk(body(0x20)), true)
+  assert.equal(holdsAsk(body(0x21)), false)
+  assert.equal(isPointed(body(0x21)), true)
+  assert.equal(isPointed(frame(0x21)), false)
+})
+
 const server = (over: Partial<ServerCount> = {}): ServerCount => ({
   tape: 700, journal: 800, rows: 10, inputs: 50, digests: 50,
   kinds: new Map([['1 ask', { n: 5, bytes: 400 }], ['18', { n: 10, bytes: 340 }], ['3', { n: 35, bytes: 260 }]]), ...over,
@@ -34,6 +46,10 @@ test('the bars read what the page fixed', () => {
   assert.equal(grown.find((b) => b.name === 'B2')?.met, false)
   const fat = bars(a, [server({ kinds: new Map([['18', { n: 10, bytes: 350 }]]) }), server()])
   assert.equal(fat.find((b) => b.name === 'B1')?.met, false)
+  // Under `Inside` (spec/SHELL.md 5.1, as built at H4c) a boot piece holds rows by reference too.
+  const inside = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })
+  assert.equal(bars([inside(60)], [inside(60)]).find((b) => b.name === 'B1')?.met, true)
+  assert.equal(bars([inside(60)], [inside(80)]).find((b) => b.name === 'B1')?.met, false)
   // B3: tape plus journal at most twice the journal, over the servers together.
   assert.equal(bars(a, a).find((b) => b.name === 'B3 small')?.met, true)
   assert.equal(bars([server({ tape: 5000 })], [server()]).find((b) => b.name === 'B3 small')?.met, false)

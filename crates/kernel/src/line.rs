@@ -68,6 +68,9 @@ const NOTICES: u8 = 7;
 const AGAIN: u8 = 8;
 pub(crate) const ANSWERS: u8 = 9;
 const OPENED: u8 = 10;
+/// Kind 13, "more", with no body: the last item of a take that left items
+/// behind (SHAPES 10.3; spec/SHELL.md 2.8, cut 4).
+const MORE: u8 = 13;
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
@@ -542,9 +545,12 @@ impl Node {
         filled
     }
 
-    /// Call 2, a take: whole items, in order, as many as fit in `buf`; the
-    /// bytes it filled. With none left from an earlier take it gathers
-    /// first.
+    /// Call 2, a take: whole items, in order, each while kind 13's five
+    /// bytes still fit after it, or while it fits at all when it is the
+    /// last item there is; then kind 13 when items remain (SHAPES 10.3,
+    /// as picked at H4c: spec/SHELL.md 5.1). So kind 13 never comes
+    /// alone. The bytes it filled. With none left from an earlier take it
+    /// gathers first.
     fn take(&mut self, buf: &mut [u8]) -> u64 {
         if self.handed >= len64(&self.items) {
             self.gather();
@@ -553,26 +559,34 @@ impl Node {
         let room = len64(buf);
         let mut at = start;
         while at < end {
-            let k = ix64(at);
-            let len = u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]]);
-            let next = at + 5 + u64::from(len);
-            if next - start > room {
+            let next = at + 5 + u64::from(self.item_len(at));
+            let need = if next == end { next - start } else { next - start + 5 };
+            if need > room {
                 break;
             }
             at = next;
         }
         if at == start && start < end {
-            let k = ix64(start);
-            let len = u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]]);
             panic!(
-                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long: the caller's fault \
-                 (server/DESIGN.md 2.5)",
-                u64::from(len) + 5
+                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, with kind 13's 5 bytes \
+                 after it unless it is the last: the caller's fault (server/DESIGN.md 2.5; SHAPES 10.3)",
+                u64::from(self.item_len(start)) + 5
             );
         }
-        buf[..ix64(at - start)].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
+        let n = ix64(at - start);
+        buf[..n].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
         self.handed = at;
-        at - start
+        if at == end {
+            return at - start;
+        }
+        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+        at - start + 5
+    }
+
+    /// The body length of the item gathered at `at`.
+    fn item_len(&self, at: u64) -> u32 {
+        let k = ix64(at);
+        u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]])
     }
 
     /// Gathers the items a take hands (pick 16's order, as amended at S7a):

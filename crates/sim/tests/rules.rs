@@ -434,16 +434,18 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 /// built at S4a) and its monitor of each batch a server proposes after a
 /// lapse (`full_lapse.rs`, 2.12, as built at S5b2), the two that read the world's trace in SHAPES's bytes
 /// (the stand-in journal and `tape-read`, spec/RECORDER.md 5.1, as built at
-/// R4), the one that replays it (`replay.rs`, 2.7, as built at R5), and no
-/// other. So no other file can hand a plain-side file `wire`'s
-/// or the kernel's code, whatever the manifest says.
-const DRIVES_THE_KERNEL: [&str; 9] = [
+/// R4), the one that replays it (`replay.rs`, 2.7, as built at R5), the
+/// world's disk under `Inside` (`full_disk.rs`, spec/SHELL.md 5.1, as built
+/// at H4c), and no other. So no other file can hand a plain-side file
+/// `wire`'s or the kernel's code, whatever the manifest says.
+const DRIVES_THE_KERNEL: [&str; 10] = [
     "lead_kernel.rs",
     "kernel_events.rs",
     "full.rs",
     "full_client.rs",
     "full_monitor.rs",
     "full_lapse.rs",
+    "full_disk.rs",
     "full_journal.rs",
     "full_trace.rs",
     "replay.rs",

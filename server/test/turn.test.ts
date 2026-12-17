@@ -1,13 +1,13 @@
 // J-turn (server/DESIGN.md 5.3; 2.7 and 2.10, as built at S5): the main thread's turn on a
-// scripted line. It takes until a take gives nothing and hands each item on in the order it
-// came; it reads no notice while nothing listens; finish() makes no crossing a step that left
+// scripted line. It takes until a take ends without kind 13 (SHAPES 10.3, since H4c) and hands
+// each item on in the order it came; it reads no notice while nothing listens; finish() makes no crossing a step that left
 // no writes, and never takes (main-wake.1); a local reader's throw is one fault line and the
 // turn goes on (fault.1); a take that does not read, or names what the main thread never made,
 // throws.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Main } from '../main.ts'
-import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED } from '../items.ts'
+import { BATCH, ENDED, LEADERSHIP, MORE, NOTICES, OPENED } from '../items.ts'
 import { ID, batch, ended, leadership, notices, opened, scripted, settle, subMessage, take } from './stub.ts'
 import { RETRY } from '../../client/src/codec/flow.ts'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -21,7 +21,7 @@ const bytes = (fill: (w: Writer) => void): Uint8Array => {
 
 const quiet = (lines: string[] = []) => (where: string, e: unknown): void => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }
 
-test('a turn takes until a take gives 0, and hands each item on in the order it came', async () => {
+test('a turn takes until a take ends without kind 13, and hands each item on in the order it came', async () => {
   const { line, done } = scripted()
   try {
     const m = new Main({ founding: { voters: 3 }, print: quiet() })
@@ -35,7 +35,8 @@ test('a turn takes until a take gives 0, and hands each item on in the order it 
     line.takes.push(take([LEADERSHIP, leadership(0, true, 4)], [NOTICES, notices(1, [0xff, 0xff, 0xff])], [BATCH, batch(5, 0, 1)]))
     line.takes.push(take([ENDED, ended(5, RETRY)], [OPENED, opened(1)]))
     m.turn()
-    assert.deepEqual(line.names(), ['take', 'take', 'take'])
+    // The first take ended with kind 13; the second without it, so no third take.
+    assert.deepEqual(line.names(), ['take', 'take'])
     assert.deepEqual(got, ['batch 0 55', `end ${RETRY}`])
     assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: true, term: 4 })
     assert.equal(m.leads({ id: ID, group: 1 }), undefined)
@@ -46,6 +47,39 @@ test('a turn takes until a take gives 0, and hands each item on in the order it 
     line.takes.push(take([LEADERSHIP, leadership(0, false, 4)]))
     m.turn()
     assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: false, term: 4 })
+  } finally {
+    done()
+  }
+})
+
+test('a take without kind 13 ends the turn, though more waits; kind 13 alone, with a body, or not last throws (SHAPES 10.3)', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    m.open('orders')
+    line.more = false
+    line.takes.push(take([OPENED, opened(1)]), take([LEADERSHIP, leadership(0, true, 2)]))
+    line.calls.length = 0
+    m.turn()
+    assert.deepEqual(line.names(), ['take'], 'no take after one that left nothing behind')
+    assert.equal(m.leads({ id: ID, group: 0 }), undefined)
+    // The next wake takes what waits.
+    line.calls.length = 0
+    m.turn()
+    assert.deepEqual(line.names(), ['take'])
+    assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: true, term: 2 })
+    // A kind 13 the test puts in: the turn takes again.
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 2)], [MORE, new Uint8Array(0)]))
+    line.calls.length = 0
+    m.turn()
+    assert.deepEqual(line.names(), ['take', 'take'])
+    assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: false, term: 2 })
+    // Kind 13 alone would say "more" for ever; with a body, or before another item, it is not Node's.
+    for (const bad of [take([MORE, new Uint8Array(0)]), take([LEADERSHIP, leadership(1, true, 2)], [MORE, Uint8Array.of(0)]), take([MORE, new Uint8Array(0)], [LEADERSHIP, leadership(1, true, 2)])]) {
+      line.takes.push(bad)
+      assert.throws(() => m.turn(), /kind 13: (alone in its take|a body|its body does not read|an item after it)/)
+      line.takes.length = 0
+    }
   } finally {
     done()
   }
