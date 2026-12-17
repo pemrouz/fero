@@ -398,3 +398,114 @@ fn a_restore_checks_each_batch() {
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
     j.stop();
 }
+
+/// Read-backs (spec/SHELL.md 2.2, "As built at H6"): a group's entries
+/// from a first index to a last, each index's last row, cuts applied,
+/// across the life before and this one, the top part given; a range the
+/// journal does not hold reads as none; and a second read-back opens fewer
+/// segments, since each segment read whole keeps its groups' spans.
+#[test]
+fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
+    use kernel::{Back, RowBody};
+    let mut m = Machine::new();
+    let mut r = Rows::from(1);
+    let before = {
+        let (_d, o) = m.life().unwrap();
+        let b = booted(&o).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let (rows, _) = three_resources(&j, &mut r, 9);
+        j.stop();
+        rows
+    };
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    assert_eq!(r.next, b.start.next);
+    let (own, _) = three_resources(&j, &mut r, 9);
+    // GA's entries so far: 6 in each life. A cut from index 10 and two
+    // entries at 10 and 11 again, of another term.
+    let ga = |rows: &[Row]| -> Vec<(u64, u64, Vec<u8>, u64)> {
+        rows.iter()
+            .filter(|row| row.group == GA)
+            .filter_map(|row| match &row.body {
+                RowBody::Entry { index, term, batch } => Some((*index, *term, batch.clone(), row.chain)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut held = ga(&before);
+    held.extend(ga(&own));
+    assert_eq!(held.iter().map(|e| e.0).collect::<Vec<_>>(), (1..=12).collect::<Vec<_>>());
+    let cut = Row { chain: r.next, group: GA, body: RowBody::Cut { from: 10 } };
+    r.next += 1;
+    let again: Vec<Row> = (10..=11)
+        .map(|index| {
+            let chain = r.next;
+            r.next += 1;
+            let batch = common::jr::batch(GA, 100 + index, 1, 7, u8::try_from(index).unwrap());
+            Row { chain, group: GA, body: RowBody::Entry { index, term: 2, batch } }
+        })
+        .collect();
+    let mut rows = vec![cut];
+    rows.extend(again.iter().cloned());
+    send(&j, rows, true).unwrap();
+    let mark = *mark(&j, again[1].chain).unwrap().last().unwrap();
+    held.truncate(9);
+    held.extend(ga(&again));
+    // The whole of 3 to 11: entries of both lives, the cut's two again.
+    let back = |first, last| Back { group: GA, voter: 1, first, last };
+    let read = reader.back(&back(3, 11), mark).unwrap().expect("3 to 11 is held");
+    let want: Vec<_> = held[2..11].to_vec();
+    assert_eq!(read.first, 3);
+    assert_eq!(read.entries, want.iter().map(|e| (e.0, e.1, e.2.clone())).collect::<Vec<_>>());
+    assert_eq!(read.chains, want.iter().map(|e| e.3).collect::<Vec<_>>());
+    // Index 12 went with the cut and was not written again.
+    assert_eq!(reader.back(&back(3, 12), mark).unwrap(), None, "12 is not held");
+    assert_eq!(reader.back(&back(0, 4), mark).unwrap(), None, "index 0 is no row's");
+    // A second read-back of a range in this life alone opens fewer
+    // segments than the first, which read every one.
+    let opened = reader.opened();
+    let read = reader.back(&back(10, 11), mark).unwrap().unwrap();
+    assert_eq!((read.first, read.entries.len()), (10, 2));
+    let first_cost = opened;
+    let second = reader.opened() - opened;
+    let all = u64::try_from(firsts(&m.path("retired-1"), 1).len() + firsts(life.folder(), 2).len()).unwrap();
+    assert!(second < all, "the index let the read-back pass segments: {second} of {all} opened");
+    assert!(first_cost >= all, "the first read-backs read every segment: {first_cost} of {all}");
+    j.stop();
+}
+
+/// A read-back's answer is the top part of its range: at most 1 MiB of
+/// batches, whole entries that end at its last, and always one.
+#[test]
+fn a_read_back_past_a_mebibyte_gives_its_top_part() {
+    use kernel::{Back, RowBody};
+    const BIG: JDials = JDials { segment: 4 << 20, margin: 1 << 20, cap: 512 << 10, row: 600 << 10, piece: 1 << 20 };
+    let mut m = Machine::new();
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), BIG).unwrap();
+    let mut reader = JournalReader::new(retired, &b, life.files(), BIG.piece);
+    let rows: Vec<Row> = (1..=5u64)
+        .map(|index| Row {
+            chain: index,
+            group: GA,
+            body: RowBody::Entry {
+                index,
+                term: 1,
+                batch: common::jr::batch(GA, 3 * index, 3, 300 << 10, u8::try_from(index).unwrap()),
+            },
+        })
+        .collect();
+    send(&j, rows, true).unwrap();
+    let mark = *mark(&j, 5).unwrap().last().unwrap();
+    let read = reader.back(&Back { group: GA, voter: 1, first: 1, last: 5 }, mark).unwrap().unwrap();
+    // 300 KiB each: three fit in 1 MiB, four do not.
+    assert_eq!((read.first, read.chains), (3, vec![3, 4, 5]));
+    let one = reader.back(&Back { group: GA, voter: 1, first: 5, last: 5 }, mark).unwrap().unwrap();
+    assert_eq!(one.entries.len(), 1);
+    j.stop();
+}

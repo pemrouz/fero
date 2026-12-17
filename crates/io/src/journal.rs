@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle, Thread};
 
@@ -43,7 +43,7 @@ use wire::tape::Group;
 use crate::dir::Files;
 use crate::disk::Handle;
 use crate::lease::Look;
-use crate::port::Gone;
+use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
 use crate::segment::{self, Made, Maker};
 use crate::Refused;
 
@@ -100,6 +100,10 @@ impl Dials {
     }
 }
 
+/// The journal's queue in, in buffers (SHELL 2.2, "As built at H6"); what
+/// does not fit waits in the kernel thread's outbox.
+pub const QUEUE: usize = 1024;
+
 /// What a step hands the journal: Node's rows and its "flush".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Buffer {
@@ -108,6 +112,13 @@ pub struct Buffer {
     /// Whether the step asked for a flush. A buffer with no rows that
     /// asks for one flushes the rows handed before it.
     pub flush: bool,
+}
+
+impl Weigh for Buffer {
+    /// Its rows' bytes, as the journal writes them.
+    fn weight(&self) -> usize {
+        self.rows.iter().map(|r| usize::try_from(row_len(r)).unwrap_or(usize::MAX)).sum()
+    }
 }
 
 /// Why the journal stopped.
@@ -268,7 +279,8 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
 /// The journal: its thread and the segment maker's, and their queues.
 #[derive(Debug)]
 pub struct Journal {
-    tx: Option<Sender<Buffer>>,
+    tx: Option<SyncSender<Buffer>>,
+    bell: Arc<OnceLock<Bell>>,
     said: Receiver<Said>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -288,16 +300,19 @@ impl Journal {
         dials.check()?;
         let stop = Arc::new(AtomicBool::new(false));
         let waits = Arc::new(AtomicU64::new(0));
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
         let (said_tx, said) = mpsc::channel();
+        let bell: Arc<OnceLock<Bell>> = Arc::default();
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
         let slot = Arc::new(OnceLock::new());
         let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
-        let (st, w) = (Arc::clone(&stop), Arc::clone(&waits));
+        let (st, w, b) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell));
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
-            Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w)).run();
+            let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
+            w.bell = b;
+            w.run();
         });
         let jt = match spawned {
             Ok(t) => t,
@@ -310,20 +325,49 @@ impl Journal {
         // here covers what it made before.
         let _ = slot.set(jt.thread().clone());
         jt.thread().unpark();
-        Ok(Journal { tx: Some(tx), said, stop, waits, thread: Some(jt), maker: Some(maker) })
+        Ok(Journal { tx: Some(tx), bell, said, stop, waits, thread: Some(jt), maker: Some(maker) })
     }
 
-    /// Hands the journal a step's buffer, without waiting.
+    /// Hands the journal a step's buffer, for the tables: a `try_send`
+    /// that yields while the queue is full. The kernel thread sends
+    /// through [`Journal::port`] instead, and never waits.
     ///
     /// # Errors
-    /// [`Gone`] when the journal thread has stopped.
+    /// [`Gone`] when the journal thread has stopped, or the port was
+    /// taken.
     pub fn send(&self, b: Buffer) -> Result<(), Gone> {
         let tx = self.tx.as_ref().ok_or(Gone)?;
-        tx.send(b).map_err(|_| Gone)?;
+        let mut b = b;
+        loop {
+            match tx.try_send(b) {
+                Ok(()) => break,
+                Err(TrySendError::Full(back)) => {
+                    b = back;
+                    thread::yield_now();
+                }
+                Err(TrySendError::Disconnected(_)) => return Err(Gone),
+            }
+        }
         if let Some(t) = &self.thread {
             t.thread().unpark();
         }
         Ok(())
+    }
+
+    /// The kernel thread's end of the journal's queue (SHELL 2.2, "As
+    /// built at H6"): a bounded queue of [`QUEUE`] buffers with an outbox
+    /// of `cap` bytes, the journal thread unparked after each send. Taken
+    /// once; [`Journal::send`] is gone after.
+    pub fn port(&mut self, cap: usize) -> Option<PortOut<Buffer>> {
+        let tx = self.tx.take()?;
+        let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
+        Some(PortOut::new(tx, cap, taker))
+    }
+
+    /// The kernel thread's bell, rung after each mark or stop the journal
+    /// gives; a second bell changes nothing.
+    pub fn tell(&self, bell: Bell) {
+        let _ = self.bell.set(bell);
     }
 
     /// What the journal gave since, if anything; never waits.
@@ -394,6 +438,8 @@ struct Writer {
     dials: Dials,
     rx: Receiver<Buffer>,
     said: Sender<Said>,
+    /// The kernel thread's bell, once it is known.
+    bell: Arc<OnceLock<Bell>>,
     ends: Ends,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -429,6 +475,7 @@ impl Writer {
             dials,
             rx,
             said,
+            bell: Arc::default(),
             ends,
             stop,
             waits,
@@ -446,7 +493,7 @@ impl Writer {
     fn run(&mut self) {
         let first = self.next;
         if let Err(stop) = self.ask_for(first).and_then(|()| self.switch()) {
-            let _ = self.said.send(Said::Stop(stop));
+            self.give(Said::Stop(stop));
             return;
         }
         loop {
@@ -459,7 +506,7 @@ impl Writer {
             if self.queue.is_empty() {
                 if self.owed {
                     if let Err(stop) = self.flush() {
-                        let _ = self.said.send(Said::Stop(stop));
+                        self.give(Said::Stop(stop));
                         return;
                     }
                     continue;
@@ -468,8 +515,17 @@ impl Writer {
                 continue;
             }
             if let Err(stop) = self.round() {
-                let _ = self.said.send(Said::Stop(stop));
+                self.give(Said::Stop(stop));
                 return;
+            }
+        }
+    }
+
+    /// Gives a mark or a stop to the kernel thread, and rings its bell.
+    fn give(&self, said: Said) {
+        if self.said.send(said).is_ok() {
+            if let Some(b) = self.bell.get() {
+                b.ring();
             }
         }
     }
@@ -623,7 +679,7 @@ impl Writer {
         let mark = rule!("journal.2", self.written, off = self.queued_last());
         self.marked = mark;
         self.owed = false;
-        let _ = self.said.send(Said::Mark(mark));
+        self.give(Said::Mark(mark));
         Ok(())
     }
 

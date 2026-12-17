@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use ::io::link::{self, Came, Got, Inbound, Why};
 use ::io::links::{Arrived, Close, Dials, Links, Opts, Out, Outgoing, Returned, Shared, ToLinks, Ups};
 use ::io::names::Cluster;
+use ::io::port::Bell;
 use kernel::{Consensus, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -485,7 +486,7 @@ impl Side {
         let (mtx, members) = sync_channel(inbox);
         let (atx, asks) = sync_channel(inbox);
         let (rtx, returns) = channel();
-        let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(thread::current()) };
+        let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bound_bell()) };
         let opts = Opts { cluster, open: false, seed: SEED, dials };
         let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
@@ -972,4 +973,11 @@ fn one_port_on_this_machine_alone() -> Result<(), String> {
     let bad = Side::start(&ports(1), 0, Dials { threads: 3, ..QUIET }, 64).err().unwrap_or_default();
     check!(bad.contains("120"), "three link threads: {bad}");
     Ok(())
+}
+
+/// A bell bound to the test thread, which stands for the kernel thread.
+fn bound_bell() -> Bell {
+    let b = Bell::new();
+    b.bind(thread::current());
+    b
 }

@@ -36,7 +36,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle, Thread};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mio::net::{TcpListener, TcpStream};
@@ -48,7 +48,7 @@ use wire::parts::Parts;
 use crate::clock;
 use crate::link::{Came, Got, Inbound, Why};
 use crate::names::Cluster;
-use crate::port::{Gone, PortOut, Taker, Weigh};
+use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
 use crate::Refused;
 
 /// The link threads' dials, each with its first value (SHELL 2.1, 2.7).
@@ -153,8 +153,9 @@ pub struct Ups {
     pub asks: SyncSender<Arrived>,
     /// The returns.
     pub returns: Sender<Returned>,
-    /// The kernel thread, unparked after each send, if one is named.
-    pub kernel: Option<Thread>,
+    /// The kernel thread's bell: each item sent is counted, and the thread
+    /// unparked once a pass, if one is named.
+    pub kernel: Option<Bell>,
 }
 
 /// A part several frames share, which goes at byte `at` of a frame's own
@@ -931,7 +932,12 @@ impl Worker {
         let inbox = if role == Role::Member { &self.ups.members } else { &self.ups.asks };
         while let Some(item) = c.held.pop_front() {
             match inbox.try_send(item) {
-                Ok(()) => self.woke = true,
+                Ok(()) => {
+                    if let Some(b) = &self.ups.kernel {
+                        b.count();
+                    }
+                    self.woke = true;
+                }
                 Err(TrySendError::Full(back)) => {
                     c.held.push_front(back);
                     break;
@@ -948,6 +954,9 @@ impl Worker {
         if c.sent > 0 {
             let count = std::mem::take(&mut c.sent);
             self.ups.returns.send(Returned::Sent { link, count }).map_err(|_| Halt)?;
+            if let Some(b) = &self.ups.kernel {
+                b.count();
+            }
             self.woke = true;
         }
         Ok(())
@@ -961,8 +970,8 @@ impl Worker {
         self.conns = conns;
         posted?;
         if std::mem::take(&mut self.woke) {
-            if let Some(k) = &self.ups.kernel {
-                k.unpark();
+            if let Some(b) = &self.ups.kernel {
+                b.wake();
             }
         }
         Ok(())

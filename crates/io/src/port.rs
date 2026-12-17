@@ -19,8 +19,9 @@
 //! at once, and a loop's wait after a wake too, so no wake is lost.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
 
 /// The thread at the other end hung up: it stopped or failed.
@@ -167,6 +168,86 @@ impl<T: Weigh> PortOut<T> {
         if let Some(t) = &self.taker {
             t.wake();
         }
+    }
+}
+
+/// How a thread that sends to the kernel thread tells it (SHELL 2.2, "As
+/// built at H6"): each item sent is counted, then the kernel thread is
+/// unparked. The count lets the kernel thread see, before it parks, that
+/// an item is on its way, and count a park that ran out while one came
+/// (the counted block, 5.5). A bell is made before the kernel thread, so
+/// the threads that send to it can start first, and bound to it once it
+/// runs; until then a wake tells no one, and the kernel thread reads its
+/// queues on its first pass.
+#[derive(Clone, Debug, Default)]
+pub struct Bell {
+    thread: Arc<OnceLock<Thread>>,
+    sent: Arc<AtomicU64>,
+}
+
+impl Bell {
+    /// A bell bound to no thread yet.
+    #[must_use]
+    pub fn new() -> Bell {
+        Bell::default()
+    }
+
+    /// Binds the bell to the kernel thread; a second bind changes nothing.
+    pub fn bind(&self, thread: Thread) {
+        let _ = self.thread.set(thread);
+    }
+
+    /// One item was sent: counted, after the send and before the unpark.
+    pub fn count(&self) {
+        self.sent.fetch_add(1, Ordering::Release);
+    }
+
+    /// Unparks the kernel thread, after the items' counts.
+    pub fn wake(&self) {
+        if let Some(t) = self.thread.get() {
+            t.unpark();
+        }
+    }
+
+    /// One item sent: counted, then the kernel thread unparked.
+    pub fn ring(&self) {
+        self.count();
+        self.wake();
+    }
+
+    /// How many items were sent, all senders together.
+    #[must_use]
+    pub fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Acquire)
+    }
+}
+
+/// The kernel thread's end of a queue out with no bound, for answers to a
+/// thread that waits for them (the line's): a send never waits, and the
+/// taker is told after it.
+#[derive(Debug)]
+pub struct PortBack<T> {
+    tx: Sender<T>,
+    taker: Option<Taker>,
+}
+
+impl<T> PortBack<T> {
+    /// The sending end `tx`, and the thread to tell after a send.
+    #[must_use]
+    pub fn new(tx: Sender<T>, taker: Option<Taker>) -> Self {
+        PortBack { tx, taker }
+    }
+
+    /// Sends `item`; never waits.
+    ///
+    /// # Errors
+    /// [`Gone`] when the taking thread hung up.
+    pub fn send(&self, item: T) -> Result<(), Gone> {
+        self.tx.send(item).map_err(|_| Gone)?;
+        if let Some(t) = &self.taker {
+            t.wake();
+        }
+        Ok(())
     }
 }
 

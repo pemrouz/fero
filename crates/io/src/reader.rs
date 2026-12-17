@@ -11,15 +11,71 @@
 //! its own checksum, as boot checks it: a row head's checksum does not
 //! cover the batch, and this life's own segments were never read before
 //! (SHELL 2.5, "H3's review fixes").
+//!
+//! Since H6 (SHELL 2.2, "As built at H6") it answers Raft's read-backs
+//! too ([`JournalReader::back`]): a group's entries from a first index to
+//! a last, read as boot reads, the top part of the range given. For each
+//! segment it has read whole, up to the mark, that is not the newest, it
+//! keeps each group's lowest and highest index of its entries and cuts,
+//! so a read-back opens only the segments that can touch its range and
+//! the newest. And it runs on a thread of its own ([`ReaderThread`]), so a
+//! read holds up neither the kernel thread nor a flush.
 
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 
-use kernel::Restore;
+use kernel::{Back, Restore, Row, RowBody};
+use wire::tape::Group;
 use wire::Reader;
 
 use crate::boot::{node_row, pieces, read_whole, whole, Booted, Piece, Span};
 use crate::dir::{chain_of, Files, Retired};
+use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::segment::HEAD;
+
+/// The most bytes of batches a read-back's answer gives: the top part of
+/// its range, at least one entry (SHELL 2.2, "As built at H6"), as the
+/// world's disk gives.
+pub const BACK_MOST: u64 = 1 << 20;
+
+/// A segment the reader reads: a retired one by its folder, or one of this
+/// life's, by its name; its first chain number, and its last when a later
+/// segment names the end.
+#[derive(Clone, Debug)]
+struct Seg {
+    folder: Option<usize>,
+    name: String,
+    first: u64,
+    last: Option<u64>,
+}
+
+/// Each group's span in a segment, by its resource and number: the lowest
+/// index its entries and cuts name, and the highest its entries name, or
+/// `u64::MAX` when a cut is there, since a cut drops every entry from its
+/// index on.
+type Spans = BTreeMap<([u8; 16], u16), (u64, u64)>;
+
+/// A group as the index keys it.
+const fn key_of(g: Group) -> ([u8; 16], u16) {
+    (g.resource, g.group)
+}
+
+/// A read-back's answer: the entries from `first` to the read-back's last,
+/// each its index, its term and its batch, and the chain number of each
+/// one's row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackRead {
+    /// The first entry's index.
+    pub first: u64,
+    /// Each entry: its index, its term and its batch.
+    pub entries: Vec<(u64, u64, Vec<u8>)>,
+    /// Each entry's row, by its chain number.
+    pub chains: Vec<u64>,
+}
 
 /// The journal reader of one life.
 #[derive(Debug)]
@@ -31,6 +87,11 @@ pub struct JournalReader {
     next: u64,
     /// A piece's cap, in bytes of bodies.
     piece: u64,
+    /// Each segment's spans by group, once read whole: by its folder (none
+    /// for this life's) and name.
+    index: BTreeMap<(Option<usize>, String), Spans>,
+    /// The segments a read-back opened: a view for tests.
+    opened: u64,
 }
 
 impl JournalReader {
@@ -38,7 +99,15 @@ impl JournalReader {
     /// this life's folder, and the pieces' cap.
     #[must_use]
     pub fn new(retired: Vec<Retired>, booted: &Booted, files: Files, piece: u64) -> JournalReader {
-        JournalReader { retired, spans: booted.spans.clone(), files, next: booted.start.next, piece }
+        JournalReader {
+            retired,
+            spans: booted.spans.clone(),
+            files,
+            next: booted.start.next,
+            piece,
+            index: BTreeMap::new(),
+            opened: 0,
+        }
     }
 
     /// Answers a restore, given the durable mark `mark`: every row up to
@@ -84,7 +153,7 @@ impl JournalReader {
                 take(&bytes, *n, end, &mut rows)?;
             }
         }
-        let first = rows.first().map_or(1, |row: &kernel::Row| row.chain);
+        let first = rows.first().map_or(1, |row: &Row| row.chain);
         let whole =
             (first..).zip(&rows).all(|(c, row)| row.chain == c) && rows.last().is_none_or(|l| l.chain == r.last);
         if !whole {
@@ -95,10 +164,285 @@ impl JournalReader {
         }
         Ok(pieces(rows, self.piece))
     }
+
+    /// Answers a read-back, given the durable mark `mark`: the group's
+    /// entries from `b.first` to `b.last` as the journal holds them (each
+    /// index's last row, cuts applied), the top part of them, whole
+    /// entries that end at `b.last`, at most [`BACK_MOST`] bytes of
+    /// batches and at least one entry. `None` when an index of the range
+    /// is not in the journal up to the mark.
+    ///
+    /// # Errors
+    /// The disk's error; `InvalidData` when a row does not read, or its
+    /// batch fails its checksum.
+    pub fn back(&mut self, b: &Back, mark: u64) -> io::Result<Option<BackRead>> {
+        if b.first == 0 || b.first > b.last {
+            return Ok(None);
+        }
+        // Each index's term, row and batch length, last row wins.
+        let mut kept: BTreeMap<u64, (u64, u64, u64)> = BTreeMap::new();
+        for seg in self.segments(mark)? {
+            if let Some(spans) = self.index.get(&(seg.folder, seg.name.clone())) {
+                match spans.get(&key_of(b.group)) {
+                    Some(&(lo, hi)) if lo <= b.last && hi >= b.first => {}
+                    _ => continue,
+                }
+            }
+            let rows = self.read_seg(&seg, mark)?;
+            for row in rows.iter().filter(|r| r.group == b.group) {
+                match &row.body {
+                    RowBody::Entry { index, term, batch } if (b.first..=b.last).contains(index) => {
+                        kept.insert(*index, (*term, row.chain, wire::num::len64(batch)));
+                    }
+                    RowBody::Cut { from } => {
+                        kept.split_off(from);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if wire::num::len64(&kept.keys().collect::<Vec<_>>()) != b.last - b.first + 1 {
+            return Ok(None);
+        }
+        // The top part: down from the last, at most BACK_MOST of batches.
+        let mut first = b.last;
+        let mut bytes = 0u64;
+        for (&i, &(_, _, len)) in kept.iter().rev() {
+            if i != b.last && bytes + len > BACK_MOST {
+                break;
+            }
+            bytes += len;
+            first = i;
+        }
+        let top: Vec<(u64, u64, u64)> = kept.range(first..).map(|(&i, &(t, c, _))| (i, t, c)).collect();
+        let (lo, hi) = (top[0].2, top[top.len() - 1].2);
+        let mut batches: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        for seg in self.segments(mark)? {
+            if seg.first > hi || seg.last.is_some_and(|l| l < lo) {
+                continue;
+            }
+            for row in self.read_seg(&seg, mark)? {
+                if let RowBody::Entry { batch, .. } = row.body {
+                    if (lo..=hi).contains(&row.chain) {
+                        batches.insert(row.chain, batch);
+                    }
+                }
+            }
+        }
+        let mut entries = Vec::with_capacity(top.len());
+        let mut chains = Vec::with_capacity(top.len());
+        for (i, t, c) in top {
+            let batch = batches.remove(&c).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+            entries.push((i, t, batch));
+            chains.push(c);
+        }
+        Ok(Some(BackRead { first, entries, chains }))
+    }
+
+    /// The segments a read-back opened since the reader began: a view for
+    /// tests.
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.opened
+    }
+
+    /// Every segment whose rows start at or under `mark`, in chain order:
+    /// boot's, then this life's.
+    fn segments(&self, mark: u64) -> io::Result<Vec<Seg>> {
+        let mut out: Vec<Seg> = self
+            .spans
+            .iter()
+            .filter(|s| s.first <= mark)
+            .map(|s| Seg { folder: Some(s.folder), name: s.name.clone(), first: s.first, last: Some(s.last) })
+            .collect();
+        if mark >= self.next {
+            let mut own: Vec<(u64, String)> = self
+                .files
+                .list()?
+                .into_iter()
+                .filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n)))
+                .collect();
+            own.sort_unstable();
+            for (k, (n, name)) in own.iter().enumerate() {
+                if *n > mark {
+                    break;
+                }
+                let last = own.get(k + 1).map(|(m, _)| m - 1);
+                out.push(Seg { folder: None, name: name.clone(), first: *n, last });
+            }
+        }
+        Ok(out)
+    }
+
+    /// A segment's rows from its first chain number to its last or to
+    /// `mark`, whichever comes first; a segment read whole to its last, at
+    /// or under the mark, has its spans kept.
+    fn read_seg(&mut self, seg: &Seg, mark: u64) -> io::Result<Vec<Row>> {
+        let bytes = match seg.folder {
+            Some(f) => {
+                let folder = &self.retired[f];
+                let file = folder.open(&seg.name)?;
+                read_whole(folder, &file)?
+            }
+            None => {
+                let h = self.files.open_read(&seg.name)?;
+                self.files.disk().read_all(&h)?
+            }
+        };
+        self.opened += 1;
+        let to = seg.last.map_or(mark, |l| l.min(mark));
+        let mut rows = Vec::new();
+        take(&bytes, seg.first, to, &mut rows)?;
+        let key = (seg.folder, seg.name.clone());
+        if seg.last.is_some_and(|l| l <= mark) && !self.index.contains_key(&key) {
+            let mut spans = Spans::new();
+            for row in &rows {
+                let (lo, hi) = match row.body {
+                    RowBody::Entry { index, .. } => (index, index),
+                    RowBody::Cut { from } => (from, u64::MAX),
+                    RowBody::Hard { .. } => continue,
+                };
+                let s = spans.entry(key_of(row.group)).or_insert((lo, hi));
+                *s = (s.0.min(lo), s.1.max(hi));
+            }
+            self.index.insert(key, spans);
+        }
+        Ok(rows)
+    }
+}
+
+/// What the kernel thread asks the reader's thread, each with the durable
+/// mark when it asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadAsk {
+    /// A reopen's restore (or an open's, since H6).
+    Restore(Restore, u64),
+    /// A read-back.
+    Back(Back, u64),
+}
+
+impl Weigh for ReadAsk {
+    fn weight(&self) -> usize {
+        64
+    }
+}
+
+/// What the reader's thread gives back.
+#[derive(Debug)]
+pub enum ReadAnswer {
+    /// A restore's rows, in kind 6's pieces.
+    Restore(Restore, Vec<Piece>),
+    /// A read-back's entries.
+    Back(Back, BackRead),
+    /// A read the journal could not answer: the process must stop, since
+    /// a restore or a read-back left unanswered holds its copy for ever.
+    Failed(String),
+}
+
+/// The asks the reader's thread takes at once; the rest wait in the
+/// kernel thread's outbox.
+pub const ASKS: usize = 64;
+
+/// The journal reader on a thread of its own (SHELL 2.2, "As built at
+/// H6"): it takes asks from a bounded queue, parks when there is none, and
+/// gives each answer on a queue with no bound, ringing the kernel
+/// thread's bell.
+#[derive(Debug)]
+pub struct ReaderThread {
+    tx: Option<SyncSender<ReadAsk>>,
+    answers: Option<Receiver<ReadAnswer>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ReaderThread {
+    /// Starts the reader's thread on `reader`, its answers told by `bell`.
+    ///
+    /// # Errors
+    /// The system's error when the thread cannot start.
+    pub fn start(reader: JournalReader, bell: Bell) -> io::Result<ReaderThread> {
+        let (tx, rx) = mpsc::sync_channel(ASKS);
+        let (atx, answers) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = Arc::clone(&stop);
+        let thread =
+            thread::Builder::new().name("fero-reader".into()).spawn(move || serve(reader, &rx, &atx, &bell, &st))?;
+        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), stop, thread: Some(thread) })
+    }
+
+    /// The kernel thread's end of the asks, with an outbox of `cap` bytes;
+    /// taken once.
+    pub fn port(&mut self, cap: usize) -> Option<PortOut<ReadAsk>> {
+        let tx = self.tx.take()?;
+        let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
+        Some(PortOut::new(tx, cap, taker))
+    }
+
+    /// The kernel thread's end of the answers; taken once.
+    pub fn answers(&mut self) -> Option<PortIn<ReadAnswer>> {
+        self.answers.take().map(PortIn::new)
+    }
+
+    /// Stops the thread; a read under way ends first.
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for ReaderThread {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// The reader's thread: each ask answered in turn.
+fn serve(mut reader: JournalReader, rx: &Receiver<ReadAsk>, tx: &Sender<ReadAnswer>, bell: &Bell, stop: &AtomicBool) {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let ask = match rx.try_recv() {
+            Ok(ask) => ask,
+            Err(TryRecvError::Empty) => {
+                thread::park();
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => return,
+        };
+        let answer = match ask {
+            ReadAsk::Restore(r, mark) => match reader.restore(&r, mark) {
+                Ok(pieces) => ReadAnswer::Restore(r, pieces),
+                Err(e) => {
+                    ReadAnswer::Failed(format!("the journal could not be read for a restore to chain {}: {e}", r.last))
+                }
+            },
+            ReadAsk::Back(b, mark) => match reader.back(&b, mark) {
+                Ok(Some(read)) => ReadAnswer::Back(b, read),
+                Ok(None) => ReadAnswer::Failed(format!(
+                    "the journal does not hold group {}'s entries {} to {} under chain {mark}",
+                    b.group.group, b.first, b.last
+                )),
+                Err(e) => ReadAnswer::Failed(format!("the journal could not be read for a read-back: {e}")),
+            },
+        };
+        if tx.send(answer).is_err() {
+            return;
+        }
+        bell.ring();
+    }
 }
 
 /// The rows of one segment's bytes from chain `from` to `to`, appended.
-fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<kernel::Row>) -> io::Result<()> {
+fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<Row>) -> io::Result<()> {
     let mut r = Reader::new(bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
     let mut next = from;
     while next <= to {
