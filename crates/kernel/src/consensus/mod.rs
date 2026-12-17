@@ -142,27 +142,22 @@ pub enum RowBody {
     },
 }
 
-/// A read-back Node asks of the journal (spec/SHELL.md 2.6, as built at
-/// H4b): the entries of a group from `first` to `last`, for a voter that
-/// waits on entries below the floor. Of the first, only its term is kept.
+/// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs",
+/// as fixed at H4b's review): the entries of a group from `first` to
+/// `last`, for a voter that waits on entries below the floor. The reader
+/// may give only the top part, whole entries that end at `last`. Of the
+/// answer's first entry only its term is kept, unless it is index 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Back {
     /// The group.
     pub group: Group,
     /// The voter that waits, by its server number.
     pub voter: u32,
-    /// The first index to read: the voter's next index less one.
+    /// The first index to read: the voter's next index less one, and
+    /// never 0, which no row holds.
     pub first: u64,
     /// The last: the floor.
     pub last: u64,
-}
-
-/// A read-back for one voter: asked and not answered, or answered and its
-/// entries held below the floor until the voter's match passes `last`.
-#[derive(Clone, Copy, Debug)]
-struct Pin {
-    first: u64,
-    last: u64,
 }
 
 /// An entry a copy hands Node, owned: its index, its term and its bytes.
@@ -218,8 +213,13 @@ struct Copy {
     /// While it leads: each voter's last match index, kept while the
     /// voter is down, by Raft id.
     matches: BTreeMap<u64, u64>,
-    /// Its read-backs, by the voter's Raft id: at most one a voter.
-    pins: BTreeMap<u64, Pin>,
+    /// While it leads: each voter whose read-backs are pinned, by Raft
+    /// id, and the floor it was first asked at; the pin goes once its
+    /// match passes that floor, or once it stops being recently active.
+    pins: BTreeMap<u64, u64>,
+    /// Each voter's read in flight, by Raft id, named by its last index:
+    /// at most one a voter, ended by an answer that ends there.
+    asked: BTreeMap<u64, u64>,
 }
 
 /// An answer that waits for the durable mark.
@@ -380,6 +380,7 @@ impl Drive {
                 proposed: false,
                 matches: BTreeMap::new(),
                 pins: BTreeMap::new(),
+                asked: BTreeMap::new(),
             };
             self.copies.insert(key, copy);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
@@ -423,16 +424,19 @@ impl Drive {
     }
 
     /// At a tick, each copy's floor, and the read-backs its voters wait on
-    /// (spec/SHELL.md 2.6, "The log in memory" and "Read-backs").
+    /// (spec/SHELL.md 2.6, "The log in memory" and "Read-backs", as fixed
+    /// at H4b's review).
     ///
     /// The floor is the lowest of the copy's applied index and, on a
     /// leader, each voter's match (a voter that is down keeps its last).
     /// Past the memory cap it rises above the slowest match, never above
-    /// the applied index nor over a pinned read-back. A leader asks a
-    /// read-back for each voter whose next index less one is below the
-    /// floor, one at a time a voter; a read-back is let go once the
-    /// voter's match passes its last index, or when the copy stops
-    /// leading.
+    /// the applied index nor above a pinned voter's next index less one.
+    /// A leader asks a read-back for each voter the port counts recently
+    /// active whose next index less one is below the floor and which has
+    /// no read in flight: from that index, never from 0, up to the floor.
+    /// The voter is pinned at the floor it was first asked at, until its
+    /// match passes it or it stops being recently active; a copy that
+    /// stops leading lets every pin go.
     fn floors(&mut self) {
         let me = self.id();
         let cap = self.dials.memory_cap;
@@ -444,21 +448,24 @@ impl Drive {
             if c.lt.is_some() {
                 c.node.with_progress(|id, _, pr| {
                     if id != me {
-                        progress.push((id, pr.match_, pr.next));
+                        progress.push((id, pr.match_, pr.next, pr.recent_active));
                     }
                 });
             } else {
                 c.matches.clear();
                 c.pins.clear();
             }
-            for &(id, m, _) in &progress {
+            let mut pinned = u64::MAX;
+            for &(id, m, next, active) in &progress {
                 let kept = c.matches.entry(id).or_insert(m);
                 *kept = (*kept).max(m);
-                if c.pins.get(&id).is_some_and(|p| m >= p.last) {
+                if c.pins.get(&id).is_some_and(|&at| m >= at || !active) {
                     c.pins.remove(&id);
                 }
+                if c.pins.contains_key(&id) {
+                    pinned = pinned.min(next.saturating_sub(1));
+                }
             }
-            let pinned = c.pins.values().map(|p| p.first).min().unwrap_or(u64::MAX);
             let slowest = c.matches.values().copied().min().unwrap_or(u64::MAX);
             let mut floor = applied.min(slowest).min(pinned).max(c.log.first() - 1);
             let top = applied.min(pinned);
@@ -473,32 +480,38 @@ impl Drive {
             }
             c.log.raise(floor);
             let floor = c.log.first() - 1;
-            for &(id, _, next) in &progress {
-                if next.saturating_sub(1) < floor && !c.pins.contains_key(&id) {
-                    let first = next.saturating_sub(1);
-                    c.pins.insert(id, Pin { first, last: floor });
-                    let voter = (0u32..).zip(&self.peers).find(|(_, &p)| p == id).map(|(n, _)| n);
-                    let group = Group { resource: key.0, group: key.1 };
-                    if let Some(voter) = voter {
-                        self.backs.push(Back { group, voter, first, last: floor });
-                    }
+            for &(id, _, next, active) in &progress {
+                if !active || next.saturating_sub(1) >= floor || c.asked.contains_key(&id) {
+                    continue;
                 }
+                let Some(voter) = (0u32..).zip(&self.peers).find(|(_, &p)| p == id).map(|(n, _)| n) else {
+                    continue;
+                };
+                let first = next.saturating_sub(1).max(1);
+                c.asked.insert(id, floor);
+                c.pins.entry(id).or_insert(floor);
+                let group = Group { resource: key.0, group: key.1 };
+                self.backs.push(Back { group, voter, first, last: floor });
             }
         }
     }
 
-    /// A read-back's answer: the entries of `key` from `first` on, of which
-    /// the first gives only its term. They go below the floor, pinned. An
-    /// answer for a copy that is gone changes nothing; one that no longer
-    /// reaches the floor (another went lower first) lets its pin go, so the
-    /// next tick asks again if the voter still waits.
+    /// A read-back's answer: the entries of `key` from `first` on. It ends
+    /// the read in flight whose last index it ends at, taken or not. When
+    /// it reaches the floor and adds entries below it, they go in below
+    /// the floor, which falls to `first`: of that entry only its term is
+    /// kept, but an answer from index 1 is kept whole, over the log's
+    /// start (index 0, term 0). An answer for a copy that is gone, or one
+    /// that does not reach the floor or adds nothing below it, changes
+    /// nothing; the next tick asks again for what a voter still lacks.
     pub(crate) fn back(&mut self, key: Key, first: u64, entries: &[Entry<'_>]) {
         let Some(c) = self.copies.get_mut(&key) else { return };
         let Some(head) = entries.first() else { return };
-        let floor = c.log.first() - 1;
         let last = first + len64(entries) - 1;
-        if head.index != first || first >= floor || last < floor {
-            c.pins.retain(|_, p| p.first != first);
+        c.asked.retain(|_, l| *l != last);
+        let floor = c.log.first() - 1;
+        let base = if first == 1 { (0, 0) } else { (first, head.term) };
+        if base.0 >= floor || last < floor {
             return;
         }
         let es: Vec<pb::Entry> = entries
@@ -510,7 +523,7 @@ impl Drive {
                 data: (!e.data.is_empty()).then(|| e.data.to_vec()),
             })
             .collect();
-        c.log.below((first, head.term), &es);
+        c.log.below(base, &es);
     }
 
     /// The first index a copy holds whole, and its last: a view for tests.

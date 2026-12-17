@@ -918,7 +918,7 @@ mod room {
 /// miss for the owner until the port shares an entry's data (2.6), never a
 /// looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
-    ("mod.rs", "BTreeMap", 7, false, "the copies, and a leader's matches and pins, by key: grown at an open, a new voter or a read-back"),
+    ("mod.rs", "BTreeMap", 9, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back"),
     ("mod.rs", "VecDeque::new", 1, false, "the held answers' queue, made once; it grows to the most answers held at once"),
     ("mod.rs", "Vec::new", 8, true, "the drive's lists, made once (6), and room a tick fills (1); each message to a peer is a new buffer, a heap call a message (1, steady)"),
     ("mod.rs", "collect(", 5, false, "the copies' keys at a tick (2), a tail at a gain or a drop (2), a read-back's entries (1)"),

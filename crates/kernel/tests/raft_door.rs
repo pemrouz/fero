@@ -223,6 +223,8 @@ struct T {
     node: Node,
     tape: Tape,
     out: NodeOut,
+    /// Every row Node handed out, by its chain number: the journal.
+    journal: BTreeMap<u64, Row>,
 }
 
 impl T {
@@ -234,6 +236,7 @@ impl T {
             node: Node::new(&opts(ME, &MEMBERS, consensus)),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
             out: NodeOut::default(),
+            journal: BTreeMap::new(),
         };
         t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
         assert_eq!(t.out.line, 1);
@@ -266,6 +269,40 @@ impl T {
 
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
+        for r in &self.out.rows {
+            self.journal.insert(r.chain, r.clone());
+        }
+    }
+
+    /// The journal's entries of `group`, as it holds them after its cut
+    /// rows, each with its row's chain number.
+    fn entries(&self, group: &Group) -> BTreeMap<u64, (u64, Vec<u8>, u64)> {
+        let mut held = BTreeMap::new();
+        for r in self.journal.values().filter(|r| r.group == *group) {
+            match &r.body {
+                RowBody::Cut { from } => held.retain(|i, _| i < from),
+                RowBody::Entry { index, term, batch } => {
+                    held.insert(*index, (*term, batch.clone(), r.chain));
+                }
+                RowBody::Hard { .. } => {}
+            }
+        }
+        held
+    }
+
+    /// The journal reader's answer to read-back `b`, at most `most`
+    /// entries: the top part, ending at its last.
+    fn answer(&mut self, b: &kernel::Back, most: usize) {
+        let held: Vec<(u64, u64, Vec<u8>, u64)> = self
+            .entries(&b.group)
+            .range(b.first..=b.last)
+            .map(|(i, (term, batch, chain))| (*i, *term, batch.clone(), *chain))
+            .collect();
+        let held = &held[held.len().saturating_sub(most)..];
+        let entries: Vec<kernel::Entry<'_>> =
+            held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
+        let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
+        self.step(NodeIn::Back { group: b.group, first: held[0].0, entries: &entries, chains: &chains });
     }
 
     /// A link comes up; the links closed.
@@ -585,6 +622,7 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
             node: Node::new(&opts(ME, &members, Consensus::Inside(dials()))),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
             out: NodeOut::default(),
+            journal: BTreeMap::new(),
         };
         t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
         assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
@@ -636,6 +674,7 @@ impl Three {
                 node: Node::new(&o),
                 tape: Tape::new(&Header { epoch: 1, member: *me }, 1),
                 out: NodeOut::default(),
+                journal: BTreeMap::new(),
             });
         }
         let mut c = Three {
@@ -984,8 +1023,9 @@ fn beat_answer(from: u64, to: u64, term: u64) -> Vec<u8> {
 /// voter that is down. When the voter comes back below the floor, the
 /// leader asks a read-back from the journal, one at a time; its entries go
 /// in below the floor, pinned, are sent on the voter's next answer, and
-/// are let go once the voter's match passes them. An answer that does not
-/// reach the floor lets its pin go, and the read-back is asked again.
+/// are let go once the voter's match passes them. An answer that ends
+/// short of the read's last ends no read and changes nothing (as fixed at
+/// H4b's review; D16 to D18 hold the rest of the rule).
 #[test]
 fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
@@ -1032,15 +1072,16 @@ fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     let entries: Vec<kernel::Entry<'_>> =
         held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
     let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
-    // An answer that stops short of the floor (as one that lost a race to
-    // another read-back would) changes nothing and lets its pin go: the
-    // next tick asks again.
+    // An answer that stops short of the floor (as an answer to an older
+    // read would, the floor risen since) changes nothing, and the read in
+    // flight, which ends at 3, stays so: nothing is asked again.
     t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries[..2], chains: &chains[..2] });
     assert_eq!(t.node.kept(1, 0), Some((4, 3)));
     t.tick(ms + 3);
-    assert_eq!(t.out.backs, [kernel::Back { group: g0(), voter: 2, first: 1, last: 3 }], "asked again");
+    assert_eq!(t.out.backs, [], "the read is still in flight");
+    // An answer from index 1 is kept whole, over the log's start.
     t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries, chains: &chains });
-    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "below the floor, pinned");
+    assert_eq!(t.node.kept(1, 0), Some((1, 3)), "below the floor, pinned");
     // Its next answer brings what it lacks.
     let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
     let sent = V::Append {
@@ -1054,8 +1095,171 @@ fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     };
     assert!(s.contains(&(TO_OTHER, sent)), "{s:?}");
     t.tick(ms + 4);
-    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "pinned until taken");
+    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "pinned until taken: the floor stays at the voter's next less one");
     t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 3));
     t.tick(ms + 5);
     assert_eq!(t.node.kept(1, 0), Some((4, 3)), "let go once taken");
+}
+
+/// D16 (as fixed at H4b's review): a voter that is down holds neither the
+/// floor nor the memory cap, and none is asked a read-back; with the cap
+/// at 0 the floor follows the applied index. When it comes back holding
+/// nothing, its read-back is asked from index 1, never 0, which no row
+/// holds, and the answer is kept whole. A voter that goes down while
+/// pinned lets its pin go; back again, it is asked again and catches up.
+#[test]
+fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_1() {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=12 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+        t.tick(ms + n);
+        assert_eq!(t.out.backs, [], "a voter that is down is asked nothing");
+    }
+    assert_eq!(t.node.kept(1, 0), Some((14, 13)), "cap 0: the floor follows the applied index");
+    // It comes back holding nothing.
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 13, (0, 0)));
+    t.tick(ms + 13);
+    let b = t.out.backs.clone();
+    assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 1, last: 13 }]);
+    t.answer(&b[0], usize::MAX);
+    assert_eq!(t.node.kept(1, 0), Some((1, 13)), "kept whole, over the log's start");
+    // It goes down again before it takes them: once the leader no longer
+    // counts it recently active (an election timeout, 10 ticks), its pin
+    // goes and the floor follows the applied index again.
+    let mut at = ms + 14;
+    for _ in 0..25 {
+        t.tick(at);
+        t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+        at += 1;
+    }
+    assert_eq!(t.node.kept(1, 0), Some((14, 13)), "a voter that went down lets its pin go");
+    // Back again, still holding nothing: asked again, and caught up.
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 13, (0, 0)));
+    t.tick(at);
+    let b = t.out.backs.clone();
+    assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 1, last: 13 }]);
+    t.answer(&b[0], usize::MAX);
+    let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+    let sent = s.iter().find_map(|(l, v)| match v {
+        V::Append { prev, kind: Kind::Entries, entries, .. } if *l == TO_OTHER => Some((*prev, entries.len())),
+        _ => None,
+    });
+    assert_eq!(sent, Some(((0, 0), 13)), "{s:?}");
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 13));
+    t.tick(at + 1);
+    assert_eq!(t.node.kept(1, 0), Some((14, 13)), "let go once taken");
+}
+
+/// D17 (as fixed at H4b's review): a voter whose next index falls below
+/// its read-back's first at a conflict is asked again for what it still
+/// lacks, and catches up. The voter is an old leader of term 1 holding a
+/// tail the new leader's log replaced.
+#[test]
+fn d17_a_voter_whose_next_falls_at_a_conflict_is_asked_again() {
+    let mut t = T::new(Consensus::Inside(Dials { memory_cap: 0, ..dials() }));
+    // PEER leads term 2: this server takes [1 (t1), 2 (t2), 3 (t2)],
+    // committed.
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 2, (0, 0), false));
+    t.durable(1);
+    t.heard(TO_PEER, &append(PEER_ID, ME_ID, 2, (0, 0), 3, Kind::Entries, &[1, 2, 2]));
+    let last = t.out.rows.last().unwrap().chain;
+    t.durable(last);
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 3);
+    // PEER goes quiet; this server is elected in term 3.
+    let mut ms = 0;
+    while !t.tick(ms).iter().any(|(_, v)| matches!(v, V::Vote { pre: true, .. })) {
+        ms += 1;
+        assert!(ms < 200, "no pre-vote");
+    }
+    t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 3, true));
+    t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 3, false));
+    for _ in 0..2 {
+        let last = *t.journal.keys().last().unwrap();
+        t.durable(last);
+    }
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 3, 4));
+    t.tick(ms + 1);
+    assert_eq!(t.node.kept(1, 0), Some((4, 4)), "the floor at 3: entry 4 is empty, under the cap");
+    // OTHER, term 1's old leader, holds [1 (t1), 2 (t1), 3 (t1)]: it
+    // refuses the election's probe at 3, hint (3, 1).
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 3, 3, (3, 1)));
+    t.tick(ms + 2);
+    let b = t.out.backs.clone();
+    assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 2, last: 3 }]);
+    t.answer(&b[0], usize::MAX);
+    assert_eq!(t.node.kept(1, 0), Some((3, 4)));
+    // Its term at 2 is 1, not 2: it refuses again, hint (2, 1), and its
+    // next index falls to 2, below the read-back's first.
+    t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 3));
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 3, 2, (2, 1)));
+    t.tick(ms + 3);
+    let b = t.out.backs.clone();
+    assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 1, last: 2 }], "asked again");
+    t.answer(&b[0], usize::MAX);
+    assert_eq!(t.node.kept(1, 0), Some((1, 4)));
+    let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 3));
+    let sent = V::Append {
+        from: ME_ID,
+        to: OTHER_ID,
+        term: 3,
+        prev: (1, 1),
+        commit: 4,
+        kind: Kind::Entries,
+        entries: vec![(2, 2), (3, 2), (4, 3)],
+    };
+    assert!(s.contains(&(TO_OTHER, sent)), "{s:?}");
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 3, 4));
+    t.tick(ms + 4);
+    assert_eq!(t.node.kept(1, 0), Some((5, 4)), "caught up, the pin let go");
+}
+
+/// D18 (as fixed at H4b's review): the journal reader gives a read past
+/// its cap a read as its top part, whole entries ending at the floor; the
+/// floor falls to that part, and the next tick asks for the rest, until
+/// the voter catches up. Here the reader gives three entries a read, of
+/// which the first gives only its term, so a voter eleven entries below
+/// the floor takes six reads.
+#[test]
+fn d18_a_read_back_answered_in_parts_completes() {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=11 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+    }
+    t.tick(ms + 1);
+    assert_eq!(t.node.kept(1, 0), Some((13, 12)));
+    // It comes back holding index 1 alone.
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 12, (1, 1)));
+    let mut asked = Vec::new();
+    let mut at = ms + 2;
+    loop {
+        t.tick(at);
+        at += 1;
+        let Some(b) = t.out.backs.first().cloned() else { break };
+        asked.push((b.first, b.last));
+        t.answer(&b, 3);
+        t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+        assert!(asked.len() < 10, "{asked:?}");
+    }
+    assert_eq!(asked, [(1, 12), (1, 10), (1, 8), (1, 6), (1, 4), (1, 2)]);
+    let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+    assert!(
+        s.iter().any(|(l, v)| *l == TO_OTHER && matches!(v, V::Append { prev: (1, 1), kind: Kind::Entries, .. })),
+        "{s:?}"
+    );
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 12));
+    t.tick(at);
+    assert_eq!(t.node.kept(1, 0), Some((13, 12)), "caught up, the pin let go");
 }
