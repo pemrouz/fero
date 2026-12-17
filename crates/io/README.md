@@ -31,6 +31,11 @@ its start check alone, which refuses to start a server with
 | `src/segment.rs` | H3 | the segment maker: one spare kept, made at full size by `fallocate` and flushed with its folder (`.18`, `.11`), named `journal-<E>-<N>` only once its head is on disk, the folder flushed after the rename at a site of its own; a full disk shows only there, as `disk-full` (71); at a clean stop the spare is removed and the folder flushed |
 | `src/boot.rs` | H3 | boot: the refusals (a condemned dir, another dir's file, a version it cannot read, `.17`), every segment by epoch and name, a folder ended at the next folder's first chain number and a segment at the next one's name (`.4`), the newest read to where its chain stops (`.3`), a torn end cut (`.5`), but a bad row with a whole row of a later chain number after it, found by a look past it in reach of the least row, tainted (`.16`), each batch under its own checksum, the group check through cut rows (`.8`), every group after a bad row tainted (`.16`), each segment read flushed, and the rows handed back as tape kind 6's pieces |
 | `src/reader.rs` | H3 | the journal reader: a reopen's restore (`NodeOut.restores`) answered with every row up to its last chain number, read as boot reads, each batch checked, in pieces |
+| `src/refuse.rs` | H5 | `config` (120), the start's refusal for a setting that does not fit |
+| `src/names.rs` | H5 | the members off `hosts`: each one's name, `kernel::resource_id` over the project and its address as written, its peer id the name's first eight bytes, and who dials (the lower name); a list that does not read refused `config` (SHELL 2.7, "As built at H5") |
+| `src/link.rs` | H5 | one link's bytes, with no socket and no clock: whole frames cut by their length, a length past the cap closed `too-large` before its body (`links.4`); the peer's `HELLO` checked before Node hears of the link: version 1, the project (`links.2`, `wrong-project`), a member's name against the list and against who dials (`wrong-cluster`); the rest of the first frame sealed again; each later frame read into its parts by `wire::parts` under the batch cap, the Raft bound and with an ask written again (`links.4`, `.7`, `.5`), a frame that does not read closed `bad-shape` (`links.3`); outside writes and calls in stream 0 marked `forbidden`; this server's own `HELLO`, Node's bytes |
+| `src/links.rs` | H5 | the link threads, 1, 2 or 4, each in its own `mio` readiness loop with a waker: the listener on this server's own entry of `hosts`, a loopback address unless the test setting opens it (`links.6`), each link taken going to the thread with the fewest; the dials, each member's on one thread, again after `redial_ms`; this server's `HELLO` first on every link; a link's up, frames and down in order on its kind's inbox, held on the link while the inbox is full; whole frames from the kernel side written with their shared parts in place by vectored writes of up to 64 pieces, and `Sent` once a pass; the silence close at 10 x `ping_ms` (member links, and links with no `HELLO`); the kernel's close after its queue; a member link past `member_cap` closed and dialled again; each close counted by cause (SHELL 2.1, 2.7) |
+| `src/port.rs` | H5 | `PortOut`'s taker: a thread to unpark, or a link thread's `mio` waker to wake |
 
 ## Its gates
 
@@ -74,6 +79,15 @@ its start check alone, which refuses to start a server with
   flush beside a segment being made, ignored in the suite: run it alone
   under the box's timing lock with `-- --ignored --nocapture`; its numbers
   are provisional (V5-41).
+- Since H5, `cargo test --release -p io` also runs the links table,
+  `tests/links.rs` (SHELL 5.3; 2.7, "As built at H5": 25 rows in
+  `tests/common/lrows.rs`): 10 rows that drive one link's reader with byte
+  streams, cut at every place and at seeded places, and 15 on real
+  loopback sockets, with a fake kernel side, a test thread that reads the
+  queues and sends frames, whose peers are raw sockets, another server's
+  link threads or, for the newer member link, a real Node; and the bite
+  with each of `links.2` to `.7`, the socket rows only for the ids that
+  name them. The socket rows take about 2 s a run.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
