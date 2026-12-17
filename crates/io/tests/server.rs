@@ -1,0 +1,254 @@
+//! One server's threads put together, in this process (spec/SHELL.md 2.2,
+//! "As built at H6"): a cluster of one on loopback and the real disk.
+//!
+//! The test thread is the stand-in main thread: it opens `orders` and,
+//! after each wake or each 5 ms, takes until a take ends without kind 13
+//! (`Server::turn`). `load` writes over a real socket; a raw client makes
+//! one call on a path, which the turn answers with a hand-in. Then the
+//! server stops cleanly, a second life boots the dir, and its open
+//! restores what the first life applied, through the reader's thread.
+//! The counted block (5.5) is read in both lives: it must be 0.
+
+mod common;
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::disk::RealDisk;
+use ::io::kthread::{Call, Loop};
+use ::io::load::{self, Load};
+use ::io::server::{Opts, Server};
+use ::io::{journal, lease, links};
+use common::Scratch;
+use kernel::resource_id;
+use wire::answer::DONE;
+use wire::ask::{begin_ask, put_call, AskHead, AskKind};
+use wire::change::{put_key, Step};
+use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
+use wire::link::{put_hello, Hello, Role};
+use wire::value::{put_value, Value};
+use wire::Keys;
+
+const PROJECT: &str = "shop";
+const NAME: &str = "orders";
+
+/// What the server's threads stopped with, if anything.
+type Halts = Arc<Mutex<Vec<String>>>;
+
+/// One port free on loopback now.
+fn port() -> String {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+}
+
+/// A server of `hosts`' member `me` on `dir`, the test thread its main.
+fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
+    let h = Arc::clone(halts);
+    let l = Arc::clone(halts);
+    Opts {
+        project: PROJECT.into(),
+        hosts: hosts.to_vec(),
+        me,
+        dir: dir.path().to_path_buf(),
+        disk: Arc::new(RealDisk),
+        lease: lease::Dials::SHELL,
+        journal: journal::Dials { segment: 16 << 20, margin: 6 << 20, ..journal::Dials::SHELL },
+        links: links::Dials::default(),
+        raft: kernel::Dials::default(),
+        flow: kernel::flow::Dials::default(),
+        run: Loop::SHELL,
+        wake: Some(thread::current()),
+        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
+        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
+        early: false,
+    }
+}
+
+/// Turns until `what` holds, at most `ms`: whether it did.
+fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        let _ = s.turn(64 << 10);
+        if what(s) {
+            return true;
+        }
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    false
+}
+
+fn leads(s: &Server) -> bool {
+    let st = s.stats();
+    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// A raw client's call of method `m` on `[part0, "r"]`: its `HELLO` and
+/// the `ASK`, in one frame.
+fn call_frame() -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    let h = Hello {
+        project: PROJECT,
+        version: VERSION,
+        lowest: VERSION,
+        role: Role::Client,
+        member: [0; 16],
+        nonce: [4; 16],
+    };
+    put_hello(&mut f, &h).unwrap();
+    let part = load::part0();
+    let mut path = Vec::new();
+    put_key(&mut path, &[Step::Text(&part), Step::Text("r")], &[]);
+    let head = AskHead {
+        ask: 1,
+        kind: AskKind::Call,
+        resource: resource_id(PROJECT, NAME),
+        check: None,
+        stream: 77,
+        number: 1,
+        floor: 1,
+        copy: 0,
+        call_id: 1,
+        time_left: 5_000,
+        before: 0,
+        stage: 0,
+        path: &path,
+        count: 0,
+    };
+    let at = begin_ask(&mut f, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(&mut f, "m", &v);
+    end_message(&mut f, at, 0).unwrap();
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+/// The code of the answer to ask 1 on `s`, once it comes.
+fn answer_to_one(s: &mut TcpStream) -> Option<u8> {
+    let mut inb = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        while inb.len() >= 12 {
+            let len = u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]]) as usize;
+            if inb.len() < 12 + len {
+                break;
+            }
+            let f: Vec<u8> = inb.drain(..12 + len).collect();
+            for m in frame::read(&f, CAP).unwrap().messages() {
+                if m.verb == ANSWER {
+                    let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                    if a.ask == 1 {
+                        return Some(a.code);
+                    }
+                }
+            }
+        }
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => inb.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+#[test]
+fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(open.line > 0, "the open's number");
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+
+    // `load`: 200 writes, 8 in flight.
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts {
+        project: PROJECT.into(),
+        hosts: hosts.clone(),
+        resource: NAME.into(),
+        window: 8,
+        stream: 0x5eed,
+        first: 0,
+    };
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(200, &st, true).map(|()| l.done().to_vec())
+    });
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    let done = writer.join().unwrap().unwrap();
+    let mut numbers: Vec<u64> = done.iter().map(|d| d.0).collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, (1..=200).collect::<Vec<_>>(), "each write answered once");
+    assert!(done.iter().all(|d| !d.1), "none skipped: one server, no resend");
+
+    // A call on a path: the turn hands in its end and one write.
+    let mut c = TcpStream::connect(&hosts[0]).unwrap();
+    c.write_all(&call_frame()).unwrap();
+    let got = Arc::new(Mutex::new(None));
+    let g = Arc::clone(&got);
+    let reader = thread::spawn(move || {
+        let code = answer_to_one(&mut c);
+        *g.lock().unwrap() = Some(code);
+    });
+    let answered = turn_until(&s, 10_000, |_| got.lock().unwrap().is_some());
+    reader.join().unwrap();
+    assert!(answered, "the call is answered");
+    assert_eq!(*got.lock().unwrap(), Some(Some(DONE)), "the call ends done");
+
+    // Writes taken in one step share a batch, so entries are fewer.
+    let applied_all = |s: &Server| {
+        let st = s.stats();
+        st.applied[0].load(Ordering::Acquire) == st.commit[0].load(Ordering::Acquire)
+    };
+    assert!(turn_until(&s, 1_000, applied_all), "group 0 applies to its commit");
+    let st = s.stats();
+    let applied = st.applied[0].load(Ordering::Acquire);
+    assert!(applied > 2, "group 0 applied the writes and the call's: {applied}");
+    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(st.parks.load(Ordering::Acquire) > 0, "the loop parked");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop(), "the clean stop releases its own record");
+
+    // A second life: boot reads the dir, the open restores the copies.
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    assert!(s.first_chain() > 1, "boot's next chain number");
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
+    let st = s.stats();
+    assert!(caught, "the second life applies past {applied}: {}", st.applied[0].load(Ordering::Acquire));
+    assert!(st.restores.load(Ordering::Acquire) >= 1, "the open asked a restore");
+    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The counted block can count (5.5's pin, planted): a line call whose
+/// wake comes 50 ms after its count, sent while the loop parks, is a park
+/// that ran out with an item's wake lost.
+#[test]
+fn a_send_whose_wake_comes_late_is_counted_a_block() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let st = Arc::clone(s.stats());
+    assert_eq!(st.blocks.load(Ordering::Acquire), 0);
+    let mut tries = 0;
+    // A plant sent while the loop spins is taken in the spin: try again.
+    while st.blocks.load(Ordering::Acquire) == 0 && tries < 50 {
+        tries += 1;
+        thread::sleep(Duration::from_millis(7));
+        s.post_late(Call::Take(vec![0; 64 << 10]), Duration::from_millis(50));
+        let _ = s.answer();
+    }
+    assert!(st.blocks.load(Ordering::Acquire) > 0, "no block counted in {tries} tries");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}

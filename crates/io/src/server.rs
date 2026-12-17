@@ -1,0 +1,464 @@
+//! One server's threads put together (spec/SHELL.md 2.2, "As built at
+//! H6"): the dir and its lease, boot, the journal thread, the reader's
+//! thread, the link threads and the kernel thread, with the line for a
+//! main thread.
+//!
+//! The start, in 2.5's order: the cluster from `hosts`; the dir opened
+//! (the lock, the old folder retired, the lease thread); boot's read of
+//! the retired folders; the journal from boot's next chain number; the
+//! reader on boot's read; the links; then Node, made with `first_chain`
+//! at boot's next chain number and `restore_at_open` on, so each open
+//! restores its copies from the journal, and `ping_idle` on; and the
+//! kernel thread over all of them. Boot's rows are let go: each open's
+//! restore reads them again (risk 5). A clean stop ends the kernel
+//! thread, then the links, the reader and the journal, and releases the
+//! lock.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle, Thread};
+
+use kernel::{Consensus, Node, NodeOpts, Tape};
+use wire::tape::Header;
+
+use crate::boot::{self, Error as BootError, Refusal};
+use crate::clock;
+use crate::dir::{self, Life};
+use crate::disk::Disk;
+use crate::journal::{self, Journal};
+use crate::kthread::{self, Answer, Call, Halt, Kit, Loop, Posted, Stats};
+use crate::lease::{self, Error as LeaseError, OnLost};
+use crate::links::{self, Links, Ups};
+use crate::names::Cluster;
+use crate::port::{Bell, PortBack, PortIn};
+use crate::reader::{JournalReader, ReaderThread};
+
+/// The digest's spacing on a live tape (RECORDER, event 9).
+pub const DIGEST_EVERY: u32 = 1024;
+
+/// What a server is started with.
+pub struct Opts {
+    /// The project.
+    pub project: String,
+    /// The cluster's addresses, `hosts`, in order.
+    pub hosts: Vec<String>,
+    /// This server's place in `hosts`.
+    pub me: usize,
+    /// The dir.
+    pub dir: PathBuf,
+    /// The disk every disk call goes through.
+    pub disk: Arc<dyn Disk>,
+    /// The lease's dials.
+    pub lease: lease::Dials,
+    /// The journal's dials.
+    pub journal: journal::Dials,
+    /// The links' dials.
+    pub links: links::Dials,
+    /// Node's Raft dials; the start sets `first_chain`, `restore_at_open`
+    /// and `ping_idle`.
+    pub raft: kernel::Dials,
+    /// `flow`'s dials.
+    pub flow: kernel::flow::Dials,
+    /// The loop's dials.
+    pub run: Loop,
+    /// The thread a wake unparks: the main thread.
+    pub wake: Option<Thread>,
+    /// What a lost lease does (the product: the process stops `dir-held`).
+    pub on_lost: OnLost,
+    /// What the kernel thread does when it must stop the process.
+    pub halt: Box<dyn Fn(Halt) + Send>,
+    /// A test's plant of the shell's one duty (section 4): `Durable` as
+    /// the rows go out. Off in the product.
+    pub early: bool,
+}
+
+impl std::fmt::Debug for Opts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Opts").field("hosts", &self.hosts).field("me", &self.me).finish_non_exhaustive()
+    }
+}
+
+/// The product's answer to a halt: the refusal's sentence and its code, or
+/// a stop with no name yet, its sentence and status 1.
+pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
+    Box::new(|h: Halt| match h {
+        Halt::Refused(r) => r.stop(),
+        Halt::Unnamed(why) => {
+            // The process stops either way; a sentence it cannot write is lost.
+            let _ = writeln!(std::io::stderr(), "{why}");
+            std::process::exit(1)
+        }
+    })
+}
+
+/// A server running.
+#[derive(Debug)]
+pub struct Server {
+    stop: Arc<AtomicBool>,
+    bell: Bell,
+    kthread: Option<JoinHandle<()>>,
+    line: Sender<Posted>,
+    answers: Receiver<Answer>,
+    stats: Arc<Stats>,
+    links: Option<Links>,
+    reader: Option<ReaderThread>,
+    journal: Option<Journal>,
+    life: Option<Life>,
+    first_chain: u64,
+}
+
+/// Why a server did not start.
+#[derive(Debug)]
+pub enum Error {
+    /// A named refusal (`dir-held`, a bad `hosts`, the start's).
+    Refused(crate::Refused),
+    /// Boot's refusal with no name yet (7.3 item 10).
+    Boot(Refusal),
+    /// The disk's or the system's error.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Refused(r) => write!(f, "{r}"),
+            Error::Boot(r) => write!(f, "boot refused the dir: {r:?}"),
+            Error::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl From<LeaseError> for Error {
+    fn from(e: LeaseError) -> Self {
+        match e {
+            LeaseError::Refused(r) => Error::Refused(r),
+            LeaseError::Disk(e) => Error::Io(e),
+        }
+    }
+}
+
+impl Server {
+    /// Starts a server: see the module's page.
+    ///
+    /// # Errors
+    /// A refusal, boot's, or the disk's or the system's error.
+    pub fn start(o: Opts) -> Result<Server, Error> {
+        let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
+        let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
+        let peer = cluster.mine().peer;
+        let dopts = dir::Opts { project: o.project.clone(), peer, dials: o.lease };
+        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost)?;
+        let (life, retired) = (opened.life, opened.retired);
+        let booted = match boot::boot(&retired, life.member(), o.journal.piece) {
+            Ok(b) => b,
+            Err(BootError::Refused(r)) => return Err(Error::Boot(r)),
+            Err(BootError::Disk(e)) => return Err(Error::Io(e)),
+        };
+        let first_chain = booted.start.next;
+        let bell = Bell::new();
+        let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
+        journal.tell(bell.clone());
+        let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
+        let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
+        let reader = JournalReader::new(retired, &booted, life.files(), o.journal.piece);
+        drop(booted);
+        let mut reader = ReaderThread::start(reader, bell.clone())?;
+        let reads = reader.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the reader's port"))?;
+        let answers = reader.answers().ok_or_else(|| std::io::Error::other("the reader's answers"))?;
+        let seed = clock::random16()?;
+        let (mtx, mrx) = mpsc::sync_channel(o.links.queue);
+        let (atx, arx) = mpsc::sync_channel(o.links.queue);
+        let (rtx, rrx) = mpsc::channel();
+        let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
+        let lopts = links::Opts { cluster: cluster.clone(), open: false, seed, dials: o.links };
+        let mine = cluster.mine().clone();
+        let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
+        let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };
+        let (project, flow) = (o.project.clone(), o.flow);
+        // Node holds `Rc`s, so it is made on the kernel thread.
+        let make = move || {
+            let members = cluster.for_node();
+            let election_ms = raft.tick_ms * 10;
+            Node::new(&NodeOpts {
+                project: &project,
+                member: mine.name,
+                seed,
+                members: &members,
+                dials: flow,
+                fresh_ms: 2 * election_ms,
+                session_ms: 1_500,
+                election_ms,
+                consensus: Consensus::Inside(raft),
+            })
+        };
+        let tape = Tape::new(&Header { epoch: life.epoch(), member: mine.name }, DIGEST_EVERY);
+        let (ltx, lrx) = mpsc::channel();
+        let (atx, answers_rx) = mpsc::channel();
+        let stats = Arc::new(Stats::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
+        let kit = Kit {
+            tape,
+            journal: jport,
+            said,
+            reads,
+            answers,
+            links: to_links,
+            members: PortIn::new(mrx),
+            asks: PortIn::new(arx),
+            returns: PortIn::new(rrx),
+            line: PortIn::new(lrx),
+            answered: PortBack::new(atx, None),
+            bell: bell.clone(),
+            stats: Arc::clone(&stats),
+            mark: first_chain - 1,
+            dials: o.run,
+            wake: o.wake,
+            touch,
+            stop: Arc::clone(&stop),
+            halt: o.halt,
+            early: o.early,
+        };
+        let kthread = thread::Builder::new().name("fero-kernel".into()).spawn(move || kthread::run(make(), kit))?;
+        bell.bind(kthread.thread().clone());
+        bell.wake();
+        Ok(Server {
+            stop,
+            bell,
+            kthread: Some(kthread),
+            line: ltx,
+            answers: answers_rx,
+            stats,
+            links: Some(links),
+            reader: Some(reader),
+            journal: Some(journal),
+            life: Some(life),
+            first_chain,
+        })
+    }
+
+    /// A line call from this thread: posted, the kernel thread rung, and
+    /// its answer waited for by a spin and then parks, never in a channel.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped: the process is stopping.
+    #[must_use]
+    pub fn call(&self, call: Call) -> Answer {
+        self.post(call);
+        self.answer()
+    }
+
+    /// Posts a line call from this thread, for a caller that times the
+    /// two halves.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped.
+    pub fn post(&self, call: Call) {
+        self.line.send(Posted { call, from: thread::current() }).expect("io: the kernel thread has stopped");
+        self.bell.ring();
+    }
+
+    /// The counted block's plant (SHELL 5.5): a line call counted at once
+    /// and its wake given only `late` after, as a sender that forgets its
+    /// wake would, the wait made on this thread. Its answer is taken with
+    /// [`Server::answer`].
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped.
+    pub fn post_late(&self, call: Call, late: std::time::Duration) {
+        self.line.send(Posted { call, from: thread::current() }).expect("io: the kernel thread has stopped");
+        self.bell.count();
+        thread::park_timeout(late);
+        self.bell.wake();
+    }
+
+    /// The answer to the call this thread posted.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped.
+    #[must_use]
+    pub fn answer(&self) -> Answer {
+        let mut spins = 0u32;
+        loop {
+            match self.answers.try_recv() {
+                Ok(a) => return a,
+                Err(TryRecvError::Disconnected) => panic!("io: the kernel thread has stopped"),
+                Err(TryRecvError::Empty) => {}
+            }
+            if spins < 2_000 {
+                spins += 1;
+                std::hint::spin_loop();
+            } else {
+                thread::park();
+            }
+        }
+    }
+
+    /// The stand-in main thread's turn after a wake (SHELL 2.2, "As built
+    /// at H6"): takes into a buffer of `room` bytes until a take ends
+    /// without kind 13, hands in one write for each call taken (kind 2),
+    /// as its handler's end, and drops every other item.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped, or a take does not read as
+    /// SHAPES 10.3's items.
+    #[must_use]
+    pub fn turn(&self, room: usize) -> Turn {
+        let mut t = Turn::default();
+        let mut buf = vec![0; room];
+        loop {
+            let a = self.call(Call::Take(buf));
+            buf = a.buf;
+            let n = usize::try_from(a.line).expect("io: a take's length");
+            t.takes += 1;
+            let mut hands = Vec::new();
+            let mut more = false;
+            let mut at = 0;
+            while at < n {
+                let kind = buf[at];
+                let len = u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]]);
+                let end = at + 5 + usize::try_from(len).expect("io: an item's length");
+                t.items += 1;
+                more = kind == MORE;
+                if kind == CALL {
+                    t.calls += 1;
+                    hand_call(&buf[at + 5..end], &mut hands);
+                }
+                at = end;
+            }
+            if !hands.is_empty() {
+                let _ = self.call(Call::HandIn(hands));
+            }
+            if !more {
+                return t;
+            }
+        }
+    }
+
+    /// What the kernel thread counts.
+    #[must_use]
+    pub fn stats(&self) -> &Arc<Stats> {
+        &self.stats
+    }
+
+    /// The links, for their counts.
+    #[must_use]
+    pub fn links(&self) -> Option<&Links> {
+        self.links.as_ref()
+    }
+
+    /// This life's first chain number: boot's next.
+    #[must_use]
+    pub const fn first_chain(&self) -> u64 {
+        self.first_chain
+    }
+
+    /// Whether the kernel thread has ended: stopped, or halted.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.kthread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Stops cleanly: the kernel thread, the links, the reader and the
+    /// journal, then the lock released. Whether the release found its own
+    /// record.
+    pub fn stop(mut self) -> bool {
+        self.halt_threads();
+        self.life.take().is_some_and(|l| l.release().unwrap_or(false))
+    }
+
+    fn halt_threads(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.bell.wake();
+        if let Some(k) = self.kthread.take() {
+            let _ = k.join();
+        }
+        if let Some(l) = self.links.take() {
+            l.stop();
+        }
+        if let Some(r) = self.reader.take() {
+            r.stop();
+        }
+        if let Some(j) = self.journal.take() {
+            j.stop();
+        }
+    }
+}
+
+/// SHAPES 10.3's item kinds the stand-in reads: a call taken, and "more".
+const CALL: u8 = 2;
+const MORE: u8 = 13;
+
+/// What one turn of the stand-in main thread took.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turn {
+    /// Takes made.
+    pub takes: u64,
+    /// Items taken, kind 13 among them.
+    pub items: u64,
+    /// Calls taken, each answered by a hand-in.
+    pub calls: u64,
+}
+
+/// Appends to `out` call 1's entry for a call taken (kind 2's body: the
+/// link, then the whole `ASK`): its end with an undefined value, and one
+/// write, of `[partition, "called"]` to the call's number, in the group its
+/// partition's slot names; a root call ends with group "none" and no write.
+fn hand_call(item: &[u8], out: &mut Vec<u8>) {
+    let bad = "io: a call taken that does not read (SHAPES 10.3 kind 2)";
+    let mut r = wire::Reader::new(item);
+    let link = r.u32().expect(bad);
+    let _verb = r.u8().expect(bad);
+    let flags = r.u8().expect(bad);
+    let len = r.u32().expect(bad);
+    let body = r.take(u64::from(len)).expect(bad);
+    let mut keys = wire::Keys::new();
+    let a = wire::ask::ask(flags, body, &mut keys).expect(bad);
+    let mut undefined = Vec::new();
+    wire::value::put_value(&mut undefined, &wire::value::Value::Undefined);
+    let mut h = Vec::new();
+    match (a.rows.slot(4095), a.rows.clone().next()) {
+        (Some(slot), Some(part)) => {
+            let group = u16::from(slot >= 2048);
+            let head = wire::hand::Head { resource: a.resource, group, link, ask: a.ask };
+            wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 1);
+            wire::hand::put_number(&mut h, 1);
+            let mut v = Vec::new();
+            let number = i32::try_from(a.number).unwrap_or(i32::MAX);
+            wire::value::put_value(&mut v, &wire::value::Value::Int(number));
+            let rows = [part, wire::change::Step::Text("called")];
+            wire::ask::put_ask_write(
+                &mut h,
+                wire::change::Type::Update,
+                &rows,
+                &[],
+                None,
+                Some(&v),
+                wire::ask::Guard::None,
+            );
+        }
+        _ => {
+            let head = wire::hand::Head::of_no_group(link, a.ask);
+            wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 0);
+        }
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&u32::try_from(h.len()).expect(bad).to_le_bytes());
+    out.extend_from_slice(&h);
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.halt_threads();
+    }
+}

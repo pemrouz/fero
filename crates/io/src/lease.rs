@@ -748,6 +748,29 @@ pub fn stop_process() -> OnLost {
     Box::new(|r: Refused| r.stop())
 }
 
+/// A lease's touch, for a loop with no lease thread of its own
+/// ([`Lease::toucher`]).
+#[derive(Clone, Debug)]
+pub struct Toucher {
+    inner: Arc<Inner>,
+}
+
+impl Toucher {
+    /// One touch.
+    ///
+    /// # Errors
+    /// `dir-held` when the lock no longer holds this process's record.
+    pub fn touch(&self) -> Result<(), Refused> {
+        self.inner.touch()
+    }
+
+    /// How often the lease thread would touch, in nanoseconds.
+    #[must_use]
+    pub fn period_ns(&self) -> u64 {
+        self.inner.dials.touch_ns
+    }
+}
+
 /// The part of a lease its thread shares.
 #[derive(Debug)]
 struct Inner {
@@ -898,6 +921,21 @@ impl Lease {
         let i = &self.inner;
         let id = i.disk.file_id(&i.held.handle)?;
         Ok(Look { disk: Arc::clone(&i.disk), lock: i.held.lock.clone(), id })
+    }
+
+    /// Whether a lease thread touches the lock (`dir-lease.7`): with the
+    /// rule off none does, and the kernel thread's loop touches it, the
+    /// plain mistake the rule forbids (SHELL 2.2, "As built at H6").
+    #[must_use]
+    pub const fn has_thread(&self) -> bool {
+        self.thread.is_some()
+    }
+
+    /// A handle that touches the lock as the lease thread does, for a loop
+    /// with no lease thread of its own, and the touch period.
+    #[must_use]
+    pub fn toucher(&self) -> Toucher {
+        Toucher { inner: Arc::clone(&self.inner) }
     }
 
     /// One touch, as the lease thread makes it; for a loop with no lease

@@ -183,6 +183,9 @@ impl<T: Weigh> PortOut<T> {
 pub struct Bell {
     thread: Arc<OnceLock<Thread>>,
     sent: Arc<AtomicU64>,
+    /// The count of items sent as the last wake read it: every item
+    /// counted up to it has had its wake.
+    woken: Arc<AtomicU64>,
 }
 
 impl Bell {
@@ -202,8 +205,10 @@ impl Bell {
         self.sent.fetch_add(1, Ordering::Release);
     }
 
-    /// Unparks the kernel thread, after the items' counts.
+    /// Unparks the kernel thread, after the items' counts, and marks every
+    /// item counted so far woken.
     pub fn wake(&self) {
+        self.woken.fetch_max(self.sent.load(Ordering::Acquire), Ordering::AcqRel);
         if let Some(t) = self.thread.get() {
             t.unpark();
         }
@@ -219,6 +224,13 @@ impl Bell {
     #[must_use]
     pub fn sent(&self) -> u64 {
         self.sent.load(Ordering::Acquire)
+    }
+
+    /// How many of the items sent have had their wake: the count the last
+    /// wake read.
+    #[must_use]
+    pub fn woken(&self) -> u64 {
+        self.woken.load(Ordering::Acquire)
     }
 }
 
@@ -238,11 +250,11 @@ impl<T> PortBack<T> {
         PortBack { tx, taker }
     }
 
-    /// Sends `item`; never waits.
+    /// Gives `item` to the taking thread; never waits.
     ///
     /// # Errors
     /// [`Gone`] when the taking thread hung up.
-    pub fn send(&self, item: T) -> Result<(), Gone> {
+    pub fn give(&self, item: T) -> Result<(), Gone> {
         self.tx.send(item).map_err(|_| Gone)?;
         if let Some(t) = &self.taker {
             t.wake();
@@ -318,7 +330,9 @@ mod tests {
 
     #[test]
     fn the_cap_and_its_half_are_in_bytes() {
-        let (tx, rx) = sync_channel(0);
+        let (tx, rx) = sync_channel(1);
+        // The queue is full, so what follows is held.
+        tx.try_send(item(9, 1)).unwrap();
         let mut out = PortOut::new(tx, 100, None);
         out.try_send(item(0, 60)).unwrap();
         assert!(!out.over() && !out.under_half());

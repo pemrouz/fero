@@ -18,6 +18,8 @@
 //!   blocking send and no channel type (`KTHREAD_WORDS`), so they reach
 //!   their queues only through the `Port` type and the kernel thread waits
 //!   in its one park alone;
+//! - no queue has capacity 0 (SHELL 2.2, "As built at H6"): no
+//!   `sync_channel(0)`, std's zero kind, which takes a lock on every call;
 //! - nothing hides code from these scans: no `#[path]` and no `include!`,
 //!   `include_bytes!` or `include_str!`;
 //! - off Linux the crate is its start check alone: every module of the root
@@ -218,6 +220,30 @@ fn banned(files: &[(String, String)], words: &[&str], applies: impl Fn(&str) -> 
     found
 }
 
+/// Whether `code` makes a channel of capacity 0, std's zero kind, which
+/// takes a lock on every call (SHELL 2.2, "As built at H6"): a
+/// `sync_channel` whose capacity is a literal 0, a turbofish or a suffix
+/// allowed.
+fn zero_queue(code: &str) -> bool {
+    let word = "sync_channel";
+    let b = code.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    code.match_indices(word).any(|(i, _)| {
+        if i > 0 && ident(b[i - 1]) {
+            return false;
+        }
+        let mut rest = code[i + word.len()..].trim_start();
+        if let Some(r) = rest.strip_prefix("::") {
+            let Some(end) = r.find('>') else { return false };
+            rest = r[end + 1..].trim_start();
+        }
+        let Some(args) = rest.strip_prefix('(') else { return false };
+        let arg = args.split([')', ',']).next().unwrap_or("").trim();
+        let digits = arg.trim_end_matches("usize").replace('_', "");
+        !digits.is_empty() && digits.chars().all(|c| c == '0')
+    })
+}
+
 /// Whether a `cfg_attr` in `code` names `path` inside its brackets: a
 /// `#[path]` put on by a condition.
 fn path_in_cfg_attr(code: &str) -> bool {
@@ -241,6 +267,11 @@ fn wall(files: &[(String, String)]) -> Vec<String> {
     found.extend(banned(files, RECV_WORDS, |_| true));
     found.extend(banned(files, KTHREAD_WORDS, is_kthread));
     found.extend(banned(files, HIDING_WORDS, |_| true));
+    for (file, code) in files {
+        if zero_queue(code) {
+            found.push(format!("{file}: sync_channel(0"));
+        }
+    }
     for (file, code) in files {
         if code.contains("#[path") || path_in_cfg_attr(code) {
             found.push(format!("{file}: #[path]"));
@@ -401,6 +432,8 @@ fn the_checks_can_fail() {
         ("kthread/loop.rs", "use std::sync::mpsc::Receiver;", "Receiver"),
         ("kthread.rs", "fn f(h: J) { h.join(); }", "join"),
         ("disk.rs", "include!(\"x.rs\");", "include"),
+        ("journal.rs", "fn f() { let (tx, rx) = mpsc::sync_channel(0); }", "sync_channel(0"),
+        ("journal.rs", "fn f() { let (tx, rx) = sync_channel::<u8>( 0_usize ); }", "sync_channel(0"),
         ("disk.rs", "#[path = \"x.rs\"] mod x;", "#[path]"),
         ("disk.rs", "#[cfg_attr(unix, path = \"x.rs\")] mod x;", "#[path]"),
         ("lib.rs", "#![forbid(unsafe_code)]\nmod refuse;\npub mod start;\npub mod disk;\n", "not Linux only"),
@@ -425,6 +458,8 @@ fn the_checks_can_fail() {
     assert!(!names("try_recv", "recv"));
     let off_form = "#[cfg_attr(not(feature = \"switch\"), allow(dead_code))]\nfn f(path: &Path) {}";
     assert_eq!(wall(&clean(&[("boot.rs", off_form)])), Vec::<String>::new());
+    assert!(!zero_queue("let (a, b) = sync_channel(QUEUE); let (c, d) = mpsc::sync_channel(10);"));
+    assert!(!zero_queue("fn my_sync_channel(0) {}"));
 
     let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\nkernel = { path = \"../kernel\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\nmio = { version = \"=1.2.6\" }\n\n[dev-dependencies]\nx = \"1\"\n";
     assert_eq!(manifest(toml), Vec::<String>::new());

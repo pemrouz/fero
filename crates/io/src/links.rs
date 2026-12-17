@@ -265,11 +265,12 @@ pub struct ToLinks {
 }
 
 impl ToLinks {
-    /// Sends `out` to its link's thread, without waiting.
+    /// Sends `out` to its link's thread, without waiting: what its queue
+    /// has no room for waits in that thread's outbox.
     ///
     /// # Errors
     /// [`Gone`] when that thread stopped.
-    pub fn send(&mut self, out: Out) -> Result<(), Gone> {
+    pub fn try_send(&mut self, out: Out) -> Result<(), Gone> {
         let n = u32::try_from(self.outs.len()).unwrap_or(1);
         let t = thread_of(out.link(), n);
         self.outs[t].try_send(out)

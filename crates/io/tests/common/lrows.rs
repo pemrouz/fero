@@ -525,7 +525,7 @@ impl Side {
     }
 
     fn send(&mut self, out: Out) {
-        self.to.send(out).unwrap();
+        self.to.try_send(out).unwrap();
     }
 
     fn stop(&mut self) -> Result<(), String> {

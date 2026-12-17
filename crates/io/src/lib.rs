@@ -57,11 +57,15 @@ pub mod disk;
 #[cfg(target_os = "linux")]
 pub mod journal;
 #[cfg(target_os = "linux")]
+pub mod kthread;
+#[cfg(target_os = "linux")]
 pub mod lease;
 #[cfg(target_os = "linux")]
 pub mod link;
 #[cfg(target_os = "linux")]
 pub mod links;
+#[cfg(target_os = "linux")]
+pub mod load;
 #[cfg(target_os = "linux")]
 pub mod names;
 #[cfg(target_os = "linux")]
@@ -70,3 +74,5 @@ pub mod port;
 pub mod reader;
 #[cfg(target_os = "linux")]
 pub mod segment;
+#[cfg(target_os = "linux")]
+pub mod server;

@@ -43,7 +43,7 @@ use wire::tape::Group;
 use crate::dir::Files;
 use crate::disk::Handle;
 use crate::lease::Look;
-use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
+use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
 use crate::segment::{self, Made, Maker};
 use crate::Refused;
 
@@ -282,7 +282,7 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
 pub struct Journal {
     tx: Option<SyncSender<Buffer>>,
     bell: Arc<OnceLock<Bell>>,
-    said: Receiver<Said>,
+    said: Option<Receiver<Said>>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
@@ -326,7 +326,7 @@ impl Journal {
         // here covers what it made before.
         let _ = slot.set(jt.thread().clone());
         jt.thread().unpark();
-        Ok(Journal { tx: Some(tx), bell, said, stop, waits, thread: Some(jt), maker: Some(maker) })
+        Ok(Journal { tx: Some(tx), bell, said: Some(said), stop, waits, thread: Some(jt), maker: Some(maker) })
     }
 
     /// Hands the journal a step's buffer, for the tables: a `try_send`
@@ -374,7 +374,13 @@ impl Journal {
     /// What the journal gave since, if anything; never waits.
     #[must_use]
     pub fn said(&self) -> Option<Said> {
-        self.said.try_recv().ok()
+        self.said.as_ref()?.try_recv().ok()
+    }
+
+    /// The kernel thread's end of what the journal gives; taken once, and
+    /// [`Journal::said`] gives nothing after.
+    pub fn said_port(&mut self) -> Option<PortIn<Said>> {
+        self.said.take().map(PortIn::new)
     }
 
     /// How many times the journal thread waited for the segment maker.

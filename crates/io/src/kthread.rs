@@ -1,0 +1,649 @@
+//! The kernel thread (spec/SHELL.md 2.1 and 2.2, "As built at H6"): one
+//! loop over Node, which never waits but in its one park.
+//!
+//! Each pass takes, in order: the returns (the journal's marks and stops,
+//! the reader's answers, the links' `Sent`), each one step; a line call,
+//! if one waits; then inputs, the member inbox and the ask inbox in turn
+//! (the ask inbox only when it is not paused), going back to the line
+//! after each, up to a cap; and a tick when one is due. After each step
+//! its effects go out, each through its queue's `PortOut`, its outbox
+//! tried first: rows to the journal, frames and closes to the link
+//! threads, restores and read-backs to the reader. With nothing to step
+//! it spins a short while watching what was sent to it, then parks until
+//! the next tick or an unpark. Every queue is reached through `port.rs`,
+//! so no call here can wait, and `io`'s wall holds that this file names
+//! no lock, no wait and no channel.
+//!
+//! Back-pressure: while any outbox is past its cap, the ask inbox is not
+//! read, until every outbox is at half its cap or under; each pause is
+//! counted by its cause, with its time. The counted block: before it
+//! parks the loop sees whether every item sent to it was taken, and does
+//! not park if one was not; a park that runs to its timeout while an item
+//! came during it is a lost wake, counted, and the pin wants 0.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread::{self, Thread};
+use std::time::Duration;
+
+use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, Tape};
+
+use crate::clock;
+use crate::journal::{Buffer, Said, Stop};
+use crate::lease::Toucher;
+use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
+use crate::port::{Bell, PortBack, PortIn, PortOut};
+use crate::reader::{ReadAnswer, ReadAsk};
+use crate::Refused;
+
+/// The loop's dials (SHELL 2.2; each a guess until H11's runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loop {
+    /// Steady time between two ticks, in nanoseconds: 5 ms.
+    pub tick_ns: u64,
+    /// The spin before a park, in nanoseconds: 50 µs.
+    pub spin_ns: u64,
+    /// Inputs in a pass before a tick is looked at: 4,096.
+    pub inputs: u32,
+    /// Each outbox's cap, in bytes: 8 MiB.
+    pub outbox: usize,
+    /// While busy, at most one wake in this many nanoseconds: 200 µs.
+    pub wake_gap_ns: u64,
+}
+
+impl Loop {
+    /// The shell's first values.
+    pub const SHELL: Loop =
+        Loop { tick_ns: 5_000_000, spin_ns: 50_000, inputs: 4096, outbox: 8 << 20, wake_gap_ns: 200_000 };
+}
+
+/// How long a wake may come after its item's count before it is a lost
+/// wake: 10 ms, a few of the scheduler's slices on a busy box.
+const LATE_NS: u64 = 10_000_000;
+
+/// A line call, owned, as the main thread hands it over (SHELL 2.2, "As
+/// built at H6"); SHAPES 10.1's call bytes are H8's. A buffer the call
+/// fills goes in and comes back in its answer.
+#[derive(Debug)]
+pub enum Call {
+    /// Call 1: a hand-in's bytes.
+    HandIn(Vec<u8>),
+    /// Call 2: a take, into the buffer, whose length is its room.
+    Take(Vec<u8>),
+    /// Call 3: a local link's message.
+    Sub {
+        /// The local link.
+        link: u32,
+        /// The message.
+        message: Vec<u8>,
+    },
+    /// Call 6: a read into the buffer.
+    Read {
+        /// The resource's number.
+        resource: u64,
+        /// The read's form.
+        form: u8,
+        /// Its operands.
+        operands: Vec<u8>,
+        /// The buffer, whose length is its room.
+        buf: Vec<u8>,
+    },
+    /// Call 7: listening on or off.
+    Listen {
+        /// The resource's number.
+        resource: u64,
+        /// On or off.
+        on: bool,
+        /// The fields listened to.
+        fields: Vec<u8>,
+    },
+    /// Call 8: an open.
+    Open {
+        /// The resource's name.
+        name: String,
+        /// Its options.
+        options: Vec<u8>,
+    },
+    /// Call 9: a close.
+    Close {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// A fresh point.
+    Fresh {
+        /// The resource's number.
+        resource: u64,
+    },
+}
+
+/// A line call's answer: what Node gave for it (`NodeOut.line`) and the
+/// call's own buffer back, filled when it was a take or a read.
+#[derive(Debug, Default)]
+pub struct Answer {
+    /// Node's word for the call.
+    pub line: u64,
+    /// The call's buffer.
+    pub buf: Vec<u8>,
+}
+
+/// A line call and the thread to unpark with its answer.
+#[derive(Debug)]
+pub struct Posted {
+    /// The call.
+    pub call: Call,
+    /// The thread that waits for its answer.
+    pub from: Thread,
+}
+
+/// Why the loop stopped the process (SHELL 2.2, "As built at H6").
+#[derive(Debug)]
+pub enum Halt {
+    /// A named refusal: `disk-full`, `dir-held`.
+    Refused(Refused),
+    /// A stop with no name yet (a condemned dir, 7.3 item 10; a read the
+    /// journal could not answer): its sentence.
+    Unnamed(String),
+}
+
+/// What the loop counts, for tests, `bare`'s lines and the pin's sheet.
+#[derive(Debug, Default)]
+pub struct Stats {
+    /// Steps taken.
+    pub steps: AtomicU64,
+    /// Parks begun.
+    pub parks: AtomicU64,
+    /// Lost wakes: parks that ran out while an item came (the pin: 0).
+    pub blocks: AtomicU64,
+    /// Pauses of the ask inbox, by cause: the journal's outbox, a link
+    /// thread's, the reader's.
+    pub pauses: [AtomicU64; 3],
+    /// The pauses' total time, in nanoseconds.
+    pub paused_ns: AtomicU64,
+    /// The durable mark.
+    pub mark: AtomicU64,
+    /// Wakes given.
+    pub wakes: AtomicU64,
+    /// Restores and read-backs asked of the reader.
+    pub restores: AtomicU64,
+    /// Read-backs asked.
+    pub backs: AtomicU64,
+    /// For each group of the first resource opened, as its copy here
+    /// knows it: whether it leads, its term, its commit and its applied
+    /// index.
+    pub leads: [AtomicBool; 2],
+    /// Each group's term.
+    pub term: [AtomicU64; 2],
+    /// Each group's commit.
+    pub commit: [AtomicU64; 2],
+    /// Each group's applied index.
+    pub applied: [AtomicU64; 2],
+}
+
+/// Everything the loop holds but Node, which holds `Rc`s and so is made
+/// on the kernel thread itself.
+pub struct Kit {
+    /// The tape; its buffer is emptied after each step until H7's writer.
+    pub tape: Tape,
+    /// Rows to the journal.
+    pub journal: PortOut<Buffer>,
+    /// The journal's marks and stops.
+    pub said: PortIn<Said>,
+    /// Restores and read-backs to the reader.
+    pub reads: PortOut<ReadAsk>,
+    /// The reader's answers.
+    pub answers: PortIn<ReadAnswer>,
+    /// Frames and closes to the link threads.
+    pub links: ToLinks,
+    /// The member inbox.
+    pub members: PortIn<Arrived>,
+    /// The ask inbox.
+    pub asks: PortIn<Arrived>,
+    /// The links' `Sent`.
+    pub returns: PortIn<Returned>,
+    /// The line queue.
+    pub line: PortIn<Posted>,
+    /// The line's answers.
+    pub answered: PortBack<Answer>,
+    /// The bell every sender to this thread rings.
+    pub bell: Bell,
+    /// What the loop counts.
+    pub stats: Arc<Stats>,
+    /// The durable mark at the start: boot's last chain number.
+    pub mark: u64,
+    /// The dials.
+    pub dials: Loop,
+    /// The thread a wake unparks, if any.
+    pub wake: Option<Thread>,
+    /// The lease's touch, when no lease thread runs (`dir-lease.7` off).
+    pub touch: Option<Toucher>,
+    /// Set to stop the loop.
+    pub stop: Arc<AtomicBool>,
+    /// What stops the process.
+    pub halt: Box<dyn Fn(Halt) + Send>,
+    /// A test's plant of the shell's one duty: `Durable` stepped as the
+    /// rows go out, before their flush (section 4). Off in the product.
+    pub early: bool,
+}
+
+impl std::fmt::Debug for Kit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kit").field("mark", &self.mark).field("dials", &self.dials).finish_non_exhaustive()
+    }
+}
+
+/// The loop's own state beside the kit.
+struct Run {
+    node: Node,
+    k: Kit,
+    out: NodeOut,
+    /// The durable mark.
+    mark: u64,
+    /// Restores waiting for the mark to reach their last.
+    held: VecDeque<Restore>,
+    /// Items taken from every queue in.
+    taken: u64,
+    /// When the next tick is due, in steady nanoseconds.
+    tick_at: u64,
+    /// When the lease was last touched by this loop.
+    touched: u64,
+    /// The ask inbox's pause: when it began and its cause.
+    paused: Option<(u64, usize)>,
+    /// A wake Node gave and the loop has not given yet.
+    owed: bool,
+    /// When the last wake was given.
+    woke_at: u64,
+    /// Whether the member inbox goes first in the next turn.
+    member_first: bool,
+    /// The last chain number planted durable (`early`).
+    planted: u64,
+    /// The loop must end: a halt was given.
+    done: bool,
+}
+
+/// Runs the loop over `node` until `stop` is set or the process is
+/// stopped.
+pub fn run(node: Node, k: Kit) {
+    let mark = k.mark;
+    let mut r = Run {
+        node,
+        k,
+        out: NodeOut::default(),
+        mark,
+        held: VecDeque::new(),
+        taken: 0,
+        tick_at: 0,
+        touched: clock::steady_ns(),
+        paused: None,
+        owed: false,
+        woke_at: 0,
+        member_first: true,
+        planted: mark,
+        done: false,
+    };
+    r.k.stats.mark.store(mark, Ordering::Release);
+    r.go();
+}
+
+impl Run {
+    fn go(&mut self) {
+        loop {
+            if self.done || self.k.stop.load(Ordering::Acquire) {
+                return;
+            }
+            let mut busy = self.returns();
+            busy |= self.line();
+            let mut n = 0;
+            while n < self.k.dials.inputs && !self.done {
+                if !self.input() {
+                    break;
+                }
+                busy = true;
+                n += 1;
+                self.line();
+            }
+            busy |= self.tick();
+            self.give_wake(busy);
+            if !busy && !self.done {
+                self.idle();
+            }
+        }
+    }
+
+    /// Step 1: everything the returns hold.
+    fn returns(&mut self) -> bool {
+        let mut any = false;
+        while let Some(s) = self.take(|k| k.said.try_recv()) {
+            any = true;
+            match s {
+                Said::Mark(m) => {
+                    self.durable(m);
+                }
+                Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
+                Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Unnamed(why)),
+            }
+        }
+        while let Some(a) = self.take(|k| k.answers.try_recv()) {
+            any = true;
+            match a {
+                ReadAnswer::Restore(_, pieces) => {
+                    for p in &pieces {
+                        self.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+                    }
+                }
+                ReadAnswer::Back(b, read) => {
+                    let entries: Vec<kernel::input::Entry<'_>> = read
+                        .entries
+                        .iter()
+                        .map(|(index, term, data)| kernel::input::Entry { index: *index, term: *term, data })
+                        .collect();
+                    let input =
+                        NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
+                    self.step(input);
+                }
+                ReadAnswer::Failed(why) => self.halt(Halt::Unnamed(why)),
+            }
+        }
+        while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
+            any = true;
+            self.step(NodeIn::Sent { link, count });
+        }
+        if self.k.early && self.planted > self.mark {
+            // The plant: rows are called durable as they go out.
+            let m = self.planted;
+            self.durable(m);
+            any = true;
+        }
+        any
+    }
+
+    /// A durable mark: Node hears it, and the restores it covers go to the
+    /// reader.
+    fn durable(&mut self, m: u64) {
+        if m <= self.mark {
+            return;
+        }
+        self.mark = m;
+        self.k.stats.mark.store(m, Ordering::Release);
+        self.step(NodeIn::Durable { chain: m });
+        while self.held.front().is_some_and(|r| r.last <= self.mark) {
+            if let Some(r) = self.held.pop_front() {
+                self.ask_reader(ReadAsk::Restore(r, m));
+            }
+        }
+    }
+
+    /// Step 2: a line call, if one waits: one step, its answer back.
+    fn line(&mut self) -> bool {
+        let Some(p) = self.take(|k| k.line.try_recv()) else { return false };
+        let Posted { call, from } = p;
+        let buf = match call {
+            Call::HandIn(bytes) => {
+                self.step(NodeIn::Line(LineCall::HandIn(&bytes)));
+                bytes
+            }
+            Call::Take(mut buf) => {
+                self.step(NodeIn::Line(LineCall::Take(&mut buf)));
+                buf
+            }
+            Call::Sub { link, message } => {
+                self.step(NodeIn::Line(LineCall::Sub { link, message: &message }));
+                message
+            }
+            Call::Read { resource, form, operands, mut buf } => {
+                self.step(NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: &mut buf }));
+                buf
+            }
+            Call::Listen { resource, on, fields } => {
+                self.step(NodeIn::Line(LineCall::Listen { resource, on, fields: &fields }));
+                fields
+            }
+            Call::Open { name, options } => {
+                self.step(NodeIn::Line(LineCall::Open { name: &name, options: &options }));
+                options
+            }
+            Call::Close { resource } => {
+                self.step(NodeIn::Line(LineCall::Close { resource }));
+                Vec::new()
+            }
+            Call::Fresh { resource } => {
+                self.step(NodeIn::Line(LineCall::Fresh { resource }));
+                Vec::new()
+            }
+        };
+        let line = self.out.line;
+        // The caller is gone only when the process stops.
+        let _ = self.k.answered.give(Answer { line, buf });
+        from.unpark();
+        true
+    }
+
+    /// Step 3: one input, the member inbox and the ask inbox in turn, the
+    /// ask inbox only when it is not paused. Whether one was stepped.
+    fn input(&mut self) -> bool {
+        let order = if self.member_first { [true, false] } else { [false, true] };
+        self.member_first = !self.member_first;
+        for member in order {
+            if !member && self.paused.is_some() {
+                continue;
+            }
+            let got = if member { self.take(|k| k.members.try_recv()) } else { self.take(|k| k.asks.try_recv()) };
+            if let Some(a) = got {
+                self.arrived(a);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn arrived(&mut self, a: Arrived) {
+        match a {
+            Arrived::Up { link, hello } => self.step(NodeIn::LinkUp { link, hello: &hello }),
+            Arrived::Down { link } => self.step(NodeIn::LinkDown { link }),
+            Arrived::Frame { link, frame, mut parts, .. } => {
+                self.node.step_frame(link, &frame, &mut parts, &mut self.k.tape, &mut self.out);
+                self.after();
+            }
+        }
+    }
+
+    /// Step 4: a tick, when one is due; and the lease's touch when this
+    /// loop makes it.
+    fn tick(&mut self) -> bool {
+        let now = clock::steady_ns();
+        if now < self.tick_at {
+            return false;
+        }
+        self.tick_at = now + self.k.dials.tick_ns;
+        self.step(NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
+        self.publish();
+        if let Some(t) = &self.k.touch {
+            if now >= self.touched + t.period_ns() {
+                self.touched = now;
+                if let Err(r) = t.touch() {
+                    self.halt(Halt::Refused(r));
+                }
+            }
+        }
+        true
+    }
+
+    /// Each copy of the first resource, as `bare` and the tests read it.
+    fn publish(&mut self) {
+        let s = &self.k.stats;
+        let mut first = None;
+        for ((resource, group), v) in self.node.copies() {
+            if first.is_none_or(|f| f == resource) && group < 2 {
+                first = Some(resource);
+                let g = usize::from(group);
+                s.leads[g].store(v.leads, Ordering::Release);
+                s.term[g].store(v.term, Ordering::Release);
+                s.commit[g].store(v.commit, Ordering::Release);
+                s.applied[g].store(v.applied, Ordering::Release);
+            }
+        }
+    }
+
+    /// One step, then its effects.
+    fn step(&mut self, input: NodeIn<'_>) {
+        self.node.step(input, &mut self.k.tape, &mut self.out);
+        self.after();
+    }
+
+    /// A step's effects (step 5), each through its port.
+    fn after(&mut self) {
+        self.k.stats.steps.fetch_add(1, Ordering::Relaxed);
+        // The tape's writer is H7's: its buffer is emptied here.
+        self.k.tape.buf.clear();
+        let mut gone = false;
+        if !self.out.rows.is_empty() || self.out.flush {
+            let rows = std::mem::take(&mut self.out.rows);
+            if self.k.early {
+                if let Some(last) = rows.last() {
+                    self.planted = self.planted.max(last.chain);
+                }
+            }
+            gone |= self.k.journal.try_send(Buffer { rows, flush: self.out.flush }).is_err();
+        }
+        for (link, bytes) in self.out.frames.drain(..) {
+            gone |= self.k.links.try_send(Out::Frame { link, frame: Outgoing::whole(bytes) }).is_err();
+        }
+        for (link, code) in self.out.closed.drain(..) {
+            gone |= self.k.links.try_send(Out::Close { link, code }).is_err();
+        }
+        let backs = std::mem::take(&mut self.out.backs);
+        for b in backs {
+            self.k.stats.backs.fetch_add(1, Ordering::Relaxed);
+            let mark = self.mark;
+            self.ask_reader(ReadAsk::Back(b, mark));
+        }
+        let restores = std::mem::take(&mut self.out.restores);
+        for r in restores {
+            self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
+            if r.last <= self.mark {
+                let mark = self.mark;
+                self.ask_reader(ReadAsk::Restore(r, mark));
+            } else {
+                // H3's rule: rows that asked no flush get their mark by an
+                // empty buffer that asks one.
+                gone |= self.k.journal.try_send(Buffer { rows: Vec::new(), flush: true }).is_err();
+                self.held.push_back(r);
+            }
+        }
+        self.owed |= self.out.wake;
+        if gone {
+            self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
+        }
+        self.pressure();
+    }
+
+    fn ask_reader(&mut self, ask: ReadAsk) {
+        if self.k.reads.try_send(ask).is_err() {
+            self.halt(Halt::Unnamed("the journal reader has stopped".into()));
+        }
+    }
+
+    /// Back-pressure (SHELL 2.1): the ask inbox pauses while any outbox is
+    /// past its cap, until every one is at half its cap or under.
+    fn pressure(&mut self) {
+        let flushed = self.k.journal.flush().is_ok() & self.k.links.flush().is_ok() & self.k.reads.flush().is_ok();
+        if !flushed {
+            self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
+            return;
+        }
+        match self.paused {
+            None => {
+                let cause = [self.k.journal.over(), self.k.links.over(), self.k.reads.over()].iter().position(|&o| o);
+                if let Some(c) = cause {
+                    self.paused = Some((clock::steady_ns(), c));
+                    self.k.stats.pauses[c].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Some((since, _)) => {
+                if self.k.journal.under_half() && self.k.links.under_half() && self.k.reads.under_half() {
+                    self.paused = None;
+                    let ns = clock::steady_ns().saturating_sub(since);
+                    self.k.stats.paused_ns.fetch_add(ns, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// The wake (SHELL 2.1): at most one in `wake_gap_ns` while busy, at
+    /// once when idle.
+    fn give_wake(&mut self, busy: bool) {
+        if !self.owed {
+            return;
+        }
+        let now = clock::steady_ns();
+        if busy && now < self.woke_at + self.k.dials.wake_gap_ns {
+            return;
+        }
+        self.owed = false;
+        self.woke_at = now;
+        self.k.stats.wakes.fetch_add(1, Ordering::Relaxed);
+        if let Some(t) = &self.k.wake {
+            t.unpark();
+        }
+    }
+
+    /// Step 6: with nothing to step, a spin watching what was sent here,
+    /// then a park until the next tick or an unpark.
+    fn idle(&mut self) {
+        let from = clock::steady_ns();
+        while clock::steady_ns() < from + self.k.dials.spin_ns {
+            if self.k.bell.sent() > self.taken || self.k.stop.load(Ordering::Acquire) {
+                return;
+            }
+            std::hint::spin_loop();
+        }
+        let sent = self.k.bell.sent();
+        if sent > self.taken {
+            return;
+        }
+        let now = clock::steady_ns();
+        let ns = self.tick_at.saturating_sub(now).max(1);
+        self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
+        thread::park_timeout(Duration::from_nanos(ns));
+        // A park that ran its whole length while items came: each must
+        // have its wake, given or about to be (a link thread wakes at the
+        // end of its pass, and this thread may run late after its
+        // timeout). One whose wake does not come within `LATE_NS` was
+        // lost: a block.
+        let came = self.k.bell.sent();
+        if clock::steady_ns() >= now + ns && came > sent {
+            let from = clock::steady_ns();
+            while self.k.bell.woken() < came && clock::steady_ns() < from + LATE_NS {
+                thread::yield_now();
+            }
+            if self.k.bell.woken() < came {
+                self.k.stats.blocks.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// One item from a queue in, counted as taken; a queue whose senders
+    /// all hung up stops the loop.
+    fn take<T>(&mut self, f: impl FnOnce(&mut Kit) -> Result<Option<T>, crate::port::Gone>) -> Option<T> {
+        match f(&mut self.k) {
+            Ok(Some(item)) => {
+                self.taken += 1;
+                Some(item)
+            }
+            Ok(None) => None,
+            Err(_) => {
+                if !self.k.stop.load(Ordering::Acquire) {
+                    self.halt(Halt::Unnamed("a thread that hands the kernel thread work has stopped".into()));
+                }
+                None
+            }
+        }
+    }
+
+    fn halt(&mut self, h: Halt) {
+        if !self.done {
+            self.done = true;
+            (self.k.halt)(h);
+        }
+    }
+}
