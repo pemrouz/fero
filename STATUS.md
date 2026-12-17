@@ -212,6 +212,7 @@ The one ledger for v5: where things stand, what is next, the open bugs and the d
    - **The laptop's script, part 1, is built** (2026-12-17; SHELL 5.5, "Part 1 as built"): `perf/laptop/run.sh setup`, then `part1`, in WSL2 on the laptop (about 6 hours, unattended; [perf/laptop/README.md](perf/laptop/README.md)). It waits only on the laptop being free. Part 2, fero's own pins, comes with the rest of H11, after H9.
    - **The packed install's core is built** (2026-12-17; SHELL 2.13): `node tools/pack.mjs --test` ends `ok pack`. H10 still owes the entry and the example's check in the installed package (after H9) and the addon inside (after H8).
    - **The laptop's script, part 2's first pins, is built** (2026-12-17; SHELL 5.5): `perf/laptop/run.sh part2` after part 1, about two hours. The rest of part 2 (PERF-08, PERF-09, PERF-11 and the rows on the real server) comes with H11 after H6 to H9.
+   - **The server pins run on `bare` and `load`** (2026-12-17; SHELL 5.5, "The server pins"): `perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer`, three servers on loopback with both leaders on server 1, on the cloud box or in the laptop's `part2` (three runs a pin, after the time to change). Until H7 each reading is recorded, never judged. For it `load` gained its pins' options, `bare` `FERO_BARE_LEAD` and `FERO_BARE_ASKS` (each ask timed in the link threads, `io::timing`), and the kernel's test transfer a form for every group. PERF-11 waits on `load`'s subscriber; RT1 on H7; TLS on `tls-timing`; the addon's rows on H8 and H9.
 
 ## Decided by the builder
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built" and "Part 2's first pins"). The owner runs it inside WSL2
+# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built", "Part 2's first pins" and "The server pins"). The owner runs it inside WSL2
 # (Ubuntu 24.04) on the laptop, from a clone of fero on WSL2's own disk; README.md beside it says
 # how, in plain words.
 #
@@ -8,10 +8,12 @@
 #                                   start goes on from the step that stopped
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
 #   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
-#                                   change, then the sheet; a second start goes on as part1's does
-#   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change; the table's other rows
-#                                   (perf08 perf08-load perf09 perf11 p4-real kernel-step no-lock line
-#                                   reads rt1 tls) stop at once, naming the steps they wait on
+#                                   change, the server pins, then the sheet; a second start goes on
+#                                   as part1's does
+#   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
+#                                   perf09-writer (no-lock is read from the server pins' runs); the
+#                                   table's other rows (perf11 p4-real kernel-step line reads rt1 tls)
+#                                   stop at once, naming the steps they wait on
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -284,7 +286,7 @@ p4() {
 # Each rival runs alone: no other server of the rivals, and no fero server.
 alone() {
   others=$(pgrep -a -x 'redis-server|nats-server|etcd' || true)
-  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)|node .*world/run\.ts|kernel-vs-best/run\.sh|release/kernel-vs-best( |$)' || true)"
+  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)|/release/load( |$)|perf/pins/run\.sh|node .*world/run\.ts|kernel-vs-best/run\.sh|release/kernel-vs-best( |$)' || true)"
   [ -z "$others" ] || die "another server or bench is running; stop it and start again:
 $others"
 }
@@ -444,6 +446,25 @@ change() {
   mark change
 }
 
+# The server pins (5.5, "The server pins"): perf/pins/run.sh, three runs a pin, each after the full
+# idle check; io's binaries built first, untimed, so each run's own build is a no-op.
+pins() {
+  pin=$1
+  d=$OUT/pins
+  mkdir -p "$d"
+  say "the server pins: io's binaries built first, untimed"
+  cargo build -q --release -p io --bins
+  for n in 1 2 3; do
+    marked "pins.$pin-$n" && continue
+    rm -rf "$SP/pins-work"
+    timed "pins-$pin-$n" "$d/$pin-$n.txt" env PINS_DIR="$SP/pins-work" sh "$ROOT/perf/pins/run.sh" "$pin"
+    rm -rf "$SP/pins-work"
+    tail -n 1 "$d/$pin-$n.txt.part" | grep -q '^ended ' || die "$pin's run $n did not end (exit $rc): see $d/$pin-$n.txt.part"
+    mv "$d/$pin-$n.txt.part" "$d/$pin-$n.txt"
+    mark "pins.$pin-$n"
+  done
+}
+
 # The table's other rows: each waits on a step of 1b (spec/SHELL.md 6).
 waits() { die "$1 is not built yet: it waits on $2 (spec/SHELL.md 5.5, part 2's table; 6)"; }
 
@@ -469,13 +490,11 @@ step() {
     e62) e62 ;;
     pk) pk ;;
     change) change ;;
-    perf08) waits PERF-08 "the bare server and load (H6), the recorder in the shell (H7)" ;;
-    perf08-load) waits "commit latency under load" "the bare server and load (H6), the recorder in the shell (H7)" ;;
-    perf09) waits PERF-09 "the bare server and load (H6), the recorder in the shell (H7)" ;;
-    perf11) waits PERF-11 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    perf08 | perf08-load | perf09 | perf09-writer) pins "$1" ;;
+    perf11) waits PERF-11 "load's subscriber (64 SUB links) and flow's encode count from bare (H11), the recorder in the shell (H7)" ;;
     p4-real) waits "P4's batch line in the real server" "the addon (H8) and the example (H9)" ;;
     kernel-step) waits "the kernel step at p99" "the addon (H8): the main thread's reads" ;;
-    no-lock) waits "no lock, no wait" "the threads wired (H6)" ;;
+    no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     line) waits "the line, counted" "the addon (H8)" ;;
     reads) waits "reads" "the addon (H8)" ;;
     rt1) waits RT1 "the bare server and load (H6), the recorder in the shell (H7)" ;;
@@ -498,13 +517,13 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change sheet; do step $s; done ;;
-  test01 | e62 | pk | change)
+    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer sheet; do step $s; done ;;
+  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer)
     ready
     part1_ended
     rm -f "$OUT/stopped"
     step "$1" ;;
-  perf08 | perf08-load | perf09 | perf11 | p4-real | kernel-step | no-lock | line | reads | rt1 | tls)
+  perf11 | p4-real | kernel-step | no-lock | line | reads | rt1 | tls)
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;

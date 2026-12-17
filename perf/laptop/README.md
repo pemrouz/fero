@@ -5,7 +5,7 @@ The scripts the owner runs on their laptop for slice 1b's timed checks ([spec/SH
 The sheet has two parts:
 
 - **Part 1**, built now, needs nothing from slice 1b's code. It measures the laptop's **floors** (how fast its disk flushes and how fast a loopback round trip is, which give **C**, the floor PERF-08's bar is written against), runs the **P4** probe again on the laptop, and records the **rivals**: Redis, NATS, Kafka and etcd, each measured with its own experiment's scripts from the `design` branch. Nothing in part 1 is judged by the script; P4's verdict is read as its probe sheet wrote it.
-- **Part 2**, fero's own pins. Four of them need nothing new, so they are built now: **TEST-01** (how fast the test world runs a seed), **E-62** (how fast the client reads and makes a version's text), **PK1 to PK6** (the core's step against best, the fastest form the probes found) and **the time to change** (from a one-line rule edit to 200 seeds run again). The other rows of part 2's table wait on the real server and its add-on, and come with the rest of step H11. Part 2 runs only after part 1 has ended, since part 1 comes first.
+- **Part 2**, fero's own pins. Four of them need nothing new, so they are built now: **TEST-01** (how fast the test world runs a seed), **E-62** (how fast the client reads and makes a version's text), **PK1 to PK6** (the core's step against best, the fastest form the probes found) and **the time to change** (from a one-line rule edit to 200 seeds run again). Four more time the real server, three of them on one machine with `perf/pins/run.sh`: **PERF-08** (how long one write takes inside the server it lands on), **the commit latency under load**, and **PERF-09** with its per-writer half (how many writes a second the server commits). Until the recorder runs in the server (step H7) these four are recorded, never judged. The other rows of part 2's table wait on the server's add-on and the first example, and come with the rest of step H11. Part 2 runs only after part 1 has ended, since part 1 comes first.
 
 ## Before you start
 
@@ -25,7 +25,7 @@ sh ~/fero/perf/laptop/run.sh part1                          # about 6 hours; lea
 
 `setup` asks for your Ubuntu password once, to install Ubuntu's own packages (fio, Redis 7.0.15, Java 21, Go, Python, a C compiler). Everything else goes into `~/fero-laptop`: Node.js, Rust, the rivals' programs and every result. Deleting that folder takes it all away again.
 
-Once `part1` has ended, part 2's first pins (about two hours; leave it running too):
+Once `part1` has ended, part 2 (about three hours; leave it running too):
 
 ```sh
 sh ~/fero/perf/laptop/run.sh part2
@@ -57,8 +57,12 @@ SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh s
 | `e62` | Part 2. E-62: the client's version-text bench, once | about 5 minutes |
 | `pk` | Part 2. PK1 to PK6: `perf/kernel-vs-best/run.sh` six times, as built and with link-time optimisation in turn, each way built first | about 40 minutes |
 | `change` | Part 2. The time to change: probe P3, unchanged | about 30 minutes |
+| `perf08` | Part 2. PERF-08: three servers, both leaders on server 1, one client writing one write a millisecond for 60 s; each write's time inside server 1. Three runs | about 10 minutes |
+| `perf08-load` | Part 2. The same, with 64 clients at 50,000 writes a second in all. Three runs | about 10 minutes |
+| `perf09` | Part 2. PERF-09: 64 clients, each with 256 writes in flight, for 15 s, after a million rows are written once. Three runs | about 10 minutes |
+| `perf09-writer` | Part 2. PERF-09's per-writer half: one client with 4,096 writes in flight. Three runs | about 10 minutes |
 
-The times are guesses. Part 2's other rows (`perf08`, `perf09`, `perf11` and the rest) are steps that stop at once and say which step of the build they wait on. Each rival runs alone: the script stops if another server is already running.
+The times are guesses. "No lock, no wait" is read from the server runs' own counts, so `no-lock` runs nothing. Part 2's other rows (`perf11` and the rest) are steps that stop at once and say which step of the build they wait on. Each rival runs alone: the script stops if another server is already running.
 
 ## How it checks that the laptop is idle
 

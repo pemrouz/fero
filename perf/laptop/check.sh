@@ -129,8 +129,39 @@ for n in 1 2 3; do
   cp "$LAP/../kernel-vs-best/results/b11-$n.txt" "$fake/pk/built-$n.txt"
   cp "$LAP/../kernel-vs-best/results/b11-lto-$n.txt" "$fake/pk/lto-$n.txt"
 done
+# The server pins: three runs of each in the runner's own lines, and C from part 1's floors.
+mkdir -p "$fake/pins" "$fake/floors"
+echo '{"C_us": 739.6, "C_plus_half_ms": 1.24}' > "$fake/floors/C.json"
+for n in 1 2 3; do
+  for pin in perf08 perf08-load perf09 perf09-writer; do
+    {
+      echo "pin $pin"
+      echo "before the recorder: recorded, never judged"
+      echo "server 0: stopped true blocks 0 pauses 0/0/0"
+      echo "server 1: stopped true blocks $((n - 1)) pauses 0/$n/0"
+      echo "server 2: stopped true blocks 0 pauses 0/0/0"
+      case $pin in
+        perf08*) echo "$pin: 5540 writes timed at server 1; p50 59$n us, p99 ${n}128 us, max 1209$n us" ;;
+      esac
+      case $pin in
+        perf08-load) echo "perf08-load: answered 62580 over seconds 5 to 65, 625$n a second, from 64 of 64 sessions" ;;
+        perf09) echo "perf09: answered 1933184 over seconds 3 to 13, 19331$n a second, from 64 of 64 sessions"
+          echo "held: none; each session reached 256 in flight each second" ;;
+        perf09-writer) echo "perf09-writer: answered 1428608 over seconds 3 to 13, 14286$n a second, from 1 of 1 sessions"
+          echo "held: 1 sessions below 4096 in flight in some second; the growth rule applies before a reading is kept" ;;
+      esac
+      echo "ended 2026-12-17T21:00:16Z, load 1.73 0.81 0.67"
+    } > "$fake/pins/$pin-$n.txt"
+  done
+done
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
 for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | 9.2 ms |' \
+  '| 2 (middle) | 5540 | 0.592 ms | 2.128 ms | 12.092 ms |' \
+  'The middle p99 is 2.128 ms against C + 0.5 ms = 1.240 ms: over. Not judged: before the recorder (H7).' \
+  '| 2 (middle) | 5540 | 0.592 ms | 2.128 ms | 12.092 ms | 6252 |' \
+  'The middle is 193312 a second against 500000: misses. Not judged: before the recorder (H7).' \
+  'The middle is 142862 a second against 2000000: misses. A session was held below its window' \
+  '36 lines, blocks 12 in all. Pauses (journal/links/reader) recorded: 0/0/0, 0/1/0, 0/2/0, 0/3/0.' \
   '200 seeds in 1100 ms against 1,000 ms, misses; p99 4.2 ms against 5 ms, holds' \
   '| PK1 at 1 writer | 2.361 (over), 2.253 (over), 2.252 (over) | 2.253 over |' '| PK8 words minus bytes | 25.5, 21.8, 22.8 | 22.8 holds |' \
   "Part 2's rows that wait"; do
@@ -140,4 +171,4 @@ rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2 and the server pins"
