@@ -171,11 +171,12 @@ impl Inbound {
     }
 
     /// Cuts the next whole frame by its length, the cap read from the
-    /// header before the body.
+    /// header before the body, once the header's 12 bytes are all there
+    /// (SHELL 2.7; 2.2, "H6's review fixes").
     fn cut(&mut self) -> Result<Option<Vec<u8>>, Why> {
         let have = &self.buf[self.start..];
-        let Some(field) = have.get(4..8) else { return Ok(None) };
-        let len = u32::from_le_bytes([field[0], field[1], field[2], field[3]]);
+        let Some(head) = have.get(..wire::num::ix(HEAD)) else { return Ok(None) };
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         // `links.4`: a frame is at most 2^22 bytes of body, read from its
         // length before its body. Off, no cap.
         if len > rule!("links.4", CAP, off = u32::MAX) {

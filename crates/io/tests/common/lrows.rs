@@ -43,6 +43,7 @@ pub const LINK_ROWS: &[(&str, Row)] = &[
     ("a_peer_of_another_project_is_refused", a_peer_of_another_project_is_refused),
     ("a_frame_that_does_not_read_closes_bad_shape", a_frame_that_does_not_read_closes_bad_shape),
     ("a_frame_past_the_cap_closes_before_its_body", a_frame_past_the_cap_closes_before_its_body),
+    ("a_frame_is_cut_only_once_its_header_is_whole", a_frame_is_cut_only_once_its_header_is_whole),
     ("a_batch_past_its_cap_closes_too_large", a_batch_past_its_cap_closes_too_large),
     ("an_ask_in_a_long_form_goes_on_written_again", an_ask_in_a_long_form_goes_on_written_again),
     ("raft_numbers_past_the_bound_close_bad_shape", raft_numbers_past_the_bound_close_bad_shape),
@@ -336,6 +337,28 @@ fn a_frame_past_the_cap_closes_before_its_body() -> Result<(), String> {
     at_cap.extend_from_slice(&head);
     let (got, end) = feed(&c, Came::Taken, &at_cap, &[]);
     check!(got.len() == 1 && end.is_none(), "a frame at the cap: {got:?}, {end:?}");
+    Ok(())
+}
+
+/// A frame's length is read only once its header's 12 bytes are there
+/// (SHELL 2.7; 2.2, "H6's review fixes"): a header whose length is past
+/// the cap closes nothing at 8 to 11 bytes, and `too-large` at 12.
+fn a_frame_is_cut_only_once_its_header_is_whole() -> Result<(), String> {
+    let c = three();
+    let hello = frame_of(&[client_hello()]);
+    let mut head = vec![frame::MAGIC, VERSION, 0, 0];
+    put_u32(&mut head, CAP + 1);
+    put_u32(&mut head, 0);
+    for n in 8..12 {
+        let mut bytes = hello.clone();
+        bytes.extend_from_slice(&head[..n]);
+        let (got, end) = feed(&c, Came::Taken, &bytes, &[]);
+        check!(got.len() == 1 && end.is_none(), "{n} bytes of a header: {got:?}, {end:?}");
+    }
+    let mut bytes = hello;
+    bytes.extend_from_slice(&head);
+    let (got, end) = feed(&c, Came::Taken, &bytes, &[]);
+    check!(got.len() == 1 && end == Some(Why::TooLarge), "the whole header: {got:?}, {end:?}");
     Ok(())
 }
 
