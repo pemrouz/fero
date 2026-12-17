@@ -247,6 +247,7 @@ for _ in range(100):
 p4() {
   probe=$ROOT/probes/p4-perf/best
   mkdir -p "$OUT/p4/results"
+  git -C "$ROOT" checkout -q -- probes/p4-perf/best/results    # as committed, whatever a stop left
   DATA_DIR=$SP/data-p4 WORK=$SP/p4-work HEAVY= TIMING="sh $LAP/idle.sh --quick"
   export DATA_DIR WORK HEAVY TIMING
   for s in build check lines reads memory judge; do
@@ -388,6 +389,11 @@ pk() {
   d=$OUT/pk
   mkdir -p "$d"
   bench=$ROOT/perf/kernel-vs-best
+  # Both ways built first, untimed; each run's own build below is then a no-op, there only in case
+  # the tree changed between two sittings, and it too runs before the idle check.
+  say "PK: both ways built first, untimed"
+  (unset CARGO_PROFILE_RELEASE_LTO; CARGO_TARGET_DIR=$SP/target-pk cargo build -q --release --manifest-path "$bench/Cargo.toml")
+  (CARGO_TARGET_DIR=$SP/target-pk-lto CARGO_PROFILE_RELEASE_LTO=fat cargo build -q --release --manifest-path "$bench/Cargo.toml")
   for r in built-1 lto-1 built-2 lto-2 built-3 lto-3; do
     marked "pk.$r" && continue
     # As built is the bench's own profile, so no LTO setting at all; the other way is fat LTO.
@@ -397,7 +403,6 @@ pk() {
       lto-*) CARGO_TARGET_DIR=$SP/target-pk-lto CARGO_PROFILE_RELEASE_LTO=fat && export CARGO_PROFILE_RELEASE_LTO ;;
     esac
     export CARGO_TARGET_DIR
-    say "PK: $r built first, untimed"
     cargo build -q --release --manifest-path "$bench/Cargo.toml"
     timed "pk-$r" "$d/$r.txt" sh "$bench/run.sh"
     unset CARGO_TARGET_DIR CARGO_PROFILE_RELEASE_LTO
@@ -414,6 +419,11 @@ change() {
   probe=$ROOT/probes/p3
   d=$OUT/change
   mkdir -p "$d"
+  # The probe's kept results as committed before the run (a stop by Ctrl-C may have left a laptop
+  # file there), and a stamp, so only files this run writes are taken as the laptop's.
+  git -C "$ROOT" checkout -q -- probes/p3/results
+  rm -f "$d/release.jsonl" "$d/verdict.md"
+  touch "$d/.start"
   git -C "$SP/data-p4" checkout -q "$DATA_P4"
   alone
   stopped
@@ -424,7 +434,7 @@ change() {
     sh "$probe/run.sh" > "$d/run.txt" 2>&1 || rc=$?
   log_stop change
   for f in release.jsonl verdict.md; do
-    if [ -f "$probe/results/$f" ] && ! git -C "$ROOT" diff --quiet -- "probes/p3/results/$f"; then cp "$probe/results/$f" "$d/$f"; fi
+    if [ "$probe/results/$f" -nt "$d/.start" ]; then cp "$probe/results/$f" "$d/$f"; fi
   done
   git -C "$ROOT" checkout -q -- probes/p3/results
   stopped

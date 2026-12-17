@@ -138,16 +138,29 @@ def pk(d):
                 lines[key]['%s-%d' % (way, n)] = (m.group(1), reading(l, bool(b and b.group(2))), bar)
     if not lines:
         return ['(not run)']
-    out = ['| Line | As built, three runs | Middle | With LTO, three runs | Middle | Bar |', '|---|---|---|---|---|---|']
-    for key in order:
+
+    def row(key):
         cells, bar = [], ''
         for way, _ in ways:
             got = [lines[key].get('%s-%d' % (way, n)) for n in (1, 2, 3)]
             got = [g for g in got if g]
             bar = bar or next((g[2] for g in got if g[2]), '')
             cells.append(', '.join(g[1] + ('' if g[0] == 'ok' else ' (over)') for g in got) or '-')
-            cells.append(sorted((g[1] for g in got), key=float)[len(got) // 2] if got else '-')
-        out.append('| %s | %s | %s | %s | %s | %s |' % (key, cells[0], cells[1], cells[2], cells[3], bar))
+            if not got:
+                cells.append('-')
+                continue
+            mid = sorted((g[1] for g in got), key=float)[len(got) // 2]
+            num = re.match(r'[\d.]+', bar)
+            said = ('holds' if float(mid) <= float(num.group(0)) else 'over') if num else ''
+            cells.append(mid + (' ' + said if said else '') + ('' if len(got) == 3 else ' (%d of 3 runs)' % len(got)))
+        return '| %s | %s | %s | %s | %s | %s |' % (key, cells[0], cells[1], cells[2], cells[3], bar)
+
+    head = ['| Line | As built, three runs | Middle | With LTO, three runs | Middle | Bar |', '|---|---|---|---|---|---|']
+    pks = sorted((k for k in order if re.match(r'PK[1-6] ', k)), key=lambda k: (k[:3], order.index(k)))
+    rest = [k for k in order if k not in pks]
+    out = head + [row(k) for k in pks]
+    if rest:
+        out += ['', 'The bench\'s other lines, recorded:', ''] + head + [row(k) for k in rest]
     out += ['', 'Each run\'s last line: ' + '; '.join('%s: `%s`' % (k, v) for k, v in sorted(ends.items())), '']
     return out
 
@@ -197,7 +210,7 @@ def main(d):
         out += ['## E-62, a version\'s text (part 2)', warn, 'The bench\'s own lines, each the middle round of nine; judged by its last line.', '',
                 '```', (e62 or '(not run)').strip(), '```', '']
         out += ['## PK1 to PK6, the kernel against best (part 2)', warn,
-                'Six runs of `perf/kernel-vs-best/run.sh`, as built and with link-time optimisation in turn. Each number is the line\'s median, in the unit of its bar (ns, or the kernel over best); "(over)" marks a run where it went over its bar. PK1 and PK2 are read before the kernel\'s cuts, so recorded (owed by 1b\'s end); PK3 to PK6 judged on the middle of three.', '']
+                'Six runs of `perf/kernel-vs-best/run.sh`, as built and with link-time optimisation in turn. Each number is the line\'s median, in the unit of its bar (ns, or the kernel over best); "(over)" marks a run where it went over its bar, and each middle says whether it holds its bar. PK1 and PK2 are read before the kernel\'s cuts, so recorded (owed by 1b\'s end); PK3 to PK6 judged on the middle of three.', '']
         out += pk(os.path.join(d, 'pk'))
         out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).', '',
                 (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), '']
