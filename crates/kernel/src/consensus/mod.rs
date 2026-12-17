@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use raft::{Error, RawNode, StateType};
+use rule::rule;
 use wire::num::{ix, len64};
 use wire::tape::Group;
 
@@ -1046,10 +1047,15 @@ impl Drive {
         let before = self.next;
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
         if let Some(first) = m.entries.first().map(pb::Entry::get_index) {
-            if first <= c.log.last() {
-                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from: first } });
+            // `journal.7`: a follower writes the cut row before the entries
+            // that replace its tail (spec/SHELL.md 2.5, "H3's review
+            // fixes"). Off, it goes after them.
+            let cut = (first <= c.log.last()).then_some(first);
+            let early = rule!("journal.7", true, off = false);
+            if let Some(from) = cut.filter(|_| early) {
+                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
                 self.next += 1;
-                self.said.push((key, Said::Cut { from: first }));
+                self.said.push((key, Said::Cut { from }));
             }
             for e in &m.entries {
                 // The row's own bytes, copied from the entry's handle: a row
@@ -1059,6 +1065,11 @@ impl Drive {
                 let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
+            }
+            if let Some(from) = cut.filter(|_| !early) {
+                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from } });
+                self.next += 1;
+                self.said.push((key, Said::Cut { from }));
             }
             c.log.append(&m.entries);
             if c.proposed {

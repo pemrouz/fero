@@ -609,6 +609,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // 1 MiB, so it is pinned as turning no table red, and bites in a
     // switched copy of `tests/raft_door.rs` instead (rows D27 to D29).
     let unfilled: [&str; 1] = ["links.4"];
+    // `journal.7`'s marker at Node's storage append (spec/SHELL.md 5.1, as
+    // built at H4c): no table of the simulator's drives Node's own Raft, so
+    // it is pinned as turning no table red, and bites in a switched copy
+    // of `tests/raft_door.rs` instead (row D26).
+    let unstored: [&str; 1] = ["journal.7"];
     let pinned: [(&str, &[&str]); 36] = [
         (
             "batch-checksum.1",
@@ -971,10 +976,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ids.sort();
     ids.dedup();
     let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
-    named.extend(node_only.iter().chain(&unfed).chain(&unfilled).map(|id| (*id).to_string()));
+    named.extend(node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored).map(|id| (*id).to_string()));
     named.sort();
     assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
-    for id in node_only.iter().chain(&unfed).chain(&unfilled) {
+    for id in node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored) {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(1), "{out}");
         assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 37\n")), "{id}: {out}");

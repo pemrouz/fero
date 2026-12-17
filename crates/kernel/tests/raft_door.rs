@@ -1672,6 +1672,13 @@ fn d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail() {
     assert_eq!(t.rows(), (vec![cut, entry(c + 1, 2, 2), hard(c + 2, 2, 0, 1)], true));
 }
 
+/// D26's bite: with `journal.7` off the cut row goes after the entries.
+#[cfg(feature = "switch")]
+#[test]
+fn d26_journal_7_off_bites() {
+    bites("journal.7", "d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail");
+}
+
 // D27 to D29: the leader's seal at 1 MiB (`links.4`'s batch half;
 // spec/SHELL.md 2.6, "Before H4c's switch"; SHAPES question 27).
 
