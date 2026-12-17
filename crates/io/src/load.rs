@@ -313,8 +313,7 @@ impl Load {
                 continue;
             }
             if clock::steady_ns() >= self.hold {
-                let more = !stopping && self.next <= writes;
-                self.send(more);
+                self.send(if stopping { 0 } else { writes });
             }
             self.read()?;
         }
@@ -362,9 +361,9 @@ impl Load {
     }
 
     /// Sends every write to go again, then new writes up to the window
-    /// when `more`, in frames of at most `frame` asks.
-    fn send(&mut self, more: bool) {
-        for f in self.frames(more) {
+    /// and up to write `upto`, in frames of at most `frame` asks.
+    fn send(&mut self, upto: u64) {
+        for f in self.frames(upto) {
             let ok = self.link.as_mut().is_some_and(|s| s.write_all(&f).is_ok());
             if !ok {
                 self.next_server();
@@ -374,9 +373,10 @@ impl Load {
     }
 
     /// The frames [`Load::send`] writes: every write to go again, then new
-    /// writes up to the window when `more`; a fill's writes only until the
-    /// fill is answered, then timed ones, held by the rate and the marks.
-    fn frames(&mut self, more: bool) -> Vec<Vec<u8>> {
+    /// writes up to the window and up to write `upto`; a fill's writes
+    /// only until the fill is answered, then timed ones, held by the rate
+    /// and the marks.
+    fn frames(&mut self, upto: u64) -> Vec<Vec<u8>> {
         let cap = if self.o.frame == 0 { usize::MAX } else { self.o.frame };
         let again: Vec<u64> = self.pending.iter().filter(|(_, p)| p.ask.is_none()).map(|(n, _)| *n).collect();
         let mut out = Vec::new();
@@ -414,7 +414,7 @@ impl Load {
         };
         let window = if filling { FILL_WINDOW.max(self.o.window) } else { self.o.window };
         let marked = !filling && clock::steady_ns() < self.mark_at;
-        while more
+        while self.next <= upto
             && !marked
             && self.pending.len() < window
             && self.next <= allowed
@@ -650,17 +650,20 @@ mod tests {
             o.window = 8;
             o.frame = 3;
         });
-        let f = l.frames(true);
+        let f = l.frames(u64::MAX);
         assert_eq!(asks(&f), vec![3, 3, 2]);
         assert_eq!(l.pending.len(), 8);
         // Every write goes again, in frames under the same cap.
         for p in l.pending.values_mut() {
             p.ask = None;
         }
-        assert_eq!(asks(&l.frames(false)), vec![3, 3, 2]);
+        assert_eq!(asks(&l.frames(0)), vec![3, 3, 2]);
+        let mut few = load(|o| o.window = 8);
+        assert_eq!(asks(&few.frames(5)), vec![5], "no write past the count asked for");
+        assert_eq!(few.next, 6);
         let mut whole = load(|o| o.window = 8);
-        assert_eq!(asks(&whole.frames(true)), vec![8], "no cap: one frame");
-        assert!(whole.frames(true).is_empty(), "the window full: nothing to send");
+        assert_eq!(asks(&whole.frames(u64::MAX)), vec![8], "no cap: one frame");
+        assert!(whole.frames(u64::MAX).is_empty(), "the window full: nothing to send");
     }
 
     #[test]
@@ -671,26 +674,26 @@ mod tests {
             o.marks = 1_000_000;
         });
         assert!(!l.shown().filled.load(Ordering::Acquire));
-        assert_eq!(asks(&l.frames(true)), vec![FILL_WINDOW], "the fill's window, the window of 1 aside");
+        assert_eq!(asks(&l.frames(u64::MAX)), vec![FILL_WINDOW], "the fill's window, the window of 1 aside");
         let mut small = load(|o| {
             o.rows = 10;
             o.fill = true;
         });
-        assert_eq!(asks(&small.frames(true)), vec![10], "no timed write while the fill is open");
-        assert!(small.frames(true).is_empty());
+        assert_eq!(asks(&small.frames(u64::MAX)), vec![10], "no timed write while the fill is open");
+        assert!(small.frames(u64::MAX).is_empty());
         // The fill answered: the first timed write goes, then no other
         // until its answer and the next mark.
         l.pending.clear();
         l.fill_left = 0;
         l.next = 301;
-        assert_eq!(asks(&l.frames(true)), vec![1]);
+        assert_eq!(asks(&l.frames(u64::MAX)), vec![1]);
         assert_eq!(l.mark_at, u64::MAX);
         l.pending.clear();
-        assert!(l.frames(true).is_empty(), "held until the answer names the next mark");
+        assert!(l.frames(u64::MAX).is_empty(), "held until the answer names the next mark");
         l.mark_at = clock::steady_ns() + 60_000_000_000;
-        assert!(l.frames(true).is_empty(), "held until the mark");
+        assert!(l.frames(u64::MAX).is_empty(), "held until the mark");
         l.mark_at = 0;
-        assert_eq!(asks(&l.frames(true)), vec![1]);
+        assert_eq!(asks(&l.frames(u64::MAX)), vec![1]);
         let none = load(|o| o.rows = 10);
         assert!(none.shown().filled.load(Ordering::Acquire), "no fill: filled at once");
     }
