@@ -273,6 +273,17 @@ impl Tape {
             }
             d.fold(&[u8::from(out.flush)]);
         }
+        // And the read-backs asked, only when there are any.
+        if !out.backs.is_empty() {
+            d.fold_u64(len64(&out.backs));
+            for b in &out.backs {
+                d.fold(&b.group.resource);
+                d.fold(&b.group.group.to_le_bytes());
+                d.fold(&b.voter.to_le_bytes());
+                d.fold_u64(b.first);
+                d.fold_u64(b.last);
+            }
+        }
         self.inputs += 1;
         if self.inputs.is_multiple_of(u64::from(self.every)) {
             self.put_digest();

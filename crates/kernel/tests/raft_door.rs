@@ -708,18 +708,23 @@ fn part0() -> String {
 
 /// A client's write of 1 to `[part0, "r"]`, ask 1, number 1 of stream 5.
 fn write() -> Vec<u8> {
+    write_n(1)
+}
+
+/// The same, ask `n`, number `n`.
+fn write_n(n: u64) -> Vec<u8> {
     let head = AskHead {
-        ask: 1,
+        ask: n,
         kind: AskKind::Write,
         resource: id(),
         check: None,
         stream: 5,
-        number: 1,
+        number: n,
         floor: 0,
         copy: 0,
-        call_id: 1,
+        call_id: n,
         time_left: 1_000,
-        before: 0,
+        before: n - 1,
         stage: 0,
         path: NO_PATH,
         count: 1,
@@ -790,7 +795,12 @@ const MOVED: u8 = 141;
 /// A client's write on client link `link`, as one frame: the answers it
 /// got in the same step, each its ask, its code and the server it names.
 fn client_write(t: &mut T, link: u32) -> Vec<(u64, u8, Option<String>)> {
-    assert_eq!(t.frame(link, &write()), []);
+    client_write_n(t, link, 1)
+}
+
+/// The same, ask and number `n`.
+fn client_write_n(t: &mut T, link: u32, n: u64) -> Vec<(u64, u8, Option<String>)> {
+    assert_eq!(t.frame(link, &write_n(n)), []);
     let mut answers = Vec::new();
     for (l, f) in &t.out.frames {
         if *l != link {
@@ -933,4 +943,111 @@ fn d14_a_raft_tick_is_the_dial_s_length() {
     }
     let first = first.expect("a pre-vote");
     assert!((500..1_000).contains(&first), "the first pre-vote at {first} ms");
+}
+
+// D15: the floor and a read-back.
+
+/// An answer to entries, refused: the receiver holds nothing past
+/// `hint`, of `hint_term`.
+fn refused(from: u64, to: u64, term: u64, index: u64, hint: (u64, u64)) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = Appended {
+        head: head(from, to, term),
+        index,
+        hint_index: hint.0,
+        hint_term: hint.1,
+        kind: Kind::Entries,
+        refused: true,
+        context: None,
+    };
+    rv::put_appended(&mut m, &a).unwrap();
+    m
+}
+
+/// A heartbeat's answer.
+fn beat_answer(from: u64, to: u64, term: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = Appended {
+        head: head(from, to, term),
+        index: 0,
+        hint_index: 0,
+        hint_term: 0,
+        kind: Kind::Heartbeat,
+        refused: false,
+        context: None,
+    };
+    rv::put_appended(&mut m, &a).unwrap();
+    m
+}
+
+/// D15: with the memory cap at 0 the floor is the applied index, above a
+/// voter that is down. When the voter comes back below the floor, the
+/// leader asks a read-back from the journal, one at a time; its entries go
+/// in below the floor, pinned, are sent on the voter's next answer, and
+/// are let go once the voter's match passes them.
+#[test]
+fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    let mut rows: BTreeMap<u64, Row> = BTreeMap::new();
+    let keep = |t: &T, rows: &mut BTreeMap<u64, Row>| {
+        for r in &t.out.rows {
+            rows.insert(r.chain, r.clone());
+        }
+    };
+    keep(&t, &mut rows);
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    keep(&t, &mut rows);
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=2 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        keep(&t, &mut rows);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+        keep(&t, &mut rows);
+    }
+    // The other voter took index 1 only and is down: the floor is 3.
+    t.tick(ms + 1);
+    assert_eq!(t.node.kept(1, 0), Some((4, 3)));
+    assert_eq!(t.out.backs, []);
+    // It comes back holding index 1 alone: what it lacks is below the
+    // floor, so nothing is sent; at the next tick a read-back is asked.
+    let s = t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 3, (1, 1)));
+    assert!(!s.iter().any(|(l, v)| *l == TO_OTHER && matches!(v, V::Append { kind: Kind::Entries, .. })), "{s:?}");
+    t.tick(ms + 2);
+    assert_eq!(t.out.backs, [kernel::Back { group: g0(), voter: 2, first: 1, last: 3 }]);
+    t.tick(ms + 3);
+    assert_eq!(t.out.backs, [], "one read-back at a time a voter");
+    // The journal's answer: entries 1 to 3, each with its row.
+    let mut held: Vec<(u64, u64, Vec<u8>, u64)> = Vec::new();
+    for r in rows.values() {
+        if let RowBody::Entry { index, term, batch } = &r.body {
+            held.push((*index, *term, batch.clone(), r.chain));
+        }
+    }
+    assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2, 3]);
+    let entries: Vec<kernel::Entry<'_>> =
+        held.iter().map(|h| kernel::Entry { index: h.0, term: h.1, data: &h.2 }).collect();
+    let chains: Vec<u64> = held.iter().map(|h| h.3).collect();
+    t.step(NodeIn::Back { group: g0(), first: 1, entries: &entries, chains: &chains });
+    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "below the floor, pinned");
+    // Its next answer brings what it lacks.
+    let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+    let sent = V::Append {
+        from: ME_ID,
+        to: OTHER_ID,
+        term: 1,
+        prev: (1, 1),
+        commit: 3,
+        kind: Kind::Entries,
+        entries: vec![(2, 1), (3, 1)],
+    };
+    assert!(s.contains(&(TO_OTHER, sent)), "{s:?}");
+    t.tick(ms + 4);
+    assert_eq!(t.node.kept(1, 0), Some((2, 3)), "pinned until taken");
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 3));
+    t.tick(ms + 5);
+    assert_eq!(t.node.kept(1, 0), Some((4, 3)), "let go once taken");
 }

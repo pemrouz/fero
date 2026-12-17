@@ -2031,6 +2031,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::LinkUp { .. } => 9,
         NodeIn::LinkDown { .. } => 10,
         NodeIn::Durable { .. } => 4,
+        NodeIn::Back { .. } => 21,
         NodeIn::Raft { .. } => 18,
         NodeIn::Sent { .. } => 20,
         NodeIn::Log { .. } => 21,

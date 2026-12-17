@@ -53,6 +53,10 @@ pub struct Dials {
     pub inflight_bytes: u64,
     /// The most bytes of entries not yet committed.
     pub uncommitted: u64,
+    /// The most bytes of batches a copy keeps in memory above its floor:
+    /// past it the floor rises above the slowest voter's match, never
+    /// above the applied index.
+    pub memory_cap: u64,
     /// How long a member link may go with no frame before Node sends it a
     /// `PING`, in milliseconds (`link-pings.1`).
     pub ping_ms: u64,
@@ -75,6 +79,7 @@ impl Default for Dials {
             committed_per_ready: 64 << 10,
             inflight_bytes: 8 << 20,
             uncommitted: 16 << 20,
+            memory_cap: 64 << 20,
             ping_ms: 100,
             ping_most_ms: 1_000,
             first_chain: 1,
@@ -137,6 +142,29 @@ pub enum RowBody {
     },
 }
 
+/// A read-back Node asks of the journal (spec/SHELL.md 2.6, as built at
+/// H4b): the entries of a group from `first` to `last`, for a voter that
+/// waits on entries below the floor. Of the first, only its term is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Back {
+    /// The group.
+    pub group: Group,
+    /// The voter that waits, by its server number.
+    pub voter: u32,
+    /// The first index to read: the voter's next index less one.
+    pub first: u64,
+    /// The last: the floor.
+    pub last: u64,
+}
+
+/// A read-back for one voter: asked and not answered, or answered and its
+/// entries held below the floor until the voter's match passes `last`.
+#[derive(Clone, Copy, Debug)]
+struct Pin {
+    first: u64,
+    last: u64,
+}
+
 /// An entry a copy hands Node, owned: its index, its term and its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Owned {
@@ -187,6 +215,11 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
+    /// While it leads: each voter's last match index, kept while the
+    /// voter is down, by Raft id.
+    matches: BTreeMap<u64, u64>,
+    /// Its read-backs, by the voter's Raft id: at most one a voter.
+    pins: BTreeMap<u64, Pin>,
 }
 
 /// An answer that waits for the durable mark.
@@ -235,6 +268,8 @@ pub(crate) struct Drive {
     applied: Vec<(Key, pb::Message)>,
     /// What went on each member link, for the pings.
     pub(crate) pings: ping::Pings,
+    /// The read-backs asked since Node last took them.
+    pub(crate) backs: Vec<Back>,
 }
 
 /// FNV-1a 64 over `bytes`, from `h`.
@@ -274,6 +309,7 @@ impl Drive {
             flush: false,
             applied: Vec::new(),
             pings: ping::Pings::default(),
+            backs: Vec::new(),
         }
     }
 
@@ -334,7 +370,17 @@ impl Drive {
             // the judge seeing it.
             c.disable_proposal_forwarding = true;
             let node = RawNode::new(c).expect("kernel: a copy's settings are valid");
-            let copy = Copy { node, log, lt: None, known: (0, None), commit: 0, applied: 0, proposed: false };
+            let copy = Copy {
+                node,
+                log,
+                lt: None,
+                known: (0, None),
+                commit: 0,
+                applied: 0,
+                proposed: false,
+                matches: BTreeMap::new(),
+                pins: BTreeMap::new(),
+            };
             self.copies.insert(key, copy);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
             self.said.push((key, Said::Committed { index: 0 }));
@@ -372,6 +418,101 @@ impl Drive {
             }
             self.drain(key);
         }
+        self.floors();
+    }
+
+    /// At a tick, each copy's floor, and the read-backs its voters wait on
+    /// (spec/SHELL.md 2.6, "The log in memory" and "Read-backs").
+    ///
+    /// The floor is the lowest of the copy's applied index and, on a
+    /// leader, each voter's match (a voter that is down keeps its last).
+    /// Past the memory cap it rises above the slowest match, never above
+    /// the applied index nor over a pinned read-back. A leader asks a
+    /// read-back for each voter whose next index less one is below the
+    /// floor, one at a time a voter; a read-back is let go once the
+    /// voter's match passes its last index, or when the copy stops
+    /// leading.
+    fn floors(&mut self) {
+        let me = self.id();
+        let cap = self.dials.memory_cap;
+        let keys: Vec<Key> = self.copies.keys().copied().collect();
+        for key in keys {
+            let Some(c) = self.copies.get_mut(&key) else { continue };
+            let applied = c.node.basic_status().applied;
+            let mut progress = Vec::new();
+            if c.lt.is_some() {
+                c.node.with_progress(|id, _, pr| {
+                    if id != me {
+                        progress.push((id, pr.match_, pr.next));
+                    }
+                });
+            } else {
+                c.matches.clear();
+                c.pins.clear();
+            }
+            for &(id, m, _) in &progress {
+                let kept = c.matches.entry(id).or_insert(m);
+                *kept = (*kept).max(m);
+                if c.pins.get(&id).is_some_and(|p| m >= p.last) {
+                    c.pins.remove(&id);
+                }
+            }
+            let pinned = c.pins.values().map(|p| p.first).min().unwrap_or(u64::MAX);
+            let slowest = c.matches.values().copied().min().unwrap_or(u64::MAX);
+            let mut floor = applied.min(slowest).min(pinned).max(c.log.first() - 1);
+            let top = applied.min(pinned);
+            let mut kept = c.log.bytes();
+            let at = c.log.first();
+            for i in at..=floor {
+                kept -= c.log.bytes_at(i);
+            }
+            while floor < top && kept > cap {
+                floor += 1;
+                kept -= c.log.bytes_at(floor);
+            }
+            c.log.raise(floor);
+            let floor = c.log.first() - 1;
+            for &(id, _, next) in &progress {
+                if next.saturating_sub(1) < floor && !c.pins.contains_key(&id) {
+                    let first = next.saturating_sub(1);
+                    c.pins.insert(id, Pin { first, last: floor });
+                    let voter = (0u32..).zip(&self.peers).find(|(_, &p)| p == id).map(|(n, _)| n);
+                    let group = Group { resource: key.0, group: key.1 };
+                    if let Some(voter) = voter {
+                        self.backs.push(Back { group, voter, first, last: floor });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A read-back's answer: the entries of `key` from `first` on, of which
+    /// the first gives only its term. They go below the floor, pinned. An
+    /// answer for a copy that is gone, or that no longer reaches the floor,
+    /// changes nothing.
+    pub(crate) fn back(&mut self, key: Key, first: u64, entries: &[Entry<'_>]) {
+        let Some(c) = self.copies.get_mut(&key) else { return };
+        let Some(head) = entries.first() else { return };
+        let floor = c.log.first() - 1;
+        let last = first + len64(entries) - 1;
+        if head.index != first || first >= floor || last < floor {
+            return;
+        }
+        let es: Vec<pb::Entry> = entries
+            .iter()
+            .map(|e| pb::Entry {
+                term: Some(e.term),
+                index: Some(e.index),
+                r#type: None,
+                data: (!e.data.is_empty()).then(|| e.data.to_vec()),
+            })
+            .collect();
+        c.log.below((first, head.term), &es);
+    }
+
+    /// The first index a copy holds whole, and its last: a view for tests.
+    pub(crate) fn kept(&self, key: Key) -> Option<(u64, u64)> {
+        self.copies.get(&key).map(|c| (c.log.first(), c.log.last()))
     }
 
     /// A batch Node sealed for a group: Raft takes it, or drops it, which

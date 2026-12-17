@@ -24,7 +24,7 @@ use wire::slot::fnv1a64;
 use wire::tape::{Event, Group as TapeGroup};
 
 use crate::chunks::Chunks;
-use crate::consensus::{Consensus, Drive, Row, Said};
+use crate::consensus::{Back, Consensus, Drive, Row, Said};
 use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
@@ -116,6 +116,20 @@ pub enum NodeIn<'a> {
     Durable {
         /// The chain number.
         chain: u64,
+    },
+    /// Tape 21, form 4: a read-back's answer, under `Inside` (spec/SHELL.md
+    /// 2.6, as built at H4b): a group's entries from `first` on, each with
+    /// its bytes and its row's chain number; of the first, only its term is
+    /// kept.
+    Back {
+        /// The group.
+        group: TapeGroup,
+        /// The first entry's index.
+        first: u64,
+        /// The entries, at least one, their indexes rising by one.
+        entries: &'a [Entry<'a>],
+        /// Each entry's row, by its chain number, strictly rising.
+        chains: &'a [u64],
     },
     /// Tape 18: a Raft fact about one group, 1a's stand-in for Raft in Node.
     Raft {
@@ -258,6 +272,8 @@ pub struct NodeOut {
     pub rows: Vec<Row>,
     /// Under `Inside`, whether a row of this step needs a flush.
     pub flush: bool,
+    /// Under `Inside`, the read-backs asked of the journal.
+    pub backs: Vec<Back>,
 }
 
 impl NodeOut {
@@ -271,6 +287,7 @@ impl NodeOut {
         self.wake = false;
         self.rows.clear();
         self.flush = false;
+        self.backs.clear();
     }
 }
 
@@ -567,6 +584,16 @@ impl Node {
                  fault (server/DESIGN.md 2.11)"
             );
         }
+        if let NodeIn::Back { first, entries, chains, .. } = &input {
+            assert!(
+                !entries.is_empty()
+                    && entries.len() == chains.len()
+                    && (*first..).zip(entries.iter()).all(|(i, e)| e.index == i)
+                    && chains.windows(2).all(|w| w[0] < w[1]),
+                "kernel: a read-back whose entries are none, do not follow from its first, or whose chain numbers \
+                 do not rise one each is the caller's fault (spec/SHELL.md 2.6)"
+            );
+        }
         if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
             assert!(
                 cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| u32::from(c.0) < SLOTS),
@@ -629,6 +656,13 @@ impl Node {
                     d.tick(self.now);
                 }
                 self.pings(out);
+            }
+            NodeIn::Back { group, first, entries, .. } => {
+                let d = self
+                    .drive
+                    .as_mut()
+                    .expect("kernel: a read-back under Outside is the caller's fault (spec/SHELL.md 2.6)");
+                d.back((group.resource, group.group), *first, entries);
             }
             NodeIn::Durable { chain } => self
                 .drive
@@ -824,6 +858,7 @@ impl Node {
         }
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
+        out.backs.append(&mut d.backs);
         self.drive = Some(d);
     }
 
@@ -989,6 +1024,14 @@ impl Node {
         &self.faults
     }
 
+    /// Under `Inside`, the first index a group's copy holds whole and its
+    /// last, by the resource's number. A view, for tests.
+    #[must_use]
+    pub fn kept(&self, resource: u64, group: u16) -> Option<(u64, u64)> {
+        let id = self.resources.get(&resource)?.id;
+        self.drive.as_ref()?.kept((id, group))
+    }
+
     /// A group of an open resource, by the resource's number. A view, for
     /// tests and the world's monitors.
     #[must_use]
@@ -1047,6 +1090,11 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Sent { link, count } => tape.put(&Event::Sent { link: *link, count: *count }),
         NodeIn::Tick { steady_ns, wall_ms } => tape.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
         NodeIn::Durable { chain } => tape.put(&Event::Fsync { durable: *chain }),
+        NodeIn::Back { group, first, entries, chains } => {
+            let mut rows = Vec::new();
+            wire::tape::put_chains(&mut rows, chains);
+            tape.put(&Event::Back { group: *group, first: *first, count: wire::num::len64(entries), rows: &rows });
+        }
         NodeIn::Raft { resource, group, fact } => tape.fact(TapeGroup { resource: *resource, group: *group }, fact),
         // `input-recorder.6`: a call over the line is recorded like a
         // frame. Off, it is not recorded.
