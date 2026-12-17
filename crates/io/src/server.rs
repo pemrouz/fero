@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle, Thread};
+use std::time::Duration;
 
 use kernel::{Node, Tape};
 use wire::tape::Header;
@@ -342,7 +343,11 @@ impl Server {
         self.bell.wake();
     }
 
-    /// The answer to the call this thread posted.
+    /// The answer to the call this thread posted. The wait parks 10 ms at
+    /// most at a time: the kernel thread unparks this thread with its
+    /// answer, but a kernel thread that ends (a halt, a fault) leaves a call
+    /// unanswered and wakes no one, and only a look at the queue then sees
+    /// that it has ended.
     ///
     /// # Panics
     /// When the kernel thread has stopped.
@@ -359,7 +364,7 @@ impl Server {
                 spins += 1;
                 std::hint::spin_loop();
             } else {
-                thread::park();
+                thread::park_timeout(Duration::from_millis(10));
             }
         }
     }

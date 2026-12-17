@@ -354,6 +354,30 @@ fn only_the_kernel_threads_panic_unwinds() {
     }
 }
 
+/// A call that waits for its answer when the kernel thread ends is told so:
+/// `Server::answer` panics, as it says, and never parks for ever (found at
+/// H7: the kernel thread unparks a caller before it ends, and a caller that
+/// parked again after that slept on). The end is a fault: a fresh point of
+/// a resource never opened, which Node faults on, answering nothing.
+#[test]
+fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _caller = thread::spawn(move || {
+        let dir = Scratch::new();
+        let hosts = vec![port()];
+        let halts: Halts = Arc::default();
+        let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+        let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+        assert!(turn_until(&s, 10_000, leads), "the server leads");
+        let call = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.call(Call::Fresh { resource: 1_000 })));
+        let halts = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let _ = tx.send((call.is_err(), halts));
+    });
+    let (told, halts) = rx.recv_timeout(Duration::from_secs(30)).expect("the caller still waits, 30 s on");
+    assert!(told, "the call was answered");
+    assert!(halts.len() == 1 && halts[0].starts_with("Fault("), "{halts:?}");
+}
+
 #[test]
 fn the_rows_on_one_servers_threads() {
     let mut red = Vec::new();
