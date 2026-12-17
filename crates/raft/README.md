@@ -90,8 +90,12 @@ test holds. The port's Go-matching tests do not touch it.
 ## Known costs of this round
 
 - Entries and messages are copied where Go shares pointers (`Ready` copies
-  the outgoing messages and the entries). The contents are the same. Making
-  an entry's data cheap to share is left to slice 1, with the wire crate.
+  the entries, the storage messages' entries and their answers). The
+  contents are the same. Making an entry's data cheap to share is left to
+  slice 1, with the wire crate. Since slice 1b's step H4b, `RawNode::ready`
+  takes the outgoing messages instead of copying them, as `accept_ready`
+  empties them in any case (spec/SHELL.md 2.6, CP1's cuts); the order of
+  `Ready.messages` is Go's.
 - A conf change copies the whole progress tracker (Go copies the struct and
   shares the `Inflights`).
 
