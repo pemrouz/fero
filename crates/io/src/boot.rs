@@ -8,7 +8,9 @@
 //! each segment where the next one's name says, trailing segments with no
 //! first row passed over; read each segment's rows, each chain number one
 //! more than the last, never past its end (`.4`), the newest folder's last
-//! segment to where its chain stops (`.3`, `.5`); taint on a row that
+//! segment to where its chain stops (`.3`), where a look past the bad bytes
+//! tells a torn end, cut (`.5`), from a row that cannot be read with whole
+//! rows after it (SHELL 2.5, "H3's review fixes"); taint on a row that
 //! cannot be read (`.16`) or a group whose log does not chain after its
 //! cut rows (`.8`); flush each segment read through its read-only handle;
 //! and hand back the rows as tape kind 6's pieces, the next chain number
@@ -198,12 +200,57 @@ struct Found {
 struct Read {
     rows: Vec<Row>,
     bad: Vec<(u64, Option<Group>)>,
+    /// The groups of rows the look found past a bad row, by its chain
+    /// number.
+    past: Vec<(u64, ([u8; 16], u16))>,
     spans: Vec<Span>,
 }
 
+/// The least row's bytes: a cut row's head and body (SHAPES 6.3, 6.5).
+const LEAST: u64 = ROW_HEAD as u64 + 16;
+
+/// The look past a bad row at chain `bad` (SHELL 2.5, "H3's review
+/// fixes"): the groups of the rows that read whole after it, in `rest`
+/// (its segment from the bad row's first byte) and in the folder's
+/// `later` segments, from their heads. A look only: no row it finds is
+/// read on. A row counts when its chain number is above `bad` and no
+/// higher than rows of the least size could reach in the bytes between; in
+/// a later segment, from its first chain number. None found: a torn end.
+fn rows_past(rest: &[u8], bad: u64, later: &[Found]) -> Vec<([u8; 16], u16)> {
+    let mut groups = BTreeSet::new();
+    look(rest, 1, (bad + 1, bad), &mut groups);
+    for seg in later {
+        let rows = seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default();
+        look(rows, 0, (seg.n, seg.n), &mut groups);
+    }
+    groups.into_iter().collect()
+}
+
+/// The rows of `bytes` that read whole from byte `start` on, each with a
+/// chain number of at least `low` and at most `base` plus one for each
+/// least row's bytes before it; each found is stepped past by its length.
+fn look(bytes: &[u8], start: usize, (low, base): (u64, u64), groups: &mut BTreeSet<([u8; 16], u16)>) {
+    let mut at = start;
+    while let Some(skip) = bytes.get(at..).and_then(|b| b.iter().position(|k| (kind::ENTRY..=kind::CUT).contains(k))) {
+        at += skip;
+        let rest = bytes.get(at..).unwrap_or_default();
+        let mut r = Reader::new(rest);
+        let reach = base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX) / LEAST);
+        match r.journal_row() {
+            Ok(row) if (low..=reach).contains(&row.chain) => {
+                groups.insert((row.group.resource, row.group.group));
+                at += rest.len() - usize::try_from(r.left()).unwrap_or(0);
+            }
+            _ => at += 1,
+        }
+    }
+}
+
 /// Reads one segment's rows from chain `from`, to chain `end` when the
-/// segment has one, else to where its chain stops. Gives the next chain.
-fn read_segment(seg: &Found, from: u64, end: Option<u64>, read: &mut Read) -> u64 {
+/// segment has one, else to where its chain stops, with a look past that
+/// place through the rest and the folder's `later` segments. Gives the
+/// next chain.
+fn read_segment(seg: &Found, from: u64, end: Option<u64>, later: &[Found], read: &mut Read) -> u64 {
     let mut r = Reader::new(seg.bytes.get(usize::try_from(HEAD).unwrap_or(45)..).unwrap_or_default());
     let mut next = from;
     let end = rule!("journal.4", end, off = None);
@@ -224,16 +271,24 @@ fn read_segment(seg: &Found, from: u64, end: Option<u64>, read: &mut Read) -> u6
                     break;
                 }
                 // The newest folder's last segment: the chain stops here
-                // (`.3`, `.5`).
+                // (`.3`), never carried on past a bad row.
+                if !rule!("journal.3", true, off = skip_bad(&mut r)) {
+                    next += 1;
+                    continue;
+                }
+                // A look past it: whole rows after it make it a row that
+                // cannot be read (`.16`), with nothing after it the end is
+                // torn and cut (`.5`).
+                let past = rows_past(r.rest(), next, later);
+                if !past.is_empty() {
+                    read.bad.push((next, group_of_head(r.rest())));
+                    read.past.extend(past.into_iter().map(|g| (next, g)));
+                    break;
+                }
                 let cut =
                     rule!("journal.5", true, off = r.rest().iter().all(|&b| b == 0) || r.left() < u64::from(ROW_HEAD));
                 if !cut {
                     read.bad.push((next, group_of_head(r.rest())));
-                    break;
-                }
-                if !rule!("journal.3", true, off = skip_bad(&mut r)) {
-                    next += 1;
-                    continue;
                 }
                 break;
             }
@@ -337,7 +392,8 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
                     read.bad.push((c, None));
                 }
             }
-            let to = read_segment(seg, from, end, &mut read);
+            let later = if k == last { found.get(last + 1..).unwrap_or_default() } else { &[] };
+            let to = read_segment(seg, from, end, later, &mut read);
             next = Some(to);
             if to > from {
                 files.push((*fi, f.open(&seg.name)?));
@@ -375,6 +431,9 @@ pub fn boot(retired: &[Retired], member: [u8; 16], piece: u64) -> Result<Booted,
         rule!("journal.16", {
             for row in read.rows.iter().filter(|r| r.chain > chain) {
                 tainted.insert((row.group.resource, row.group.group));
+            }
+            for (_, g) in read.past.iter().filter(|(c, _)| *c == chain) {
+                tainted.insert(*g);
             }
         });
     }
@@ -426,4 +485,38 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
         p.end = true;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const G: Group = Group { resource: [2; 16], group: 1 };
+
+    /// A hard-state row of chain `chain`, 64 bytes.
+    fn hard(chain: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        let body = [0u8; 24];
+        journal::put_row(&mut out, &WireRow { kind: kind::TERM_VOTE, chain, group: G, body: &body });
+        out
+    }
+
+    #[test]
+    fn the_look_finds_a_whole_row_only_within_reach() {
+        // A row at byte 112 past a bad row at chain 10 can be at most two
+        // least rows on: chain 12.
+        let mut bytes = vec![0u8; 112];
+        bytes.extend(hard(12));
+        assert_eq!(rows_past(&bytes, 10, &[]), vec![(G.resource, G.group)]);
+        let mut far = vec![0u8; 112];
+        far.extend(hard(13));
+        assert!(rows_past(&far, 10, &[]).is_empty(), "a chain number past reach is not a row after it");
+        let mut low = vec![0u8; 112];
+        low.extend(hard(10));
+        assert!(rows_past(&low, 10, &[]).is_empty(), "a row of the bad chain number or below is not after it");
+        let torn = hard(11);
+        let mut cut_short = vec![0u8; 56];
+        cut_short.extend(torn.get(..50).unwrap_or_default());
+        assert!(rows_past(&cut_short, 10, &[]).is_empty(), "a row cut short does not read whole");
+    }
 }

@@ -47,7 +47,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
 /// three points.
 pub const BOOT_ROWS: &[(&str, super::Row)] = &[
     ("torn_end_is_cut", torn_end_is_cut),
-    ("a_bad_row_ends_the_newest_segment", a_bad_row_ends_the_newest_segment),
+    ("a_bad_row_with_rows_after_it_taints", a_bad_row_with_rows_after_it_taints),
     ("zombie_rows_change_no_size_and_no_read", zombie_rows_change_no_size_and_no_read),
     ("a_bad_row_taints_every_group_after_it", a_bad_row_taints_every_group_after_it),
     ("cut_rows_keep_the_group_check", cut_rows_keep_the_group_check),
@@ -475,18 +475,24 @@ fn torn_end_is_cut() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.3`: a bad row inside the newest segment ends the journal there: no
-/// row after it is read, even ones that would read.
-fn a_bad_row_ends_the_newest_segment() -> Result<(), String> {
+/// `.3` and `.16` (H3's review fixes): a bad row inside the newest
+/// segment, with whole rows after it that a flush covered, is never cut
+/// and never skipped: the look past it finds the rows after it, and boot
+/// taints the bad row's group and every group with a row after it.
+fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
-    let all = r.entries(GA, 10, 200);
-    write_all(&j, &all, 10)?;
+    let mut all = r.entries(GA, 5, 200);
+    all.extend(r.entries(GB, 5, 200));
+    write_all(&j, &all, 5)?;
     j.stop();
     let seg = m.path("e1/journal-1-1");
-    flip(&seg, offset_of(&seg, all[4].chain).unwrap() + 42);
+    flip(&seg, offset_of(&seg, all[2].chain).unwrap() + 42);
     let (_d2, o2) = m.life()?;
-    reads_as(&o2, &all[..4])
+    let refusal = refused(&o2)?;
+    let want = vec![(GA.resource, GA.group), (GB.resource, GB.group)];
+    check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
+    Ok(())
 }
 
 /// `.4` and 7.2's point: a paused holder that wakes writes rows into its
