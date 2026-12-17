@@ -67,7 +67,7 @@ const WORDS: Record<typeof FIELDS[number] | 'hash', string> = {
   heal: 'calm ticks after the chaos until every write was answered and every reader caught up',
   crashes: 'server crashes',
   cuts: 'times a server\'s links were cut',
-  lost: 'link messages dropped, by chance or sent to a server down or cut off; each ends its link (Raft\'s are not counted)',
+  lost: 'link messages dropped, by chance or sent to a server down or cut off; each ends its link (since each server runs its own Raft, Raft\'s messages ride the links and are counted too)',
   gains: 'times a copy became its group\'s leader',
 }
 const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \d+ gains \d+$/
