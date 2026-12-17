@@ -330,7 +330,9 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post(&self, call: Call) {
-        self.line.send(Posted { call, from: thread::current() }).expect("io: the kernel thread has stopped");
+        self.line
+            .send(Posted { call, from: thread::current(), at: self.stats.steps.load(Ordering::Relaxed) })
+            .expect("io: the kernel thread has stopped");
         self.bell.ring();
     }
 
@@ -341,7 +343,9 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post_unwoken(&self, call: Call) {
-        self.line.send(Posted { call, from: thread::current() }).expect("io: the kernel thread has stopped");
+        self.line
+            .send(Posted { call, from: thread::current(), at: self.stats.steps.load(Ordering::Relaxed) })
+            .expect("io: the kernel thread has stopped");
         self.bell.count();
     }
 
@@ -443,6 +447,7 @@ impl Server {
                 let len = u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]]);
                 let end = at + 5 + usize::try_from(len).expect("io: an item's length");
                 t.items += 1;
+                t.kinds |= 1u32.checked_shl(u32::from(kind)).unwrap_or(0);
                 more = kind == MORE;
                 if kind == CALL {
                     t.calls += 1;
@@ -631,6 +636,8 @@ pub struct Turn {
     pub calls: u64,
     /// Hand-ins made: one for each take that held a call.
     pub hands: u64,
+    /// The kinds of the items taken, a bit each, for kinds below 32.
+    pub kinds: u32,
 }
 
 /// Appends to `out` call 1's entry for a call taken (kind 2's body: the

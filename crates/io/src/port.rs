@@ -376,4 +376,43 @@ mod tests {
         out.try_send(item(9, 3)).unwrap();
         assert_eq!(taker.join().unwrap(), item(9, 3));
     }
+
+    /// The review's plant M (SHELL 2.2, "H6's review fixes"): a flush
+    /// that moves the outbox's items into the queue wakes the taker, which
+    /// parks on an empty queue 5 s at a time; it has them within 1 s.
+    #[test]
+    fn a_flush_that_moves_items_wakes_the_taker() {
+        use std::time::Instant;
+        let (tx, rx) = sync_channel::<Vec<u8>>(1);
+        let (said, heard) = channel();
+        let taker = std::thread::spawn(move || {
+            let inq = PortIn::new(rx);
+            let mut got = Vec::new();
+            let end = Instant::now() + Duration::from_secs(10);
+            while got.len() < 2 && Instant::now() < end {
+                match inq.try_recv().unwrap() {
+                    Some(i) => {
+                        got.push(i);
+                        let _ = said.send(());
+                    }
+                    None => std::thread::park_timeout(Duration::from_secs(5)),
+                }
+            }
+            (got, Instant::now())
+        });
+        let mut out = PortOut::new(tx, 10, Some(Taker::Park(taker.thread().clone())));
+        out.try_send(item(1, 3)).unwrap();
+        // The queue holds one: the second waits in the outbox.
+        out.try_send(item(2, 3)).unwrap();
+        assert_eq!(out.waiting(), 1);
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The taker has the first and parks on the empty queue.
+        std::thread::sleep(Duration::from_millis(50));
+        let from = Instant::now();
+        assert!(out.flush().unwrap(), "the queue had room");
+        let (got, at) = taker.join().unwrap();
+        assert_eq!(got, [item(1, 3), item(2, 3)]);
+        let took = at.duration_since(from);
+        assert!(took < Duration::from_secs(1), "the moved item came {took:?} after the flush");
+    }
 }

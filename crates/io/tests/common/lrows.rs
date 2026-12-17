@@ -67,6 +67,10 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
     ("a_member_link_past_its_cap_is_closed_and_dialled_again", a_member_link_past_its_cap_is_closed_and_dialled_again),
     ("accepted_links_go_to_the_thread_with_fewest", accepted_links_go_to_the_thread_with_fewest),
     ("one_port_on_this_machine_alone", one_port_on_this_machine_alone),
+    ("sent_counts_only_what_the_socket_took", sent_counts_only_what_the_socket_took),
+    ("a_link_waiting_for_its_inbox_is_not_read", a_link_waiting_for_its_inbox_is_not_read),
+    ("a_link_closed_while_frames_wait_goes_down_after_them", a_link_closed_while_frames_wait_goes_down_after_them),
+    ("a_read_cut_by_its_budget_goes_on_at_once", a_read_cut_by_its_budget_goes_on_at_once),
 ];
 
 const PROJECT: &str = "shop";
@@ -973,6 +977,140 @@ fn one_port_on_this_machine_alone() -> Result<(), String> {
     let bad = Side::start(&ports(1), 0, Dials { threads: 3, ..QUIET }, 64).err().unwrap_or_default();
     check!(bad.contains("120"), "three link threads: {bad}");
     Ok(())
+}
+
+/// A client link up on `side`: the raw client, and the link's number.
+fn client_up(side: &mut Side) -> Result<(TcpStream, u32), String> {
+    let mut c = connect(side.links().local_addr());
+    their_hello(&mut c)?;
+    c.write_all(&frame_of(&[client_hello()])).unwrap();
+    check!(side.until(WAIT_MS, |s| s.a.len() == 1), "no up");
+    let Arrived::Up { link, .. } = side.a[0] else { return Err("no up".into()) };
+    Ok((c, link))
+}
+
+/// The review's plant D (SHELL 2.2, "H6's review fixes"): `Sent` counts
+/// what the socket took, so a 4 MiB frame that a slow client reads in many
+/// pieces sums to its length exactly.
+fn sent_counts_only_what_the_socket_took() -> Result<(), String> {
+    let hosts = ports(1);
+    let mut side = Side::start(&hosts, 0, QUIET, 64)?;
+    let (mut c, link) = client_up(&mut side)?;
+    let len = 4 << 20;
+    side.send(Out::Frame { link, frame: Outgoing::whole(vec![7; len]) });
+    let mut got = 0;
+    let mut buf = vec![0; 64 << 10];
+    while got < len {
+        let n = c.read(&mut buf).map_err(|e| format!("after {got} bytes: {e}"))?;
+        check!(n > 0, "the link ended after {got} bytes");
+        got += n;
+        // Slowly, so the socket takes the frame in many writes.
+        thread::sleep(Duration::from_millis(1));
+    }
+    let total = u64::try_from(len).unwrap();
+    check!(side.until(WAIT_MS, |s| s.sent.get(&link).is_some_and(|&n| n >= total)), "sent {:?}", side.sent);
+    side.until(100, |_| false);
+    check!(side.sent.get(&link) == Some(&total), "sent {:?}, not {total}", side.sent);
+    side.stop()
+}
+
+/// The review's plant E: a link whose items wait for room on its inbox is
+/// not read, so TCP holds its peer back. With the inbox full and never
+/// taken, a client writing 64 MiB of frames stalls before 32 MiB.
+fn a_link_waiting_for_its_inbox_is_not_read() -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let hosts = ports(1);
+    let side = Side::start(&hosts, 0, QUIET, 1)?;
+    let mut c = connect(side.links().local_addr());
+    their_hello(&mut c)?;
+    let f = frame_of(&(0..1000).map(ping).collect::<Vec<_>>());
+    let wrote = Arc::new(AtomicU64::new(0));
+    let w = Arc::clone(&wrote);
+    let mut out = c.try_clone().unwrap();
+    out.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+    let writer = thread::spawn(move || {
+        out.write_all(&frame_of(&[client_hello()])).unwrap();
+        let mut left = 64u64 << 20;
+        let mut at = 0;
+        while left > 0 {
+            match out.write(&f[at..]) {
+                Ok(n) if n > 0 => {
+                    w.fetch_add(u64::try_from(n).unwrap(), Ordering::Relaxed);
+                    left = left.saturating_sub(u64::try_from(n).unwrap());
+                    at = (at + n) % f.len();
+                }
+                _ => return,
+            }
+        }
+    });
+    // Until the client's writes stop moving for 500 ms, or 64 MiB went.
+    let end = Instant::now() + Duration::from_secs(20);
+    let (mut last, mut since) = (0, Instant::now());
+    while since.elapsed() < Duration::from_millis(500) && !writer.is_finished() && Instant::now() < end {
+        let now = wrote.load(Ordering::Relaxed);
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let took = wrote.load(Ordering::Relaxed);
+    let _ = c.shutdown(std::net::Shutdown::Both);
+    let _ = writer.join();
+    let mut side = side;
+    side.stop()?;
+    check!(took < 32 << 20, "the client wrote {took} bytes to a link that waits for its inbox");
+    Ok(())
+}
+
+/// The review's plant F: a member link whose frames wait for a full inbox
+/// falls silent and is closed; its down comes after every frame held.
+fn a_link_closed_while_frames_wait_goes_down_after_them() -> Result<(), String> {
+    let (hosts, lo, other) = dialler();
+    let mut side = Side::start(&hosts, lo, DIALS, 4)?;
+    let mut peer = accept_within(&other)?;
+    their_hello(&mut peer)?;
+    let frames: Vec<Vec<u8>> = (0..50).map(|k| frame_of(&[ping(k)])).collect();
+    let mut bytes = member_hello(&hosts, 1 - lo, 1);
+    for f in &frames {
+        bytes.extend_from_slice(f);
+    }
+    peer.write_all(&bytes).unwrap();
+    // Nothing is taken until the link is closed: silent from here.
+    let end = Instant::now() + Duration::from_millis(WAIT_MS);
+    while side.links().closes(Close::Silent) == 0 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(side.links().closes(Close::Silent) == 1, "the link was not closed for silence");
+    check!(side.until(WAIT_MS, |s| s.m.len() >= 52), "{} items came", side.m.len());
+    let Arrived::Up { link, .. } = side.m[0] else { return Err(format!("not an up first: {:?}", side.m[0])) };
+    for (k, f) in frames.iter().enumerate() {
+        check!(
+            matches!(&side.m[k + 1], Arrived::Frame { frame, .. } if frame == f),
+            "item {} is not frame {k}: {:?}",
+            k + 1,
+            side.m[k + 1]
+        );
+    }
+    check!(side.m[51] == Arrived::Down { link }, "not the down last: {:?}", side.m[51]);
+    side.stop()
+}
+
+/// The review's plant G: a read cut short by the pass's budget goes on at
+/// once, with no new readiness from the socket. With 64 KiB a pass, a
+/// client's 1 MiB of frames, sent and then nothing, all come within 2 s.
+fn a_read_cut_by_its_budget_goes_on_at_once() -> Result<(), String> {
+    let hosts = ports(1);
+    let mut side = Side::start(&hosts, 0, Dials { read: 64 << 10, pass: 64 << 10, ..QUIET }, 1024)?;
+    let (mut c, _) = client_up(&mut side)?;
+    let f = frame_of(&(0..100).map(ping).collect::<Vec<_>>());
+    let n = (1 << 20) / f.len() + 1;
+    let mut bytes = Vec::with_capacity(n * f.len());
+    for _ in 0..n {
+        bytes.extend_from_slice(&f);
+    }
+    c.write_all(&bytes).unwrap();
+    check!(side.until(2_000, |s| s.a.len() > n), "{} of {n} frames came within 2 s", side.a.len() - 1);
+    side.stop()
 }
 
 /// A bell bound to the test thread, which stands for the kernel thread.

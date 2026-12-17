@@ -2,8 +2,8 @@
 //! loop over Node, which never waits but in its one park.
 //!
 //! Each pass takes, in order: the returns (the journal's marks and stops,
-//! the reader's answers, the links' `Sent`), each one step; a line call,
-//! if one waits; then inputs, the member inbox and the ask inbox in turn
+//! the reader's answers, the links' `Sent`), each one step, going to the
+//! line after each; a line call, if one waits; then inputs, the member inbox and the ask inbox in turn
 //! (the ask inbox only when it is not paused), going back to the line
 //! after each, up to a cap; and a tick when one is due. After each step
 //! its effects go out, each through its queue's `PortOut`, its outbox
@@ -152,6 +152,8 @@ pub struct Posted {
     pub call: Call,
     /// The thread that waits for its answer.
     pub from: Thread,
+    /// The loop's steps when it was posted ([`Stats::steps`]).
+    pub at: u64,
 }
 
 /// Why the loop stopped the process (SHELL 2.2, "As built at H6").
@@ -194,6 +196,10 @@ pub struct Stats {
     pub wakes: AtomicU64,
     /// Restores and read-backs asked of the reader.
     pub restores: AtomicU64,
+    /// Restores held until the durable mark reaches their last row.
+    pub held: AtomicU64,
+    /// The most steps a line call waited, from its post to its own step.
+    pub call_wait: AtomicU64,
     /// Read-backs asked.
     pub backs: AtomicU64,
     /// For each group of the first resource opened, as its copy here
@@ -357,7 +363,8 @@ impl Run {
         }
     }
 
-    /// Step 1: everything the returns hold.
+    /// Step 1: everything the returns hold, the line looked at after each
+    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many).
     fn returns(&mut self) -> bool {
         let mut any = false;
         while let Some(s) = self.take(|k| k.said.try_recv()) {
@@ -369,6 +376,7 @@ impl Run {
                 Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
                 Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Unnamed(why)),
             }
+            self.line();
         }
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
@@ -390,10 +398,12 @@ impl Run {
                 }
                 ReadAnswer::Failed(why) => self.halt(Halt::Unnamed(why)),
             }
+            self.line();
         }
         while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
             any = true;
             self.step(NodeIn::Sent { link, count });
+            self.line();
         }
         if self.k.early && self.planted > self.mark {
             // The plant: rows are called durable as they go out.
@@ -426,7 +436,9 @@ impl Run {
             return false;
         }
         let Some(p) = self.take(|k| k.line.try_recv()) else { return false };
-        let Posted { call, from } = p;
+        let Posted { call, from, at } = p;
+        let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
+        self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
         let buf = match call {
             Call::HandIn(bytes) => {
                 self.step(NodeIn::Line(LineCall::HandIn(&bytes)));
@@ -643,6 +655,7 @@ impl Run {
                 // H3's rule: rows that asked no flush get their mark by an
                 // empty buffer that asks one.
                 gone |= self.k.journal.try_send(Buffer { rows: Vec::new(), flush: true }).is_err();
+                self.k.stats.held.fetch_add(1, Ordering::Relaxed);
                 self.held.push_back(r);
             }
         }

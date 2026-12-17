@@ -152,9 +152,9 @@ fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: 
     made
 }
 
-/// A raw client's call of method `m` on `[part0, "r"]`: its `HELLO` and
-/// the `ASK`, in one frame.
-fn call_frame() -> Vec<u8> {
+/// A raw client's call of method `m` on `[part0, "r"]` in `stream`: its
+/// `HELLO` and the `ASK`, in one frame.
+fn call_frame(stream: u64) -> Vec<u8> {
     let mut f = Vec::new();
     begin(&mut f);
     let h = Hello {
@@ -174,7 +174,7 @@ fn call_frame() -> Vec<u8> {
         kind: AskKind::Call,
         resource: resource_id(PROJECT, NAME),
         check: None,
-        stream: 77,
+        stream,
         number: 1,
         floor: 1,
         copy: 0,
@@ -248,7 +248,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
 
     // A call on a path: the turn hands in its end and one write.
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
-    c.write_all(&call_frame()).unwrap();
+    c.write_all(&call_frame(77)).unwrap();
     let got = Arc::new(Mutex::new(None));
     let g = Arc::clone(&got);
     let reader = thread::spawn(move || {
@@ -598,6 +598,192 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
+}
+
+/// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
+/// loop looks at the line after each input, so a line call waits at most
+/// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
+/// a call each millisecond for 2 s waits at most 64 steps from its post to
+/// its own step, the returns of a pass among them; and at least 1,000 asks
+/// are taken in those 2 s.
+#[test]
+fn a_line_call_waits_one_step_behind_inputs() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let st = Arc::clone(s.stats());
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 4096;
+    o.frame = 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(u64::MAX, &sp, true));
+    // The flood under way.
+    assert!(turn_until(&s, 10_000, |s| s.stats().asks.load(Ordering::Acquire) >= 1_000), "no flood");
+    let before = st.call_wait.load(Ordering::Acquire);
+    let asks = st.asks.load(Ordering::Acquire);
+    let mut buf = vec![0; 64 << 10];
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        // A take: a line call that also keeps the main thread's items moving.
+        buf = s.call(Call::Take(std::mem::take(&mut buf))).buf;
+        thread::sleep(Duration::from_millis(1));
+    }
+    let waited = st.call_wait.load(Ordering::Acquire);
+    let taken = st.asks.load(Ordering::Acquire) - asks;
+    stop.store(true, Ordering::Release);
+    assert!(turn_until(&s, 30_000, |_| writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+    assert!(waited <= 64, "a line call waited {waited} steps (before the flood: {before})");
+    assert!(taken >= 1_000, "{taken} asks taken in 2 s: no flood");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The review's plant J: a restore held for the durable mark goes to the
+/// reader once the mark reaches its last row. Writes, then a close and an
+/// open in one life: the restore's last row, a hard state that only moves
+/// the commit, asked no flush, so the restore is held for the empty
+/// buffer's flush, whose mark is that row; the open leads again in a later
+/// term within 10 s.
+#[test]
+fn a_reopen_restores_at_the_mark_its_flush_gives() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(200, &sp, true));
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+    let applied_all = |s: &Server| {
+        let st = s.stats();
+        (0..2).all(|g| st.applied[g].load(Ordering::Acquire) == st.commit[g].load(Ordering::Acquire))
+    };
+    assert!(turn_until(&s, 5_000, applied_all), "both groups apply to their commit");
+    let st = Arc::clone(s.stats());
+    let (term, held) = (st.term[0].load(Ordering::Acquire), st.held.load(Ordering::Acquire));
+    let _ = s.call(Call::Close { resource: open.line });
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let again = turn_until(&s, 10_000, |s| leads(s) && s.stats().term[0].load(Ordering::Acquire) > term);
+    assert!(st.held.load(Ordering::Acquire) > held, "the reopen's restore was not held: no bite here");
+    assert!(again, "the reopen does not lead again in a later term");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The review's plant P2: an idle loop gives a wake at once; only a busy
+/// one keeps the wake's gap. With a gap of 500 ms, three times: a raw
+/// client's call brings a wake, the turn hands in its end and its write,
+/// and the write's answer (kind 9) brings the next wake within 150 ms of
+/// the first.
+#[test]
+fn an_idle_wake_is_given_at_once() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.run = Loop { wake_gap_ns: 500_000_000, ..Loop::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let mut buf = vec![0; 64 << 10];
+    for k in 0..3u64 {
+        // Past the gap, so the call's own wake is never held.
+        let _ = turn_until(&s, 600, |_| false);
+        let mut c = TcpStream::connect(&hosts[0]).unwrap();
+        c.write_all(&call_frame(77 + k)).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut first = None;
+        while first.is_none() && Instant::now() < end {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut buf, None).hands == 1 {
+                first = Some(Instant::now());
+            }
+        }
+        let first = first.expect("the call's wake and its hand-in");
+        let mut answered = None;
+        while answered.is_none() && Instant::now() < end {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut buf, None).kinds & (1 << 9) != 0 {
+                answered = Some(first.elapsed());
+            }
+        }
+        let took = answered.expect("the write's answer came");
+        assert!(took <= Duration::from_millis(150), "call {k}: the answer's wake came {took:?} after the call's");
+        assert_eq!(answer_to_one(&mut c), Some(DONE), "call {k} ends done");
+    }
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// The review's plant Y: a read-back is stepped from the first index the
+/// reader read, which a read past a mebibyte moves on from the first
+/// asked. Three servers, a memory cap of 256 KiB, both leaders on server
+/// 0; server 2 stopped while `load` writes about 4 MiB; started again, it
+/// reaches the leader's commit within 30 s through read-backs (the leader
+/// asked at least one), and no server halts.
+///
+/// Red on the code as it stands, for an open bug found by this row
+/// (STATUS, "Open bugs"; spec/SHELL.md 7.2, "Found at H6's review"): the
+/// leader lets a read-back's pin go whenever Raft's `recent_active` is off
+/// at a tick, and with `check_quorum` Raft clears it every election
+/// timeout, so a catch-up of five parts starts again for ever. Ignored
+/// until that fix, which turns it on.
+#[test]
+#[ignore = "open bug: a read-back pin is let go at each election timeout (STATUS, Open bugs)"]
+fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
+    use common::srows::{member_opts, ports, turn_all};
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let raft = kernel::Dials {
+        memory_cap: 256 << 10,
+        transfer: Some((kernel::Dials::EVERY_GROUP, 0)),
+        ..kernel::Dials::default()
+    };
+    let start = |me: usize| {
+        let s = Server::start(member_opts(&dirs[me], &hosts, me, raft, links::Dials::default(), &halts)).unwrap();
+        let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+        s
+    };
+    let mut servers: Vec<Server> = (0..3).map(start).collect();
+    let mut buf = vec![0; 1 << 20];
+    let all: Vec<&Server> = servers.iter().collect();
+    assert!(turn_all(&all, &mut buf, 30_000, || leads(all[0])), "server 0 leads both groups");
+    assert!(servers.pop().unwrap().stop(), "server 2 stops cleanly");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 64;
+    o.bytes = 1_000;
+    o.rows = 1_000;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(4_096, &sp, true));
+    let two: Vec<&Server> = servers.iter().collect();
+    assert!(turn_all(&two, &mut buf, 60_000, || writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+    let st = Arc::clone(servers[0].stats());
+    let commit = [st.commit[0].load(Ordering::Acquire), st.commit[1].load(Ordering::Acquire)];
+    let backs = st.backs.load(Ordering::Acquire);
+    servers.push(start(2));
+    let all: Vec<&Server> = servers.iter().collect();
+    let caught = turn_all(&all, &mut buf, 30_000, || {
+        let s2 = all[2].stats();
+        (0..2).all(|g| s2.commit[g].load(Ordering::Acquire) >= commit[g])
+    });
+    let s2 = all[2].stats();
+    let at = [s2.commit[0].load(Ordering::Acquire), s2.commit[1].load(Ordering::Acquire)];
+    assert!(caught, "server 2 is at {at:?}, the leader was at {commit:?}");
+    assert!(st.backs.load(Ordering::Acquire) > backs, "the leader asked no read-back: no bite here");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    for s in servers {
+        assert!(s.stop());
+    }
 }
 
 #[test]
