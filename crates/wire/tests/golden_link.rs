@@ -1,6 +1,8 @@
 //! The link messages' golden files, in `golden/`: a frame (`frame-`), a
-//! whole message (`msg-`) and a cursor (`cursor-`), each also after `bad-`
-//! for bytes the page makes illegal. A file's first line is `= ` and its
+//! whole message (`msg-`), a cursor (`cursor-`), a whole Raft message
+//! (`raft-`, SHAPES 7.4) and a frame of Raft messages (`raft-frame-`, its
+//! checksum leaving out the batches), each also after `bad-` for bytes the
+//! page makes illegal. A file's first line is `= ` and its
 //! meaning as one line of JSON; each line after is hex bytes, then `#` and
 //! the SHAPES field they hold, as in `tests/golden.rs`.
 //!
@@ -27,6 +29,7 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
+use wire::raft::{self, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
 use wire::{Keys, Reader, Refused};
 
@@ -241,6 +244,55 @@ const CASES: &[&str] = &[
     "bad-msg-end-code-144",
     "bad-msg-end-expired-no-slot",
     "bad-msg-end-trailing",
+    "raft-vote",
+    "raft-vote-pre",
+    "raft-vote-transfer",
+    "raft-vote-most",
+    "bad-raft-vote-flag-2",
+    "bad-raft-vote-term-2-62",
+    "bad-raft-vote-last-term-2-62",
+    "bad-raft-vote-last-index-2-62",
+    "raft-voted",
+    "raft-voted-pre-refused",
+    "bad-raft-voted-term-2-62",
+    "raft-append",
+    "raft-append-none",
+    "raft-append-heartbeat",
+    "raft-append-heartbeat-bare",
+    "raft-append-read-index",
+    "raft-append-most",
+    "bad-raft-append-term-2-62",
+    "bad-raft-append-prev-term-2-62",
+    "bad-raft-append-prev-index-2-62",
+    "bad-raft-append-commit-2-62",
+    "bad-raft-append-entry-term-2-62",
+    "bad-raft-append-entry-index-2-62",
+    "bad-raft-append-heartbeat-read-index",
+    "bad-raft-append-context-on-entries",
+    "bad-raft-append-context-empty",
+    "bad-raft-append-heartbeat-entry",
+    "bad-raft-append-read-index-entry",
+    "bad-raft-append-entry-type-2",
+    "bad-raft-append-batch-short",
+    "bad-raft-append-count-past",
+    "raft-appended",
+    "raft-appended-refused",
+    "raft-appended-heartbeat",
+    "raft-appended-read-index",
+    "raft-appended-most",
+    "bad-raft-appended-term-2-62",
+    "bad-raft-appended-index-2-62",
+    "bad-raft-appended-hint-index-2-62",
+    "bad-raft-appended-hint-term-2-62",
+    "bad-raft-appended-refused-heartbeat",
+    "bad-raft-appended-heartbeat-read-index",
+    "bad-raft-appended-context-on-plain",
+    "raft-timeout-now",
+    "bad-raft-timeout-now-term-2-62",
+    "bad-raft-timeout-now-trailing",
+    "raft-frame-append",
+    "raft-frame-vote",
+    "bad-raft-frame-crc-over-batches",
 ];
 
 /// A list of already printed items.
@@ -486,11 +538,81 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
     })
 }
 
+/// A Raft message's kind, as its meaning line names it.
+fn kind(k: Kind) -> &'static str {
+    match k {
+        Kind::Entries => "entries",
+        Kind::Heartbeat => "heartbeat",
+        Kind::ReadIndex => "read-index",
+    }
+}
+
+/// A whole Raft message read under the bound `links.7` gives, printed as
+/// its meaning line: the common four, then the verb's own fields.
+fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
+    let mut r = Reader::new(bytes);
+    let m = r.message()?;
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    let x = raft::read(m.verb, m.flags, m.body, raft::MOST)?;
+    let h = x.head();
+    let verb = match x {
+        Raft::Vote(_) => "vote",
+        Raft::Voted(_) => "voted",
+        Raft::Append(_) => "append",
+        Raft::Appended(_) => "appended",
+        Raft::TimeoutNow(_) => "timeout-now",
+    };
+    let own = match x {
+        Raft::Vote(v) => format!(
+            ",\"last_term\":{},\"last_index\":{},\"pre\":{},\"transfer\":{}",
+            num(v.last_term),
+            num(v.last_index),
+            v.pre,
+            v.transfer
+        ),
+        Raft::Voted(v) => format!(",\"pre\":{},\"refused\":{}", v.pre, v.refused),
+        Raft::Append(a) => {
+            let entries = list(a.entries().map(|e| {
+                format!("{{\"index\":{},\"term\":{},\"batch\":{}}}", num(e.index), num(e.term), opt(e.batch, hex))
+            }));
+            let f = a.fields;
+            format!(
+                ",\"prev_term\":{},\"prev_index\":{},\"commit\":{},\"kind\":\"{}\",\"entries\":{entries},\"context\":{}",
+                num(f.prev_term),
+                num(f.prev_index),
+                num(f.commit),
+                kind(f.kind),
+                opt(f.context, hex)
+            )
+        }
+        Raft::Appended(a) => format!(
+            ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{}",
+            num(a.index),
+            num(a.hint_index),
+            num(a.hint_term),
+            kind(a.kind),
+            a.refused,
+            opt(a.context, hex)
+        ),
+        Raft::TimeoutNow(_) => String::new(),
+    };
+    Ok(format!(
+        "{{\"form\":\"raft\",\"verb\":\"{verb}\",\"resource\":{},\"group\":{},\"from\":{},\"to\":{},\"term\":{}{own}}}",
+        hex(&h.group.resource),
+        num(h.group.group),
+        num(h.from),
+        num(h.to),
+        num(h.term)
+    ))
+}
+
 /// A file's bytes read as `form`: its meaning line and its bytes written
 /// again from what the read gave.
 fn read(form: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), Refused> {
     match form {
-        "frame" => {
+        "frame" | "raft-frame" => {
             let f = frame::read(bytes, CAP)?;
             let messages =
                 list(f.messages().map(|m| {
@@ -504,7 +626,7 @@ fn read(form: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), Refused> {
                 end_message(&mut out, at, 0)?;
             }
             seal(&mut out, f.head.version, &[])?;
-            Ok((format!("{{\"form\":\"frame\",\"version\":{},\"messages\":{messages}}}", num(f.head.version)), out))
+            Ok((format!("{{\"form\":\"{form}\",\"version\":{},\"messages\":{messages}}}", num(f.head.version)), out))
         }
         "cursor" => {
             let mut r = Reader::new(bytes);
@@ -523,6 +645,10 @@ fn read(form: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), Refused> {
                 ),
                 out,
             ))
+        }
+        "raft" => {
+            let back = again(bytes)?;
+            Ok((raft_line(bytes)?, back))
         }
         _ => {
             let back = again(bytes)?;
@@ -559,7 +685,9 @@ fn every_link_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
 /// what is wrong with it.
 fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
     let (form, refused) = form_of(line);
-    if !["frame", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"].contains(&form) {
+    if !["frame", "raft-frame", "raft", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"]
+        .contains(&form)
+    {
         return Err(format!("{name}: the form `{form}`"));
     }
     match refused {

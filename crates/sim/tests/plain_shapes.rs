@@ -14,7 +14,8 @@
 //! refuse the bytes with that name. Every file in the folder is read, so a
 //! new golden file is checked here the day it lands, but for the forms the
 //! plain model has no codec for (`ELSEWHERE`): the recorder's tape, the
-//! journal's segments and rows, and the link messages.
+//! journal's segments and rows, and the link messages, the Raft verbs
+//! among them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -562,7 +563,7 @@ const FORMS: [&str; 19] = [
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, its links carry no frame, and its journal is no file.
-const ELSEWHERE: [&str; 17] = [
+const ELSEWHERE: [&str; 19] = [
     "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",      // crates/wire/tests/tape.rs
     "tape",            // crates/wire/tests/tape.rs
@@ -579,7 +580,9 @@ const ELSEWHERE: [&str; 17] = [
     "snap",
     "delta",
     "end",
-    "again", // the read that encodes again: crates/wire/tests/again.rs
+    "raft",       // the Raft verbs (SHAPES 7.4): crates/wire/tests/golden_link.rs
+    "raft-frame", // a frame of them, its checksum leaving out the batches
+    "again",      // the read that encodes again: crates/wire/tests/again.rs
 ];
 
 #[test]

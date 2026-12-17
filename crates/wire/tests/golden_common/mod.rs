@@ -9,11 +9,11 @@
 use std::path::Path;
 
 /// The names of the link messages' files, past a `bad-` for a refused one:
-/// a frame, a message and a cursor.
-pub const LINK: &[&str] = &["frame-", "msg-", "cursor-"];
+/// a frame, a message, a cursor, and a Raft message or frame.
+pub const LINK: &[&str] = &["frame-", "msg-", "cursor-", "raft-"];
 
-/// Whether the file named `name` holds a link message, a frame or a cursor,
-/// which `tests/golden_link.rs` checks.
+/// Whether the file named `name` holds a link message, a frame, a cursor or
+/// a Raft message, which `tests/golden_link.rs` checks.
 pub fn is_link(name: &str) -> bool {
     let name = name.strip_prefix("bad-").unwrap_or(name);
     LINK.iter().any(|p| name.starts_with(p))

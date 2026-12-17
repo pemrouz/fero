@@ -1,0 +1,13 @@
+= {"form":"raft","verb":"append","resource":"8ef0e4e12b4121a641f2e4e12b4221a6","group":"1","from":"2111197187544134066","to":"11114333127077818117","term":"6","prev_term":"5","prev_index":"70","commit":"69","kind":"entries","entries":[],"context":null}
+12                                               # SHAPES 7.2 field 1 verb: 0x12, APPEND (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+43 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 67 bytes of body
+8e f0 e4 e1 2b 41 21 a6 41 f2 e4 e1 2b 42 21 a6  # SHAPES 7.4 APPEND field 1 group: the resource id, 16 bytes
+01 00                                            # SHAPES 7.4 APPEND field 1 group: the group number, u16, 1
+b2 31 5f 0e a8 7a 4c 1d                          # SHAPES 7.4 APPEND field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
+05 6f d4 c2 17 0b 3e 9a                          # SHAPES 7.4 APPEND field 3 to: u64, peer id 0x9a3e0b17c2d46f05
+06 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND field 4 term: u64, 6
+05 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND previous log term: u64, 5
+46 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND previous log index: u64, 70
+45 00 00 00 00 00 00 00                          # SHAPES 7.4 APPEND commit: u64, 69
+00                                               # SHAPES 7.4 APPEND count of entries: varint, 0
