@@ -54,12 +54,12 @@ def reading(line, bar_ns):
 
 # The table's rows that wait on a step of 1b, as run.sh names them.
 WAITING = [
-    ('PERF-11', "load's subscriber (64 SUB links) and flow's encode count from bare (H11), the recorder in the shell (H7)"),
+    ('PERF-11', "load's subscriber (64 SUB links) and flow's encode count from bare (H11)"),
     ("P4's batch line in the real server", 'the addon (H8) and the example (H9)'),
     ('The kernel step at p99', "the addon (H8): the main thread's reads"),
     ('The line, counted', 'the addon (H8)'),
     ('Reads', 'the addon (H8)'),
-    ('RT1', 'the bare server and load (H6), the recorder in the shell (H7)'),
+    ('RT1', 'a switch in the shell that runs a server with the recorder off (H11)'),
     ('TLS both ways', "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)"),
     ('RT2, the thread hop', 'not in the laptop\'s list: RT2 runs 24 hours, the hop is read on the cloud box at H6'),
 ]
@@ -165,7 +165,7 @@ def pk(d):
 ASKS = re.compile(r'^(perf08(?:-load)?): (\d+) writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max (\d+) us', re.M)
 RATE = re.compile(r'^(perf08-load|perf09|perf09-writer): answered (\d+) over seconds (\d+) to (\d+), (\d+) a second, from (\d+) of (\d+) sessions', re.M)
 HELD = re.compile(r'^held: (.*)$', re.M)
-STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+)', re.M)
+STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+)(?: tape-lost (\S+))?', re.M)
 
 
 def pin_runs(d, pin):
@@ -186,7 +186,15 @@ def pins(d):
     if not every:
         return ['(not run)', '']
     before = any('before the recorder' in t for t in every)
-    say = 'Not judged: before the recorder (H7).' if before else '**Judged**.'
+    # A run whose tape lost bytes did not time the recorder as it ships: a
+    # reading within its bar is not a pass (5.5, "Before the recorder", since H7).
+    lost = sum(1 for t in every if any(x not in ('', '0') for *_, x in STOPPED.findall(t)))
+    if before:
+        say = 'Not judged: before the recorder (H7).'
+    elif lost:
+        say = '**Judged**; but the tape lost bytes, or a server did not say, in %d run%s, so a reading within its bar is not a pass.' % (lost, '' if lost == 1 else 's')
+    else:
+        say = '**Judged**.'
     if before:
         out += ['Every run here came before the recorder runs in the shell (H7): each reading is recorded, never judged.', '']
     c = None
@@ -247,12 +255,16 @@ def pins(d):
                 line += ' A session was held below its window: the growth rule applies before a reading is kept.'
             out += [line + ' ' + (say if judged else 'Recorded.'), '']
     stops = [m for t in every for m in STOPPED.findall(t)]
-    blocks = [b for _, _, b, _ in stops]
+    blocks = [b for _, _, b, _, _ in stops]
     unread = sum(1 for b in blocks if not b.isdigit())
     total = sum(int(b) for b in blocks if b.isdigit())
-    out += ['### No lock, no wait', '', 'Each server\'s `stopped` line in every run above: %d lines, blocks %d in all%s. Pauses (journal/links/reader) recorded: %s. %s' % (
+    tapes = [x for *_, x in stops if x]
+    tape = ' Tape lost: %d bytes in all%s.' % (
+        sum(int(x) for x in tapes if x.isdigit()),
+        ', %d unread' % sum(1 for x in tapes if not x.isdigit()) if any(not x.isdigit() for x in tapes) else '') if tapes else ''
+    out += ['### No lock, no wait', '', 'Each server\'s `stopped` line in every run above: %d lines, blocks %d in all%s. Pauses (journal/links/reader, and the tape writer since H7) recorded: %s.%s %s' % (
         len(stops), total, ', %d unread' % unread if unread else '',
-        ', '.join(sorted(set(p for _, _, _, p in stops))) or '-', say), '']
+        ', '.join(sorted(set(p for _, _, _, p, _ in stops))) or '-', tape, say), '']
     return out
 
 

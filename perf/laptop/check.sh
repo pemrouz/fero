@@ -136,10 +136,9 @@ for n in 1 2 3; do
   for pin in perf08 perf08-load perf09 perf09-writer; do
     {
       echo "pin $pin"
-      echo "before the recorder: recorded, never judged"
-      echo "server 0: stopped true blocks 0 pauses 0/0/0"
-      echo "server 1: stopped true blocks $((n - 1)) pauses 0/$n/0"
-      echo "server 2: stopped true blocks 0 pauses 0/0/0"
+      echo "server 0: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
+      echo "server 1: stopped true blocks $((n - 1)) pauses 0/$n/0/0 tape-lost 0"
+      echo "server 2: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
       case $pin in
         perf08*) echo "$pin: 5540 writes timed at server 1; p50 59$n us, p99 ${n}128 us, max 1209$n us" ;;
       esac
@@ -157,16 +156,26 @@ done
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
 for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | 9.2 ms |' \
   '| 2 (middle) | 5540 | 0.592 ms | 2.128 ms | 12.092 ms |' \
-  'The middle p99 is 2.128 ms against C + 0.5 ms = 1.240 ms: over. Not judged: before the recorder (H7).' \
+  'The middle p99 is 2.128 ms against C + 0.5 ms = 1.240 ms: over. **Judged**.' \
   '| 2 (middle) | 5540 | 0.592 ms | 2.128 ms | 12.092 ms | 6252 |' \
-  'The middle is 193312 a second against 500000: misses. Not judged: before the recorder (H7).' \
+  'The middle is 193312 a second against 500000: misses. **Judged**.' \
   'The middle is 142862 a second against 2000000: misses. A session was held below its window' \
-  '36 lines, blocks 12 in all. Pauses (journal/links/reader) recorded: 0/0/0, 0/1/0, 0/2/0, 0/3/0.' \
+  '36 lines, blocks 12 in all. Pauses (journal/links/reader, and the tape writer since H7) recorded: 0/0/0/0, 0/1/0/0, 0/2/0/0, 0/3/0/0. Tape lost: 0 bytes in all. **Judged**.' \
   '200 seeds in 1100 ms against 1,000 ms, misses; p99 4.2 ms against 5 ms, holds' \
   '| PK1 at 1 writer | 2.361 (over), 2.253 (over), 2.252 (over) | 2.253 over |' '| PK8 words minus bytes | 25.5, 21.8, 22.8 | 22.8 holds |' \
   "Part 2's rows that wait"; do
   grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's part 2 lacks: $want"; exit 1; }
 done
+# A run whose tape lost bytes passes nothing; a run before the recorder judges nothing.
+sed 's/^server 1: \(.*\) tape-lost 0$/server 1: \1 tape-lost 4096/' "$fake/pins/perf09-3.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf09-3.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in 'misses. **Judged**; but the tape lost bytes, or a server did not say, in 1 run, so a reading within its bar is not a pass.' \
+  'Tape lost: 4096 bytes in all.'; do
+  grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet with tape lost lacks: $want"; exit 1; }
+done
+sed '1a before the recorder: recorded, never judged' "$fake/pins/perf08-1.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf08-1.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+grep -qF 'over. Not judged: before the recorder (H7).' "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet judged a run before the recorder"; exit 1; }
 rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac

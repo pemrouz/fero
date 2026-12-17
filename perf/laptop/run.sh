@@ -491,13 +491,13 @@ step() {
     pk) pk ;;
     change) change ;;
     perf08 | perf08-load | perf09 | perf09-writer) pins "$1" ;;
-    perf11) waits PERF-11 "load's subscriber (64 SUB links) and flow's encode count from bare (H11), the recorder in the shell (H7)" ;;
+    perf11) waits PERF-11 "load's subscriber (64 SUB links) and flow's encode count from bare (H11)" ;;
     p4-real) waits "P4's batch line in the real server" "the addon (H8) and the example (H9)" ;;
     kernel-step) waits "the kernel step at p99" "the addon (H8): the main thread's reads" ;;
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     line) waits "the line, counted" "the addon (H8)" ;;
     reads) waits "reads" "the addon (H8)" ;;
-    rt1) waits RT1 "the bare server and load (H6), the recorder in the shell (H7)" ;;
+    rt1) waits RT1 "a switch in the shell that runs a server with the recorder off (H11)" ;;
     tls) waits "TLS both ways" "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)" ;;
     *) die "no step $1" ;;
   esac
