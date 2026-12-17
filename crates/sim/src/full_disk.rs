@@ -77,6 +77,35 @@ struct Flush {
     lands: u32,
 }
 
+/// The row of the first batch a restore of `resource` applies whose chain
+/// number `fresh` takes, read from its rows as Node's restore reads them
+/// (`consensus::Drive::boot`): for each of the resource's two groups, in
+/// chain order, its commit the highest a hard state gave, a cut drops the
+/// entries from its index, and an entry at or below the commit is applied.
+/// Its chain number; none when the restore applies no such batch. The
+/// fault seed's rot under `Inside` (spec/SHELL.md 5.1, as built at H4c).
+#[must_use]
+pub fn first_applied(rows: &[Row], resource: [u8; 16], fresh: impl Fn(u64) -> bool) -> Option<u64> {
+    // Each group's commit, and its entries above the last applied: index,
+    // chain number, and whether it holds a batch.
+    type Above = Vec<(u64, u64, bool)>;
+    let mut groups: [(u64, Above); 2] = [(0, Vec::new()), (0, Vec::new())];
+    for row in rows.iter().filter(|r| r.group.resource == resource && r.group.group < 2) {
+        let g = &mut groups[ix64(u64::from(row.group.group))];
+        match &row.body {
+            RowBody::Hard { commit, .. } => g.0 = g.0.max(*commit),
+            RowBody::Cut { from } => g.1.retain(|e| e.0 < *from),
+            RowBody::Entry { index, batch, .. } => g.1.push((*index, row.chain, !batch.is_empty())),
+        }
+        let commit = g.0;
+        let applied = g.1.iter().take_while(|e| e.0 <= commit).count();
+        if let Some(e) = g.1.drain(..applied).find(|e| e.2 && fresh(e.1)) {
+            return Some(e.1);
+        }
+    }
+    None
+}
+
 /// One server's disk.
 #[derive(Debug, Default)]
 pub struct Disk {

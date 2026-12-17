@@ -982,6 +982,44 @@ mod tests {
         assert_eq!(faulted, 1, "one server faults");
     }
 
+    /// The fault seed's `Inside` form (spec/SHELL.md 5.1, as built at H4c):
+    /// on `base` under `Inside`, the first batch a restore on server 1
+    /// applies goes bad as the disk reads it; the first seed from 1 where a
+    /// restore there applies one faults its apply at that boot piece, the
+    /// tape's last event, and the replay faults there with the same text;
+    /// every other server's tapes replay the same.
+    #[test]
+    fn inside_the_fault_seed_replays_to_its_fault() {
+        let cfg = FullConfig { inside: true, ..FullConfig::BASE };
+        let (mut e, mut d) = world(cfg, false);
+        e.world_mut().set_rot(Some(1));
+        let (seed, said) = (1..=20)
+            .find_map(|seed| {
+                let run = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, seed)));
+                let said = text(run.err()?.as_ref());
+                Some((seed, said))
+            })
+            .expect("a seed of the first 20 faults");
+        assert!(said.starts_with("batch-checksum.1: "), "seed {seed}: {said}");
+        let mut faulted = 0;
+        for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+            let (r, at) = replay(&opts(cfg, seed, s, false), 1, &tapes, &journal);
+            match r {
+                Ok(r) => assert!(r.is_ok(), "server {s}: {r:?}"),
+                Err(fault) => {
+                    faulted += 1;
+                    assert_eq!((s, fault.as_str()), (1, said.as_str()), "server 1 faults with the run's text");
+                    let sp = spans(tapes.last().expect("a tape"));
+                    let &(_, _, k) = sp.last().expect("an event");
+                    let inputs = sp.iter().filter(|x| x.2 != 17).count() as u64;
+                    assert_eq!(k, 6, "the tape's last event is a boot piece");
+                    assert_eq!(at, [tapes.len() as u64, inputs, sp.len() as u64 - 1, 6], "at its last input");
+                }
+            }
+        }
+        assert_eq!(faulted, 1, "one server faults");
+    }
+
     /// The input events of a tape, by their spans, with two neighbours
     /// swapped and the digests left where they are.
     fn swapped(t: &[u8], k: usize) -> Vec<u8> {

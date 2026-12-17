@@ -43,7 +43,7 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Chaos, Out, World};
-use crate::full_disk::{flush_ticks, pieces, Disk as Store, Held, Piece, PIECE};
+use crate::full_disk::{first_applied, flush_ticks, pieces, Disk as Store, Held, Piece, PIECE};
 use crate::full_drive::{digest_raft, jitter_seed, Copy, Disks, Made, RaftFact, TailEntry};
 use crate::full_journal::{Journal, Rot};
 use crate::full_monitor::{Monitor, Role, Seen};
@@ -299,6 +299,18 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
+    /// `disk` (spec/SHELL.md 5.1, as built at H4c): `base`'s world under
+    /// `Inside`, each flush taking one of E-01's one-writer times, drawn,
+    /// and crashes three times as likely, as `crash`, so a crash often
+    /// finds rows written and not yet flushed.
+    pub const DISK: FullConfig = FullConfig {
+        name: "disk",
+        chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos },
+        inside: true,
+        e01: true,
+        ..FullConfig::BASE
+    };
+
     /// `flow`'s dials as this configuration sets them; the past cap is
     /// always `flow`'s own. A replay makes each Node with them.
     #[must_use]
@@ -313,8 +325,8 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 11] =
-        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still"];
+    pub const ALL: [&'static str; 12] =
+        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk"];
 
     /// A configuration by its name.
     #[must_use]
@@ -331,6 +343,7 @@ impl FullConfig {
             "cut-one" => Some(FullConfig::CUT_ONE),
             "churn" => Some(FullConfig::CHURN),
             "still" => Some(FullConfig::STILL),
+            "disk" => Some(FullConfig::DISK),
             _ => None,
         }
     }
@@ -1059,6 +1072,9 @@ impl FullWorld {
             out.trace.varint(entries[0].0);
             out.trace.varint(len64(&entries));
             self.counters.backs += 1;
+            for e in &entries {
+                self.rot.read(server, e.3);
+            }
             self.servers[k].queue.push_back(In::Back { group: b.group, entries });
         }
         self.serve_restores(server, out);
@@ -1102,6 +1118,14 @@ impl FullWorld {
     fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         for r in self.store[k].ready() {
+            // The fault seed's rot under `Inside`: the first batch a
+            // restore applies goes bad as the disk reads it.
+            if self.rot.armed(server) {
+                let rows = self.journals[k].rows_to(r.last).expect("full: a restore's rows are all in the journal");
+                let chain = first_applied(&rows, r.resource, |c| self.rot.unread(c));
+                let _ = self.rot.restore(server, chain, &mut self.journals[k]);
+                self.rot.read_to(server, r.last);
+            }
             let rows = self.journals[k].rows_to(r.last).expect("full: a restore's rows are all in the journal");
             let ps = pieces(rows, PIECE);
             out.trace.u8(T_RESTORE);
@@ -1269,6 +1293,9 @@ impl FullWorld {
                 self.node_step(server, NodeIn::Log { link, sub, read }, room, out);
             }
             In::Past { link, sub, index, batch, chain } => {
+                if self.cfg.inside && chain != 0 {
+                    self.rot.read(server, chain);
+                }
                 let read = LogRead::Past { index, batch: &batch, chain };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
             }

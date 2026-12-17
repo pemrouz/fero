@@ -453,6 +453,11 @@ pub struct Rot {
     done: bool,
     /// The terms each group of that server led in, this seed.
     led: BTreeSet<([u8; 16], u16, u64)>,
+    /// Under `Inside`, the rows that server's Nodes were handed this seed:
+    /// every row up to `read_to` (a restore reads from chain 1), and each
+    /// row of a read-back or a log read, by chain number.
+    read_to: u64,
+    read: BTreeSet<u64>,
 }
 
 impl Rot {
@@ -465,6 +470,31 @@ impl Rot {
     pub fn reset(&mut self) {
         self.done = false;
         self.led.clear();
+        self.read_to = 0;
+        self.read.clear();
+    }
+
+    /// Under `Inside`, `server`'s disk answered a restore to `last`.
+    pub fn read_to(&mut self, server: u32, last: u64) {
+        if self.armed(server) {
+            self.read_to = self.read_to.max(last);
+        }
+    }
+
+    /// Under `Inside`, `server`'s Node is handed the row at `chain`, by a
+    /// read-back or a log read.
+    pub fn read(&mut self, server: u32, chain: u64) {
+        if self.armed(server) {
+            self.read.insert(chain);
+        }
+    }
+
+    /// Under `Inside`, whether the rot server's Nodes were never handed the
+    /// row at `chain` this seed: a row one of them read before would go bad
+    /// in a replay of that earlier input too, which the run read whole.
+    #[must_use]
+    pub fn unread(&self, chain: u64) -> bool {
+        chain > self.read_to && !self.read.contains(&chain)
     }
 
     /// A group of `server` gained leadership in `term`.
@@ -472,6 +502,25 @@ impl Rot {
         if self.server == Some(server) {
             self.led.insert((resource, group, term));
         }
+    }
+
+    /// Whether `server`'s disk is the one to go bad and no batch has yet.
+    #[must_use]
+    pub fn armed(&self, server: u32) -> bool {
+        self.server == Some(server) && !self.done
+    }
+
+    /// Under `Inside` (spec/SHELL.md 5.1, as built at H4c): a restore
+    /// `server`'s disk is about to answer, whose first batch applied that
+    /// no Node of the server was handed before is the row at `chain`
+    /// ([`crate::full_disk::first_applied`], [`Rot::unread`]). When it is
+    /// the one, that row goes bad in `journal`, so the restore hands Node
+    /// its bad bytes. Gives whether it did.
+    pub fn restore(&mut self, server: u32, chain: Option<u64>, journal: &mut Journal) -> bool {
+        let Some(chain) = chain.filter(|_| self.armed(server)) else { return false };
+        assert!(journal.rot(chain), "full: a restore names chain {chain}, which the journal does not hold");
+        self.done = true;
+        true
     }
 
     /// An `Apply` that `server` is about to hand Node: when it is the one,
