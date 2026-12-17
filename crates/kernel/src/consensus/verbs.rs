@@ -181,7 +181,9 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                             term: some(e.term),
                             index: some(e.index),
                             r#type: None,
-                            data: e.batch.map(<[u8]>::to_vec),
+                            // Copied out of the frame, whose buffer the link
+                            // reuses, into the entry's handle.
+                            data: e.batch.map(|b| pb::Data::from(b.to_vec())),
                         })
                         .collect();
                 }
@@ -191,7 +193,8 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                 }
                 Kind::ReadIndex => {
                     m.r#type = Some(pb::MsgReadIndex);
-                    m.entries = alloc::vec![pb::Entry { data: text(f.context), ..Default::default() }];
+                    m.entries =
+                        alloc::vec![pb::Entry { data: text(f.context).map(pb::Data::from), ..Default::default() }];
                 }
             }
         }
@@ -210,7 +213,8 @@ pub(crate) fn read(verb: u8, flags: u8, body: &[u8]) -> Result<(Group, pb::Messa
                 }
                 Kind::ReadIndex => {
                     m.r#type = Some(pb::MsgReadIndexResp);
-                    m.entries = alloc::vec![pb::Entry { data: text(x.context), ..Default::default() }];
+                    m.entries =
+                        alloc::vec![pb::Entry { data: text(x.context).map(pb::Data::from), ..Default::default() }];
                 }
             }
         }
@@ -235,7 +239,7 @@ mod tests {
     }
 
     fn entry(term: u64, index: u64, data: Option<&[u8]>) -> pb::Entry {
-        pb::Entry { term: Some(term), index: Some(index), r#type: None, data: data.map(<[u8]>::to_vec) }
+        pb::Entry { term: Some(term), index: Some(index), r#type: None, data: data.map(|d| d.to_vec().into()) }
     }
 
     /// Writes `m` as its verb, reads it back, and gives what Raft steps.
@@ -276,7 +280,7 @@ mod tests {
         cases.push(pb::Message { log_term: Some(5), index: Some(70), commit: Some(69), ..msg(pb::MsgApp) });
         cases.push(pb::Message { commit: Some(69), ..msg(pb::MsgHeartbeat) });
         cases.push(pb::Message { commit: Some(69), context: Some(ctx.clone()), ..msg(pb::MsgHeartbeat) });
-        let asked = vec![pb::Entry { data: Some(ctx.clone()), ..Default::default() }];
+        let asked = vec![pb::Entry { data: Some(ctx.clone().into()), ..Default::default() }];
         cases.push(pb::Message { term: None, entries: asked.clone(), ..msg(pb::MsgReadIndex) });
         cases.push(pb::Message { index: Some(73), ..msg(pb::MsgAppResp) });
         cases.push(pb::Message {

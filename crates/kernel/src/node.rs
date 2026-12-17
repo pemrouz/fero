@@ -862,7 +862,14 @@ impl Node {
                 h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
                 if !self.fx.batch.is_empty() {
                     let o = h.g.opts();
-                    out.proposals.push((o.resource, o.group, core::mem::take(&mut self.fx.batch)));
+                    // The sealed buffer goes to Raft, which keeps it; the
+                    // next seal swaps this one in as a group's open batch,
+                    // made once with the room of the batch just sealed, so
+                    // a batch's buffer is one heap call and does not grow
+                    // from nothing (spec/SHELL.md 2.6, CP1's cuts as built).
+                    let next = Vec::with_capacity(self.fx.batch.len());
+                    let batch = core::mem::replace(&mut self.fx.batch, next);
+                    out.proposals.push((o.resource, o.group, batch));
                     h.waits = true;
                 }
             }
@@ -883,20 +890,31 @@ impl Node {
             for (resource, group, point) in out.reads.drain(..) {
                 d.read_index((resource, group), point);
             }
-            let said = core::mem::take(&mut d.said);
-            if said.is_empty() && !d.applied() {
-                break;
-            }
+            // What the copies said, swapped with the drive's spare list,
+            // so both keep their room (CP1's cuts).
+            let mut said = core::mem::take(&mut d.heard);
+            core::mem::swap(&mut said, &mut d.said);
+            let quiet = said.is_empty() && !d.applied();
             for ((resource, group), s) in &said {
                 self.said(resource, *group, s, out);
             }
+            said.clear();
+            d.heard = said;
+            if quiet {
+                break;
+            }
             self.seal(out);
         }
-        for (to, msg) in d.sends.drain(..) {
+        let mut at = 0;
+        for &(to, len) in &d.sends {
+            let msg = &d.sent[at..at + ix(len)];
+            at += ix(len);
             if let Some(link) = self.links.member(&self.cluster[ix(to)].id) {
-                self.send(link, &msg, out);
+                self.send(link, msg, out);
             }
         }
+        d.sends.clear();
+        d.sent.clear();
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
@@ -1101,6 +1119,41 @@ impl Node {
     pub fn group(&self, resource: u64, group: u16) -> Option<(&Group, &Chunks)> {
         let r = self.resources.get(&resource)?;
         r.groups.get(ix(u32::from(group))).map(|h| (&h.g, &r.chunks))
+    }
+
+    /// The room of Node's buffers that go round under `Inside`, when the
+    /// tally is built, for CP1's check with whole batches through Raft
+    /// (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's switch"), in
+    /// three sums: the groups' (each but its open batch's, whose buffer
+    /// goes to Raft at each seal while Node makes the next one, the
+    /// batch's one heap call, and but its long rows' buffers); the groups'
+    /// long rows' buffers, apart, since their warm-up holds for one draw
+    /// (kernel DESIGN 7.2); and Node's own: the effects' lists but the
+    /// batch, and the drive's lists.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn room(&self) -> (u64, u64, u64) {
+        use crate::tally::cap;
+        let (mut groups, mut big) = (0, 0);
+        for r in self.resources.values() {
+            for h in &r.groups {
+                let room = h.g.room();
+                groups += room.steady() - room.open - room.big;
+                big += room.big;
+            }
+        }
+        let fx = &self.fx;
+        let own = cap(&fx.answers)
+            + cap(&fx.notices)
+            + cap(&fx.arena)
+            + cap(&fx.before)
+            + cap(&fx.again)
+            + cap(&fx.calls)
+            + cap(&fx.hands)
+            + cap(&fx.ends)
+            + cap(&fx.results)
+            + cap(&fx.judged);
+        (groups, big, own + self.drive.as_ref().map_or(0, Drive::room))
     }
 }
 

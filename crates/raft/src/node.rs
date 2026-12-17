@@ -153,7 +153,7 @@ pub(crate) fn conf_change_to_msg(c: Option<&dyn pb::ConfChangeI>) -> pb::Message
     let (typ, data) = pb::marshal_conf_change(c);
     pb::Message {
         r#type: Some(pb::MsgProp),
-        entries: vec![pb::Entry { r#type: Some(typ), data, ..Default::default() }],
+        entries: vec![pb::Entry { r#type: Some(typ), data: data.map(pb::Data::from), ..Default::default() }],
         ..Default::default()
     }
 }

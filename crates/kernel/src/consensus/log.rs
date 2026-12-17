@@ -163,6 +163,12 @@ impl Log {
     pub(crate) fn hard(&self, hs: pb::HardState) {
         self.0.borrow_mut().set_hard_state(Some(hs)).expect("kernel: a hard state is taken");
     }
+
+    /// The room of the list of batch sizes, for CP1's check through Raft.
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        crate::tally::cap(&self.1.borrow().each)
+    }
 }
 
 impl Storage for Log {

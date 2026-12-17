@@ -1564,7 +1564,7 @@ impl Storage for Disk {
 }
 
 fn owned(e: &pb::Entry) -> LogEntry {
-    LogEntry { index: e.get_index(), term: e.get_term(), data: e.data.clone().unwrap_or_default() }
+    LogEntry { index: e.get_index(), term: e.get_term(), data: e.get_data().to_vec() }
 }
 
 /// The election jitter of one copy: its own seeded stream.

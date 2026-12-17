@@ -19,6 +19,7 @@
 //! `raft.pb.go` that Raft uses: the types, the getters, the enum names, the
 //! encoded size of an entry, and the encoding of the two conf change messages.
 
+use super::data::Data;
 use crate::num::{ix, len64};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -143,7 +144,8 @@ pub struct Entry {
     pub term: Option<u64>,  // must be 64-bit aligned for atomic operations
     pub index: Option<u64>, // must be 64-bit aligned for atomic operations
     pub r#type: Option<EntryType>,
-    pub data: Option<Vec<u8>>,
+    /// Shared by every copy of the entry, as Go's slice is (`data.rs`).
+    pub data: Option<Data>,
 }
 
 getters!(Entry {
@@ -172,7 +174,7 @@ impl Entry {
         if let Some(v) = self.index {
             n += 1 + sov(v);
         }
-        if let Some(d) = &self.data {
+        if let Some(d) = self.data.as_deref() {
             n += 1 + sov(len64(d)) + len64(d);
         }
         n

@@ -8,7 +8,8 @@
 //! - no `unsafe`, no `std`, no outside crates;
 //! - no atomic but the one in `seeded.rs`, the seeded random source a host
 //!   that replays gives each copy (spec/SHELL.md 1.2). It is one of the
-//!   three files that are not Go's, with `num.rs` and `gostd.rs`.
+//!   four files that are not Go's, with `num.rs`, `gostd.rs` and
+//!   `raftpb/data.rs`, an entry's shared data, whose `Rc` holds no atomic.
 //!
 //! Test files (`*_test.rs`) are not shipped and are not scanned.
 

@@ -197,18 +197,20 @@ struct Replay {
     tail: VecDeque<Owned>,
 }
 
-/// An entry a copy hands Node, owned: its index, its term and its bytes.
+/// An entry a copy hands Node: its index, its term and its bytes, the
+/// entry's shared handle (none for an entry with no bytes), so no byte is
+/// copied (spec/SHELL.md 2.6, "Before H4c's switch", CP1's cuts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Owned {
     pub(crate) index: u64,
     pub(crate) term: u64,
-    pub(crate) data: Vec<u8>,
+    pub(crate) data: Option<pb::Data>,
 }
 
 impl Owned {
     /// As the door takes it.
     pub(crate) fn entry(&self) -> Entry<'_> {
-        Entry { index: self.index, term: self.term, data: &self.data }
+        Entry { index: self.index, term: self.term, data: self.data.as_deref().unwrap_or(&[]) }
     }
 
     /// A tail, as the door takes it.
@@ -296,13 +298,31 @@ pub(crate) struct Drive {
     held: VecDeque<Held>,
     /// What the copies said since Node last took it, in order.
     pub(crate) said: Vec<(Key, Said)>,
-    /// Messages to peers, as verbs, by server number.
-    pub(crate) sends: Vec<(u32, Vec<u8>)>,
+    /// The list Node swaps with [`Drive::said`] to read it, empty, so both
+    /// keep their room (CP1's cuts).
+    pub(crate) heard: Vec<(Key, Said)>,
+    /// Messages to peers, as verbs: each its server number and its length,
+    /// its bytes in [`Drive::sent`] one after another. Both lists keep
+    /// their room (CP1's cuts).
+    pub(crate) sends: Vec<(u32, u32)>,
+    /// The bytes of the messages to peers.
+    pub(crate) sent: Vec<u8>,
     /// Rows for the journal, and whether one needs a flush.
     pub(crate) rows: Vec<Row>,
     pub(crate) flush: bool,
     /// Answers to applies, stepped back once Node applied the entries.
     applied: Vec<(Key, pb::Message)>,
+    /// The list the answers to applies are swapped with as they step back,
+    /// so both keep their room.
+    stepping: Vec<(Key, pb::Message)>,
+    /// The copies a drain has still to drain, kept with its room.
+    work: Vec<Key>,
+    /// The copies whose answers the durable mark released, kept with its
+    /// room.
+    touched: Vec<Key>,
+    /// The `Ready` each copy's `ready_into` fills in turn: its lists keep
+    /// their room (CP1's cuts).
+    rd: raft::Ready,
     /// What went on each member link, for the pings.
     pub(crate) pings: ping::Pings,
     /// The read-backs asked since Node last took them.
@@ -348,16 +368,52 @@ impl Drive {
             needs: 0,
             held: VecDeque::new(),
             said: Vec::new(),
+            heard: Vec::new(),
             sends: Vec::new(),
+            sent: Vec::new(),
             rows: Vec::new(),
             flush: false,
             applied: Vec::new(),
+            stepping: Vec::new(),
+            work: Vec::new(),
+            touched: Vec::new(),
+            rd: raft::Ready::default(),
             pings: ping::Pings::default(),
             backs: Vec::new(),
             wrote: BTreeSet::new(),
             restoring: VecDeque::new(),
             restores: Vec::new(),
         }
+    }
+
+    /// The room of the drive's lists that go round, for CP1's check
+    /// through Raft (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's
+    /// switch"): what the copies said and its spare, the messages to peers
+    /// and their bytes, the rows, the answers held, the answers to applies
+    /// and their spare, the drain's lists, the read-backs and restores
+    /// asked, the kept `Ready`'s messages, entries and read states, and
+    /// each copy's list of batch sizes.
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        let copies: u64 = self.copies.values().map(|c| c.log.room()).sum();
+        let rd = &self.rd;
+        cap(&self.said)
+            + cap(&self.heard)
+            + cap(&self.sends)
+            + cap(&self.sent)
+            + cap(&self.rows)
+            + cap(&self.held)
+            + cap(&self.applied)
+            + cap(&self.stepping)
+            + cap(&self.work)
+            + cap(&self.touched)
+            + cap(&self.backs)
+            + cap(&self.restores)
+            + cap(&rd.messages)
+            + cap(&rd.entries)
+            + cap(&rd.read_states)
+            + copies
     }
 
     /// The dials.
@@ -500,7 +556,8 @@ impl Drive {
                 RowBody::Entry { index, term, batch } => {
                     let at = g.tail.back().map_or(g.applied, |e| e.index);
                     assert_eq!(*index, at + 1, "kernel: a restore's entry rows follow each other, after a cut");
-                    g.tail.push_back(Owned { index: *index, term: *term, data: batch.clone() });
+                    let data = (!batch.is_empty()).then(|| pb::Data::from(batch.clone()));
+                    g.tail.push_back(Owned { index: *index, term: *term, data });
                 }
             }
             while g.tail.front().is_some_and(|e| e.index <= g.commit) {
@@ -520,12 +577,7 @@ impl Drive {
             let tail: Vec<pb::Entry> = g
                 .tail
                 .iter()
-                .map(|e| pb::Entry {
-                    term: Some(e.term),
-                    index: Some(e.index),
-                    r#type: None,
-                    data: (!e.data.is_empty()).then(|| e.data.clone()),
-                })
+                .map(|e| pb::Entry { term: Some(e.term), index: Some(e.index), r#type: None, data: e.data.clone() })
                 .collect();
             let hard = pb::HardState { term: Some(g.term), vote: Some(g.vote), commit: Some(g.commit) };
             let log = Log::restored(&self.peers, (g.applied, g.applied_term), hard, &tail);
@@ -671,7 +723,7 @@ impl Drive {
                 term: Some(e.term),
                 index: Some(e.index),
                 r#type: None,
-                data: (!e.data.is_empty()).then(|| e.data.to_vec()),
+                data: (!e.data.is_empty()).then(|| pb::Data::from(e.data.to_vec())),
             })
             .collect();
         c.log.below(base, &es);
@@ -735,23 +787,26 @@ impl Drive {
             self.next.saturating_sub(1)
         );
         self.durable = chain;
-        for key in self.release() {
+        let mut touched = core::mem::take(&mut self.touched);
+        self.release(&mut touched, None);
+        for &key in &touched {
             self.drain(key);
         }
+        touched.clear();
+        self.touched = touched;
     }
 
     /// Every answer whose mark the durable mark reached, in order: an
     /// answer to Raft itself steps back in, each other goes to its peer.
-    /// Gives the copies stepped, to drain.
-    fn release(&mut self) -> Vec<Key> {
+    /// Each copy stepped, but `but`, is added to `touched` once, to drain.
+    fn release(&mut self, touched: &mut Vec<Key>, but: Option<Key>) {
         let id = self.id();
-        let mut touched = Vec::new();
         while self.held.front().is_some_and(|h| h.mark <= self.durable) {
             let Some(h) = self.held.pop_front() else { break };
             if h.m.get_to() == id {
                 if let Some(c) = self.copies.get_mut(&h.key) {
                     let _ = c.node.step(h.m);
-                    if !touched.contains(&h.key) {
+                    if Some(h.key) != but && !touched.contains(&h.key) {
                         touched.push(h.key);
                     }
                 }
@@ -759,7 +814,6 @@ impl Drive {
                 self.send(h.key, &h.m);
             }
         }
-        touched
     }
 
     /// The answers to the applies Node made since the last call step back
@@ -768,12 +822,16 @@ impl Drive {
         if self.applied.is_empty() {
             return false;
         }
-        for (key, m) in core::mem::take(&mut self.applied) {
+        // A drain below may add answers: they go to the other list.
+        let mut now = core::mem::take(&mut self.stepping);
+        core::mem::swap(&mut now, &mut self.applied);
+        for (key, m) in now.drain(..) {
             if let Some(c) = self.copies.get_mut(&key) {
                 let _ = c.node.step(m);
             }
             self.drain(key);
         }
+        self.stepping = now;
         true
     }
 
@@ -781,25 +839,24 @@ impl Drive {
     /// of the cluster or has no verb.
     fn send(&mut self, key: Key, m: &pb::Message) {
         let Some(to) = self.server(m.get_to()) else { return };
-        let mut msg = Vec::new();
-        if verbs::put(&mut msg, Group { resource: key.0, group: key.1 }, m) {
-            self.sends.push((to, msg));
+        let at = self.sent.len();
+        if verbs::put(&mut self.sent, Group { resource: key.0, group: key.1 }, m) {
+            let len = u32::try_from(self.sent.len() - at).expect("kernel: a verb is shorter than 4 GiB");
+            self.sends.push((to, len));
         }
     }
 
     /// Every `Ready` of a copy, handled as the port asks, and of each copy
     /// an answer released meanwhile stepped.
     fn drain(&mut self, key: Key) {
-        let mut work = alloc::vec![key];
+        let mut work = core::mem::take(&mut self.work);
+        work.push(key);
         while let Some(key) = work.pop() {
             while self.ready(key) {
-                for k in self.release() {
-                    if k != key && !work.contains(&k) {
-                        work.push(k);
-                    }
-                }
+                self.release(&mut work, Some(key));
             }
         }
+        self.work = work;
     }
 
     /// One `Ready` of a copy, if it has one, in `Outside`'s order of facts.
@@ -808,7 +865,10 @@ impl Drive {
         if !c.node.has_ready() {
             return false;
         }
-        let rd = c.node.ready();
+        // The kept `Ready`, out of the drive while its messages are handed
+        // on, and back with its room at the end.
+        let mut rd = core::mem::take(&mut self.rd);
+        c.node.ready_into(&mut rd);
         let st = c.node.basic_status();
         let term = st.hard_state.get_term();
         let leads = st.soft_state.raft_state == StateType::StateLeader;
@@ -832,7 +892,7 @@ impl Drive {
             self.said.push((key, Said::Leader { term, leader }));
         }
         let mut apply = None;
-        for m in rd.messages {
+        for m in rd.messages.drain(..) {
             match m.get_type() {
                 pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
                 pb::MsgStorageApply => apply = Some(m),
@@ -869,6 +929,7 @@ impl Drive {
         if gained {
             self.transfer(key);
         }
+        self.rd = rd;
         true
     }
 
@@ -902,7 +963,10 @@ impl Drive {
                 self.said.push((key, Said::Cut { from: first }));
             }
             for e in &m.entries {
-                let batch = e.data.clone().unwrap_or_default();
+                // The row's own bytes, copied from the entry's handle: a row
+                // goes to the journal's thread, and a handle (an `Rc`) cannot
+                // (spec/SHELL.md 2.6, CP1's cuts as built).
+                let batch = e.get_data().to_vec();
                 let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
                 self.rows.push(Row { chain: self.next, group, body });
                 self.next += 1;
@@ -939,9 +1003,9 @@ impl Drive {
     }
 }
 
-/// An entry, owned.
+/// An entry, its handle shared.
 fn own(e: &pb::Entry) -> Owned {
-    Owned { index: e.get_index(), term: e.get_term(), data: e.data.clone().unwrap_or_default() }
+    Owned { index: e.get_index(), term: e.get_term(), data: e.data.clone().filter(|d| !d.is_empty()) }
 }
 
 /// Entries, owned.
