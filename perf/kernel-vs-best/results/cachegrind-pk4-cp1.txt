@@ -1,0 +1,24 @@
+cachegrind's counts of PK4's frame, a follower's apply from bytes and its take, at the cuts before H4c's switch: instructions and misses a record, counted, not timed
+bench: each tree's bench built as `run.sh` builds it as built, with one change made outside the repo for this reading, in `Follower::follow`, since PK4's frame does not run Node's link read: in the tree before, the follower runs `wire::batch::check` on each batch before `Input::Apply`, as a follower's link read ran it since H4b's review (as in cachegrind-pk4-h4b-review.txt); in this tree, it runs `wire::batch::read` on each batch, as the link's read now does, and applies it by `Input::Opened` with that read's mark (spec/SHELL.md 2.6, "Before H4c's switch")
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), as in cachegrind-pk4-b11b.txt
+how: `count follower 1 400` less `count follower-leader 1 400`, so the 102,387 records the follower applied in those 400 steps, its link's stand-in, its apply from bytes and its take alone; both runs of each tree took 614,310 asks
+
+the trees counted:
+  f08c4a34: the tree before, CP1's cuts with Raft in Node; a follower checks each batch at the link, then its apply reads it strictly with its checksum
+  9f3b286a: a follower runs each batch's checksum once; the link reads each batch strictly and marks it, the apply opens it by the mark
+
+== the follower's link stand-in, apply from bytes and take, a record
+  tree            Ir  D1 misses  LL misses
+  f08c4a34    5961.3     10.962      4.816
+  9f3b286a    5794.3     11.023      4.817
+
+== against the tree before
+  9f3b286a: instructions -167.1 (-2.80 %), D1 misses +0.061, LL misses +0.001
+
+The fall is the second checksum gone: the tree before ran each batch's checksum twice, once in the check and once in the apply's strict read, and this tree runs it once, in the link's strict read; the open compares the mark's length and checksum and reads no record. It is about what H4b's review read the second checksum to cost (+160.7 a record). The strict read moved from the apply to the link's stand-in and is not counted twice. The small rise in D1 misses is not looked into (a guess: the strict read's walk of the records now runs ahead of the apply, not inside it); the last level is unchanged.
+
+raw counts (Ir, D1 misses, LL misses):
+  f08c4a34 follower         21,972,968,729   96,210,704   18,528,313
+  f08c4a34 follower-leader  21,362,605,570   95,088,384   18,035,189
+  9f3b286a follower         21,704,955,947   96,456,492   18,533,942
+  9f3b286a follower-leader  21,111,697,598   95,327,923   18,040,702
