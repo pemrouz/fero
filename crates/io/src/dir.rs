@@ -147,8 +147,11 @@ fn member_of(disk: &dyn Disk, dir: &Path) -> io::Result<[u8; 16]> {
 /// Opens the dir at `dir` for this process: see the module's page.
 ///
 /// # Errors
-/// `dir-held` when the dir is held (`crate::lease::take`); the disk's error.
+/// `dir-held` when the dir is held (`crate::lease::take`); the disk's error;
+/// `InvalidInput` for dials that do not hold together
+/// (`crate::lease::Dials::check`), before any disk call.
 pub fn open(disk: Arc<dyn Disk>, dir: &Path, opts: &Opts, on_lost: OnLost) -> Result<Opened, Error> {
+    opts.dials.check()?;
     let d = &*disk;
     let me = Me::read(d)?;
     // `.2`'s off form reads the boot record before the lock is taken.

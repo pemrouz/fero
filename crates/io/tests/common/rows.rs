@@ -21,6 +21,7 @@ use crate::check;
 /// Every row, by name.
 pub const ROWS: &[(&str, Row)] = &[
     ("empty_dir_takes_epoch_1_and_draws_a_member", empty_dir_takes_epoch_1_and_draws_a_member),
+    ("bad_dials_are_refused_before_the_disk", bad_dials_are_refused_before_the_disk),
     ("record_goes_whole_by_a_side_file", record_goes_whole_by_a_side_file),
     ("crash_while_writing_leaves_no_lock", crash_while_writing_leaves_no_lock),
     ("lock_reads_whole_after_a_power_cut", lock_reads_whole_after_a_power_cut),
@@ -114,6 +115,37 @@ fn empty_dir_takes_epoch_1_and_draws_a_member() -> Result<(), String> {
     check!(retired == 0 && end == 0, "boot-1 names {retired} and {end}");
     check!(member == o.life.member() && member != [0; 16], "member {member:?}");
     check!(o.retired.is_empty(), "retired {:?}", retired_of(&o));
+    Ok(())
+}
+
+/// Dials that do not hold together are refused as bad input before any
+/// disk call: a lease of less than 3 touches, a poll longer than a touch, a
+/// dial of 0.
+fn bad_dials_are_refused_before_the_disk() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    let a = process(&w, who(ME));
+    let d: Arc<dyn Disk> = Arc::clone(&a) as Arc<dyn Disk>;
+    let me = ::io::lease::Me::read(&*d).map_err(|e| format!("me: {e}"))?;
+    let calls = a.log().len();
+    let bent = [
+        Dials { lease_ns: 2 * DIALS.touch_ns, ..DIALS },
+        Dials { poll_ns: DIALS.touch_ns + 1, ..DIALS },
+        Dials { poll_ns: 0, ..DIALS },
+        Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0 },
+    ];
+    for dials in bent {
+        let r = dir::open(Arc::clone(&d), dir.path(), &Opts { dials, ..opts() }, hook().0);
+        check!(
+            matches!(&r, Err(Error::Disk(e)) if e.kind() == std::io::ErrorKind::InvalidInput),
+            "{dials:?}: {}",
+            shown(&r)
+        );
+        let r = ::io::lease::take(&*d, dir.path(), &me, dials);
+        check!(matches!(&r, Err(Error::Disk(e)) if e.kind() == std::io::ErrorKind::InvalidInput), "{dials:?}: taken");
+        check!(a.log().len() == calls, "{dials:?}: the disk was touched: {:?}", &a.log()[calls..]);
+    }
+    check!(!dir.join("lock").exists(), "a lock was made");
     Ok(())
 }
 

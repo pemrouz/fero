@@ -63,6 +63,26 @@ impl Dials {
     /// The shell's dials: a lease of 10 s, a touch each 1 s, a poll each
     /// 0.5 s.
     pub const SHELL: Dials = Dials { lease_ns: 10_000_000_000, touch_ns: 1_000_000_000, poll_ns: 500_000_000 };
+
+    /// Whether the dials hold together (SHELL 2.4, H2's review fixes): a
+    /// lease of at least 3 touches, so a holder that misses two touches in
+    /// a row is still live and the watch's least, two touches and a poll,
+    /// fits inside a lease; a poll no longer than a touch; none of them 0.
+    ///
+    /// # Errors
+    /// `InvalidInput` for dials that do not.
+    pub fn check(&self) -> io::Result<()> {
+        let Dials { lease_ns, touch_ns, poll_ns } = *self;
+        let three_touches = touch_ns.checked_mul(3).is_some_and(|t| lease_ns >= t);
+        if three_touches && poll_ns <= touch_ns && poll_ns > 0 {
+            return Ok(());
+        }
+        let why = format!(
+            "the lease's dials (lease {lease_ns} ns, touch {touch_ns} ns, poll {poll_ns} ns) need a lease of at least \
+             3 touches, a poll no longer than a touch, and none of them 0"
+        );
+        Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+    }
 }
 
 /// What stopped a take or an open: a refusal, or the disk's own error.
@@ -70,7 +90,8 @@ impl Dials {
 pub enum Error {
     /// A named refusal of SHAPES 11.7.
     Refused(Refused),
-    /// The disk's error.
+    /// The disk's error; also an `io::Error` of bad input
+    /// (`InvalidInput`, dials that do not hold together).
     Disk(io::Error),
 }
 
@@ -708,8 +729,10 @@ impl Held {
 /// # Errors
 /// `dir-held` when a live holder has it, a machine's other than this one
 /// has it, a takeover is under way, or its lock cannot be read; the disk's
-/// error.
+/// error; `InvalidInput` for dials that do not hold together
+/// (`Dials::check`), before any disk call.
 pub fn take(disk: &dyn Disk, dir: &Path, me: &Me, dials: Dials) -> Result<Held, Error> {
+    dials.check()?;
     Taker { disk, dir, me, dials }.take()
 }
 
@@ -782,7 +805,8 @@ impl Lease {
     /// process need not wait out the lease.
     ///
     /// # Errors
-    /// The system's error when the thread cannot start.
+    /// The system's error when the thread cannot start; `InvalidInput` for
+    /// dials that do not hold together (`Dials::check`).
     pub fn start(disk: Arc<dyn Disk>, dir: &Path, held: Held, dials: Dials, on_lost: OnLost) -> io::Result<Lease> {
         Lease::start_with(disk, dir, held, dials, on_lost, |run| {
             thread::Builder::new().name("fero-lease".into()).spawn(run)
@@ -800,6 +824,10 @@ impl Lease {
     ) -> io::Result<Lease> {
         let inner = Arc::new(Inner { disk, held, dir: dir.to_path_buf(), dials, stop: AtomicBool::new(false) });
         let mut lease = Lease { inner, thread: None };
+        if let Err(e) = dials.check() {
+            let _ = lease.release();
+            return Err(e);
+        }
         rule!("dir-lease.7", {
             let i = Arc::clone(&lease.inner);
             let period = Duration::from_nanos(dials.touch_ns);
@@ -944,6 +972,24 @@ mod tests {
         assert_eq!(r.err().map(|e| e.to_string()), Some("no thread".to_string()));
         assert!(!dir.join("lock").exists(), "the lock waits out its lease");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_shell_s_dials_hold_together_and_bent_ones_do_not() {
+        assert!(Dials::SHELL.check().is_ok());
+        let ok = Dials { lease_ns: 30, touch_ns: 10, poll_ns: 10 };
+        assert!(ok.check().is_ok());
+        for bent in [
+            Dials { lease_ns: 29, ..ok },
+            Dials { poll_ns: 11, ..ok },
+            Dials { poll_ns: 0, ..ok },
+            Dials { touch_ns: 0, poll_ns: 0, ..ok },
+            Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0 },
+            Dials { lease_ns: u64::MAX, touch_ns: u64::MAX / 2, poll_ns: 1 },
+        ] {
+            let e = bent.check().err();
+            assert_eq!(e.map(|e| e.kind()), Some(io::ErrorKind::InvalidInput), "{bent:?}");
+        }
     }
 
     #[test]
