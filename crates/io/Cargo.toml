@@ -44,6 +44,12 @@ mio = { version = "=1.2.6", default-features = false, features = ["os-poll", "ne
 # The tests switch markers off one at a time (tests/plants.rs), as flow's
 # do. A dev-dependency's features reach only the test build.
 rule = { path = "../rule", features = ["switch"] }
+# The world's replay loop (spec/SHELL.md 2.9, "As built at H7"): a real
+# dir's lives replayed through the loop the world's tapes go through
+# (`sim::replay::replay_made`). A test dependency only: it brings the
+# kernel's `switch` and `tally` into the test build, never into a build
+# that ships, and io's wall does not read test dependencies.
+sim = { path = "../sim" }
 
 # The workspace's strict list without its no_std lines: io is the shell,
 # on the standard library (spec/SHELL.md 1.1).

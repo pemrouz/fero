@@ -1,0 +1,574 @@
+//! The recorder in the shell, replayed (spec/SHELL.md 2.9, "As built at
+//! H7"; RECORDER R11 and R14): a real dir is a trace as it stands, and
+//! each life of it replays `same` through the world's loop.
+//!
+//! - `a_server_of_ones_lives_replay_the_same`: two lives of one server in
+//!   this process, the second restoring the first's writes.
+//! - `a_root_call_during_a_slow_restore_waits_for_its_open`: pick 16's
+//!   wait (7.5; server/DESIGN.md 7.2).
+//! - `frames_split_on_the_socket_are_whole_on_the_tape`: the split-socket
+//!   test (RECORDER 2.12), `input-recorder.2`'s 1b bite.
+//! - `a_kernel_fault_in_three_processes_loses_no_write`: R11's three
+//!   processes. Three `bare` and `load`; group 0's leader is made to
+//!   fault (`FERO_BARE_FAULT`) and must end by `SIGABRT` with `kernel
+//!   fault:` on its error stream and the planted call as its tape's last
+//!   event; the two left answer writes; the faulted server boots again and
+//!   catches up; each dir is booted and checked as `three.rs` checks it;
+//!   and every life of every dir is replayed: each `same`, but the faulted
+//!   one, whose replay must fault at its tape's last input with the run's
+//!   text (RECORDER 2.5's test, its 1b half).
+
+mod common;
+
+use std::io::{self as stdio, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::disk::{Disk, FileId, Handle, RealDisk};
+use ::io::kthread::{Call, Loop};
+use ::io::load::{self, Load};
+use ::io::server::{Opts, Server};
+use ::io::tape::Trace;
+use ::io::{journal, lease, links, tape};
+use common::bare::{boot_dir, group0, load_on, logs, ports, tokens, until, Proc, LEASE};
+use common::replay::{replay_dir, replay_life, Replayed};
+use common::Scratch;
+use kernel::resource_id;
+use wire::answer::DONE;
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
+use wire::link::{put_hello, Hello, Role};
+use wire::tape::{kind, Event};
+use wire::value::{put_value, Value};
+use wire::Keys;
+
+/// One test at a time: a replay switches every rule on for the whole
+/// process, and the split-socket test switches one off.
+static ONE: Mutex<()> = Mutex::new(());
+
+/// What the server's threads stopped with, if anything.
+type Halts = Arc<Mutex<Vec<String>>>;
+
+fn port() -> String {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+}
+
+fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> Opts {
+    let h = Arc::clone(halts);
+    let l = Arc::clone(halts);
+    Opts {
+        project: "shop".into(),
+        hosts: hosts.to_vec(),
+        me: 0,
+        dir: dir.path().to_path_buf(),
+        disk,
+        lease: lease::Dials::SHELL,
+        journal: journal::Dials { segment: 16 << 20, margin: 6 << 20, ..journal::Dials::SHELL },
+        links: links::Dials::default(),
+        raft: kernel::Dials::default(),
+        flow: kernel::flow::Dials::default(),
+        run: Loop::SHELL,
+        tape: tape::Dials::SHELL,
+        wake: Some(thread::current()),
+        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
+        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
+        early: false,
+    }
+}
+
+/// Turns until `what` holds, at most `ms`: whether it did.
+fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    let mut buf = vec![0; 1 << 20];
+    while Instant::now() < end {
+        let _ = s.turn(&mut buf, None);
+        if what(s) {
+            return true;
+        }
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    false
+}
+
+fn leads(s: &Server) -> bool {
+    let st = s.stats();
+    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// `n` writes through `load` while the test thread turns.
+fn writes(s: &Server, hosts: &[String], n: u64, stream: u64) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts::new("shop", hosts, "orders", stream);
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(n, &st, true));
+    assert!(turn_until(s, 30_000, |_| writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+}
+
+/// Each life must replay `same`, with some inputs.
+fn all_same(dir: &Scratch, lives: usize) {
+    let replayed = replay_dir(dir.path()).unwrap();
+    assert_eq!(replayed.len(), lives, "{replayed:?}");
+    for (epoch, r) in &replayed {
+        assert!(matches!(r, Replayed::Same(n) if *n > 0), "life {epoch}: {r:?}");
+    }
+}
+
+/// Two lives of a server of one on loopback, the second restoring what
+/// the first wrote: each replays `same` from the dir alone.
+#[test]
+fn a_server_of_ones_lives_replay_the_same() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    for (life, stream) in [(1, 0x11), (2, 0x22)] {
+        let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        assert!(turn_until(&s, 10_000, leads), "life {life} leads");
+        writes(&s, &hosts, 2_000, stream);
+        assert!(s.stop(), "life {life} stops cleanly");
+    }
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    all_same(&dir, 2);
+    // The check can fail: a clean stop's last digest, one bit changed,
+    // differs at its effects.
+    let mut trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    let events = events_of(&trace.lives[0].tape);
+    assert_eq!(events.last().map(|e| e.0), Some(kind::DIGEST), "a clean stop ends with a digest");
+    *trace.lives[0].tape.last_mut().unwrap() ^= 1;
+    let r = replay_life(&trace, &trace.lives[0]).unwrap();
+    assert!(matches!(&r, Replayed::Differs(w) if w.ends_with("kind 17): its effects")), "{r:?}");
+}
+
+/// The real disk, with each read of a journal segment made `ms` long once
+/// `on` is set: a restore that takes its time.
+#[derive(Debug)]
+struct SlowReads {
+    ms: u64,
+    on: AtomicBool,
+}
+
+impl SlowReads {
+    fn slow(&self, path: &Path) {
+        let segment = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal-"));
+        if segment && self.on.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(self.ms));
+        }
+    }
+}
+
+impl Disk for SlowReads {
+    fn create_new(&self, path: &Path) -> stdio::Result<Handle> {
+        RealDisk.create_new(path)
+    }
+    fn open_read(&self, path: &Path) -> stdio::Result<Handle> {
+        RealDisk.open_read(path)
+    }
+    fn open_write(&self, path: &Path) -> stdio::Result<Handle> {
+        RealDisk.open_write(path)
+    }
+    fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> stdio::Result<usize> {
+        self.slow(h.path());
+        RealDisk.read_at(h, at, buf)
+    }
+    fn read_all(&self, h: &Handle) -> stdio::Result<Vec<u8>> {
+        self.slow(h.path());
+        RealDisk.read_all(h)
+    }
+    fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> stdio::Result<()> {
+        RealDisk.write_all_at(h, at, bytes)
+    }
+    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> stdio::Result<usize> {
+        RealDisk.write_at(h, at, bytes)
+    }
+    fn sync_data(&self, h: &Handle) -> stdio::Result<()> {
+        RealDisk.sync_data(h)
+    }
+    fn sync_all(&self, h: &Handle) -> stdio::Result<()> {
+        RealDisk.sync_all(h)
+    }
+    fn reserve(&self, h: &Handle, len: u64) -> stdio::Result<()> {
+        RealDisk.reserve(h, len)
+    }
+    fn cut(&self, h: &Handle, len: u64) -> stdio::Result<()> {
+        RealDisk.cut(h, len)
+    }
+    fn size(&self, h: &Handle) -> stdio::Result<u64> {
+        RealDisk.size(h)
+    }
+    fn size_of(&self, path: &Path) -> stdio::Result<u64> {
+        RealDisk.size_of(path)
+    }
+    fn modified_ns(&self, h: &Handle) -> stdio::Result<u64> {
+        RealDisk.modified_ns(h)
+    }
+    fn set_modified_ns(&self, h: &Handle, ns: u64) -> stdio::Result<()> {
+        RealDisk.set_modified_ns(h, ns)
+    }
+    fn hard_link(&self, from: &Path, to: &Path) -> stdio::Result<()> {
+        RealDisk.hard_link(from, to)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> stdio::Result<()> {
+        RealDisk.rename(from, to)
+    }
+    fn remove_file(&self, path: &Path) -> stdio::Result<()> {
+        RealDisk.remove_file(path)
+    }
+    fn create_dir(&self, path: &Path) -> stdio::Result<()> {
+        RealDisk.create_dir(path)
+    }
+    fn sync_dir(&self, path: &Path) -> stdio::Result<()> {
+        RealDisk.sync_dir(path)
+    }
+    fn list(&self, path: &Path) -> stdio::Result<Vec<String>> {
+        RealDisk.list(path)
+    }
+    fn read_small(&self, path: &Path) -> stdio::Result<Vec<u8>> {
+        RealDisk.read_small(path)
+    }
+    fn read_link(&self, path: &Path) -> stdio::Result<String> {
+        RealDisk.read_link(path)
+    }
+    fn hold(&self, h: &Handle) -> stdio::Result<bool> {
+        RealDisk.hold(h)
+    }
+    fn file_id(&self, h: &Handle) -> stdio::Result<FileId> {
+        RealDisk.file_id(h)
+    }
+    fn file_id_of(&self, path: &Path) -> stdio::Result<FileId> {
+        RealDisk.file_id_of(path)
+    }
+}
+
+/// A client's `HELLO`, framed alone.
+fn hello_frame() -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    let h = Hello {
+        project: "shop",
+        version: VERSION,
+        lowest: VERSION,
+        role: Role::Client,
+        member: [0; 16],
+        nonce: [6; 16],
+    };
+    put_hello(&mut f, &h).unwrap();
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+/// A frame of one `ASK`, ask `n`: a root call of method `m` when `root`
+/// (numbered 0, as a call with no row is), else a write of `[part0,
+/// "s<n>"]`, number `n` of stream 91.
+fn ask_frame(n: u64, root: bool) -> Vec<u8> {
+    let number = if root { 0 } else { n };
+    let mut f = Vec::new();
+    begin(&mut f);
+    let head = AskHead {
+        ask: n,
+        kind: if root { AskKind::Call } else { AskKind::Write },
+        resource: resource_id("shop", "orders"),
+        check: None,
+        stream: 91,
+        number,
+        floor: number,
+        copy: 0,
+        call_id: n,
+        time_left: 5_000,
+        before: number.saturating_sub(1),
+        stage: 0,
+        path: NO_PATH,
+        count: u64::from(!root),
+    };
+    let at = begin_ask(&mut f, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
+    if root {
+        put_call(&mut f, "m", &v);
+    } else {
+        let part = load::part0();
+        let row = format!("s{n}");
+        put_ask_write(&mut f, Type::Update, &[Step::Text(&part), Step::Text(&row)], &[], None, Some(&v), Guard::None);
+    }
+    end_message(&mut f, at, 0).unwrap();
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+/// The code of the answer to ask `ask` on `s`, once it comes; `None` if
+/// the link ends first.
+fn answer_to(s: &mut TcpStream, ask: u64) -> Option<u8> {
+    let mut inb = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        while inb.len() >= 12 {
+            let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
+            if inb.len() < 12 + len {
+                break;
+            }
+            let f: Vec<u8> = inb.drain(..12 + len).collect();
+            for m in frame::read(&f, CAP).unwrap().messages() {
+                if m.verb == ANSWER {
+                    let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                    if a.ask == ask {
+                        return Some(a.code);
+                    }
+                }
+            }
+        }
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => inb.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// A life's tape events, owned: each one's kind, its link for a link up
+/// or a frame, and a frame's bytes.
+fn events_of(tape: &[u8]) -> Vec<(u8, u32, Vec<u8>)> {
+    let mut r = wire::Reader::new(tape.get(usize::try_from(wire::file::HEADER).unwrap()..).unwrap());
+    let mut out = Vec::new();
+    while !r.is_done() {
+        let e = r.tape_event().unwrap();
+        out.push(match e {
+            Event::Frame { link, frame } => (kind::FRAME, link, frame.to_vec()),
+            Event::LinkUp { link, .. } => (kind::LINK_UP, link, Vec::new()),
+            e => (e.kind(), 0, Vec::new()),
+        });
+    }
+    out
+}
+
+/// Pick 16's wait (spec/SHELL.md 7.5; server/DESIGN.md 7.2): a root call
+/// sent right after an open whose restore is slow is taken at once, waits
+/// in Node for its resource's kind 10, and is answered `done` once the
+/// turn hands in its end. Its frame is on the tape before the open's last
+/// boot piece, and both lives replay `same`.
+#[test]
+fn a_root_call_during_a_slow_restore_waits_for_its_open() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "the first life leads");
+    writes(&s, &hosts, 1_000, 0x16);
+    assert!(s.stop());
+
+    // The second life: its boot reads at full speed, its open's restore
+    // slowly.
+    let disk = Arc::new(SlowReads { ms: 300, on: AtomicBool::new(false) });
+    let s = Server::start(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts)).unwrap();
+    disk.on.store(true, Ordering::Release);
+    let from = Instant::now();
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut c = TcpStream::connect(&hosts[0]).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    c.write_all(&hello_frame()).unwrap();
+    c.write_all(&ask_frame(1, true)).unwrap();
+    let got = Arc::new(Mutex::new(None));
+    let g = Arc::clone(&got);
+    let reader = thread::spawn(move || {
+        let code = answer_to(&mut c, 1);
+        *g.lock().unwrap() = Some(code);
+    });
+    let answered = turn_until(&s, 20_000, |_| got.lock().unwrap().is_some());
+    let took = from.elapsed();
+    reader.join().unwrap();
+    assert!(answered, "the root call is answered");
+    assert_eq!(*got.lock().unwrap(), Some(Some(DONE)), "the root call ends done");
+    assert!(took >= Duration::from_millis(300), "the restore was not slow: {took:?}");
+    let restores = s.stats().restores.load(Ordering::Acquire);
+    assert!(restores >= 1, "the open asked no restore");
+    assert!(s.stop());
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    let life = trace.lives.last().unwrap();
+    let events = events_of(&life.tape);
+    let up = events.iter().find(|e| e.0 == kind::LINK_UP).expect("the client's link up").1;
+    let call = events.iter().position(|e| e.0 == kind::FRAME && e.1 == up).expect("the call's frame");
+    let last_boot = events.iter().rposition(|e| e.0 == kind::BOOT).expect("a boot piece");
+    assert!(call < last_boot, "the call came after the restore: event {call}, the last boot piece {last_boot}");
+    all_same(&dir, 2);
+}
+
+/// The split-socket test (RECORDER 2.12): frames written to a real socket
+/// in pieces, one a byte a write and the rest each cut in two at another
+/// place, are each one kind 1 event, whole; with `input-recorder.2` off
+/// each is two events.
+#[test]
+fn frames_split_on_the_socket_are_whole_on_the_tape() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(split_socket(), Ok(()), "with every rule on");
+    rule::switch_off("input-recorder.2");
+    let off = split_socket();
+    rule::switch_all_on();
+    assert!(off.is_err(), "input-recorder.2 off: the frames were whole");
+}
+
+/// One life on loopback, its frames split on the socket: whether the tape
+/// holds each frame as one kind 1 event, whole, in order.
+fn split_socket() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    let frames: Vec<Vec<u8>> = (1..=40).map(|n| ask_frame(n, false)).collect();
+    let sent = frames.clone();
+    let writer = thread::spawn(move || {
+        let mut c = TcpStream::connect(&hosts[0]).unwrap();
+        c.set_nodelay(true).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        c.write_all(&hello_frame()).unwrap();
+        let pause = || thread::sleep(Duration::from_millis(2));
+        for (i, f) in sent.iter().enumerate() {
+            if i == 0 {
+                for b in f {
+                    c.write_all(&[*b]).unwrap();
+                    pause();
+                }
+            } else {
+                // Cut at a place that moves along the frame.
+                let at = 1 + (i * 7) % (f.len() - 1);
+                c.write_all(&f[..at]).unwrap();
+                pause();
+                c.write_all(&f[at..]).unwrap();
+                pause();
+            }
+        }
+        let _ = answer_to(&mut c, 40);
+    });
+    let done = turn_until(&s, 20_000, |_| writer.is_finished());
+    writer.join().unwrap();
+    assert!(done, "the writes were not answered");
+    assert!(s.stop());
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    // Off, a frame's head goes on as an event of its own, which a strict
+    // read refuses.
+    let trace = Trace::read(&RealDisk, dir.path()).map_err(|e| e.to_string())?;
+    let events = events_of(&trace.lives[0].tape);
+    let up = events.iter().find(|e| e.0 == kind::LINK_UP).ok_or("no link up")?.1;
+    let got: Vec<&Vec<u8>> = events.iter().filter(|e| e.0 == kind::FRAME && e.1 == up).map(|e| &e.2).collect();
+    if got.len() != frames.len() || got.iter().zip(&frames).any(|(a, b)| *a != b) {
+        return Err(format!("{} frame events on the client's link for {} frames sent", got.len(), frames.len()));
+    }
+    Ok(())
+}
+
+/// The planted call's text, as Node panics with it.
+const FAULT: &str = "kernel: a fresh point of a resource not open is the caller's fault (server/DESIGN.md 2.13)";
+
+#[test]
+fn a_kernel_fault_in_three_processes_loses_no_write() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let hosts = ports(3);
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let plants = Scratch::new();
+    let fault: Vec<String> =
+        (0..3).map(|i| plants.join(&format!("fault-{i}")).to_string_lossy().into_owned()).collect();
+    let env = |i: usize| -> Vec<(&str, &str)> {
+        let mut e = LEASE.to_vec();
+        e.push(("FERO_BARE_FAULT", fault[i].as_str()));
+        e
+    };
+    let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env(i))).collect();
+    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    let l = load_on(&hosts, 8, 0x5ab0_7a9e, true);
+    assert!(until(|| l.answered() >= 300), "the first writes are answered");
+    let mut leader = None;
+    assert!(
+        until(|| {
+            leader = (0..3).filter_map(|i| procs[i].leads0().map(|t| (t, i))).max().map(|(_, i)| i);
+            leader.is_some()
+        }),
+        "no leader of group 0"
+    );
+    let k = leader.unwrap();
+    std::fs::write(&fault[k], b"").unwrap();
+    let mut status = None;
+    assert!(
+        until(|| {
+            status = procs[k].child.try_wait().unwrap();
+            status.is_some()
+        }),
+        "server {k} did not stop at its fault"
+    );
+    std::fs::remove_file(&fault[k]).unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(status.unwrap().signal(), Some(6), "server {k} did not end by SIGABRT: {:?}", status.unwrap());
+    // The error stream's last lines come on their own thread.
+    let said = format!("kernel fault: {FAULT}");
+    assert!(until(|| procs[k].errs().contains(&said)), "server {k} said: {:?}", procs[k].errs());
+    let killed_at = l.answered();
+    assert!(until(|| l.answered() >= killed_at + 50), "the two left answer no write");
+    let mut commit = 0;
+    assert!(
+        until(|| {
+            let live = (0..3).filter(|&i| i != k);
+            commit = live.filter(|&i| procs[i].leads0().is_some()).map(|i| procs[i].at()[1]).max().unwrap_or(0);
+            commit > 0
+        }),
+        "no commit read"
+    );
+    procs[k] = Proc::start(dirs[k].path(), &hosts, k, &env(k));
+    assert!(until(|| procs[k].up()), "server {k} is not up again");
+    assert!(until(|| procs[k].at()[0] >= commit), "server {k} applied {} of {commit}", procs[k].at()[0]);
+    let more = l.answered();
+    assert!(until(|| l.answered() >= more + 100), "no write answered after the restart");
+    let stream = l.stream;
+    let done = l.end();
+    assert!(
+        until(|| {
+            let at: Vec<[u64; 4]> = procs.iter().map(Proc::at).collect();
+            at.iter().all(|a| a[0] == a[1] && a[2] == a[3] && a[0] == at[0][0] && a[2] == at[0][2])
+        }),
+        "the three do not settle: {:?}",
+        procs.iter().map(Proc::at).collect::<Vec<_>>()
+    );
+    for (i, p) in procs.into_iter().enumerate() {
+        assert!(p.stop(), "server {i} did not stop cleanly");
+    }
+
+    // Every life of every dir, replayed from the dir alone.
+    for (i, d) in dirs.iter().enumerate() {
+        let trace = Trace::read(&RealDisk, d.path()).unwrap();
+        let lives = trace.lives.len();
+        assert_eq!(lives, if i == k { 2 } else { 1 }, "server {i}'s lives");
+        let replayed = replay_dir(d.path()).unwrap();
+        for ((epoch, r), life) in replayed.iter().zip(&trace.lives) {
+            if i == k && *epoch == trace.lives[0].epoch {
+                let events = events_of(&life.tape);
+                let inputs = u64::try_from(events.iter().filter(|e| e.0 != kind::DIGEST).count()).unwrap();
+                let last = events.last().map(|e| e.0);
+                assert_eq!(last, Some(kind::FRESH), "server {i}'s faulted life: its tape's last event");
+                assert_eq!(*r, Replayed::Fault(inputs, FAULT.into()), "server {i}'s faulted life {epoch}");
+            } else {
+                assert!(matches!(r, Replayed::Same(n) if *n > 0), "server {i} life {epoch}: {r:?}");
+            }
+        }
+    }
+
+    // Each dir booted: nothing told `done` is lost (BUILD 4.3).
+    let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();
+    let g0 = group0();
+    let lowest = logs.iter().map(|l| l[&g0].1).min().unwrap();
+    for (i, l) in logs.iter().enumerate().skip(1) {
+        let (a, b): (Vec<_>, Vec<_>) = (logs[0][&g0].0.range(..=lowest).collect(), l[&g0].0.range(..=lowest).collect());
+        assert!(a == b, "group 0 differs on server {i} up to {lowest}");
+    }
+    let held = tokens(stream, logs[0][&g0].0.range(..=lowest).map(|(_, (_, b))| b.as_slice()));
+    let twice: Vec<_> = held.iter().filter(|(_, c)| **c > 1).collect();
+    assert!(twice.is_empty(), "writes held twice: {twice:?}");
+    let lost: Vec<u64> = done.iter().map(|d| d.0).filter(|n| !held.contains_key(n)).collect();
+    assert!(lost.is_empty(), "answered writes not held: {lost:?}");
+}

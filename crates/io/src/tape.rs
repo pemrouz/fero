@@ -17,11 +17,14 @@
 //! thread never waits on it.
 //!
 //! Each life also writes `node-<E>` ([`Made`]), one line of text: what its
-//! Node was made with, so a replay of its tape makes the same Node.
+//! Node was made with, so a replay of its tape makes the same Node. A dir
+//! is then a trace as it stands ([`Trace`]): each life's tape files joined
+//! behind one header, its `node-<E>`, and each folder's journal rows,
+//! read with the readers the world's traces are read with.
 
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, OnceLock};
@@ -31,7 +34,8 @@ use kernel::{Consensus, NodeOpts};
 use wire::num::len64;
 use wire::tape::Header;
 
-use crate::dir::Files;
+use crate::boot::whole;
+use crate::dir::{chain_of, segments, Files};
 use crate::disk::{Disk, Handle};
 use crate::port::{Gone, PortIn, PortOut, Taker};
 
@@ -581,6 +585,170 @@ impl Made {
             election_ms: self.election_ms,
             consensus: Consensus::Inside(self.raft),
         }
+    }
+}
+
+/// One life of a dir read back as a trace.
+#[derive(Debug)]
+pub struct Traced {
+    /// The life's epoch.
+    pub epoch: u64,
+    /// Its folder.
+    pub folder: PathBuf,
+    /// Its tape: the first file's header, then each file's events in
+    /// order, a torn last event cut. Empty when the life left no tape
+    /// file.
+    pub tape: Vec<u8>,
+    /// The bytes of a torn last event cut.
+    pub torn: u64,
+    /// Its tape files, each by its first event's number.
+    pub files: Vec<u64>,
+    /// What its Node was made with.
+    pub made: Made,
+}
+
+/// One folder's journal: its epoch, its first chain number, and its rows'
+/// whole bytes in chain order.
+pub type Journal = (u64, u64, Vec<Vec<u8>>);
+
+/// A dir read back as a trace (SHELL 2.9, "As built at H7"): each life's
+/// tape and `node-<E>`, and each folder's journal rows.
+#[derive(Debug, Default)]
+pub struct Trace {
+    /// Each life that wrote its `node-<E>`, in epoch order.
+    pub lives: Vec<Traced>,
+    /// Each folder's journal, in epoch order: its epoch, its first chain
+    /// number, and its rows' whole bytes in chain order, read from its
+    /// segments to where the chain stops.
+    pub journals: Vec<Journal>,
+}
+
+fn bad(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
+}
+
+impl Trace {
+    /// Reads the dir at `dir`: its folders `retired-<k>/` and `e<k>/`.
+    ///
+    /// # Errors
+    /// The disk's error; `InvalidData` for a tape file that does not read,
+    /// whose header is not its life's first file's, that is not named by
+    /// its first event's number or holds a torn event but at the end of
+    /// the last file, or a tape with no `node-<E>`.
+    pub fn read(disk: &dyn Disk, dir: &Path) -> io::Result<Trace> {
+        let mut folders: Vec<(u64, PathBuf)> = disk
+            .list(dir)?
+            .into_iter()
+            .filter_map(|n| {
+                let k = n.strip_prefix("retired-").or_else(|| n.strip_prefix('e'))?.parse().ok()?;
+                Some((k, dir.join(n)))
+            })
+            .collect();
+        folders.sort();
+        let mut t = Trace::default();
+        for (k, folder) in folders {
+            if let Some(rows) = Trace::journal(disk, &folder, k)? {
+                t.journals.push(rows);
+            }
+            let names = disk.list(&folder)?;
+            if !names.contains(&Made::name(k)) {
+                if names.iter().any(|n| n.starts_with(&format!("tape-{k}-"))) {
+                    return Err(bad(format!("{}: a tape with no {}", folder.display(), Made::name(k))));
+                }
+                continue;
+            }
+            let made = Made::read(disk, &folder, k)?;
+            let (tape, torn, files) = Trace::tape(disk, &folder, k, &names)?;
+            t.lives.push(Traced { epoch: k, folder, tape, torn, files, made });
+        }
+        Ok(t)
+    }
+
+    /// A life's tape files joined, checked against each other.
+    fn tape(disk: &dyn Disk, folder: &Path, k: u64, names: &[String]) -> io::Result<(Vec<u8>, u64, Vec<u64>)> {
+        let mut files: Vec<u64> =
+            names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{k}-"))?.parse().ok()).collect();
+        files.sort_unstable();
+        let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, 0, None);
+        for &n in &files {
+            let name = format!("tape-{k}-{n}");
+            let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;
+            let read = wire::tape::read(&bytes)
+                .map_err(|e| bad(format!("{name} does not read at byte {}: {:?}", e.at, e.why)))?;
+            if torn != 0 {
+                return Err(bad(format!("a tape file before {name} ends in a torn event")));
+            }
+            match first {
+                None => {
+                    wire::tape::put_header(&mut tape, &read.header);
+                    first = Some(read.header);
+                }
+                Some(h) if h != read.header => return Err(bad(format!("{name}'s header is not its life's first's"))),
+                Some(_) => {}
+            }
+            if n != events {
+                return Err(bad(format!("{name} begins at event {events}")));
+            }
+            events += events_in(read.events);
+            tape.extend_from_slice(read.events);
+            torn = read.torn;
+        }
+        Ok((tape, torn, files))
+    }
+
+    /// A folder's journal rows, read from its segments in chain order to
+    /// where the chain stops: a row that does not read whole, or a
+    /// segment that does not begin where the one before ended.
+    fn journal(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<Journal>> {
+        let (mut first, mut next, mut rows) = (None, 0, Vec::new());
+        'segments: for name in segments(disk, folder, k)? {
+            let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;
+            let mut r = wire::Reader::new(&bytes);
+            let Ok(seg) = r.journal_segment() else { break };
+            if chain_of(&name, k) != Some(seg.first) || first.is_some_and(|_| seg.first != next) {
+                break;
+            }
+            if first.is_none() {
+                (first, next) = (Some(seg.first), seg.first);
+            }
+            let head = usize::try_from(crate::segment::HEAD).unwrap_or(usize::MAX);
+            let mut r = wire::Reader::new(bytes.get(head..).unwrap_or_default());
+            while !r.is_done() {
+                let rest = r.rest();
+                match r.journal_row() {
+                    Ok(row) if row.chain == next && whole(&row) => {
+                        rows.push(
+                            rest.get(..rest.len() - usize::try_from(r.left()).unwrap_or(0))
+                                .unwrap_or_default()
+                                .to_vec(),
+                        );
+                        next += 1;
+                    }
+                    _ => break 'segments,
+                }
+            }
+        }
+        Ok(first.map(|f| (k, f, rows)))
+    }
+
+    /// Life `epoch`'s view of the journal: each folder's rows up to that
+    /// life, in epoch order, each ending the rows before it at its first
+    /// chain number, as the life's boot and its own writes made them;
+    /// `rows[c - 1]` the whole row of chain `c`.
+    ///
+    /// # Errors
+    /// A folder whose first chain number leaves a gap.
+    pub fn rows(&self, epoch: u64) -> Result<Vec<&[u8]>, String> {
+        let mut rows: Vec<&[u8]> = Vec::new();
+        for (k, first, seg) in self.journals.iter().filter(|j| j.0 <= epoch) {
+            let keep = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
+            if *first == 0 || keep > rows.len() {
+                return Err(format!("the journal of life {k} begins at chain {first}, past its next"));
+            }
+            rows.truncate(keep);
+            rows.extend(seg.iter().map(Vec::as_slice));
+        }
+        Ok(rows)
     }
 }
 
