@@ -909,3 +909,85 @@ mod room {
         a_run_that_leaves_gives_its_names_room_back(Leaves::Drop);
     }
 }
+
+/// CP1 over `src/consensus/` (spec/SHELL.md 2.6, "CP1 with Raft in Node";
+/// as built at H4b): each word of [`MAKES`] in its shipped code, by file,
+/// counted, with whether it is on the steady path (each batch, each entry
+/// or each Raft message) and why it is there. The batch half's bar is one
+/// heap call a batch at most; each steady line here is a call past it, a
+/// miss for the owner until the port shares an entry's data (2.6), never a
+/// looser bar.
+const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
+    ("mod.rs", "BTreeMap", 7, false, "the copies, and a leader's matches and pins, by key: grown at an open, a new voter or a read-back"),
+    ("mod.rs", "VecDeque::new", 1, false, "the held answers' queue, made once; it grows to the most answers held at once"),
+    ("mod.rs", "Vec::new", 8, true, "the drive's lists, made once (6), and room a tick fills (1); each message to a peer is a new buffer, a heap call a message (1, steady)"),
+    ("mod.rs", "collect(", 5, false, "the copies' keys at a tick (2), a tail at a gain or a drop (2), a read-back's entries (1)"),
+    ("mod.rs", ".clone()", 3, true, "a copy's log handle (1); each entry row's batch and each applied entry's bytes are copied from Raft's entry (2, steady)"),
+    ("mod.rs", "to_vec", 1, false, "a read-back's batches, copied in"),
+    ("mod.rs", "with_capacity", 1, false, "a read index's context, one a fresh point"),
+    ("mod.rs", "mem::take", 1, true, "the answers to applies, taken and stepped back: the list grows anew each step (steady)"),
+    ("mod.rs", "vec!", 1, true, "the drain's list of copies to drain, one a drain (steady)"),
+    ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
+    ("log.rs", "Default::default", 1, false, "a new log's voters"),
+    ("log.rs", "to_vec", 1, false, "a new log's voters"),
+    ("log.rs", "Vec::new", 1, false, "no entries: an empty list makes no heap block"),
+    ("log.rs", "collect(", 1, false, "a read-back's entries below the floor"),
+    ("verbs.rs", "Default::default", 3, false, "a message's absent fields: no heap block"),
+    ("verbs.rs", "to_vec", 3, true, "each entry's batch copied out of its frame into Raft's entry (1, steady on a follower); a context (2)"),
+    ("verbs.rs", "collect(", 1, true, "an APPEND's entries, one list a message (steady on a follower)"),
+    ("verbs.rs", "vec!", 2, false, "a read index's one entry, asked or given"),
+    ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
+];
+
+/// The port's own copies left on the steady path after H4b's cut (a
+/// `Ready` takes its messages since `perf(raft)` at H4b), each a function
+/// of `crates/raft/src` that must still be there, and why it copies: the
+/// list CP1 owes until the owner allows the counting allocator (kernel
+/// DESIGN 7.3 item 12) or an entry's data is shared.
+const PORT_STEADY: &[(&str, &str, &str)] = &[
+    (
+        "rawnode.rs",
+        "fn ready_without_accept",
+        "the Ready's entries copied from the unstable log, and its committed entries",
+    ),
+    (
+        "rawnode.rs",
+        "fn new_storage_append_msg",
+        "the storage append's entries copied from the Ready's, and its answers",
+    ),
+    ("rawnode.rs", "fn new_storage_apply_msg", "the storage apply's entries copied from the Ready's committed entries"),
+    ("rawnode.rs", "fn new_storage_apply_resp_msg", "the apply's answer carries the entries again"),
+    ("raft.rs", "fn maybe_send_append", "each follower's APPEND copies the entries out of the log"),
+    ("storage.rs", "pub fn append", "the memory storage copies each entry in"),
+    ("log.rs", "fn next_committed_ents", "the committed entries copied out of the log"),
+];
+
+#[test]
+fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/consensus");
+    let mut files: Vec<String> =
+        fs::read_dir(&src).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, ["log.rs", "mod.rs", "ping.rs", "verbs.rs"], "a new file of src/consensus/ joins the list");
+    let mut found: Vec<(String, &str, u32)> = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(src.join(file)).unwrap();
+        let shipped = text.split("#[cfg(test)]").next().unwrap();
+        for word in MAKES {
+            let n = shipped.lines().filter(|l| l.split("//").next().unwrap().contains(word)).count();
+            if n > 0 {
+                found.push((file.clone(), word, u32::try_from(n).unwrap()));
+            }
+        }
+    }
+    let mut want: Vec<(String, &str, u32)> = CONSENSUS.iter().map(|c| (c.0.to_string(), c.1, c.2)).collect();
+    found.sort();
+    want.sort();
+    assert_eq!(found, want, "src/consensus/'s heap words, each listed with its count and its reason");
+    let port = Path::new(env!("CARGO_MANIFEST_DIR")).join("../raft/src");
+    for (file, item, _) in PORT_STEADY {
+        let text = fs::read_to_string(port.join(file)).unwrap();
+        assert!(text.contains(item), "the port's {file} no longer has `{item}`: the list moves with it");
+    }
+    assert!(CONSENSUS.iter().any(|c| c.3), "the steady calls are named");
+}
