@@ -22,6 +22,21 @@ calls into them; since S3f it owns the live link's server half, the
 [flow](../flow) crate, and feeds it (below, "Node, the tape and the
 links").
 
+Since slice 1b's step H4b, Node can also drive Raft itself
+([spec/SHELL.md](../../spec/SHELL.md) 2.6), behind `NodeOpts.consensus`:
+`Outside` is 1a's door, where the world drives Raft and steps its facts
+in; `Inside` keeps one etcd `RawNode` a group from the [raft](../raft)
+crate, in async storage writes, and steps the same facts itself. It hands
+out rows for the journal and holds each answer until the durable mark
+(an input) reaches the rows it needs; it reads a member's Raft verbs
+under `links.7`'s bound, sends pings, stamps writer time from the
+members' clocks, refuses writes during a test's transfer, and keeps each
+log in memory above a floor, with read-backs below it. Only
+`src/consensus/` names the `raft` crate (`tests/rules.rs`), and
+`tests/raft_door.rs` is its table. Under `Inside` the kernel stays
+deterministic: the copies' election timeouts come from a source seeded by
+the life's seed.
+
 Its parts come in slice 1a, one file at a time, each rule in its code
 wrapped in a `rule!` marker with the rule's id. Their design, and the order
 they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
