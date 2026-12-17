@@ -1,0 +1,765 @@
+//! The raft-door table (spec/SHELL.md 5.3, as built at H4b): Node under
+//! `Inside`, its own Raft copies in etcd's async storage writes.
+//!
+//! Each row is a short run of inputs to one `Inside` Node, its peers'
+//! messages written by hand, and the frames, rows and answers wanted
+//! (2.6): a storage append hands its rows out and holds its answers until
+//! the durable mark reaches the last row needing a flush, one with no rows
+//! of its own too; a hard state that moves only the commit index marks no
+//! flush; the leader counts its own vote and its own entry only once their
+//! flush has landed. Then the reads of a member's Raft verb: where it is
+//! taken, where it closes the link, and `links.7`'s bound, read through
+//! Node from the golden files at 2^62. Last, three `Inside` Nodes elect a
+//! leader and answer a client's write once a majority holds it.
+
+#[allow(dead_code)]
+mod common;
+
+extern crate alloc;
+
+use alloc::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::Path;
+
+use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape, BAD_SHAPE};
+use wire::answer::{Member, DONE};
+use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{self, end_message, ANSWER};
+use wire::link::{put_hello, Hello, Role};
+use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
+use wire::tape::{Group, Header};
+use wire::value::{put_value, Value};
+use wire::{Keys, Refused};
+
+/// Set in a copy of this test binary to the rule id the copy switches off.
+#[cfg(feature = "switch")]
+const OFF: &str = "KERNEL_RAFT_DOOR_TEST_OFF";
+
+/// This server, number 0, and its two peers, numbers 1 and 2.
+const ME: [u8; 16] = [1; 16];
+const PEER: [u8; 16] = [9; 16];
+const OTHER: [u8; 16] = [8; 16];
+
+/// Their peer ids, which are their Raft ids.
+const ME_ID: u64 = 30;
+const PEER_ID: u64 = 10;
+const OTHER_ID: u64 = 20;
+
+const MEMBERS: [Member<'static>; 3] = [
+    Member { peer: ME_ID, id: ME, address: "me:1" },
+    Member { peer: PEER_ID, id: PEER, address: "peer:2" },
+    Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
+];
+
+/// The links to `PEER` and `OTHER`.
+const TO_PEER: u32 = 2;
+const TO_OTHER: u32 = 3;
+
+const NAME: &str = "orders";
+
+fn id() -> [u8; 16] {
+    resource_id("shop", NAME)
+}
+
+fn g0() -> Group {
+    Group { resource: id(), group: 0 }
+}
+
+/// The shell's dials, with a Raft tick of 1 ms, as a test world's.
+fn dials() -> Dials {
+    Dials { tick_ms: 1, ..Dials::default() }
+}
+
+fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], consensus: Consensus) -> NodeOpts<'a> {
+    NodeOpts {
+        project: "shop",
+        member,
+        seed: [7; 16],
+        members,
+        dials: flow::Dials::default(),
+        fresh_ms: 20,
+        session_ms: 1_500,
+        election_ms: 10,
+        consensus,
+    }
+}
+
+/// Every rule on, then, in a copy of this binary, the one its caller names
+/// off.
+fn start() {
+    common::arm();
+    #[cfg(feature = "switch")]
+    if let Some(id) = std::env::var_os(OFF) {
+        rule::switch_off(id.to_str().unwrap());
+    }
+}
+
+/// Runs `test` in a copy of this binary with `id` switched off: it must
+/// fail.
+#[cfg(feature = "switch")]
+fn bites(id: &str, test: &str) {
+    if std::env::var_os(OFF).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--test-threads", "1"])
+        .env(OFF, id)
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
+}
+
+/// A `HELLO` body.
+fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
+    let mut m = Vec::new();
+    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+    m[6..].to_vec()
+}
+
+/// One whole frame holding `messages`.
+fn framed(messages: &[u8]) -> Vec<u8> {
+    let mut f = Vec::new();
+    frame::begin(&mut f);
+    f.extend_from_slice(messages);
+    frame::seal(&mut f, 1, &[]).unwrap();
+    f
+}
+
+/// A Raft verb Node sent, or another verb, owned for the tables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum V {
+    Vote {
+        from: u64,
+        to: u64,
+        term: u64,
+        last: (u64, u64),
+        pre: bool,
+    },
+    Voted {
+        from: u64,
+        to: u64,
+        term: u64,
+        pre: bool,
+        refused: bool,
+    },
+    Append {
+        from: u64,
+        to: u64,
+        term: u64,
+        prev: (u64, u64),
+        commit: u64,
+        kind: Kind,
+        entries: Vec<(u64, u64)>,
+    },
+    Appended {
+        from: u64,
+        to: u64,
+        term: u64,
+        index: u64,
+        kind: Kind,
+        refused: bool,
+    },
+    TimeoutNow {
+        from: u64,
+        to: u64,
+        term: u64,
+    },
+    /// Another verb, by its byte.
+    Other(u8),
+}
+
+/// A message to group 0 from `from` to `to` in `term`.
+fn head(from: u64, to: u64, term: u64) -> Head {
+    Head { group: g0(), from, to, term }
+}
+
+fn vote(from: u64, to: u64, term: u64, last: (u64, u64), pre: bool) -> Vec<u8> {
+    let mut m = Vec::new();
+    let v = Vote { head: head(from, to, term), last_term: last.0, last_index: last.1, pre, transfer: false };
+    rv::put_vote(&mut m, &v).unwrap();
+    m
+}
+
+fn voted(from: u64, to: u64, term: u64, pre: bool) -> Vec<u8> {
+    let mut m = Vec::new();
+    rv::put_voted(&mut m, &Voted { head: head(from, to, term), pre, refused: false }).unwrap();
+    m
+}
+
+/// An `APPEND` of `kind` with Raft's own empty entries at `terms`.
+fn append(from: u64, to: u64, term: u64, prev: (u64, u64), commit: u64, kind: Kind, terms: &[u64]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a =
+        AppendHead { head: head(from, to, term), prev_term: prev.0, prev_index: prev.1, commit, kind, context: None };
+    let at = rv::begin_append(&mut m, &a, u64::try_from(terms.len()).unwrap());
+    for &t in terms {
+        rv::put_entry(&mut m, t, None);
+    }
+    rv::end_append(&mut m, at, &a).unwrap();
+    m
+}
+
+fn appended(from: u64, to: u64, term: u64, index: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = Appended {
+        head: head(from, to, term),
+        index,
+        hint_index: 0,
+        hint_term: 0,
+        kind: Kind::Entries,
+        refused: false,
+        context: None,
+    };
+    rv::put_appended(&mut m, &a).unwrap();
+    m
+}
+
+/// A Node, its tape and its effects.
+struct T {
+    node: Node,
+    tape: Tape,
+    out: NodeOut,
+}
+
+impl T {
+    /// This server under `consensus`, `NAME` open, its two peers' member
+    /// links up.
+    fn new(consensus: Consensus) -> T {
+        start();
+        let mut t = T {
+            node: Node::new(&opts(ME, &MEMBERS, consensus)),
+            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+            out: NodeOut::default(),
+        };
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        assert_eq!(t.out.line, 1);
+        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+        assert_eq!(t.up(TO_OTHER, Role::Member, OTHER), []);
+        t
+    }
+
+    fn inside() -> T {
+        T::new(Consensus::Inside(dials()))
+    }
+
+    fn step(&mut self, i: NodeIn<'_>) {
+        self.node.step(i, &mut self.tape, &mut self.out);
+    }
+
+    /// A link comes up; the links closed.
+    fn up(&mut self, link: u32, role: Role, member: [u8; 16]) -> Vec<(u32, u8)> {
+        let h = hello(role, member);
+        self.step(NodeIn::LinkUp { link, hello: &h });
+        self.out.closed.clone()
+    }
+
+    /// One frame of `messages` on `link`; the links closed.
+    fn frame(&mut self, link: u32, messages: &[u8]) -> Vec<(u32, u8)> {
+        self.step(NodeIn::Frame { link, bytes: &framed(messages) });
+        self.out.closed.clone()
+    }
+
+    /// One frame of `messages` from a member, which closes nothing; what
+    /// Node sent.
+    fn heard(&mut self, link: u32, messages: &[u8]) -> Vec<(u32, V)> {
+        assert_eq!(self.frame(link, messages), []);
+        self.sent()
+    }
+
+    fn tick(&mut self, ms: u64) -> Vec<(u32, V)> {
+        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+        self.sent()
+    }
+
+    fn durable(&mut self, chain: u64) -> Vec<(u32, V)> {
+        self.step(NodeIn::Durable { chain });
+        self.sent()
+    }
+
+    /// The last step's rows, and whether one needs a flush.
+    fn rows(&self) -> (Vec<Row>, bool) {
+        (self.out.rows.clone(), self.out.flush)
+    }
+
+    /// The last step's frames, each message read.
+    fn sent(&self) -> Vec<(u32, V)> {
+        sent(&self.out)
+    }
+}
+
+/// A step's frames, each message read.
+fn sent(out: &NodeOut) -> Vec<(u32, V)> {
+    let mut v = Vec::new();
+    for (link, f) in &out.frames {
+        let read = frame::read(f, frame::CAP).unwrap();
+        for m in read.messages() {
+            v.push((*link, verb(m.verb, m.flags, m.body)));
+        }
+    }
+    v
+}
+
+/// One message, read.
+fn verb(verb: u8, flags: u8, body: &[u8]) -> V {
+    if !rv::is_raft(verb) {
+        return V::Other(verb);
+    }
+    let r = rv::read(verb, flags, body, rv::MOST).unwrap();
+    let h = *r.head();
+    assert_eq!(h.group.resource, id());
+    match r {
+        Raft::Vote(x) => {
+            V::Vote { from: h.from, to: h.to, term: h.term, last: (x.last_term, x.last_index), pre: x.pre }
+        }
+        Raft::Voted(x) => V::Voted { from: h.from, to: h.to, term: h.term, pre: x.pre, refused: x.refused },
+        Raft::Append(x) => V::Append {
+            from: h.from,
+            to: h.to,
+            term: h.term,
+            prev: (x.fields.prev_term, x.fields.prev_index),
+            commit: x.fields.commit,
+            kind: x.fields.kind,
+            entries: x.entries().map(|e| (e.index, e.term)).collect(),
+        },
+        Raft::Appended(x) => {
+            V::Appended { from: h.from, to: h.to, term: h.term, index: x.index, kind: x.kind, refused: x.refused }
+        }
+        Raft::TimeoutNow(_) => V::TimeoutNow { from: h.from, to: h.to, term: h.term },
+    }
+}
+
+fn hard(chain: u64, term: u64, vote: u64, commit: u64) -> Row {
+    Row { chain, group: g0(), body: RowBody::Hard { term, vote, commit } }
+}
+
+fn entry(chain: u64, index: u64, term: u64) -> Row {
+    Row { chain, group: g0(), body: RowBody::Entry { index, term, batch: Vec::new() } }
+}
+
+// D1-D4: a follower's storage appends.
+
+/// D1: a vote asked by a peer is a hard state, one row that needs a flush;
+/// the `VOTED` waits for the durable mark to reach it.
+#[test]
+fn d1_a_vote_s_hard_state_is_a_row_and_its_answer_waits_for_the_mark() {
+    let mut t = T::inside();
+    assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
+    assert_eq!(t.rows(), (vec![hard(1, 1, PEER_ID, 0)], true));
+    // A mark below the row lets nothing go.
+    assert_eq!(t.durable(0), []);
+    let voted = V::Voted { from: ME_ID, to: PEER_ID, term: 1, pre: false, refused: false };
+    assert_eq!(t.durable(1), [(TO_PEER, voted)]);
+    assert_eq!(t.rows(), (vec![], false));
+}
+
+/// D2: entries are rows, one an entry; a storage append with no rows of
+/// its own, an answer about an entry this copy holds, waits behind the
+/// last row needing a flush handed out before it; each answer goes when
+/// the mark reaches its own.
+#[test]
+fn d2_a_storage_append_with_only_answers_waits_for_the_rows_before_it() {
+    let mut t = T::inside();
+    assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
+    let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
+    assert_eq!(t.heard(TO_PEER, &one), []);
+    assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
+    // The same again: nothing to write, and its answer waits all the same.
+    assert_eq!(t.heard(TO_PEER, &one), []);
+    assert_eq!(t.rows(), (vec![], false));
+    let voted = V::Voted { from: ME_ID, to: PEER_ID, term: 1, pre: false, refused: false };
+    assert_eq!(t.durable(1), [(TO_PEER, voted)]);
+    let ok = V::Appended { from: ME_ID, to: PEER_ID, term: 1, index: 1, kind: Kind::Entries, refused: false };
+    assert_eq!(t.durable(2), [(TO_PEER, ok.clone()), (TO_PEER, ok)]);
+}
+
+/// D3: a hard state that moves only the commit index is a row that needs
+/// no flush; the entry it commits is applied, from the storage apply.
+#[test]
+fn d3_a_commit_only_hard_state_marks_no_flush() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]));
+    t.durable(2);
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 0);
+    let beat = append(PEER_ID, ME_ID, 1, (0, 0), 1, Kind::Heartbeat, &[]);
+    let answer = V::Appended { from: ME_ID, to: PEER_ID, term: 1, index: 0, kind: Kind::Heartbeat, refused: false };
+    // A heartbeat's answer is not held: it says nothing of the disk.
+    assert_eq!(t.heard(TO_PEER, &beat), [(TO_PEER, answer)]);
+    assert_eq!(t.rows(), (vec![hard(3, 1, PEER_ID, 1)], false));
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
+}
+
+/// D4: the durable mark arriving before the rows it names is the
+/// caller's fault, as is a mark that falls.
+#[test]
+#[should_panic(expected = "past the last row handed out")]
+fn d4_a_mark_past_the_rows_handed_out_is_the_caller_s_fault() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(2);
+}
+
+#[test]
+#[should_panic(expected = "below the last")]
+fn d4_a_mark_that_falls_is_the_caller_s_fault() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    t.durable(0);
+}
+
+/// D4: a mark that came before a storage append covers it: its answers go
+/// at once, in the same step.
+#[test]
+fn d4_a_mark_that_came_first_lets_a_later_append_s_answers_go_at_once() {
+    let mut t = T::inside();
+    t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
+    t.durable(1);
+    let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
+    t.heard(TO_PEER, &one);
+    t.durable(2);
+    let ok = V::Appended { from: ME_ID, to: PEER_ID, term: 1, index: 1, kind: Kind::Entries, refused: false };
+    assert_eq!(t.heard(TO_PEER, &one), [(TO_PEER, ok)]);
+}
+
+// D5: a candidate's own vote and a leader's own entry.
+
+/// Ticks from `from` ms on until Node sends something: what.
+fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
+    for ms in from..from + 40 {
+        let s = t.tick(ms);
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    panic!("Node sent nothing in 40 ticks");
+}
+
+/// D5: a pre-vote, then a vote whose hard state needs a flush; the
+/// candidate counts its own vote only once the mark reaches that row, and
+/// the leader its own entry only once the mark reaches the entry's.
+#[test]
+fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
+    let mut t = T::inside();
+    t.tick(0);
+    let s = until_sent(&mut t, 1);
+    let pre = |to| V::Vote { from: ME_ID, to, term: 1, last: (0, 0), pre: true };
+    assert_eq!(s, [(TO_PEER, pre(PEER_ID)), (TO_OTHER, pre(OTHER_ID))]);
+    // The pre-vote's own answer needs no row.
+    assert_eq!(t.rows(), (vec![], false));
+    let real = |to| V::Vote { from: ME_ID, to, term: 1, last: (0, 0), pre: false };
+    assert_eq!(
+        t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, true)),
+        [(TO_PEER, real(PEER_ID)), (TO_OTHER, real(OTHER_ID))]
+    );
+    assert_eq!(t.rows(), (vec![hard(1, 1, ME_ID, 0)], true));
+    // One vote of three: its own waits for the flush.
+    assert_eq!(t.heard(TO_PEER, &voted(PEER_ID, ME_ID, 1, false)), []);
+    let first = |to| V::Append {
+        from: ME_ID,
+        to,
+        term: 1,
+        prev: (0, 0),
+        commit: 0,
+        kind: Kind::Entries,
+        entries: vec![(1, 1)],
+    };
+    assert_eq!(t.durable(1), [(TO_PEER, first(PEER_ID)), (TO_OTHER, first(OTHER_ID))]);
+    assert_eq!(t.rows(), (vec![entry(2, 1, 1)], true));
+    // The peer holds the entry, but the leader's own copy is not on disk.
+    assert_eq!(t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1)), []);
+    assert_eq!(t.rows(), (vec![], false));
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 0);
+    t.durable(2);
+    assert_eq!(t.rows(), (vec![hard(3, 1, ME_ID, 1)], false));
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
+}
+
+// D6-D8: where a member's Raft verb is read.
+
+/// D6: under `Outside`, and on a client link always, a Raft verb closes
+/// its link, as in 1a.
+#[test]
+fn d6_a_raft_verb_closes_the_link_under_outside_and_from_a_client() {
+    let v = vote(PEER_ID, ME_ID, 1, (0, 0), false);
+    let mut t = T::new(Consensus::Outside);
+    assert_eq!(t.frame(TO_PEER, &v), [(TO_PEER, BAD_SHAPE)]);
+    let mut t = T::inside();
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(t.frame(7, &v), [(7, BAD_SHAPE)]);
+}
+
+/// D7: a verb whose sender is not the link's member, or whose receiver is
+/// not this server, closes the link as a bad message does.
+#[test]
+fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
+    let mut t = T::inside();
+    assert_eq!(t.frame(TO_PEER, &vote(OTHER_ID, ME_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
+    let mut t = T::inside();
+    assert_eq!(t.frame(TO_PEER, &vote(PEER_ID, OTHER_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
+    assert_eq!(t.rows(), (vec![], false));
+}
+
+/// D8: a verb for a resource not open here, or for a group past 1, is
+/// dropped: a peer may open a resource first.
+#[test]
+fn d8_a_verb_for_a_group_not_here_is_dropped() {
+    let mut t = T::inside();
+    let mut other = Vec::new();
+    let h =
+        Head { group: Group { resource: resource_id("shop", "carts"), group: 0 }, from: PEER_ID, to: ME_ID, term: 1 };
+    rv::put_vote(&mut other, &Vote { head: h, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
+    assert_eq!(t.heard(TO_PEER, &other), []);
+    let mut past = Vec::new();
+    let h = Head { group: Group { resource: id(), group: 2 }, from: PEER_ID, to: ME_ID, term: 1 };
+    rv::put_vote(&mut past, &Vote { head: h, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
+    assert_eq!(t.heard(TO_PEER, &past), []);
+    assert_eq!(t.rows(), (vec![], false));
+}
+
+// D9: `links.7`.
+
+/// A golden file's meaning line and bytes.
+fn golden(name: &str) -> (String, Vec<u8>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
+    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
+    let meaning = text.lines().next().unwrap().to_string();
+    let bytes = text
+        .lines()
+        .skip(1)
+        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
+        .collect();
+    (meaning, bytes)
+}
+
+/// The golden files' sender and receiver, by peer id.
+const GOLDEN_FROM: u64 = 0x1d4c_7aa8_0e5f_31b2;
+const GOLDEN_TO: u64 = 0x9a3e_0b17_c2d4_6f05;
+
+/// D9 (`links.7`): each golden file with a term or an index at 2^62
+/// closes its member link `bad-shape` through Node's read, and never
+/// reaches Raft; the same bytes at 2^62 - 1 are taken.
+#[test]
+fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
+    start();
+    let members = [
+        Member { peer: GOLDEN_TO, id: ME, address: "me:1" },
+        Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
+        Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
+    ];
+    let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("bad-raft-") && n.ends_with("-2-62.txt"))
+        .map(|n| n.trim_end_matches(".txt").to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 15);
+    for name in &names {
+        let (meaning, bytes) = golden(name);
+        assert!(meaning.contains("RaftTooBig"), "{name}: {meaning}");
+        assert_eq!(rv::read(bytes[0], bytes[1], &bytes[6..], rv::MOST).err(), Some(Refused::RaftTooBig), "{name}");
+        let mut t = T {
+            node: Node::new(&opts(ME, &members, Consensus::Inside(dials()))),
+            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+            out: NodeOut::default(),
+        };
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+        assert_eq!(t.frame(TO_PEER, &bytes), [(TO_PEER, BAD_SHAPE)], "{name}");
+        assert_eq!(t.rows(), (vec![], false), "{name}");
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d9_links_7_off_bites() {
+    bites("links.7", "d9_links_7_a_term_or_an_index_at_2_62_closes_the_link");
+}
+
+// D10: three Nodes.
+
+/// Three `Inside` Nodes over member links, each link `n + 1` to server
+/// `n`, their frames carried at once and each flush landing at once.
+struct Three {
+    nodes: Vec<T>,
+    /// The frames on their way: to which server, on which of its links.
+    wire: VecDeque<(u32, u32, Vec<u8>)>,
+    /// Each server's rows, by chain number.
+    rows: Vec<BTreeMap<u64, Row>>,
+    /// The leader each group's `APPEND`s named last, by server.
+    leaders: BTreeMap<u16, u32>,
+    /// The frames sent to client links, by server.
+    clients: Vec<Vec<(u32, Vec<u8>)>>,
+}
+
+const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];
+const THREE: [Member<'static>; 3] = [
+    Member { peer: 1, id: IDS[0], address: "a:1" },
+    Member { peer: 2, id: IDS[1], address: "b:2" },
+    Member { peer: 3, id: IDS[2], address: "c:3" },
+];
+
+/// A client's link, on any server.
+const CLIENT: u32 = 100;
+
+impl Three {
+    fn new() -> Three {
+        start();
+        let mut nodes = Vec::new();
+        for (n, me) in IDS.iter().enumerate() {
+            let seed = [u8::try_from(n).unwrap() + 1; 16];
+            let o = NodeOpts { seed, ..opts(*me, &THREE, Consensus::Inside(dials())) };
+            nodes.push(T {
+                node: Node::new(&o),
+                tape: Tape::new(&Header { epoch: 1, member: *me }, 1),
+                out: NodeOut::default(),
+            });
+        }
+        let mut c = Three {
+            nodes,
+            wire: VecDeque::new(),
+            rows: vec![BTreeMap::new(); 3],
+            leaders: BTreeMap::new(),
+            clients: vec![Vec::new(); 3],
+        };
+        for n in 0..3u32 {
+            c.step(n, NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+            for m in (0..3u32).filter(|&m| m != n) {
+                let h = hello(Role::Member, IDS[m as usize]);
+                c.step(n, NodeIn::LinkUp { link: m + 1, hello: &h });
+            }
+            c.step(n, NodeIn::LinkUp { link: CLIENT, hello: &hello(Role::Client, [0; 16]) });
+        }
+        c
+    }
+
+    /// One step of server `n`, then what it sent carried, and its rows
+    /// flushed, until all is quiet.
+    fn step(&mut self, n: u32, i: NodeIn<'_>) {
+        self.one(n, i);
+        while let Some((to, link, f)) = self.wire.pop_front() {
+            self.one(to, NodeIn::Frame { link, bytes: &f });
+        }
+    }
+
+    fn one(&mut self, n: u32, i: NodeIn<'_>) {
+        let t = &mut self.nodes[n as usize];
+        t.step(i);
+        assert_eq!(t.out.closed, [], "server {n} closed a link");
+        let last = t.out.rows.last().map(|r| r.chain);
+        for r in &t.out.rows {
+            assert!(self.rows[n as usize].insert(r.chain, r.clone()).is_none(), "a chain number twice");
+        }
+        for (link, f) in t.out.frames.clone() {
+            if link == CLIENT {
+                self.clients[n as usize].push((link, f));
+                continue;
+            }
+            for m in frame::read(&f, frame::CAP).unwrap().messages() {
+                if let Ok(Raft::Append(a)) = rv::read(m.verb, m.flags, m.body, rv::MOST) {
+                    let h = a.fields.head;
+                    if a.fields.kind != Kind::ReadIndex {
+                        self.leaders.insert(h.group.group, u32::try_from(h.from - 1).unwrap());
+                    }
+                }
+            }
+            self.wire.push_back((link - 1, n + 1, f));
+        }
+        if let Some(chain) = last {
+            self.one(n, NodeIn::Durable { chain });
+        }
+    }
+
+    /// A tick at `ms` on every server.
+    fn tick(&mut self, ms: u64) {
+        for n in 0..3 {
+            self.step(n, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+        }
+    }
+}
+
+/// A partition of group 0.
+fn part0() -> String {
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap()
+}
+
+/// A client's write of 1 to `[part0, "r"]`, ask 1, number 1 of stream 5.
+fn write() -> Vec<u8> {
+    let head = AskHead {
+        ask: 1,
+        kind: AskKind::Write,
+        resource: id(),
+        check: None,
+        stream: 5,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1_000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    let part = part0();
+    let rows = [Step::Text(&part), Step::Text("r")];
+    put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&v), wire::ask::Guard::None);
+    end_message(&mut out, at, 0).unwrap();
+    wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("the write reads strictly");
+    out
+}
+
+/// D10: three `Inside` Nodes elect a leader of each group by their own
+/// timers, and the leader answers a client's write `done` once a majority
+/// holds it; every server applies it, at the same index.
+#[test]
+fn d10_three_nodes_elect_a_leader_and_commit_a_write() {
+    let mut c = Three::new();
+    let mut ms = 0;
+    while !c.leaders.contains_key(&0) {
+        c.tick(ms);
+        ms += 1;
+        assert!(ms < 100, "no leader in 100 ms");
+    }
+    // A few heartbeats, so every copy has applied the leader's own entry.
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let leader = c.leaders[&0];
+    let applied: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.applied()).collect();
+    assert_eq!(applied, [1, 1, 1], "the leader's own entry");
+    c.step(leader, NodeIn::Frame { link: CLIENT, bytes: &framed(&write()) });
+    let mut done = false;
+    for (_, f) in &c.clients[leader as usize] {
+        for m in frame::read(f, frame::CAP).unwrap().messages() {
+            assert_eq!(m.verb, ANSWER);
+            let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+            done |= a.ask == 1 && a.code == DONE;
+        }
+    }
+    assert!(done, "the write is answered done");
+    for _ in 0..3 {
+        c.tick(ms);
+        ms += 1;
+    }
+    let applied: Vec<u64> = (0..3).map(|n| c.nodes[n].node.group(1, 0).unwrap().0.applied()).collect();
+    assert_eq!(applied, [2, 2, 2], "every server applied the write");
+    // Every server's rows hold the write's entry at index 2, its batch.
+    for n in 0..3 {
+        let batches: Vec<&Row> = c.rows[n]
+            .values()
+            .filter(|r| matches!(&r.body, RowBody::Entry { index: 2, batch, .. } if !batch.is_empty()))
+            .collect();
+        assert_eq!(batches.len(), 1, "server {n}");
+    }
+}

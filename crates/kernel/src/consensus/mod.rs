@@ -1,10 +1,609 @@
 //! Node's Raft drive (spec/SHELL.md 2.6, as built at H4b): the only files
 //! of the kernel that name the `raft` crate (1.2).
 //!
-//! So far `verbs.rs`: Raft's messages to and from SHAPES 7.4's verbs, and
-//! the read of a member's verb under `links.7`'s bound.
+//! Under [`Consensus::Inside`] Node keeps one copy a group: a `RawNode` in
+//! etcd's async storage writes, over Node's storage type (`log.rs`). Node
+//! never calls `advance`. After each step that touched a copy it drains
+//! the copy's `Ready`s and hands Node what a copy says in `Outside`'s
+//! facts, so the groups' door takes the same inputs on both paths:
+//! - a message to a peer becomes its verb (`verbs.rs`), sent on that
+//!   peer's member link;
+//! - a `MsgStorageAppend` puts its entries and hard state into the log and
+//!   hands their rows out, to the journal; its answers wait until the
+//!   durable mark reaches the last row needing a flush handed out so far,
+//!   then an answer to Raft itself steps back in and each other goes out;
+//! - a `MsgStorageApply` gives its entries to apply, and its answer steps
+//!   back in once Node has applied them.
 
-// Node reads and writes the verbs from the next commit of step H4b on,
-// when it drives its own copies; until then only the unit tests do.
-#[allow(dead_code)]
+pub(crate) mod log;
 pub(crate) mod verbs;
+
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
+
+use raft::raftpb as pb;
+use raft::{Error, RawNode, StateType};
+use wire::num::{ix, len64};
+use wire::tape::Group;
+
+use self::log::Log;
+use crate::input::Entry;
+
+/// Whether Node drives its groups' Raft itself (spec/SHELL.md 2.6 and 5.1,
+/// as built at H4b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consensus {
+    /// 1a's door: the world drives Raft outside Node and steps its facts
+    /// in (tape kind 18). The world and every test before H4b.
+    Outside,
+    /// Node's own copies, with their dials.
+    Inside(Dials),
+}
+
+/// The dials of Node's own Raft (spec/SHELL.md 2.6, as built at H4b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dials {
+    /// A Raft tick's length in milliseconds of the steady clock: 50 in the
+    /// shell, 1 under a test world.
+    pub tick_ms: u64,
+    /// The most bytes of committed entries one `Ready` hands out.
+    pub committed_per_ready: u64,
+    /// The most bytes in flight to one follower.
+    pub inflight_bytes: u64,
+    /// The most bytes of entries not yet committed.
+    pub uncommitted: u64,
+    /// The chain number of the first row this life hands out: 1 for a new
+    /// dir; a boot gives the next one (H6).
+    pub first_chain: u64,
+    /// A test's transfer: a group and a server, by its number; a copy that
+    /// gains that group of any resource transfers it there at once.
+    pub transfer: Option<(u16, u32)>,
+}
+
+impl Default for Dials {
+    /// The shell's first values.
+    fn default() -> Dials {
+        Dials {
+            tick_ms: 50,
+            committed_per_ready: 64 << 10,
+            inflight_bytes: 8 << 20,
+            uncommitted: 16 << 20,
+            first_chain: 1,
+            transfer: None,
+        }
+    }
+}
+
+/// An election timeout, in Raft ticks; a heartbeat is one.
+const ELECTION_TICK: u64 = 10;
+
+/// FNV-1a 64's start.
+const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// The most bytes of entries in one `APPEND` (SHAPES 1's batch cap).
+const MAX_SIZE_PER_MSG: u64 = 1 << 20;
+
+/// The most `APPEND`s in flight to one follower.
+const MAX_INFLIGHT_MSGS: i64 = 256;
+
+/// One row Node hands the journal (spec/SHELL.md 2.6, as built at H4b):
+/// its chain number, its group, and what it holds. Its bytes are the
+/// journal's (H3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Its chain number.
+    pub chain: u64,
+    /// Its group.
+    pub group: Group,
+    /// What it holds.
+    pub body: RowBody,
+}
+
+/// What a journal row holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowBody {
+    /// An entry: its index, its term and its batch, empty for Raft's own
+    /// entry at a new term.
+    Entry {
+        /// Its index.
+        index: u64,
+        /// Its term.
+        term: u64,
+        /// Its batch.
+        batch: Vec<u8>,
+    },
+    /// The log from `from` on is cut: the entries after it replace a tail.
+    Cut {
+        /// The first index cut.
+        from: u64,
+    },
+    /// The hard state.
+    Hard {
+        /// The term.
+        term: u64,
+        /// The vote, by Raft id; 0 for none.
+        vote: u64,
+        /// The commit index.
+        commit: u64,
+    },
+}
+
+/// An entry a copy hands Node, owned: its index, its term and its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Owned {
+    pub(crate) index: u64,
+    pub(crate) term: u64,
+    pub(crate) data: Vec<u8>,
+}
+
+impl Owned {
+    /// As the door takes it.
+    pub(crate) fn entry(&self) -> Entry<'_> {
+        Entry { index: self.index, term: self.term, data: &self.data }
+    }
+
+    /// A tail, as the door takes it.
+    pub(crate) fn tail(t: &[Owned]) -> Vec<Entry<'_>> {
+        t.iter().map(Owned::entry).collect()
+    }
+}
+
+/// What a copy says, in `Outside`'s facts, its entries owned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Said {
+    Appended { index: u64, term: u64 },
+    Committed { index: u64 },
+    Apply(Owned),
+    Gained { term: u64, tail: Vec<Owned> },
+    Lost,
+    Dropped { target: Option<u32>, tail: Vec<Owned> },
+    Cut { from: u64 },
+    Leader { term: u64, leader: Option<u32> },
+    Read { index: u64, point: u64 },
+}
+
+/// One copy of one group.
+#[derive(Debug)]
+struct Copy {
+    node: RawNode<Log>,
+    log: Log,
+    /// The term this copy leads in, as Node was told; none while it does
+    /// not lead.
+    lt: Option<u64>,
+    /// The term and leader Node was last told.
+    known: (u64, Option<u32>),
+    /// The commit index Node was last told.
+    commit: u64,
+    /// The last index Node was given to apply.
+    applied: u64,
+    /// Whether a batch proposed has not shown in the log yet.
+    proposed: bool,
+}
+
+/// An answer that waits for the durable mark.
+#[derive(Debug)]
+struct Held {
+    /// The chain number the mark must reach.
+    mark: u64,
+    key: Key,
+    m: pb::Message,
+}
+
+/// A copy's name: its resource id and its group.
+pub(crate) type Key = ([u8; 16], u16);
+
+/// Node's copies and what they owe, under [`Consensus::Inside`].
+#[derive(Debug)]
+pub(crate) struct Drive {
+    dials: Dials,
+    /// Each server's Raft id, by its number.
+    peers: Vec<u64>,
+    /// This server's number.
+    me: u32,
+    /// The life's tag, the first 8 bytes of its seed, which each read
+    /// index's context carries before the point.
+    life: [u8; 8],
+    /// The seed the copies' random sources are made from.
+    seed: [u8; 16],
+    copies: BTreeMap<Key, Copy>,
+    /// The steady time of the last Raft tick; none before the first `Tick`.
+    ticked: Option<u64>,
+    /// The next row's chain number.
+    next: u64,
+    /// The durable mark: the last chain number a flush covers.
+    durable: u64,
+    /// The last row needing a flush handed out so far.
+    needs: u64,
+    held: VecDeque<Held>,
+    /// What the copies said since Node last took it, in order.
+    pub(crate) said: Vec<(Key, Said)>,
+    /// Messages to peers, as verbs, by server number.
+    pub(crate) sends: Vec<(u32, Vec<u8>)>,
+    /// Rows for the journal, and whether one needs a flush.
+    pub(crate) rows: Vec<Row>,
+    pub(crate) flush: bool,
+    /// Answers to applies, stepped back once Node applied the entries.
+    applied: Vec<(Key, pb::Message)>,
+}
+
+/// FNV-1a 64 over `bytes`, from `h`.
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+impl Drive {
+    /// A drive for this server, number `me` of a cluster whose servers'
+    /// Raft ids are `peers`, in a life with `seed`.
+    ///
+    /// # Panics
+    /// When a Raft id is 0, which Raft takes for none: the caller's fault.
+    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16]) -> Drive {
+        assert!(peers.iter().all(|&p| p != 0), "kernel: under Inside a peer id of 0 is the caller's fault (2.6)");
+        let mut life = [0; 8];
+        life.copy_from_slice(&seed[..8]);
+        Drive {
+            dials,
+            peers,
+            me,
+            life,
+            seed,
+            copies: BTreeMap::new(),
+            ticked: None,
+            next: dials.first_chain,
+            durable: dials.first_chain.saturating_sub(1),
+            needs: 0,
+            held: VecDeque::new(),
+            said: Vec::new(),
+            sends: Vec::new(),
+            rows: Vec::new(),
+            flush: false,
+            applied: Vec::new(),
+        }
+    }
+
+    /// This server's Raft id.
+    fn id(&self) -> u64 {
+        self.peers[ix(self.me)]
+    }
+
+    /// A server's number by its Raft id; none for 0 or an id not listed.
+    fn server(&self, id: u64) -> Option<u32> {
+        (0u32..).zip(&self.peers).find(|(_, &p)| p == id && id != 0).map(|(n, _)| n)
+    }
+
+    /// Whether a copy of `key` is here.
+    pub(crate) fn holds(&self, key: Key) -> bool {
+        self.copies.contains_key(&key)
+    }
+
+    /// A copy of each group of a resource starts, on an empty log whose
+    /// voters are the cluster's servers: Node is told the leader known
+    /// (term 0, none) and the commit index (0), as `Outside`'s start does.
+    pub(crate) fn open(&mut self, resource: [u8; 16]) {
+        for group in 0..2u16 {
+            let key = (resource, group);
+            let log = Log::new(&self.peers);
+            let seed = fnv(fnv(fnv(FNV_BASIS, &self.seed), &resource), &group.to_le_bytes());
+            let mut c = raft::seeded::config(self.id(), log.clone(), seed);
+            c.election_tick = 10;
+            c.heartbeat_tick = 1;
+            c.async_storage_writes = true;
+            c.max_size_per_msg = MAX_SIZE_PER_MSG;
+            c.max_committed_size_per_ready = self.dials.committed_per_ready;
+            c.max_uncommitted_entries_size = self.dials.uncommitted;
+            c.max_inflight_msgs = MAX_INFLIGHT_MSGS;
+            c.max_inflight_bytes = self.dials.inflight_bytes;
+            c.check_quorum = true;
+            c.pre_vote = true;
+            c.read_only_option = raft::ReadOnlyOption::ReadOnlySafe;
+            // Off, or a write a follower forwards would be appended without
+            // the judge seeing it.
+            c.disable_proposal_forwarding = true;
+            let node = RawNode::new(c).expect("kernel: a copy's settings are valid");
+            let copy = Copy { node, log, lt: None, known: (0, None), commit: 0, applied: 0, proposed: false };
+            self.copies.insert(key, copy);
+            self.said.push((key, Said::Leader { term: 0, leader: None }));
+            self.said.push((key, Said::Committed { index: 0 }));
+        }
+    }
+
+    /// A resource's copies go, with the answers they owe.
+    pub(crate) fn close(&mut self, resource: [u8; 16]) {
+        self.copies.retain(|k, _| k.0 != resource);
+        self.held.retain(|h| h.key.0 != resource);
+        self.applied.retain(|a| a.0 .0 != resource);
+        self.said.retain(|s| s.0 .0 != resource);
+    }
+
+    /// A tick at steady time `now` (milliseconds): each copy takes one Raft
+    /// tick for each whole `tick_ms` since the last, at most an election
+    /// timeout's worth; the life's first `Tick` gives none.
+    pub(crate) fn tick(&mut self, now: u64) {
+        let Some(last) = self.ticked else {
+            self.ticked = Some(now);
+            return;
+        };
+        let len = self.dials.tick_ms.max(1);
+        let n = now.saturating_sub(last) / len;
+        if n == 0 {
+            return;
+        }
+        self.ticked = Some(if n > ELECTION_TICK { now } else { last + n * len });
+        let keys: Vec<Key> = self.copies.keys().copied().collect();
+        for key in keys {
+            if let Some(c) = self.copies.get_mut(&key) {
+                for _ in 0..n.min(ELECTION_TICK) {
+                    c.node.tick();
+                }
+            }
+            self.drain(key);
+        }
+    }
+
+    /// A batch Node sealed for a group: Raft takes it, or drops it, which
+    /// Node hears as `Dropped` with Raft's transfer target and the tail
+    /// past the applied index.
+    pub(crate) fn propose(&mut self, key: Key, batch: Vec<u8>) {
+        let Some(c) = self.copies.get_mut(&key) else { return };
+        match c.node.propose(Some(batch)) {
+            Ok(()) => c.proposed = true,
+            Err(Error::ProposalDropped) => {
+                let t = c.node.basic_status().lead_transferee;
+                let tail = owned(&c.log.from(c.applied + 1));
+                let target = self.server(t);
+                self.said.push((key, Said::Dropped { target, tail }));
+            }
+            Err(e) => panic!("kernel: a proposal failed: {e:?}"),
+        }
+        self.drain(key);
+    }
+
+    /// A read index for fresh point `point`: its context is the life's tag,
+    /// then the point.
+    pub(crate) fn read_index(&mut self, key: Key, point: u64) {
+        let Some(c) = self.copies.get_mut(&key) else { return };
+        let mut ctx = Vec::with_capacity(16);
+        ctx.extend_from_slice(&self.life);
+        ctx.extend_from_slice(&point.to_le_bytes());
+        c.node.read_index(Some(ctx));
+        self.drain(key);
+    }
+
+    /// A Raft message from a peer about `group`. One for a group with no
+    /// copy here is dropped: a peer may open a resource first. A message
+    /// Raft refuses is dropped, as etcd's loop drops it.
+    pub(crate) fn step(&mut self, key: Key, m: pb::Message) {
+        let Some(c) = self.copies.get_mut(&key) else { return };
+        let _ = c.node.step(m);
+        self.drain(key);
+    }
+
+    /// The durable mark reached chain number `chain`: each answer it was
+    /// waiting for goes, in order.
+    ///
+    /// # Panics
+    /// When the mark falls, or names a row not handed out: the caller's
+    /// fault.
+    pub(crate) fn durable(&mut self, chain: u64) {
+        assert!(
+            chain >= self.durable && chain < self.next,
+            "kernel: a durable mark of {chain}, below the last ({}) or past the last row handed out ({}), is the \
+             caller's fault (spec/SHELL.md 2.6)",
+            self.durable,
+            self.next.saturating_sub(1)
+        );
+        self.durable = chain;
+        for key in self.release() {
+            self.drain(key);
+        }
+    }
+
+    /// Every answer whose mark the durable mark reached, in order: an
+    /// answer to Raft itself steps back in, each other goes to its peer.
+    /// Gives the copies stepped, to drain.
+    fn release(&mut self) -> Vec<Key> {
+        let id = self.id();
+        let mut touched = Vec::new();
+        while self.held.front().is_some_and(|h| h.mark <= self.durable) {
+            let Some(h) = self.held.pop_front() else { break };
+            if h.m.get_to() == id {
+                if let Some(c) = self.copies.get_mut(&h.key) {
+                    let _ = c.node.step(h.m);
+                    if !touched.contains(&h.key) {
+                        touched.push(h.key);
+                    }
+                }
+            } else {
+                self.send(h.key, &h.m);
+            }
+        }
+        touched
+    }
+
+    /// The answers to the applies Node made since the last call step back
+    /// in. Gives whether there were any.
+    pub(crate) fn applied(&mut self) -> bool {
+        if self.applied.is_empty() {
+            return false;
+        }
+        for (key, m) in core::mem::take(&mut self.applied) {
+            if let Some(c) = self.copies.get_mut(&key) {
+                let _ = c.node.step(m);
+            }
+            self.drain(key);
+        }
+        true
+    }
+
+    /// A message to a peer, as its verb; dropped when it names no server
+    /// of the cluster or has no verb.
+    fn send(&mut self, key: Key, m: &pb::Message) {
+        let Some(to) = self.server(m.get_to()) else { return };
+        let mut msg = Vec::new();
+        if verbs::put(&mut msg, Group { resource: key.0, group: key.1 }, m) {
+            self.sends.push((to, msg));
+        }
+    }
+
+    /// Every `Ready` of a copy, handled as the port asks, and of each copy
+    /// an answer released meanwhile stepped.
+    fn drain(&mut self, key: Key) {
+        let mut work = alloc::vec![key];
+        while let Some(key) = work.pop() {
+            while self.ready(key) {
+                for k in self.release() {
+                    if k != key && !work.contains(&k) {
+                        work.push(k);
+                    }
+                }
+            }
+        }
+    }
+
+    /// One `Ready` of a copy, if it has one, in `Outside`'s order of facts.
+    fn ready(&mut self, key: Key) -> bool {
+        let Some(c) = self.copies.get_mut(&key) else { return false };
+        if !c.node.has_ready() {
+            return false;
+        }
+        let rd = c.node.ready();
+        let st = c.node.basic_status();
+        let term = st.hard_state.get_term();
+        let leads = st.soft_state.raft_state == StateType::StateLeader;
+        if c.lt.is_some() && (!leads || c.lt != Some(term)) {
+            c.lt = None;
+            c.proposed = false;
+            self.said.push((key, Said::Lost));
+        }
+        let mut gained = false;
+        if leads && c.lt.is_none() {
+            let tail = owned(&c.log.from(c.applied + 1));
+            self.said.push((key, Said::Gained { term, tail }));
+            c.lt = Some(term);
+            gained = true;
+        }
+        let lead = st.soft_state.lead;
+        let leader = self.server(lead);
+        let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
+        if (term, leader) != c.known {
+            c.known = (term, leader);
+            self.said.push((key, Said::Leader { term, leader }));
+        }
+        let mut apply = None;
+        for m in rd.messages {
+            match m.get_type() {
+                pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
+                pb::MsgStorageApply => apply = Some(m),
+                _ => self.send(key, &m),
+            }
+        }
+        let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
+        let commit = c.node.basic_status().hard_state.get_commit();
+        if commit > c.commit {
+            c.commit = commit;
+            self.said.push((key, Said::Committed { index: commit }));
+        }
+        if let Some(mut m) = apply {
+            for e in &m.entries {
+                assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
+                assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
+                c.applied = e.get_index();
+                self.said.push((key, Said::Apply(own(e))));
+            }
+            self.applied.extend(m.responses.drain(..).map(|r| (key, r)));
+        }
+        // Read states after the entries applied, so one already applied
+        // is reached at once; one of another life is dropped.
+        for rs in &rd.read_states {
+            let ctx = rs.request_ctx.as_slice();
+            let (Some(life), Some(point)) = (ctx.get(..8), ctx.get(8..16)) else { continue };
+            if len64(ctx) != 16 || life != self.life {
+                continue;
+            }
+            let mut p = [0; 8];
+            p.copy_from_slice(point);
+            self.said.push((key, Said::Read { index: rs.index, point: u64::from_le_bytes(p) }));
+        }
+        if gained {
+            self.transfer(key);
+        }
+        true
+    }
+
+    /// A test's transfer: a copy that gains the dial's group hands it on.
+    fn transfer(&mut self, key: Key) {
+        let Some((group, to)) = self.dials.transfer else { return };
+        if key.1 != group || to == self.me {
+            return;
+        }
+        let Some(&id) = self.peers.get(ix(to)) else { return };
+        if let Some(c) = self.copies.get_mut(&key) {
+            c.node.transfer_leader(id);
+        }
+    }
+
+    /// A storage append: its rows go out (a cut first if its entries
+    /// replace a tail, one row an entry, then the hard state), the log
+    /// takes them, and its answers wait for the durable mark.
+    fn append(&mut self, key: Key, m: pb::Message, must_sync: bool) {
+        assert!(
+            m.snapshot.as_ref().is_none_or(|s| s.get_metadata_index() == 0),
+            "kernel: slice 1's storage gives no snapshot, so Raft hands none to save (2.6)"
+        );
+        let group = Group { resource: key.0, group: key.1 };
+        let before = self.next;
+        let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
+        if let Some(first) = m.entries.first().map(pb::Entry::get_index) {
+            if first <= c.log.last() {
+                self.rows.push(Row { chain: self.next, group, body: RowBody::Cut { from: first } });
+                self.next += 1;
+                self.said.push((key, Said::Cut { from: first }));
+            }
+            for e in &m.entries {
+                let batch = e.data.clone().unwrap_or_default();
+                let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
+                self.rows.push(Row { chain: self.next, group, body });
+                self.next += 1;
+            }
+            c.log.append(&m.entries);
+            if c.proposed {
+                let term = c.lt.unwrap_or(0);
+                let mine = |e: &&pb::Entry| e.get_term() == term && e.data.as_ref().is_some_and(|d| !d.is_empty());
+                if let Some(e) = m.entries.iter().find(mine) {
+                    self.said.push((key, Said::Appended { index: e.get_index(), term: e.get_term() }));
+                    c.proposed = false;
+                }
+            }
+        }
+        // Raft sets the three together, or none (etcd's raft.proto).
+        if m.term.is_some() || m.vote.is_some() || m.commit.is_some() {
+            let hs = pb::HardState { term: m.term, vote: m.vote, commit: m.commit };
+            let body = RowBody::Hard { term: hs.get_term(), vote: hs.get_vote(), commit: hs.get_commit() };
+            c.log.hard(hs);
+            self.rows.push(Row { chain: self.next, group, body });
+            self.next += 1;
+        }
+        if must_sync && self.next > before {
+            self.needs = self.next - 1;
+            self.flush = true;
+        }
+        let mark = self.needs;
+        for r in m.responses {
+            self.held.push_back(Held { mark, key, m: r });
+        }
+    }
+}
+
+/// An entry, owned.
+fn own(e: &pb::Entry) -> Owned {
+    Owned { index: e.get_index(), term: e.get_term(), data: e.data.clone().unwrap_or_default() }
+}
+
+/// Entries, owned.
+fn owned(es: &[pb::Entry]) -> Vec<Owned> {
+    es.iter().map(own).collect()
+}

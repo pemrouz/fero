@@ -85,6 +85,9 @@ impl Node {
                     self.remote_sub(k.link, k.verb, body);
                     continue;
                 }
+                // A member's Raft verb, under `Inside`, goes to its copy
+                // after the routing (since H4b).
+                v if crate::consensus::verbs::is_verb(v) => continue,
                 _ => {}
             }
             let mut keys = core::mem::take(&mut self.keys);

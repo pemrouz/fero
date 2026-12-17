@@ -36,7 +36,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use kernel::flow::Dials;
-use kernel::{Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{Consensus, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::file::MAGIC;
 use wire::tape::{self, fact, kind, Event, Pointer};
 use wire::Reader;
@@ -256,6 +256,7 @@ fn replay_life(
         fresh_ms: FRESH_MS,
         session_ms: SESSION_MS,
         election_ms: ELECTION_MS,
+        consensus: Consensus::Outside,
     };
     let mut node = Node::new(&opts);
     let mut mine = Tape::new(&read.header, o.every);

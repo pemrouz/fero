@@ -173,6 +173,7 @@ mod window;
 
 pub use big::Big;
 pub use chunks::{Chunks, Share};
+pub use consensus::{Consensus, Dials, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};

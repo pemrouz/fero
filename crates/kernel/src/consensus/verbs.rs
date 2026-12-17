@@ -119,6 +119,17 @@ pub(crate) fn bound() -> u64 {
     rule!("links.7", verbs::MOST, off = u64::MAX)
 }
 
+/// Whether `verb` is one of Raft's (SHAPES 7.4).
+pub(crate) const fn is_verb(verb: u8) -> bool {
+    verbs::is_raft(verb)
+}
+
+/// Whether a member's Raft verb reads under `links.7`'s bound, sent by
+/// `from` to `to`, by peer id.
+pub(crate) fn check(verb: u8, flags: u8, body: &[u8], from: u64, to: u64) -> bool {
+    verbs::read(verb, flags, body, bound()).is_ok_and(|v| v.head().from == from && v.head().to == to)
+}
+
 /// Reads a member's Raft verb under `links.7`'s bound: its group and the
 /// message Raft steps. A term or an index at or past 2^62 is refused
 /// (`RaftTooBig`), so it closes the link and never reaches Raft.

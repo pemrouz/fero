@@ -24,7 +24,7 @@ mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use kernel::{resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Consensus, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -193,6 +193,7 @@ impl T {
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
+            consensus: Consensus::Outside,
         };
         let mut t = T {
             node: Node::new(&o),

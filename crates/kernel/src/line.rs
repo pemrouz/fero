@@ -311,6 +311,11 @@ impl Node {
         self.names.insert(String::from(name), number);
         self.flow_open(number);
         self.sessions_opened(number, name);
+        // Under `Inside`, a copy of each group starts (spec/SHELL.md 2.6,
+        // as built at H4b).
+        if let Some(d) = self.drive.as_mut() {
+            d.open(id);
+        }
         number
     }
 
@@ -332,6 +337,9 @@ impl Node {
         self.fresh_closed(number);
         self.flow_close(number);
         self.sessions_closed(number);
+        if let Some(d) = self.drive.as_mut() {
+            d.close(r.id);
+        }
     }
 
     /// Call 7, a listen: both groups' notices switch at the next take.

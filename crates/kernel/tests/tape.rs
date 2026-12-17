@@ -31,7 +31,7 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{resource_id, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Consensus, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
@@ -58,6 +58,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: 20,
     session_ms: 1_500,
     election_ms: 10,
+    consensus: Consensus::Outside,
 };
 
 /// `flow`'s own dials, as the world gives them.
