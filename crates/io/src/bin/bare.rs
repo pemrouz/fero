@@ -6,7 +6,8 @@
 //! among them. The founding is these arguments (7.5's call 8 options stay
 //! the empty object until H8). The main thread opens the resource and,
 //! after each wake or each 100 ms, takes until a take ends without kind 13
-//! and hands in one write for each call taken. It prints, a line each:
+//! and hands in one write for each call taken (only a wake's turn is
+//! timed). It prints, a line each:
 //! `up <first chain>` once open; `lead <group> <term>` and `follow <group>
 //! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
 //! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
@@ -226,10 +227,15 @@ fn main() {
     let mut leads = [false; 2];
     let mut at = [0u64; 4];
     let mut said_at = 0;
+    let mut wakes = 0;
     while !stop.load(Ordering::Acquire) {
         thread::park_timeout(Duration::from_millis(100));
-        let _ = s.turn(&mut buf, timed.as_mut());
+        // Only a turn a wake brought is timed (2.8): the 100 ms turn is
+        // this stand-in's own, and finds the kernel thread parked.
         let st = s.stats();
+        let woke = st.wakes.load(Ordering::Acquire);
+        let _ = s.turn(&mut buf, if woke == wakes { None } else { timed.as_mut() });
+        wakes = woke;
         for (g, was) in leads.iter_mut().enumerate() {
             let now = st.leads[g].load(Ordering::Acquire);
             if now != *was {
