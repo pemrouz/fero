@@ -4,6 +4,7 @@
 //   node tools/crates-gate.mjs             check the repo; ends "ok crates-gate: ..."
 //   node tools/crates-gate.mjs --selftest  plant each break in a small graph; each must fail,
 //                                          each allowed form and the clean graph must pass
+//                                          (CRATES_GATE_SHOW=1 prints what each break gave)
 //
 // What it holds, from `cargo metadata --locked` (it needs cargo; it builds nothing):
 //   1. every outside crate (one with a source, not a path in the workspace) that `io` or `node`
