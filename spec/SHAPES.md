@@ -427,7 +427,7 @@ Then, by verb:
 | `REPAIR` | 2 | offset `u64` of the bad batch | O, question 11 |
 | `REPAIRED` | 2 | the batch, exactly as 5.3 | O, question 11 |
 
-An `APPEND` is written as a small header and then the batch's own bytes, untouched *(checked: LAYERS 1.4)*. Since slice 1b's draft edit each entry's term and type come before its batch; they are not batch bytes, so the frame's checksum covers them (7.1 field 5). `wire`'s Raft verbs and their golden files follow at step H4a (spec/SHELL.md 6).
+An `APPEND` is written as a small header and then the batch's own bytes, untouched *(checked: LAYERS 1.4)*. Since slice 1b's draft edit each entry's term and type come before its batch; they are not batch bytes, so the frame's checksum covers them (7.1 field 5). `wire`'s Raft verbs and their golden files are built at step H4a (spec/SHELL.md 3.2, "As built at H4a"), with three draft edits in words. A reader finds the batches the frame's checksum leaves out by walking each `APPEND`'s fields, each batch by its own length; where an `APPEND` cannot be walked so, the checksum covers the rest of that message, so it is still checked before the messages are read. A context (flag bit 4) goes only with a heartbeat or a read index, or their answers, and holds at least one byte: no context is bit 4 clear. Refused (`APPENDED`'s bit 0) goes only on a plain answer. No byte of a legal message changes.
 
 Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-config`, `raft-prevote-checkquorum`, `raft-leader-transfer`, `raft-readindex`, `raft-snapshot`, `learners`, `quiet-groups`, `handback`, `par-repair`, `ack-stages` (later), `bulk-rate-cap`.
 
