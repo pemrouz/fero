@@ -1,0 +1,13 @@
+[package]
+name = "rtt"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+
+# Not a member of the repo's workspace: E-01's round trip, copied from the design
+# branch (docs/v5-space/experiments/E01-floors/rtt/rs/) with only this table added.
+[workspace]

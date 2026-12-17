@@ -1,0 +1,38 @@
+--- design/docs/v5-space/experiments/E09a2-redis-memtier/run.sh
++++ perf/laptop/rivals/redis/run.sh
+@@ -24,15 +24,15 @@
+ P1="default-set-p1 default-set-p1-rb default-set-p16 default-set-p16-rb default-get-p16 default-get-p16-rb default-incr-p16 default-incr-p16-rb"
+ P2="default-get-p16 default-get-p16-rb probe-default-get-p16-t2 probe-default-get-p16-t1 default-set-p16 default-set-p16-rb default-incr-p16 default-incr-p16-rb"
+ case "${1:-all}" in
+-  default)  "$SP/bin/timing" $B run default-set default-get default-incr default-mix ;;  # 8 memtier configs + controls, x3
+-  aof)      "$SP/bin/timing" $B run aof-set aof-get aof-incr aof-mix ;;      # same on appendfsync always
+-  r3)       "$SP/bin/timing" $B run aof-r3- ;;                              # 6 memtier configs + 4 controls, x3
+-  b2)       "$SP/bin/timing" $B run b2- ;;      # aof matched rows + aof-r3 memtier rows again, on one boot (the VM rebooted twice)
+-  proto)    "$SP/bin/timing" $B run proto- ;;                               # the E-22 simulator behind E-45's RESP gateway
+-  proto8g)  "$SP/bin/timing" $B run proto8g- ;;     # the same with an 8 GB Node heap (proto's GET p16 ran out of the default heap)
+-  default2) "$SP/bin/timing" sh -c "$B run default-get default-incr && $B probe $P1" ;;
+-  probe2)   "$SP/bin/timing" $B probe $P2 ;;
+-  smoke)    "$SP/bin/heavy" $B smoke default-get-p16 default-incr-p1 aof-r3-mix-p16 default-set-p1-rb proto-incr-p16 proto-set-p1-rb ;;
++  default)  sh "$HERE/../../idle.sh" $B run default-set default-get default-incr default-mix ;;  # 8 memtier configs + controls, x3
++  aof)      sh "$HERE/../../idle.sh" $B run aof-set aof-get aof-incr aof-mix ;;      # same on appendfsync always
++  r3)       sh "$HERE/../../idle.sh" $B run aof-r3- ;;                              # 6 memtier configs + 4 controls, x3
++  b2)       sh "$HERE/../../idle.sh" $B run b2- ;;      # aof matched rows + aof-r3 memtier rows again, on one boot (the VM rebooted twice)
++  proto)    sh "$HERE/../../idle.sh" $B run proto- ;;                               # the E-22 simulator behind E-45's RESP gateway
++  proto8g)  sh "$HERE/../../idle.sh" $B run proto8g- ;;     # the same with an 8 GB Node heap (proto's GET p16 ran out of the default heap)
++  default2) sh "$HERE/../../idle.sh" sh -c "$B run default-get default-incr && $B probe $P1" ;;
++  probe2)   sh "$HERE/../../idle.sh" $B probe $P2 ;;
++  smoke)    $B smoke default-get-p16 default-incr-p1 aof-r3-mix-p16 default-set-p1-rb proto-incr-p16 proto-set-p1-rb ;;
+   table)    $B table && $B tails ;;
+   all)      for b in default aof default2 r3 b2 proto probe2 proto8g; do sh "$0" $b; done; $B table && $B tails ;;
+   *) echo "unknown block $1"; exit 1 ;;
+--- design/docs/v5-space/experiments/E09a2-redis-memtier/bench.py
++++ perf/laptop/rivals/redis/bench.py
+@@ -25,7 +25,7 @@
+ WORK = SP + '/e09a2/redis'          # server data dirs (deleted after each run)
+ KEEP = SP + '/e09a2/keep'           # full memtier JSON and HdrHistogram text tables (too big for the repo)
+ HERE = os.path.dirname(os.path.abspath(__file__))
+-RES = HERE + '/results'
++RES = os.environ.get('RES', HERE + '/results')
+ E09A = os.path.normpath(HERE + '/../E09a-redis')          # read only: its runs.jsonl for the comparison
+ E45 = os.path.normpath(HERE + '/../E45-drivers')          # read only: host.ts + lib/resp.ts (the RESP gateway)
+ TCK = os.sysconf('SC_CLK_TCK')
