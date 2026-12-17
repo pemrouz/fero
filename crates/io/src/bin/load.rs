@@ -9,6 +9,17 @@
 //! lets), with `spread` 1 each row in a partition of its own (0). It then
 //! waits for the asks in flight and prints `answered <n> again <n> links
 //! <n>`.
+//!
+//! The pins' options (spec/SHELL.md 5.5, "The server pins on `bare` and
+//! `load`"), anywhere among the arguments: `--bytes <n>`, each value a
+//! text of `n` bytes; `--draw <seed>`, each timed write's row drawn;
+//! `--fill`, each row written once first, then `filled` printed, the
+//! seconds counted from there (with 0 seconds, the fill alone); `--marks`, after each answer the next write
+//! waits for the next 1 ms mark; `--frame <n>`, at most `n` asks a frame;
+//! `--every`, a line each second of the timed part, `at <s> answered <n>
+//! most <k>`: `n` every write answered so far, the fill's among them, and
+//! `k` the most writes in flight at any send in that second (0 in a second
+//! with no send).
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -37,12 +48,43 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every]");
         std::process::exit(2)
     }
 
+    /// The pins' options, taken out of the arguments.
+    #[derive(Default)]
+    struct Named {
+        bytes: usize,
+        draw: u64,
+        fill: bool,
+        marks: bool,
+        frame: usize,
+        every: bool,
+    }
+
+    fn named(all: Vec<String>) -> (Vec<String>, Named) {
+        let mut args = Vec::new();
+        let mut n = Named::default();
+        let mut it = all.into_iter();
+        while let Some(a) = it.next() {
+            let mut value = || it.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| usage());
+            match a.as_str() {
+                "--bytes" => n.bytes = usize::try_from(value()).unwrap_or_else(|_| usage()),
+                "--draw" => n.draw = value(),
+                "--frame" => n.frame = usize::try_from(value()).unwrap_or_else(|_| usage()),
+                "--fill" => n.fill = true,
+                "--marks" => n.marks = true,
+                "--every" => n.every = true,
+                _ if a.starts_with("--") => usage(),
+                _ => args.push(a),
+            }
+        }
+        (args, n)
+    }
+
     pub fn main() {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let (args, named) = named(std::env::args().skip(1).collect());
         if args.len() < 2 {
             usage();
         }
@@ -57,29 +99,63 @@ mod linux {
         let mut o = Opts::new("shop", &hosts, "orders", stream);
         o.window = usize::try_from(num(2, 8)).unwrap_or(8);
         o.rows = num(3, 0);
+        let rows = o.rows;
         o.calls = num(4, 0);
         o.rate = num(5, 0);
         o.spread = num(6, 0) == 1;
+        o.bytes = named.bytes;
+        o.draw = named.draw;
+        o.fill = named.fill;
+        o.marks = if named.marks { 1_000_000 } else { 0 };
+        o.frame = named.frame;
+        let fill = o.fill;
+        let every = named.every;
         let stop = Arc::new(AtomicBool::new(false));
         let st = Arc::clone(&stop);
-        thread::spawn(move || {
+        let mut l = Load::new(o);
+        let shown = l.shown();
+        let sh = Arc::clone(&shown);
+        let timer = thread::spawn(move || {
+            // The seconds count from the fill's end; a fill waits here.
+            while !sh.filled.load(Ordering::Acquire) {
+                thread::park_timeout(Duration::from_millis(1));
+            }
+            if fill {
+                let mut out = io::stdout().lock();
+                let _ = writeln!(out, "filled");
+                let _ = out.flush();
+            }
+            let start = clock::steady_ns();
+            let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
+            let mut next = 1;
             // A park may end early, so it parks again until the time is up.
-            let end = clock::steady_ns().saturating_add(seconds.saturating_mul(1_000_000_000));
             loop {
                 let now = clock::steady_ns();
+                if every && now >= start.saturating_add(next * 1_000_000_000) {
+                    let mut out = io::stdout().lock();
+                    let answered = sh.answered.load(Ordering::Acquire);
+                    let most = sh.most.swap(0, Ordering::Relaxed);
+                    let _ = writeln!(out, "at {next} answered {answered} most {most}");
+                    let _ = out.flush();
+                    next += 1;
+                }
                 if now >= end {
                     break;
                 }
-                thread::park_timeout(Duration::from_nanos(end - now));
+                let wake = if every { end.min(start.saturating_add(next * 1_000_000_000)) } else { end };
+                thread::park_timeout(Duration::from_nanos(wake.saturating_sub(now)));
             }
             st.store(true, Ordering::Release);
         });
-        let mut l = Load::new(o);
-        let shown = l.shown();
-        if let Err(e) = l.run(u64::MAX, &stop, true) {
+        // A fill with no seconds after it writes the fill alone.
+        let writes = if fill && seconds == 0 { rows } else { u64::MAX };
+        if let Err(e) = l.run(writes, &stop, true) {
             let _ = writeln!(io::stderr(), "{e}");
             std::process::exit(1);
         }
+        // The timer's lines first: it ends once its seconds after the
+        // fill are up, which `run` waited for or a fill alone has reached.
+        let _ = timer.join();
         let mut out = io::stdout().lock();
         let _ = writeln!(
             out,

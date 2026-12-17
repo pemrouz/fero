@@ -54,8 +54,8 @@ impl Draw {
 /// stream's, which are also printed.
 pub struct Proc {
     pub child: Child,
-    stdin: Option<ChildStdin>,
-    lines: Arc<Mutex<Vec<String>>>,
+    pub stdin: Option<ChildStdin>,
+    pub lines: Arc<Mutex<Vec<String>>>,
     errs: Arc<Mutex<Vec<String>>>,
 }
 
@@ -108,6 +108,23 @@ impl Proc {
         let last = lines.iter().rev().find(|l| l.starts_with("lead 0 ") || l.starts_with("follow 0 "))?;
         let term = last.rsplit(' ').next()?.parse().ok()?;
         last.starts_with("lead").then_some(term)
+    }
+
+    /// Writes `line` on the server's standard input.
+    pub fn tell(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("the input is open");
+        writeln!(stdin, "{line}").expect("bare reads its input");
+        stdin.flush().unwrap();
+    }
+
+    /// Whether this copy's last word on group `g` is that it leads it.
+    pub fn leads(&self, g: u8) -> bool {
+        let (lead, follow) = (format!("lead {g} "), format!("follow {g} "));
+        self.lines()
+            .iter()
+            .rev()
+            .find(|l| l.starts_with(&lead) || l.starts_with(&follow))
+            .is_some_and(|l| l.starts_with("lead"))
     }
 
     /// The last `at` line: applied and commit of group 0, then of group 1.

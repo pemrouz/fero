@@ -20,12 +20,14 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::bare::{boot_dir, group0, load_on, logs, ports, tokens, until, Draw, Proc, LEASE, WAIT};
+use ::io::load::{self, Load};
+use common::bare::{boot_dir, group0, load_on, logs, ports, tokens, until, Draw, Proc, LEASE, NAME, PROJECT, WAIT};
 use common::Scratch;
 use kernel::RowBody;
 
@@ -150,4 +152,92 @@ fn the_one_duty_holds_and_its_plant_loses_a_write() {
     assert!(kept.iter().filter(|&&c| c > 0).count() >= 2, "without the plant the write is kept: {kept:?}");
     let planted = kill_all_after(4, true);
     assert_eq!(planted, [0, 0, 0], "with the plant the write is gone");
+}
+
+/// `FERO_BARE_LEAD` (spec/SHELL.md 5.5, "The server pins"): both groups'
+/// leaders go to the server it names, whichever copies won the elections;
+/// two targets, so chance alone passes one in some 80 runs. With
+/// `FERO_BARE_ASKS`, the leader times each write a client sends it after
+/// `time`, and prints the count before its `stopped` line.
+#[test]
+fn both_leaders_go_to_the_server_the_switch_names() {
+    for k in [1usize, 2] {
+        let hosts = ports(3);
+        let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+        let lead = k.to_string();
+        let env = [("FERO_BARE_LEAD", lead.as_str()), ("FERO_BARE_ASKS", "1")];
+        let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
+        assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+        assert!(until(|| procs[k].leads(0) && procs[k].leads(1)), "server {k} leads both groups");
+        let others = (0..3).filter(|&i| i != k);
+        assert!(until(|| others.clone().all(|i| !procs[i].leads(0) && !procs[i].leads(1))), "no other leads");
+        // Who leads, as each server has said so far: a change during the
+        // writes sends some to another server, untimed here.
+        let said = |procs: &[Proc]| -> Vec<usize> {
+            procs
+                .iter()
+                .map(|p| p.lines().iter().filter(|l| l.starts_with("lead ") || l.starts_with("follow ")).count())
+                .collect()
+        };
+        let before = said(&procs);
+        procs[k].tell("time");
+        let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7173 + k as u64);
+        o.first = k;
+        o.window = 1;
+        let mut l = Load::new(o);
+        l.run(100, &AtomicBool::new(false), true).unwrap();
+        assert_eq!(l.done().len(), 100);
+        let calm = said(&procs) == before;
+        let outs: Vec<_> = procs.iter().map(|p| Arc::clone(&p.lines)).collect();
+        for p in procs {
+            assert!(p.stop(), "a clean stop");
+        }
+        let out = |i: usize| outs[i].lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let at = |lines: &[String], head: &str| lines.iter().position(|l| l.starts_with(head));
+        let mine = out(k);
+        let a = at(&mine, "asks ").expect("the leader prints its asks");
+        let timed: u64 = mine[a].split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap();
+        assert_eq!(at(&mine, "ask-buckets"), Some(a + 1));
+        let refused: u64 =
+            mine.get(a + 2).and_then(|l| l.strip_prefix("ask-refused ")).and_then(|n| n.parse().ok()).unwrap();
+        if calm && refused == 0 {
+            assert_eq!(timed, 100, "each write timed once");
+        } else {
+            // A busy box moved a leader: the writes it sent elsewhere are
+            // not timed here.
+            assert!((1..=100).contains(&timed), "{timed} timed, {refused} refused");
+        }
+        assert!(at(&mine, "stopped ") > Some(a), "the asks before the stop");
+        for i in (0..3).filter(|&i| i != k) {
+            let theirs = out(i);
+            let a = at(&theirs, "asks ").expect("each prints its asks");
+            assert!(theirs[a].starts_with("asks 0 "), "no time started there: {}", theirs[a]);
+        }
+    }
+}
+
+/// bare's input is read in small pieces (`FERO_BARE_ASKS`'s `time` line):
+/// 256 MiB with no line end leaves its memory far below that, and the
+/// input's end still stops it cleanly.
+#[test]
+fn bare_reads_input_with_no_line_end_in_little_room() {
+    let hosts = ports(1);
+    let dir = Scratch::new();
+    let mut p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_ASKS", "1")]);
+    assert!(until(|| p.up()), "up");
+    let zeros = vec![0u8; 1 << 20];
+    let stdin = p.stdin.as_mut().unwrap();
+    for _ in 0..256 {
+        stdin.write_all(&zeros).unwrap();
+    }
+    stdin.flush().unwrap();
+    // The pipe holds at most some 64 KiB, so bare has read nearly all.
+    let status = std::fs::read_to_string(format!("/proc/{}/status", p.child.id())).unwrap();
+    let rss: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().trim_end_matches(" kB").trim().parse().ok())
+        .unwrap();
+    assert!(rss < 128 << 10, "bare holds {rss} kB after 256 MiB of input");
+    assert!(p.stop(), "a clean stop");
 }

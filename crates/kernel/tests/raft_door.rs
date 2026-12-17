@@ -879,6 +879,16 @@ fn d11_a_write_during_a_transfer_is_refused_naming_the_target() {
     assert_eq!(t.rows(), (vec![], false), "nothing proposed");
     let s = t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
     assert!(s.contains(&(TO_PEER, V::TimeoutNow { from: ME_ID, to: PEER_ID, term: 1 })), "{s:?}");
+    // The dial's every-group form hands group 0 on the same way.
+    let (mut t, _) = T::leader(Dials { transfer: Some((Dials::EVERY_GROUP, 1)), ..dials() });
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write(&mut t, 7), [(1, MOVED, Some("peer:2".to_string()))]);
+    // A dial naming the other group leaves group 0 here: the write is judged.
+    let (mut t, _) = T::leader(Dials { transfer: Some((1, 1)), ..dials() });
+    t.durable(2);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(client_write(&mut t, 7).len(), 0);
     // Without the dial the same write is judged and proposed, not answered.
     let (mut t, _) = T::leader(dials());
     t.durable(2);

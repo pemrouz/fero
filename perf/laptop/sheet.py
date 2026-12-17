@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The laptop's sheet (spec/SHELL.md 5.5, "Part 1 as built" and "Part 2's first pins"): one page
+"""The laptop's sheet (spec/SHELL.md 5.5, "Part 1 as built", "Part 2's first pins" and "The server
+pins"): one page
 from the results folder.
 
   sheet.py <results folder>      prints sheet.md: where it ran, the idle checks, the floors and C,
@@ -53,13 +54,9 @@ def reading(line, bar_ns):
 
 # The table's rows that wait on a step of 1b, as run.sh names them.
 WAITING = [
-    ('PERF-08', 'the bare server and load (H6), the recorder in the shell (H7)'),
-    ('Commit latency under load', 'the bare server and load (H6), the recorder in the shell (H7)'),
-    ('PERF-09', 'the bare server and load (H6), the recorder in the shell (H7)'),
-    ('PERF-11', 'the bare server and load (H6), the recorder in the shell (H7)'),
+    ('PERF-11', "load's subscriber (64 SUB links) and flow's encode count from bare (H11), the recorder in the shell (H7)"),
     ("P4's batch line in the real server", 'the addon (H8) and the example (H9)'),
     ('The kernel step at p99', "the addon (H8): the main thread's reads"),
-    ('No lock, no wait', 'the threads wired (H6)'),
     ('The line, counted', 'the addon (H8)'),
     ('Reads', 'the addon (H8)'),
     ('RT1', 'the bare server and load (H6), the recorder in the shell (H7)'),
@@ -165,6 +162,100 @@ def pk(d):
     return out
 
 
+ASKS = re.compile(r'^(perf08(?:-load)?): (\d+) writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max (\d+) us', re.M)
+RATE = re.compile(r'^(perf08-load|perf09|perf09-writer): answered (\d+) over seconds (\d+) to (\d+), (\d+) a second, from (\d+) of (\d+) sessions', re.M)
+HELD = re.compile(r'^held: (.*)$', re.M)
+STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+)', re.M)
+
+
+def pin_runs(d, pin):
+    """A server pin's kept runs: (run, its text), in run order."""
+    runs = [(n, read(os.path.join(d, '%s-%d.txt' % (pin, n)))) for n in (1, 2, 3)]
+    return [(n, t) for n, t in runs if t]
+
+
+def mid_of(runs, key):
+    """The middle run of three by `key`, or None with fewer than three."""
+    return sorted(runs, key=key)[1][0] if len(runs) == 3 else None
+
+
+def pins(d):
+    """The server pins (5.5, "The server pins"): each pin's three runs, its middle, the bars."""
+    out = []
+    every = [t for pin in ('perf08', 'perf08-load', 'perf09', 'perf09-writer') for _, t in pin_runs(d, pin)]
+    if not every:
+        return ['(not run)', '']
+    before = any('before the recorder' in t for t in every)
+    say = 'Not judged: before the recorder (H7).' if before else '**Judged**.'
+    if before:
+        out += ['Every run here came before the recorder runs in the shell (H7): each reading is recorded, never judged.', '']
+    c = None
+    try:
+        c = json.load(open(os.path.join(os.path.dirname(d), 'floors', 'C.json')))['C_us'] / 1000
+    except (OSError, ValueError, KeyError):
+        pass
+    for pin, title, what in (('perf08', 'PERF-08, a write\'s time inside server 1', 'one session, one write a 1 ms mark'),
+                             ('perf08-load', 'The commit latency under load', '64 sessions at 782 writes a second each')):
+        runs = []
+        for n, t in pin_runs(d, pin):
+            m = ASKS.search(t)
+            r = RATE.search(t)
+            if m:
+                runs.append((n, [int(m.group(i)) for i in (2, 3, 4, 5)], int(r.group(5)) if r else None))
+        out += ['### ' + title, '', 'Server 1\'s time from its link thread reading the ask to its writing the answer (%s).' % what, '',
+                '| Run | Timed | p50 | p99 | Longest |' + (' Answered a second |' if pin == 'perf08-load' else ''),
+                '|---|---|---|---|---|' + ('---|' if pin == 'perf08-load' else '')]
+        mid = mid_of(runs, lambda x: x[1][2])
+        for n, v, rate in runs:
+            out.append('| %d%s | %d | %.3f ms | %.3f ms | %.3f ms |%s' % (
+                n, ' (middle)' if n == mid else '', v[0], v[1] / 1000, v[2] / 1000, v[3] / 1000,
+                (' %d |' % rate if rate is not None else ' - |') if pin == 'perf08-load' else ''))
+        out.append('')
+        if mid is None:
+            out += ['%d of 3 runs so far.' % len(runs), '']
+        elif pin == 'perf08':
+            p99 = dict((n, v) for n, v, _ in runs)[mid][2] / 1000
+            if c is None:
+                out += ['The middle p99 is %.3f ms; C was not found (part 1\'s floors), so its bar is not read. %s' % (p99, say), '']
+            else:
+                out += ['The middle p99 is %.3f ms against C + 0.5 ms = %.3f ms: %s. %s' % (
+                    p99, c + 0.5, 'within' if p99 <= c + 0.5 else 'over', say), '']
+        else:
+            out += ['Recorded.', '']
+    for pin, title, bar, judged in (('perf09', 'PERF-09, committed writes a second at server 1', 500000, True),
+                                     ('perf09-writer', 'PERF-09\'s per-writer half, one session', 2000000, False)):
+        runs = []
+        for n, t in pin_runs(d, pin):
+            r = RATE.search(t)
+            h = HELD.search(t)
+            if r:
+                runs.append((n, int(r.group(5)), '%s of %s' % (r.group(6), r.group(7)), h.group(1) if h else '-'))
+        out += ['### ' + title, '', 'The answered writes of seconds 3 to 13 a second, summed over the sessions.', '',
+                '| Run | A second | Sessions read | Held below the window |', '|---|---|---|---|']
+        mid = mid_of(runs, lambda x: x[1])
+        for n, rate, read_, held in runs:
+            out.append('| %d%s | %d | %s | %s |' % (n, ' (middle)' if n == mid else '', rate, read_, held))
+        out.append('')
+        if mid is None:
+            out += ['%d of 3 runs so far.' % len(runs), '']
+        else:
+            rate = dict((x[0], x[1]) for x in runs)[mid]
+            line = 'The middle is %d a second against %d: %s.' % (rate, bar, 'holds' if rate >= bar else 'misses')
+            if any(x[3] == '-' for x in runs):
+                line += ' A run did not say whether a session was held below its window.'
+            elif any(not x[3].startswith('none') for x in runs):
+                line += ' A session was held below its window: the growth rule applies before a reading is kept.'
+            out += [line + ' ' + (say if judged else 'Recorded.'), '']
+    stops = [m for t in every for m in STOPPED.findall(t)]
+    blocks = [b for _, _, b, _ in stops]
+    unread = sum(1 for b in blocks if not b.isdigit())
+    total = sum(int(b) for b in blocks if b.isdigit())
+    out += ['### No lock, no wait', '', 'Each server\'s `stopped` line in every run above: %d lines, blocks %d in all%s. Pauses (journal/links/reader) recorded: %s. %s' % (
+        len(stops), total, ', %d unread' % unread if unread else '',
+        ', '.join(sorted(set(p for _, _, _, p in stops))) or '-', say), '']
+    return out
+
+
 def main(d):
     env = read(os.path.join(d, 'env.txt')) or ''
     cloud = 'CLOUD=1' in env
@@ -200,7 +291,7 @@ def main(d):
         if tails:
             out += ['### Where the tails sit', '', tails.strip(), '']
 
-    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'change')):
+    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'change', 'pins')):
         out += ['## Part 2', warn, 'Part 2 has not run.', '']
     else:
         out += ['## TEST-01, a fresh world (part 2)', warn,
@@ -215,6 +306,9 @@ def main(d):
         out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).', '',
                 re.sub(r'^(#+) ', lambda m: '#' * (len(m.group(1)) + 2) + ' ',
                        (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), flags=re.M), '']
+        out += ['## The server pins (part 2)', warn,
+                '`perf/pins/run.sh <pin>`: three `bare` servers on loopback, both leaders on server 1, `load` clients; three runs a pin, each after the full idle check. The middle run is the median of three by the pin\'s reading.', '']
+        out += pins(os.path.join(d, 'pins'))
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

@@ -30,7 +30,14 @@
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
 //! that file is there, the main thread makes a fresh point of resource
 //! 1,000, never opened, which Node faults on, so the process writes its
-//! tape and aborts with `kernel fault: <text>`.
+//! tape and aborts with `kernel fault: <text>`;
+//! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
+//! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
+//! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
+//! `time` on the standard input on (`io::timing`), and printed before the
+//! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
+//! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets, then `ask-refused
+//! <n>`: only asks answered `done` are timed.
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -63,6 +70,7 @@ mod linux {
     use ::io::disk::{Disk, FileId, Handle, RealDisk};
     use ::io::kthread::{Call, Loop};
     use ::io::server::{self, Hop, Opts, Server};
+    use ::io::timing::AskTimes;
     use ::io::{journal, lease, links, tape};
 
     /// The real disk, with each flush made `ms` long (the duty plant's disk:
@@ -203,6 +211,7 @@ mod linux {
         };
         let hop = switch("FERO_BARE_HOP").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
+        let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let opts = Opts {
             project,
             hosts,
@@ -215,7 +224,12 @@ mod linux {
             }),
             journal: journal::Dials::SHELL,
             links: links::Dials::default(),
-            raft: kernel::Dials::default(),
+            raft: kernel::Dials {
+                transfer: switch("FERO_BARE_LEAD")
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .map(|k| (kernel::Dials::EVERY_GROUP, k)),
+                ..kernel::Dials::default()
+            },
             flow: kernel::flow::Dials::default(),
             run: Loop::SHELL,
             tape: tape::Dials::SHELL,
@@ -223,6 +237,7 @@ mod linux {
             on_lost: lease::stop_process(),
             halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),
+            asks: asks.clone(),
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -232,13 +247,34 @@ mod linux {
                 std::process::exit(1)
             }
         };
-        // The standard input's end is the clean stop.
+        // The standard input's end is the clean stop; a line `time` starts
+        // the asks' timing.
         let stop = Arc::new(AtomicBool::new(false));
         let main = thread::current();
         let st = Arc::clone(&stop);
+        let timer = asks.clone();
         thread::spawn(move || {
+            // Read in small pieces, a line kept to its first 16 bytes, so
+            // input with no line end costs no room.
             let mut sink = [0u8; 256];
-            while matches!(io::stdin().read(&mut sink), Ok(n) if n > 0) {}
+            let mut line = Vec::with_capacity(16);
+            while let Ok(n) = io::stdin().read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+                for &b in &sink[..n] {
+                    if b == b'\n' {
+                        if line.trim_ascii() == b"time" {
+                            if let Some(t) = &timer {
+                                t.start();
+                            }
+                        }
+                        line.clear();
+                    } else if line.len() < 16 {
+                        line.push(b);
+                    }
+                }
+            }
             st.store(true, Ordering::Release);
             main.unpark();
         });
@@ -307,6 +343,21 @@ mod linux {
                 }
                 say(&line);
             }
+        }
+        if let Some(t) = &asks {
+            say(&format!(
+                "asks {} {} {} {}",
+                t.count(),
+                t.quantile(500_000),
+                t.quantile(990_000),
+                t.quantile(1_000_000)
+            ));
+            let mut line = String::from("ask-buckets");
+            for (i, c) in t.counts().iter().enumerate().filter(|(_, c)| **c > 0) {
+                line.push_str(&format!(" {i}:{c}"));
+            }
+            say(&line);
+            say(&format!("ask-refused {}", t.refusals()));
         }
         let st = Arc::clone(s.stats());
         let tape = Arc::clone(s.tape_counts());
