@@ -22,10 +22,13 @@
 //! and gives it up to a dial's time to write every buffer handed
 //! (`input-recorder.5`), then halts `Fault`; Node is never stepped again.
 //!
-//! Back-pressure: while any outbox is past its cap, the ask inbox is not
-//! read, until every outbox is at half its cap or under; each pause is
-//! counted by its cause, with its time; the tape's outbox is the fourth
-//! cause. The counted block: before it
+//! Back-pressure: each pass first tries every outbox and judges the pause
+//! (and so does each step's end). While any outbox is past its cap, the
+//! ask inbox is not read, until every outbox is at half its cap or under;
+//! each pause is counted by its cause, with its time; the tape's outbox
+//! is the fourth cause. While paused, an ask waiting is no work: the loop
+//! parks as when idle, until the next tick or a send counted after its
+//! pass began (SHELL 2.2, "H6's review fixes"). The counted block: before it
 //! parks the loop sees whether every item sent to it was taken, and does
 //! not park if one was not; a park that runs to its timeout while an item
 //! came during it, whose sender's unpark has still not come 10 ms later,
@@ -170,6 +173,12 @@ pub enum Halt {
 pub struct Stats {
     /// Steps taken.
     pub steps: AtomicU64,
+    /// The loop's passes.
+    pub passes: AtomicU64,
+    /// Items taken from the ask inbox.
+    pub asks: AtomicU64,
+    /// Whether the ask inbox is paused now.
+    pub paused: AtomicBool,
     /// Parks begun.
     pub parks: AtomicU64,
     /// Lost wakes: parks that ran out while an item came (the pin: 0).
@@ -324,6 +333,11 @@ impl Run {
             if self.done || self.k.stop.load(Ordering::Acquire) {
                 return;
             }
+            self.k.stats.passes.fetch_add(1, Ordering::Relaxed);
+            // What was sent before the pass: while paused, an ask counted
+            // in it waits for the pause's end, and is no reason not to park.
+            let seen = self.k.bell.sent();
+            self.pressure();
             let mut busy = self.returns();
             busy |= self.line();
             let mut n = 0;
@@ -338,7 +352,7 @@ impl Run {
             busy |= self.tick();
             self.give_wake(busy);
             if !busy && !self.done {
-                self.idle();
+                self.idle(seen);
             }
         }
     }
@@ -468,6 +482,9 @@ impl Run {
             }
             let got = if member { self.take(|k| k.members.try_recv()) } else { self.take(|k| k.asks.try_recv()) };
             if let Some(a) = got {
+                if !member {
+                    self.k.stats.asks.fetch_add(1, Ordering::Relaxed);
+                }
                 self.arrived(a);
                 return true;
             }
@@ -661,6 +678,7 @@ impl Run {
                 if let Some(c) = cause {
                     self.paused = Some((clock::steady_ns(), c));
                     self.k.stats.pauses[c].fetch_add(1, Ordering::Relaxed);
+                    self.k.stats.paused.store(true, Ordering::Release);
                 }
             }
             Some((since, _)) => {
@@ -672,6 +690,7 @@ impl Run {
                     self.paused = None;
                     let ns = clock::steady_ns().saturating_sub(since);
                     self.k.stats.paused_ns.fetch_add(ns, Ordering::Relaxed);
+                    self.k.stats.paused.store(false, Ordering::Release);
                 }
             }
         }
@@ -699,18 +718,22 @@ impl Run {
     }
 
     /// Step 6: with nothing to step, a spin watching what was sent here,
-    /// then a park until the next tick or an unpark.
-    fn idle(&mut self) {
+    /// then a park until the next tick or an unpark. Work waits when an
+    /// item sent is still untaken; while the ask inbox is paused, only an
+    /// item counted after `seen`, the count at the pass's start, since
+    /// every other untaken item is an ask the pause holds.
+    fn idle(&mut self, seen: u64) {
         self.lost_wakes();
+        let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
         while clock::steady_ns() < from + self.k.dials.spin_ns {
-            if self.k.bell.sent() > self.taken || self.k.stop.load(Ordering::Acquire) {
+            if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
                 return;
             }
             std::hint::spin_loop();
         }
         let sent = self.k.bell.sent();
-        if sent > self.taken {
+        if sent > after {
             return;
         }
         let now = clock::steady_ns();

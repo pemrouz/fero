@@ -23,14 +23,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::{RealDisk, SlowFlush};
+use ::io::disk::{Disk, RealDisk, SlowFlush};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
 use ::io::tape::Made;
 use ::io::timing::AskTimes;
 use ::io::{journal, lease, links};
-use common::Scratch;
+use common::fault::{FaultDisk, Op, World};
+use common::{who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
 use wire::ask::{begin_ask, put_call, AskHead, AskKind};
@@ -537,6 +538,64 @@ fn the_stand_in_turns_only_on_a_wake() {
     assert!(written > 0, "load wrote");
     assert!(turns <= wakes + 1, "a slow disk: {turns} turns for {wakes} wakes");
     assert!(most <= 3, "a slow disk: {most} line calls in a turn");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// A paused ask inbox holds its asks and parks (spec/SHELL.md 2.1's
+/// back-pressure; 2.2, "H6's review fixes", gap 3), with real queues. The
+/// journal's flush is held by the disk; `load` floods the server, one ask
+/// a frame, so the journal's queue fills, then its outbox past its cap of
+/// 64 KiB, and the ask inbox pauses, cause the journal, with asks in it.
+/// For 300 ms of that pause no ask is taken and the loop makes at most 2
+/// passes a millisecond, plus 50: it parks, it does not spin. Then the
+/// flush goes on: the pause ends within 10 s, its time is counted, and
+/// every write is answered.
+#[test]
+fn a_paused_ask_inbox_holds_its_asks_and_parks() {
+    const WRITES: u64 = 20_000;
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::clone(&d) as Arc<dyn Disk>;
+    o.run = Loop { outbox: 64 << 10, ..Loop::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let st = Arc::clone(s.stats());
+    // The journal's next flush: its segment's handle was opened as a spare.
+    let pause = d.pause(&[Op::SyncData], "spare-*");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 4096;
+    o.frame = 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(WRITES, &sp, true).map(|()| l.done().len())
+    });
+    assert!(pause.arrived(), "the journal's flush is held");
+    let paused = |s: &Server| s.stats().paused.load(Ordering::Acquire);
+    assert!(turn_until(&s, 10_000, paused), "the ask inbox pauses");
+    assert!(st.pauses[0].load(Ordering::Acquire) >= 1, "its cause: the journal's outbox");
+    let from = Instant::now();
+    let (asks, passes) = (st.asks.load(Ordering::Acquire), st.passes.load(Ordering::Acquire));
+    thread::sleep(Duration::from_millis(300));
+    let ms = u64::try_from(from.elapsed().as_millis()).unwrap();
+    let (asks2, passes2) = (st.asks.load(Ordering::Acquire), st.passes.load(Ordering::Acquire));
+    assert!(paused(&s), "the pause still holds");
+    assert_eq!(asks2, asks, "asks taken while paused");
+    assert!(passes2 - passes <= 2 * ms + 50, "{} passes in {ms} ms of pause", passes2 - passes);
+    pause.go();
+    assert!(turn_until(&s, 10_000, |s| !paused(s)), "the pause ends");
+    assert!(st.paused_ns.load(Ordering::Acquire) > 0, "its time is counted");
+    assert!(turn_until(&s, 60_000, |_| writer.is_finished()), "load ends");
+    let done = writer.join().unwrap().unwrap();
+    assert_eq!(done, usize::try_from(WRITES).unwrap(), "every write answered");
+    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }
