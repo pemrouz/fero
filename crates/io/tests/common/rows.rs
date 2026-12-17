@@ -34,6 +34,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("pid_reused_is_stale", pid_reused_is_stale),
     ("zombie_is_stale", zombie_is_stale),
     ("dead_state_is_stale", dead_state_is_stale),
+    ("pid_ending_during_the_read_is_dead", pid_ending_during_the_read_is_dead),
     ("dead_by_pid_but_touched_gives_way", dead_by_pid_but_touched_gives_way),
     ("other_namespace_touching_holder_refuses", other_namespace_touching_holder_refuses),
     ("other_namespace_quiet_lease_is_taken_whatever_its_pid", other_namespace_quiet_lease_is_taken_whatever_its_pid),
@@ -305,6 +306,20 @@ fn dead_state_is_stale() -> Result<(), String> {
     let dir = Scratch::new();
     let w = World::new();
     w.dead(OTHER, who(OTHER).start);
+    plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
+    let a = process(&w, who(ME));
+    let r = open(&a, &dir);
+    check!(r.is_ok(), "not taken: {}", shown(&r));
+    Ok(())
+}
+
+/// `.4`: a holder that ends while its `/proc` entry is read fails the read
+/// with "no such process": it is dead, and the lock is taken, not refused
+/// as a disk error.
+fn pid_ending_during_the_read_is_dead() -> Result<(), String> {
+    let dir = Scratch::new();
+    let w = World::new();
+    w.ending(OTHER);
     plant(&dir, "lock", &lock_line(&who(OTHER), 3), OLD);
     let a = process(&w, who(ME));
     let r = open(&a, &dir);

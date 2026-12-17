@@ -40,6 +40,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use nix::errno::Errno;
 use rule::rule;
 
 use crate::clock;
@@ -471,11 +472,14 @@ impl Taker<'_> {
         }
     }
 
-    /// Whether a pid lives with this start time, in this pid namespace.
+    /// Whether a pid lives with this start time, in this pid namespace. A
+    /// process that ends while its entry is read fails the read with "no
+    /// such process" (ESRCH): it is dead, as one with no entry.
     fn alive(&self, pid: u32, start: u64) -> io::Result<bool> {
         let stat = match self.disk.read_small(&PathBuf::from(format!("/proc/{pid}/stat"))) {
             Ok(b) => stat_of(&b),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if e.raw_os_error() == Some(Errno::ESRCH as i32) => return Ok(false),
             Err(e) => return Err(e),
         };
         let Some(s) = stat else { return Ok(false) };

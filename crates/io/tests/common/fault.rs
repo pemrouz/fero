@@ -31,6 +31,7 @@ use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
+use nix::errno::Errno;
 
 /// Each call the seam has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,8 +116,19 @@ impl World {
         lock(&self.procs).remove(&pid);
     }
 
-    fn stat(&self, pid: u32) -> Option<String> {
-        lock(&self.procs).get(&pid).cloned()
+    /// A process that ends while its `/proc` entry is read: the read fails
+    /// with "no such process" (ESRCH), as Linux's does then.
+    pub fn ending(&self, pid: u32) {
+        lock(&self.procs).insert(pid, String::new());
+    }
+
+    /// The process's `/proc/<pid>/stat`, as a read of it ends.
+    fn stat(&self, pid: u32) -> io::Result<Vec<u8>> {
+        match lock(&self.procs).get(&pid) {
+            None => Err(io::Error::from(io::ErrorKind::NotFound)),
+            Some(s) if s.is_empty() => Err(io::Error::from_raw_os_error(Errno::ESRCH as i32)),
+            Some(s) => Ok(s.clone().into_bytes()),
+        }
     }
 }
 
@@ -479,7 +491,7 @@ impl FaultDisk {
             return Some(self.who.host.as_ref().map_or_else(missing, |h| Ok(format!("{h}\n").into_bytes())));
         }
         let pid = p.strip_prefix("/proc/")?.strip_suffix("/stat")?.parse().ok()?;
-        Some(self.world.stat(pid).map_or_else(missing, |s| Ok(s.into_bytes())))
+        Some(self.world.stat(pid))
     }
 }
 
