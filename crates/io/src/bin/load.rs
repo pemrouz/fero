@@ -14,7 +14,7 @@
 //! `load`"), anywhere among the arguments: `--bytes <n>`, each value a
 //! text of `n` bytes; `--draw <seed>`, each timed write's row drawn;
 //! `--fill`, each row written once first, then `filled` printed, the
-//! seconds counted from there; `--marks`, after each answer the next write
+//! seconds counted from there (with 0 seconds, the fill alone); `--marks`, after each answer the next write
 //! waits for the next 1 ms mark; `--frame <n>`, at most `n` asks a frame;
 //! `--every`, a line each second of the timed part, `at <s> answered <n>
 //! most <k>`, `k` the most writes in flight at any send in that second.
@@ -97,6 +97,7 @@ mod linux {
         let mut o = Opts::new("shop", &hosts, "orders", stream);
         o.window = usize::try_from(num(2, 8)).unwrap_or(8);
         o.rows = num(3, 0);
+        let rows = o.rows;
         o.calls = num(4, 0);
         o.rate = num(5, 0);
         o.spread = num(6, 0) == 1;
@@ -112,7 +113,7 @@ mod linux {
         let mut l = Load::new(o);
         let shown = l.shown();
         let sh = Arc::clone(&shown);
-        thread::spawn(move || {
+        let timer = thread::spawn(move || {
             // The seconds count from the fill's end; a fill waits here.
             while !sh.filled.load(Ordering::Acquire) {
                 thread::park_timeout(Duration::from_millis(1));
@@ -144,10 +145,15 @@ mod linux {
             }
             st.store(true, Ordering::Release);
         });
-        if let Err(e) = l.run(u64::MAX, &stop, true) {
+        // A fill with no seconds after it writes the fill alone.
+        let writes = if fill && seconds == 0 { rows } else { u64::MAX };
+        if let Err(e) = l.run(writes, &stop, true) {
             let _ = writeln!(io::stderr(), "{e}");
             std::process::exit(1);
         }
+        // The timer's lines first: it ends once its seconds after the
+        // fill are up, which `run` waited for or a fill alone has reached.
+        let _ = timer.join();
         let mut out = io::stdout().lock();
         let _ = writeln!(
             out,
