@@ -129,6 +129,11 @@ impl Pause {
         self.arrived.recv_timeout(Duration::from_secs(2)).is_ok()
     }
 
+    /// Whether a thread waits in the call now, with no wait.
+    pub fn try_arrived(&self) -> bool {
+        self.arrived.try_recv().is_ok()
+    }
+
     /// Lets the waiting thread on.
     pub fn go(&self) {
         let _ = self.go.send(());

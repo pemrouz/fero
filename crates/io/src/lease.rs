@@ -19,6 +19,17 @@
 //! it (`.10`), moves a stale marker by a rename and a look (`.11`), and
 //! takes a new, higher epoch (`.13`). The lease thread touches the lock
 //! (`.7`, `.8`); a release removes only its own record (`.12`).
+//!
+//! **The marker is held** (SHELL 2.4, "H2's review fixes"). Linux has no
+//! call that removes a name only while it names one file, so an heir takes
+//! a hold (`flock`) on its marker's file before it links it, and keeps it
+//! until the marker is gone. A stale marker is moved only by a process that
+//! has the hold on the very file it judged, while the name still names it:
+//! no other process can move a held file, so the look and the move are one
+//! act. Only a holder of the marker removes `lock`: an heir after its
+//! second look, and a release, which claims the marker as an heir does. A
+//! starter only links onto an empty name. So at most one process holds the
+//! marker, and `lock` changes under it only by an empty name being filled.
 
 use std::fmt;
 use std::io;
@@ -31,7 +42,7 @@ use std::time::Duration;
 use rule::rule;
 
 use crate::clock;
-use crate::disk::{Disk, Handle};
+use crate::disk::{Disk, FileId, Handle};
 use crate::Refused;
 
 /// The lease's dials (SHELL 2.4, "As built at H2"; guesses, set with
@@ -252,8 +263,29 @@ enum Watched {
     Changed,
 }
 
-/// How many times a take starts again before it refuses.
+/// How many times a take starts again before it refuses, and how many
+/// times a release tries for the marker before it leaves the lock.
 const ROUNDS: u32 = 8;
+
+/// What a look at a name found: its file, open to read, its line and its
+/// touch time.
+#[derive(Debug)]
+struct Seen {
+    handle: Handle,
+    line: Vec<u8>,
+    touched: u64,
+}
+
+/// What a move of a stale marker did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Move {
+    /// Moved by this process.
+    Done,
+    /// The name no longer names the file judged: start again.
+    Gone,
+    /// Another process holds the file: its owner, or another mover.
+    Busy,
+}
 
 /// A taker: one process trying to take one dir.
 #[derive(Debug)]
@@ -291,15 +323,17 @@ impl Taker<'_> {
         self.dir.join(format!("{}.{epoch}.{}.{}", kind.name(), self.me.pid, next_n()))
     }
 
-    /// The line a name holds and its touch time, or `None` with no file.
-    fn look(&self, path: &Path) -> io::Result<Option<(Vec<u8>, u64)>> {
-        let h = match self.disk.open_read(path) {
+    /// The file a name holds, open, with its line and its touch time, or
+    /// `None` with no file.
+    fn look(&self, path: &Path) -> io::Result<Option<Seen>> {
+        let handle = match self.disk.open_read(path) {
             Ok(h) => h,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        let line = self.disk.read_all(&h)?;
-        Ok(Some((line, self.disk.modified_ns(&h)?)))
+        let line = self.disk.read_all(&handle)?;
+        let touched = self.disk.modified_ns(&handle)?;
+        Ok(Some(Seen { handle, line, touched }))
     }
 
     /// The epoch to take (`.13`): one more than any the dir names.
@@ -309,8 +343,8 @@ impl Taker<'_> {
             most = most.max(epoch_in(&name).unwrap_or(0));
         }
         for kind in [Kind::Lock, Kind::Marker] {
-            if let Some((line, _)) = self.look(&self.path(kind))? {
-                most = most.max(Record::parse(kind, &line).map_or(0, |r| r.epoch));
+            if let Some(seen) = self.look(&self.path(kind))? {
+                most = most.max(Record::parse(kind, &seen.line).map_or(0, |r| r.epoch));
             }
         }
         Ok(rule!("dir-lease.13", most + 1, off = most.max(1)))
@@ -318,10 +352,19 @@ impl Taker<'_> {
 
     /// Puts `line` in place at `kind`'s name, in one atomic step: written
     /// whole to a side file, flushed, hard-linked onto the name, the side
-    /// name removed (`.1`). Gives the file's handle; `AlreadyExists` when
-    /// the name is taken.
+    /// name removed (`.1`). A marker's file is held from before its link,
+    /// so it is never in place unheld. Gives the file's handle, which keeps
+    /// a marker's hold; `AlreadyExists` when the name is taken.
     fn put(&self, kind: Kind, epoch: u64, line: &str) -> io::Result<Handle> {
         rule!("dir-lease.1", self.put_by_link(kind, epoch, line), off = self.put_in_place(kind, line))
+    }
+
+    /// Takes the hold on a file this process just made, if it is a marker.
+    fn hold_new(&self, kind: Kind, h: &Handle) -> io::Result<()> {
+        if kind == Kind::Marker && !self.disk.hold(h)? {
+            return Err(io::Error::other(format!("{} is held by another process", h.path().display())));
+        }
+        Ok(())
     }
 
     fn put_by_link(&self, kind: Kind, epoch: u64, line: &str) -> io::Result<Handle> {
@@ -334,6 +377,7 @@ impl Taker<'_> {
             }
         };
         let (side, h) = side;
+        self.hold_new(kind, &h)?;
         self.disk.write_all_at(&h, 0, line.as_bytes())?;
         self.disk.sync_data(&h)?;
         let linked = self.disk.hard_link(&side, &self.path(kind));
@@ -346,37 +390,67 @@ impl Taker<'_> {
     /// `.1`'s off form: the record written in place under its own name.
     fn put_in_place(&self, kind: Kind, line: &str) -> io::Result<Handle> {
         let h = self.disk.create_new(&self.path(kind))?;
+        self.hold_new(kind, &h)?;
         self.disk.write_all_at(&h, 0, line.as_bytes())?;
         self.disk.sync_data(&h)?;
         Ok(h)
     }
 
-    /// Removes the name if it still holds `line`: a rename to a side name of
-    /// this process, then a look at what came. Not the line: it goes back
-    /// (a newer one already there keeps its place). True if it was removed.
-    fn remove_if(&self, kind: Kind, epoch: u64, line: &[u8]) -> io::Result<bool> {
-        let side = self.side(kind, epoch);
-        match self.disk.rename(&self.path(kind), &side) {
-            Ok(()) => {}
+    /// Removes `kind`'s name if it names the file `id`: a look, then a
+    /// rename to a side name of this process and a look at what came
+    /// (`.11`, `.12`), the dir flushed after. Only under a proof that no
+    /// other process moves the name meanwhile: the hold on the file, for a
+    /// marker; the marker, for `lock`. False, with nothing moved, when the
+    /// name is gone or names another file.
+    fn remove_named(&self, kind: Kind, epoch: u64, id: FileId) -> io::Result<bool> {
+        let name = self.path(kind);
+        match self.disk.file_id_of(&name) {
+            Ok(now) if now == id => {}
+            Ok(_) => return Ok(false),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e),
         }
-        let came = self.disk.read_small(&side)?;
-        let ours = came == line;
-        if !ours {
-            match self.disk.hard_link(&side, &self.path(kind)) {
-                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-                _ => {}
-            }
+        let side = self.side(kind, epoch);
+        self.disk.rename(&name, &side)?;
+        if self.disk.file_id_of(&side)? != id {
+            // Never while the proof holds: a hand at work in the dir. What
+            // came goes back, and the process says so.
+            let back = self.disk.hard_link(&side, &name);
+            self.disk.remove_file(&side)?;
+            back?;
+            let why = format!("{} changed between a look and a rename under this process's hold", name.display());
+            return Err(io::Error::other(why));
         }
         self.disk.remove_file(&side)?;
-        Ok(ours)
+        self.disk.sync_dir(self.dir)?;
+        Ok(true)
     }
 
-    /// Removes a name with no look.
+    /// Moves a marker judged stale, whose file `seen` holds open (`.11`):
+    /// only with the hold on that very file, and only while the name still
+    /// names it. The hold goes when `seen` is dropped.
+    fn move_stale(&self, seen: &Handle, epoch: u64) -> io::Result<Move> {
+        if !self.disk.hold(seen)? {
+            return Ok(Move::Busy);
+        }
+        let id = self.disk.file_id(seen)?;
+        Ok(if self.remove_named(Kind::Marker, epoch, id)? { Move::Done } else { Move::Gone })
+    }
+
+    /// `.11`'s off form: a stale marker unlinked by its name, with no hold
+    /// and no look.
+    fn unlink_stale(&self) -> io::Result<Move> {
+        self.unlink(Kind::Marker)?;
+        Ok(Move::Done)
+    }
+
+    /// Removes a name with no look, the dir flushed after.
     fn unlink(&self, kind: Kind) -> io::Result<bool> {
         match self.disk.remove_file(&self.path(kind)) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.disk.sync_dir(self.dir)?;
+                Ok(true)
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
@@ -417,8 +491,8 @@ impl Taker<'_> {
             }
             thread::sleep(Duration::from_nanos(self.dials.poll_ns.min(end - now)));
             match self.look(&self.path(kind))? {
-                Some((l, _)) if l != line => return Ok(Watched::Changed),
-                Some((_, t)) if t != touched => return Ok(Watched::Touched),
+                Some(s) if s.line != line => return Ok(Watched::Changed),
+                Some(s) if s.touched != touched => return Ok(Watched::Touched),
                 Some(_) => {}
                 None => return Ok(Watched::Changed),
             }
@@ -465,29 +539,46 @@ impl Taker<'_> {
         })
     }
 
-    /// Claims the takeover marker (`.9`). `Ok(None)` when the claim must
-    /// start again; a live marker is refused.
-    fn claim_marker(&self, epoch: u64) -> Result<Option<String>, Error> {
+    /// Claims the takeover marker (`.9`): gives its file's handle, which
+    /// keeps its hold. `Ok(None)` when the claim must start again; a live
+    /// marker, or one another process holds, is refused.
+    fn claim_marker(&self, epoch: u64) -> Result<Option<Handle>, Error> {
         let line = Record { who: self.me.clone(), epoch, made: clock::wall_ns() }.line(Kind::Marker);
         match self.put(Kind::Marker, epoch, &line) {
-            Ok(_) => return Ok(Some(line)),
+            Ok(h) => return Ok(Some(h)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
-        let Some((held, touched)) = self.look(&self.path(Kind::Marker))? else { return Ok(None) };
-        let Some(r) = Record::parse(Kind::Marker, &held) else {
+        let Some(seen) = self.look(&self.path(Kind::Marker))? else { return Ok(None) };
+        let Some(r) = Record::parse(Kind::Marker, &seen.line) else {
             let why = format!("the dir {} has a takeover marker this process cannot read", self.dir.display());
             return Err(Refused::dir_held(why).into());
         };
-        match self.judge(Kind::Marker, &r, &held, touched)? {
+        match self.judge(Kind::Marker, &r, &seen.line, seen.touched)? {
             Verdict::Live(refused) => Err(refused.into()),
             Verdict::Changed => Ok(None),
             Verdict::Stale => {
-                // Moved by a rename and a look (`.11`); either way, claim again.
-                rule!("dir-lease.11", self.remove_if(Kind::Marker, epoch, &held)?, off = self.unlink(Kind::Marker)?);
+                // Moved under its hold, by a rename and a look (`.11`).
+                let moved = rule!("dir-lease.11", self.move_stale(&seen.handle, epoch)?, off = self.unlink_stale()?);
+                if moved == Move::Busy {
+                    let dir = self.dir.display();
+                    let why = format!("the dir {dir} is being taken over: another process holds its takeover marker");
+                    return Err(Refused::dir_held(why).into());
+                }
                 Ok(None)
             }
         }
+    }
+
+    /// Drops this process's own marker while its hold is still this
+    /// process's: by a look, a rename and a look. The hold goes with the
+    /// handle.
+    fn drop_marker(&self, own: Option<Handle>, epoch: u64) -> io::Result<()> {
+        if let Some(h) = own {
+            let id = self.disk.file_id(&h)?;
+            self.remove_named(Kind::Marker, epoch, id)?;
+        }
+        Ok(())
     }
 
     /// Takes over a lock judged stale, whose line was `judged`. `Ok(None)`
@@ -499,21 +590,17 @@ impl Taker<'_> {
             Some(Some(own)) => Some(own),
             None => None,
         };
-        let drop_marker = |own: &Option<String>| -> io::Result<()> {
-            if let Some(own) = own {
-                self.remove_if(Kind::Marker, epoch, own.as_bytes())?;
-            }
-            Ok(())
-        };
         let lock = self.path(Kind::Lock);
-        let same = rule!("dir-lease.10", self.look(&lock)?.is_some_and(|(l, _)| l == judged), off = true);
+        let same = rule!("dir-lease.10", self.look(&lock)?.is_some_and(|s| s.line == judged), off = true);
         if !same {
-            drop_marker(&own)?;
+            self.drop_marker(own, epoch)?;
             return Ok(None);
         }
+        // Under the marker only a holder of the marker removes `lock`, and a
+        // starter only fills an empty name: this removes the record judged.
         self.unlink(Kind::Lock)?;
         let put = self.put(Kind::Lock, epoch, line);
-        drop_marker(&own)?;
+        self.drop_marker(own, epoch)?;
         match put {
             Ok(h) => Ok(Some(h)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
@@ -534,17 +621,17 @@ impl Taker<'_> {
             let handle = match handle {
                 Some(h) => Some(h),
                 None => {
-                    let Some((held, touched)) = self.look(&self.path(Kind::Lock))? else { continue };
-                    let Some(r) = Record::parse(Kind::Lock, &held) else {
-                        let shown = String::from_utf8_lossy(&held);
+                    let Some(seen) = self.look(&self.path(Kind::Lock))? else { continue };
+                    let Some(r) = Record::parse(Kind::Lock, &seen.line) else {
+                        let shown = String::from_utf8_lossy(&seen.line);
                         let why =
                             format!("the dir {} has a lock this process cannot read: {:?}", self.dir.display(), shown);
                         return Err(Refused::dir_held(why).into());
                     };
-                    match self.judge(Kind::Lock, &r, &held, touched)? {
+                    match self.judge(Kind::Lock, &r, &seen.line, seen.touched)? {
                         Verdict::Live(refused) => return Err(refused.into()),
                         Verdict::Changed => None,
-                        Verdict::Stale => self.takeover(epoch, &held, &line)?,
+                        Verdict::Stale => self.takeover(epoch, &seen.line, &line)?,
                     }
                 }
             };
@@ -555,6 +642,33 @@ impl Taker<'_> {
         }
         let why = format!("the dir {}'s lock kept changing while this process tried to take it", self.dir.display());
         Err(Refused::dir_held(why).into())
+    }
+
+    /// A release (`.12`), under the marker: claims it as an heir does, then
+    /// removes `lock` only if it names this process's own file, `own`. A
+    /// live marker means an heir at work: wait a poll and try again, up to
+    /// `ROUNDS` times, then leave `lock` as it is.
+    fn release_own(&self, own: &Handle, epoch: u64) -> io::Result<bool> {
+        let id = self.disk.file_id(own)?;
+        for _ in 0..ROUNDS {
+            match self.disk.file_id_of(&self.path(Kind::Lock)) {
+                Ok(now) if now == id => {}
+                Ok(_) => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            match self.claim_marker(epoch) {
+                Ok(Some(marker)) => {
+                    let gone = self.remove_named(Kind::Lock, epoch, id);
+                    self.drop_marker(Some(marker), epoch)?;
+                    return gone;
+                }
+                Ok(None) => {}
+                Err(Error::Refused(_)) => thread::sleep(Duration::from_nanos(self.dials.poll_ns)),
+                Err(Error::Disk(e)) => return Err(e),
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -603,6 +717,7 @@ struct Inner {
     disk: Arc<dyn Disk>,
     held: Held,
     dir: PathBuf,
+    dials: Dials,
     stop: AtomicBool,
 }
 
@@ -655,7 +770,7 @@ impl Lease {
     /// # Errors
     /// The system's error when the thread cannot start.
     pub fn start(disk: Arc<dyn Disk>, dir: &Path, held: Held, dials: Dials, on_lost: OnLost) -> io::Result<Lease> {
-        let inner = Arc::new(Inner { disk, held, dir: dir.to_path_buf(), stop: AtomicBool::new(false) });
+        let inner = Arc::new(Inner { disk, held, dir: dir.to_path_buf(), dials, stop: AtomicBool::new(false) });
         let mut thread = None;
         rule!("dir-lease.7", {
             let i = Arc::clone(&inner);
@@ -706,17 +821,18 @@ impl Lease {
     }
 
     /// Stops the lease thread, then removes the lock if its record is still
-    /// this process's own (`.12`): by a rename and a look, never by name.
+    /// this process's own (`.12`): under the takeover marker, by a look, a
+    /// rename and a look, never by name alone. True if it was removed; a
+    /// lock that another process's takeover is at work on is left.
     ///
     /// # Errors
     /// The disk's error.
     pub fn release(mut self) -> io::Result<bool> {
         self.stop_thread();
         let i = &self.inner;
-        let me = &i.held.record.who;
-        let t = Taker { disk: &*i.disk, dir: &i.dir, me, dials: Dials::SHELL };
-        let line = i.held.line.as_bytes();
-        rule!("dir-lease.12", t.remove_if(Kind::Lock, i.held.record.epoch, line), off = t.unlink(Kind::Lock))
+        let t = Taker { disk: &*i.disk, dir: &i.dir, me: &i.held.record.who, dials: i.dials };
+        let epoch = i.held.record.epoch;
+        rule!("dir-lease.12", t.release_own(&i.held.handle, epoch), off = t.unlink(Kind::Lock))
     }
 }
 

@@ -39,6 +39,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("two_heirs_one_holds", two_heirs_one_holds),
     ("heir_paused_before_its_marker_gives_way", heir_paused_before_its_marker_gives_way),
     ("stale_marker_race_one_holds", stale_marker_race_one_holds),
+    ("three_heirs_and_a_stale_marker_one_holds", three_heirs_and_a_stale_marker_one_holds),
+    ("release_during_a_takeover_leaves_the_lock", release_during_a_takeover_leaves_the_lock),
     ("release_removes_its_own_record", release_removes_its_own_record),
     ("release_leaves_a_record_not_its_own", release_leaves_a_record_not_its_own),
     ("lease_thread_keeps_touching", lease_thread_keeps_touching),
@@ -393,15 +395,16 @@ fn heir_paused_before_its_marker_gives_way() -> Result<(), String> {
 }
 
 /// `.11`: two heirs meet a stale marker; the first pauses before it moves
-/// it, the second moves it, claims its own and pauses before it removes the
-/// lock. The first must not move the second's marker: one holds.
+/// it (before its hold, or its rename), the second moves it, claims its
+/// own and pauses before it removes the lock. The first must not move the
+/// second's marker: one holds.
 fn stale_marker_race_one_holds() -> Result<(), String> {
     let dir = Arc::new(Scratch::new());
     let w = World::new();
     stale_lock(&dir);
     plant(&dir, "takeover", &marker_line(&who(4105), 4), OLD);
     let a = process(&w, who(ME));
-    let pa = a.pause(&[Op::Rename, Op::RemoveFile], "takeover");
+    let pa = a.pause(&[Op::Hold, Op::Rename, Op::RemoveFile], "takeover");
     let (a2, d2) = (Arc::clone(&a), Arc::clone(&dir));
     let first = thread::spawn(move || open(&a2, &d2));
     check!(pa.arrived(), "the first heir never came to the marker");
@@ -416,6 +419,107 @@ fn stale_marker_race_one_holds() -> Result<(), String> {
     let second = second.join().map_err(|_| "the second heir panicked".to_string())?;
     check!(first.is_ok() != second.is_ok(), "first: {}; second: {}", shown(&first), shown(&second));
     let holder = first.as_ref().or(second.as_ref()).map_err(|_| "no holder".to_string())?;
+    check!(lock_now(&dir) == holder.life.lease().record_line(), "the lock is not the holder's");
+    Ok(())
+}
+
+/// Whether `p`'s call was reached before `t` ended. Waits up to 5 s.
+fn came_first<T>(p: &fault::Pause, t: &thread::JoinHandle<T>) -> bool {
+    for _ in 0..5000 {
+        if p.try_arrived() {
+            return true;
+        }
+        if t.is_finished() {
+            return p.try_arrived();
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
+/// Joins a process's thread, a panic as a message.
+fn joined<T>(t: thread::JoinHandle<T>, who: &str) -> Result<T, String> {
+    t.join().map_err(|_| format!("{who} panicked"))
+}
+
+/// `.9`, `.11`: the review's race 1, three heirs and a stale marker. The
+/// second judges the marker stale and pauses before it acts on it; the
+/// first moves the marker, claims its own and pauses before it removes the
+/// lock; then the second wakes. Were the second to take the first's marker
+/// away to look at it, the third would claim a marker in that moment, and
+/// two heirs would each hold one. Whatever the order, one heir holds the
+/// dir and the lock is its.
+fn three_heirs_and_a_stale_marker_one_holds() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    stale_lock(&dir);
+    plant(&dir, "takeover", &marker_line(&who(4105), 4), OLD);
+    let (a, b, c) = (process(&w, who(ME)), process(&w, who(OTHER)), process(&w, who(4103)));
+    let pb = b.pause(&[Op::Hold, Op::Rename, Op::RemoveFile], "takeover");
+    // Where the second would look at a marker it took away.
+    let pb2 = b.pause(&[Op::ReadSmall, Op::FileIdOf], "takeover.*");
+    let (b2, d2) = (Arc::clone(&b), Arc::clone(&dir));
+    let second = thread::spawn(move || open(&b2, &d2));
+    check!(pb.arrived(), "the second heir never came to the marker");
+    let pa = a.pause(&[Op::RemoveFile], "lock");
+    let (a2, d3) = (Arc::clone(&a), Arc::clone(&dir));
+    let first = thread::spawn(move || open(&a2, &d3));
+    check!(pa.arrived(), "the first heir never came to its removal of the lock");
+    pb.go();
+    let second_looks = came_first(&pb2, &second);
+    // The third comes now: in the second's moment, if it has one.
+    let pc = c.pause(&[Op::RemoveFile], "lock");
+    let (c2, d4) = (Arc::clone(&c), Arc::clone(&dir));
+    let third = thread::spawn(move || open(&c2, &d4));
+    let third_paused = came_first(&pc, &third);
+    pb2.go();
+    let second = joined(second, "the second heir")?;
+    pa.go();
+    let first = joined(first, "the first heir")?;
+    pc.go();
+    let third = joined(third, "the third heir")?;
+    let held: Vec<&Opened> = [&first, &second, &third].into_iter().filter_map(|r| r.as_ref().ok()).collect();
+    check!(
+        held.len() == 1,
+        "{} hold (the second took a marker away: {second_looks}; the third paused under one: {third_paused}): \
+         first: {}; second: {}; third: {}",
+        held.len(),
+        shown(&first),
+        shown(&second),
+        shown(&third)
+    );
+    check!(held.iter().all(|o| lock_now(&dir) == o.life.lease().record_line()), "the lock is not the holder's");
+    Ok(())
+}
+
+/// `.12`: the review's race 2. A holder judged by its lease stops touching
+/// (it paused); an heir judges it stale, claims the marker, looks again and
+/// pauses before it removes the lock. The holder wakes and releases, and a
+/// new starter comes. The release must not make way for the starter, whose
+/// lock the heir would then remove: it leaves the lock, one process holds,
+/// and the lock is its.
+fn release_during_a_takeover_leaves_the_lock() -> Result<(), String> {
+    let dir = Arc::new(Scratch::new());
+    let w = World::new();
+    let p = process(&w, who_ns2(4103));
+    let held = open(&p, &dir).map_err(|e| format!("the holder: {e}"))?;
+    let pp = p.pause(&[Op::ReadSmall], "lock");
+    check!(pp.arrived(), "the holder's lease thread never came to its touch");
+    let h = process(&w, who(ME));
+    let ph = h.pause(&[Op::RemoveFile], "lock");
+    let (h2, d2) = (Arc::clone(&h), Arc::clone(&dir));
+    let heir = thread::spawn(move || open(&h2, &d2));
+    check!(ph.arrived(), "the heir never came to its removal of the lock");
+    let releaser = thread::spawn(move || held.life.release());
+    pp.go();
+    let released = joined(releaser, "the release")?.map_err(|e| format!("the release: {e}"))?;
+    let n = process(&w, who(OTHER));
+    let starter = open(&n, &dir);
+    ph.go();
+    let heir = joined(heir, "the heir")?;
+    check!(!released, "the release removed the lock under the heir's marker");
+    check!(heir.is_ok() != starter.is_ok(), "heir: {}; starter: {}", shown(&heir), shown(&starter));
+    let holder = heir.as_ref().or(starter.as_ref()).map_err(|_| "no holder".to_string())?;
     check!(lock_now(&dir) == holder.life.lease().record_line(), "the lock is not the holder's");
     Ok(())
 }

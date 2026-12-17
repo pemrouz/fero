@@ -1,13 +1,19 @@
 //! The dir's lock between real processes (spec/SHELL.md 5.2 and 5.3; 2.4,
-//! "As built at H2"), on real temporary dirs and the real `/proc`: a child
-//! that holds the dir against this test until it is killed with `SIGKILL`;
-//! a child left a zombie; two children racing for one stale lock.
+//! "As built at H2" and "H2's review fixes"), on real temporary dirs and the
+//! real `/proc`: a child that holds the dir against this test until it is
+//! killed with `SIGKILL`; a child left a zombie; two children racing for
+//! one stale lock; six children racing for a stale lock and a stale marker,
+//! never two holding at once.
 //!
 //! A child is this test binary run again on its test `child`, which does
 //! nothing unless `IO_LEASE_CHILD` names a dir. It opens the dir, prints
 //! `held <epoch>` or `refused <code>`, then, by `IO_LEASE_MODE`: `hold`
 //! holds until it is killed; `exit` ends at once, the lock left behind;
-//! `race` holds for a second, then releases and ends.
+//! `race` holds for a second, then releases and ends. `stress` prints only
+//! once it has held: it makes the file `holding` in the dir, a name only a
+//! holder makes and which it removes before it releases, so a second holder
+//! at the same time fails to make it; it prints `held <epoch> ok`, or
+//! `held <epoch> double` if `holding` was there.
 
 mod common;
 
@@ -21,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use ::io::dir::{self, Opened};
 use ::io::disk::{Disk, RealDisk};
-use ::io::lease::{stop_process, Error};
+use ::io::lease::{stop_process, Error, Me};
 use common::{opts, Scratch};
 
 /// The child's side: see the module's page.
@@ -33,6 +39,7 @@ fn child() {
     let r = dir::open(disk, Path::new(&at), &opts(), stop_process());
     let mut out = std::io::stdout();
     let o = match r {
+        Ok(o) if mode == "stress" => o,
         Ok(o) => {
             writeln!(out, "held {}", o.life.epoch()).unwrap();
             o
@@ -46,6 +53,17 @@ fn child() {
     out.flush().unwrap();
     match mode.as_str() {
         "exit" => std::process::exit(0),
+        "stress" => {
+            let holding = Path::new(&at).join("holding");
+            let alone = fs::File::options().write(true).create_new(true).open(&holding).is_ok();
+            thread::sleep(Duration::from_millis(100));
+            if alone {
+                fs::remove_file(&holding).unwrap();
+            }
+            let epoch = o.life.epoch();
+            o.life.release().unwrap();
+            writeln!(out, "held {epoch} {}", if alone { "ok" } else { "double" }).unwrap();
+        }
         "race" => {
             thread::sleep(Duration::from_secs(1));
             o.life.release().unwrap();
@@ -125,6 +143,32 @@ fn a_zombie_child_is_stale() {
     assert_eq!(o.life.epoch(), 2);
     assert!(o.life.release().unwrap());
     child.wait().unwrap();
+}
+
+/// A pid no process can have: past the most Linux ever gives (2^22).
+const NO_PID: u32 = 4_194_311;
+
+#[test]
+fn six_children_race_for_a_stale_lock_and_marker_and_never_hold_at_once() {
+    let dir = Scratch::new();
+    let me = Me::read(&RealDisk).unwrap();
+    let line = |head: &str, epoch: u64| {
+        format!(
+            "{head} pid={NO_PID} start=1 boot={} ns={} host={} epoch={epoch} made=1700000000000000000\n",
+            me.boot, me.ns, me.host
+        )
+    };
+    common::plant(&dir, "lock", &line("fero-lock 1", 3), common::OLD);
+    common::plant(&dir, "takeover", &line("fero-takeover 1", 4), common::OLD);
+    let mut kids: Vec<_> = (0..6).map(|_| spawn(&dir, "stress")).collect();
+    let mut lines: Vec<String> = kids.iter_mut().map(|(_, out)| said(out)).collect();
+    for (child, _) in &mut kids {
+        child.wait().unwrap();
+    }
+    lines.sort();
+    assert!(lines.iter().all(|l| l == "refused 122" || (l.starts_with("held ") && l.ends_with(" ok"))), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("held ")), "none held: {lines:?}");
+    assert!(!dir.join("takeover").exists() && !dir.join("lock").exists(), "a marker or a lock left: {lines:?}");
 }
 
 #[test]
