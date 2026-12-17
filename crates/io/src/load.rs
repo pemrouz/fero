@@ -182,6 +182,9 @@ pub struct Shown {
     pub again: AtomicU64,
     /// Whether the fill is over (at once without one).
     pub filled: AtomicBool,
+    /// The most writes in flight after any send since it was last taken
+    /// (`bin/load.rs` takes it each second).
+    pub most: AtomicU64,
 }
 
 /// A client of one session.
@@ -438,6 +441,7 @@ impl Load {
             }
         }
         seal_into(&mut f, &mut asks, &mut out);
+        self.shown.most.fetch_max(u64::try_from(self.pending.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
         out
     }
 
@@ -661,6 +665,7 @@ mod tests {
         let mut few = load(|o| o.window = 8);
         assert_eq!(asks(&few.frames(5)), vec![5], "no write past the count asked for");
         assert_eq!(few.next, 6);
+        assert_eq!(few.shown().most.swap(0, Ordering::Relaxed), 5, "the most in flight");
         let mut whole = load(|o| o.window = 8);
         assert_eq!(asks(&whole.frames(u64::MAX)), vec![8], "no cap: one frame");
         assert!(whole.frames(u64::MAX).is_empty(), "the window full: nothing to send");

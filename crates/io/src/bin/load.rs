@@ -16,7 +16,8 @@
 //! `--fill`, each row written once first, then `filled` printed, the
 //! seconds counted from there; `--marks`, after each answer the next write
 //! waits for the next 1 ms mark; `--frame <n>`, at most `n` asks a frame;
-//! `--every`, a line each second of the timed part, `at <s> answered <n>`.
+//! `--every`, a line each second of the timed part, `at <s> answered <n>
+//! most <k>`, `k` the most writes in flight at any send in that second.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -129,7 +130,9 @@ mod linux {
                 let now = clock::steady_ns();
                 if every && now >= start.saturating_add(next * 1_000_000_000) {
                     let mut out = io::stdout().lock();
-                    let _ = writeln!(out, "at {next} answered {}", sh.answered.load(Ordering::Acquire));
+                    let answered = sh.answered.load(Ordering::Acquire);
+                    let most = sh.most.swap(0, Ordering::Relaxed);
+                    let _ = writeln!(out, "at {next} answered {answered} most {most}");
                     let _ = out.flush();
                     next += 1;
                 }
