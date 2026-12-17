@@ -2060,7 +2060,12 @@ impl FullWorld {
     /// wakes its main thread, and a lone copy is always at one index, so
     /// without that the heal could end before the turn that takes the
     /// life's kind 10 items (server/DESIGN.md 2.1, "No turn owed at the
-    /// end").
+    /// end"). Under `Inside`, each group also has a copy that leads and has
+    /// applied every entry its log holds (spec/SHELL.md 5.1, as built at
+    /// H4c): a copy that restarts knows only the commit its hard state
+    /// flushed, and an entry committed past it applies once a leader
+    /// commits one of its own term after it, so without that a lone copy
+    /// could end the seed below a write told `done`.
     #[must_use]
     pub fn unsettled(&self) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
@@ -2093,6 +2098,25 @@ impl FullWorld {
                         last.insert(group, (k, at));
                     }
                 }
+            }
+        }
+        if self.cfg.inside {
+            let mut led = BTreeSet::new();
+            for k in 0..self.cfg.servers {
+                for (group, v) in self.views(k).into_iter().filter(|c| c.1.leads) {
+                    let held = self.store[ix(k)].written.get(&group).and_then(|l| l.entries.keys().last().copied());
+                    let held = held.unwrap_or(0);
+                    if v.applied < held {
+                        return Some(format!(
+                            "group {}: its leader, server {k}, applied {} of the {held} entries its log holds",
+                            group.1, v.applied
+                        ));
+                    }
+                    led.insert(group);
+                }
+            }
+            if let Some(group) = last.keys().find(|g| !led.contains(*g)) {
+                return Some(format!("group {}: no copy leads", group.1));
             }
         }
         None

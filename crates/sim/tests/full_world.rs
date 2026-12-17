@@ -250,6 +250,18 @@ fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
     assert!(text.starts_with("monitor: durable: "), "seed {seed}: {text}");
 }
 
+/// Under `Inside`, the heal waits for each group to have a copy that leads
+/// and has applied every entry its log holds (spec/SHELL.md 5.1, "The
+/// heal's end under `Inside`"): on `solo` seeds 167 and 339 the heal ended
+/// before a restarted copy led again, and `finish` read a row one version
+/// below a write told `done`.
+#[test]
+fn inside_the_heal_waits_for_a_leader_that_applied_its_log() {
+    for seed in [167, 339] {
+        let _ = run_inside(FullConfig::SOLO, seed, seed, None);
+    }
+}
+
 /// Under `Inside` with Node's memory cap at 1 byte, a leader keeps no batch
 /// above its applied index past a voter's need, so a voter that falls
 /// behind is caught up by read-backs, which the world's disk answers from
