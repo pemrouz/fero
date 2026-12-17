@@ -72,6 +72,7 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
     ("a_link_waiting_for_its_inbox_is_not_read", a_link_waiting_for_its_inbox_is_not_read),
     ("a_link_closed_while_frames_wait_goes_down_after_them", a_link_closed_while_frames_wait_goes_down_after_them),
     ("a_read_cut_by_its_budget_goes_on_at_once", a_read_cut_by_its_budget_goes_on_at_once),
+    ("a_taken_link_hears_this_servers_hello_first", a_taken_link_hears_this_servers_hello_first),
 ];
 
 const PROJECT: &str = "shop";
@@ -1133,6 +1134,24 @@ fn a_read_cut_by_its_budget_goes_on_at_once() -> Result<(), String> {
     }
     c.write_all(&bytes).unwrap();
     check!(side.until(2_000, |s| s.a.len() > n), "{} of {n} frames came within 2 s", side.a.len() - 1);
+    side.stop()
+}
+
+/// A link taken writes this server's `HELLO` whole before it reads
+/// anything (SHELL 2.7; 2.2, "H6's review fixes"), so a client of another
+/// project, which sends its `HELLO` at once, still reads the server's
+/// before its link ends. Five times, so no luck of timing passes it.
+fn a_taken_link_hears_this_servers_hello_first() -> Result<(), String> {
+    let hosts = ports(1);
+    let mut side = Side::start(&hosts, 0, QUIET, 64)?;
+    for k in 0..5 {
+        let mut c = connect(side.links().local_addr());
+        c.write_all(&frame_of(&[hello_msg("other", Role::Client, [0; 16])])).unwrap();
+        their_hello(&mut c).map_err(|e| format!("link {k}: {e}"))?;
+        check!(ended_within(&mut c, WAIT_MS), "link {k} stayed open");
+    }
+    check!(side.until(WAIT_MS, |s| s.links().closes(Close::Project) == 5), "not closed wrong-project");
+    check!(side.a.is_empty() && side.m.is_empty(), "heard: {:?} {:?}", side.a, side.m);
     side.stop()
 }
 

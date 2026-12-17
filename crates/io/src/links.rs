@@ -847,7 +847,12 @@ impl Worker {
                 _ => end = Some(Close::Ended),
             }
         }
-        if end.is_none() && c.state == State::Open && c.connected {
+        // This server's `HELLO` goes whole before anything is read (2.7),
+        // so a peer closed at its own `HELLO` still hears this server's.
+        if end.is_none() && c.state == State::Open && c.connected && c.writable && greeting(&c) {
+            end = write(&mut c, self.asks.as_deref());
+        }
+        if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) {
             end = self.read(link, &mut c, now)?;
         }
         if end.is_none() && c.state != State::Shut && c.connected && c.writable {
@@ -1010,7 +1015,7 @@ impl Worker {
             }
             match c.state {
                 State::Open => {
-                    if c.readable && c.connected && c.held.is_empty() {
+                    if c.readable && c.connected && c.held.is_empty() && !greeting(c) {
                         at(now);
                     }
                     if c.up.is_none() {
@@ -1030,6 +1035,12 @@ impl Worker {
         }
         next.map(|t| Duration::from_millis(t.saturating_sub(now)))
     }
+}
+
+/// Whether a link's own `HELLO`, always queued first, is not yet written
+/// whole: until it is, the link is not read.
+fn greeting(c: &Conn) -> bool {
+    c.queue.front().is_some_and(|q| q.own)
 }
 
 /// Writes a link's queued frames until the socket takes no more, each
