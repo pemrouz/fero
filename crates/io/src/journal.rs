@@ -1,0 +1,751 @@
+//! The journal thread (spec/SHELL.md 2.3 and 2.5, "As built at H3"):
+//! `journal.1`, `.2`, `.6`, `.7` and `.12`.
+//!
+//! One thread a process writes the journal, one stream (`.1`). It takes a
+//! [`Buffer`] a step, Node's rows and the step's "flush", on a queue it
+//! reads with `try_recv` and a park, and it gives on a queue of its own the
+//! durable mark, the last chain number a flush covers, or a [`Stop`].
+//!
+//! **A round.** The rows queued, up to the round's cap (one row at least),
+//! their chain numbers checked to follow on one by one, are turned into
+//! SHAPES 6.3's bytes in order and written at the segment's end by one
+//! positioned write, a short one written again from where it stopped
+//! (`.6`). Then, if a row written since the last flush came in a buffer
+//! marked "flush", one `sync_data`, the look at the lock, and the mark: the
+//! last chain number written before the flush began (`.2`). A buffer with
+//! no rows that asks for a flush flushes the rows handed before it, so a
+//! restore waiting on rows that needed none gets its mark. A failed write
+//! or flush posts no mark and stops the journal (`.12`).
+//!
+//! **Segments.** A round never crosses a segment: the dials hold a margin of
+//! at least the round's cap and the largest row, a round starts only with a
+//! margin left, and once less than the margin is left the thread asks the segment maker ([`crate::segment`]) for the next segment,
+//! named by the next chain number, before its own flush. Before its first
+//! write into the new one it flushes the old one, if a row there is not
+//! flushed yet, and posts the mark. A wait for the maker is counted.
+//!
+//! **The cut row's field 1** (SHAPES 6.5, "last offset kept") is worked
+//! out here from the batches ([`Offsets`]); Node's row gives only the
+//! first index cut.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle, Thread};
+
+use kernel::{Row, RowBody};
+use rule::rule;
+use wire::journal::{kind, last_offset, put_entry, put_row, Entry, Row as WireRow, ENTRY_HEAD, ROW_HEAD};
+use wire::tape::Group;
+
+use crate::dir::Files;
+use crate::disk::Handle;
+use crate::lease::Look;
+use crate::port::Gone;
+use crate::segment::{self, Made, Maker};
+use crate::Refused;
+
+/// The journal's dials (SHELL 2.3, "As built at H3").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dials {
+    /// A segment's size in bytes, made whole before use (`journal.18`).
+    pub segment: u64,
+    /// The room left in a segment below which the next one is asked for.
+    pub margin: u64,
+    /// A round's cap in bytes; a round holds one row at least.
+    pub cap: u64,
+    /// The largest row the journal takes, head and body: a larger one is
+    /// the caller's fault.
+    pub row: u64,
+    /// A kind 6 piece's cap, in bytes of the rows' bodies; a piece holds
+    /// one row at least.
+    pub piece: u64,
+}
+
+impl Dials {
+    /// The shell's dials: segments of 64 MiB, a margin of 5 MiB, rounds of
+    /// 4 MiB, rows of an entry with a batch of SHAPES 1's cap (1 MiB), and
+    /// pieces of 1 MiB.
+    pub const SHELL: Dials = Dials {
+        segment: 64 << 20,
+        margin: 5 << 20,
+        cap: 4 << 20,
+        row: ROW_HEAD as u64 + ENTRY_HEAD as u64 + (1 << 20),
+        piece: 1 << 20,
+    };
+
+    /// Whether the dials hold together: a segment of at least its head and
+    /// two margins, a margin of at least the round's cap and the largest
+    /// row (a round passes its cap only by its one first row, so it never
+    /// writes more than the larger), a row of at least a hard state's, and
+    /// pieces of a byte or more.
+    ///
+    /// # Errors
+    /// `InvalidInput`, saying which, before any disk call.
+    pub fn check(&self) -> io::Result<()> {
+        let bad = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, format!("journal dials: {why}")));
+        let two = self.margin.checked_mul(2).and_then(|m| m.checked_add(segment::HEAD));
+        if two.is_none_or(|least| self.segment < least) {
+            return bad("a segment holds its head and two margins");
+        }
+        if self.margin < self.cap.max(self.row) {
+            return bad("a margin holds a round's cap and the largest row");
+        }
+        if self.row < u64::from(ROW_HEAD) + 24 || self.cap == 0 || self.piece == 0 {
+            return bad("a row holds a hard state, and a round and a piece a byte");
+        }
+        Ok(())
+    }
+}
+
+/// What a step hands the journal: Node's rows and its "flush".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Buffer {
+    /// The rows, in chain order.
+    pub rows: Vec<Row>,
+    /// Whether the step asked for a flush. A buffer with no rows that
+    /// asks for one flushes the rows handed before it.
+    pub flush: bool,
+}
+
+/// Why the journal stopped.
+#[derive(Debug)]
+pub enum Stop {
+    /// A write or a flush failed (`journal.12`): the dir is condemned. Its
+    /// refusal has no name in SHAPES 11.7 yet (SHELL 7.3 item 10).
+    Condemned(String),
+    /// The disk had no room for the next segment (`disk-full`, 71).
+    Full(Refused),
+    /// The lock no longer names this life's file (`dir-held`, 122).
+    Held(Refused),
+}
+
+/// What the journal gives.
+#[derive(Debug)]
+pub enum Said {
+    /// The durable mark: every row up to this chain number is flushed.
+    Mark(u64),
+    /// The journal stopped and takes no more rows.
+    Stop(Stop),
+}
+
+/// Where the journal starts: the next chain number, and each group's
+/// offsets as boot read them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Start {
+    /// This life's first chain number.
+    pub next: u64,
+    /// Each group's offsets.
+    pub offsets: Offsets,
+}
+
+/// One group's record offsets, for a cut row's field 1: the last offset
+/// through the entry at the group's commit (or the highest entry kept at
+/// or below it), and through each entry above it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Kept {
+    /// The highest entry at or below the commit that is known, and the last
+    /// offset through it.
+    base: (u64, u64),
+    /// The entries above it: index, last offset through it.
+    above: VecDeque<(u64, u64)>,
+}
+
+impl Kept {
+    /// The last offset through entry `index`.
+    fn through(&self, index: u64) -> u64 {
+        self.above.iter().rev().find(|(i, _)| *i <= index).map_or(self.base.1, |(_, o)| *o)
+    }
+}
+
+/// Each group's offsets: SHAPES 5.3's last record offset through each
+/// entry the journal holds above the commit, kept as rows go by, so a cut
+/// row's "last offset kept" is worked out from the batches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offsets(BTreeMap<([u8; 16], u16), Kept>);
+
+impl Offsets {
+    /// A cut from `from`: the last offset kept and the last index kept.
+    #[must_use]
+    pub fn cut(&self, group: &Group, from: u64) -> (u64, u64) {
+        let index = from.saturating_sub(1);
+        let offset = self.0.get(&(group.resource, group.group)).map_or(0, |k| k.through(index));
+        (offset, index)
+    }
+
+    /// Takes in one row, as written or read.
+    pub fn see(&mut self, row: &Row) {
+        let k = self.0.entry((row.group.resource, row.group.group)).or_default();
+        match &row.body {
+            RowBody::Entry { index, batch, .. } => {
+                let before = k.through(index.saturating_sub(1));
+                k.above.retain(|(i, _)| i < index);
+                let through = last_offset(batch).unwrap_or(before);
+                k.above.push_back((*index, through));
+            }
+            RowBody::Cut { from } => k.above.retain(|(i, _)| i < from),
+            RowBody::Hard { commit, .. } => {
+                while k.above.front().is_some_and(|(i, _)| i <= commit) {
+                    if let Some(e) = k.above.pop_front() {
+                        k.base = e;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A row's bytes in the journal: its head and its body.
+#[must_use]
+pub fn row_len(row: &Row) -> u64 {
+    u64::from(ROW_HEAD)
+        + match &row.body {
+            RowBody::Entry { batch, .. } => u64::from(ENTRY_HEAD) + u64::try_from(batch.len()).unwrap_or(u64::MAX),
+            RowBody::Cut { .. } => 16,
+            RowBody::Hard { .. } => 24,
+        }
+}
+
+/// Appends a row in SHAPES 6.3's bytes; a cut's field 1 from `offsets`,
+/// which then take the row in.
+pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
+    match &row.body {
+        RowBody::Entry { index, term, batch } => {
+            let e = Entry { index: *index, term: *term, batch: (!batch.is_empty()).then_some(batch.as_slice()) };
+            put_entry(out, row.chain, &row.group, &e);
+        }
+        RowBody::Hard { term, vote, commit } => {
+            let body: Vec<u8> = [term, vote, commit].iter().flat_map(|v| v.to_le_bytes()).collect();
+            put_row(out, &WireRow { kind: kind::TERM_VOTE, chain: row.chain, group: row.group, body: &body });
+        }
+        RowBody::Cut { from } => {
+            let (offset, index) = offsets.cut(&row.group, *from);
+            let body: Vec<u8> = [offset, index].iter().flat_map(|v| v.to_le_bytes()).collect();
+            put_row(out, &WireRow { kind: kind::CUT, chain: row.chain, group: row.group, body: &body });
+        }
+    }
+    offsets.see(row);
+}
+
+/// A buffer's rows as the journal writes them: in Node's order (`.7`: a
+/// cut row before the entries that replace the tail it cuts).
+fn in_order(rows: Vec<Row>) -> Vec<Row> {
+    rule!("journal.7", rows, off = cut_after_its_entries(rows))
+}
+
+/// `.7`'s off form: each cut row moved after the entries of its group that
+/// follow it in the buffer, the chain numbers given again in the new order.
+fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
+    let chains: Vec<u64> = rows.iter().map(|r| r.chain).collect();
+    let mut k = 0;
+    while k < rows.len() {
+        let is_cut = matches!(rows.get(k).map(|r| &r.body), Some(RowBody::Cut { .. }));
+        let group = rows.get(k).map(|r| r.group);
+        let mut end = k + 1;
+        while rows.get(end).is_some_and(|r| Some(r.group) == group && matches!(r.body, RowBody::Entry { .. })) {
+            end += 1;
+        }
+        if is_cut && end > k + 1 {
+            if let Some(part) = rows.get_mut(k..end) {
+                part.rotate_left(1);
+            }
+            k = end;
+        } else {
+            k += 1;
+        }
+    }
+    for (r, c) in rows.iter_mut().zip(chains) {
+        r.chain = c;
+    }
+    rows
+}
+
+/// The journal: its thread and the segment maker's, and their queues.
+#[derive(Debug)]
+pub struct Journal {
+    tx: Option<Sender<Buffer>>,
+    said: Receiver<Said>,
+    stop: Arc<AtomicBool>,
+    waits: Arc<AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+    maker: Option<Maker>,
+}
+
+impl Journal {
+    /// Starts the segment maker and the journal thread for this life. The
+    /// thread first has the maker name segment `start.next` (2.5 step 4)
+    /// and waits for it before it takes a row.
+    ///
+    /// # Errors
+    /// `InvalidInput` for dials that do not hold together, before any disk
+    /// call; the system's error when a thread cannot start.
+    pub fn start(files: Files, look: Look, start: Start, dials: Dials) -> io::Result<Journal> {
+        dials.check()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let waits = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel();
+        let (said_tx, said) = mpsc::channel();
+        let (ask_tx, ask_rx) = mpsc::channel();
+        let (made_tx, made_rx) = mpsc::channel();
+        let slot = Arc::new(OnceLock::new());
+        let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
+        let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
+        let (st, w) = (Arc::clone(&stop), Arc::clone(&waits));
+        let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
+            Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w)).run();
+        });
+        let jt = match spawned {
+            Ok(t) => t,
+            Err(e) => {
+                maker.stop();
+                return Err(e);
+            }
+        };
+        // The maker unparks the journal thread once it knows it; one unpark
+        // here covers what it made before.
+        let _ = slot.set(jt.thread().clone());
+        jt.thread().unpark();
+        Ok(Journal { tx: Some(tx), said, stop, waits, thread: Some(jt), maker: Some(maker) })
+    }
+
+    /// Hands the journal a step's buffer, without waiting.
+    ///
+    /// # Errors
+    /// [`Gone`] when the journal thread has stopped.
+    pub fn send(&self, b: Buffer) -> Result<(), Gone> {
+        let tx = self.tx.as_ref().ok_or(Gone)?;
+        tx.send(b).map_err(|_| Gone)?;
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+        Ok(())
+    }
+
+    /// What the journal gave since, if anything; never waits.
+    #[must_use]
+    pub fn said(&self) -> Option<Said> {
+        self.said.try_recv().ok()
+    }
+
+    /// How many times the journal thread waited for the segment maker.
+    #[must_use]
+    pub fn waits(&self) -> u64 {
+        self.waits.load(Ordering::Acquire)
+    }
+
+    /// Stops both threads; a round under way ends first.
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.tx = None;
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            // A journal thread that panicked has nothing left to stop.
+            let _ = t.join();
+        }
+        if let Some(m) = self.maker.take() {
+            m.stop();
+        }
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// The segment being written: its open file and the offset of the next
+/// write.
+#[derive(Debug)]
+struct Open {
+    handle: Handle,
+    end: u64,
+}
+
+/// The journal thread's ends of the maker's queues, and the maker's thread
+/// to unpark after an ask.
+#[derive(Debug)]
+struct Ends {
+    ask: Sender<u64>,
+    maker: Thread,
+    made: Receiver<Made>,
+}
+
+/// A row queued: the row, whether its buffer asked for a flush, and the
+/// buffer's number, for `.1`'s off form.
+#[derive(Debug)]
+struct Queued {
+    row: Row,
+    flush: bool,
+    buffer: u64,
+}
+
+/// The journal thread's state.
+struct Writer {
+    files: Files,
+    look: Look,
+    dials: Dials,
+    rx: Receiver<Buffer>,
+    said: Sender<Said>,
+    ends: Ends,
+    stop: Arc<AtomicBool>,
+    waits: Arc<AtomicU64>,
+    seg: Option<Open>,
+    /// The next chain number a row must carry.
+    next: u64,
+    /// The last chain number written; 0 for none.
+    written: u64,
+    /// The last chain number a mark named.
+    marked: u64,
+    /// A row written since the last flush came in a buffer marked "flush".
+    owed: bool,
+    /// The next segment is asked for.
+    asked: bool,
+    queue: VecDeque<Queued>,
+    buffers: u64,
+    offsets: Offsets,
+}
+
+impl Writer {
+    fn new(
+        files: Files,
+        look: Look,
+        dials: Dials,
+        start: Start,
+        (rx, said): (Receiver<Buffer>, Sender<Said>),
+        ends: Ends,
+        (stop, waits): (Arc<AtomicBool>, Arc<AtomicU64>),
+    ) -> Writer {
+        let next = start.next.max(1);
+        Writer {
+            files,
+            look,
+            dials,
+            rx,
+            said,
+            ends,
+            stop,
+            waits,
+            seg: None,
+            next,
+            written: next - 1,
+            marked: next - 1,
+            owed: false,
+            asked: false,
+            queue: VecDeque::new(),
+            buffers: 0,
+            offsets: start.offsets,
+        }
+    }
+
+    fn run(&mut self) {
+        let first = self.next;
+        if let Err(stop) = self.ask_for(first).and_then(|()| self.switch()) {
+            let _ = self.said.send(Said::Stop(stop));
+            return;
+        }
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return;
+            }
+            if !self.take_queued() && self.queue.is_empty() {
+                return;
+            }
+            if self.queue.is_empty() {
+                if self.owed {
+                    if let Err(stop) = self.flush() {
+                        let _ = self.said.send(Said::Stop(stop));
+                        return;
+                    }
+                    continue;
+                }
+                thread::park();
+                continue;
+            }
+            if let Err(stop) = self.round() {
+                let _ = self.said.send(Said::Stop(stop));
+                return;
+            }
+        }
+    }
+
+    /// Takes every buffer queued now. False when the sender hung up.
+    fn take_queued(&mut self) -> bool {
+        loop {
+            match self.rx.try_recv() {
+                Ok(b) => {
+                    self.buffers += 1;
+                    // A buffer with no rows that asks for a flush flushes
+                    // what came before it: the reader's wait for a mark on
+                    // rows that needed none.
+                    if b.rows.is_empty() && b.flush {
+                        match self.queue.back_mut() {
+                            Some(q) => q.flush = true,
+                            None => self.owed |= self.written > self.marked,
+                        }
+                    }
+                    for row in in_order(b.rows) {
+                        self.queue.push_back(Queued { row, flush: b.flush, buffer: self.buffers });
+                    }
+                }
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// One round: see the module's page.
+    fn round(&mut self) -> Result<(), Stop> {
+        let room = self.room();
+        if room < self.dials.margin {
+            if self.written > self.marked {
+                self.flush()?;
+            }
+            self.switch()?;
+        }
+        let mut bytes = Vec::new();
+        let mut parts: Vec<(u64, usize)> = Vec::new();
+        let mut flush = false;
+        let mut taken = 0u64;
+        while let Some(q) = self.queue.front() {
+            let len = row_len(&q.row);
+            assert!(
+                len <= self.dials.row,
+                "io: a row of {len} bytes, past the journal's largest row, is the caller's fault (spec/SHELL.md 2.3)"
+            );
+            if taken > 0 && taken + len > self.dials.cap {
+                break;
+            }
+            assert_eq!(
+                q.row.chain, self.next,
+                "io: rows whose chain numbers do not follow on one by one are the caller's fault (spec/SHELL.md 2.5)"
+            );
+            let Some(q) = self.queue.pop_front() else { break };
+            if parts.last().is_none_or(|p| p.0 != q.buffer) {
+                parts.push((q.buffer, bytes.len()));
+            }
+            put(&mut bytes, &q.row, &mut self.offsets);
+            flush |= q.flush;
+            taken += len;
+            self.next += 1;
+        }
+        let bytes = rule!("journal.1", bytes, off = swap_first_two(bytes, &parts));
+        let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
+        let at = seg.end;
+        self.write(at, &bytes)?;
+        if let Some(seg) = self.seg.as_mut() {
+            seg.end += taken;
+        }
+        self.written = self.next - 1;
+        self.owed |= flush;
+        if self.room() < self.dials.margin && !self.asked {
+            let n = self.next;
+            self.ask_for(n)?;
+        }
+        if self.owed {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    /// The room left in the segment being written.
+    fn room(&self) -> u64 {
+        self.seg.as_ref().map_or(0, |s| self.dials.segment.saturating_sub(s.end))
+    }
+
+    /// Writes `bytes` at `at` (`.6`: a short write written again from
+    /// where it stopped).
+    fn write(&self, at: u64, bytes: &[u8]) -> Result<(), Stop> {
+        let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
+        let d = self.files.disk();
+        let r = rule!(
+            "journal.6",
+            write_whole(d, &seg.handle, at, bytes),
+            off = d.write_at(&seg.handle, at, bytes).map(|_| ())
+        );
+        r.map_err(|e| self.condemn(&format!("a journal write failed: {e}")))
+    }
+
+    /// Flushes the segment being written and posts the mark: the last row
+    /// written before the flush began (`.2`), once the lock still names
+    /// this life's file.
+    fn flush(&mut self) -> Result<(), Stop> {
+        let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
+        let d = self.files.disk();
+        let r = rule!(
+            "journal.12",
+            d.sync_data(&seg.handle),
+            off = (0..3).map(|_| d.sync_data(&seg.handle)).find(Result::is_ok).unwrap_or(Ok(()))
+        );
+        if let Err(e) = r {
+            return Err(self.condemn(&format!("a journal flush failed: {e}")));
+        }
+        if !self.look.holds() {
+            let why = format!(
+                "the dir of {} was taken over: its lock no longer names this life's file, so no mark is posted",
+                self.files.folder().display()
+            );
+            return Err(Stop::Held(Refused::dir_held(why)));
+        }
+        let mark = rule!("journal.2", self.written, off = self.queued_last());
+        self.marked = mark;
+        self.owed = false;
+        let _ = self.said.send(Said::Mark(mark));
+        Ok(())
+    }
+
+    /// `.2`'s off form: the last chain number queued when the flush ended,
+    /// the rows taken during it among them.
+    fn queued_last(&mut self) -> u64 {
+        self.take_queued();
+        self.queue.back().map_or(self.written, |q| q.row.chain)
+    }
+
+    /// Asks the maker to name the next segment `n`.
+    fn ask_for(&mut self, n: u64) -> Result<(), Stop> {
+        self.asked = true;
+        self.ends.ask.send(n).map_err(|_| self.condemn("the segment maker stopped"))?;
+        self.ends.maker.unpark();
+        Ok(())
+    }
+
+    /// Takes the segment the maker named, waiting for it if it is not
+    /// there yet (counted).
+    fn switch(&mut self) -> Result<(), Stop> {
+        let mut waited = false;
+        let made = loop {
+            match self.ends.made.try_recv() {
+                Ok(m) => break m,
+                Err(TryRecvError::Empty) => {
+                    if self.stop.load(Ordering::Acquire) {
+                        return Err(Stop::Condemned("the journal stopped while it waited for a segment".into()));
+                    }
+                    if !waited {
+                        waited = true;
+                        self.waits.fetch_add(1, Ordering::AcqRel);
+                    }
+                    thread::park();
+                }
+                Err(TryRecvError::Disconnected) => return Err(self.condemn("the segment maker stopped")),
+            }
+        };
+        self.asked = false;
+        match made {
+            Made::Named(handle) => {
+                self.seg = Some(Open { handle, end: segment::HEAD });
+                Ok(())
+            }
+            Made::Full(e) => {
+                let why = format!("no room for the next journal segment in {}: {e}", self.files.folder().display());
+                Err(Stop::Full(Refused::disk_full(why)))
+            }
+            Made::Failed(e) => Err(self.condemn(&format!("the next journal segment could not be made: {e}"))),
+        }
+    }
+
+    /// Condemns the dir (`.12`): `condemned-<E>` made, flushed and its
+    /// folder flushed, if it can be. Gives the stop.
+    fn condemn(&self, why: &str) -> Stop {
+        let name = format!("condemned-{}", self.files.epoch());
+        if let Ok(h) = self.files.create(&name) {
+            let _ = self.files.disk().sync_all(&h);
+            let _ = self.files.sync();
+        }
+        Stop::Condemned(format!("{why}; the dir {} is condemned", self.files.folder().display()))
+    }
+}
+
+/// Writes all of `bytes` at `at` by positioned writes, each short one
+/// written again from where it stopped (`.6`).
+fn write_whole(d: &dyn crate::disk::Disk, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {
+    let mut done = 0usize;
+    while let Some(rest) = bytes.get(done..).filter(|r| !r.is_empty()) {
+        match d.write_at(h, at + u64::try_from(done).unwrap_or(u64::MAX), rest)? {
+            0 => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+            n => done += n,
+        }
+    }
+    Ok(())
+}
+
+/// `.1`'s off form: the first two buffers of a round written in swapped
+/// order.
+fn swap_first_two(bytes: Vec<u8>, parts: &[(u64, usize)]) -> Vec<u8> {
+    let (Some(a), Some(b)) = (parts.first(), parts.get(1)) else { return bytes };
+    let end = parts.get(2).map_or(bytes.len(), |p| p.1);
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(bytes.get(b.1..end).unwrap_or_default());
+    out.extend_from_slice(bytes.get(a.1..b.1).unwrap_or_default());
+    out.extend_from_slice(bytes.get(end..).unwrap_or_default());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const G: Group = Group { resource: [1; 16], group: 0 };
+
+    fn batch(base: u64, count: u32) -> Vec<u8> {
+        let mut b = vec![0u8; 55];
+        b[30..38].copy_from_slice(&base.to_le_bytes());
+        b[47..51].copy_from_slice(&count.to_le_bytes());
+        b
+    }
+
+    fn entry(chain: u64, index: u64, batch: Vec<u8>) -> Row {
+        Row { chain, group: G, body: RowBody::Entry { index, term: 1, batch } }
+    }
+
+    #[test]
+    fn a_cut_keeps_the_last_offset_through_the_entry_before_it() {
+        let mut o = Offsets::default();
+        o.see(&entry(1, 1, batch(1, 3)));
+        o.see(&entry(2, 2, Vec::new()));
+        o.see(&entry(3, 3, batch(4, 2)));
+        assert_eq!(o.cut(&G, 4), (5, 3));
+        assert_eq!(o.cut(&G, 3), (3, 2), "an empty entry adds no record");
+        assert_eq!(o.cut(&G, 2), (3, 1));
+        assert_eq!(o.cut(&G, 1), (0, 0));
+        o.see(&Row { chain: 4, group: G, body: RowBody::Hard { term: 1, vote: 0, commit: 2 } });
+        assert_eq!(o.cut(&G, 3), (3, 2), "the entry at the commit is kept");
+        o.see(&Row { chain: 5, group: G, body: RowBody::Cut { from: 3 } });
+        o.see(&entry(6, 3, batch(4, 1)));
+        assert_eq!(o.cut(&G, 4), (4, 3));
+    }
+
+    #[test]
+    fn dials_that_do_not_hold_together_are_refused() {
+        assert!(Dials::SHELL.check().is_ok());
+        let small = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
+        assert!(small.check().is_ok());
+        for bad in [
+            Dials { segment: 32 << 10, ..small },
+            Dials { margin: 6 << 10, ..small },
+            Dials { cap: 20 << 10, ..small },
+            Dials { cap: 0, ..small },
+            Dials { piece: 0, ..small },
+            Dials { row: 10, ..small },
+        ] {
+            assert_eq!(bad.check().map_err(|e| e.kind()), Err(io::ErrorKind::InvalidInput), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_off_form_of_7_moves_a_cut_after_its_entries() {
+        let rows = vec![
+            Row { chain: 5, group: G, body: RowBody::Cut { from: 2 } },
+            entry(6, 2, Vec::new()),
+            entry(7, 3, Vec::new()),
+        ];
+        let moved = cut_after_its_entries(rows);
+        assert!(matches!(moved[2].body, RowBody::Cut { from: 2 }));
+        assert_eq!(moved.iter().map(|r| r.chain).collect::<Vec<_>>(), [5, 6, 7]);
+    }
+}

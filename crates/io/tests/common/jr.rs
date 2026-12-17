@@ -1,0 +1,244 @@
+//! What the journal and boot tables share (spec/SHELL.md 2.5, "As built at
+//! H3"): a machine whose lives are processes of one `World`, each opening
+//! the dir, booting and running a journal over its `FaultDisk`; Node's
+//! rows made by hand; and waits for the journal's marks.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::boot::{self, Booted, Error as BootError, Refusal};
+use ::io::dir::Opened;
+use ::io::journal::{Buffer, Dials, Journal, Said, Start, Stop};
+use kernel::{Row, RowBody};
+use wire::tape::Group;
+
+use super::fault::{FaultDisk, World};
+use super::{open, who, Scratch};
+
+/// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
+/// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
+pub const JD: Dials = Dials { segment: 64 << 10, margin: 16 << 10, cap: 4 << 10, row: 8 << 10, piece: 4 << 10 };
+
+/// Two groups of two resources.
+pub const GA: Group = Group { resource: [0xa; 16], group: 0 };
+pub const GB: Group = Group { resource: [0xb; 16], group: 1 };
+pub const GC: Group = Group { resource: [0xc; 16], group: 0 };
+
+/// A segment's open file keeps the name it was made by: a pause or a fault
+/// on the journal's own writes and flushes names the spare.
+pub const SEG: &str = "spare-*";
+
+/// A machine and its dir: each life a process of it, which shares with the
+/// ones before it what was flushed.
+pub struct Machine {
+    pub world: Arc<World>,
+    pub dir: Arc<Scratch>,
+    pids: Vec<u32>,
+    disks: Vec<Arc<FaultDisk>>,
+}
+
+impl Machine {
+    pub fn new() -> Machine {
+        Machine { world: World::new(), dir: Arc::new(Scratch::new()), pids: Vec::new(), disks: Vec::new() }
+    }
+
+    /// The next process of the machine, its disk following what is
+    /// flushed. The processes before it are dead to the world, so the dir
+    /// is taken over at once; their threads may still run, as a paused
+    /// holder's that wakes.
+    pub fn process(&mut self) -> Arc<FaultDisk> {
+        for &p in &self.pids {
+            self.world.kill(p);
+        }
+        for d in &self.disks {
+            d.quiet_touches();
+        }
+        // The lock's last touch a long time ago: the dir is taken over with
+        // no wait.
+        if let Ok(f) = fs::File::options().write(true).open(self.dir.join("lock")) {
+            let _ = f.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600));
+        }
+        let pid = 5000 + u32::try_from(self.pids.len()).unwrap();
+        self.pids.push(pid);
+        let d = match self.disks.last() {
+            Some(before) => FaultDisk::after(before, who(pid)),
+            None => FaultDisk::new(who(pid), &self.world),
+        };
+        d.track();
+        self.disks.push(Arc::clone(&d));
+        d
+    }
+
+    /// The next life: a process, the dir opened.
+    pub fn life(&mut self) -> Result<(Arc<FaultDisk>, Opened), String> {
+        let d = self.process();
+        let o = open(&d, &self.dir).map_err(|e| format!("the open: {e}"))?;
+        Ok((d, o))
+    }
+
+    /// A path in the dir.
+    pub fn path(&self, rel: &str) -> PathBuf {
+        self.dir.join(rel)
+    }
+}
+
+/// Boot over an open dir.
+pub fn boot_of(o: &Opened) -> Result<Booted, BootError> {
+    boot::boot(&o.retired, o.life.member(), JD.piece)
+}
+
+/// Boot that must give rows.
+pub fn booted(o: &Opened) -> Result<Booted, String> {
+    boot_of(o).map_err(|e| format!("boot: {e:?}"))
+}
+
+/// Boot that must refuse; the refusal.
+pub fn refused(o: &Opened) -> Result<Refusal, String> {
+    match boot_of(o) {
+        Err(BootError::Refused(r)) => Ok(r),
+        Err(BootError::Disk(e)) => Err(format!("boot failed on the disk: {e}")),
+        Ok(b) => Err(format!("boot gave rows to chain {}", b.start.next - 1)),
+    }
+}
+
+/// The journal of this life, from where boot left it.
+pub fn journal(o: &Opened, start: Start) -> Result<Journal, String> {
+    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    Journal::start(o.life.files(), look, start, JD).map_err(|e| format!("the journal: {e}"))
+}
+
+/// Every row boot handed out, in order.
+pub fn rows_of(b: &Booted) -> Vec<Row> {
+    b.pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
+}
+
+/// What the journal gave until a mark reached `chain`, or it stopped, or
+/// 3 s passed: the marks, and the stop if one came.
+pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
+    let mut marks = Vec::new();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        match j.said() {
+            Some(Said::Mark(m)) => {
+                marks.push(m);
+                if m >= chain {
+                    return (marks, None);
+                }
+            }
+            Some(Said::Stop(s)) => return (marks, Some(s)),
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    (marks, None)
+}
+
+/// Waits for a mark at `chain` or past it.
+pub fn mark(j: &Journal, chain: u64) -> Result<Vec<u64>, String> {
+    match until(j, chain) {
+        (m, None) if m.last().is_some_and(|&l| l >= chain) => Ok(m),
+        (m, None) => Err(format!("no mark reached chain {chain}: {m:?}")),
+        (m, Some(s)) => Err(format!("the journal stopped before chain {chain} ({m:?}): {s:?}")),
+    }
+}
+
+/// Waits for the journal to stop; the marks before, and the stop.
+pub fn stopped(j: &Journal) -> Result<(Vec<u64>, Stop), String> {
+    match until(j, u64::MAX) {
+        (m, Some(s)) => Ok((m, s)),
+        (m, None) => Err(format!("the journal never stopped ({m:?})")),
+    }
+}
+
+/// Hands the journal one buffer.
+pub fn send(j: &Journal, rows: Vec<Row>, flush: bool) -> Result<(), String> {
+    j.send(Buffer { rows, flush }).map_err(|_| "the journal thread is gone".to_string())
+}
+
+/// A batch of `len` bytes (55 at least) of group `g`: SHAPES 5.3's head
+/// with its base offset and count, a filler where its records would be, and
+/// its own checksum, which boot checks. The journal reads no more.
+pub fn batch(g: Group, base: u64, count: u32, len: usize, fill: u8) -> Vec<u8> {
+    let mut b = Vec::new();
+    wire::batch::begin(&mut b);
+    b.resize(len.max(55) - 4, fill);
+    let head = wire::batch::Head { resource: g.resource, group: g.group, term: 1, base, time: 1 };
+    wire::batch::seal(&mut b, &head, count).unwrap();
+    b
+}
+
+/// Node's rows of a life, made by hand: chain numbers from `next`, and
+/// each group's next index and record offset.
+pub struct Rows {
+    pub next: u64,
+    index: Vec<(Group, u64, u64)>,
+}
+
+impl Rows {
+    pub fn from(next: u64) -> Rows {
+        Rows { next, index: Vec::new() }
+    }
+
+    fn at(&mut self, g: Group) -> &mut (Group, u64, u64) {
+        if !self.index.iter().any(|e| e.0 == g) {
+            self.index.push((g, 1, 1));
+        }
+        self.index.iter_mut().find(|e| e.0 == g).unwrap()
+    }
+
+    fn chain(&mut self) -> u64 {
+        self.next += 1;
+        self.next - 1
+    }
+
+    /// `n` entries of group `g`, each a batch of `len` bytes holding three
+    /// records.
+    pub fn entries(&mut self, g: Group, n: usize, len: usize) -> Vec<Row> {
+        (0..n)
+            .map(|_| {
+                let chain = self.chain();
+                let e = self.at(g);
+                let (index, base) = (e.1, e.2);
+                e.1 += 1;
+                e.2 += 3;
+                let fill = u8::try_from(chain % 251).unwrap();
+                Row { chain, group: g, body: RowBody::Entry { index, term: 1, batch: batch(g, base, 3, len, fill) } }
+            })
+            .collect()
+    }
+
+    /// Raft's own empty entry of group `g`.
+    pub fn empty(&mut self, g: Group) -> Row {
+        let chain = self.chain();
+        let e = self.at(g);
+        let index = e.1;
+        e.1 += 1;
+        Row { chain, group: g, body: RowBody::Entry { index, term: 2, batch: Vec::new() } }
+    }
+
+    /// A hard state of group `g`.
+    pub fn hard(&mut self, g: Group, commit: u64) -> Row {
+        Row { chain: self.chain(), group: g, body: RowBody::Hard { term: 2, vote: 10, commit } }
+    }
+
+    /// A cut of group `g` from `from`: the entries after replace the tail.
+    pub fn cut(&mut self, g: Group, from: u64) -> Row {
+        let chain = self.chain();
+        let e = self.at(g);
+        e.1 = from;
+        e.2 = from * 3 - 2;
+        Row { chain, group: g, body: RowBody::Cut { from } }
+    }
+}
+
+/// The rows of a list whose chain numbers run from `from` to `to`.
+pub fn chains(rows: &[Row]) -> Vec<u64> {
+    rows.iter().map(|r| r.chain).collect()
+}
+
+/// The size of a file now.
+pub fn size(path: &std::path::Path) -> u64 {
+    fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
