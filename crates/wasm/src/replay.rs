@@ -33,8 +33,8 @@ thread_local! {
     pub(crate) static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
 }
 
-/// What a replay makes each Node with: configuration `config`'s cluster
-/// and `flow` dials (an index in `FullConfig::ALL`), its ring cap
+/// What a replay makes each Node with: configuration `config`'s cluster,
+/// `flow` dials and Raft path (an index in `FullConfig::ALL`), its ring cap
 /// `ring_cap` unless that is 0, the run's seed, the server and the tapes'
 /// spacing, and the rule switched off.
 pub(crate) fn opts(
@@ -52,7 +52,7 @@ pub(crate) fn opts(
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant }
+    Opts { servers: cfg.servers, seed, server, every, dials, plant, inside: cfg.inside }
 }
 
 fn ix(n: u32) -> usize {

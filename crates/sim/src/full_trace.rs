@@ -21,6 +21,26 @@
 //!
 //! That a pointer names rows written before its event is the `journal`
 //! monitor's, at the door: a trace holds no time for a row.
+//!
+//! **Under `Inside`** (spec/SHELL.md 5.1, as built at H4c), told from the
+//! bytes alone: a trace whose tapes hold a durable mark (kind 4), a boot
+//! piece (kind 6) or a read-back (kind 21, form 4), or whose journal holds
+//! a row that is not an entry with a batch, is read by `Inside`'s points;
+//! a trace that holds both a Raft fact (kind 18) and one of those is red.
+//! Points 1, 2 and 4 hold as they are, and:
+//! 3. no event is of kind 2, 5, 7, 16 or 18;
+//! 5. the journal reads whole and strictly as one segment a life, each
+//!    first chain number at most one past the last row of the lives before
+//!    (a lower one ends them there: a crash's loss), rows of kinds 1 to 3
+//!    in chain order, each entry's batch, when it holds one, reading
+//!    strictly and naming the row's group;
+//! 6. in each life's view of the journal (the segments of its life and
+//!    those before, each ended by the next one's first chain number): each
+//!    durable mark names a row the view holds, the marks rising; a
+//!    restore's boot pieces run from chain 1 without a gap to the piece
+//!    marked last, each naming rows the view holds; each read-back names
+//!    entry rows of its group, their indexes rising by one from its first;
+//!    each log read names an entry row of its reader's group.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -60,6 +80,9 @@ struct Kept {
 pub fn read_server(server: u32, every: u32, tapes: &[&[u8]], journal: &[u8]) -> Result<Read, String> {
     assert!(every > 0, "tape-read: every is 1 or more");
     let member = member_id(server);
+    if inside(tapes, journal)? {
+        return read_inside(member, every, tapes, journal);
+    }
     let rows = read_journal(member, len64(tapes), journal)?;
     let mut fnv = Fnv::new();
     let mut pointers = 0;
@@ -164,20 +187,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], rows: &[Kept
                 };
                 names(&entry, *group, life, rows).map_err(|w| format!("event {n}, a log read: {w}"))?;
             }
-            Event::Sub { link, message } => match message.split_first() {
-                Some((&VERB_SUB, _)) => {
-                    let body = message.get(ix64(u64::from(tape::MESSAGE_HEAD))..).unwrap_or_default();
-                    let s = wire::flow::sub(body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
-                    readers.insert((link, s.sub), Group { resource: s.resource, group: s.group });
-                }
-                Some((&VERB_END, _)) => {
-                    let body = message.get(ix64(u64::from(tape::MESSAGE_HEAD))..).unwrap_or_default();
-                    let end =
-                        wire::flow::end(body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
-                    readers.remove(&(link, end.sub));
-                }
-                _ => return Err(format!("event {n}: a local subscription of neither SUB nor END")),
-            },
+            Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
             _ => {}
         }
     }
@@ -185,6 +195,232 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], rows: &[Kept
         return Err(format!("the tape ends with the digest owed after input {inputs}"));
     }
     Ok(pointers)
+}
+
+/// Whether a trace is `Inside`'s, from its bytes alone (see the module's
+/// note). A tape that does not read is left to the points that read it.
+fn inside(tapes: &[&[u8]], journal: &[u8]) -> Result<bool, String> {
+    let (mut raft, mut disk) = (false, false);
+    for t in tapes {
+        let Ok(read) = tape::read(t) else { continue };
+        for e in read.iter() {
+            match e {
+                Event::Raft { .. } => raft = true,
+                Event::Fsync { .. } | Event::Boot { .. } | Event::Back { .. } => disk = true,
+                _ => {}
+            }
+        }
+    }
+    if raft && disk {
+        return Err(String::from("the tapes hold both a Raft fact (kind 18) and the disk's answers of `Inside`"));
+    }
+    if raft || disk {
+        return Ok(disk);
+    }
+    let mut r = Reader::new(journal);
+    while !r.is_done() {
+        if r.journal_segment().is_err() {
+            return Ok(false);
+        }
+        while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
+            let Ok(row) = r.journal_row() else { return Ok(false) };
+            if row.entry().and_then(|e| e.batch).is_none() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Under `Inside`, one row as the check keeps it: its group, its kind and,
+/// for an entry, its index.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    group: Group,
+    kind: u8,
+    index: u64,
+}
+
+/// [`read_server`] under `Inside`.
+fn read_inside(member: [u8; 16], every: u32, tapes: &[&[u8]], journal: &[u8]) -> Result<Read, String> {
+    let lives = len64(tapes);
+    let segs = read_segments(member, lives, journal)?;
+    let mut fnv = Fnv::new();
+    let (mut pointers, mut rows) = (0, 0);
+    let mut view: Vec<Held> = Vec::new();
+    for ((life, t), (first, seg)) in (1u64..).zip(tapes).zip(segs) {
+        view.truncate(ix64(first - 1));
+        view.extend_from_slice(&seg);
+        rows += len64(&seg);
+        pointers += read_tape_inside(life, member, every, t, &view).map_err(|e| format!("life {life}: {e}"))?;
+        fnv.fold(t);
+    }
+    fnv.fold(journal);
+    Ok(Read { digest: fnv.value(), rows, pointers })
+}
+
+/// Under `Inside`, the journal's segments, one a life, read strictly: each
+/// its first chain number and its rows.
+fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u64, Vec<Held>)>, String> {
+    let mut r = Reader::new(journal);
+    let mut segs: Vec<(u64, Vec<Held>)> = Vec::new();
+    let mut keys = Keys::new();
+    // One past the last row of the lives so far, as the next life reads them.
+    let mut next = 1;
+    for life in 1..=lives {
+        let at = len64(journal) - r.left();
+        let seg = r.journal_segment().map_err(|b| format!("life {life}: the journal's segment at byte {at}: {b:?}"))?;
+        if seg.header.epoch != life || seg.header.member != member {
+            return Err(format!(
+                "life {life}: the journal's segment at byte {at} names life {} of another member or life",
+                seg.header.epoch
+            ));
+        }
+        if seg.first > next || seg.reserve {
+            return Err(format!(
+                "life {life}: the journal's segment at byte {at} starts at chain {}, past {next}, or from the reserve",
+                seg.first
+            ));
+        }
+        let mut rows = Vec::new();
+        while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
+            let at = len64(journal) - r.left();
+            let row = r.journal_row().map_err(|b| format!("life {life}: the journal's row at byte {at}: {b:?}"))?;
+            let chain = seg.first + len64(&rows);
+            if row.chain != chain || !(1..=3).contains(&row.kind) {
+                return Err(format!(
+                    "life {life}: the journal's row at byte {at} is chain {} of kind {}, not chain {chain} of kind 1 to 3",
+                    row.chain, row.kind
+                ));
+            }
+            let entry = row.entry();
+            if let Some(batch) = entry.and_then(|e| e.batch) {
+                let b = wire::batch::read(batch, &mut keys)
+                    .map_err(|e| format!("life {life}: chain {chain}'s batch does not read: {e:?}"))?;
+                if b.head().resource != row.group.resource || b.head().group != row.group.group {
+                    return Err(format!("life {life}: chain {chain}'s batch names another group than its row"));
+                }
+            }
+            rows.push(Held { group: row.group, kind: row.kind, index: entry.map_or(0, |e| e.index) });
+        }
+        next = seg.first + len64(&rows);
+        segs.push((seg.first, rows));
+    }
+    if !r.is_done() {
+        return Err(format!("life {lives}: the journal holds more segments than the {lives} lives"));
+    }
+    Ok(segs)
+}
+
+/// Under `Inside`, one life's tape, read strictly against its view of the
+/// journal. Gives the pointers checked: boot pieces, read-backs and log
+/// reads.
+fn read_tape_inside(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held]) -> Result<u64, String> {
+    let read = tape::read(bytes).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
+    if read.torn != 0 {
+        return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
+    }
+    if read.header.epoch != life || read.header.member != member {
+        return Err(format!("the tape's header names life {} of another member or life", read.header.epoch));
+    }
+    let every = u64::from(every);
+    let (mut inputs, mut owed, mut pointers) = (0u64, false, 0u64);
+    let mut readers: BTreeMap<(u32, u64), Group> = BTreeMap::new();
+    // The last durable mark, and the chain a restore's next piece starts at.
+    let (mut durable, mut boot) = (0u64, 1u64);
+    let held = |chain: u64| chain.checked_sub(1).and_then(|k| view.get(ix64(k)));
+    let entry = |chain: u64, group: Group| match held(chain) {
+        None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
+        Some(h) if h.kind != wire::journal::kind::ENTRY || h.group != group => {
+            Err(format!("chain {chain}, a row of kind {} or of another group", h.kind))
+        }
+        Some(h) => Ok(h.index),
+    };
+    for (n, e) in (0u64..).zip(read.iter()) {
+        if let Event::Digest { inputs: count, .. } = e {
+            if !owed || count != inputs {
+                return Err(format!("event {n}, a digest of {count} inputs, after {inputs} inputs"));
+            }
+            owed = false;
+            continue;
+        }
+        if owed {
+            return Err(format!("event {n}: input {} came before the digest owed after input {inputs}", inputs + 1));
+        }
+        inputs += 1;
+        owed = inputs.is_multiple_of(every);
+        let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::Raft { .. })
+            || matches!(e, Event::BadBatch { .. } | Event::Health { .. });
+        if never {
+            return Err(format!("event {n} is of a kind `Inside` never writes"));
+        }
+        match e {
+            Event::Fsync { durable: d } => {
+                if d <= durable || held(d).is_none() {
+                    return Err(format!("event {n}: a durable mark {d}, not above {durable} or past the view's rows"));
+                }
+                durable = d;
+            }
+            Event::Boot { first, last, end } => {
+                pointers += 1;
+                if first != boot || last < first || held(last).is_none() {
+                    return Err(format!(
+                        "event {n}: a boot piece of chains {first} to {last}, where the restore's next is {boot}, or past the view's rows"
+                    ));
+                }
+                boot = if end { 1 } else { last + 1 };
+            }
+            Event::Back { group, first, count, rows } => {
+                pointers += 1;
+                let mut k = 0;
+                for (i, chain) in (first..).zip(tape::chains(rows)) {
+                    let index = entry(chain, group).map_err(|w| format!("event {n}, a read-back: {w}"))?;
+                    if index != i {
+                        return Err(format!("event {n}, a read-back: chain {chain} holds index {index}, not {i}"));
+                    }
+                    k += 1;
+                }
+                if k != count {
+                    return Err(format!("event {n}, a read-back of {count} entries names {k}"));
+                }
+            }
+            Event::Past { link, sub, entry: p, .. } => {
+                pointers += 1;
+                let Some(group) = readers.get(&(link, sub)) else {
+                    return Err(format!(
+                        "event {n}: a log read for reader {sub} on link {link}, which no SUB here made"
+                    ));
+                };
+                for chain in p.first..p.first.saturating_add(p.count) {
+                    entry(chain, *group).map_err(|w| format!("event {n}, a log read: {w}"))?;
+                }
+            }
+            Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
+            _ => {}
+        }
+    }
+    if owed {
+        return Err(format!("the tape ends with the digest owed after input {inputs}"));
+    }
+    Ok(pointers)
+}
+
+/// A local subscription on a tape: a `SUB` makes a reader of its group, an
+/// `END` ends it.
+fn sub_or_end(n: u64, link: u32, message: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) -> Result<(), String> {
+    let body = message.get(ix64(u64::from(tape::MESSAGE_HEAD))..).unwrap_or_default();
+    match message.first() {
+        Some(&VERB_SUB) => {
+            let s = wire::flow::sub(body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
+            readers.insert((link, s.sub), Group { resource: s.resource, group: s.group });
+        }
+        Some(&VERB_END) => {
+            let end = wire::flow::end(body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
+            readers.remove(&(link, end.sub));
+        }
+        _ => return Err(format!("event {n}: a local subscription of neither SUB nor END")),
+    }
+    Ok(())
 }
 
 /// A pointer's rows: each held, of `group`, and first written in `life` or
@@ -379,6 +615,71 @@ mod tests {
         put_segment(&mut t[0].1, &Segment { header, first: 1, reserve: false });
         let e = first(&t);
         assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");
+    }
+
+    /// Under `Inside` (spec/SHELL.md 5.1, as built at H4c): every tape and
+    /// journal of `base`, `solo` and `crash` reads by `Inside`'s points,
+    /// boot pieces and crashes' losses among them.
+    #[test]
+    fn inside_every_tape_and_journal_reads_whole_and_strictly() {
+        let (mut lives, mut rows, mut pointers) = (0, 0, 0);
+        for cfg in [FullConfig::BASE, FullConfig::SOLO, FullConfig::CRASH] {
+            let cfg = FullConfig { inside: true, ..cfg };
+            for seed in 1..=8 {
+                let (_, trace) = run(cfg, seed, Some(1), false);
+                let reads = check(&trace, 1).unwrap_or_else(|e| panic!("{} seed {seed}: {e}", cfg.name));
+                lives += trace.iter().map(|t| t.0.len()).sum::<usize>();
+                rows += reads.iter().map(|r| r.rows).sum::<u64>();
+                pointers += reads.iter().map(|r| r.pointers).sum::<u64>();
+            }
+        }
+        assert!(lives > 24 * 3 && rows > 1000 && pointers > 10, "{lives} lives, {rows} rows, {pointers} pointers");
+    }
+
+    /// Under `Inside`, the check is red on a boot piece out of its run, a
+    /// durable mark that falls, and a trace of both paths.
+    #[test]
+    fn inside_tape_read_is_red_on_each_kind_of_damage() {
+        let cfg = FullConfig { inside: true, ..FullConfig::CRASH };
+        let (trace, s, l) = (1..=16)
+            .find_map(|seed| {
+                let (_, trace) = run(cfg, seed, Some(1), false);
+                let at = (0..trace.len())
+                    .find_map(|s| trace[s].0.iter().position(|t| find(t, tape::kind::BOOT).is_some()).map(|l| (s, l)));
+                at.map(|(s, l)| (trace, s, l))
+            })
+            .expect("a boot piece in the first 16 seeds of `crash` under Inside");
+        let first = |t: &Trace| check(t, 1).expect_err("the damage is red");
+        let swap = |t: &mut Trace, kind: u8, to: &Event<'_>| {
+            let tp = &mut t[s].0[l];
+            let (at, len) = find(tp, kind).expect("the event");
+            let mut one = Vec::new();
+            tape::put_event(&mut one, to);
+            tp.splice(at..at + len, one);
+        };
+        // A boot piece that does not start the restore at chain 1.
+        let mut t = trace.clone();
+        swap(&mut t, tape::kind::BOOT, &Event::Boot { first: 2, last: 2, end: true });
+        assert!(first(&t).contains("where the restore's next is 1"), "{}", first(&t));
+        // A durable mark past the rows.
+        let mut t = trace.clone();
+        swap(&mut t, tape::kind::FSYNC, &Event::Fsync { durable: u64::MAX });
+        assert!(first(&t).contains("a durable mark"), "{}", first(&t));
+        // A Raft fact among the disk's answers.
+        let mut t = trace.clone();
+        let g = Group { resource: [0; 16], group: 0 };
+        let none = tape::Pointer { first: 0, count: 0 };
+        let fact = Event::Raft {
+            group: g,
+            fact: tape::fact::LOST,
+            index: 0,
+            term: 0,
+            target: 0,
+            entries: none,
+            no_batch: &[],
+        };
+        swap(&mut t, tape::kind::FSYNC, &fact);
+        assert!(first(&t).contains("both a Raft fact"), "{}", first(&t));
     }
 
     /// Each row of a server's journal, in chain order: its group and the life of its segment.
