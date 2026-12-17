@@ -573,18 +573,22 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // no group table: each is pinned as turning none red, and bites in a
     // switched copy of `tests/node.rs`, `tests/tape.rs` or, since the
     // server's S5b, `tests/sessions.rs` instead (the kernel's README, "Node,
-    // the tape and the links").
-    let node_only: [&str; 20] = [
+    // the tape and the links"). Since slice 1b's H4b the source has a folder,
+    // `src/consensus/`, walked too; its ids are Node's, and bite in a
+    // switched copy of `tests/raft_door.rs`.
+    let node_only: [&str; 22] = [
         "client-sessions.14",
         "cluster-version.1",
         "input-recorder.1",
         "input-recorder.2",
         "input-recorder.3",
         "input-recorder.6",
+        "link-pings.1",
         "links.1",
         "links.2",
         "links.3",
         "links.5",
+        "links.7",
         "main-wake.1",
         "presence-rows.2",
         "presence-rows.3",
@@ -937,10 +941,21 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ("writer-judging.9", &["hand (E3)"]),
         ("writer-time.3", &["seal (E5)"]),
     ];
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src");
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src")];
+    let mut files = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("the kernel's source") {
+            let path = entry.expect("a source entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
     let mut ids: Vec<String> = Vec::new();
-    for file in std::fs::read_dir(&src).expect("the kernel's source") {
-        let text = std::fs::read_to_string(file.expect("a source file").path()).expect("a source file reads");
+    for file in files {
+        let text = std::fs::read_to_string(file).expect("a source file reads");
         for (at, _) in text.match_indices("rule!(") {
             let rest = text[at + "rule!(".len()..].trim_start();
             if let Some(id) = rest.strip_prefix('"').and_then(|r| r.split('"').next()) {
