@@ -436,6 +436,32 @@ fn both_leaders_go_to_the_server_the_switch_names() {
     }
 }
 
+/// bare's input is read in small pieces (`FERO_BARE_ASKS`'s `time` line):
+/// 256 MiB with no line end leaves its memory far below that, and the
+/// input's end still stops it cleanly.
+#[test]
+fn bare_reads_input_with_no_line_end_in_little_room() {
+    let hosts = ports(1);
+    let dir = Scratch::new();
+    let mut p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_ASKS", "1")]);
+    assert!(until(|| p.up()), "up");
+    let zeros = vec![0u8; 1 << 20];
+    let stdin = p.stdin.as_mut().unwrap();
+    for _ in 0..256 {
+        stdin.write_all(&zeros).unwrap();
+    }
+    stdin.flush().unwrap();
+    // The pipe holds at most some 64 KiB, so bare has read nearly all.
+    let status = std::fs::read_to_string(format!("/proc/{}/status", p.child.id())).unwrap();
+    let rss: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().trim_end_matches(" kB").trim().parse().ok())
+        .unwrap();
+    assert!(rss < 128 << 10, "bare holds {rss} kB after 256 MiB of input");
+    assert!(p.stop(), "a clean stop");
+}
+
 #[test]
 fn the_one_duty_holds_and_its_plant_loses_a_write() {
     let kept = kill_all_after(1, false);

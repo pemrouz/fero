@@ -49,7 +49,7 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fmt;
-    use std::io::{self, Write};
+    use std::io::{self, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -241,14 +241,26 @@ mod linux {
         let st = Arc::clone(&stop);
         let timer = asks.clone();
         thread::spawn(move || {
-            let mut line = String::new();
-            while matches!(io::stdin().read_line(&mut line), Ok(n) if n > 0) {
-                if line.trim() == "time" {
-                    if let Some(t) = &timer {
-                        t.start();
+            // Read in small pieces, a line kept to its first 16 bytes, so
+            // input with no line end costs no room.
+            let mut sink = [0u8; 256];
+            let mut line = Vec::with_capacity(16);
+            while let Ok(n) = io::stdin().read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+                for &b in &sink[..n] {
+                    if b == b'\n' {
+                        if line.trim_ascii() == b"time" {
+                            if let Some(t) = &timer {
+                                t.start();
+                            }
+                        }
+                        line.clear();
+                    } else if line.len() < 16 {
+                        line.push(b);
                     }
                 }
-                line.clear();
             }
             st.store(true, Ordering::Release);
             main.unpark();
