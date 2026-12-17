@@ -5,7 +5,10 @@
 //! - no hashed containers (their order can change between runs);
 //! - no machine-sized integers and no floats: the only file that may name
 //!   `usize` is `num.rs`, the bridge to slice positions;
-//! - no `unsafe`, no `std`, no outside crates.
+//! - no `unsafe`, no `std`, no outside crates;
+//! - no atomic but the one in `seeded.rs`, the seeded random source a host
+//!   that replays gives each copy (spec/SHELL.md 1.2). It is one of the
+//!   three files that are not Go's, with `num.rs` and `gostd.rs`.
 //!
 //! Test files (`*_test.rs`) are not shipped and are not scanned.
 
@@ -64,6 +67,7 @@ fn raft_source_keeps_the_rules() {
     for f in &files {
         let name = f.strip_prefix(raft_dir()).unwrap().display().to_string();
         let is_num = f.file_name().is_some_and(|n| n == "num.rs");
+        let is_seeded = f.file_name().is_some_and(|n| n == "seeded.rs");
         // A `_test.rs` file is test code: it is not in the shipped crate, and
         // it may use `std` (to catch a panic).
         if name.ends_with("_test.rs") {
@@ -82,6 +86,9 @@ fn raft_source_keeps_the_rules() {
             }
             if !is_num && has_word(c, "usize") {
                 bad.push(format!("{name}:{}: `usize` outside num.rs", i + 1));
+            }
+            if !is_seeded && (has_word(c, "atomic") || c.contains("Atomic")) {
+                bad.push(format!("{name}:{}: an atomic outside seeded.rs", i + 1));
             }
         }
     }

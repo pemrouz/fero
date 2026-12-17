@@ -77,9 +77,15 @@ count an entry's encoded size.
 | `status.go`, `bootstrap.go` | [src/status.rs](src/status.rs), [src/bootstrap.rs](src/bootstrap.rs) | done |
 | `node.go` | [src/node.rs](src/node.rs) | only what the core needs: `SoftState`, `Ready`, `Peer`, `SnapshotStatus` and helpers. The goroutine `Node` is left out. |
 
-Two files are not Go files: [src/num.rs](src/num.rs) and
-[src/gostd.rs](src/gostd.rs). They hold what Go's `int` and Go's standard
-library give for free.
+Three files are not Go files: [src/num.rs](src/num.rs) and
+[src/gostd.rs](src/gostd.rs) hold what Go's `int` and Go's standard
+library give for free; [src/seeded.rs](src/seeded.rs) (since slice 1b's
+step H4b) holds a seeded random source for the election timeouts,
+splitmix64 behind the port's `Rand`, and a `Config` that holds it, so a
+host that replays a run draws the same timeouts. etcd draws from Go's
+global source. Its state is an `AtomicU64`, since `Rand` takes `&self`
+and must be `Send + Sync`; it is the crate's one atomic, which the rules
+test holds. The port's Go-matching tests do not touch it.
 
 ## Known costs of this round
 
