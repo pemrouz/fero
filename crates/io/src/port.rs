@@ -13,12 +13,14 @@
 //! channel's own types in the kernel thread's files, so they reach their
 //! queues only through here.
 //!
-//! A thread that takes from a queue out parks when it has nothing; a send
-//! unparks it, and a park after an unpark returns at once, so no wake is
-//! lost.
+//! A thread that takes from a queue out parks when it has nothing, or
+//! waits in its readiness loop (a link thread, spec/SHELL.md 2.7); a send
+//! unparks it or wakes its loop ([`Taker`]). A park after an unpark returns
+//! at once, and a loop's wait after a wake too, so no wake is lost.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::Arc;
 use std::thread::Thread;
 
 /// The thread at the other end hung up: it stopped or failed.
@@ -37,6 +39,30 @@ impl Weigh for Vec<u8> {
     }
 }
 
+/// The thread that takes from a queue out, and how a send tells it.
+#[derive(Clone, Debug)]
+pub enum Taker {
+    /// A thread that parks: a send unparks it.
+    Park(Thread),
+    /// A link thread, which waits in its readiness loop: a send wakes the
+    /// loop (since H5).
+    Poll(Arc<mio::Waker>),
+}
+
+impl Taker {
+    /// Tells the thread something came.
+    pub fn wake(&self) {
+        match self {
+            Taker::Park(t) => t.unpark(),
+            // A wake that fails leaves the loop to its next deadline; the
+            // thread is stopping or gone.
+            Taker::Poll(w) => {
+                let _ = w.wake();
+            }
+        }
+    }
+}
+
 /// The kernel thread's end of a bounded queue out, with its outbox.
 #[derive(Debug)]
 pub struct PortOut<T> {
@@ -46,15 +72,15 @@ pub struct PortOut<T> {
     held: usize,
     /// The outbox's cap, in bytes.
     cap: usize,
-    /// The thread that takes from the queue, unparked after each send.
-    taker: Option<Thread>,
+    /// The thread that takes from the queue, told after each send.
+    taker: Option<Taker>,
 }
 
 impl<T: Weigh> PortOut<T> {
     /// The sending end `tx` of a bounded queue, an outbox of `cap` bytes,
-    /// and the thread to unpark after a send, if any.
+    /// and the thread to tell after a send, if any.
     #[must_use]
-    pub fn new(tx: SyncSender<T>, cap: usize, taker: Option<Thread>) -> Self {
+    pub fn new(tx: SyncSender<T>, cap: usize, taker: Option<Taker>) -> Self {
         PortOut { tx, outbox: VecDeque::new(), held: 0, cap, taker }
     }
 
@@ -139,7 +165,7 @@ impl<T: Weigh> PortOut<T> {
 
     fn wake(&self) {
         if let Some(t) = &self.taker {
-            t.unpark();
+            t.wake();
         }
     }
 }
@@ -251,7 +277,7 @@ mod tests {
             }
             Vec::new()
         });
-        let mut out = PortOut::new(tx, 10, Some(taker.thread().clone()));
+        let mut out = PortOut::new(tx, 10, Some(Taker::Park(taker.thread().clone())));
         out.try_send(item(9, 3)).unwrap();
         assert_eq!(taker.join().unwrap(), item(9, 3));
     }

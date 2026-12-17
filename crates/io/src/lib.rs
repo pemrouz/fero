@@ -32,7 +32,9 @@
 //! Step H5, the links (SHELL 2.7, "As built at H5"):
 //! - `names`: the members' names off the `hosts` list, and who dials;
 //! - `link`: one link's reads, cut into whole frames, its `HELLO` checked
-//!   and each frame read into its parts (`links.2` to `.5`, `.7`).
+//!   and each frame read into its parts (`links.2` to `.5`, `.7`);
+//! - `links`: the link threads, their readiness loops, the one port, the
+//!   dials, the writes and `Sent` (`links.6`).
 //!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone. `tests/rules.rs` is its wall.
@@ -58,6 +60,8 @@ pub mod journal;
 pub mod lease;
 #[cfg(target_os = "linux")]
 pub mod link;
+#[cfg(target_os = "linux")]
+pub mod links;
 #[cfg(target_os = "linux")]
 pub mod names;
 #[cfg(target_os = "linux")]
