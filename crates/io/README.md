@@ -22,6 +22,8 @@ its start check alone, which refuses to start a server with
 | `src/clock.rs` | H1 | the one file that reads a clock or random bytes: the steady clock and the wall clock as numbers, 16 random bytes, a file's time to and from a number (SHELL 2.10) |
 | `src/disk.rs` | H1 | the `Disk` seam every disk call goes through, `/proc` reads among them, and `RealDisk`, the product's one form; `reserve` is `fallocate` through `nix` (SHELL 2.3, 2.4) |
 | `src/port.rs` | H1 | the `Port` type: `PortOut`, the kernel thread's end of a queue out, with `try_send`, its outbox in order and weighed against a cap, and an unpark after each send; `PortIn`, its end of a queue in, with `try_recv` (SHELL 2.1) |
+| `src/lease.rs` | H2 | the dir's lock: the record, one line written whole to a side file and hard-linked onto `lock`; judging a holder (another machine's never taken; in this boot and pid namespace by its pid and start time, a zombie dead; else by its lease alone), the watch for the rest of a lease before stale, the takeover under its marker with a second look, a stale marker moved by a rename and a look, the epoch one past every name; the lease thread, which touches its own record through its handle and stops the process with `dir-held` (122) on a foreign one; a release that removes only its own record (`dir-lease.1`, `.3` to `.13`; SHELL 2.4) |
+| `src/dir.rs` | H2 | the open of a dir: the lock first (`.2`), the live folder renamed to `retired-<k>` (`.15`), the member id, the bound, `boot-<E>` written and flushed before any retired folder is handed out (`.16`); `Life`, which makes only names of its epoch (`.14`) and rolls a file by a new file and an unlink (`.18`); `Retired`, a folder read only and never past its bound (`.17`) (SHELL 2.4, 2.5) |
 
 ## Its gates
 
@@ -34,6 +36,16 @@ its start check alone, which refuses to start a server with
   `start` Linux only; the dependencies exactly those listed, each outside
   crate in the Linux table alone. Its `the_checks_can_fail` plants each
   break.
+- `cargo test --release -p io` also runs the lease table, `tests/lease.rs`
+  (SHELL 5.3: 33 rows in `tests/common/rows.rs`, each a dir on a real
+  temporary folder and one or more processes, each a `FaultDisk` with a
+  planted identity, a log of calls, pauses and crashes, in
+  `tests/common/fault.rs`); the bite, `tests/plants.rs` (SHELL 5.4, gate
+  2: each `dir-lease.*` id switched off in turn turns its named rows red,
+  `.7` at H6; `IO_PLANTS_SHOW=1` prints each id's red rows); and
+  `tests/procs.rs`, real processes on the real `/proc`: a child holding the
+  dir until it is killed, a zombie child, two children racing for one
+  stale lock.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
