@@ -70,8 +70,9 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 /// Turns until `what` holds, at most `ms`: whether it did.
 fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
+    let mut buf = vec![0; 64 << 10];
     while Instant::now() < end {
-        let _ = s.turn(64 << 10);
+        let _ = s.turn(&mut buf, None);
         if what(s) {
             return true;
         }
@@ -166,14 +167,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
 
     // `load`: 200 writes, 8 in flight.
     let stop = Arc::new(AtomicBool::new(false));
-    let o = load::Opts {
-        project: PROJECT.into(),
-        hosts: hosts.clone(),
-        resource: NAME.into(),
-        window: 8,
-        stream: 0x5eed,
-        first: 0,
-    };
+    let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     let st = Arc::clone(&stop);
     let writer = thread::spawn(move || {
         let mut l = Load::new(o);

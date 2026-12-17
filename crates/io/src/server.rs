@@ -304,20 +304,28 @@ impl Server {
     }
 
     /// The stand-in main thread's turn after a wake (SHELL 2.2, "As built
-    /// at H6"): takes into a buffer of `room` bytes until a take ends
-    /// without kind 13, hands in one write for each call taken (kind 2),
-    /// as its handler's end, and drops every other item.
+    /// at H6"): takes into `buf`, whose length is the room, until a take
+    /// ends without kind 13, hands in one write for each call taken (kind
+    /// 2), as its handler's end, and drops every other item. With `hop`,
+    /// each call is timed from its post to its answer (2.8).
     ///
     /// # Panics
     /// When the kernel thread has stopped, or a take does not read as
     /// SHAPES 10.3's items.
-    #[must_use]
-    pub fn turn(&self, room: usize) -> Turn {
+    pub fn turn(&self, buf: &mut Vec<u8>, mut hop: Option<&mut Hop>) -> Turn {
         let mut t = Turn::default();
-        let mut buf = vec![0; room];
+        let mut timed = |s: &Server, call: Call| match hop.as_deref_mut() {
+            None => s.call(call),
+            Some(h) => {
+                let from = clock::steady_ns();
+                let a = s.call(call);
+                h.add(clock::steady_ns().saturating_sub(from));
+                a
+            }
+        };
         loop {
-            let a = self.call(Call::Take(buf));
-            buf = a.buf;
+            let a = timed(self, Call::Take(std::mem::take(buf)));
+            *buf = a.buf;
             let n = usize::try_from(a.line).expect("io: a take's length");
             t.takes += 1;
             let mut hands = Vec::new();
@@ -336,7 +344,7 @@ impl Server {
                 at = end;
             }
             if !hands.is_empty() {
-                let _ = self.call(Call::HandIn(hands));
+                let _ = timed(self, Call::HandIn(hands));
             }
             if !more {
                 return t;
@@ -397,6 +405,63 @@ impl Server {
 /// SHAPES 10.3's item kinds the stand-in reads: a call taken, and "more".
 const CALL: u8 = 2;
 const MORE: u8 = 13;
+
+/// Line calls' times, from post to answer, in 0.5 us buckets (SHELL 2.8,
+/// the thread hop); the last bucket holds every time past 10 ms.
+#[derive(Clone, Debug)]
+pub struct Hop {
+    /// Each bucket's count: bucket `i` holds times in `[500 i, 500 (i + 1))`
+    /// nanoseconds.
+    pub buckets: Vec<u64>,
+}
+
+impl Default for Hop {
+    fn default() -> Self {
+        Hop { buckets: vec![0; Hop::BUCKETS] }
+    }
+}
+
+impl Hop {
+    /// A bucket's width, in nanoseconds.
+    pub const WIDTH: u64 = 500;
+    /// Buckets up to 10 ms, and one past.
+    pub const BUCKETS: usize = 20_001;
+
+    /// Counts one time.
+    pub fn add(&mut self, ns: u64) {
+        let i = usize::try_from(ns / Hop::WIDTH).unwrap_or(usize::MAX).min(Hop::BUCKETS - 1);
+        self.buckets[i] += 1;
+    }
+
+    /// Adds another's counts.
+    pub fn pool(&mut self, other: &Hop) {
+        for (a, b) in self.buckets.iter_mut().zip(&other.buckets) {
+            *a += b;
+        }
+    }
+
+    /// How many times.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.buckets.iter().sum()
+    }
+
+    /// The top of the bucket that holds quantile `per` per million, in
+    /// nanoseconds: `990_000` is the p99.
+    #[must_use]
+    pub fn quantile(&self, per: u64) -> u64 {
+        let n = self.count();
+        let want = (n * per).div_ceil(1_000_000).max(1);
+        let mut seen = 0;
+        for (i, c) in self.buckets.iter().enumerate() {
+            seen += c;
+            if seen >= want {
+                return (u64::try_from(i).unwrap_or(u64::MAX) + 1) * Hop::WIDTH;
+            }
+        }
+        0
+    }
+}
 
 /// What one turn of the stand-in main thread took.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

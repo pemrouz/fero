@@ -1,8 +1,10 @@
 //! `load`: a client of one session over real sockets (spec/SHELL.md 2.2,
 //! "As built at H6"), for `three.rs`, the thread hop and `bin/load.rs`.
 //!
-//! Each write is one item, an update of `[part, "r"]` to a text that names
-//! it (`token`), so a journal shows each write it holds. Writes are
+//! Each write is one item, an update of `[part, "r"]` (or of one of
+//! `rows` rows) to a text that names it (`token`), so a journal shows each
+//! write it holds; a share of the asks may be calls on the row's path
+//! (`calls`), and a rate may hold them back (`rate`). Writes are
 //! numbered from 1 in one stream, with a window of them in flight; each
 //! is sent with its number before it (all earlier ones, since none is
 //! given up) and the lowest number not yet answered as its floor. A write
@@ -22,8 +24,8 @@ use std::time::Duration;
 
 use kernel::resource_id;
 use wire::answer::{answer, DONE};
-use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{put_key, Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
 use wire::link::{put_hello, Hello, Role};
 use wire::value::{put_value, Value};
@@ -56,6 +58,33 @@ pub struct Opts {
     pub stream: u64,
     /// The server tried first.
     pub first: usize,
+    /// The rows written over: write `n` goes to row `n` mod `rows`; with 0,
+    /// every write to the one row `r`.
+    pub rows: u64,
+    /// Of each 100 asks, how many are calls of method `m` on the row's
+    /// path in place of a write.
+    pub calls: u64,
+    /// Asks a second at most; 0 for as many as the window lets go.
+    pub rate: u64,
+}
+
+impl Opts {
+    /// A client of `hosts` writing to `resource` in `project`: a window of
+    /// 8, writes only, to one row, as fast as the window lets.
+    #[must_use]
+    pub fn new(project: &str, hosts: &[String], resource: &str, stream: u64) -> Opts {
+        Opts {
+            project: project.into(),
+            hosts: hosts.to_vec(),
+            resource: resource.into(),
+            window: 8,
+            stream,
+            first: 0,
+            rows: 0,
+            calls: 0,
+            rate: 0,
+        }
+    }
 }
 
 /// A write's text, which names it: what the journal holds for write `n`.
@@ -117,6 +146,8 @@ pub struct Load {
     inb: Vec<u8>,
     /// Steady nanoseconds before which nothing goes again.
     hold: u64,
+    /// When the first ask went, for the rate.
+    began: u64,
     shown: Arc<Shown>,
 }
 
@@ -139,6 +170,7 @@ impl Load {
             at,
             inb: Vec::new(),
             hold: 0,
+            began: 0,
             shown: Arc::new(Shown::default()),
         }
     }
@@ -237,7 +269,16 @@ impl Load {
             self.put(&mut f, n, floor);
             wrote = true;
         }
-        while more && self.pending.len() < self.o.window {
+        if self.began == 0 {
+            self.began = clock::steady_ns();
+        }
+        let allowed = if self.o.rate == 0 {
+            u64::MAX
+        } else {
+            let ns = u128::from(clock::steady_ns().saturating_sub(self.began));
+            u64::try_from(ns * u128::from(self.o.rate) / 1_000_000_000).unwrap_or(u64::MAX).saturating_add(1)
+        };
+        while more && self.pending.len() < self.o.window && self.next <= allowed {
             let n = self.next;
             self.next += 1;
             self.pending.insert(n, Pending { copy: 0, went: false, ask: None });
@@ -266,9 +307,16 @@ impl Load {
         p.went = true;
         p.ask = Some(ask);
         self.asks.insert(ask, n);
+        let row = if self.o.rows == 0 { "r".to_string() } else { format!("r{}", n % self.o.rows) };
+        let rows = [Step::Text(&self.part), Step::Text(&row)];
+        let call = (n * 37) % 100 < self.o.calls;
+        let mut path = Vec::new();
+        if call {
+            put_key(&mut path, &rows, &[]);
+        }
         let head = AskHead {
             ask,
-            kind: AskKind::Write,
+            kind: if call { AskKind::Call } else { AskKind::Write },
             resource: self.id,
             check: None,
             stream: self.o.stream,
@@ -279,14 +327,17 @@ impl Load {
             time_left: 5_000,
             before: n - 1,
             stage: 0,
-            path: NO_PATH,
-            count: 1,
+            path: if call { &path } else { NO_PATH },
+            count: u64::from(!call),
         };
         let at = begin_ask(f, &head);
         let mut v = Vec::new();
         put_value(&mut v, &Value::Text(token(self.o.stream, n)));
-        let rows = [Step::Text(&self.part), Step::Text("r")];
-        put_ask_write(f, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+        if call {
+            put_call(f, "m", &v);
+        } else {
+            put_ask_write(f, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+        }
         let _ = end_message(f, at, 0);
     }
 
