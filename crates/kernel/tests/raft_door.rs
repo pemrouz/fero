@@ -2112,6 +2112,40 @@ fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
     assert_eq!(t.tape.buf.len(), at, "nothing recorded");
 }
 
+/// D32 (`link-pings.1`, spec/SHELL.md 2.2, "As built at H6"): with
+/// `Dials::ping_idle`, the shell's setting, Node pings every member link
+/// that is up while it holds no group, so a member link does not fall
+/// silent before the first open; without it, the world's, none goes after
+/// the first.
+#[test]
+fn d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open() {
+    start();
+    let ms = dials().ping_ms;
+    for (idle, want) in
+        [(true, vec![(TO_PEER, V::Other(frame::PING)), (TO_OTHER, V::Other(frame::PING))]), (false, vec![])]
+    {
+        let consensus = Consensus::Inside(Dials { ping_idle: idle, ..dials() });
+        let mut t = T {
+            node: Node::new(&opts(ME, &MEMBERS, consensus)),
+            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+            out: NodeOut::default(),
+            journal: BTreeMap::new(),
+        };
+        t.tick(1);
+        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+        assert_eq!(t.up(TO_OTHER, Role::Member, OTHER), []);
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        assert_eq!(t.tick(2 + ms), want, "ping_idle {idle}");
+        assert_eq!(t.tick(3 + 2 * ms), want, "ping_idle {idle}: again a ping time later");
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn d32_link_pings_1_off_bites() {
+    bites("link-pings.1", "d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open");
+}
+
 /// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2, "As built at H6"):
 /// `Node::step_frame` walks the parts the link thread read, and reads no
 /// frame itself. A client's write stepped with its parts is answered as

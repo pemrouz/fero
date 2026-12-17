@@ -1095,10 +1095,11 @@ impl Node {
 
     /// Under `Inside`, at a tick, a `PING` to each member whose link is due
     /// one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
-    /// wall clock.
+    /// wall clock: while a group is here, or always with
+    /// [`crate::Dials::ping_idle`].
     fn pings(&mut self, out: &mut NodeOut) {
         let Some(d) = self.drive.as_mut() else { return };
-        if !d.any() {
+        if !d.any() && !d.dials().ping_idle {
             return;
         }
         let (ping_ms, most_ms) = (d.dials().ping_ms, d.dials().ping_most_ms);

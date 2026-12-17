@@ -76,6 +76,11 @@ pub struct Dials {
     /// boot before H6; off in the shell's first values, until H6's boot
     /// sets it (spec/SHELL.md 5.1, "As built at H4c", and 7.2).
     pub restore_at_open: bool,
+    /// Whether Node pings every member link that is up, whether or not it
+    /// holds a group (`link-pings.1`; spec/SHELL.md 2.2, "As built at
+    /// H6"): on in the shell, so a member link does not fall silent before
+    /// the first open; off under the world, whose lines it would move.
+    pub ping_idle: bool,
 }
 
 impl Default for Dials {
@@ -92,6 +97,7 @@ impl Default for Dials {
             first_chain: 1,
             transfer: None,
             restore_at_open: false,
+            ping_idle: false,
         }
     }
 }
