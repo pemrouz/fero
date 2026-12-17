@@ -1,0 +1,14 @@
+{
+  "about": "The allow-list of outside crates (spec/SHELL.md 0 pick 20; 1.1, As built at H1; 5.4 gate 4; V5-58). Every outside crate that io or node reaches on the target below, by a normal or a build edge, is listed here at its exact version with the licence its own manifest states; one reached only with io's feature tls-timing is listed for it. No other crate of the workspace reaches an outside crate. tools/crates-gate.mjs checks it and ends ok crates-gate.",
+  "target": "x86_64-unknown-linux-gnu",
+  "roots": ["io", "node"],
+  "allowed": ["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"],
+  "exceptions": ["LLVM-exception"],
+  "crates": [
+    { "name": "nix", "version": "0.32.0", "licence": "MIT", "for": "io", "why": "fallocate for the journal's segments made at full size (SHELL 2.3), a safe call over libc; picked over rustix at H1 by size (SHELL 1.1)" },
+    { "name": "libc", "version": "0.2.191", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix, and under mio from H5: the system's C interface" },
+    { "name": "bitflags", "version": "2.13.2", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: its flag types" },
+    { "name": "cfg-if", "version": "1.0.5", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: picks code by platform while compiling" },
+    { "name": "cfg_aliases", "version": "0.2.2", "licence": "MIT", "for": "io", "why": "nix's build script: short names for its platform tests; runs while building only" }
+  ]
+}
