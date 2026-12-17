@@ -17,7 +17,10 @@
 //! The tape (SHELL 2.9, "As built at H7"): after a step whose tape buffer
 //! holds the dial's bytes, the buffer goes to the tape writer through its
 //! own `PortOut` (`tape.rs`'s `TapeEnd`), and a clean stop puts the last
-//! digest on and hands the rest.
+//! digest on and hands the rest. Node is stepped inside `catch_unwind`: a
+//! kernel fault hands the writer the buffer that holds the faulting input
+//! and gives it up to a dial's time to write every buffer handed
+//! (`input-recorder.5`), then halts `Fault`; Node is never stepped again.
 //!
 //! Back-pressure: while any outbox is past its cap, the ask inbox is not
 //! read, until every outbox is at half its cap or under; each pause is
@@ -29,13 +32,16 @@
 //! is a lost wake, counted, and the pin wants 0 (a sender counts and then
 //! unparks, so an unpark may land just after the timeout).
 
+use std::any::Any;
 use std::collections::VecDeque;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
 use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, Tape};
+use rule::rule;
 
 use crate::clock;
 use crate::journal::{Buffer, Said, Stop};
@@ -153,6 +159,10 @@ pub enum Halt {
     /// A stop with no name yet (a condemned dir, 7.3 item 10; a read the
     /// journal could not answer): its sentence.
     Unnamed(String),
+    /// A kernel fault (SHELL 2.9, "As built at H7"): a panic in Node's
+    /// step, its text. The tape holds the faulting input, unless
+    /// `input-recorder.5` is off.
+    Fault(String),
 }
 
 /// What the loop counts, for tests, `bare`'s lines and the pin's sheet.
@@ -275,6 +285,8 @@ struct Run {
     late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
+    /// Node faulted: it is never stepped again.
+    faulted: bool,
 }
 
 /// Runs the loop over `node` until `stop` is set or the process is
@@ -297,6 +309,7 @@ pub fn run(node: Node, k: Kit) {
         planted: mark,
         late: None,
         done: false,
+        faulted: false,
     };
     r.k.stats.mark.store(mark, Ordering::Release);
     r.go();
@@ -395,6 +408,9 @@ impl Run {
 
     /// Step 2: a line call, if one waits: one step, its answer back.
     fn line(&mut self) -> bool {
+        if self.faulted {
+            return false;
+        }
         let Some(p) = self.take(|k| k.line.try_recv()) else { return false };
         let Posted { call, from } = p;
         let buf = match call {
@@ -432,8 +448,11 @@ impl Run {
             }
         };
         let line = self.out.line;
-        // The caller is gone only when the process stops.
-        let _ = self.k.answered.give(Answer { line, buf });
+        // A call Node faulted on has no answer: the process stops.
+        if !self.faulted {
+            // The caller is gone only when the process stops.
+            let _ = self.k.answered.give(Answer { line, buf });
+        }
         from.unpark();
         true
     }
@@ -461,8 +480,7 @@ impl Run {
             Arrived::Up { link, hello } => self.step(NodeIn::LinkUp { link, hello: &hello }),
             Arrived::Down { link } => self.step(NodeIn::LinkDown { link }),
             Arrived::Frame { link, frame, mut parts, .. } => {
-                self.node.step_frame(link, &frame, &mut parts, &mut self.k.tape, &mut self.out);
-                self.after();
+                self.guarded(|node, tape, out| node.step_frame(link, &frame, &mut parts, tape, out));
             }
         }
     }
@@ -490,6 +508,9 @@ impl Run {
 
     /// Each copy of the first resource, as `bare` and the tests read it.
     fn publish(&mut self) {
+        if self.faulted {
+            return;
+        }
         let s = &self.k.stats;
         let mut first = None;
         for ((resource, group), v) in self.node.copies() {
@@ -506,8 +527,51 @@ impl Run {
 
     /// One step, then its effects.
     fn step(&mut self, input: NodeIn<'_>) {
-        self.node.step(input, &mut self.k.tape, &mut self.out);
-        self.after();
+        self.guarded(|node, tape, out| node.step(input, tape, out));
+    }
+
+    /// One step inside the catch (SHELL 2.9, "As built at H7"), then its
+    /// effects; a panic is a kernel fault. A faulted Node is never stepped
+    /// again, so the unwind's broken state is never seen.
+    fn guarded(&mut self, f: impl FnOnce(&mut Node, &mut Tape, &mut NodeOut)) {
+        if self.faulted {
+            return;
+        }
+        let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
+        match panic::catch_unwind(AssertUnwindSafe(|| f(node, tape, out))) {
+            Ok(()) => self.after(),
+            Err(p) => self.fault(&*p),
+        }
+    }
+
+    /// A kernel fault (`input-recorder.5`): the buffer that holds the
+    /// faulting input handed after every one before it, and the writer
+    /// given up to the dial's time to write them all, a park of a
+    /// millisecond between looks; then the halt, with the panic's text.
+    /// Off, the halt at once, and the tape on disk ends before the fault.
+    fn fault(&mut self, p: &(dyn Any + Send)) {
+        self.faulted = true;
+        let text = p
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| p.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic with no text".into());
+        rule!("input-recorder.5", {
+            let until = clock::steady_ns().saturating_add(self.k.writer.dials().fault_ns);
+            let mut handed = self.k.writer.give(&mut self.k.tape.buf).is_ok();
+            while handed {
+                match self.k.writer.flush() {
+                    Ok(true) if self.k.writer.written() => break,
+                    Ok(_) => {}
+                    Err(_) => handed = false,
+                }
+                if clock::steady_ns() >= until {
+                    break;
+                }
+                thread::park_timeout(Duration::from_millis(1));
+            }
+        });
+        self.halt(Halt::Fault(text));
     }
 
     /// A clean stop's tape (SHELL 2.9, "As built at H7"): the last digest

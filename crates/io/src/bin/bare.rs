@@ -26,7 +26,14 @@
 //! it (a restart after a kill waits out the rest of the dead holder's
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
 //! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_LISTEN=1`, the
-//! listen call on, whole rows, for the hop's fourth case.
+//! listen call on, whole rows, for the hop's fourth case;
+//! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
+//! that file is there, the main thread makes a fresh point of resource
+//! 1,000, never opened, which Node faults on, so the process writes its
+//! tape and aborts with `kernel fault: <text>`.
+//!
+//! It installs the shell's panic hook: a panic on any thread but the
+//! kernel thread aborts the process.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -180,6 +187,7 @@ mod linux {
     }
 
     pub fn main() {
+        server::panic_hook();
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.len() < 3 {
             usage();
@@ -194,6 +202,7 @@ mod linux {
             None => Arc::new(RealDisk),
         };
         let hop = switch("FERO_BARE_HOP").is_some();
+        let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let opts = Opts {
             project,
             hosts,
@@ -250,6 +259,12 @@ mod linux {
         let mut wakes = 0;
         while !stop.load(Ordering::Acquire) {
             thread::park_timeout(Duration::from_millis(100));
+            if fault.as_deref().is_some_and(Path::exists) {
+                // The plant, once: a call with no answer, since the
+                // process stops at it.
+                fault = None;
+                s.post(Call::Fresh { resource: 1_000 });
+            }
             // Only a turn a wake brought is timed (2.8): the 100 ms turn is
             // this stand-in's own, and finds the kernel thread parked.
             let st = s.stats();

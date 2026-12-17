@@ -1,5 +1,6 @@
 //! The rows that need one server's threads put together (spec/SHELL.md
-//! 2.2, "As built at H6"): `dir-lease.7`'s bite.
+//! 2.2, "As built at H6"): `dir-lease.7`'s bite, and since H7
+//! `input-recorder.5`'s (2.9, "As built at H7").
 //!
 //! `a_long_step_on_the_kernel_thread_keeps_the_lease`: a first life writes
 //! some 600,000 writes through `load`, in a few thousand entries, and
@@ -12,6 +13,14 @@
 //! thread touches the lock through the step and the starter is refused
 //! `dir-held`; off, only the kernel thread's ticks touch it, none comes
 //! during the step, and the starter takes the dir.
+//!
+//! `a_kernel_fault_leaves_its_input_last_on_the_tape`: a server of one on
+//! loopback leads, `load` writes, and the test thread posts a fresh point
+//! of resource 1,000, never opened, which Node panics on after its record
+//! as the caller's fault. The kernel thread must halt `Fault` with that
+//! text, step Node no more, and the life's tape files must end with that
+//! call, whole, with no digest after it. With `.5` off the halt comes at
+//! once, and the buffer that holds the call is never written.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,14 +33,17 @@ use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
 use ::io::{journal, links};
+use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
 use super::{held_off, open_with, shown, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 /// The rows on one server's threads.
-pub const SERVER_ROWS: &[(&str, Row)] =
-    &[("a_long_step_on_the_kernel_thread_keeps_the_lease", a_long_step_on_the_kernel_thread_keeps_the_lease)];
+pub const SERVER_ROWS: &[(&str, Row)] = &[
+    ("a_long_step_on_the_kernel_thread_keeps_the_lease", a_long_step_on_the_kernel_thread_keeps_the_lease),
+    ("a_kernel_fault_leaves_its_input_last_on_the_tape", a_kernel_fault_leaves_its_input_last_on_the_tape),
+];
 
 /// The writes the first life makes: about half a second of `Boot` step on
 /// the cloud box, past the lease's 300 ms.
@@ -132,5 +144,88 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     check!(caught, "the second life restored what the first applied");
     let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
     check!(h.is_empty(), "the server stopped: {h:?}");
+    Ok(())
+}
+
+/// The fault's text: Node's panic on a fresh point of a resource not open
+/// (server/DESIGN.md 2.13).
+pub const FAULT: &str = "a fresh point of a resource not open is the caller's fault";
+
+/// A life's tape files, joined in order: each file's events after its
+/// header, the last one's torn end cut. `None` when the life wrote no
+/// tape file.
+pub fn tape_events(folder: &std::path::Path, epoch: u64) -> Option<Vec<u8>> {
+    let mut files: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-"))?.parse().ok()?;
+            Some((n, p))
+        })
+        .collect();
+    files.sort();
+    let mut events = Vec::new();
+    for (_, p) in &files {
+        let bytes = std::fs::read(p).ok()?;
+        events.extend_from_slice(wire::tape::read(&bytes).ok()?.events);
+    }
+    (!files.is_empty()).then_some(events)
+}
+
+/// The last event of a tape's events, owned as its kind and, for a fresh
+/// point, its resource.
+pub fn last_event(events: &[u8]) -> Option<(u8, u64)> {
+    let mut r = wire::Reader::new(events);
+    let mut last = None;
+    while !r.is_done() {
+        let e = r.tape_event().ok()?;
+        last = Some(match e {
+            Event::Fresh { resource } => (kind::FRESH, resource),
+            e => (e.kind(), 0),
+        });
+    }
+    last
+}
+
+fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
+    let halts: Halts = Arc::default();
+    let mut buf = vec![0; 1 << 20];
+    let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    check!(turn_until(&s, &mut buf, 10_000, leads), "the server leads");
+    let mut o = load::Opts::new("shop", &hosts, "orders", 0xfa17);
+    o.window = 64;
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(1 << 40, &st, false));
+    // Writes go on until the tape writer has some of the tape.
+    let tape = Arc::clone(s.tape_counts());
+    let wrote = turn_until(&s, &mut buf, 20_000, |_| tape.done.load(Ordering::Acquire) >= 4);
+    // The plant, with no turn after it: a call the kernel thread never
+    // takes would never be answered.
+    s.post(Call::Fresh { resource: 1_000 });
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+    }
+    let ended = s.ended();
+    let steps = s.stats().steps.load(Ordering::Acquire);
+    thread::sleep(Duration::from_millis(50));
+    let still = s.stats().steps.load(Ordering::Acquire) == steps;
+    stop.store(true, Ordering::Release);
+    let _ = writer.join();
+    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    let events = tape_events(&folder, epoch);
+    drop(s);
+    check!(wrote, "the tape writer took no buffer while load wrote");
+    check!(ended, "the kernel thread did not end at the fault");
+    check!(still, "Node was stepped after its fault");
+    let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    check!(h.len() == 1 && h[0].starts_with("Fault(") && h[0].contains(FAULT), "the halts: {h:?}");
+    let events = events.ok_or("the life left no tape")?;
+    let last = last_event(&events);
+    check!(last == Some((kind::FRESH, 1_000)), "the tape's last event is {last:?}, not the fresh point of 1,000");
     Ok(())
 }

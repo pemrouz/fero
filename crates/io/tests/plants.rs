@@ -55,6 +55,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.17", "zombie_extending_a_segment_moves_no_share"),
     ("dir-lease.18", "roll_leaves_a_reader_whole"),
     ("dir-lease.18", "roll_survives_a_power_cut"),
+    ("input-recorder.5", "a_kernel_fault_leaves_its_input_last_on_the_tape"),
     ("journal.1", "rounds_keep_buffers_in_order"),
     ("journal.2", "a_mark_covers_only_rows_written_before_its_flush"),
     ("journal.3", "a_bad_row_with_rows_after_it_taints"),

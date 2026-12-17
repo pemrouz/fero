@@ -18,7 +18,9 @@
 //! journal, and stops after the kernel thread, once it has written every
 //! buffer it was given; before the kernel thread starts, the life writes
 //! `node-<E>`, what its Node is made with, and Node is made from that
-//! record ([`Made`]), so the two cannot differ.
+//! record ([`Made`]), so the two cannot differ. [`panic_hook`] is the
+//! binary's: a panic on any thread but the kernel thread stops the
+//! process.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -90,8 +92,9 @@ impl std::fmt::Debug for Opts {
     }
 }
 
-/// The product's answer to a halt: the refusal's sentence and its code, or
-/// a stop with no name yet, its sentence and status 1.
+/// The product's answer to a halt: the refusal's sentence and its code; a
+/// stop with no name yet, its sentence and status 1; a kernel fault,
+/// `kernel fault: <text>` and an abort (SHELL 2.9, "As built at H7").
 pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
     Box::new(|h: Halt| match h {
         Halt::Refused(r) => r.stop(),
@@ -100,7 +103,35 @@ pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
             let _ = writeln!(std::io::stderr(), "{why}");
             std::process::exit(1)
         }
+        Halt::Fault(text) => {
+            let _ = writeln!(std::io::stderr(), "kernel fault: {text}");
+            std::process::abort()
+        }
     })
+}
+
+/// The kernel thread's name.
+pub const KERNEL_THREAD: &str = "fero-kernel";
+
+/// Whether a panic on the thread named `name` stops the process at once:
+/// on any thread but the kernel thread, whose panics unwind to its catch.
+#[must_use]
+pub fn aborts(name: Option<&str>) -> bool {
+    name != Some(KERNEL_THREAD)
+}
+
+/// Puts in the binary's panic hook (SHELL 2.9, "As built at H7"): every
+/// panic prints as Rust's own hook prints it, and one on any thread but
+/// the kernel thread then aborts the process, with no tape write. A
+/// test's process installs none, since it has panics of its own.
+pub fn panic_hook() {
+    let prior = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        prior(info);
+        if aborts(thread::current().name()) {
+            std::process::abort();
+        }
+    }));
 }
 
 /// A server running.
@@ -251,7 +282,7 @@ impl Server {
             halt: o.halt,
             early: o.early,
         };
-        let kthread = thread::Builder::new().name("fero-kernel".into()).spawn(move || kthread::run(make(), kit))?;
+        let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make(), kit))?;
         bell.bind(kthread.thread().clone());
         bell.wake();
         Ok(Server {

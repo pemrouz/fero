@@ -11,7 +11,7 @@
 //! clean stop leaves its tape whole, its last event a digest of every
 //! input, and `node-<E>`, what its Node was made with (2.9, "As built at
 //! H7"). The rows on one server's threads (`tests/common/srows.rs`,
-//! `dir-lease.7`'s bite) run here with every rule on.
+//! `dir-lease.7`'s bite and H7's) run here with every rule on.
 
 mod common;
 
@@ -340,6 +340,18 @@ fn a_late_wake_holds_up_no_send() {
     assert!(times[4] < Duration::from_millis(8), "a send held up behind its late wake: {times:?}");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
+}
+
+/// The panic hook's choice (2.9, "As built at H7"): a panic on any thread
+/// but the kernel thread stops the process; the kernel thread's unwind to
+/// its catch.
+#[test]
+fn only_the_kernel_threads_panic_unwinds() {
+    use ::io::server::{aborts, KERNEL_THREAD};
+    assert!(!aborts(Some(KERNEL_THREAD)));
+    for other in [Some("fero-tape"), Some("fero-journal"), Some("fero-reader"), Some("main"), None] {
+        assert!(aborts(other), "{other:?}");
+    }
 }
 
 #[test]
