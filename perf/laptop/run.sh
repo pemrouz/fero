@@ -1,0 +1,301 @@
+#!/bin/sh
+# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built"). The owner runs it inside WSL2
+# (Ubuntu 24.04) on the laptop, from a clone of fero on WSL2's own disk; README.md beside it says
+# how, in plain words.
+#
+#   sh perf/laptop/run.sh setup     the tools, once: one sudo apt-get line, the rest into $SP
+#   sh perf/laptop/run.sh part1     the floors, P4 again, the rivals, then the sheet; a second
+#                                   start goes on from the step that stopped
+#   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
+#   sh perf/laptop/run.sh status    the steps done so far
+#   sh perf/laptop/run.sh part2     fero's own pins: not built yet (the rest of H11)
+#
+# SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
+# CLOUD=1 names a dry run on a Linux box that is not the laptop: the Windows half of the idle check
+# is skipped, and the sheet says on every page that its numbers are not the laptop's.
+# SHEET_TO names a folder (a Windows one under /mnt/c is fine) that the packed sheet is copied to.
+set -eu
+LAP=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$LAP/../.." && pwd)
+SP=${SP:-$HOME/fero-laptop}
+OUT=$SP/sheet
+CLOUD=${CLOUD:-0}
+NODE_V=22.24.0
+NODE_SHA=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+RUSTUP_V=1.29.4
+RUSTUP_SHA=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+GO_V=go1.24.7
+DATA_P4=63fea66
+MEMTIER_SHA=d8d87a6d0d7ba70b81aa2adc549d2af63f315be46ac71853dcb72818c7e94262
+RTT_PORT=27411
+LAP_OUT=$OUT
+export SP CLOUD LAP_OUT
+
+say() { printf '== %s\n' "$*" >&2; }
+die() { printf 'stop: %s\n' "$*" >&2; exit 1; }
+
+# The place and the system: WSL2's own disk, Ubuntu 24.04, Windows reachable (5.5, "Where").
+where_ok() {
+  case "$SP$ROOT" in *[[:space:]]*) die "a folder name with a space ($SP, $ROOT): use one without" ;; esac
+  case "$SP" in /mnt/*) die "SP is under /mnt ($SP): it must sit on WSL2's own disk, such as ~/fero-laptop" ;; esac
+  case "$ROOT" in /mnt/*) die "this clone is under /mnt ($ROOT): clone fero inside WSL2's own disk (README.md)" ;; esac
+  [ "$CLOUD" = 1 ] && return 0
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null ||
+    die "this is not WSL2: run it inside WSL2 on the laptop, or with CLOUD=1 for a dry run elsewhere"
+  os=$(. /etc/os-release && echo "$ID $VERSION_ID")
+  [ "$os" = "ubuntu 24.04" ] || die "WSL2 runs $os here; part 1 needs Ubuntu 24.04, whose Redis is the rivals' 7.0.15"
+  command -v typeperf.exe > /dev/null && command -v powershell.exe > /dev/null ||
+    die "typeperf.exe or powershell.exe cannot be found: WSL2's Windows interop is off (README.md)"
+}
+
+# The tools setup put in $SP come first on the path; Windows's own folder last.
+paths() {
+  RUSTUP_HOME=$SP/opt/rustup CARGO_HOME=$SP/opt/cargo GOPATH=$SP/opt/gopath GOTOOLCHAIN=$GO_V+auto GOFLAGS=-modcacherw
+  PATH=$SP/opt/node/bin:$CARGO_HOME/bin:$PATH:/mnt/c/Windows/System32:/mnt/c/Windows/System32/WindowsPowerShell/v1.0
+  if [ -f "$SP/opt/goroot" ]; then PATH=$(cat "$SP/opt/goroot")/bin:$PATH; fi
+  export RUSTUP_HOME CARGO_HOME GOPATH GOTOOLCHAIN GOFLAGS PATH
+}
+
+setup() {
+  where_ok
+  mkdir -p "$SP/opt" "$SP/dl"
+  paths
+  SUDO=sudo
+  [ "$(id -u)" = 0 ] && SUDO=
+  say "Ubuntu's own packages (sudo may ask for your password, once)"
+  $SUDO apt-get update -qq
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    fio redis-server redis-tools openjdk-21-jdk-headless golang-go python3 build-essential \
+    libevent-dev libssl-dev zlib1g git curl ca-certificates xz-utils procps > /dev/null
+  say "the Redis service the package started: stopped and turned off, so no Redis runs outside a run"
+  $SUDO systemctl disable --now redis-server > /dev/null 2>&1 || $SUDO service redis-server stop > /dev/null 2>&1 || true
+  pkill -x redis-server 2> /dev/null || true
+
+  say "Node.js $NODE_V into $SP/opt/node"
+  if [ ! -x "$SP/opt/node/bin/node" ]; then
+    f=node-v$NODE_V-linux-x64.tar.xz
+    curl -sSfL --retry 3 -o "$SP/dl/$f" "https://nodejs.org/dist/v$NODE_V/$f"
+    echo "$NODE_SHA  $SP/dl/$f" | sha256sum -c --quiet -
+    mkdir -p "$SP/opt/node" && tar -xJf "$SP/dl/$f" -C "$SP/opt/node" --strip-components=1
+  fi
+
+  say "Rust: rustup $RUSTUP_V into $SP/opt, then the repo's pinned toolchain"
+  if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+    curl -sSfL --retry 3 -o "$SP/dl/rustup-init" \
+      "https://static.rust-lang.org/rustup/archive/$RUSTUP_V/x86_64-unknown-linux-gnu/rustup-init"
+    echo "$RUSTUP_SHA  $SP/dl/rustup-init" | sha256sum -c --quiet -
+    chmod +x "$SP/dl/rustup-init"
+    "$SP/dl/rustup-init" -y -q --no-modify-path --default-toolchain none --profile minimal > /dev/null
+  fi
+  (cd "$ROOT" && rustup -q toolchain install > /dev/null && rustc --version)
+
+  say "Go $GO_V, by Go's own toolchain download (checked by its checksum database)"
+  go version
+  go env GOROOT > "$SP/opt/goroot"
+  paths
+  [ "$(go env GOVERSION)" = "$GO_V" ] || die "Go is $(go env GOVERSION), not $GO_V"
+
+  say "the rivals' tools, by the design branch's tools-fetch.sh (each download checked)"
+  bash "$LAP/rivals/tools-fetch.sh" etcd nats natscli kafka etcdbench memtier-layer
+  mkdir -p "$SP/opt/memtier/bin"
+  cp "$SP/dl/memtier-image/root/usr/local/bin/memtier_benchmark" "$SP/opt/memtier/bin/memtier_benchmark"
+  echo "$MEMTIER_SHA  $SP/opt/memtier/bin/memtier_benchmark" | sha256sum -c --quiet -
+  "$SP/opt/memtier/bin/memtier_benchmark" --version > /dev/null 2>&1 ||
+    die "memtier does not start: $(ldd "$SP/opt/memtier/bin/memtier_benchmark" | grep 'not found' | tr '\n' ' ')"
+
+  say "data at $DATA_P4, for P4"
+  [ -d "$SP/data-p4/.git" ] || git clone -q https://github.com/pemrouz/data "$SP/data-p4"
+  git -C "$SP/data-p4" checkout -q "$DATA_P4"
+  date -Is > "$SP/opt/setup-done"
+  echo "ok setup: the tools are in $SP/opt; next, sh perf/laptop/run.sh part1"
+}
+
+ready() {
+  where_ok
+  [ -f "$SP/opt/setup-done" ] || die "the tools are not set up: run sh perf/laptop/run.sh setup first"
+  paths
+  mkdir -p "$OUT/done"
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
+}
+
+marked() { [ -f "$OUT/done/$1" ]; }
+mark() { date -Is > "$OUT/done/$1"; }
+idle() { LAP_STEP=$1 python3 -I "$LAP/idle.py" full; }
+log_start() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-start "$1"; }
+log_stop() { LAP_STEP=$1 python3 -I "$LAP/idle.py" log-stop "$1"; }
+stopped() { if [ -f "$OUT/stopped" ]; then cat "$OUT/stopped" >&2; exit 75; fi; }
+# A logger left running by a stop or a Ctrl-C is stopped on the way out.
+cleanup() {
+  for f in "$OUT"/wincpu/*.pid; do
+    [ -f "$f" ] || continue
+    s=${f##*/}
+    log_stop "${s%.pid}"
+  done
+}
+
+# Each start of a part records where it ran (5.5: CPU, Windows and WSL2 builds, Node.js, Rust, commit).
+env_txt() {
+  {
+    echo "=== $(date -Is)"
+    if [ "$CLOUD" = 1 ]; then echo "CLOUD=1: a dry run, not the laptop"; fi
+    dirty=clean
+    [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || dirty="with changes not committed"
+    echo "fero: $(git -C "$ROOT" rev-parse --short HEAD), $dirty"
+    echo "data for P4: $(git -C "$SP/data-p4" rev-parse --short HEAD 2> /dev/null || echo none)"
+    echo "linux: $(uname -sr); $(. /etc/os-release && echo "$PRETTY_NAME")"
+    lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket)' || true
+    free -m | head -2
+    if [ "$CLOUD" != 1 ]; then
+      (cd /mnt/c && echo "windows: $(cmd.exe /c ver | tr -d '\r' | grep .)")
+      echo "windows cpu: $(powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor).Name' | tr -d '\r')"
+      echo "wsl: $(wsl.exe --version 2> /dev/null | tr -d '\0\r' | grep . | tr '\n' ';')"
+      echo "power plan: $(powercfg.exe /getactivescheme | tr -d '\r' | grep .)"
+    fi
+    echo "node: $(node --version)"
+    echo "rust: $(cd "$ROOT" && rustc --version)"
+    echo "go: $(go version)"
+    echo "java: $(java -version 2>&1 | grep -v '^Picked up' | head -1)"
+    echo "fio: $(fio --version)"
+    echo "redis: $(redis-server --version)"
+    echo "python: $(python3 --version)"
+    echo "SP: $SP on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
+  } >> "$OUT/env.txt" 2>&1
+  tail -n 25 "$OUT/env.txt" >&2
+}
+
+# The floors (5.5 part 1 item 1): all nine runs in one sitting, so a stop starts them over.
+floors() {
+  marked floors && return 0
+  d=$OUT/floors
+  rm -rf "$d" "$SP/floors-work"
+  mkdir -p "$d/raw" "$SP/floors-work"
+  cargo build -q --release --manifest-path "$LAP/floors/rtt/Cargo.toml" --target-dir "$SP/target-rtt"
+  rtt=$SP/target-rtt/release/rtt
+  log_start floors
+  for i in 1 2 3; do
+    for job in "fsync-1w-4k --numjobs=1" "fsync-3w-4k --numjobs=3 --group_reporting"; do
+      name=${job%% *}
+      idle floors
+      load=$(cat /proc/loadavg)
+      say "floors round $i: $name, 60 s"
+      # shellcheck disable=SC2086
+      fio --name="$name" --directory="$SP/floors-work" --rw=write --ioengine=sync --size=4G --time_based \
+        --output-format=json --percentile_list=50:90:99:99.9:99.99 --runtime=60 --bs=4k --fdatasync=1 \
+        ${job#* } > "$d/raw/fio-$name.$i.json"
+      rm -f "$SP/floors-work/$name".*
+      python3 -I "$LAP/floors/floors.py" fio "$name" "$i" "$d/raw/fio-$name.$i.json" "$load" >> "$d/fio.jsonl"
+    done
+    idle floors
+    say "floors round $i: the loopback round trip, 1 KiB, 10 s"
+    "$rtt" server $RTT_PORT &
+    srv=$!
+    python3 -I -c 'import socket,sys,time
+for _ in range(100):
+    try: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.1).close(); break
+    except OSError: time.sleep(0.05)' $RTT_PORT
+    sleep 0.2
+    load=$(cat /proc/loadavg)
+    "$rtt" client $RTT_PORT 1024 10 | python3 -I "$LAP/floors/floors.py" rtt "$i" "$load" >> "$d/rtt.jsonl"
+    kill $srv 2> /dev/null || true
+    wait $srv 2> /dev/null || true
+  done
+  log_stop floors
+  python3 -I "$LAP/floors/floors.py" c "$d" >&2
+  rm -rf "$SP/floors-work"
+  mark floors
+}
+
+# P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time.
+p4() {
+  probe=$ROOT/probes/p4-perf/best
+  mkdir -p "$OUT/p4/results"
+  DATA_DIR=$SP/data-p4 WORK=$SP/p4-work HEAVY= TIMING="sh $LAP/idle.sh --quick"
+  export DATA_DIR WORK HEAVY TIMING
+  for s in build check lines reads memory judge; do
+    marked "p4.$s" && continue
+    case $s in lines | reads | memory) idle "p4-$s" ;; esac
+    stopped
+    log_start "p4-$s"
+    say "P4: $s"
+    rc=0
+    LAP_STEP=p4-$s sh "$probe/run.sh" "$s" > "$OUT/p4/$s.out" 2>&1 || rc=$?
+    log_stop "p4-$s"
+    stopped
+    tail -n 5 "$OUT/p4/$s.out" >&2
+    cp -R "$probe/results/." "$OUT/p4/results/"
+    # A P4 miss stops nothing here: judge's verdict is read on the sheet, as the probe sheet wrote it.
+    [ $rc = 0 ] || [ $s = judge ] || die "P4's $s failed (exit $rc): see $OUT/p4/$s.out"
+    mark "p4.$s"
+  done
+  # The clone's own copy of the probe's results goes back to the commit's, so later stamps read clean.
+  git -C "$ROOT" checkout -q -- probes/p4-perf/best/results
+}
+
+# Each rival runs alone: no other server of the rivals, and no fero server.
+alone() {
+  others=$(pgrep -a -x 'redis-server|nats-server|etcd' || true)
+  others="$others$(pgrep -a -f 'kafka\.Kafka|server/main\.ts|/bare( |$)' || true)"
+  [ -z "$others" ] || die "another server is running; stop it and start part 1 again:
+$others"
+}
+
+# The rivals (5.5 part 1 item 3): each experiment's own holds, through its copied run.sh.
+rival() {
+  name=$1
+  shift
+  RES=$OUT/rivals/$name
+  export RES
+  mkdir -p "$RES"
+  for h in "$@" table; do
+    marked "$name.$h" && continue
+    stopped
+    [ "$h" = table ] || alone
+    log_start "$name-$h"
+    say "$name: $h"
+    rc=0
+    LAP_STEP=$name-$h sh "$LAP/rivals/$name/run.sh" "$h" >> "$RES/run.log" 2>&1 || rc=$?
+    log_stop "$name-$h"
+    stopped
+    [ $rc = 0 ] || die "$name's $h failed (exit $rc): see $RES/run.log"
+    mark "$name.$h"
+  done
+}
+
+sheet() {
+  python3 -I "$LAP/sheet.py" "$OUT" > "$OUT/sheet.md"
+  pack=$SP/sheet-$(date +%Y-%m-%d).tar.gz
+  tar -czf "$pack" -C "$SP" sheet
+  if [ -n "${SHEET_TO:-}" ]; then mkdir -p "$SHEET_TO" && cp "$pack" "$SHEET_TO/"; fi
+  echo "ok sheet: $OUT/sheet.md, packed as $pack${SHEET_TO:+, copied to $SHEET_TO}"
+}
+
+step() {
+  case $1 in
+    env) env_txt ;;
+    floors) floors ;;
+    p4) p4 ;;
+    redis) rival redis default aof r3 ;;
+    nats) rival nats core always default ;;
+    kafka) rival kafka build default flush1 ;;
+    etcd) rival etcd build put range ops ;;
+    sheet) sheet ;;
+    *) die "no step $1" ;;
+  esac
+}
+
+case "${1:-}" in
+  setup) setup ;;
+  part1)
+    ready
+    rm -f "$OUT/stopped"
+    for s in env floors p4 redis nats kafka etcd sheet; do step $s; done ;;
+  env | floors | p4 | redis | nats | kafka | etcd | sheet)
+    ready
+    rm -f "$OUT/stopped"
+    step "$1" ;;
+  status)
+    ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
+  part2) die "part 2, fero's own pins, is not built yet: it comes with the rest of H11 (spec/SHELL.md 6)" ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
+esac
