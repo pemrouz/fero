@@ -1,12 +1,13 @@
 //! Each of `io`'s rule markers bites (spec/SHELL.md 5.4, gate 2): with the
-//! rule switched off, the rows of the lease, journal and boot tables that
-//! name it go red, and with every rule on they are green.
+//! rule switched off, the rows of the lease, journal, boot and links tables
+//! that name it go red, and with every rule on they are green.
 //!
 //! The switch is one number for the whole process, so this binary has one
 //! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
 //! prints the rows each id turns red, `LATER`'s ids too. The heavy rows,
 //! the power-cut sweep, run once with every rule on, then only for the ids
-//! that name them (SHELL 2.5, "H3's review fixes").
+//! that name them (SHELL 2.5, "H3's review fixes"); so do the links
+//! table's rows on sockets (SHELL 2.7, "As built at H5").
 
 mod common;
 
@@ -75,6 +76,14 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.17", "a_file_of_another_version_is_refused"),
     ("journal.18", "full_disk_shows_only_at_a_spare"),
     ("journal.18", "segment_is_named_only_at_full_size"),
+    ("links.2", "a_peer_of_another_project_is_refused"),
+    ("links.2", "another_projects_peer_is_closed_unheard"),
+    ("links.3", "a_frame_that_does_not_read_closes_bad_shape"),
+    ("links.4", "a_frame_past_the_cap_closes_before_its_body"),
+    ("links.4", "a_batch_past_its_cap_closes_too_large"),
+    ("links.5", "an_ask_in_a_long_form_goes_on_written_again"),
+    ("links.6", "one_port_on_this_machine_alone"),
+    ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step.
@@ -83,7 +92,8 @@ const PLANTS: &[(&str, &str)] = &[
 const LATER: &[(&str, &str)] = &[("dir-lease.7", "H6")];
 
 /// The rows that are red now, a panic counted as red; the heavy rows (the
-/// power-cut sweep) only when `heavy`.
+/// power-cut sweep, and the links table's rows on sockets) only when
+/// `heavy`.
 fn red(heavy: bool) -> Vec<&'static str> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
@@ -91,7 +101,9 @@ fn red(heavy: bool) -> Vec<&'static str> {
         .iter()
         .chain(common::jrows::JOURNAL_ROWS)
         .chain(common::jrows::BOOT_ROWS)
+        .chain(common::lrows::LINK_ROWS)
         .chain(if heavy { common::jrows::HEAVY_ROWS } else { &[] })
+        .chain(if heavy { common::lrows::SOCKET_ROWS } else { &[] })
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();
@@ -108,7 +120,8 @@ fn each_marker_bites() {
     for &(id, row) in PLANTS.iter().chain(if show { LATER } else { &[] }) {
         rule::switch_off(id);
         // A heavy row runs only for the id that names it.
-        let red = red(common::jrows::HEAVY_ROWS.iter().any(|(name, _)| *name == row));
+        let heavy = common::jrows::HEAVY_ROWS.iter().chain(common::lrows::SOCKET_ROWS).any(|(name, _)| *name == row);
+        let red = red(heavy);
         rule::switch_all_on();
         if show {
             // Shown on request: which rows each id's off form turns red.

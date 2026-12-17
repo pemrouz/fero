@@ -6,6 +6,7 @@
 pub mod fault;
 pub mod jr;
 pub mod jrows;
+pub mod lrows;
 pub mod rows;
 
 use std::fs;
