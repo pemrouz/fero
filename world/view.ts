@@ -444,7 +444,10 @@ const tick = (body: Uint8Array): number => Number(new DataView(body.buffer, body
 
 const answered = (at: At, link: number, a: Answer): Answered => ({ ...at, link, ask: a.ask, code: a.code, version: a.version })
 
-/** A server's journal rows by chain number: the body of each (SHAPES 6.3, 6.6). */
+/** The bytes of an entry row's body before its batch: index, term and type (SHAPES 6.3, since slice 1b's H3). */
+const ENTRY_HEAD = 17
+
+/** A server's journal rows by chain number: the batch of each entry row (SHAPES 6.3, 6.6). */
 const rowsOf = (journal: Uint8Array): Map<number, Uint8Array> => {
   const rows = new Map<number, Uint8Array>()
   for (const seg of segments(journal)) {
@@ -452,7 +455,7 @@ const rowsOf = (journal: Uint8Array): Map<number, Uint8Array> => {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
     for (let at = HEADER + 9; at + 40 <= b.length;) {
       const len = dv.getUint32(at + 4, true)
-      rows.set(Number(dv.getBigUint64(at + 8, true)), b.subarray(at + 40, at + 40 + len))
+      if (b[at] === 1 && len >= ENTRY_HEAD) rows.set(Number(dv.getBigUint64(at + 8, true)), b.subarray(at + 40 + ENTRY_HEAD, at + 40 + len))
       at += 40 + len
     }
   }

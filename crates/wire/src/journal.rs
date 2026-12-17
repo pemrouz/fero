@@ -6,28 +6,31 @@
 //! **A segment.** SHAPES 6.2's header, file kind 2, then the first row's
 //! chain number (`u64`), the "from the reserve" byte (0 or 1), then rows.
 //!
-//! **A row.** A 40-byte head: the kind (`u8`, 1 a batch, 2 a term and vote,
-//! 3 a cut), 3 reserved bytes, the body's length (`u32`), the chain number
-//! (`u64`), the group (18 bytes, SHAPES 2), 2 reserved bytes, then a CRC.
-//! The CRC covers the head's first 36 bytes; for kinds 2 and 3 it covers
-//! the body after them too, whose length is fixed: 24 bytes (term, vote,
-//! commit, each a `u64`) and 16 (the last offset and index kept). A batch's
-//! body is the batch whole, which has its own checksum: this module does not
-//! read it, since finding a damaged batch is the batch checksum's job
+//! **A row.** A 40-byte head: the kind (`u8`, 1 an entry, 2 a term and
+//! vote, 3 a cut), 3 reserved bytes, the body's length (`u32`), the chain
+//! number (`u64`), the group (18 bytes, SHAPES 2), 2 reserved bytes, then a
+//! CRC. The CRC covers the head's first 36 bytes, and more by kind: for
+//! kinds 2 and 3 the body, whose length is fixed: 24 bytes (term, vote,
+//! commit, each a `u64`) and 16 (the last offset and index kept); for kind
+//! 1, an entry (since slice 1b's step H3, spec/SHELL.md 3.1), the entry's
+//! index and term (`u64` each) and its type (`u8`: 0 Raft's own empty
+//! entry, 1 a batch), the body's first 17 bytes. A type 1 entry's body goes
+//! on with the batch whole, which has its own checksum: this module does
+//! not read it, since finding a damaged batch is the batch checksum's job
 //! (`batch-checksum`), not the row's.
 //!
 //! **The reader.** Strict: each row's chain number is one more than the row
 //! before it, from the segment's first. Bytes that end inside a row's head
 //! or body, at the very end, are a torn last row: [`read`] cuts them and
-//! counts them, as boot does (`journal.5`). A kind 1 row's head checksum is
-//! checked before its body is taken, so a length gone wrong in a whole row
-//! is refused, never read as a torn end.
+//! counts them, as boot does (`journal.5`). A row's head checksum is
+//! checked before the rest of its body is taken, so a length gone wrong in
+//! a whole row is refused, never read as a torn end.
 
 use alloc::vec::Vec;
 
 use crate::crc::crc32;
 use crate::file::{self, Header};
-use crate::num::{len32, len64, put_u16, put_u32, put_u64};
+use crate::num::{ix, len32, len64, put_u16, put_u32, put_u64};
 use crate::tape::Group;
 use crate::{Reader, Refused};
 
@@ -43,8 +46,9 @@ pub const ROW_HEAD: u32 = 40;
 
 /// SHAPES 11.5: the row kinds.
 pub mod kind {
-    /// A batch (SHAPES 5.3).
-    pub const BATCH: u8 = 1;
+    /// An entry: its index, its term and its type, then for type 1 a batch
+    /// (SHAPES 6.3 field 8, 5.3).
+    pub const ENTRY: u8 = 1;
     /// A term and vote (SHAPES 6.4).
     pub const TERM_VOTE: u8 = 2;
     /// A cut (SHAPES 6.5).
@@ -56,6 +60,30 @@ pub const TERM_VOTE_LEN: u32 = 24;
 
 /// The body's length of a cut row: the last offset and the last index kept.
 pub const CUT_LEN: u32 = 16;
+
+/// The first bytes of an entry row's body, under the row's checksum: the
+/// index, the term and the type.
+pub const ENTRY_HEAD: u32 = 17;
+
+/// SHAPES 6.3 field 8: an entry's type.
+pub mod entry {
+    /// Raft's own empty entry, which holds no batch.
+    pub const EMPTY: u8 = 0;
+    /// A batch, whole, after the type.
+    pub const BATCH: u8 = 1;
+}
+
+/// An entry row's body, read: its index, its term, and its batch, none for
+/// Raft's own empty entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    /// The entry's Raft index.
+    pub index: u64,
+    /// Its Raft term.
+    pub term: u64,
+    /// Its batch, whole; `None` for type 0.
+    pub batch: Option<&'a [u8]>,
+}
 
 /// A segment's head: its file header, the first row's chain number, and
 /// whether it was opened from the reserve.
@@ -82,6 +110,25 @@ pub struct Row<'a> {
     pub body: &'a [u8],
 }
 
+impl<'a> Row<'a> {
+    /// An entry row's index, term and batch, read from its body; `None` for
+    /// a row of another kind, or a body [`Reader::journal_row`] would refuse.
+    #[must_use]
+    pub fn entry(&self) -> Option<Entry<'a>> {
+        if self.kind != kind::ENTRY {
+            return None;
+        }
+        let (fields, batch) = self.body.split_at_checked(ix(ENTRY_HEAD))?;
+        let index = u64::from_le_bytes(fields.get(..8)?.try_into().ok()?);
+        let term = u64::from_le_bytes(fields.get(8..16)?.try_into().ok()?);
+        match (fields.get(16), batch.is_empty()) {
+            (Some(&entry::EMPTY), true) => Some(Entry { index, term, batch: None }),
+            (Some(&entry::BATCH), false) => Some(Entry { index, term, batch: Some(batch) }),
+            _ => None,
+        }
+    }
+}
+
 /// Why journal bytes were refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bad {
@@ -103,8 +150,12 @@ pub enum Bad {
     Kind,
     /// A row whose reserved bytes are not zero.
     RowReserved,
-    /// A term and vote, or a cut, whose body is not its fixed length.
+    /// A term and vote, or a cut, whose body is not its fixed length; an
+    /// entry shorter than its index, term and type, of type 0 with more, or
+    /// of type 1 with no batch.
     BodyLength,
+    /// An entry whose type is not 0 or 1.
+    EntryType,
     /// A row whose checksum is not the CRC of what it covers.
     RowCrc,
     /// A chain number that is not one more than the row before it, or a
@@ -140,24 +191,59 @@ pub fn put_segment(out: &mut Vec<u8>, s: &Segment) {
 }
 
 /// Appends one row: its head, with the checksum over what SHAPES 6.3 says,
-/// then its body.
+/// then its body. An entry's body is its index, term and type, then its
+/// batch ([`put_entry`] writes one from its parts).
 ///
 /// # Panics
 /// When the body is 2^32 bytes or more, which a `u32` length cannot hold.
 pub fn put_row(out: &mut Vec<u8>, r: &Row<'_>) {
     let len = len32(r.body).expect("a journal row's body is below 2^32 bytes");
-    let mut head = Vec::with_capacity(40);
-    head.push(r.kind);
-    head.extend_from_slice(&[0, 0, 0]);
-    put_u32(&mut head, len);
-    put_u64(&mut head, r.chain);
-    head.extend_from_slice(&r.group.resource);
-    put_u16(&mut head, r.group.group);
-    head.extend_from_slice(&[0, 0]);
-    let crc = if r.kind == kind::BATCH { crc32(&head) } else { crc_over(&head, r.body) };
-    out.extend_from_slice(&head);
-    put_u32(out, crc);
+    let covered = if r.kind == kind::ENTRY { r.body.get(..ix(ENTRY_HEAD)).unwrap_or(r.body) } else { r.body };
+    put_head(out, r.kind, len, r.chain, &r.group, covered);
     out.extend_from_slice(r.body);
+}
+
+/// Appends an entry row from its parts, with no body made first: the
+/// index, the term, the type (1 with a batch, 0 with none), then the batch.
+///
+/// # Panics
+/// When the batch is 2^32 - 17 bytes or more.
+pub fn put_entry(out: &mut Vec<u8>, chain: u64, group: &Group, e: &Entry<'_>) {
+    let batch = e.batch.unwrap_or_default();
+    let len = len32(batch).and_then(|n| n.checked_add(ENTRY_HEAD)).expect("a journal row's body is below 2^32 bytes");
+    let mut fields = [0u8; 17];
+    fields[..8].copy_from_slice(&e.index.to_le_bytes());
+    fields[8..16].copy_from_slice(&e.term.to_le_bytes());
+    fields[16] = if e.batch.is_some() { entry::BATCH } else { entry::EMPTY };
+    put_head(out, kind::ENTRY, len, chain, group, &fields);
+    out.extend_from_slice(&fields);
+    out.extend_from_slice(batch);
+}
+
+/// Appends a row's head: fields 1 to 6, then the checksum over them and
+/// `covered`, the part of the body the kind puts under it.
+fn put_head(out: &mut Vec<u8>, k: u8, len: u32, chain: u64, group: &Group, covered: &[u8]) {
+    let from = out.len();
+    out.push(k);
+    out.extend_from_slice(&[0, 0, 0]);
+    put_u32(out, len);
+    put_u64(out, chain);
+    out.extend_from_slice(&group.resource);
+    put_u16(out, group.group);
+    out.extend_from_slice(&[0, 0]);
+    let crc = out.get(from..).map_or(0, |head| crc_over(head, covered));
+    put_u32(out, crc);
+}
+
+/// The index of the last record a batch holds: SHAPES 5.3's base offset
+/// (field 5) plus its count (field 8), less one; `None` for bytes too
+/// short to hold them or a count of 0. A journal's cut row names the last
+/// offset it keeps by it (SHAPES 6.5 field 1). The checksum is not read.
+#[must_use]
+pub fn last_offset(batch: &[u8]) -> Option<u64> {
+    let base = u64::from_le_bytes(batch.get(30..38)?.try_into().ok()?);
+    let count = u32::from_le_bytes(batch.get(47..51)?.try_into().ok()?);
+    base.checked_add(u64::from(count))?.checked_sub(1).filter(|_| count > 0)
 }
 
 /// The CRC of `head` then `body`, as one run of bytes.
@@ -204,23 +290,36 @@ impl<'a> Reader<'a> {
         let reserved2 = h.take(2)?;
         let covered = h.since(Reader::new(head));
         let crc = h.u32()?;
-        if !(kind::BATCH..=kind::CUT).contains(&k) {
+        if !(kind::ENTRY..=kind::CUT).contains(&k) {
             return Err(Bad::Kind);
         }
         if reserved != [0, 0, 0] || reserved2 != [0, 0] {
             return Err(Bad::RowReserved);
         }
-        if k == kind::BATCH {
-            if crc32(covered) != crc {
-                return Err(Bad::RowCrc);
-            }
-        } else if len != if k == kind::TERM_VOTE { TERM_VOTE_LEN } else { CUT_LEN } {
+        let fixed = match k {
+            kind::ENTRY if len < ENTRY_HEAD => return Err(Bad::BodyLength),
+            kind::ENTRY => ENTRY_HEAD,
+            kind::TERM_VOTE => TERM_VOTE_LEN,
+            _ => CUT_LEN,
+        };
+        if k != kind::ENTRY && len != fixed {
             return Err(Bad::BodyLength);
         }
-        let body = r.take(u64::from(len))?;
-        if k != kind::BATCH && crc_over(covered, body) != crc {
+        let at_body = r;
+        let under = r.take(u64::from(fixed))?;
+        if crc_over(covered, under) != crc {
             return Err(Bad::RowCrc);
         }
+        if k == kind::ENTRY {
+            match under.get(16) {
+                Some(&entry::EMPTY) if len != ENTRY_HEAD => return Err(Bad::BodyLength),
+                Some(&entry::BATCH) if len == ENTRY_HEAD => return Err(Bad::BodyLength),
+                Some(&entry::EMPTY | &entry::BATCH) => {}
+                _ => return Err(Bad::EntryType),
+            }
+        }
+        r.take(u64::from(len.saturating_sub(fixed)))?;
+        let body = r.since(at_body);
         let mut id = [0u8; 16];
         id.copy_from_slice(resource);
         *self = r;

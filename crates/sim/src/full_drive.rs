@@ -389,7 +389,7 @@ impl Copy {
         let tail = self.disk.entries_from(self.applied + 1);
         let mut first = 0;
         for e in tail.iter().filter(|e| !e.data.is_empty()) {
-            let chain = journal.put(self.resource, self.group, e.index, &e.data);
+            let chain = journal.put(self.resource, self.group, (e.index, e.term), &e.data);
             if first == 0 {
                 first = chain;
             }
@@ -433,7 +433,7 @@ impl Copy {
                 }
                 for e in &rd.entries {
                     if let Some(d) = e.data.as_deref().filter(|d| !d.is_empty()) {
-                        let _ = journal.put(self.resource, self.group, e.get_index(), d);
+                        let _ = journal.put(self.resource, self.group, (e.get_index(), e.get_term()), d);
                     }
                 }
                 self.disk.0.borrow_mut().append(&rd.entries).expect("the entries are saved");

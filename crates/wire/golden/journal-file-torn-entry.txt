@@ -1,0 +1,32 @@
+= {"form":"journal","segment":{"header":{"epoch":"3","member":"0102030405060708090a0b0c0d0e0f10"},"first":"7","reserve":false},"rows":[{"kind":"1","chain":"7","group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"body":"0500000000000000030000000000000001deadbeef"}],"torn":"01000000150000000800000000000000101112131415161718191a1b1c1d1e1f010000002b2298ad06000000000000000300"}
+f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
+02                       # SHAPES 6.2 field 2 file kind: 2, a journal segment (11.4)
+01 00                    # SHAPES 6.2 field 3 format version: u16, 1
+00                       # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00  # SHAPES 6.2 field 5 lease epoch: u64, 3; under a world, the life
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 6.2 field 6 member id: 16 bytes; under a world, the world's id for the server
+d2 64 0d 3b              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3b0d64d2
+07 00 00 00 00 00 00 00  # SHAPES 6.6 field 2 first chain number: u64, 7
+00                       # SHAPES 6.6 field 3 from the reserve: u8, 0
+01                       # SHAPES 6.3 field 1 kind: 1, an entry (11.5)
+00 00 00                 # SHAPES 6.3 field 2 reserved: zero
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
+07 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 7
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+6e fd e4 3e              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the entry's index, term and type, 0x3ee4fd6e
+05 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its index, u64, 5
+03 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its term, u64, 3
+01                       # SHAPES 6.3 field 8 body, an entry: its type, u8, 1, a batch
+de ad be ef              # SHAPES 6.3 field 8 body, an entry: the batch (5.3), whole; its own checksum is the batch's, not read here
+01                       # SHAPES 6.3 field 1 kind: 1, an entry (11.5)
+00 00 00                 # SHAPES 6.3 field 2 reserved: zero
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
+08 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 8
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+2b 22 98 ad              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the entry's index, term and type, 0xad98222b
+06 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its index, u64, 6
+03 00                    # SHAPES 6.3 field 8 body, an entry: its term, 2 of its 8 bytes, then the file ends: a torn last row, cut on read

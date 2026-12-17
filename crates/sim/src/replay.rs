@@ -161,8 +161,9 @@ enum View<'v> {
     Sent(&'v mut Vec<u8>),
 }
 
-/// The journal's rows, one segment a life, by chain number. Their bodies
-/// are not read: a fault seed holds a bad batch on purpose.
+/// The journal's rows, one segment a life, by chain number: each an entry
+/// row's batch, empty for an entry with none. The batches are not read: a
+/// fault seed holds a bad batch on purpose.
 fn read_rows(journal: &[u8]) -> Result<Rows<'_>, String> {
     let mut r = Reader::new(journal);
     let mut rows = Vec::new();
@@ -172,7 +173,10 @@ fn read_rows(journal: &[u8]) -> Result<Rows<'_>, String> {
         while r.rest().first().is_some_and(|&b| b != MAGIC[0]) {
             let at = len64(journal) - r.left();
             let row = r.journal_row().map_err(|b| format!("the journal's row at byte {at} does not read: {b:?}"))?;
-            rows.push(row.body);
+            let Some(e) = row.entry() else {
+                return Err(format!("the journal's row at byte {at} is of kind {}, not an entry", row.kind));
+            };
+            rows.push(e.batch.unwrap_or_default());
         }
     }
     Ok(rows)
@@ -427,7 +431,7 @@ mod tests {
     use kernel::flow::Dials;
     use std::panic::catch_unwind;
     use wire::file::{Header, HEADER};
-    use wire::journal::{kind, put_row, put_segment, Row, Segment};
+    use wire::journal::{kind, put_entry, put_segment, Entry, Segment};
     use wire::tape::{put_event, put_header, Event, Group};
 
     /// One server's trace: its tapes, life 1 first, and its journal.
@@ -625,9 +629,10 @@ mod tests {
                     r.journal_segment().expect("a segment");
                     while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
                         let row = r.journal_row().expect("a row");
-                        if row.kind == kind::BATCH {
+                        if let Some(batch) = row.entry().and_then(|e| e.batch) {
+                            assert_eq!(row.kind, kind::ENTRY);
                             assert!(
-                                proposed.iter().any(|p| p == row.body),
+                                proposed.iter().any(|p| p == batch),
                                 "seed {seed} server {s}: chain {} was proposed",
                                 row.chain
                             );
@@ -807,7 +812,7 @@ mod tests {
             &mut j,
             &Segment { header: Header { epoch: 1, member: crate::full::member_id(0) }, first: 1, reserve: false },
         );
-        put_row(&mut j, &Row { kind: kind::BATCH, chain: 1, group: Group { resource: [1; 16], group: 0 }, body: &[] });
+        put_entry(&mut j, 1, &Group { resource: [1; 16], group: 0 }, &Entry { index: 5, term: 1, batch: None });
         let past = tape_of(&[Event::Past { link: 0, sub: 1, index: 5, entry: (1, 1).into() }]);
         let (r, _) = replay(&o, 1, &[past], &j);
         assert_eq!(r, Ok(Err("life 1: differs at input 1 (event 0, kind 21): its record".to_string())));

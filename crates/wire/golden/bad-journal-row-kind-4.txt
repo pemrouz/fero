@@ -1,10 +1,10 @@
 = {"form":"journal-row","refused":"Kind"}
 04                       # SHAPES 6.3 field 1 kind: 4, which SHAPES 11.5 does not give; refused
 00 00 00                 # SHAPES 6.3 field 2 reserved: zero
-04 00 00 00              # SHAPES 6.3 field 3 body length: u32, 4
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
 07 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 7
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
 01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
 00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
-dd 13 33 f1              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0xf13313dd
-de ad be ef              # SHAPES 6.3 field 8 body: 4 bytes
+9e 78 b0 1d              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0x1db0789e
+05 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 01 de ad be ef  # SHAPES 6.3 field 8 body: 21 bytes

@@ -13,12 +13,14 @@
 //! has a case here, and every case a file.
 //!
 //! **The rest**: a torn last row is cut at every byte, and a whole wrong row
-//! refused where it is; each kind written and read back.
+//! refused where it is; each kind written and read back; an entry row (since
+//! slice 1b's H3, spec/SHELL.md 3.1) read into its parts and written from
+//! them.
 
 use std::fs;
 use std::path::Path;
 
-use wire::journal::{self, kind, put_row, put_segment, Bad, Refusal, Row, Segment};
+use wire::journal::{self, kind, put_entry, put_row, put_segment, Bad, Entry, Refusal, Row, Segment};
 use wire::tape::{Group, Header};
 use wire::{Reader, Refused};
 
@@ -46,19 +48,25 @@ const SEG: Segment = Segment { header: Header { epoch: 3, member: MEMBER }, firs
 
 /// A batch's bytes, which a row holds whole and does not read.
 const BATCH: &[u8] = &[0xde, 0xad, 0xbe, 0xef];
+/// An entry's body: index 5, term 3, type 1, then `BATCH`.
+const ENTRY: &[u8] = &[5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0xde, 0xad, 0xbe, 0xef];
+/// Raft's own empty entry: index 5, term 3, type 0.
+const EMPTY: &[u8] = &[5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
 /// A term and vote's body: term 5, vote 2, commit 9.
 const TV: &[u8] = &[5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0];
 /// A cut's body: the last offset kept 12, the last index kept 4.
 const CUT: &[u8] = &[12, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0];
 
-const R7: Row<'static> = Row { kind: kind::BATCH, chain: 7, group: G, body: BATCH };
+const R7: Row<'static> = Row { kind: kind::ENTRY, chain: 7, group: G, body: ENTRY };
+const R7E: Row<'static> = Row { kind: kind::ENTRY, chain: 7, group: G, body: EMPTY };
 const R8: Row<'static> = Row { kind: kind::TERM_VOTE, chain: 8, group: G, body: TV };
 const R9: Row<'static> = Row { kind: kind::CUT, chain: 9, group: G, body: CUT };
 
 const CASES: &[(&str, Case)] = &[
     ("journal-segment", Case::Segment(SEG)),
     ("journal-segment-reserve", Case::Segment(Segment { reserve: true, ..SEG })),
-    ("journal-row-batch", Case::Row(R7)),
+    ("journal-row-entry", Case::Row(R7)),
+    ("journal-row-entry-empty", Case::Row(R7E)),
     ("journal-row-term-vote", Case::Row(R8)),
     ("journal-row-cut", Case::Row(R9)),
     ("journal-file", Case::File(SEG, &[R7, R8, R9], &[])),
@@ -78,6 +86,18 @@ const CASES: &[(&str, Case)] = &[
             ],
         ),
     ),
+    (
+        "journal-file-torn-entry",
+        Case::File(
+            SEG,
+            &[R7],
+            &[
+                1, 0, 0, 0, 21, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+                0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 1, 0, 0, 0, 0x2b, 0x22, 0x98, 0xad, 6, 0, 0, 0, 0, 0, 0, 0,
+                3, 0,
+            ],
+        ),
+    ),
     ("bad-journal-segment-file-kind", BadSegment(Bad::FileKind)),
     ("bad-journal-segment-reserve-2", BadSegment(Bad::Reserve)),
     ("bad-journal-segment-first-0", BadSegment(Bad::Chain)),
@@ -89,9 +109,14 @@ const CASES: &[(&str, Case)] = &[
     ("bad-journal-row-term-vote-body", BadRow(Bad::RowCrc)),
     ("bad-journal-row-cut-length", BadRow(Bad::BodyLength)),
     ("bad-journal-row-crc-length", BadRow(Bad::RowCrc)),
-    ("bad-journal-file-chain", BadFile(89, Bad::Chain)),
+    ("bad-journal-row-entry-index", BadRow(Bad::RowCrc)),
+    ("bad-journal-row-entry-type-2", BadRow(Bad::EntryType)),
+    ("bad-journal-row-entry-short", BadRow(Bad::BodyLength)),
+    ("bad-journal-row-entry-empty-with-batch", BadRow(Bad::BodyLength)),
+    ("bad-journal-row-entry-batch-none", BadRow(Bad::BodyLength)),
+    ("bad-journal-file-chain", BadFile(106, Bad::Chain)),
     ("bad-journal-file-first", BadFile(45, Bad::Chain)),
-    ("bad-journal-file-middle", BadFile(89, Bad::Kind)),
+    ("bad-journal-file-middle", BadFile(106, Bad::Kind)),
 ];
 
 /// The meaning of a case, as the golden files' first line says it.
@@ -302,11 +327,51 @@ fn a_term_and_vote_or_a_cut_has_its_body_under_its_checksum() {
         b[at] ^= 0x80;
         assert_eq!(journal::read(&b), Err(Refusal { at: ends[row], why: Bad::RowCrc }), "row {row}");
     }
-    // A batch's body is not under the row's checksum: its damage is the batch's to find.
+    // An entry's index, term and type are under the row's checksum.
+    for k in 0..17 {
+        let mut b = bytes.clone();
+        let at = usize::try_from(ends[0] + 40 + k).unwrap();
+        b[at] ^= 0x80;
+        assert_eq!(journal::read(&b), Err(Refusal { at: ends[0], why: Bad::RowCrc }), "entry byte {k}");
+    }
+    // A batch is not: its damage is the batch's to find.
     let mut b = bytes.clone();
-    let at = usize::try_from(ends[0] + 40).unwrap();
+    let at = usize::try_from(ends[0] + 40 + 17).unwrap();
     b[at] ^= 0x80;
     assert_eq!(journal::read(&b).map(|r| r.count), Ok(3));
+}
+
+#[test]
+fn an_entry_row_reads_into_its_parts_and_writes_from_them() {
+    assert_eq!(R7.entry(), Some(Entry { index: 5, term: 3, batch: Some(BATCH) }));
+    assert_eq!(R7E.entry(), Some(Entry { index: 5, term: 3, batch: None }));
+    assert_eq!(R8.entry(), None, "a term and vote is no entry");
+    for (row, e) in
+        [(R7, Entry { index: 5, term: 3, batch: Some(BATCH) }), (R7E, Entry { index: 5, term: 3, batch: None })]
+    {
+        let (mut by_parts, mut whole) = (Vec::new(), Vec::new());
+        put_entry(&mut by_parts, row.chain, &row.group, &e);
+        put_row(&mut whole, &row);
+        assert_eq!(by_parts, whole, "{e:?}");
+        assert_eq!(Reader::new(&by_parts).journal_row().map(|r| r.entry()), Ok(Some(e)));
+    }
+    // A body a reader refuses has no parts.
+    for body in [&ENTRY[..16], &[EMPTY, BATCH].concat()[..], &ENTRY[..17]] {
+        let leak: &'static [u8] = Box::leak(body.to_vec().into_boxed_slice());
+        assert_eq!(Row { body: leak, ..R7 }.entry(), None, "{body:?}");
+    }
+}
+
+#[test]
+fn a_batch_s_last_offset_is_its_base_and_count_less_one() {
+    // SHAPES 5.3: length 4, group 18, term 8, base offset 8 at byte 30, time 8, kind 1, count 4 at byte 47.
+    let mut b = vec![0u8; 55];
+    b[30..38].copy_from_slice(&40u64.to_le_bytes());
+    b[47..51].copy_from_slice(&3u32.to_le_bytes());
+    assert_eq!(journal::last_offset(&b), Some(42));
+    b[47..51].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(journal::last_offset(&b), None, "no record");
+    assert_eq!(journal::last_offset(&b[..50]), None, "too short");
 }
 
 #[test]

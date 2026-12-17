@@ -1,0 +1,13 @@
+= {"form":"journal-row","refused":"BodyLength"}
+01                       # SHAPES 6.3 field 1 kind: 1, an entry (11.5)
+00 00 00                 # SHAPES 6.3 field 2 reserved: zero
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
+07 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 7
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+f8 cd e3 49              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the entry's index, term and type, 0x49e3cdf8
+05 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its index, u64, 5
+03 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its term, u64, 3
+00                       # SHAPES 6.3 field 8 body, an entry: its type, u8, 0, Raft's own empty entry
+de ad be ef              # SHAPES 6.3 field 8 body, an entry: 4 bytes after a type 0, which holds no batch; refused

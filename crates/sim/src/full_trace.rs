@@ -28,7 +28,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use wire::file::MAGIC;
-use wire::journal::kind as row_kind;
 use wire::tape::{self, Event, Fnv, Group, Pointer, VERB_END, VERB_SUB};
 use wire::{Keys, Reader};
 
@@ -98,13 +97,14 @@ fn read_journal(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<Kept
             let at = len64(journal) - r.left();
             let row = r.journal_row().map_err(|b| format!("life {life}: the journal's row at byte {at}: {b:?}"))?;
             let chain = len64(&rows) + 1;
-            if row.chain != chain || row.kind != row_kind::BATCH {
+            let batch = row.entry().and_then(|e| e.batch).filter(|_| row.chain == chain);
+            let Some(batch) = batch else {
                 return Err(format!(
-                    "life {life}: the journal's row at byte {at} is chain {} of kind {}, not chain {chain} of kind 1",
+                    "life {life}: the journal's row at byte {at} is chain {} of kind {}, not chain {chain}'s entry with a batch",
                     row.chain, row.kind
                 ));
-            }
-            let b = wire::batch::read(row.body, &mut keys)
+            };
+            let b = wire::batch::read(batch, &mut keys)
                 .map_err(|e| format!("life {life}: chain {chain}'s batch does not read: {e:?}"))?;
             if b.head().resource != row.group.resource || b.head().group != row.group.group {
                 return Err(format!("life {life}: chain {chain}'s batch names another group than its row"));

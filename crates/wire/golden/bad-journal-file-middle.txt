@@ -1,4 +1,4 @@
-= {"form":"journal","refused":"Kind","at":"89"}
+= {"form":"journal","refused":"Kind","at":"106"}
 f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
 02                       # SHAPES 6.2 field 2 file kind: 2, a journal segment (11.4)
 01 00                    # SHAPES 6.2 field 3 format version: u16, 1
@@ -8,30 +8,36 @@ f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
 d2 64 0d 3b              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3b0d64d2
 07 00 00 00 00 00 00 00  # SHAPES 6.6 field 2 first chain number: u64, 7
 00                       # SHAPES 6.6 field 3 from the reserve: u8, 0
-01                       # SHAPES 6.3 field 1 kind: 1, a batch (11.5)
+01                       # SHAPES 6.3 field 1 kind: 1, an entry (11.5)
 00 00 00                 # SHAPES 6.3 field 2 reserved: zero
-04 00 00 00              # SHAPES 6.3 field 3 body length: u32, 4
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
 07 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 7
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
 01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
 00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
-df 9f 13 5c              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0x5c139fdf
-de ad be ef              # SHAPES 6.3 field 8 body: a batch (5.3), whole; its own checksum is the batch's, not read here
+6e fd e4 3e              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the entry's index, term and type, 0x3ee4fd6e
+05 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its index, u64, 5
+03 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its term, u64, 3
+01                       # SHAPES 6.3 field 8 body, an entry: its type, u8, 1, a batch
+de ad be ef              # SHAPES 6.3 field 8 body, an entry: the batch (5.3), whole; its own checksum is the batch's, not read here
 00                       # SHAPES 6.3 field 1 kind: 0, which SHAPES 11.5 does not give; refused
 00 00 00                 # SHAPES 6.3 field 2 reserved: zero
-04 00 00 00              # SHAPES 6.3 field 3 body length: u32, 4
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
 08 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 8
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
 01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
 00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
-f1 50 c5 c0              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0xc0c550f1
-de ad be ef              # SHAPES 6.3 field 8 body: 4 bytes
-01                       # SHAPES 6.3 field 1 kind: 1, a batch (11.5)
+b2 3b 46 2c              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0x2c463bb2
+05 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 01 de ad be ef  # SHAPES 6.3 field 8 body: 21 bytes
+01                       # SHAPES 6.3 field 1 kind: 1, an entry (11.5)
 00 00 00                 # SHAPES 6.3 field 2 reserved: zero
-04 00 00 00              # SHAPES 6.3 field 3 body length: u32, 4
+15 00 00 00              # SHAPES 6.3 field 3 body length: u32, 21
 09 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 9
 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
 01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
 00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
-79 79 00 54              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6, 0x54007979
-de ad be ef              # SHAPES 6.3 field 8 body: a batch (5.3), whole; its own checksum is the batch's, not read here
+e3 51 94 5d              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the entry's index, term and type, 0x5d9451e3
+05 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its index, u64, 5
+03 00 00 00 00 00 00 00  # SHAPES 6.3 field 8 body, an entry: its term, u64, 3
+01                       # SHAPES 6.3 field 8 body, an entry: its type, u8, 1, a batch
+de ad be ef              # SHAPES 6.3 field 8 body, an entry: the batch (5.3), whole; its own checksum is the batch's, not read here
