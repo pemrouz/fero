@@ -986,6 +986,8 @@ impl Node {
         // step's end steps what the copies said.
         let mut said = core::mem::take(&mut d.heard);
         said.extend(d.said.drain(before..));
+        #[cfg(feature = "tally")]
+        d.taken(&said);
         for ((resource, group), s) in &said {
             self.said(resource, *group, s, out);
         }
@@ -1019,6 +1021,8 @@ impl Node {
             // so both keep their room (CP1's cuts).
             let mut said = core::mem::take(&mut d.heard);
             core::mem::swap(&mut said, &mut d.said);
+            #[cfg(feature = "tally")]
+            d.taken(&said);
             let quiet = said.is_empty() && !d.applied();
             for ((resource, group), s) in &said {
                 self.said(resource, *group, s, out);

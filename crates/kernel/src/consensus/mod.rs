@@ -306,6 +306,21 @@ pub(crate) enum Said {
     Read { index: u64, point: u64 },
 }
 
+/// With the tally, under `Inside`: one thing a step of Node did, in the
+/// order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
+/// 5.1, "Finishing H4c"). Kept only once the world asks
+/// ([`crate::Node::keep_done`]).
+#[cfg(feature = "tally")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    /// Node sealed a batch of the group and handed it to its copy.
+    Sealed { group: ([u8; 16], u16), batch: Vec<u8> },
+    /// Node applied the group's entry at `index`.
+    Applied { group: ([u8; 16], u16), index: u64 },
+    /// Node took the copy's gain of the lead in `term`.
+    Gained { group: ([u8; 16], u16), term: u64 },
+}
+
 /// One copy of one group.
 #[derive(Debug)]
 struct Copy {
@@ -415,6 +430,9 @@ pub(crate) struct Drive {
     pub(crate) before: u64,
     #[cfg(feature = "tally")]
     pub(crate) fell: u64,
+    /// With the tally: what the steps did in order, once the world asks.
+    #[cfg(feature = "tally")]
+    pub(crate) done: Option<Vec<Done>>,
 }
 
 /// FNV-1a 64 over `bytes`, from `h`.
@@ -468,6 +486,8 @@ impl Drive {
             before: 0,
             #[cfg(feature = "tally")]
             fell: 0,
+            #[cfg(feature = "tally")]
+            done: None,
         }
     }
 
@@ -520,6 +540,21 @@ impl Drive {
     pub(crate) fn sample_end(&mut self) {
         if self.lists() < self.before {
             self.fell += 1;
+        }
+    }
+
+    /// With the tally: Node took `said` from the copies and steps it now,
+    /// in this order; each apply and each gain in it is kept, once the
+    /// world asks.
+    #[cfg(feature = "tally")]
+    pub(crate) fn taken(&mut self, said: &[(Key, Said)]) {
+        let Some(done) = &mut self.done else { return };
+        for (key, s) in said {
+            match s {
+                Said::Apply(e) => done.push(Done::Applied { group: *key, index: e.index }),
+                Said::Gained { term, .. } => done.push(Done::Gained { group: *key, term: *term }),
+                _ => {}
+            }
         }
     }
 
@@ -868,6 +903,10 @@ impl Drive {
     /// Node hears as `Dropped` with Raft's transfer target and the tail
     /// past the applied index.
     pub(crate) fn propose(&mut self, key: Key, batch: Vec<u8>) {
+        #[cfg(feature = "tally")]
+        if let Some(done) = &mut self.done {
+            done.push(Done::Sealed { group: key, batch: batch.clone() });
+        }
         let Some(c) = self.copies.get_mut(&key) else { return };
         match c.node.propose(Some(batch)) {
             Ok(()) => c.proposed = true,
@@ -1140,6 +1179,28 @@ impl Drive {
         for r in m.responses {
             self.held.push_back(Held { mark, key, m: r });
         }
+    }
+}
+
+/// With the tally, under `Inside`: what Node's steps did in their order,
+/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1, "Finishing
+/// H4c").
+#[cfg(feature = "tally")]
+impl crate::Node {
+    /// From now on, this life keeps what each step does, in order, for
+    /// [`crate::Node::take_done`]. Without it nothing is kept, so a
+    /// server's room is as it was.
+    pub fn keep_done(&mut self) {
+        if let Some(d) = self.drive.as_mut() {
+            d.done.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// What the steps did since the last take, in the order Node did it:
+    /// each batch sealed, each entry applied and each gain taken. Empty
+    /// unless [`crate::Node::keep_done`] was asked.
+    pub fn take_done(&mut self) -> Vec<Done> {
+        self.drive.as_mut().and_then(|d| d.done.as_mut()).map(core::mem::take).unwrap_or_default()
     }
 }
 

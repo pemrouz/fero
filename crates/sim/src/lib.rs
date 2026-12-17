@@ -24,9 +24,10 @@
 //!   [`kernel_events`] (the kernel's event tables, which drive it alone).
 //! - the full-stack world (server/DESIGN.md 2.1, S4): [`full`] (the world:
 //!   each server's Node with its groups and `flow`, the network of links
-//!   that carries Node's frames, the configurations), [`full_drive`] (its
-//!   Raft drive), [`full_journal`] (the stand-in journal, in SHAPES's
-//!   bytes since R4), [`full_monitor`] (its monitors), [`full_trace`]
+//!   that carries Node's frames, the configurations), [`full_disk`] (its
+//!   disk, under Node's Raft since H4c), [`full_journal`] (the stand-in
+//!   journal, in SHAPES's bytes since R4), [`full_monitor`] (its monitors,
+//!   with [`full_lapse`], `after-lapse`'s Node half), [`full_trace`]
 //!   (`tape-read`, the check of a seed's tapes and journals, since R4) and
 //!   [`full_client`] (the Rust driver and the scripted client, the
 //!   stand-ins for `world/run.ts` and the TypeScript client). Its starts,
@@ -49,7 +50,6 @@ pub mod exec;
 pub mod full;
 pub mod full_client;
 pub mod full_disk;
-pub mod full_drive;
 pub mod full_journal;
 pub mod full_lapse;
 pub mod full_monitor;
