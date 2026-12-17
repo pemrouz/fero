@@ -631,6 +631,11 @@ mod tests {
     use crate::full::{FullConfig, FullWorld};
     use crate::full_client::{run_full_seed, Driver};
     use crate::num::ix64;
+
+    /// `base` and `solo` under `Outside`, for the tests of its form, which
+    /// go with it (spec/SHELL.md 5.1, H4c's last step).
+    const OUTSIDE: FullConfig = FullConfig { inside: false, ..FullConfig::BASE };
+    const OUTSIDE_SOLO: FullConfig = FullConfig { inside: false, ..FullConfig::SOLO };
     use crate::rng::mix;
     use alloc::borrow::ToOwned;
     use alloc::string::{String, ToString};
@@ -814,7 +819,10 @@ mod tests {
         let cfg = FullConfig::BASE;
         let (mut e, mut d) = world(cfg, false);
         let (mut calls, mut items) = (0, 0);
-        for seed in 1..=5 {
+        // Twelve seeds, not five as under `Outside`: under `Inside` a seed
+        // makes about a third of the line calls (spec/SHELL.md 5.1, as
+        // built at H4c), and the bar below stays.
+        for seed in 1..=12 {
             run_full_seed(&mut e, &mut d, seed);
             for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
                 for (life, t) in (1..).zip(&tapes) {
@@ -849,7 +857,7 @@ mod tests {
                             at += ix64(line);
                             let mut i = 0;
                             while i < body.len() {
-                                assert!([1, 2, 3, 7, 9, 10, 11].contains(&body[i]), "an item of kind {}", body[i]);
+                                assert!([1, 2, 3, 7, 9, 10, 11, 13].contains(&body[i]), "an item of kind {}", body[i]);
                                 let len = u32::from_le_bytes(body[i + 1..i + 5].try_into().expect("four bytes"));
                                 i += 5 + ix64(u64::from(len));
                                 items += 1;
@@ -873,7 +881,7 @@ mod tests {
     /// proposed, byte for byte.
     #[test]
     fn the_sent_view_holds_each_frame_and_each_batch_proposed() {
-        let cfg = FullConfig::BASE;
+        let cfg = OUTSIDE;
         let (mut e, mut d) = world(cfg, false);
         let (mut frames, mut kept) = (0, 0);
         for seed in 1..=3 {
@@ -945,7 +953,7 @@ mod tests {
     /// text; every other server's tapes replay the same.
     #[test]
     fn the_fault_seed_replays_to_its_fault() {
-        let cfg = FullConfig::BASE;
+        let cfg = OUTSIDE;
         let (mut e, mut d) = world(cfg, false);
         e.world_mut().set_rot(Some(1));
         let run = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, 1)));
@@ -1104,7 +1112,7 @@ mod tests {
 
     #[test]
     fn each_difference_is_named() {
-        let cfg = FullConfig::SOLO;
+        let cfg = OUTSIDE_SOLO;
         let (mut e, mut d) = world(cfg, false);
         run_full_seed(&mut e, &mut d, 1);
         let (tapes, journal) = trace(e.world()).remove(0);

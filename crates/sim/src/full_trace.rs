@@ -540,10 +540,15 @@ mod tests {
             .collect()
     }
 
+    /// `base` and `solo` under `Outside`, for the tests of its form, which
+    /// go with it (spec/SHELL.md 5.1, H4c's last step).
+    const OUTSIDE: FullConfig = FullConfig { inside: false, ..FullConfig::BASE };
+    const OUTSIDE_SOLO: FullConfig = FullConfig { inside: false, ..FullConfig::SOLO };
+
     #[test]
     fn every_tape_and_journal_of_a_run_reads_whole_and_strictly() {
         let (mut lives, mut rows, mut pointers) = (0, 0, 0);
-        for (cfg, readers) in [(FullConfig::BASE, false), (FullConfig::SOLO, false), (FullConfig::BASE, true)] {
+        for (cfg, readers) in [(OUTSIDE, false), (OUTSIDE_SOLO, false), (OUTSIDE, true)] {
             for seed in 1..=8 {
                 let (_, trace) = run(cfg, seed, Some(1), readers);
                 let reads = check(&trace, 1).unwrap_or_else(|e| panic!("{} seed {seed}: {e}", cfg.name));
@@ -591,7 +596,7 @@ mod tests {
 
     #[test]
     fn tape_read_is_red_on_each_kind_of_damage() {
-        let (_, trace) = run(FullConfig::BASE, 1, Some(1), false);
+        let (_, trace) = run(OUTSIDE, 1, Some(1), false);
         let first = |t: &Trace| check(t, 1).expect_err("the damage is red");
         // A byte of a tape's header changed.
         let mut t = trace.clone();
@@ -775,7 +780,7 @@ mod tests {
     /// fact that names rows, and that server.
     fn two_lives() -> (Trace, usize) {
         for seed in 1..=64 {
-            let (_, trace) = run(FullConfig::BASE, seed, Some(1), false);
+            let (_, trace) = run(OUTSIDE, seed, Some(1), false);
             for s in 0..trace.len() {
                 let late = rows_of(&trace[s].1).iter().any(|r| r.1 > 1);
                 if late && repoint(&trace, s, |g, _| (g, tape::Pointer { first: 1, count: 1 })).is_some() {

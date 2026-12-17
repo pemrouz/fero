@@ -5,7 +5,7 @@
 
 use sim::exec::{Exec, Outcome};
 use sim::full::{Counters, FullConfig, FullWorld};
-use sim::full_client::{run_full_seed, Driver, Steps};
+use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver, Steps};
 use sim::full_monitor::Counts;
 
 fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
@@ -35,6 +35,7 @@ impl Sum {
         self.monitor.other_project += m.other_project;
         self.monitor.answers += m.answers;
         self.monitor.pointers += m.pointers;
+        self.monitor.applies += m.applies;
         self.monitor.sents += m.sents;
         self.monitor.leaders += m.leaders;
         self.monitor.starts += m.starts;
@@ -77,17 +78,36 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
-/// `solo` seeds 282 and 360 (server/DESIGN.md 2.1, "No turn owed at the
+/// `solo` seeds 339 and 351 (server/DESIGN.md 2.1, "No turn owed at the
 /// end"): the heal restarts server 0, and its new life wakes its main
-/// thread for its kind 10 item in that same tick. The heal must still give
-/// it its turn, one calm tick on; before, it ended at once, and `world`
-/// now fails a wake still owed at the end.
+/// thread for its kind 10 item in that same tick, so at the heal's start
+/// all else the world reads is settled but that turn. The heal must still
+/// give it its turn; before, it ended at once, and `world` now fails a wake
+/// still owed at the end. (Seeds 282 and 360 until H4c's switch to
+/// `Inside`, where the heal also waits for the new life's copy to lead.)
 #[test]
 fn a_life_the_heal_starts_gets_its_turn() {
-    let (mut e, mut d) = world(FullConfig::SOLO);
-    for seed in [282, 360] {
-        let _ = run_full_seed(&mut e, &mut d, seed);
-        assert_eq!(e.world().counters.heal, 1, "solo seed {seed}: one calm tick, for the turn owed");
+    let cfg = FullConfig::SOLO;
+    let (mut e, mut d) = world(cfg);
+    for seed in [339, 351] {
+        e.begin(seed, cfg.chaos);
+        d.reset(seed);
+        d.run_to_end(&mut e);
+        assert!(e.world().node(0).is_none(), "solo seed {seed}: server 0 is down at the heal");
+        heal_start(&mut e, &mut d);
+        d.run_to_end(&mut e);
+        let why = e.world().unsettled();
+        assert!(
+            d.settled() && why.as_deref() == Some("server 0's main thread is owed a turn"),
+            "solo seed {seed}: {why:?}"
+        );
+        let mut n = 0;
+        while !settled(&e, &d) {
+            n += 1;
+            heal_more(&mut e, &d, n);
+            d.run_to_end(&mut e);
+        }
+        let _ = finish(&mut e, &d);
     }
 }
 
@@ -95,13 +115,16 @@ fn a_life_the_heal_starts_gets_its_turn() {
 /// recorded lines, `sim-run full`'s form, as P2's first seeds keep theirs
 /// (`p2.rs`): `full-compare.sh` holds the WASM build to the native one,
 /// both built from the same code, so only a pin sees a change in Rust that
-/// moves the world's trace.
+/// moves the world's trace. Made again at H4c's switch to `Inside`, where
+/// each life's Node drives its own Raft over the world's disk and a turn
+/// takes until a take ends without kind 13; gains are the terms a copy was
+/// seen leading in.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 10523 b6356a96aacfb3a0 heal 6 crashes 9 cuts 11 lost 144 gains 18"),
-        (FullConfig::SOLO, false, "solo 1 1694 a1d4f6acc41aa4aa heal 16 crashes 6 cuts 0 lost 35 gains 12"),
-        (FullConfig::BASE, true, "base 1 10782 ef2bd4432ccaa5a8 heal 6 crashes 9 cuts 11 lost 144 gains 18"),
+        (FullConfig::BASE, false, "base 1 4970 12272ad84da09614 heal 22 crashes 10 cuts 7 lost 291 gains 21"),
+        (FullConfig::SOLO, false, "solo 1 854 40aa5a5b33e0b4c0 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
+        (FullConfig::BASE, true, "base 1 5084 9b9dcc3f0bf30e7d heal 22 crashes 10 cuts 7 lost 291 gains 21"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);
@@ -127,11 +150,17 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     assert!(m.forwards > 0 && m.answers > 0 && s.turns > 0, "{sum:?}");
     assert!(s.done > 1000 && s.refused > 0, "{sum:?}");
     assert!(s.snaps > 0 && s.deltas > 0, "{sum:?}");
-    // The `journal` monitor checked the pointers of every apply and tail,
-    // the replays after each restart among them; `world` each `Sent`;
-    // `leader` each copy's start and its last fact 8 at each tick.
-    assert!(m.pointers > 10_000, "{sum:?}");
-    assert!(m.sents > 1000 && m.starts > 300 && m.leaders > 10_000, "{sum:?}");
+    // Under `Inside` (since H4c's switch) no Raft fact names a journal row:
+    // `journal` checks the rows each frame in its pointer form names, and
+    // `raft` reads each index a copy applied against the log as written,
+    // the replays of each restore among them, at `Outside`'s bar for the
+    // pointers, over 40 seeds, as a seed makes about a third of the writes
+    // done. `world` checked each `Sent`; `leader` each copy's leader known
+    // at each tick (no copy's start is a fact under `Inside`).
+    assert!(m.pointers > 0, "{sum:?}");
+    let applies = m.applies + run(FullConfig::BASE, 31, 40, false).monitor.applies;
+    assert!(applies > 10_000, "{applies} applies over 40 seeds: {sum:?}");
+    assert!(m.sents > 1000 && m.leaders > 10_000, "{sum:?}");
     // `world` paid each wake with its turn.
     assert!(m.turns > 1000 && m.turns == s.turns, "{sum:?}");
     // The scripted frames: a byte flipped and a key named twice are

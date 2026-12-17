@@ -17,6 +17,9 @@
 //   10 opened: the resource number, its id, its layout as slot runs, its row count
 //   11 a local reader's end: its sub number, then an END body
 //   12 a fresh point ended (since S5c): its number, then 0 reached or 1 not, and nothing after
+//   13 more (since H4c): no body, and only as the last item of a take that holds another, which
+//      left items behind; the turn takes again (10.7). Alone, it is refused: a turn that took
+//      until a take ends without it would take for ever
 //
 // Any other kind is refused as one slice 1a never gives. A take that does not read throws: it is Node's fault or the
 // line's, never the app's, so the caller lets it go up.
@@ -27,7 +30,7 @@ import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { ANSWER, ASK, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
 
 /** A group as an item names it: the resource id and the group's number. */
 export interface Group { readonly id: Uint8Array, readonly group: number }
@@ -46,6 +49,7 @@ export type Item =
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: Run[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
+  | { kind: typeof MORE }
 
 /** One whole message of `verb` from `r` to the item's end: its flags and body. */
 const whole = (r: Reader, verb: number, name: string, at: number, kind: number): { flags: number, body: Uint8Array } => {
@@ -145,6 +149,9 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (!r.done()) fail(at, kind, 'bytes after the state')
       return { kind, point, reached: state === 0 }
     }
+    case MORE:
+      if (!r.done()) fail(at, kind, 'a body')
+      return { kind }
     default:
       return fail(at, kind, 'a kind slice 1a never gives')
   }
@@ -167,6 +174,8 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
       if (e instanceof Error && e.message.startsWith('fero: a take\'s item')) throw e
       fail(at, kind, `its body does not read (${e instanceof Error ? e.message : String(e)})`)
     }
+    if (kind === MORE && !all.done()) fail(at, kind, 'an item after it')
+    if (kind === MORE && items.length === 1) fail(at, kind, 'alone in its take')
   }
   return items
 }

@@ -3,7 +3,7 @@
 // which the `turn` and `open` monitors read every take with, beside the product's
 // server/items.ts, so the draft bytes have two readers. It reads each notice too, which the
 // product passes over while nothing listens. Each item is a `u8` kind, a `u32` length and a body
-// that is exactly that long, and the take ends at its last item. Slice 1a's world gives nine
+// that is exactly that long, and the take ends at its last item. Slice 1a's world gives ten
 // kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
@@ -27,6 +27,8 @@
 //   11 a local reader's end: its sub number, then an END body (7.6)
 //   12 a fresh point ended (since S5c): its number, from 1, then 0 reached or 1 not, and
 //      nothing after
+//   13 more (since H4c): no body, and only last in a take that holds another item: the take
+//      left items behind (10.3)
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // `readEntries` reads call 1's entries the same way: own asks, and since S7a runs' hand-ins
@@ -41,7 +43,7 @@ import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
@@ -218,6 +220,12 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           items.push({ kind, number, reached: state === 0 })
           continue
         }
+        case MORE:
+          if (len !== 0) fail(at, kind, `a body of ${len} bytes`)
+          if (!all.done()) fail(at, kind, 'an item after it')
+          if (items.length === 0) fail(at, kind, 'alone in its take')
+          items.push({ kind })
+          continue
         default:
           fail(at, kind, 'a kind slice 1a\'s world does not give')
       }

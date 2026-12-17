@@ -493,6 +493,14 @@ impl Monitor {
         applied
     }
 
+    /// Under `Inside`, how many terms of a group a copy was seen leading
+    /// in, after a step: the seed line's gains, as `Outside`'s `Gained`
+    /// facts are.
+    #[must_use]
+    pub fn leads_seen(&self) -> u64 {
+        self.led.keys().map(|_| 1u64).sum()
+    }
+
     /// `one-leader` (spec/SHELL.md 5.1, as built at H4c), after a step of
     /// `server` under `Inside`: no two servers' copies of one group lead in
     /// one term, read from each copy's role; and no two rows of one group,

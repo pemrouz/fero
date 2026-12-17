@@ -27,7 +27,7 @@
 //! and a NaN in another form.
 
 use crate::exec::{Chaos, Exec, Outcome, Outside};
-use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, ADDRESSES, PROJECT};
+use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, ADDRESSES, ITEM_MORE, PROJECT};
 use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -818,9 +818,12 @@ impl Driver {
                     self.reader_at[ix(server)] = None;
                     self.local_readers(exec, server);
                 }
+                // Until a take ends without kind 13: one that left
+                // nothing behind (SHAPES 10.3, 10.7; since H4c).
                 loop {
                     self.steps.takes += 1;
-                    if self.call(exec, server, &Event::Take { room: TAKE_ROOM }) == 0 {
+                    let n = self.call(exec, server, &Event::Take { room: TAKE_ROOM });
+                    if n == 0 || !more(&self.buf) {
                         break;
                     }
                 }
@@ -853,6 +856,19 @@ impl Driver {
             }
         }
     }
+}
+
+/// Whether a take's items end with kind 13: it left items behind.
+fn more(items: &[u8]) -> bool {
+    let mut r = wire::num::Reader::new(items);
+    let mut last = None;
+    while !r.is_done() {
+        let kind = r.u8().expect("a take's item has its kind");
+        let len = r.u32().expect("a take's item has its length");
+        r.take(u64::from(len)).expect("a take's item is whole");
+        last = Some(kind);
+    }
+    last == Some(ITEM_MORE)
 }
 
 /// Runs one seed whole with the Rust driver: the chaos, then the heal (every

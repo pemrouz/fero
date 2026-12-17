@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { Red, Runner, readArgs } from '../run.ts'
+import { MORE } from '../items.ts'
 import { type ConfigName, ROOT, loadModule, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
@@ -25,9 +26,11 @@ test('the main threads take until empty a turn, hand in only own asks, and read 
     await r.seed('base', 1)
     const c = r.counts
     assert.ok(c.turns > 0)
-    // Each turn that woke ends with one take that gives nothing, so at least two takes a turn; a
-    // turn that only fell due, a ticker's (S5c's points on base), takes nothing.
-    assert.ok(c.takes >= 2 * (c.turns - c.dueTurns), `${c.takes} takes in ${c.turns} turns, ${c.dueTurns} only due`)
+    // Each turn that woke takes until a take ends without kind 13 (SHAPES 10.3; since H4c): one
+    // take, and one more after each take that ended with kind 13; a turn that only fell due, a
+    // ticker's (S5c's points on base), takes nothing.
+    const more = c.kinds[MORE] ?? 0
+    assert.equal(c.takes, c.turns - c.dueTurns + more, `${c.takes} takes in ${c.turns} turns, ${c.dueTurns} only due, ${more} kind 13 items`)
     assert.ok(c.dueTurns < c.turns, `${c.dueTurns} of ${c.turns} turns only due`)
     // On base each life's own writes cross: hand-ins of own asks, and kind 9 items answering
     // them (node-asks holds each to one), and no call item.

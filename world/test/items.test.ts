@@ -12,7 +12,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
 import { putChange, putHandIn } from '../../server/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -113,6 +113,18 @@ test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte 
   assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.number, i.reached]), [[FRESH, 300, true], [FRESH, 1, false]])
   for (const [b, why] of [[[0, 0], /point 0/], [[3, 2], /a state of 2/], [[3, 0, 0], /bytes after the state/], [[3], /./]] as const) {
     const x = take([FRESH, Uint8Array.from(b)])
+    assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
+  }
+})
+
+test('kind 13 reads only last, with no body, after another item (H4c)', () => {
+  const t = take([FRESH, Uint8Array.of(1, 0)], [MORE, new Uint8Array(0)])
+  assert.deepEqual(readItems(t, t.length).map((i) => i.kind), [FRESH, MORE])
+  for (const [x, why] of [
+    [take([MORE, new Uint8Array(0)]), /alone in its take/],
+    [take([FRESH, Uint8Array.of(1, 0)], [MORE, Uint8Array.of(0)]), /a body of 1 bytes/],
+    [take([MORE, new Uint8Array(0)], [FRESH, Uint8Array.of(1, 0)]), /an item after it/],
+  ] as const) {
     assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
   }
 })

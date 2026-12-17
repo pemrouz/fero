@@ -133,6 +133,9 @@ const ITEM_ENDED: u8 = 11;
 const ITEM_ANSWERS: u8 = 9;
 /// SHAPES 10.3's kind 12: a fresh point ended (since S5c).
 const ITEM_FRESH: u8 = 12;
+/// SHAPES 10.3's kind 13, "more": the last item of a take that left items
+/// behind (since H4c).
+pub(crate) const ITEM_MORE: u8 = 13;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
 #[derive(Clone, Copy, Debug)]
@@ -156,7 +159,9 @@ pub struct FullConfig {
     pub frame_budget: u64,
     /// Whether each life's Node drives its own Raft (`Consensus::Inside`)
     /// over the world's disk, not the world's Raft drive (spec/SHELL.md
-    /// 5.1, as built at H4c).
+    /// 5.1, as built at H4c). Every configuration sets it since H4c's
+    /// switch; only tests of `Outside`'s own form clear it, until
+    /// `Outside` goes.
     pub inside: bool,
     /// Under `inside`, whether a flush takes one of E-01's one-writer
     /// times, drawn, not one tick (`disk`).
@@ -165,7 +170,8 @@ pub struct FullConfig {
 
 impl FullConfig {
     /// `base`: three servers, two clients, `orders` and `totals`, the
-    /// leader-path world's faults, the scripted frames.
+    /// leader-path world's faults, the scripted frames; each life's Node
+    /// drives its own Raft over the world's disk (since H4c's switch).
     pub const BASE: FullConfig = FullConfig {
         name: "base",
         servers: 3,
@@ -191,7 +197,7 @@ impl FullConfig {
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
-        inside: false,
+        inside: true,
         e01: false,
     };
 
@@ -222,7 +228,7 @@ impl FullConfig {
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
-        inside: false,
+        inside: true,
         e01: false,
     };
 
@@ -299,14 +305,13 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `disk` (spec/SHELL.md 5.1, as built at H4c): `base`'s world under
-    /// `Inside`, each flush taking one of E-01's one-writer times, drawn,
-    /// and crashes three times as likely, as `crash`, so a crash often
-    /// finds rows written and not yet flushed.
+    /// `disk` (spec/SHELL.md 5.1, as built at H4c): `base`'s world, each
+    /// flush taking one of E-01's one-writer times, drawn, and crashes
+    /// three times as likely, as `crash`, so a crash often finds rows
+    /// written and not yet flushed.
     pub const DISK: FullConfig = FullConfig {
         name: "disk",
         chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos },
-        inside: true,
         e01: true,
         ..FullConfig::BASE
     };
@@ -514,6 +519,8 @@ pub struct Counters {
     pub crashes: u64,
     pub cuts: u64,
     pub lost: u64,
+    /// Gains of the lead: `Outside`'s `Gained` facts; under `Inside`, the
+    /// terms of a group a copy was seen leading in after a step.
     pub gains: u64,
     pub drops: u64,
     pub raft_cuts: u64,
@@ -1089,6 +1096,7 @@ impl FullWorld {
                 self.durable(key, index, term);
             }
         }
+        self.counters.gains = self.monitor.leads_seen();
     }
 
     /// `durable` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: an
@@ -1869,13 +1877,25 @@ impl FullWorld {
     /// local reader gets is a later batch of its group's log on this
     /// server's disk, and one from 0 skips none; an end ends its watch.
     /// And `node-asks` on its kind 9 items, each the answer to an own ask
-    /// or, since S7a, to a write a run handed in.
+    /// or, since S7a, to a write a run handed in. And `world` on kind 13:
+    /// only last, with no body, after another item (SHAPES 10.3).
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
+        let mut seen = 0u32;
         while !r.is_done() {
             let kind = r.u8().expect("monitor: flow: a take's item has its kind");
             let len = r.u32().expect("monitor: flow: a take's item has its length");
             let body = r.take(u64::from(len)).expect("monitor: flow: a take's item is whole");
+            seen += 1;
+            if kind == ITEM_MORE {
+                assert!(
+                    len == 0 && r.is_done() && seen > 1,
+                    "monitor: world: server {server}'s take holds kind 13 with {len} bytes of body, as item {seen}, \
+                     {}: only last, with no body, after another item",
+                    if r.is_done() { "last" } else { "not last" }
+                );
+                continue;
+            }
             if kind == ITEM_ANSWERS {
                 // `node-asks`: the answer to an own ask (since S5a).
                 let mut b = wire::num::Reader::new(body);
@@ -2840,6 +2860,11 @@ mod tests {
     use crate::full_client::{finish, heal, run_full_seed, Driver};
     use kernel::flow::Dials;
 
+    /// `base` and `solo` under `Outside`, for the tests of its own form,
+    /// which go with it (spec/SHELL.md 5.1, H4c's last step).
+    const OUTSIDE: FullConfig = FullConfig { inside: false, ..FullConfig::BASE };
+    const OUTSIDE_SOLO: FullConfig = FullConfig { inside: false, ..FullConfig::SOLO };
+
     /// A client's events in the WASM export's form: its first is the up of
     /// the link it dialed, then the server's `HELLO` frame on it; the
     /// world's own form gives the same.
@@ -2995,10 +3020,12 @@ mod tests {
     /// would, then ends there with a `LinkDown` (server/DESIGN.md 2.1, the
     /// links). The link is quiet when the server crashes: both `HELLO`s
     /// taken, nothing on its way, and no client writes, so no frame of the
-    /// peer's finds the server down and ends the link at once.
+    /// peer's finds the server down and ends the link at once. Under
+    /// `Outside` alone: under `Inside` Node's own `PING`s keep a member
+    /// link busy, and its next finds the server down first.
     #[test]
     fn a_peer_hears_of_a_crashed_server_s_member_link_after_the_keepalive() {
-        let cfg = FullConfig::BASE;
+        let cfg = OUTSIDE;
         let mut e = Exec::new(FullWorld::new(cfg));
         let mut d = Driver::new(cfg);
         e.begin(1, Chaos { ticks: 200, ..Chaos::CALM });
@@ -3151,9 +3178,12 @@ mod tests {
         e.begin(1, cfg.chaos);
         d.reset(1);
         let id = resource_id(PROJECT, "orders");
+        // The batches applied on server 0: the feed reads up to its
+        // copy's applied index.
         let batches = |w: &FullWorld| {
-            let disk = w.disks.get(0, id, 0);
-            disk.map_or(0, |k| (1..=k.last()).filter(|i| k.entry(*i).is_some_and(|e| !e.data.is_empty())).count())
+            let applied = w.copies_of(0).iter().find(|c| c.0 == (id, 0)).map_or(0, |c| c.1);
+            let held = |i: u64| w.entry_data(0, id, 0, i).is_some_and(|e| !e.is_empty());
+            (1..=applied).filter(|i| held(*i)).count()
         };
         while !(e.world().servers[0].up && batches(e.world()) >= 4) {
             match e.step() {
@@ -3231,12 +3261,13 @@ mod tests {
     /// not the drive's fact before the world turns it into Node's input
     /// (server/DESIGN.md 2.1, at S4a's recheck fixes): an `Apply` handed
     /// Node with a pointer past the journal's last row fails the seed.
+    /// Under `Outside` alone, whose facts the world hands Node.
     #[test]
     #[should_panic(
         expected = "monitor: journal: server 0 group 0: an apply: index 4 names chain 4, which holds no row"
     )]
     fn journal_reads_the_pointer_of_the_apply_node_takes() {
-        let cfg = FullConfig::SOLO;
+        let cfg = OUTSIDE_SOLO;
         let mut e = Exec::new(FullWorld::new(cfg));
         let mut d = Driver::new(cfg);
         e.begin(1, cfg.chaos);
@@ -3259,13 +3290,13 @@ mod tests {
     /// `leader` reads the fact 8 Node takes, at its step (server/DESIGN.md
     /// 2.1, at S4a's recheck fixes): Node handed fact 8 with no leader,
     /// where its Raft knows one, fails the seed at the end of the server's
-    /// next tick.
+    /// next tick. Under `Outside` alone, whose facts the world hands Node.
     #[test]
     #[should_panic(
         expected = "monitor: leader: server 0 group 0: Node was last told Some((1, None)), Raft says (1, Some(0))"
     )]
     fn leader_reads_the_fact_8_node_takes() {
-        let cfg = FullConfig::SOLO;
+        let cfg = OUTSIDE_SOLO;
         let mut e = Exec::new(FullWorld::new(cfg));
         let mut d = Driver::new(cfg);
         e.begin(1, Chaos { ticks: 100, ..Chaos::CALM });

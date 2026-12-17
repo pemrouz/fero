@@ -17,7 +17,7 @@ const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_b
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3, write_per_1000: 0 },
-  heal_ticks: 300, scripted: true, ...FLOW, inside: false, e01: false,
+  heal_ticks: 300, scripted: true, ...FLOW, inside: true, e01: false,
 }
 export type World = typeof BASE
 const CALM = { cut_per_1000: 0, cut_min: 1, cut_span: 1, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }
@@ -33,14 +33,14 @@ export const WORLDS: Readonly<Record<string, World>> = {
   'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
   churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10 },
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
-  disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, inside: true, e01: true },
+  disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/run.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
 
 /** What each configuration does, in words written from the world's code (pick 6; no test holds them). */
 const DOES: Record<ConfigName, string> = {
-  base: 'Three servers and two clients, on `orders` and `totals`. Each client writes a row in about 3 of 10 ticks of the chaos, and client 0 follows all of `orders`; each server life writes rows of its own too.',
+  base: 'Three servers and two clients, on `orders` and `totals`. Each client writes a row in about 3 of 10 ticks of the chaos, and client 0 follows all of `orders`; each server life writes rows of its own too. Each server\'s Node runs its own Raft over the world\'s disk, as the shell will.',
   solo: 'One server and one client, on `orders` alone. The server crashes and comes back, but no link is cut, no message is lost, and every message takes one tick.',
   derive: '`base`, and server 0 runs a deriver: it reads each write to `orders` and writes what it makes of it to `totals`, and must neither lose nor repeat one.',
   crash: '`derive` with crashes three times as likely, so the deriver\'s server dies and comes back in nearly every seed.',
@@ -51,7 +51,7 @@ const DOES: Record<ConfigName, string> = {
   'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
   churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture.',
   still: 'Three servers and one client, on `orders` alone, and no chaos at all. The client makes 10,000 whole-row sets, one a tick, over 100 rows; the recorder\'s byte and event pins are counted on it.',
-  disk: '`base`, but each server\'s Node runs its own Raft over the world\'s disk, as the shell will: a step\'s rows are written at once and made durable by a flush that takes one of E-01\'s measured times, and crashes are three times as likely, so a crash often loses rows written and not yet flushed.',
+  disk: '`base`, but a step\'s rows, written at once, are made durable by a flush that takes one of E-01\'s measured times, not one tick, and crashes are three times as likely, so a crash often loses rows written and not yet flushed.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
   'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
 }

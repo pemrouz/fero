@@ -132,7 +132,8 @@ test('a replay that traps names the fault, and its instance is made fresh, so th
   const sim = new Sim(module)
   const faulted = replayServer(sim, run, FAULT.server, kept[FAULT.server] as ServerTrace)
   assert.equal(faulted.same, false)
-  assert.match(faulted.text, /^fault at life 1 input \d+ \(event \d+, kind 18\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
+  // Under `Inside` (since H4c's switch) the bad batch comes in a later life's boot piece, kind 6.
+  assert.match(faulted.text, /^fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
   assert.equal(sim.panicText(), '', 'a fresh instance')
   assert.equal(replayServer(sim, run, 0, kept[0] as ServerTrace).same, true)
 })

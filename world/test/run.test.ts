@@ -80,34 +80,36 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
   }
 })
 
-test('crash seed 5: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
+test('crash seed 5: points are reached across crashes, and a read state of another life is no input', async () => {
   // S5c's review: points are numbered from 1 in each life and the network carries Raft's
   // messages across a crash, so an answer to the last life's point 1 could reach this life's.
-  // Each read index's context now carries its life, and the drive drops another life's. (Seed 3
-  // until the server's S5b, whose leases moved every seed's lines; seed 4 until the deriver's R5,
-  // whose done marks moved every line of a world with a deriver.)
+  // Each read index's context carries its life, and another life's is dropped. Under `Inside`
+  // (since H4c's switch) Node's own Raft drops it (the raft-door table's D24), so no count of the
+  // world's sees it: count 10 was the world's Raft drive's, gone with `Outside`.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
     await r.seed('crash', 5)
-    assert.ok(r.sim.count(10) > 0, `${r.sim.count(10)} read states of another life`)
+    assert.equal(r.sim.count(10), 0, 'no Raft drive of the world\'s')
     assert.ok(r.sim.count(8) > 0, `${r.sim.count(8)} points reached`)
   } finally {
     r.close()
   }
 })
 
-test('solo seeds 282 and 360 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
+test('solo seeds 339 and 351 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
   const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
   try {
     await r.load()
-    for (const seed of [282, 360]) {
+    for (const seed of [339, 351]) {
       // Red before (server/DESIGN.md 2.1, "No turn owed at the end"; solo seed 385 so before the
       // merge with C6): the heal restarted server 0 and ended in that tick, before the turn that
-      // takes its kind 10 item, so `the open of orders never resolved by the end`.
+      // takes its kind 10 item, so `the open of orders never resolved by the end`. Seeds 282 and
+      // 360 until H4c's switch; on these two the restarted life is owed its turn at the heal's
+      // start (crates/sim/tests/full_world.rs), and under `Inside` the heal also waits for its
+      // copy to lead.
       const line = await r.seed('solo', seed)
       assert.equal(line, driverLine('solo', seed, false), `solo seed ${seed}`)
-      assert.match(line, / heal 1 /)
     }
   } finally {
     r.close()
