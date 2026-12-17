@@ -1,0 +1,49 @@
+[package]
+name = "io"
+version = "0.0.0"
+description = "The shell: the dir and its lease, the journal, the links, the threads and the one clock file. Linux only, with no unsafe of its own."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+# Linux only (spec/SHELL.md 0, pick 2): off Linux the crate is its start
+# check alone, which refuses `no-server-here`, and it takes no outside
+# crate. Each outside crate is on the allow-list, spec/crates.json, at the
+# version pinned here (`node tools/crates-gate.mjs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+# `fallocate`, for the journal's segments made at full size (spec/SHELL.md
+# 2.3), through a safe call over libc (V5-58; `nix` over `rustix`, picked
+# at H1, spec/SHELL.md 1.1).
+nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
+
+# The workspace's strict list without its no_std lines: io is the shell,
+# on the standard library (spec/SHELL.md 1.1).
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+dead_code = "warn"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+trivial_numeric_casts = "deny"
+unused_qualifications = "deny"
+elided_lifetimes_in_paths = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+disallowed_types = "deny"
+float_arithmetic = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

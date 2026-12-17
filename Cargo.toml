@@ -10,6 +10,7 @@ members = [
     "crates/sim",
     "crates/wasm",
     "crates/sim-run",
+    "crates/io",
 ]
 
 [workspace.package]
