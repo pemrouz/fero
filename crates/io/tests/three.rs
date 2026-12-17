@@ -427,6 +427,7 @@ fn both_leaders_go_to_the_server_the_switch_names() {
         let a = at(&mine, "asks ").expect("the leader prints its asks");
         assert_eq!(mine[a].split(' ').nth(1), Some("100"), "each write timed once: {}", mine[a]);
         assert_eq!(at(&mine, "ask-buckets"), Some(a + 1));
+        assert_eq!(mine.get(a + 2).map(String::as_str), Some("ask-refused 0"), "no write refused");
         assert!(at(&mine, "stopped ") > Some(a), "the asks before the stop");
         for i in (0..3).filter(|&i| i != k) {
             let theirs = out(i);

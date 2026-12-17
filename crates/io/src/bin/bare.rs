@@ -30,7 +30,8 @@
 //! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
 //! `time` on the standard input on (`io::timing`), and printed before the
 //! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
-//! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets.
+//! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets, then `ask-refused
+//! <n>`: only asks answered `done` are timed.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -338,6 +339,7 @@ mod linux {
                 line.push_str(&format!(" {i}:{c}"));
             }
             say(&line);
+            say(&format!("ask-refused {}", t.refusals()));
         }
         let st = Arc::clone(s.stats());
         let released = s.stop();

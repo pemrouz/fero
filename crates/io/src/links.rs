@@ -42,7 +42,7 @@ use std::time::Duration;
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
 use rule::rule;
-use wire::answer::answer;
+use wire::answer::{answer, DONE};
 use wire::frame;
 use wire::link::Role;
 use wire::parts::Parts;
@@ -1095,9 +1095,10 @@ fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
     }
 }
 
-/// Counts the time of each ask a taken frame answers, if it was timed on
-/// this link. An answer is a client's frame of whole bytes; a frame with
-/// shared parts carries none.
+/// Counts the time of each ask a taken frame answers `done`, if it was
+/// timed on this link, and each such ask refused apart (a refusal is no
+/// write's time: the write goes again as another ask). An answer is a
+/// client's frame of whole bytes; a frame with shared parts carries none.
 fn answered(f: &Outgoing, asked: &mut BTreeMap<u64, u64>, t: &AskTimes) {
     if !f.parts.is_empty() {
         return;
@@ -1106,8 +1107,13 @@ fn answered(f: &Outgoing, asked: &mut BTreeMap<u64, u64>, t: &AskTimes) {
     let Ok(read) = frame::read(&f.bytes, frame::CAP) else { return };
     let mut keys = Keys::new();
     for m in read.messages().filter(|m| m.verb == frame::ANSWER) {
-        if let Some(at) = answer(m.flags, m.body, &mut keys).ok().and_then(|a| asked.remove(&a.ask)) {
-            t.add(now.saturating_sub(at));
+        let Ok(a) = answer(m.flags, m.body, &mut keys) else { continue };
+        if let Some(at) = asked.remove(&a.ask) {
+            if a.code == DONE {
+                t.add(now.saturating_sub(at));
+            } else {
+                t.refused();
+            }
         }
     }
 }
@@ -1115,6 +1121,48 @@ fn answered(f: &Outgoing, asked: &mut BTreeMap<u64, u64>, t: &AskTimes) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame of the kernel's holding one `ANSWER` to each `(ask, code)`.
+    fn answers(of: &[(u64, u8)]) -> Outgoing {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        for &(ask, code) in of {
+            let a = wire::answer::Answer {
+                ask,
+                stage: 0,
+                code,
+                version: None,
+                skipped: false,
+                retry_after: None,
+                moved_to: None,
+                current: None,
+                reason: None,
+                result: None,
+                methods: 0,
+                check: None,
+            };
+            wire::answer::put_answer(&mut f, &a).unwrap();
+        }
+        frame::seal(&mut f, frame::VERSION, &[]).unwrap();
+        Outgoing::whole(f)
+    }
+
+    /// The asks' timing (spec/SHELL.md 5.5, "The server pins"): an ask
+    /// noted on the link and answered `done` is timed once; one refused is
+    /// counted apart and never timed; an answer to an ask not noted counts
+    /// nothing.
+    #[test]
+    fn only_an_ask_answered_done_is_timed() {
+        let t = AskTimes::default();
+        let mut asked: BTreeMap<u64, u64> = [(1, 0), (2, 0), (3, 0)].into_iter().collect();
+        // 140 is `no-leader`.
+        answered(&answers(&[(1, DONE), (2, 140), (9, DONE)]), &mut asked, &t);
+        assert_eq!(t.count(), 1, "the done answer alone is timed");
+        assert_eq!(t.refusals(), 1, "the refusal counted apart");
+        assert_eq!(asked.keys().copied().collect::<Vec<_>>(), [3], "each answered ask forgotten");
+        answered(&answers(&[(1, DONE)]), &mut asked, &t);
+        assert_eq!(t.count(), 1, "an ask is timed once");
+    }
 
     #[test]
     fn a_links_thread_is_its_number_less_one_mod_n() {
