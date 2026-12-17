@@ -1,0 +1,305 @@
+//! The restore table (spec/SHELL.md 2.5 and 2.6, "As built at H3"): the
+//! journal reader's side of a reopen's restore, against the kernel's own
+//! input, the kernel unchanged.
+//!
+//! Node under `Inside` runs over this crate's journal thread: each step's
+//! rows go to the journal, and each mark comes back as `Durable`. A dir
+//! that had a life before holds that life's rows, of another resource.
+//! The resource closed and opened again asks a restore
+//! (`NodeOut.restores`); the reader reads every row up to its last chain
+//! number, the last life's segments as boot read them and then this life's
+//! own across segment ends, and gives tape kind 6's pieces, which Node
+//! takes as its `Boot` input: its copy keeps its vote and its entries.
+
+mod common;
+
+use ::io::boot::Piece;
+use ::io::dir::{Life, Opened};
+use ::io::journal::{Buffer, Dials as JDials, Journal};
+use ::io::reader::JournalReader;
+use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA};
+use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
+use wire::answer::Member;
+use wire::frame;
+use wire::link::{put_hello, Hello, Role};
+use wire::raft::{self as rv, AppendHead, Head, Kind, Vote};
+use wire::tape::{Group, Header};
+
+/// Dials small enough that a few dozen of Node's rows cross segment ends
+/// and fill several pieces: segments of 1 KiB, a margin of 384 bytes,
+/// rounds of 256, rows of 128 at most, pieces of 256.
+const TINY: JDials = JDials { segment: 1 << 10, margin: 384, cap: 256, row: 128, piece: 256 };
+
+/// This server and its two peers, as the kernel's raft-door table has them.
+const ME: [u8; 16] = [1; 16];
+const PEER: [u8; 16] = [9; 16];
+const OTHER: [u8; 16] = [8; 16];
+const ME_ID: u64 = 30;
+const PEER_ID: u64 = 10;
+const OTHER_ID: u64 = 20;
+const MEMBERS: [Member<'static>; 3] = [
+    Member { peer: ME_ID, id: ME, address: "me:1" },
+    Member { peer: PEER_ID, id: PEER, address: "peer:2" },
+    Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
+];
+const TO_PEER: u32 = 2;
+const TO_OTHER: u32 = 3;
+const NAME: &str = "orders";
+
+fn id() -> [u8; 16] {
+    resource_id("shop", NAME)
+}
+
+fn head(from: u64, to: u64, term: u64) -> Head {
+    Head { group: Group { resource: id(), group: 0 }, from, to, term }
+}
+
+fn hello(member: [u8; 16]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let h = Hello { project: "shop", version: 1, lowest: 1, role: Role::Member, member, nonce: [5; 16] };
+    put_hello(&mut m, &h).unwrap();
+    m[6..].to_vec()
+}
+
+fn framed(messages: &[u8]) -> Vec<u8> {
+    let mut f = Vec::new();
+    frame::begin(&mut f);
+    f.extend_from_slice(messages);
+    frame::seal(&mut f, 1, &[]).unwrap();
+    f
+}
+
+fn vote(from: u64, term: u64, last: (u64, u64)) -> Vec<u8> {
+    let mut m = Vec::new();
+    let v = Vote { head: head(from, ME_ID, term), last_term: last.0, last_index: last.1, pre: false, transfer: false };
+    rv::put_vote(&mut m, &v).unwrap();
+    m
+}
+
+/// An `APPEND` from `PEER` in term 1 of Raft's own entries, `n` of them
+/// after `prev`.
+fn append(prev: u64, commit: u64, n: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = AppendHead {
+        head: head(PEER_ID, ME_ID, 1),
+        prev_term: u64::from(prev > 0),
+        prev_index: prev,
+        commit,
+        kind: Kind::Entries,
+        context: None,
+    };
+    let at = rv::begin_append(&mut m, &a, n);
+    for _ in 0..n {
+        rv::put_entry(&mut m, 1, None);
+    }
+    rv::end_append(&mut m, at, &a).unwrap();
+    m
+}
+
+/// Node over the journal thread, and every row it handed out.
+struct Run {
+    node: Node,
+    tape: Tape,
+    out: NodeOut,
+    journal: Journal,
+    mark: u64,
+    handed: Vec<Row>,
+    restores: Vec<Restore>,
+}
+
+impl Run {
+    fn new(journal: Journal, first_chain: u64) -> Run {
+        let opts = NodeOpts {
+            project: "shop",
+            member: ME,
+            seed: [7; 16],
+            members: &MEMBERS,
+            dials: kernel::flow::Dials::default(),
+            fresh_ms: 20,
+            session_ms: 1_500,
+            election_ms: 10,
+            consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain, ..Dials::default() }),
+        };
+        let mut r = Run {
+            node: Node::new(&opts),
+            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+            out: NodeOut::default(),
+            journal,
+            mark: first_chain - 1,
+            handed: Vec::new(),
+            restores: Vec::new(),
+        };
+        r.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
+            let h = hello(member);
+            r.step(NodeIn::LinkUp { link, hello: &h });
+        }
+        r
+    }
+
+    /// One input; its rows to the journal, and each mark their flush needs
+    /// back to Node as `Durable`, until a step hands out none that needs
+    /// one.
+    fn step(&mut self, i: NodeIn<'_>) {
+        self.node.step(i, &mut self.tape, &mut self.out);
+        loop {
+            self.restores.extend(self.out.restores.iter().cloned());
+            let rows = std::mem::take(&mut self.out.rows);
+            let Some(last) = rows.last().map(|r| r.chain) else { return };
+            let flush = self.out.flush;
+            self.handed.extend(rows.iter().cloned());
+            send(&self.journal, rows, flush).unwrap();
+            if !flush {
+                return;
+            }
+            self.mark = *mark(&self.journal, last).unwrap().last().unwrap();
+            self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
+        }
+    }
+
+    fn heard(&mut self, link: u32, messages: &[u8]) {
+        let f = framed(messages);
+        self.step(NodeIn::Frame { link, bytes: &f });
+    }
+
+    /// The durable mark at `chain` at least: rows that asked no flush get
+    /// one from a buffer of no rows.
+    fn marked(&mut self, chain: u64) -> u64 {
+        if self.mark < chain {
+            send(&self.journal, Vec::new(), true).unwrap();
+            self.mark = *mark(&self.journal, chain).unwrap().last().unwrap();
+        }
+        self.mark
+    }
+}
+
+/// A life before: rows of another resource, flushed; the next life opens
+/// the dir and boots over them.
+fn a_life_before(m: &mut Machine) -> Vec<Row> {
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let j = journal(&o, b.start.clone()).unwrap();
+    let mut r = Rows::from(b.start.next);
+    let mut rows = r.entries(GA, 5, 60);
+    rows.push(r.hard(GA, 3));
+    send(&j, rows.clone(), true).unwrap();
+    mark(&j, rows.last().unwrap().chain).unwrap();
+    rows
+}
+
+/// This life: booted over the life before, its journal on the tiny dials,
+/// its reader, and Node from boot's next chain number.
+fn this_life(m: &mut Machine) -> (Life, JournalReader, Run, Vec<Row>) {
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let run = Run::new(j, b.start.next);
+    (life, reader, run, rows_of(&b))
+}
+
+/// The pieces' rows, after checking the pieces are as `Boot` takes them:
+/// each piece's rows every chain number from its first to its last, each
+/// piece starting where the one before ended, only the last one marked the
+/// end, and it ending at the restore's last.
+fn pieces_whole(pieces: &[Piece], r: &Restore) -> Vec<Row> {
+    assert!(!pieces.is_empty());
+    let mut next = pieces[0].first;
+    for (k, p) in pieces.iter().enumerate() {
+        assert_eq!(p.first, next, "piece {k} does not start where the last ended");
+        assert!(p.first <= p.last);
+        assert!(p.rows.iter().map(|row| row.chain).eq(p.first..=p.last), "piece {k}'s rows are not whole");
+        assert_eq!(p.end, k + 1 == pieces.len(), "piece {k}'s end");
+        next = p.last + 1;
+    }
+    assert_eq!(pieces.last().unwrap().last, r.last);
+    pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
+}
+
+/// The reader answers a reopen's restore with every row of the journal up
+/// to the restore's last chain number, those of the life before as boot
+/// read them and this life's own across three segments, in pieces that
+/// Node takes as its `Boot` input: the copy keeps its vote, its entries
+/// and its commit, and takes the leader's next entry after them.
+#[test]
+fn a_reopen_s_restore_is_answered_from_the_journal() {
+    let mut m = Machine::new();
+    let before = a_life_before(&mut m);
+    let (o, reader, mut run, booted_rows) = this_life(&mut m);
+    assert_eq!(booted_rows, before, "boot read the life before");
+    let first = before.last().unwrap().chain + 1;
+
+    // A vote for PEER in term 1, then 24 entries in appends of 4, the
+    // commit one append behind: 16 at the end.
+    run.heard(TO_PEER, &vote(PEER_ID, 1, (0, 0)));
+    let mut prev = 0;
+    for _ in 0..6 {
+        run.heard(TO_PEER, &append(prev, prev.saturating_sub(4), 4));
+        prev += 4;
+    }
+    assert_eq!(run.node.group(1, 0).unwrap().0.applied(), 16);
+    let last = run.handed.last().unwrap().chain;
+    assert_eq!(run.handed.first().unwrap().chain, first);
+    let segments = o.files().list().unwrap().iter().filter(|n| n.starts_with("journal-")).count();
+    assert!(segments >= 3, "this life's rows are in {segments} segments, wanted 3 or more");
+
+    run.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    run.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    let r = Restore { resource: id(), last };
+    assert_eq!(run.restores, core::slice::from_ref(&r));
+    assert_eq!(run.node.kept(2, 0), None, "no copy before the restore's last piece");
+
+    let mark = run.marked(r.last);
+    let pieces = reader.restore(&r, mark).unwrap();
+    assert!(pieces.len() > 3, "{} pieces, wanted them small", pieces.len());
+    let rows = pieces_whole(&pieces, &r);
+    assert_eq!(rows[0].chain, 1, "the restore starts at the journal's first row");
+    let (old, new) = rows.split_at(usize::try_from(first - 1).unwrap());
+    assert_eq!(old, &before[..], "the life before's rows, as boot read them");
+    assert_eq!(new, &run.handed[..], "this life's rows, as Node handed them out");
+
+    for p in &pieces {
+        run.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+    }
+    assert_eq!(run.node.kept(2, 0), Some((17, 24)), "applied 16, entries 17 to 24 above it");
+    assert_eq!(run.node.group(2, 0).unwrap().0.applied(), 16);
+
+    // OTHER's vote in term 1 is refused: the copy voted for PEER. It
+    // hands out no row.
+    let handed = run.handed.len();
+    run.heard(TO_OTHER, &vote(OTHER_ID, 1, (1, 24)));
+    assert_eq!(run.handed.len(), handed, "a refused vote hands out no row");
+    // PEER's next entry follows entry 24: its row follows the restore's.
+    run.heard(TO_PEER, &append(24, 24, 1));
+    assert!(
+        matches!(run.handed.get(handed), Some(Row { chain, body: kernel::RowBody::Entry { index: 25, .. }, .. }) if *chain == last + 1),
+        "{:?}",
+        run.handed.get(handed)
+    );
+}
+
+/// A restore past the durable mark is the caller's fault: the reader is
+/// given one only once the mark reaches its last chain number.
+#[test]
+#[should_panic(expected = "past the durable mark")]
+fn a_restore_past_the_mark_is_the_caller_s_fault() {
+    let mut m = Machine::new();
+    let (_o, reader, run, _) = this_life(&mut m);
+    let _ = reader.restore(&Restore { resource: id(), last: run.mark + 1 }, run.mark);
+}
+
+/// The buffer of no rows asking a flush, through Node: a hard state that
+/// moves only the commit asks none, and the reader's wait gets its mark.
+#[test]
+fn rows_that_asked_no_flush_get_their_mark() {
+    let mut m = Machine::new();
+    let (_o, _reader, mut run, _) = this_life(&mut m);
+    run.heard(TO_PEER, &vote(PEER_ID, 1, (0, 0)));
+    run.heard(TO_PEER, &append(0, 0, 2));
+    run.heard(TO_PEER, &append(2, 2, 0));
+    let last = run.handed.last().unwrap().chain;
+    assert!(run.mark < last, "the commit's hard state asked a flush");
+    run.journal.send(Buffer { rows: Vec::new(), flush: true }).unwrap();
+    assert!(mark(&run.journal, last).is_ok());
+}
