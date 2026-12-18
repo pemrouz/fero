@@ -55,9 +55,81 @@ export class Cutter {
   }
 }
 
+/** What the links tell the client: a link is up, a whole frame came, a link is down. */
+export interface Sink {
+  up(link: number): void
+  deliver(link: number, frame: Uint8Array): void
+  down(link: number): void
+}
+
+/**
+ * The client's links on a dialer: each link opened by number and address, its bytes cut into
+ * frames, and its end said to the client once. A test gives its own `dial`.
+ */
+export class Links {
+  readonly #sink: Sink
+  readonly #dial: typeof dial
+  readonly #links = new Map<number, Dialed>()
+
+  constructor(sink: Sink, dialer: typeof dial = dial) {
+    this.#sink = sink
+    this.#dial = dialer
+  }
+
+  /** The links that are open now. */
+  get size(): number { return this.#links.size }
+
+  /** Dials `address` as link `id`. */
+  open(id: number, address: string): void {
+    const cut = new Cutter()
+    let down = false
+    const ends = {
+      // An `up` from a link that is gone (closed, or down) is the client's no more.
+      up: () => { if (this.#links.get(id) !== undefined) this.#sink.up(id) },
+      data: (bytes: Uint8Array) => {
+        for (const frame of cut.push(bytes)) {
+          if (down) return
+          this.#sink.deliver(id, frame)
+        }
+      },
+      // Said once, however often the socket says it.
+      down: () => {
+        if (down) return
+        down = true
+        this.#links.delete(id)
+        this.#sink.down(id)
+      },
+    }
+    try {
+      this.#links.set(id, this.#dial(address, ends))
+    } catch {
+      // A dial that cannot start (an address with no port) is a link down at once.
+      queueMicrotask(ends.down)
+    }
+  }
+
+  /** Sends `bytes` on link `id`, if it is open. */
+  write(id: number, bytes: Uint8Array): void {
+    this.#links.get(id)?.write(bytes)
+  }
+
+  /** Ends link `id`, if it is open: its socket is closed. */
+  close(id: number): void {
+    const l = this.#links.get(id)
+    this.#links.delete(id)
+    l?.close()
+  }
+
+  /** Ends every link. */
+  closeAll(): void {
+    for (const l of this.#links.values()) l.close()
+    this.#links.clear()
+  }
+}
+
 interface Live {
   readonly client: Client
-  readonly links: Map<number, Dialed>
+  readonly links: Links
   stop: () => void
 }
 
@@ -70,49 +142,20 @@ let live: Live | null = null
 export const startClient = (project: string): Client => {
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
-  const links = new Map<number, Dialed>()
   const wake = (): void => {
     if (queued) return
     queued = true
     queueMicrotask(drive)
   }
   const client = new Client({ project, wake, now: mono() })
-  const opened = (id: number, address: string): void => {
-    const cut = new Cutter()
-    let down = false
-    const ends = {
-      up: () => { if (links.get(id) !== undefined) client.up(id) },
-      data: (bytes: Uint8Array) => {
-        for (const frame of cut.push(bytes)) {
-          if (down) return
-          client.deliver(id, frame)
-        }
-      },
-      down: () => {
-        if (down) return
-        down = true
-        links.delete(id)
-        client.down(id)
-      },
-    }
-    try {
-      links.set(id, dial(address, ends))
-    } catch {
-      // A dial that cannot start (an address with no port) is a link down at once.
-      queueMicrotask(ends.down)
-    }
-  }
+  const links = new Links(client)
   function drive (): void {
     queued = false
     if (live === null || live.client !== client) return
     const d = client.drain()
-    for (const x of d.dial) opened(x.link, x.address)
-    for (const f of d.frames) links.get(f.link)?.write(f.bytes)
-    for (const x of d.close) {
-      const l = links.get(x.link)
-      links.delete(x.link)
-      l?.close()
-    }
+    for (const x of d.dial) links.open(x.link, x.address)
+    for (const f of d.frames) links.write(f.link, f.bytes)
+    for (const x of d.close) links.close(x.link)
   }
   const untick = every(TICK_MS, () => client.tick(mono()))
   live = {
@@ -120,8 +163,7 @@ export const startClient = (project: string): Client => {
     links,
     stop: () => {
       untick()
-      for (const l of links.values()) l.close()
-      links.clear()
+      links.closeAll()
     },
   }
   useClient(client)

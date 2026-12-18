@@ -5,9 +5,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { Cutter, startClient, stopClient } from '../src/live.ts'
+import { Cutter, Links, TICK_MS, startClient, stopClient, type Sink } from '../src/live.ts'
+import { open } from '../src/index.ts'
 import { CAP, HEAD } from '../src/codec/frame.ts'
-import { child, dial } from '../src/node.ts'
+import { child, dial, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 
 /** A frame's bytes as the cutter reads them: a header whose bytes 4 to 8 hold `len`, then `len` bytes of `fill`. */
@@ -118,4 +119,123 @@ test('under a world no socket is dialed, no timer set, no child started, and no 
   assert.throws(() => startClient('p'), /already runs/)
   stopClient()
   stopClient()
+})
+
+// The links, on a dialer that is a record of what was asked of it.
+interface Fake { address: string, ends: Ends, sent: Uint8Array[], closed: number }
+const fakes = (): { dialer: (address: string, ends: Ends) => Dialed, made: Fake[], said: string[], sink: Sink } => {
+  const made: Fake[] = []
+  const said: string[] = []
+  return {
+    made,
+    said,
+    dialer: (address, ends) => {
+      const f: Fake = { address, ends, sent: [], closed: 0 }
+      made.push(f)
+      // A socket that says nothing more once it is closed is not what a real one is: this one
+      // leaves it to the row, so a link's owner is held to its own guards.
+      return { write: (b) => { f.sent.push(b) }, close: () => { f.closed++ } }
+    },
+    sink: {
+      up: (id) => { said.push(`up ${id}`) },
+      deliver: (id, frame) => { said.push(`frame ${id} ${frame.length}`) },
+      down: (id) => { said.push(`down ${id}`) },
+    },
+  }
+}
+
+test('links: each link is dialed by its address, its up and frames reach the client, and bytes go out on it', () => {
+  const t = fakes()
+  const links = new Links(t.sink, t.dialer)
+  links.open(4, '127.0.0.1:1')
+  links.open(5, '127.0.0.1:2')
+  assert.deepEqual(t.made.map((f) => f.address), ['127.0.0.1:1', '127.0.0.1:2'])
+  assert.equal(links.size, 2)
+  t.made[1]?.ends.up()
+  t.made[1]?.ends.data(cat(frame(3, 1), frame(2, 2).subarray(0, 5)))
+  t.made[1]?.ends.data(frame(2, 2).subarray(5))
+  assert.deepEqual(t.said, ['up 5', `frame 5 ${HEAD + 3}`, `frame 5 ${HEAD + 2}`])
+  links.write(4, Uint8Array.of(1))
+  links.write(9, Uint8Array.of(2))
+  assert.deepEqual(t.made[0]?.sent, [Uint8Array.of(1)], 'a link that is not open takes nothing')
+})
+
+test('links: close ends the socket and forgets the link; an up that comes after is not the client\'s, and the down is said once', () => {
+  const t = fakes()
+  const links = new Links(t.sink, t.dialer)
+  links.open(4, 'a:1')
+  const f = t.made[0] as Fake
+  links.close(4)
+  assert.equal(f.closed, 1, 'the socket was closed')
+  assert.equal(links.size, 0)
+  links.close(4)
+  assert.equal(f.closed, 1, 'a second close reaches no socket')
+  f.ends.up()
+  assert.deepEqual(t.said, [], 'an up from a link that is gone is not said')
+  f.ends.down()
+  f.ends.down()
+  assert.deepEqual(t.said, ['down 4'], 'down is said once, however often the socket says it')
+})
+
+test('links: a down is said once and nothing comes after it, frames of the same push included', () => {
+  const t = fakes()
+  const links = new Links(t.sink, t.dialer)
+  links.open(7, 'a:1')
+  const ends = (t.made[0] as Fake).ends
+  ends.up()
+  ends.down()
+  ends.down()
+  ends.data(frame(1, 1))
+  assert.deepEqual(t.said, ['up 7', 'down 7'])
+  assert.equal(links.size, 0)
+  // A down in the middle of a push stops the frames after it.
+  const u = fakes()
+  const more = new Links({ ...u.sink, deliver: (id, f) => { u.said.push(`frame ${id} ${f.length}`); (u.made[0] as Fake).ends.down() } }, u.dialer)
+  more.open(8, 'a:1')
+  ;(u.made[0] as Fake).ends.data(cat(frame(1, 1), frame(1, 2)))
+  assert.deepEqual(u.said, [`frame 8 ${HEAD + 1}`, 'down 8'], 'the second frame of the push is not given')
+})
+
+test('links: closeAll ends every socket; a dial that throws is a link down at once', async () => {
+  const t = fakes()
+  const links = new Links(t.sink, t.dialer)
+  links.open(1, 'a:1')
+  links.open(2, 'a:2')
+  links.closeAll()
+  assert.deepEqual(t.made.map((f) => f.closed), [1, 1])
+  assert.equal(links.size, 0)
+  const said: string[] = []
+  const bad = new Links({ up: () => {}, deliver: () => {}, down: (id) => { said.push(`down ${id}`) } }, () => { throw new Error('no port') })
+  bad.open(3, 'nonsense')
+  assert.deepEqual(said, [], 'not at once: in a microtask')
+  await Promise.resolve()
+  assert.deepEqual(said, ['down 3'])
+})
+
+test('the live client closes a link its reader refuses: a socket that sends a bad header sees its end', async () => {
+  let ended!: () => void
+  const closed = new Promise<void>((ok) => { ended = ok })
+  const sockets: net.Socket[] = []
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    s.on('error', () => {})
+    s.on('close', () => { ended() })
+    s.once('data', () => { s.write(frame(0, 7)) })
+  })
+  await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok) })
+  const port = (server.address() as net.AddressInfo).port
+  startClient('p')
+  try {
+    open('orders', { hosts: `127.0.0.1:${port}` }).catch(() => {})
+    const limit = new Promise<string>((ok) => { setTimeout(() => { ok('open') }, 5000).unref() })
+    assert.equal(await Promise.race([closed.then(() => 'closed'), limit]), 'closed', 'the client closed the link its reader refused')
+  } finally {
+    stopClient()
+    for (const s of sockets) s.destroy()
+    server.close()
+  }
+})
+
+test('the tick is fine enough for the lease\'s renews and a call\'s deadline: 1 to 50 ms', () => {
+  assert.ok(Number.isInteger(TICK_MS) && TICK_MS >= 1 && TICK_MS <= 50, `TICK_MS is ${TICK_MS}`)
 })
