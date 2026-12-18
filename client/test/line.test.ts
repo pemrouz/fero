@@ -7,7 +7,7 @@ import { Client } from '../src/client.ts'
 import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer } from '../src/codec/answer.ts'
-import { UNKNOWN } from '../src/error.ts'
+import { NO_LEADER, RETRY, UNKNOWN } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { putHello } from '../src/codec/link.ts'
 import { Script, answerBytes, frameOf, keyIn, layout, opened } from './script.ts'
@@ -64,6 +64,53 @@ test('the line client has one link up from its start, sends no HELLO, never clos
   const after = drained(c)
   assert.equal(after.dials, 0, 'a later open dials nothing: the line link is still there')
   assert.ok(after.asks.every((a) => a.link === link), 'and goes on the same link')
+})
+
+test('on the line a copy refused no-leader or retry waits the line wait, or goes at once at resend() (SHELL 2.8, H8 pick 13)', () => {
+  const writes = (c: Client): Ask[] => drained(c).asks.filter((a) => a.ask.kind === 'write').map((a) => a.ask)
+  // A not-now refusal carries its wait, which the line does not take: its own is the line wait.
+  const notNow = (ask: Ask, code: number): Answer => ({ ...answer(ask, code), retryAfter: 5 })
+  for (const code of [NO_LEADER, RETRY]) {
+    const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
+    c.write(c.hold(c.resource('orders', ['line'])), [keyIn(0)], 'update', 1, undefined)
+    const first = drained(c)
+    const link = (first.asks[0] as { link: number }).link
+    c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+    const [w] = writes(c)
+    assert.ok(w !== undefined)
+    assert.equal(c.due(), null, 'nothing waits yet')
+    c.deliver(link, frameOf(answerBytes(notNow(w, code))))
+    c.tick(0)
+    assert.deepEqual(writes(c), [], 'the copy waits')
+    assert.equal(c.due(), 50, 'due() names it')
+    c.tick(49)
+    assert.deepEqual(writes(c), [])
+    c.tick(50)
+    const [again] = writes(c)
+    assert.equal(again?.copy, 1, 'it goes again once its wait has passed')
+    assert.equal(c.due(), null)
+    // Refused again; a leader change the main thread sees ends the wait at once.
+    c.deliver(link, frameOf(answerBytes(notNow(again as Ask, code))))
+    c.tick(50)
+    assert.deepEqual(writes(c), [])
+    assert.equal(c.due(), 100)
+    c.resend()
+    assert.equal(c.due(), null)
+    assert.deepEqual(writes(c).map((a) => a.copy), [2], 'resend() sends it now')
+    c.resend()
+    assert.deepEqual(writes(c), [], 'and only once')
+  }
+  // With no line wait (the world's), the copy goes in the same turn, and due() says nothing of it.
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
+  c.write(c.hold(c.resource('orders', ['line'])), [keyIn(0)], 'update', 1, undefined)
+  const first = drained(c)
+  const link = (first.asks[0] as { link: number }).link
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  const [w] = writes(c)
+  c.deliver(link, frameOf(answerBytes({ ...answer(w as Ask, NO_LEADER), retryAfter: 5 })))
+  assert.equal(c.due(), null)
+  assert.deepEqual(writes(c).map((a) => a.copy), [1])
+  assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
 })
 
 test('with the option off, a write answered unknown waits its span, and a HELLO is sent', async () => {

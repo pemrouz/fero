@@ -150,6 +150,12 @@ export interface ClientOptions {
    * pick 11); a client of its own for a call's replay does not.
    */
   lease?: boolean
+  /**
+   * On the line, how long a copy refused `retry` or `no-leader` waits before it goes again, in
+   * ms; 0 unless given, so it goes again at once (spec/SHELL.md 2.8, "As built at H8", pick 13:
+   * the live shell's is 50). `resend()` ends every such wait at once.
+   */
+  lineWait?: number
 }
 
 /** The line link's address: it names no server. */
@@ -206,6 +212,9 @@ export class Client {
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
   readonly #line: Link | null
+  /** On the line, a copy refused `retry` or `no-leader` waits this long (pick 13), and the copies that wait. */
+  readonly #lineWait: number
+  readonly #lineWaits = new Set<Attempt>()
   /** The session's lease (2.7, 2.19); null on the line, which has none until S5b (pick 8). */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
@@ -240,6 +249,8 @@ export class Client {
       moved: (res) => { this.#settle(res) },
     }
     this.#line = null
+    this.#lineWait = opts.lineWait ?? 0
+    if (!(this.#lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(opts.sessionMs ?? SESSION_MS) : null
     if (opts.line === true) {
@@ -748,7 +759,30 @@ export class Client {
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
    * client only on a wake ticks it then too (the server page's 2.12, S5b's pick 11).
    */
-  due(): number | null { return this.#lease?.due ?? null }
+  due(): number | null {
+    let at = this.#lease?.due ?? null
+    // On the line, the earliest copy waiting out its line wait (pick 13).
+    for (const a of this.#lineWaits) {
+      if (a.state !== 'again') this.#lineWaits.delete(a)
+      else if (at === null || a.at < at) at = a.at
+    }
+    return at
+  }
+
+  /**
+   * On the line, every copy waiting out its line wait goes at once: the main thread saw a
+   * leader change (a take's kind 3 item), so the wait's reason may have passed (pick 13).
+   */
+  resend(): void {
+    let any = false
+    for (const a of this.#lineWaits) {
+      if (a.state !== 'again') continue
+      a.at = this.#now
+      any = true
+    }
+    this.#lineWaits.clear()
+    if (any) this.#poke()
+  }
 
   /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
   tick(now: number): void {
@@ -1019,7 +1053,7 @@ export class Client {
       case RETRY: case NO_LEADER:
         if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
           a.clear = true
-          this.#again(a, ans.retryAfter ?? 0)
+          this.#again(a, ans.retryAfter ?? 0, true)
           return
         }
         break
@@ -1106,10 +1140,17 @@ export class Client {
     }
   }
 
-  /** `a` goes again after `ms`; on the line at once, in the turn that took its answer. */
-  #again(a: Attempt, ms: number): void {
+  /**
+   * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
+   * refused `retry` or `no-leader` (`notNow`), which waits the line wait (pick 13).
+   */
+  #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
-    if (this.#line !== null) ms = 0
+    this.#lineWaits.delete(a)
+    if (this.#line !== null) {
+      ms = notNow ? this.#lineWait : 0
+      if (ms > 0) this.#lineWaits.add(a)
+    }
     a.state = 'again'
     a.at = this.#now + ms
     if (ms === 0) this.#poke()
