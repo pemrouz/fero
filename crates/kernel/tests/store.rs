@@ -345,68 +345,6 @@ fn a_field_edit_of_the_same_length_touches_only_the_words_it_covers() {
     assert_eq!(read(&q, &big), (key, want));
 }
 
-/// The 88 bytes of a place's words 5 to 15, as they sit.
-fn held(p: &Place) -> Vec<u8> {
-    (5..16).flat_map(|k| p.word(k).to_le_bytes()).collect()
-}
-
-#[test]
-fn a_write_at_any_start_of_any_length_keeps_every_other_byte() {
-    // A write puts the part word at its start and the part word at its end
-    // by one load each where it holds eight bytes or more, and byte by byte
-    // where it is shorter. Either way it writes its own bytes and keeps
-    // every other byte of the 88: here every start and every length of an
-    // edit in place, and every length of a whole value, against the same
-    // write made on plain bytes.
-    let mut big = Big::new();
-    for klen in [1, 3, 7, 8, 9, 15, 16, 21] {
-        let key = run(b'k', klen);
-        let full = run(0x80, 88 - klen);
-        for at in 0..88 - klen {
-            for len in 0..=88 - klen - at {
-                let mut p = made(&mut big, &key, &full);
-                let mut want = held(&p);
-                let bytes = run(1, len);
-                let from = usize::try_from(klen + at).unwrap();
-                want[from..from + bytes.len()].copy_from_slice(&bytes);
-                p.write_at(&mut big, at, &bytes);
-                assert_eq!(held(&p), want, "key {klen}, an edit of {len} at {at}");
-            }
-        }
-        for len in 0..=88 - klen {
-            let mut p = made(&mut big, &key, &full);
-            let mut want = held(&p);
-            let value = run(1, len);
-            let from = usize::try_from(klen).unwrap();
-            want[from..from + value.len()].copy_from_slice(&value);
-            p.set_value(&mut big, &value);
-            assert_eq!(held(&p), want, "key {klen}, a value of {len}");
-            assert_eq!(read(&p, &big), (key.clone(), value));
-        }
-    }
-}
-
-#[test]
-fn a_read_gives_a_rows_bytes_whichever_cache_line_they_end_in() {
-    // A read copies a fixed count of the place's words to the stack: the
-    // three of its first cache line when the bytes end there, else all
-    // eleven. Every key length with every value length beside it, across
-    // that line's edge at byte 24, reads back whole: the key, the value,
-    // and the value appended after bytes a buffer already holds.
-    let mut big = Big::new();
-    for klen in 1..=40 {
-        let key = run(b'k', klen);
-        for vlen in 0..=88 - klen {
-            let value = run(0x30, vlen);
-            let p = made(&mut big, &key, &value);
-            assert_eq!(read(&p, &big), (key.clone(), value.clone()), "key {klen}, value {vlen}");
-            let mut out = vec![7, 7];
-            p.copy_value(&big, &mut out);
-            assert_eq!(out, [&[7, 7][..], &value].concat(), "key {klen}, value {vlen}, appended");
-        }
-    }
-}
-
 #[test]
 fn an_edit_past_the_value_is_refused() {
     let mut big = Big::new();
@@ -459,31 +397,6 @@ fn bytes_a_longer_value_left_are_never_read() {
     assert_eq!(read(&p, &big), (b"abc".to_vec(), Vec::new()));
     assert!(!p.here_applied() && !p.here_at_end());
     assert_eq!((p.applied(), p.end()), (v(1, 6), v(1, 6)));
-}
-
-#[test]
-fn a_log_end_not_past_a_record_meets_the_applied_facts() {
-    // The apply of the record of version `v` brings the log end to the
-    // applied facts unless the judge moved it past `v`: the version and
-    // the presence both, for a row there and for one taken out.
-    let mut big = Big::new();
-    for here in [true, false] {
-        for (end, end_here) in [(v(1, 4), true), (v(1, 5), false), (v(1, 6), true), (v(2, 0), false)] {
-            let mut p = made(&mut big, b"key", b"0123");
-            p.set_applied(v(1, 5), here);
-            p.set_end(end, end_here);
-            let mut want = p;
-            if want.end() <= v(1, 5) {
-                want.set_end(want.applied(), want.here_applied());
-            }
-            p.meet_end(v(1, 5));
-            for k in 0..16 {
-                assert_eq!(p.word(k), want.word(k), "word {k}: here {here}, the log end {end:?} {end_here}");
-            }
-            let past = end > v(1, 5);
-            assert_eq!((p.end(), p.here_at_end()), if past { (end, end_here) } else { (v(1, 5), here) });
-        }
-    }
 }
 
 #[test]

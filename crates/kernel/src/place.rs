@@ -69,9 +69,6 @@ const BYTE_WORDS: u32 = 11;
 /// Where the words of bytes start.
 const BYTES_AT: u32 = WORDS - BYTE_WORDS;
 
-/// The words of bytes in the place's first cache line, after the facts.
-const LINE_WORDS: u32 = WORDS / 2 - BYTES_AT;
-
 /// The facts' words.
 const VA: u32 = 0;
 const VE: u32 = 1;
@@ -92,9 +89,6 @@ const PE: u64 = 1 << 57;
 const IN: u64 = 1 << 58;
 const BA: u64 = 1 << 59;
 const BP: u64 = 1 << 60;
-
-// `Place::meet_end` copies `PA` up into `PE` by one shift.
-const _: () = assert!(PE == PA << 1);
 
 /// Word 4's two lengths.
 const VALUE_LEN: u64 = (1 << 32) - 1;
@@ -236,20 +230,6 @@ impl Place {
     pub fn set_applied(&mut self, v: Version, here: bool) {
         self.w[ix(VA)] = v.number();
         self.set_flag(PA, here);
-    }
-
-    /// Brings a log end that is not past `v` to the applied facts, the
-    /// version and the presence both: what the apply of the record of
-    /// version `v` leaves, unless the judge has moved the log end past it.
-    /// A version's order is its number's (`wire`'s `Version`), so the two
-    /// words compare as they sit.
-    pub fn meet_end(&mut self, v: Version) {
-        if self.w[ix(VE)] <= v.number() {
-            self.w[ix(VE)] = self.w[ix(VA)];
-            // `PE` is the bit above `PA`.
-            let m = self.w[ix(META)];
-            self.w[ix(META)] = (m & !PE) | ((m & PA) << 1);
-        }
     }
 
     /// Sets the version and the presence at the log end.
@@ -488,24 +468,15 @@ fn low_bytes(n: u32) -> u64 {
 }
 
 /// Writes `bytes` into `words` from byte `at`, keeping every other byte of
-/// the words it touches. Where `bytes` holds a whole word or more, the
-/// part word at its start is cut from its first eight bytes and the part
-/// word at its end from its last eight, one load each, with no copy
-/// through a buffer on the stack.
+/// the words it touches.
 fn put(words: &mut [u64], at: u32, bytes: &[u8]) {
     let mut at = at;
     let mut rest = bytes;
     let lead = at % 8;
     if lead != 0 && !rest.is_empty() {
-        let n = (8 - lead).min(len32(rest).unwrap_or(u32::MAX));
-        let (head, tail) = rest.split_at(ix(n));
+        let (head, tail) = rest.split_at(ix((8 - lead).min(len32(rest).unwrap_or(u32::MAX))));
         let k = ix(at / 8);
-        words[k] = match bytes.first_chunk::<8>() {
-            // With eight bytes or more, the head fills the word's rest:
-            // `lead + n` is 8, and the shift drops the bytes past it.
-            Some(first) => (words[k] & low_bytes(lead)) | (u64::from_le_bytes(*first) << (8 * lead)),
-            None => merge(words[k], lead, head),
-        };
+        words[k] = merge(words[k], lead, head);
         at += 8 - lead;
         rest = tail;
     }
@@ -519,13 +490,7 @@ fn put(words: &mut [u64], at: u32, bytes: &[u8]) {
     let tail = eights.remainder();
     if !tail.is_empty() {
         let k = ix(at / 8);
-        let t = len32(tail).unwrap_or(0);
-        words[k] = match bytes.last_chunk::<8>() {
-            // `t` is 1 to 7 here: the last eight bytes end with the tail,
-            // and the shift brings the tail down to the word's start.
-            Some(last) => (words[k] & !low_bytes(t)) | (u64::from_le_bytes(*last) >> (8 * (8 - t))),
-            None => merge(words[k], 0, tail),
-        };
+        words[k] = merge(words[k], 0, tail);
     }
 }
 
@@ -536,28 +501,19 @@ fn merge(w: u64, from: u32, bytes: &[u8]) -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// Appends `len` bytes of `words`, from byte `at`, to `out`. The words are
-/// copied to a buffer on the stack, and the bytes appended from it in one
-/// copy, not one a word: every read of a row inline pays this. The copy to
-/// the stack is of a fixed count of words, so it is a few wide moves with
-/// no loop: the three words of the place's first cache line when the bytes
-/// end there, so a short row's read stays on that line, else all eleven.
-/// `words` are a place's 11 words of bytes, so the buffer holds [`INLINE`].
-/// A read of no bytes, such as an empty value, returns at once.
+/// Appends `len` bytes of `words`, from byte `at`, to `out`. The words that
+/// hold them are copied to a buffer on the stack, and the bytes appended
+/// from it in one copy, not one a word: every read of a row inline pays
+/// this. `words` are a place's 11 words of bytes, so the buffer holds
+/// [`INLINE`]. A read of no bytes, such as an empty value, returns at once.
 fn get(words: &[u64], at: u32, len: u32, out: &mut Vec<u8>) {
     if len == 0 {
         return;
     }
     let end = at + len;
     let mut b = [0; ix(INLINE)];
-    if end <= 8 * LINE_WORDS {
-        for (to, w) in b.chunks_exact_mut(8).zip(&words[..ix(LINE_WORDS)]) {
-            to.copy_from_slice(&w.to_le_bytes());
-        }
-    } else {
-        for (to, w) in b.chunks_exact_mut(8).zip(&words[..ix(BYTE_WORDS)]) {
-            to.copy_from_slice(&w.to_le_bytes());
-        }
+    for k in at / 8..end.div_ceil(8) {
+        b[ix(8 * k)..ix(8 * k + 8)].copy_from_slice(&words[ix(k)].to_le_bytes());
     }
     out.extend_from_slice(&b[ix(at)..ix(end)]);
 }
