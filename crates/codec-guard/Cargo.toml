@@ -1,0 +1,42 @@
+[package]
+name = "codec-guard"
+version = "0.0.0"
+description = "The codec guard's Rust half (spec/SHELL.md 5.6): seeded asks judged and applied by the kernel, the batches and rows printed for the client's fold to compare. Test code, never shipped."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "codec-guard"
+path = "src/main.rs"
+test = true
+
+[dependencies]
+# The kernel with its test switch, so a plant can switch one marker off
+# (`--off`). A test binary only: the kernel's own graph never has it
+# (tools/kernel-switch.mjs reads that graph alone).
+kernel = { path = "../kernel", features = ["switch"] }
+wire = { path = "../wire" }
+rule = { path = "../rule", features = ["switch"] }
+
+# A command line tool: it prints. So it takes the workspace list without the
+# no_std and no-print lines, as sim-run does.
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+
+[lints.clippy]
+disallowed_types = "deny"
+float_arithmetic = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
