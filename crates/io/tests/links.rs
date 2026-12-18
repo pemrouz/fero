@@ -38,3 +38,27 @@ fn the_links_table_on_sockets() {
 fn the_links_table_under_tls() {
     run(common::lrows::tls::TLS_ROWS);
 }
+
+/// The row that runs a process out of handles (SHELL 7.2, found at H5): in
+/// a child process of this binary, named by `IO_LINKS_HANDLES`, since it
+/// takes every handle the process may open and the other tests here run
+/// beside it.
+#[test]
+fn an_accept_out_of_handles_is_tried_again() {
+    const ROW: &str = "an_accept_out_of_handles_is_tried_again";
+    if std::env::var_os("IO_LINKS_HANDLES").is_some() {
+        run(&[(ROW, common::lrows::an_accept_out_of_handles_is_tried_again)]);
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([ROW, "--exact", "--nocapture", "--test-threads", "1"])
+        .env("IO_LINKS_HANDLES", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "the child:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

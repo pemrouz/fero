@@ -458,6 +458,7 @@ impl Links {
                 woke: false,
                 asks: opts.asks.clone(),
                 keys: opts.keys.clone(),
+                accept_again: false,
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -652,6 +653,9 @@ struct Worker {
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
     keys: Option<sock::Keys>,
+    /// The listener's last accept failed but with `WouldBlock`: it is
+    /// tried again within `retry_ms`, with no event of its own.
+    accept_again: bool,
 }
 
 /// The thread must stop: the kernel side hung up, or a poll failed.
@@ -702,7 +706,7 @@ impl Worker {
             // Counted by the thread that took it.
             self.adopt(s, now, true);
         }
-        if accept {
+        if accept || self.accept_again {
             self.accept(now);
         }
         self.dial(now);
@@ -752,7 +756,12 @@ impl Worker {
     }
 
     /// Takes every link waiting at the listener, each to the thread with
-    /// the fewest links.
+    /// the fewest links. An accept that fails but with `WouldBlock` (no
+    /// handle left in the process or the system, no memory, a link aborted
+    /// first) leaves the backlog as it was, and the edge-triggered loop
+    /// brings no new event for it, so the listener is tried again within
+    /// `retry_ms` until a drain ends at `WouldBlock` (SHELL 7.2, found at
+    /// H5).
     fn accept(&mut self, now: u64) {
         let mut taken = Vec::new();
         if let Some(l) = &self.listener {
@@ -760,7 +769,14 @@ impl Worker {
                 match l.accept() {
                     Ok((s, _)) => taken.push(s),
                     Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        self.accept_again = false;
+                        break;
+                    }
+                    Err(_) => {
+                        self.accept_again = true;
+                        break;
+                    }
                 }
             }
         }
@@ -1037,6 +1053,9 @@ impl Worker {
         let silence = self.silence();
         let mut next: Option<u64> = None;
         let mut at = |t: u64| next = Some(next.map_or(t, |n| n.min(t)));
+        if self.accept_again {
+            at(now + self.dials.retry_ms);
+        }
         for c in self.conns.values() {
             if !c.held.is_empty() {
                 at(now + self.dials.retry_ms);

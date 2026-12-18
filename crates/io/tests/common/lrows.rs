@@ -1190,6 +1190,45 @@ fn bound_bell() -> Bell {
     b
 }
 
+/// The row that runs a process out of handles (SHELL 7.2, found at H5, and
+/// its picks): every handle but one opened, one link dialled with it, so
+/// the listener's accept fails with `EMFILE`; once the handles are let go,
+/// the link must come up with no other link to bring an event. Run only in
+/// a child process of its own (`tests/links.rs`), since it takes every
+/// handle the process may open.
+pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
+    let hosts = ports(1);
+    let mut side = Side::start(&hosts, 0, QUIET, 64)?;
+    let addr = side.links().local_addr();
+    let mut held = Vec::new();
+    loop {
+        match std::fs::File::open("/dev/null") {
+            Ok(f) => held.push(f),
+            Err(e) if e.raw_os_error() == Some(nix::errno::Errno::EMFILE as i32) => break,
+            Err(e) => return Err(format!("a handle that did not open for its own reason: {e}")),
+        }
+        check!(held.len() < 1 << 22, "no limit on a process's handles");
+    }
+    // The last handle, for the link's own socket.
+    drop(held.pop());
+    let mut c = TcpStream::connect(addr).map_err(|e| format!("the dial: {e}"))?;
+    c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    let mut buf = [0; 64];
+    let early = c.read(&mut buf);
+    check!(
+        early.as_ref().is_err_and(|e| matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)),
+        "the link was taken with no handle left: {early:?}"
+    );
+    drop(held);
+    c.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    check!(
+        their_hello(&mut c).is_ok(),
+        "no HELLO within a second of the handles let go: the accept was not tried again"
+    );
+    check!(side.until(WAIT_MS, |s| s.links().held().iter().sum::<usize>() == 1), "the link is not held");
+    side.stop()
+}
+
 /// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11,
 /// "`tls-timing`: the picks", pick 6), on real loopback sockets with the
 /// fake kernel side above. Their keys are made by `openssl` here, as
