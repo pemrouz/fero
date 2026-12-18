@@ -161,8 +161,12 @@ pub mod kind {
     pub const LOG: u8 = 21;
     /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
     pub const FRESH: u8 = 22;
+    /// Go on: the next piece of an apply Node left in pieces (a draft
+    /// edit made before step H8; spec/SHELL.md 2.8, "The hop's cuts,
+    /// before H8").
+    pub const GO_ON: u8 = 23;
     /// The highest kind; every kind from 1 to it is drawn.
-    pub const LAST: u8 = 22;
+    pub const LAST: u8 = 23;
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.
@@ -450,6 +454,9 @@ pub enum Event<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Kind 23: go on, with an empty body: Node steps the next piece of
+    /// an apply it left in pieces.
+    GoOn,
 }
 
 /// Why tape bytes were refused.
@@ -756,6 +763,7 @@ impl Event<'_> {
             Event::Sent { .. } => kind::SENT,
             Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
             Event::Fresh { .. } => kind::FRESH,
+            Event::GoOn => kind::GO_ON,
         }
     }
 
@@ -784,6 +792,7 @@ impl Event<'_> {
             }
             Event::Close { resource } => 1 + v(*resource),
             Event::Fresh { resource } => v(*resource),
+            Event::GoOn => 0,
             Event::LinkDown { .. } => 4,
             Event::Take { room } | Event::Drain { room } | Event::Health { room } => v(*room),
             Event::Listen { resource, fields, .. } => v(*resource) + 1 + len64(fields),
@@ -894,6 +903,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(rows);
         }
         Event::Fresh { resource } => put_varint(out, *resource),
+        Event::GoOn => {}
     }
 }
 
@@ -1351,6 +1361,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
         }
         kind::FRESH => Event::Fresh { resource: b.varint()? },
+        kind::GO_ON => Event::GoOn,
         _ => return Err(Bad::Kind),
     })
 }
