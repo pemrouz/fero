@@ -2304,3 +2304,99 @@ fn d34_a_run_of_raft_ticks_in_one_tick_misses_no_answer() {
     assert_eq!(t.out.backs, [], "the next clear, the last of the run");
     assert_eq!(t.node.kept(1, 0), Some(pinned), "OTHER answered inside the last election timeout: still pinned");
 }
+
+/// D35 (2.8, "A resource's notices told in parts"): a resource closed and
+/// opened again restores its copies from the journal, and the restore's
+/// applies make one notices item of every record restored, which can pass
+/// the main thread's room (at H6, about 31,000 entries made 1.5 MB against
+/// 1 MiB). A take into a room too small for it gives it in parts, each an
+/// item of kind 7 for group 0 with whole notices, kind 13 after each take
+/// but the last, and the parts joined are the item a take with room
+/// gives. Red before the cut: the first take panicked.
+#[test]
+fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
+    let make = || {
+        let (mut t, _) = T::leader(dials());
+        t.durable(2);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+        t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        for n in 1..=40 {
+            assert_eq!(client_write_n(&mut t, 7, n), []);
+            let chain = t.out.rows.last().unwrap().chain;
+            t.durable(chain);
+            t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+        }
+        assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 41);
+        let mut buf = vec![0; 1 << 16];
+        t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        let last = *t.journal.keys().last().unwrap();
+        assert_eq!(t.out.restores, [Restore { resource: id(), last }]);
+        let rows: Vec<Row> = t.journal.values().cloned().collect();
+        t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
+        assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");
+        t
+    };
+    let take = |t: &mut T, room: usize| {
+        let mut buf = vec![0; room];
+        t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        buf.truncate(usize::try_from(t.out.line).unwrap());
+        let mut b = &buf[..];
+        let mut out = Vec::new();
+        while !b.is_empty() {
+            let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+            out.push((b[0], b[5..5 + len].to_vec()));
+            b = &b[5 + len..];
+        }
+        out
+    };
+    let whole = take(&mut make(), 1 << 16);
+    assert_eq!(
+        whole.iter().map(|i| i.0).collect::<Vec<_>>(),
+        [7, 10],
+        "the restore's notices, then the open's kind 10"
+    );
+    let notices = &whole[0].1;
+    let mut group = id().to_vec();
+    group.extend_from_slice(&0u16.to_le_bytes());
+    assert!(notices.starts_with(&group) && notices.len() > 120, "{} bytes", notices.len());
+    // Each notice's end, read on its own: nothing listens, so a notice is
+    // its flags, its row and its version (SHAPES 10.6).
+    let mut ends = Vec::new();
+    let mut r = wire::Reader::new(&notices[18..]);
+    while !r.is_done() {
+        r.u8().unwrap();
+        r.varint().unwrap();
+        r.position().unwrap();
+        ends.push(notices.len() - 18 - r.rest().len());
+    }
+    assert_eq!(ends.len(), 40, "a notice for each write restored");
+    let mut t = make();
+    let room = 64;
+    let mut joined = group.clone();
+    let mut after = Vec::new();
+    let mut takes = 0;
+    loop {
+        let got = take(&mut t, room);
+        takes += 1;
+        assert!(takes < 100);
+        let more = got.last().is_some_and(|i| i.0 == 13);
+        for (k, body) in got.iter().filter(|i| i.0 != 13) {
+            if *k == 7 {
+                assert!(after.is_empty() && body.starts_with(&group) && body.len() > group.len());
+                joined.extend_from_slice(&body[group.len()..]);
+                assert!(ends.contains(&(joined.len() - 18)), "a part ends at a notice's end");
+            } else {
+                after.push((*k, body.clone()));
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    assert!(takes > 3, "{takes} takes");
+    assert_eq!(&joined, notices, "the parts joined are the whole item, in apply order");
+    assert_eq!(after, [whole[1].clone()], "the open's kind 10 after the last part");
+}

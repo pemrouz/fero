@@ -1557,6 +1557,229 @@ fn n_wake_a_take_hands_its_items_in_order_and_whole() {
     t.done();
 }
 
+/// Takes into `room` bytes until a take ends without kind 13 (SHAPES
+/// 10.7): each take's items, kind 13 left out. Each take fills at most
+/// `room`, and kind 13 comes only at a take's end.
+fn turn(t: &mut T, room: usize) -> Vec<Vec<(u8, Vec<u8>)>> {
+    let mut takes = Vec::new();
+    loop {
+        let got = t.take(room);
+        assert!(got.len() <= room);
+        let mut got = items(&got);
+        let more = got.last().is_some_and(|i| i.0 == 13);
+        if more {
+            got.pop();
+        }
+        assert!(got.iter().all(|i| i.0 != 13), "kind 13 only at a take's end");
+        takes.push(got);
+        if !more {
+            return takes;
+        }
+        assert!(takes.len() < 1_000, "a turn that never ends");
+    }
+}
+
+/// Where each entry of a kind 7 or kind 8 item's body ends, counted after
+/// its group, read on their own from SHAPES 10.3 and 10.6: a notice is its
+/// flags, its row, its version, its bytes when `listened` and flag bits 3
+/// and 5 are clear, and with bit 2 the row before or 0; a kind 8 row is
+/// its number, then 1, a version and bytes, or 0.
+fn entry_ends(kind: u8, listened: bool, body: &[u8]) -> Vec<usize> {
+    let entries = &body[18..];
+    let mut r = wire::Reader::new(entries);
+    let mut ends = Vec::new();
+    while !r.is_done() {
+        if kind == 7 {
+            let flags = r.u8().unwrap();
+            r.varint().unwrap();
+            r.position().unwrap();
+            if listened && flags & (Notice::SAME | Notice::GONE) == 0 {
+                r.skip_value().unwrap();
+            }
+            if flags & Notice::BEFORE != 0 {
+                if r.rest()[0] == 0 {
+                    r.u8().unwrap();
+                } else {
+                    r.skip_value().unwrap();
+                }
+            }
+        } else {
+            r.varint().unwrap();
+            if r.u8().unwrap() == 1 {
+                r.position().unwrap();
+                r.skip_value().unwrap();
+            }
+        }
+        ends.push(entries.len() - r.rest().len());
+    }
+    ends
+}
+
+/// Each take of `takes` gives one item of `kind` for group 0, a part of
+/// `whole`, the only item there is, whose entries end at `ends`: the most
+/// whole entries that fit `room` with kind 13's 5 bytes after them, or the
+/// rest whole once it fits (spec/SHELL.md 2.8, "A resource's notices told
+/// in parts").
+fn greedy_parts(takes: &[Vec<(u8, Vec<u8>)>], kind: u8, whole: &[u8], ends: &[usize], room: usize) {
+    let (g0, entries) = whole.split_at(18);
+    assert_eq!(g0, group_bytes(0));
+    let mut want = Vec::new();
+    let mut at = 0;
+    while at < entries.len() {
+        let to = if 5 + 18 + entries.len() - at <= room {
+            entries.len()
+        } else {
+            *ends.iter().filter(|&&e| e > at && 5 + 18 + e - at + 5 <= room).max().expect("a first entry that fits")
+        };
+        want.push(vec![(kind, [g0, &entries[at..to]].concat())]);
+        at = to;
+    }
+    assert_eq!(takes, want, "room {room}");
+}
+
+/// Rows `a` to `l` of group 0's partition.
+const ROWS: [&str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+
+/// A cluster that has taken `applied()`'s items, then listens from the
+/// next take, and has taken that.
+fn listening() -> T {
+    let mut t = applied();
+    t.take(1 << 16);
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+    t.take(1 << 16);
+    t
+}
+
+/// The first part of a resource's notices (2.8, "A resource's notices told
+/// in parts"): a take whose first item, a group's kind 7, does not fit
+/// gives an item of the same kind and group with the most whole notices
+/// that fit with kind 13 after them, then kind 13; the rest is the next
+/// item, cut again while it does not fit. Joined, the parts are the item
+/// a take with room gives. Here 24 records on two rows, while something
+/// listens, so the notices carry their bytes, the first of each row its
+/// bytes before too, and differ in length. Red before the cut: the first
+/// take panicked.
+#[test]
+fn n_wake_a_group_s_notices_past_the_room_are_told_in_parts() {
+    let make = || {
+        let mut t = listening();
+        let ws: Vec<W> = (1..=24u64)
+            .map(|k| W {
+                row: ROWS[usize::from(k % 2 == 0)],
+                value: i32::try_from(k * k * 997).unwrap(),
+                ..w(k, 0, k + 1)
+            })
+            .collect();
+        assert_eq!(t.send(1, &ws), []);
+        t.commit_all(2);
+        t
+    };
+    let whole = items(&make().take(1 << 16));
+    assert_eq!(whole.iter().map(|i| i.0).collect::<Vec<_>>(), [7]);
+    let whole = &whole[0].1;
+    let ends = entry_ends(7, true, whole);
+    assert_eq!((ends.len(), ends.last().copied()), (24, Some(whole.len() - 18)), "24 notices, read to the end");
+    for (room, least) in [(64, 6), (100, 3), (151, 2)] {
+        let mut t = make();
+        let takes = turn(&mut t, room);
+        assert!(takes.len() >= least, "room {room}: cut in {} takes", takes.len());
+        greedy_parts(&takes, 7, whole, &ends, room);
+        assert_eq!(t.take(64), [], "nothing left");
+    }
+    // A room that holds it whole: one take, as before.
+    let mut t = make();
+    assert_eq!(turn(&mut t, whole.len() + 5), [vec![(7, whole.clone())]]);
+}
+
+/// A kind 8 item is told in parts as kind 7's: each part the group and
+/// whole rows, each row once, in row number order across the parts. Here
+/// listening goes off and on between two takes, and twelve rows written
+/// before are written again. Red before the cut: the first take panicked.
+#[test]
+fn n_wake_a_kind_8_item_past_the_room_is_told_in_parts() {
+    let make = || {
+        let mut t = listening();
+        let first: Vec<W> =
+            (1..=12u64).map(|k| W { row: ROWS[usize::try_from(k - 1).unwrap()], ..w(k, 0, k + 1) }).collect();
+        assert_eq!(t.send(1, &first), []);
+        t.commit_all(2);
+        t.take(1 << 16);
+        t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: false, fields: &[0] }));
+        t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+        let again: Vec<W> = (13..=24u64)
+            .map(|k| W { row: ROWS[usize::try_from(k - 13).unwrap()], value: 7, ..w(k, 0, k + 1) })
+            .collect();
+        assert_eq!(t.send(1, &again), []);
+        t.commit_all(3);
+        t
+    };
+    let whole = items(&make().take(1 << 16));
+    assert_eq!(whole.iter().map(|i| i.0).collect::<Vec<_>>(), [8]);
+    let whole = &whole[0].1;
+    let ends = entry_ends(8, true, whole);
+    assert_eq!((ends.len(), ends.last().copied()), (12, Some(whole.len() - 18)), "12 rows, read to the end");
+    for (room, least) in [(48, 4), (90, 2)] {
+        let mut t = make();
+        let takes = turn(&mut t, room);
+        assert!(takes.len() >= least, "room {room}: cut in {} takes", takes.len());
+        greedy_parts(&takes, 8, whole, &ends, room);
+    }
+}
+
+/// A part takes the take's first item only: an item that fits a take on
+/// its own still goes whole into the next take, and items after a part
+/// come after it. A notice that does not fit with the item's head, its
+/// group and kind 13 after it stays the caller's fault, after its record;
+/// so does a first item of another kind, as before.
+#[test]
+fn n_wake_only_a_first_item_is_cut_and_one_notice_too_big_is_the_caller_s_fault() {
+    // Group 1's loss (kind 3), group 0's 24 notices, then group 1's one:
+    // the first take gives the loss alone, as group 0's notices do not
+    // fit after it, and they are cut only once they come first; group 1's
+    // item, which fits, comes whole after their last part.
+    let make = || {
+        let mut t = listening();
+        let ws: Vec<W> = (1..=24u64).map(|k| W { row: ROWS[usize::from(k % 2 == 0)], ..w(k, 0, k + 1) }).collect();
+        assert_eq!(t.send(1, &ws), []);
+        t.commit_all(2);
+        assert_eq!(t.send(1, &[w(25, 1, 1)]), []);
+        t.commit_all(1);
+        assert_eq!(t.fact(1, Fact::Lost), []);
+        t
+    };
+    let whole = items(&make().take(1 << 16));
+    assert_eq!(whole.iter().map(|i| i.0).collect::<Vec<_>>(), [3, 7, 7]);
+    let room = whole[0].1.len() + 5 + whole[2].1.len() + 5 + 5;
+    assert!(whole[1].1.len() + 5 > room, "group 0's notices do not fit whole");
+    let mut t = make();
+    let takes = turn(&mut t, room);
+    assert_eq!(takes[0], [whole[0].clone()], "the loss alone: the notices after it wait, whole");
+    let flat: Vec<(u8, Vec<u8>)> = takes[1..].concat();
+    assert_eq!(flat.last(), Some(&whole[2]), "group 1's item whole, after group 0's last part");
+    // Group 0's parts: each the group and whole notices, joined as they
+    // were.
+    let ends = entry_ends(7, true, &whole[1].1);
+    let g0 = group_bytes(0);
+    let mut joined = g0.clone();
+    for (k, body) in &flat[..flat.len() - 1] {
+        assert!(*k == 7 && body.starts_with(&g0) && body.len() > 18);
+        joined.extend_from_slice(&body[18..]);
+        assert!(ends.contains(&(joined.len() - 18)), "a part ends at a notice's end");
+    }
+    assert!(flat.len() > 2);
+    assert_eq!(joined, whole[1].1);
+    // One notice of a row of 300 bytes, with its bytes before, into a
+    // room of 200: the caller's fault, after its record.
+    let mut t = listening();
+    assert_eq!(t.send(1, &[W { bytes: true, pad: 300, ..w(1, 0, 2) }]), []);
+    t.commit_all(2);
+    let mut buf = vec![0; 200];
+    let (said, _) = fault(&mut t, NodeIn::Line(LineCall::Take(&mut buf)));
+    assert!(said.contains("caller's fault") && said.contains("its first entry"), "{said}");
+    let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
+    assert!(matches!(events.last(), Some(tape::Event::Take { room: 200 })), "{events:?}");
+}
+
 /// A read's operands: a count, then each key as a row-key list.
 fn keys(list: &[&str]) -> Vec<u8> {
     let mut b = vec![u8::try_from(list.len()).unwrap()];
