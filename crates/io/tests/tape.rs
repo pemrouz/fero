@@ -344,3 +344,49 @@ fn a_life_past_the_window_reads_from_its_first_kept_event() {
     assert!(all.ends_with(&life.tape[wire::file::HEADER as usize..]), "the kept tape is the tape's end");
     assert_eq!(life.torn, 0);
 }
+
+/// The ticks of `buffer` with small numbers all have one size.
+fn tick() -> usize {
+    buffer(0, 1).len()
+}
+
+/// A file rolls when it holds the roll size exactly (the review's plant
+/// P1, `>` for `>=`): a buffer that fills the file to the byte, then one
+/// more, which must begin a second file; a buffer one byte short of the
+/// roll size does not.
+#[test]
+fn a_file_at_exactly_the_roll_size_rolls() {
+    let head = u64::from(wire::file::HEADER);
+    let t = u64::try_from(tick()).unwrap();
+    let roll = head + 4 * t;
+    let (_m, _d, o, w, mut end) = writer(Dials { hand: 1, roll, window: 1 << 20, ..Dials::SHELL });
+    give(&mut end, buffer(0, 3));
+    give(&mut end, buffer(3, 1));
+    written(&mut end);
+    assert_eq!(tapes(o.life.folder(), o.life.epoch()).len(), 1, "a file one tick under the roll size rolled");
+    give(&mut end, buffer(4, 1));
+    written(&mut end);
+    w.stop();
+    let files = tapes(o.life.folder(), o.life.epoch());
+    assert_eq!(
+        files.iter().map(|(n, b)| (*n, u64::try_from(b.len()).unwrap())).collect::<Vec<_>>(),
+        [(0, roll), (4, head + t)]
+    );
+}
+
+/// A buffer is handed when it holds the dial's bytes exactly (the review's
+/// plant P22), and one byte under stays.
+#[test]
+fn a_buffer_is_handed_at_the_dial_exactly() {
+    let hand = 10 * tick();
+    let (_m, _d, _o, w, mut end) = writer(Dials { hand, ..Dials::SHELL });
+    let mut b = buffer(0, 9);
+    end.after(&mut b).unwrap();
+    assert_eq!(b.len(), 9 * tick(), "a buffer under the dial was handed");
+    b.extend_from_slice(&buffer(9, 1));
+    assert_eq!(b.len(), hand);
+    end.after(&mut b).unwrap();
+    assert!(b.is_empty(), "a buffer at the dial was not handed");
+    written(&mut end);
+    w.stop();
+}
