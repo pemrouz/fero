@@ -83,6 +83,14 @@ pub struct Dials {
     /// H6"): on in the shell, so a member link does not fall silent before
     /// the first open; off under the world, whose lines it would move.
     pub ping_idle: bool,
+    /// The apply's piece, in bytes, 0 for none (spec/SHELL.md 2.8, "The
+    /// hop's cuts, before H8"): on, a copy hands out at most this many
+    /// bytes of committed entries a `Ready`, one entry at least, and a
+    /// step's end holds Raft's answers to its applies while entries wait,
+    /// so the next step applies the next piece ([`crate::NodeOut::more`],
+    /// [`crate::NodeIn::GoOn`]). Off in these first values and under the
+    /// world, whose lines it would move; the shell sets its own.
+    pub apply_piece: u64,
 }
 
 impl Dials {
@@ -105,6 +113,7 @@ impl Default for Dials {
             transfer: None,
             restore_at_open: false,
             ping_idle: false,
+            apply_piece: 0,
         }
     }
 }
@@ -420,6 +429,9 @@ pub(crate) struct Drive {
     pub(crate) flush: bool,
     /// Answers to applies, stepped back once Node applied the entries.
     applied: Vec<(Key, pb::Message)>,
+    /// Whether a copy handed out entries to apply since the last step's
+    /// end (the apply's piece, [`Drive::holds_answers`]).
+    pub(crate) handed: bool,
     /// The list the answers to applies are swapped with as they step back,
     /// so both keep their room.
     stepping: Vec<(Key, pb::Message)>,
@@ -512,6 +524,7 @@ impl Drive {
             rows: Vec::new(),
             flush: false,
             applied: Vec::new(),
+            handed: false,
             stepping: Vec::new(),
             work: Vec::new(),
             touched: Vec::new(),
@@ -664,7 +677,10 @@ impl Drive {
         c.applied = applied;
         c.async_storage_writes = true;
         c.max_size_per_msg = MAX_SIZE_PER_MSG;
-        c.max_committed_size_per_ready = self.dials.committed_per_ready;
+        c.max_committed_size_per_ready = match self.dials.apply_piece {
+            0 => self.dials.committed_per_ready,
+            piece => piece.min(self.dials.committed_per_ready),
+        };
         c.max_uncommitted_entries_size = self.dials.uncommitted;
         c.max_inflight_msgs = MAX_INFLIGHT_MSGS;
         c.max_inflight_bytes = self.dials.inflight_bytes;
@@ -1038,6 +1054,19 @@ impl Drive {
         }
     }
 
+    /// With the apply's piece on, whether the answers to applies stay held
+    /// at this step's end: some are held, a copy still has committed
+    /// entries it has not handed out, and the step had entries handed out
+    /// to it or is a line call's (`line`).
+    pub(crate) fn holds_answers(&self, line: bool) -> bool {
+        (line || self.handed) && self.held() && self.copies.values().any(|c| c.commit > c.applied)
+    }
+
+    /// Whether answers to applies wait to step back in.
+    pub(crate) fn held(&self) -> bool {
+        !self.applied.is_empty()
+    }
+
     /// The answers to the applies Node made since the last call step back
     /// in. Gives whether there were any.
     pub(crate) fn applied(&mut self) -> bool {
@@ -1133,6 +1162,7 @@ impl Drive {
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
                 self.said.push((key, Said::Apply(own(e))));
+                self.handed = true;
             }
             self.applied.extend(m.responses.drain(..).map(|r| (key, r)));
         }

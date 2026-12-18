@@ -82,6 +82,10 @@ pub struct Opts {
     pub dials: Dials,
     /// The rule the run switched off in the Rust half, if any.
     pub plant: Option<&'static str>,
+    /// Node's apply's piece, in bytes, 0 for none: the world's own is
+    /// none, a test's may set one (spec/SHELL.md 2.8, "The hop's cuts,
+    /// before H8").
+    pub piece: u64,
 }
 
 /// Where a replay is, written before each step: the life, the input
@@ -315,7 +319,7 @@ fn replay_life(
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
     // Under `Inside`, the life's first chain number is its segment's.
-    let consensus = Consensus::Inside(inside_dials(first));
+    let consensus = Consensus::Inside(kernel::Dials { apply_piece: o.piece, ..inside_dials(first) });
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
@@ -411,6 +415,7 @@ fn replay_with(
             Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
             Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
             Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
+            Event::GoOn => NodeIn::GoOn,
             Event::LogFrom { link, sub, first, cut: c } => {
                 cut.clear();
                 cut.extend(tape::cut(c));
@@ -650,6 +655,7 @@ mod tests {
             every: 1,
             dials: if readers { Dials { ring_cap: 1, ..cfg.dials() } } else { cfg.dials() },
             plant: None,
+            piece: 0,
         }
     }
 
@@ -679,6 +685,35 @@ mod tests {
             at += len;
         }
         out
+    }
+
+    /// The apply in pieces (spec/SHELL.md 2.8, "The hop's cuts, before
+    /// H8"): with Node's piece at 1 byte, so each entry is its own piece,
+    /// ten seeds each of `base` and `solo` run green under every monitor,
+    /// the world steps go-ons, and every tape replays the same with the
+    /// same piece.
+    #[test]
+    fn with_the_apply_in_pieces_seeds_are_green_and_replay_the_same() {
+        for cfg in [FullConfig::BASE, FullConfig::SOLO] {
+            let (mut e, mut d) = world(cfg, false);
+            e.world_mut().set_apply_piece(Some(1));
+            let mut go_ons = 0;
+            for seed in 1..=10 {
+                run_full_seed(&mut e, &mut d, seed);
+                let mut inputs = 0;
+                for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
+                    for t in &tapes {
+                        go_ons += spans(t).iter().filter(|x| x.2 == wire::tape::kind::GO_ON).count();
+                    }
+                    let o = Opts { piece: 1, ..opts(cfg, seed, s, false) };
+                    let (r, _) = replay(&o, 1, &tapes, &journal);
+                    let n = r.expect("no fault").unwrap_or_else(|w| panic!("{} seed {seed} server {s}: {w}", cfg.name));
+                    inputs += n;
+                }
+                assert_eq!(inputs, e.world().counters.node_steps, "{} seed {seed}: every step replayed", cfg.name);
+            }
+            assert!(go_ons > 0, "{}: no go-on in ten seeds", cfg.name);
+        }
     }
 
     #[test]

@@ -52,7 +52,8 @@ pub(crate) fn opts(
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant }
+    // The world's runs keep the apply's piece off.
+    Opts { servers: cfg.servers, seed, server, every, dials, plant, piece: 0 }
 }
 
 fn ix(n: u32) -> usize {

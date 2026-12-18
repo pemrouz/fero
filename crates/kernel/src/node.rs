@@ -156,6 +156,12 @@ pub enum NodeIn<'a> {
     },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
+    /// Tape 23: go on, under `Inside` with the apply's piece on
+    /// (spec/SHELL.md 2.8, "The hop's cuts, before H8"): the step before
+    /// said [`NodeOut::more`], and this one steps Raft's answers to the
+    /// applies held, so the copies hand out their next piece, and applies
+    /// it. With nothing held it does nothing.
+    GoOn,
     /// Tape 21: a read of a group's log for a local reader below the ring,
     /// from outside the kernel (server/DESIGN.md 2.11, as built at S3f).
     Log {
@@ -292,6 +298,10 @@ pub struct NodeOut {
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6, "H4b's review fixes").
     pub restores: Vec<Restore>,
+    /// Under `Inside` with the apply's piece on, whether an apply waits
+    /// in pieces: the caller steps [`NodeIn::GoOn`] next, after any line
+    /// call that waits (spec/SHELL.md 2.8, "The hop's cuts, before H8").
+    pub more: bool,
 }
 
 impl NodeOut {
@@ -307,6 +317,7 @@ impl NodeOut {
         self.flush = false;
         self.backs.clear();
         self.restores.clear();
+        self.more = false;
     }
 }
 
@@ -700,6 +711,7 @@ impl Node {
     fn run(&mut self, input: &mut NodeIn<'_>, out: &mut NodeOut) {
         self.links.clear();
         let mut take = false;
+        let line = matches!(input, NodeIn::Line(_));
         match input {
             NodeIn::LinkUp { link, hello } => {
                 self.links.up(*link, hello, &self.project, out);
@@ -767,10 +779,12 @@ impl Node {
                 self.call(call, out);
             }
             NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
+            // Its work is the settle's: the answers held go back in.
+            NodeIn::GoOn => {}
         }
         let clock = self.writer_clock();
         self.seal(clock, out);
-        self.settle(clock, out);
+        self.settle(clock, line, out);
         self.flush(out);
         if let Some(d) = self.drive.as_mut() {
             for (link, _) in &out.frames {
@@ -1012,8 +1026,17 @@ impl Node {
     /// stamped with `clock`, the step's writer time, read while the drive
     /// was in Node: with the drive out, Node would read its own wall clock
     /// and not the median (`writer-time.2`).
-    fn settle(&mut self, clock: u64, out: &mut NodeOut) {
+    ///
+    /// With the apply's piece on (spec/SHELL.md 2.8, "The hop's cuts,
+    /// before H8"), Raft's answers to the applies are held at the step's
+    /// end, not stepped back in, while a copy still has committed entries
+    /// it has not handed out and the step had entries handed out to it or
+    /// is a line call's (`line`): Raft hands out no more until they go
+    /// back, so a step applies one piece at most and a line call's none,
+    /// and [`NodeOut::more`] says they are held.
+    fn settle(&mut self, clock: u64, line: bool, out: &mut NodeOut) {
         let Some(mut d) = self.drive.take() else { return };
+        let pieces = d.dials().apply_piece > 0;
         #[cfg(feature = "tally")]
         d.sample_begin();
         loop {
@@ -1029,7 +1052,7 @@ impl Node {
             core::mem::swap(&mut said, &mut d.said);
             #[cfg(feature = "tally")]
             d.taken(&said);
-            let quiet = said.is_empty() && !d.applied();
+            let quiet = said.is_empty() && ((pieces && d.holds_answers(line)) || !d.applied());
             for ((resource, group), s) in &said {
                 self.said(resource, *group, s, out);
             }
@@ -1054,6 +1077,8 @@ impl Node {
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
         out.restores.append(&mut d.restores);
+        out.more = pieces && d.held();
+        d.handed = false;
         #[cfg(feature = "tally")]
         d.sample_end();
         self.drive = Some(d);
@@ -1385,6 +1410,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
             tape.put(&call.event());
         }),
         NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
+        NodeIn::GoOn => tape.put(&Event::GoOn),
     }
 }
 
