@@ -7,7 +7,8 @@
 //! every write after them comes to every link once, as one record of a
 //! `DELTA`, and no `END` comes. Then the binary's own lines, which the
 //! pins' runner reads: `pictured`, a line a second from the first delivery
-//! with the server's CPU ticks, and the last line's counts.
+//! with the server's CPU ticks, and the last line's counts; and server 2's
+//! `flow` line, at most one part a batch.
 
 mod common;
 
@@ -120,7 +121,17 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     assert!(last[1].parse::<u64>().unwrap() >= before.0);
     assert_eq!(last[5], "200", "both links' pictures: the hundred rows each");
     assert_eq!(lines.len(), 5);
+    let out2 = Arc::clone(&procs[2].lines);
     for p in procs {
         assert!(p.stop(), "a clean stop");
     }
+    // Server 2's `flow` line, before its `stopped` line: each batch's
+    // records made into one part, shared by every link.
+    let out2 = out2.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let at = |head: &str| out2.iter().position(|l| l.starts_with(head));
+    let f = at("flow ").expect("server 2 prints its flow line");
+    assert!(at("stopped ") > Some(f), "the flow line before the stop");
+    let n: Vec<u64> = out2[f].split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
+    assert_eq!(n.len(), 3, "{}", out2[f]);
+    assert!(n[1] > 0 && n[1] <= n[0], "parts no more than batches: {}", out2[f]);
 }

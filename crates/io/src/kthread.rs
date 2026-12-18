@@ -264,6 +264,10 @@ pub struct Stats {
     pub commit: [AtomicU64; 2],
     /// Each group's applied index.
     pub applied: [AtomicU64; 2],
+    /// `flow`'s counts as the last tick saw them: batches that joined a
+    /// ring, records parts built, and walks again (`flow::Counts`; PERF-11's
+    /// "encoded once", spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
+    pub flow: [AtomicU64; 3],
 }
 
 /// Everything the loop holds but Node, which holds `Rc`s and so is made
@@ -678,6 +682,10 @@ impl Run {
         let s = &self.k.stats;
         assert!(!s.plant.load(Ordering::Acquire), "a planted panic on the kernel thread, outside a step");
         s.tape_out.store(u64::try_from(self.k.writer.waiting()).unwrap_or(u64::MAX), Ordering::Release);
+        let c = self.node.flow().counts();
+        for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
+            at.store(n, Ordering::Release);
+        }
         let mut first = None;
         for ((resource, group), v) in self.node.copies() {
             if first.is_none_or(|f| f == resource) && group < 2 {
