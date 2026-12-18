@@ -192,10 +192,21 @@ fn a_shell_opens_takes_reads_health_and_stops() {
     after.push(0);
     refused(shell.step(22, &after, Buf::None));
     assert!(wakes.load(Ordering::Relaxed) > 0, "the kernel thread called the wake");
+    // One server for a Node process: a second shell beside it is refused
+    // before its server starts, on any dir.
+    let beside = scratch("beside");
+    let other = Settings::read(&settings(good(&beside, &port()))).unwrap();
+    let e = Shell::start(other, Box::new(|| {})).unwrap_err();
+    assert!(e.to_string().contains("holds the take room"), "{e}");
+    let _ = fs::remove_dir_all(&beside);
     assert!(shell.stop(), "the lock released its own record");
-    // The dir is free again: a second life starts on it.
-    let again = Shell::start(s, Box::new(|| {})).unwrap();
+    // The dir is free again: a second life starts on it, and takes into the
+    // process's one take room, where the first life's was (pick 4; H8's
+    // review, fix 2): a restart makes no second room.
+    let mut again = Shell::start(s, Box::new(|| {})).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
+    assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
+    assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
     assert!(again.stop());
     let _ = fs::remove_dir_all(&dir);
 }

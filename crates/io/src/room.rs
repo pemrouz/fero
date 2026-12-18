@@ -1,17 +1,20 @@
-//! The room (spec/SHELL.md 2.8, "The hop's cuts, before H8", cut 2): the
-//! one buffer the line calls that fill a buffer write into.
+//! The room (spec/SHELL.md 2.8, "The hop's cuts, before H8", cut 2): a
+//! buffer the line calls that fill a buffer write into.
 //!
-//! It is made once, of the take room's length, and never grown, cut or
-//! moved: it goes to the kernel thread with each call that fills it (a
-//! take, a read, and since H8 call 4's health) and comes back in the
-//! call's answer, Node having written from its first byte as many bytes
-//! as the answer says. A call asks as many bytes as its caller's buffer
-//! holds, at most the room's length, and the tape records that size (2.8,
-//! "As built at H8", pick 4). The addon's take room is kept for the
-//! process, never freed, and the addon makes one external `ArrayBuffer`
-//! over its bytes, so JavaScript reads each take where Node wrote it and
-//! the main thread copies nothing. The memory is Rust's: no pointer to
-//! JavaScript's memory crosses to the kernel thread.
+//! A room goes to the kernel thread with each call that fills it (a take,
+//! a read, and since H8 call 4's health) and comes back in the call's
+//! answer, Node having written from its first byte as many bytes as the
+//! answer says. It is never cut or moved while it lives. A call asks as
+//! many bytes as its caller's buffer holds, at most the room's length, and
+//! the tape records that size (2.8, "As built at H8", pick 4). The take
+//! room is made once, of its length, and never grown: `bare` and the
+//! tests make one a server, and the addon's is one for the process, kept
+//! and never freed (`line.rs`, "H8's review fixes", fix 2), over whose
+//! bytes the addon makes one external `ArrayBuffer`, so JavaScript reads
+//! each take where Node wrote it and the main thread copies nothing. The
+//! addon's read room is not the take room: it is made anew, larger, when
+//! a call asks more than it holds (`line.rs`). The memory is Rust's: no
+//! pointer to JavaScript's memory crosses to the kernel thread.
 
 /// One buffer of a fixed length, lent with each call that fills it.
 #[derive(Debug, Default)]
@@ -37,7 +40,7 @@ impl Default for Bytes {
 }
 
 impl Room {
-    /// A room of `len` bytes, zeroed: the main thread's, made once.
+    /// A room of `len` bytes, zeroed, its own memory, freed with it.
     #[must_use]
     pub fn new(len: usize) -> Room {
         Room { bytes: Bytes::Owned(vec![0; len].into_boxed_slice()), asked: len }
@@ -45,8 +48,9 @@ impl Room {
 
     /// A room of `len` bytes whose memory is kept for the whole process,
     /// never freed, whatever becomes of the room (SHELL 2.8, "As built at
-    /// H8", pick 4): the addon's take room, which JavaScript reads through
-    /// an external buffer that may outlive any server.
+    /// H8", pick 4): the addon's take room, made once a process, which
+    /// JavaScript reads through an external buffer that may outlive any
+    /// server.
     #[must_use]
     pub fn kept(len: usize) -> Room {
         Room { bytes: Bytes::Kept(Box::leak(vec![0; len].into_boxed_slice())), asked: len }

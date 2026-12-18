@@ -11,15 +11,17 @@
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
 //!   refused: the shell's tape goes to its writer thread (2.9).
-//! - **The rooms** (pick 4): the take room, kept for the process, which
+//! - **The rooms** (pick 4): the take room, one for the process, made at
+//!   its first start and kept home here between its servers, which
 //!   JavaScript reads through one external buffer and which a take whose
-//!   buffer is that view fills in place; and the read room, grown to the
-//!   largest size asked, through which reads, health and any take into
-//!   another buffer go, copied out. A read never goes into the take room:
-//!   `data`'s backing reads while a take's items are still being told.
+//!   buffer is that view fills in place; and the read room, a server's
+//!   own, made anew and larger when a call asks more than it holds,
+//!   through which reads, health and any take into another buffer go,
+//!   copied out. A read never goes into the take room: `data`'s backing
+//!   reads while a take's items are still being told.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use wire::num::put_varint;
 use wire::tape::{kind, Event};
@@ -35,6 +37,66 @@ use crate::{journal, lease, links, tape, Refused};
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
 /// pick 13).
 pub const TAKE_ROOM: usize = 1 << 20;
+
+/// The process's take room while no server holds it (spec/SHELL.md 2.8,
+/// pick 4, and "H8's review fixes", fix 2): made at the first start, then
+/// home here between servers, so every server of the process takes into
+/// the same bytes and a restart makes no second room.
+static HOME: Mutex<Option<Room>> = Mutex::new(None);
+
+/// Where the take room is and how long, from when it is made: the same
+/// for the whole process.
+static PLACE: OnceLock<(usize, usize)> = OnceLock::new();
+
+fn home() -> MutexGuard<'static, Option<Room>> {
+    HOME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where the process's take room is and how long, once its first server
+/// has started: a buffer there is the room itself. It never moves, so a
+/// look at it needs no lock and cannot go stale between a call's look and
+/// its step.
+#[must_use]
+pub fn take_room_place() -> Option<(usize, usize)> {
+    PLACE.get().copied()
+}
+
+/// The take room while a [`Shell`] holds it: home again when the shell
+/// stops or is dropped.
+#[derive(Debug)]
+struct Held(Room);
+
+impl Held {
+    /// The room from its home, made the first time.
+    ///
+    /// # Errors
+    /// Another shell of the process holds it: one server for a Node process.
+    fn take() -> Result<Held, Error> {
+        let mut home = home();
+        if let Some(room) = home.take() {
+            return Ok(Held(room));
+        }
+        if PLACE.get().is_some() {
+            return Err(Error::Io(std::io::Error::other(
+                "io: another server of this process holds the take room: one server for a Node process",
+            )));
+        }
+        let room = Room::kept(TAKE_ROOM);
+        let _ = PLACE.set((room.addr(), room.len()));
+        Ok(Held(room))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // A room still out in a call (a caller that panicked mid-call) is
+        // not home: the process is stopping.
+        let room = std::mem::take(&mut self.0);
+        if !room.is_empty() {
+            *home() = Some(room);
+        }
+    }
+}
 
 /// The founding settings a Node process starts its server with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,8 +208,8 @@ pub struct Refusal(pub String);
 #[derive(Debug)]
 pub struct Shell {
     server: Server,
-    /// The take room, home between calls.
-    take: Room,
+    /// The process's take room, held while this server runs.
+    take: Held,
     /// The read room.
     read: Room,
 }
@@ -157,17 +219,20 @@ impl Shell {
     /// threads, as `bare` does; `wake` is what the kernel thread calls.
     ///
     /// # Errors
-    /// As [`Server::start`]: a named refusal, boot's, or the disk's.
+    /// As [`Server::start`]: a named refusal, boot's, or the disk's; and,
+    /// before the server starts, another shell of the process holding the
+    /// take room.
     pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
         crate::start::check().map_err(Error::Refused)?;
+        let take = Held::take()?;
         let server = Server::start(settings.opts(wake))?;
-        Ok(Shell { server, take: Room::kept(TAKE_ROOM), read: Room::new(0) })
+        Ok(Shell { server, take, read: Room::new(0) })
     }
 
     /// The take room's first byte and its length, for the addon's one
-    /// external buffer over it. Its memory is kept for the process.
+    /// external buffer over it: the process's, the same at every start.
     pub fn take_room(&mut self) -> (*mut u8, usize) {
-        (self.take.as_mut_ptr(), self.take.len())
+        (self.take.0.as_mut_ptr(), self.take.0.len())
     }
 
     /// One line call: its tape kind and its input in SHAPES 10.1's bytes,
@@ -203,7 +268,7 @@ impl Shell {
         };
         let held = match &buf {
             Buf::None => 0,
-            Buf::Room => self.take.len(),
+            Buf::Room => self.take.0.len(),
             Buf::Own(b) => b.len(),
         };
         if fills && size != held {
@@ -218,7 +283,7 @@ impl Shell {
         let call = match e {
             Event::HandIn(b) => Call::HandIn(b.to_vec()),
             Event::Take { .. } if in_place => {
-                let mut room = std::mem::take(&mut self.take);
+                let mut room = std::mem::take(&mut self.take.0);
                 room.ask(size);
                 Call::Take(room)
             }
@@ -240,7 +305,7 @@ impl Shell {
         let a = self.server.call(call);
         if let Some(room) = a.room {
             if in_place {
-                self.take = room;
+                self.take.0 = room;
             } else {
                 if let Buf::Own(b) = buf {
                     let n = usize::try_from(a.line).expect("io: a call's length fits a usize");
@@ -267,7 +332,7 @@ impl Shell {
     /// view.
     #[must_use]
     pub fn taken(&self, n: u64) -> &[u8] {
-        self.take.filled(n)
+        self.take.0.filled(n)
     }
 
     /// The server's first chain number, boot's last plus 1.
@@ -277,8 +342,9 @@ impl Shell {
     }
 
     /// Stops the server cleanly, as `bare`'s end of input does: whether
-    /// the lock's release found its own record. The take room's memory
-    /// stays, so a view of it never dangles.
+    /// the lock's release found its own record. The take room goes home
+    /// after the server has stopped, its memory kept, so a view of it never
+    /// dangles and the next start takes into it again.
     pub fn stop(self) -> bool {
         self.server.stop()
     }
