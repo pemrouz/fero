@@ -1,0 +1,7 @@
+{
+  "name": "fero-examples",
+  "private": true,
+  "description": "fero v5's examples, each run with plain node (spec/SHELL.md 2.12)",
+  "type": "module",
+  "engines": { "node": ">=22.18" }
+}
