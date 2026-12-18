@@ -1,6 +1,7 @@
 //! N-sessions (server/DESIGN.md 2.12, S5b's pick 10): `#sessions`' leader
-//! half in Node, with no world, on a Node of a cluster of three whose Raft
-//! facts a row hands in, as `tests/node.rs` does.
+//! half in Node, with no world, on a Node of a cluster of three that
+//! drives its own Raft (`Inside`), its peers' messages written by the
+//! harness of `tests/common/inside.rs`, as `tests/node.rs` does.
 //!
 //! - A lease row's table entry comes from an applied update. No lapse
 //!   comes before the lease's end, nor before `election_ms` after a gain;
@@ -24,7 +25,8 @@ mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use kernel::{resource_id, Consensus, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use common::inside::{self, Key, Peers, Raft};
+use kernel::{resource_id, Consensus, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape};
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -152,24 +154,47 @@ fn set<'a>(name: &'a str, rows: &'a [&'a str], stream: u64, number: u64) -> W<'a
     W { name, rows, stream, number, before: number - 1, remove: false, guard: None }
 }
 
-/// A Node, its tape and its effects, with what a row reads of them.
+/// A group of `name` by its resource id and number.
+fn key_of(name: &str, g: u16) -> Key {
+    (resource_id("shop", name), g)
+}
+
+/// A Node, its tape and its effects, the harness's peers, and what a row
+/// reads of them.
 struct T {
     node: Node,
     tape: Tape,
     out: NodeOut,
-    /// The batches proposed and not yet committed: resource id, group,
-    /// bytes, in the order proposed.
-    pending: Vec<([u8; 16], u16, Vec<u8>)>,
-    /// Each group's last index and term.
-    logs: BTreeMap<([u8; 16], u16), (u64, u64)>,
-    /// Every entry committed, in order: resource name, group, bytes.
-    entries: Vec<(String, u16, Vec<u8>)>,
+    peers: Peers,
+    /// The entries with a batch Node appended and its Raft has not yet
+    /// committed: group, index and bytes, in the order appended.
+    pending: Vec<(Key, u64, Vec<u8>)>,
+    /// Every entry with a batch committed, in order: group and bytes.
+    entries: Vec<(Key, Vec<u8>)>,
     /// The answers on `LINK`, each its ask number and code, and the
     /// version's sequence of each `done`, by ask number.
     said: Vec<(u64, u8)>,
     versions: BTreeMap<u64, u64>,
     /// The next ask number on `LINK`.
     ask: u64,
+}
+
+impl Raft for T {
+    fn node(&self) -> &Node {
+        &self.node
+    }
+
+    fn out(&self) -> &NodeOut {
+        &self.out
+    }
+
+    fn peers(&mut self) -> &mut Peers {
+        &mut self.peers
+    }
+
+    fn input(&mut self, input: NodeIn<'_>) {
+        self.step(input);
+    }
 }
 
 impl T {
@@ -193,14 +218,14 @@ impl T {
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus: Consensus::Outside,
+            consensus: Consensus::Inside(inside::DIALS),
         };
         let mut t = T {
             node: Node::new(&o),
             tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
             out: NodeOut::default(),
+            peers: Peers::new("shop", &MEMBERS, [1; 16], [seed; 16]),
             pending: Vec::new(),
-            logs: BTreeMap::new(),
             entries: Vec::new(),
             said: Vec::new(),
             versions: BTreeMap::new(),
@@ -216,13 +241,33 @@ impl T {
         t
     }
 
-    /// Steps on one input, and keeps what it proposed and answered.
+    /// Steps on one input, and keeps what it appended, committed and
+    /// answered.
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
+        self.peers.saw(&self.out);
         assert_eq!(self.out.closed, [], "a row closes no link");
-        self.pending.append(&mut self.out.proposals);
+        for r in &self.out.rows {
+            let key = (r.group.resource, r.group.group);
+            match &r.body {
+                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
+                    self.pending.push((key, *index, batch.clone()));
+                }
+                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
+                _ => {}
+            }
+        }
+        let commits: Vec<(Key, u64)> = self.node.copies().map(|(k, v)| (k, v.commit)).collect();
+        let committed = |p: &(Key, u64, Vec<u8>)| commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1);
+        let (done, left): (Vec<_>, Vec<_>) = self.pending.drain(..).partition(committed);
+        self.pending = left;
+        self.entries.extend(done.into_iter().map(|p| (p.0, p.2)));
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
+            if *link >= inside::LINK {
+                // The harness's member links: Raft's messages.
+                continue;
+            }
             assert_eq!(*link, LINK, "Node sends on the client's link alone");
             let read = frame::read(f, frame::CAP).unwrap();
             for m in read.messages() {
@@ -247,21 +292,19 @@ impl T {
         self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
     }
 
-    fn fact(&mut self, name: &str, g: u16, fact: Fact<'_>) {
-        self.step(NodeIn::Raft { resource: resource_id("shop", name), group: g, fact });
+    /// This copy leads group `g` of `name` in the term after its own.
+    fn gain(&mut self, name: &str, g: u16) {
+        let key = key_of(name, g);
+        let term = self.view(key).term + 1;
+        self.elect(key, term);
     }
 
-    /// This copy leads group `g` of `name` in `term`, with no tail.
-    fn gain(&mut self, name: &str, g: u16, term: u64) {
-        self.logs.entry((resource_id("shop", name), g)).or_default().1 = term;
-        self.fact(name, g, Fact::Gained { term, tail: &[], first: 0 });
-    }
-
-    /// This copy loses group `g` of `name`; Raft drops its batch.
+    /// This copy loses group `g` of `name`, and the new leader's log
+    /// drops the batches it had not committed.
     fn lose(&mut self, name: &str, g: u16) {
-        let id = resource_id("shop", name);
-        self.pending.retain(|p| (p.0, p.1) != (id, g));
-        self.fact(name, g, Fact::Lost);
+        let key = key_of(name, g);
+        self.unseat(key);
+        self.supplant(key);
     }
 
     /// One write on `LINK`, and its ask number.
@@ -304,36 +347,32 @@ impl T {
         ask
     }
 
-    /// The records of the batches proposed for group `g` of `name` and not
+    /// The records of the batches appended for group `g` of `name` and not
     /// yet committed.
     fn proposed(&self, name: &str, g: u16) -> Vec<R> {
-        let id = resource_id("shop", name);
-        self.pending.iter().filter(|p| (p.0, p.1) == (id, g)).flat_map(|p| records(&p.2)).collect()
+        let key = key_of(name, g);
+        self.pending.iter().filter(|p| p.0 == key).flat_map(|p| records(&p.2)).collect()
     }
 
-    /// Appends, commits and applies each batch proposed for group `g` of
-    /// `name`, and any it seals meanwhile, as its leader.
+    /// Commits and applies each batch appended for group `g` of `name`,
+    /// and any it seals meanwhile, as its leader.
     fn commit(&mut self, name: &str, g: u16) {
-        let id = resource_id("shop", name);
-        while let Some(k) = self.pending.iter().position(|p| (p.0, p.1) == (id, g)) {
-            let (_, _, b) = self.pending.remove(k);
-            let log = self.logs.entry((id, g)).or_default();
-            log.0 += 1;
-            let (index, term) = *log;
-            self.fact(name, g, Fact::Appended { index, term });
-            self.fact(name, g, Fact::Committed { index });
-            self.fact(name, g, Fact::Apply { entry: Entry { index, term, data: &b }, first: index });
-            self.entries.push((String::from(name), g, b));
+        let key = key_of(name, g);
+        while self.pending.iter().any(|p| p.0 == key) {
+            let before = self.pending.len();
+            self.ack(key);
+            assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
         }
     }
 
-    /// Commits and applies `batch` in group `g` of `name`, as a follower.
-    fn follow(&mut self, name: &str, g: u16, batch: &[u8]) {
-        let log = self.logs.entry((resource_id("shop", name), g)).or_default();
-        log.0 += 1;
-        let index = log.0;
-        self.fact(name, g, Fact::Committed { index });
-        self.fact(name, g, Fact::Apply { entry: Entry { index, term: 1, data: batch }, first: index });
+    /// Commits and applies `batch` in group `key`, as a follower of the
+    /// harness's helper, in term 1 unless it knows a later one.
+    fn follow(&mut self, key: Key, batch: &[u8]) {
+        let p = self.peers.helper();
+        if self.view(key).term == 0 {
+            self.heartbeat(key, 1, p);
+        }
+        self.feed(key, p, &[batch], true);
     }
 
     /// The answers on `LINK` since the last call.
@@ -383,7 +422,7 @@ fn bites(id: &str, test: &str) {
 fn a_lease_lapses_once_past_its_end_and_not_before() {
     for g in [0, 1] {
         let mut t = T::new(7);
-        t.gain(SESSIONS, g, 1);
+        t.gain(SESSIONS, g);
         let s = session(g, 1);
         // Written at 1 ms: its batch's writer time is the wall clock's 1.
         t.register(s, g);
@@ -400,12 +439,12 @@ fn a_lease_lapses_once_past_its_end_and_not_before() {
     // A copy that gains a group whose lease has long lapsed waits
     // `election_ms` from its gain.
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     t.register(s, 0);
     t.lose(SESSIONS, 0);
     t.tick(5_000);
-    t.gain(SESSIONS, 0, 2);
+    t.gain(SESSIONS, 0);
     t.tick(5_000 + ELECTION_MS - 1);
     assert_eq!(t.proposed(SESSIONS, 0), [], "a new leader waits election_ms");
     t.tick(5_000 + ELECTION_MS);
@@ -417,16 +456,16 @@ fn a_lease_lapses_once_past_its_end_and_not_before() {
 #[test]
 fn a_gain_before_the_first_tick_waits_from_it() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     t.register(s, 0);
     // A new life: its copy applies the lease, then gains before its first
     // tick.
     let mut u = T::bare(8);
-    for (_, g, b) in &t.entries {
-        u.follow(SESSIONS, *g, b);
+    for (k, b) in &t.entries {
+        u.follow(*k, b);
     }
-    u.gain(SESSIONS, 0, 2);
+    u.gain(SESSIONS, 0);
     u.tick(9_000);
     assert_eq!(u.proposed(SESSIONS, 0), [], "a gain before the first tick counts from it");
     u.tick(9_000 + ELECTION_MS);
@@ -440,7 +479,7 @@ fn a_gain_before_the_first_tick_waits_from_it() {
 #[test]
 fn a_renew_first_wins_and_the_lease_lapses_at_its_own_end() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     let v = t.register(s, 0);
     // The renew, guarded at the registered version, judged at 1,400 ms and
@@ -468,7 +507,7 @@ fn a_renew_first_wins_and_the_lease_lapses_at_its_own_end() {
 #[test]
 fn a_lapse_first_refuses_the_renew() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     let v = t.register(s, 0);
     t.tick(2 + SESSION_MS);
@@ -488,14 +527,14 @@ fn a_lapse_first_refuses_the_renew() {
 #[test]
 fn a_remove_answered_but_done_or_conflict_is_made_again() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     t.register(s, 0);
     t.tick(2 + SESSION_MS);
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)]);
     t.lose(SESSIONS, 0);
     t.tick(3 + SESSION_MS);
-    t.gain(SESSIONS, 0, 2);
+    t.gain(SESSIONS, 0);
     t.tick(3 + SESSION_MS + ELECTION_MS);
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 2)]);
     t.commit(SESSIONS, 0);
@@ -510,8 +549,8 @@ fn a_remove_answered_but_done_or_conflict_is_made_again() {
 #[test]
 fn a_committed_lapse_feeds_every_other_group() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
-    t.gain(ORDERS, 0, 1);
+    t.gain(SESSIONS, 0);
+    t.gain(ORDERS, 0);
     let s = session(0, 1);
     let other = session(0, s + 1);
     t.register(s, 0);
@@ -537,7 +576,7 @@ fn a_committed_lapse_feeds_every_other_group() {
     assert_eq!(t.said(), [(goes, DONE)], "another session goes on");
     // A resource opened later is fed the lapses before it.
     assert_eq!(t.open("items"), 3);
-    t.gain("items", 0, 1);
+    t.gain("items", 0);
     let later = t.send(&set("items", &[&p, "r"], s, 1));
     t.commit("items", 0);
     assert_eq!(t.said(), [(later, LAPSED)]);
@@ -550,7 +589,7 @@ fn a_committed_lapse_feeds_every_other_group() {
 #[test]
 fn a_replay_rebuilds_the_table_and_feeds_again() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let (s, kept) = (session(0, 1), session(0, 100));
     t.register(s, 0);
     t.register(kept, 0);
@@ -560,25 +599,25 @@ fn a_replay_rebuilds_the_table_and_feeds_again() {
     let entries = t.entries.clone();
     // Life two applies the two registers alone: the leases come back.
     let mut u = T::new(8);
-    for (_, g, b) in &entries[..2] {
-        u.follow(SESSIONS, *g, b);
+    for (k, b) in &entries[..2] {
+        u.follow(*k, b);
     }
     u.tick(5_000);
-    u.gain(SESSIONS, 0, 2);
+    u.gain(SESSIONS, 0);
     u.tick(5_000 + ELECTION_MS);
     assert_eq!(u.proposed(SESSIONS, 0), [lapse(8, s, 1), lapse(8, kept, 1)]);
     u.done();
     // Life three applies the removes too: each feeds again.
     let mut v = T::new(9);
-    for (_, g, b) in &entries {
-        v.follow(SESSIONS, *g, b);
+    for (k, b) in &entries {
+        v.follow(*k, b);
     }
-    v.gain(ORDERS, 0, 1);
+    v.gain(ORDERS, 0);
     let p = part(0);
     let w = v.send(&set(ORDERS, &[&p, "r"], s, 1));
     v.commit(ORDERS, 0);
     assert_eq!(v.said(), [(w, LAPSED)]);
-    v.gain(SESSIONS, 0, 2);
+    v.gain(SESSIONS, 0);
     v.tick(9_000);
     assert_eq!(v.proposed(SESSIONS, 0), [], "a lapse applied leaves no lease");
     v.done();
@@ -591,8 +630,8 @@ fn a_replay_rebuilds_the_table_and_feeds_again() {
 #[test]
 fn a_row_that_is_no_lease_is_passed_over() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
-    t.gain(SESSIONS, 1, 1);
+    t.gain(SESSIONS, 0);
+    t.gain(SESSIONS, 1);
     let lease = key(session(0, 1));
     let (zero, high) = (key(0), key(1 << 63 | 5));
     let rows: [&[&str]; 6] =
@@ -612,7 +651,7 @@ fn a_row_that_is_no_lease_is_passed_over() {
     for k in 0..rows.len() {
         write(&mut t, k, 2, true);
     }
-    t.gain(ORDERS, 0, 1);
+    t.gain(ORDERS, 0);
     let p = part(0);
     // The sessions the upper-case, the short and the two-step rows' digits
     // would name.
@@ -669,25 +708,23 @@ fn n16_writer_time_6_off_bites() {
 #[test]
 fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     let mut t = T::new(7);
-    t.gain(SESSIONS, 0, 1);
+    t.gain(SESSIONS, 0);
     let s = session(0, 1);
     t.register(s, 0);
     t.tick(2 + SESSION_MS);
     assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)]);
     t.commit(SESSIONS, 0);
     t.tick(3_000);
+    t.durable();
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-    // Opened again, its copy applies its log again, as a restore gives it,
-    // then leads.
+    // Opened again, its copy restores its log from the journal and applies
+    // it again, then leads.
     assert_eq!(t.open(SESSIONS), 3);
-    t.logs.remove(&(resource_id("shop", SESSIONS), 0));
-    let log: Vec<Vec<u8>> = t.entries.iter().filter(|e| e.0 == SESSIONS && e.1 == 0).map(|e| e.2.clone()).collect();
-    for b in &log {
-        t.follow(SESSIONS, 0, b);
-    }
-    let term = 2;
-    t.logs.entry((resource_id("shop", SESSIONS), 0)).or_default().1 = term;
-    t.fact(SESSIONS, 0, Fact::Gained { term, tail: &[], first: 0 });
+    assert_eq!(t.out.restores.len(), 1);
+    let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
+    let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+    t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+    t.gain(SESSIONS, 0);
     // The session renews, its second write in its slot.
     let k = key(s);
     let ask = t.send(&set(SESSIONS, &[&k], s, 2));
