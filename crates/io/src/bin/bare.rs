@@ -42,6 +42,9 @@
 //! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
 //! thread panics at its next tick outside any step, which is a kernel
 //! fault as a step's is (2.9, "H7's review fixes");
+//! `FERO_BARE_PIECE=<bytes>`, Node's apply's piece in place of the
+//! shell's 1 KiB (`io::server::APPLY_PIECE`), 0 for none, for the hop's
+//! cuts (spec/SHELL.md 2.8, "The hop's cuts, before H8", cut 1);
 //! `FERO_BARE_TAPE=off`, RT1's switch: the kernel thread's tape
 //! records nothing (spec/SHELL.md 5.5, "RT1"); any other value is
 //! refused;
@@ -178,6 +181,9 @@ mod linux {
                 transfer: switch("FERO_BARE_LEAD")
                     .and_then(|v| v.parse::<u32>().ok())
                     .map(|k| (kernel::Dials::EVERY_GROUP, k)),
+                apply_piece: switch("FERO_BARE_PIECE")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(server::APPLY_PIECE),
                 ..kernel::Dials::default()
             },
             flow: kernel::flow::Dials::default(),

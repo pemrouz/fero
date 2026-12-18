@@ -51,6 +51,11 @@ use crate::timing::AskTimes;
 /// The digest's spacing on a live tape (RECORDER, event 9).
 pub const DIGEST_EVERY: u32 = 1024;
 
+/// The apply's piece the shell runs Node with, in bytes (spec/SHELL.md
+/// 2.8, "The hop's cuts, before H8", cut 1): near P4-perf's 8 records at a
+/// time, a guess until H11's runs.
+pub const APPLY_PIECE: u64 = 1 << 10;
+
 /// What a server is started with.
 pub struct Opts {
     /// The project.
