@@ -54,15 +54,15 @@ pub struct Dials {
     pub window: u64,
     /// The emptied buffers the kernel thread keeps for its next swaps: 4.
     pub keep: usize,
-    /// The longest a kernel fault's stop gives the writer, in nanoseconds:
-    /// 10 s.
-    pub fault_ns: u64,
+    /// The longest a stop (a clean stop or a kernel fault's) gives the
+    /// writer to write what it was handed, in nanoseconds: 10 s.
+    pub wait_ns: u64,
 }
 
 impl Dials {
     /// The shell's first values.
     pub const SHELL: Dials =
-        Dials { hand: 64 << 10, queue: 256, roll: 64 << 20, window: 1 << 30, keep: 4, fault_ns: 10_000_000_000 };
+        Dials { hand: 64 << 10, queue: 256, roll: 64 << 20, window: 1 << 30, keep: 4, wait_ns: 10_000_000_000 };
 
     /// Whether the dials hold together: a buffer of one byte or more, a
     /// queue, and a roll past a file's header, within the window.

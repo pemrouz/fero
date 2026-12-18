@@ -191,6 +191,9 @@ pub struct Stats {
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
     pub pauses: [AtomicU64; 4],
+    /// A clean stop's wait for the tape writer is over (SHELL 2.9, "H7's
+    /// review fixes", pick 3).
+    pub tape_closed: AtomicBool,
     /// A test's plant (SHELL 2.9, "H7's review fixes", pick 2): while set,
     /// the next tick's look at Node panics on the kernel thread, outside
     /// any step. Never set in the product.
@@ -617,36 +620,42 @@ impl Run {
         self.faulted = true;
         let text = panic_text(p);
         rule!("input-recorder.5", {
-            let until = clock::steady_ns().saturating_add(self.k.writer.dials().fault_ns);
-            let mut handed = self.k.writer.give(&mut self.k.tape.buf).is_ok();
-            while handed {
-                match self.k.writer.flush() {
-                    Ok(true) if self.k.writer.written() => break,
-                    Ok(_) => {}
-                    Err(_) => handed = false,
-                }
-                if clock::steady_ns() >= until {
-                    break;
-                }
-                thread::park_timeout(Duration::from_millis(1));
+            if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
+                self.wait_writer();
             }
         });
         self.halt(Halt::Fault(text));
     }
 
-    /// A clean stop's tape (SHELL 2.9, "As built at H7"): the last digest
-    /// on, the rest handed, and the tape's outbox tried until it is empty,
-    /// a park of a millisecond between tries, since the loop is over. The
-    /// server stops the writer after this thread, and the writer writes
-    /// every buffer it was given.
-    fn close_tape(&mut self) {
-        self.k.tape.stop();
-        if self.k.writer.give(&mut self.k.tape.buf).is_err() {
-            return;
-        }
-        while let Ok(false) = self.k.writer.flush() {
+    /// The tape's outbox tried until it is empty and the writer has
+    /// written every buffer handed, a park of a millisecond between looks,
+    /// for at most the dial's time: a writer that died or a disk that hangs
+    /// cannot hold a stop for ever.
+    fn wait_writer(&mut self) {
+        let until = clock::steady_ns().saturating_add(self.k.writer.dials().wait_ns);
+        loop {
+            match self.k.writer.flush() {
+                Ok(true) if self.k.writer.written() => return,
+                Ok(_) => {}
+                Err(_) => return,
+            }
+            if clock::steady_ns() >= until {
+                return;
+            }
             thread::park_timeout(Duration::from_millis(1));
         }
+    }
+
+    /// A clean stop's tape (SHELL 2.9, "As built at H7" and "H7's review
+    /// fixes"): the last digest on, the rest handed, and the writer waited
+    /// for, as a fault's is. The server stops the writer after this
+    /// thread, and the writer writes every buffer it was given.
+    fn close_tape(&mut self) {
+        self.k.tape.stop();
+        if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
+            self.wait_writer();
+        }
+        self.k.stats.tape_closed.store(true, Ordering::Release);
     }
 
     /// A step's effects (step 5), each through its port.

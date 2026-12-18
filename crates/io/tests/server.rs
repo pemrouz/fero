@@ -694,6 +694,79 @@ fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
     assert!(::io::tape::events_in(&events) > 0, "the tape holds no event");
 }
 
+/// A server of one with its tape writer's first write held, and its clean
+/// stop begun on a thread: the server's stats, folder and epoch, the
+/// pause, the stop's thread, and the disk (SHELL 2.9, "H7's review
+/// fixes", pick 3). The tape is far under its hand size, so the writer's
+/// first write is the clean stop's own.
+fn stopping_with_a_held_writer(
+    wait_ns: u64,
+) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>) {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let d = FaultDisk::new(who(41), &World::new());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::clone(&d) as Arc<dyn Disk>;
+    o.tape = ::io::tape::Dials { wait_ns, ..::io::tape::Dials::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    let pause = d.pause(&[Op::WriteAllAt], "tape-*");
+    let (stats, folder, epoch) = (Arc::clone(s.stats()), s.folder().to_path_buf(), s.epoch());
+    // The dir outlives the thread that stops the server.
+    let stopper = thread::spawn(move || {
+        let _keep = (dir, d);
+        s.stop()
+    });
+    (stats, folder, epoch, pause, stopper)
+}
+
+/// The clean stop waits for the writer (the review's plant P14): while the
+/// writer's first write is held, the kernel thread's stop is not over; once
+/// the writer is let go, it is over only after the tape's last digest is on
+/// disk. A stop that waited for the outbox alone ends at once, the writer
+/// still held, and the row is red.
+#[test]
+fn a_clean_stop_waits_for_the_tape_writer() {
+    let (stats, folder, epoch, pause, stopper) = stopping_with_a_held_writer(20_000_000_000);
+    assert!(pause.arrived(), "the writer never came to its write");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!stats.tape_closed.load(Ordering::Acquire), "the stop ended with the writer still holding its buffer");
+    pause.go();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !stats.tape_closed.load(Ordering::Acquire) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(stats.tape_closed.load(Ordering::Acquire), "the stop never ended");
+    // The kernel thread's stop is over: the digest is on disk already.
+    let events = common::srows::tape_events(&folder, epoch).expect("no tape file");
+    let last = common::srows::last_event(&events).map(|e| e.0);
+    assert_eq!(last, Some(wire::tape::kind::DIGEST), "the tape's last event, when the stop was over");
+    assert!(stopper.join().unwrap(), "a clean stop");
+}
+
+/// The clean stop's wait is bounded (SHELL 2.9, "H7's review fixes", pick
+/// 3): with the writer held for good and the dial at 400 ms, the kernel
+/// thread's stop is over after the dial and well before the writer is let
+/// go. Never waiting is red (it ends at once), and so is waiting for ever.
+#[test]
+fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
+    let (stats, _folder, _epoch, pause, stopper) = stopping_with_a_held_writer(400_000_000);
+    assert!(pause.arrived(), "the writer never came to its write");
+    let from = Instant::now();
+    let end = from + Duration::from_secs(8);
+    while !stats.tape_closed.load(Ordering::Acquire) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+    }
+    let waited = from.elapsed();
+    assert!(stats.tape_closed.load(Ordering::Acquire), "the stop waited for ever on a held writer");
+    assert!(waited >= Duration::from_millis(350), "the stop gave the writer only {waited:?}");
+    assert!(waited < Duration::from_secs(4), "the stop gave the writer {waited:?}, for a dial of 400 ms");
+    pause.go();
+    assert!(stopper.join().unwrap(), "a clean stop");
+}
+
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
 /// loop looks at the line after each input, so a line call waits at most
 /// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
