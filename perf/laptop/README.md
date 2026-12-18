@@ -62,8 +62,9 @@ SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh s
 | `perf09` | Part 2. PERF-09: 64 clients, each with 256 writes in flight, for 15 s, after a million rows are written once. Three runs | about 10 minutes |
 | `perf09-writer` | Part 2. PERF-09's per-writer half: one client with 4,096 writes in flight. Three runs | about 10 minutes |
 | `rt1` | Part 2. RT1: PERF-08's run four times, the server's recorder on, off, on, off, and the difference it makes. One run | about 10 minutes |
+| `perf11` | Part 2. PERF-11: 64 subscriber links to a follower server while one client writes 20,000 writes a second to the leader; the deliveries a second over the follower's processor time. Three runs | about 5 minutes |
 
-The times are guesses. "No lock, no wait" is read from the server runs' own counts, so `no-lock` runs nothing. Part 2's other rows (`perf11` and the rest) are steps that stop at once and say which step of the build they wait on. Each rival runs alone: the script stops if another server is already running.
+The times are guesses. "No lock, no wait" is read from the server runs' own counts, so `no-lock` runs nothing. Part 2's other rows (`p4-real` and the rest) are steps that stop at once and say which step of the build they wait on. Each rival runs alone: the script stops if another server is already running.
 
 ## How it checks that the laptop is idle
 

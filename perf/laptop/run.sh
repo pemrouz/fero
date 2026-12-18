@@ -8,11 +8,11 @@
 #                                   start goes on from the step that stopped
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
 #   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
-#                                   change, the server pins, RT1, then the sheet; a second start goes
+#                                   change, the server pins, RT1, PERF-11, then the sheet; a second start goes
 #                                   on as part1's does
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
-#                                   perf09-writer rt1 (no-lock is read from the server pins' runs);
-#                                   the table's other rows (perf11 p4-real kernel-step line reads tls)
+#                                   perf09-writer rt1 perf11 (no-lock is read from the server pins' runs);
+#                                   the table's other rows (p4-real kernel-step line reads tls)
 #                                   stop at once, naming the steps they wait on
 #   sh perf/laptop/run.sh status    the steps done so far
 #
@@ -492,7 +492,7 @@ step() {
     pk) pk ;;
     change) change ;;
     perf08 | perf08-load | perf09 | perf09-writer) pins "$1" ;;
-    perf11) waits PERF-11 "load's subscriber (64 SUB links) and flow's encode count from bare (H11)" ;;
+    perf11) pins perf11 ;;
     p4-real) waits "P4's batch line in the real server" "the addon (H8) and the example (H9)" ;;
     kernel-step) waits "the kernel step at p99" "the addon (H8): the main thread's reads" ;;
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
@@ -518,13 +518,13 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 sheet; do step $s; done ;;
-  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1)
+    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 perf11 sheet; do step $s; done ;;
+  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11)
     ready
     part1_ended
     rm -f "$OUT/stopped"
     step "$1" ;;
-  perf11 | p4-real | kernel-step | no-lock | line | reads | tls)
+  p4-real | kernel-step | no-lock | line | reads | tls)
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;

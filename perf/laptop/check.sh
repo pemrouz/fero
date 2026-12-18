@@ -183,6 +183,30 @@ for want in '| 2 | off | 5000 | 0.600 ms | 2.000 ms | 9.000 ms |' \
   grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's RT1 lacks: $want"; exit 1; }
 done
 grep -q '^| RT1 |' "$fake/sheet.md" && { echo "FAIL laptop-check: RT1 is still among the rows that wait"; exit 1; }
+# PERF-11: three runs in the runner's own lines, the middle by the ratio; a run that is not a pass
+# says why, and a middle within its bar whose run is not a pass does not hold.
+for n in 1 2 3; do
+  {
+    echo "pin perf11"
+    echo "server 2: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
+    echo "perf11: delivered 1280083$n over seconds 3 to 13, 128008$n a second; server 2's CPU 0.4${n}0 s over them; 320${n}000 a core-second against 3000000"
+    echo "perf11 writer: 1999$n a second over seconds 3 to 13, at most 20000"
+    echo "perf11 ends: 0; links broken: 0"
+    if [ $n = 2 ]; then echo "perf11 flow: none from server 2"; else echo "perf11 flow 4000$n 4000$n 0"; fi
+    if [ $n = 2 ]; then echo "perf11: within its bar, but not a pass; no flow line from server 2 (judged)"; else echo "perf11: within its bar (judged)"; fi
+    echo "ended 2026-12-18T19:00:00Z, load 1.00 1.00 1.00"
+  } > "$fake/pins/perf11-$n.txt"
+done
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '| 2 (middle) | 1280082 | 0.420 s | 3202000 | 19992 | 0 | 0 | - | - | within its bar, but not a pass; no flow line from server 2 (judged) |' \
+  '| 3 | 1280083 | 0.430 s | 3203000 | 19993 | 0 | 0 | 40003 | 40003 | within its bar (judged) |' \
+  'The middle is 3202000 a core-second against 3,000,000, within its bar, but its run is not a pass: within its bar, but not a pass; no flow line from server 2 (judged). **Judged**.'; do
+  grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-11 lacks: $want"; exit 1; }
+done
+grep -q '^| PERF-11 |' "$fake/sheet.md" && { echo "FAIL laptop-check: PERF-11 is still among the rows that wait"; exit 1; }
+sed 's/^perf11: within its bar, but not a pass; no flow line from server 2 (judged)$/perf11: within its bar (judged)/' "$fake/pins/perf11-2.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf11-2.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+grep -qF 'The middle is 3202000 a core-second against 3,000,000: holds. **Judged**.' "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-11 middle does not hold"; exit 1; }
 # A run whose tape lost bytes passes nothing; a run before the recorder judges nothing.
 sed 's/^server 1: \(.*\) tape-lost 0$/server 1: \1 tape-lost 4096/' "$fake/pins/perf09-3.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf09-3.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
@@ -197,4 +221,4 @@ rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2 and the server pins"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins and PERF-11"
