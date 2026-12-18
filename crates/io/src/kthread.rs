@@ -188,6 +188,9 @@ pub struct Stats {
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
     pub pauses: [AtomicU64; 4],
+    /// The buffers waiting in the tape's outbox, as the last tick saw them
+    /// (SHELL 2.9, "H7's review fixes").
+    pub tape_out: AtomicU64,
     /// The pauses' total time, in nanoseconds.
     pub paused_ns: AtomicU64,
     /// The durable mark.
@@ -541,6 +544,7 @@ impl Run {
             return;
         }
         let s = &self.k.stats;
+        s.tape_out.store(u64::try_from(self.k.writer.waiting()).unwrap_or(u64::MAX), Ordering::Release);
         let mut first = None;
         for ((resource, group), v) in self.node.copies() {
             if first.is_none_or(|f| f == resource) && group < 2 {

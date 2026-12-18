@@ -379,6 +379,13 @@ impl TapeEnd {
         self.out.waiting() == 0 && self.counts.done.load(Ordering::Acquire) >= self.handed
     }
 
+    /// The buffers that wait in the outbox for the writer's queue to have
+    /// room.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.out.waiting()
+    }
+
     /// The buffers kept for the next swaps.
     #[must_use]
     pub fn spares(&self) -> usize {

@@ -600,6 +600,66 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert!(s.stop());
 }
 
+/// The tape's back-pressure at the loop (spec/SHELL.md 2.9, "H7's review
+/// fixes", pick 1; the review's plants P6 and P7). The tape writer's write
+/// is held, its queue is two buffers and the outbox's cap 16 KiB, a buffer
+/// is handed at 8 KiB: `load`'s asks fill them, the ask inbox pauses, the
+/// pause is counted under the tape (the fourth number), and while it holds
+/// no ask is taken. The writer goes on: the pause ends and the tape's
+/// outbox is empty within 250 ms with no ask stepped, since only the loop's
+/// own pass tries the outbox then (a tick's event is far under 8 KiB, so no
+/// step hands a buffer and no send flushes it).
+#[test]
+fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
+    const WRITES: u64 = 20_000;
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::clone(&d) as Arc<dyn Disk>;
+    o.run = Loop { outbox: 16 << 10, ..Loop::SHELL };
+    o.tape = ::io::tape::Dials { hand: 8 << 10, queue: 2, ..::io::tape::Dials::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let st = Arc::clone(s.stats());
+    let pause = d.pause(&[Op::WriteAllAt], "tape-*");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7a9e);
+    o.window = 4096;
+    o.frame = 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(WRITES, &sp, true).map(|()| l.done().len())
+    });
+    assert!(pause.arrived(), "the tape writer's first write is held");
+    let paused = |s: &Server| s.stats().paused.load(Ordering::Acquire);
+    assert!(turn_until(&s, 10_000, paused), "the ask inbox pauses");
+    assert!(st.pauses[3].load(Ordering::Acquire) >= 1, "its cause: the tape's outbox");
+    let asks = st.asks.load(Ordering::Acquire);
+    thread::sleep(Duration::from_millis(300));
+    assert!(paused(&s), "the pause still holds");
+    assert!(st.tape_out.load(Ordering::Acquire) > 0, "no buffer waits in the outbox of a stalled writer");
+    assert_eq!(st.asks.load(Ordering::Acquire), asks, "asks taken while paused");
+    pause.go();
+    // No turn is made after this: only the loop's own passes empty the
+    // outbox, and the pause ends with it.
+    let end = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < end && (paused(&s) || st.tape_out.load(Ordering::Acquire) != 0) {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!paused(&s), "the pause did not end with the writer's room");
+    assert_eq!(st.tape_out.load(Ordering::Acquire), 0, "the outbox kept buffers for an idle loop");
+    assert!(turn_until(&s, 60_000, |_| writer.is_finished()), "load ends");
+    let done = writer.join().unwrap().unwrap();
+    assert_eq!(done, usize::try_from(WRITES).unwrap(), "every write answered");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
 /// loop looks at the line after each input, so a line call waits at most
 /// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
