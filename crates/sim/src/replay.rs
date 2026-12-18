@@ -320,6 +320,7 @@ fn replay_life(
         project: PROJECT,
         member: member_id(o.server),
         seed,
+        index_key: kernel::index::Key::FIXED,
         members: &cluster,
         dials: o.dials,
         fresh_ms: FRESH_MS,

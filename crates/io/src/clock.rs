@@ -52,7 +52,8 @@ pub fn time_of(ns: u64) -> SystemTime {
 }
 
 /// 16 random bytes from `/dev/urandom`: once a life for `NodeOpts.seed`,
-/// and once a dir for its disk incarnation (SHELL 2.5).
+/// once a life for `NodeOpts.index_key` (SHELL 2.9), and once a dir for its
+/// disk incarnation (SHELL 2.5).
 ///
 /// # Errors
 /// The read's error, when the file cannot be read.

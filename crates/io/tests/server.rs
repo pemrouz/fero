@@ -945,6 +945,8 @@ fn node_e_holds_each_option_it_was_made_from() {
     assert_eq!(made.flow, flow);
     assert_eq!((made.election_ms, made.fresh_ms, made.session_ms), (200, 400, 10_000));
     assert_ne!(made.seed, [0; 16]);
+    // The index key is drawn apart from the seed (kernel DESIGN 7.2).
+    assert!(made.key != [0; 16] && made.key != made.seed);
 }
 
 /// A project with a newline, spaces, a NUL and a high byte reads back
@@ -957,6 +959,7 @@ fn a_made_record_keeps_any_project_name() {
         me: 0,
         hosts: vec!["127.0.0.1:1".into()],
         seed: [3; 16],
+        key: [4; 16],
         raft: dr,
         flow: df,
         fresh_ms: 1,

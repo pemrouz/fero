@@ -37,7 +37,8 @@ use wire::{Keys, Reader};
 
 mod common;
 
-const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 1, slots: 2, held: (0, 2) };
+const OPTS: GroupOpts =
+    GroupOpts { resource: [7; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
 /// SHAPES 11.7's codes a loss and a drop give.
 const UNKNOWN: u8 = 91;

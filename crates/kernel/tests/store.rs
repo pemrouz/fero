@@ -16,7 +16,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 
 use kernel::chunks::{Share, CHUNK, CHUNKS_MAX, CHUNK_BITS};
-use kernel::index::{hash, Hole, Id, Index, ID_MAX};
+use kernel::index::{Hole, Id, Index, ID_MAX};
 use kernel::{Big, Chunks, KeyWords, Place};
 use wire::Version;
 
@@ -563,7 +563,7 @@ impl Region {
     /// The row of `key`, or the hole where its index entry goes.
     fn find(&self, c: &Chunks, key: &[u8]) -> Result<u32, Hole> {
         let k = KeyWords::pack(key);
-        let found = self.index.find(hash(key), |id| match id {
+        let found = self.index.find(self.index.hash(key), |id| match id {
             Id::Row(r) => c.place(r).key_is(&self.big, &k),
             Id::Overlay(_) => panic!("no overlay id in this run"),
         });
@@ -612,8 +612,9 @@ fn many_steps_on_two_regions_agree_with_a_plain_model() {
     for seed in 1..=4u64 {
         let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut c = Chunks::new();
-        let mut regions: Vec<Region> =
-            (0..2).map(|_| Region { share: Share::new(), index: Index::new(), big: Big::new() }).collect();
+        let mut regions: Vec<Region> = (0..2)
+            .map(|_| Region { share: Share::new(), index: Index::new(kernel::index::Key::FIXED), big: Big::new() })
+            .collect();
         let mut model: BTreeMap<(u32, Vec<u8>), (u32, Fact)> = BTreeMap::new();
         for step in 1..=20_000u64 {
             let r = d.small(2);

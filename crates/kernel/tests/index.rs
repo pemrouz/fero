@@ -8,7 +8,14 @@ use alloc::collections::BTreeMap;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::index::{hash, Id, Index, ID_MAX, START, TABLES};
+use kernel::index::{self, sip13, Id, Index, Key, ID_MAX, START, TABLES, TABLE_BITS};
+use wire::slot::fnv1a64;
+
+/// A key's hash under the tests' fixed key, as the index's own groups
+/// in these tests hash.
+fn hash(bytes: &[u8]) -> u32 {
+    index::hash(&Key::FIXED, bytes)
+}
 
 /// The message a closure panicked with, or none if it returned.
 fn panic_text(f: impl FnOnce()) -> Option<String> {
@@ -39,7 +46,7 @@ fn get(ix: &Index, keys: &BTreeMap<Id, u64>, hash: u32, key: u64) -> Option<Id> 
 
 #[test]
 fn a_new_index_has_64_tables_of_8_slots() {
-    let ix = Index::new();
+    let ix = Index::new(Key::FIXED);
     assert_eq!((TABLES, START), (64, 8));
     assert_eq!((ix.len(), ix.is_empty()), (0, true));
     for t in 0..TABLES {
@@ -51,7 +58,7 @@ fn a_new_index_has_64_tables_of_8_slots() {
 
 #[test]
 fn a_key_is_found_set_and_found_again() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     for (n, key) in [b"alpha".as_slice(), b"beta", b"gamma"].into_iter().enumerate() {
         let k = u64::try_from(n).unwrap();
@@ -62,18 +69,159 @@ fn a_key_is_found_set_and_found_again() {
     assert_eq!(ix.len(), 3);
 }
 
+/// SipHash with `c` rounds a word and `d` to finish, written apart from
+/// the kernel's from the paper (Aumasson and Bernstein, "SipHash: a fast
+/// short-input PRF", 2012), so the kernel's can be checked against it.
+fn sip(c: u32, d: u32, k: [u64; 2], m: &[u8]) -> u64 {
+    fn round(v: &mut [u64; 4]) {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[1] = v[1].rotate_left(13) ^ v[0];
+        v[3] = v[3].rotate_left(16) ^ v[2];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[1]);
+        v[0] = v[0].wrapping_add(v[3]);
+        v[1] = v[1].rotate_left(17) ^ v[2];
+        v[3] = v[3].rotate_left(21) ^ v[0];
+        v[2] = v[2].rotate_left(32);
+    }
+    let mut v = [
+        k[0] ^ 0x736f_6d65_7073_6575,
+        k[1] ^ 0x646f_7261_6e64_6f6d,
+        k[0] ^ 0x6c79_6765_6e65_7261,
+        k[1] ^ 0x7465_6462_7974_6573,
+    ];
+    let mut padded = m.to_vec();
+    padded.resize(m.len() / 8 * 8 + 8, 0);
+    *padded.last_mut().unwrap() = u8::try_from(m.len() % 256).unwrap();
+    for w in padded.chunks(8) {
+        let w = u64::from_le_bytes(w.try_into().unwrap());
+        v[3] ^= w;
+        for _ in 0..c {
+            round(&mut v);
+        }
+        v[0] ^= w;
+    }
+    v[2] ^= 0xff;
+    for _ in 0..d {
+        round(&mut v);
+    }
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
 #[test]
-fn the_hash_is_fnv_1a_folded_to_32_bits() {
-    // FNV-1a 64 of "" is its start, 0xcbf29ce484222325; folded,
-    // 0xcbf29ce4 ^ 0x84222325.
-    assert_eq!(hash(b""), 0xcbf2_9ce4 ^ 0x8422_2325);
-    // The slot's page value: "café" hashes to 0x48e8823acfa40d89.
-    assert_eq!(hash("café".as_bytes()), 0x48e8_823a ^ 0xcfa4_0d89);
+fn the_hash_is_siphash_1_3_folded_to_32_bits() {
+    // The paper's vectors for SipHash-2-4, key 00 01 .. 0f: of no bytes,
+    // and of the 15 bytes 00 01 .. 0e (its appendix A's example).
+    let k = [0x0706_0504_0302_0100, 0x0f0e_0d0c_0b0a_0908];
+    assert_eq!(sip(2, 4, k, b""), 0x726f_db47_dd0e_0e31);
+    let m: Vec<u8> = (0..15).collect();
+    assert_eq!(sip(2, 4, k, &m), 0xa129_ca61_49be_45e5);
+    for n in 0..=40u8 {
+        let m: Vec<u8> = (0..n).map(|b| b.wrapping_mul(37) ^ 0x5a).collect();
+        // Rust's own SipHash-2-4, so the reference's rounds are checked
+        // past the paper's two vectors.
+        #[allow(deprecated)]
+        let mut std24 = core::hash::SipHasher::new_with_keys(k[0], k[1]);
+        core::hash::Hasher::write(&mut std24, &m);
+        assert_eq!(sip(2, 4, k, &m), core::hash::Hasher::finish(&std24), "2-4 of {n} bytes");
+        // The kernel's SipHash-1-3 is the reference's with 1 and 3 rounds.
+        assert_eq!(sip13(k, &m), sip(1, 3, k, &m), "1-3 of {n} bytes");
+        assert_eq!(sip13([0, 0], &m), sip(1, 3, [0, 0], &m), "1-3 of {n} bytes, the key 0");
+        // The index's hash: its two halves folded together by XOR.
+        let f = Key::FIXED.bytes();
+        let words = [u64::from_le_bytes(f[..8].try_into().unwrap()), u64::from_le_bytes(f[8..].try_into().unwrap())];
+        let h = sip13(words, &m);
+        assert_eq!(hash(&m), u32::try_from((h ^ (h >> 32)) & 0xffff_ffff).unwrap());
+    }
+}
+
+#[test]
+fn a_key_reads_its_bytes_and_keeps_them_out_of_its_debug() {
+    let b: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 13 + 1).unwrap());
+    let k = Key::new(b);
+    assert_eq!(k.bytes(), b);
+    assert_eq!(format!("{k:?}"), "Key(..)");
+    assert_eq!(Key::FIXED.bytes(), *b"fero fixed key\0\0");
+    // Two keys hash one row key apart.
+    assert_ne!(index::hash(&k, b"user:1"), index::hash(&Key::FIXED, b"user:1"));
+}
+
+#[test]
+fn each_group_has_a_key_of_its_own() {
+    let life = Key::new([5; 16]);
+    let (r1, r2) = ([1u8; 16], [2u8; 16]);
+    let keys = [life.group(&r1, 0), life.group(&r1, 1), life.group(&r2, 0), life.group(&r2, 1), life];
+    for (n, a) in keys.iter().enumerate() {
+        for b in &keys[n + 1..] {
+            assert_ne!(a.bytes(), b.bytes(), "two keys alike");
+        }
+    }
+    assert_eq!(life.group(&r1, 1).bytes(), Key::new([5; 16]).group(&r1, 1).bytes(), "one life, one group, one key");
+    assert_ne!(life.group(&r1, 1).bytes(), Key::new([6; 16]).group(&r1, 1).bytes(), "another life, another key");
+}
+
+/// How the keys `keys` spread over an index keyed by `key`, each put
+/// once: the most keys any one table holds.
+fn most_a_table(key: Key, keys: &[Vec<u8>]) -> u32 {
+    let mut ix = Index::new(key);
+    for (n, k) in keys.iter().enumerate() {
+        let hole = ix.find(index::hash(&key, k), |_| false).expect_err("a new key");
+        ix.put(hole, Id::Row(u32::try_from(n).unwrap()));
+    }
+    (0..TABLES).map(|t| ix.table(t).0).max().unwrap()
+}
+
+/// `count` keys `{prefix}{n}` that `h` sends to table 0 with the low 8
+/// bits of their hash 0, found by a search: one table, and in it one start
+/// in each 256 slots, so a find walks them all.
+fn picked(prefix: &str, count: usize, h: impl Fn(&[u8]) -> u32) -> Vec<Vec<u8>> {
+    (0u64..)
+        .map(|n| format!("{prefix}{n}").into_bytes())
+        .filter(|k| {
+            let x = h(k);
+            x >> (32 - TABLE_BITS) == 0 && x & 0xff == 0
+        })
+        .take(count)
+        .collect()
+}
+
+/// DESIGN 7.2, "Keys picked to collide": keys picked against the unkeyed
+/// hash the index had before, FNV-1a 64 folded to 32 bits, crowd one table
+/// under it; under the keyed hash they spread as any keys do. 256 keys
+/// over 64 tables are 4 a table on average; 20 or more in any one table
+/// comes about once in 1.5 million draws of 256 keys.
+#[test]
+fn keys_picked_against_the_unkeyed_hash_spread_under_the_keyed_one() {
+    let fnv = |k: &[u8]| {
+        let h = fnv1a64(k);
+        u32::try_from((h ^ (h >> 32)) & 0xffff_ffff).unwrap()
+    };
+    let keys = picked("u", 256, fnv);
+    assert!(keys.iter().all(|k| fnv(k) >> 26 == 0), "the old hash puts every picked key in table 0");
+    for key in [Key::FIXED, Key::new([0x3c; 16]), Key::new(*b"any server's key")] {
+        let most = most_a_table(key, &keys);
+        assert!(most < 20, "the keyed hash leaves {most} picked keys in one table");
+    }
+}
+
+/// The guard is the key, not only another hash: keys picked against one
+/// key, as a client that knew it could pick them, crowd one table under
+/// that key, and spread under any other.
+#[test]
+fn keys_picked_against_one_key_spread_under_another() {
+    let known = Key::new(*b"a key once known");
+    let keys = picked("k", 256, |k| index::hash(&known, k));
+    assert_eq!(most_a_table(known, &keys), 256, "under the key they were picked for, one table holds them all");
+    for key in [Key::FIXED, Key::new([0x3c; 16]), known.group(&[7; 16], 0)] {
+        let most = most_a_table(key, &keys);
+        assert!(most < 20, "another key leaves {most} picked keys in one table");
+    }
 }
 
 #[test]
 fn hashes_that_collide_in_their_top_bits_share_one_table_which_grows_alone() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     // 1,000 keys whose hashes all start 0b101010: table 42.
     for n in 0..1000 {
@@ -92,7 +240,7 @@ fn hashes_that_collide_in_their_top_bits_share_one_table_which_grows_alone() {
 
 #[test]
 fn a_table_is_never_more_than_half_full() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     for n in 0..4 {
         add(&mut ix, &mut keys, h(3, n), u64::from(n), Id::Row(n));
@@ -110,7 +258,7 @@ fn a_table_is_never_more_than_half_full() {
 
 #[test]
 fn a_probe_run_wraps_past_the_tables_end_and_a_delete_shifts_it_back() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     // Four keys that all start at slot 7, the last of 8: they take slots
     // 7, 0, 1 and 2.
@@ -143,7 +291,7 @@ fn a_probe_run_wraps_past_the_tables_end_and_a_delete_shifts_it_back() {
 
 #[test]
 fn a_delete_leaves_an_entry_that_cannot_move_before_its_start() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     // Slot 2 and 3 hold keys that start there; take out slot 2's.
     add(&mut ix, &mut keys, h(5, 2), 1, Id::Row(1));
@@ -160,7 +308,7 @@ fn a_delete_leaves_an_entry_that_cannot_move_before_its_start() {
 
 #[test]
 fn two_keys_with_one_whole_hash_are_told_apart_by_the_caller() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     let same = 0xdead_beef;
     add(&mut ix, &mut keys, same, 1, Id::Row(1));
@@ -183,7 +331,7 @@ fn a_find_asks_only_about_ids_of_the_keys_whole_hash() {
     // entry whose whole 32-bit hash is the key's. Here three hashes share
     // table 9 and start slot 3, so their entries sit in one probe run.
     let (x, y, z) = (h(9, 3), h(9, 3 | (1 << 8)), h(9, 3 | (2 << 8)));
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     add(&mut ix, &mut keys, x, 1, Id::Row(1));
     add(&mut ix, &mut keys, y, 2, Id::Row(2));
@@ -204,7 +352,7 @@ fn a_find_asks_only_about_ids_of_the_keys_whole_hash() {
 
 #[test]
 fn an_overlay_id_becomes_a_row_number_with_no_new_hash() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     let k = hash(b"user:1");
     add(&mut ix, &mut keys, k, 1, Id::Overlay(0));
@@ -220,7 +368,7 @@ fn an_overlay_id_becomes_a_row_number_with_no_new_hash() {
 #[test]
 fn ids_near_the_top_keep_row_and_overlay_apart() {
     assert_eq!(ID_MAX, (1 << 31) - 2);
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     for (key, id) in [(1, Id::Row(ID_MAX)), (2, Id::Overlay(ID_MAX)), (3, Id::Row(0)), (4, Id::Overlay(0))] {
         add(&mut ix, &mut keys, 77, key, id);
@@ -240,7 +388,7 @@ const STALE: &str = "key index: a hole is used after its slot was filled or its 
 
 #[test]
 fn a_stale_hole_and_a_missing_entry_are_faults() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     // Two misses of hash 1 give one hole; the first put fills it.
     let first = ix.find(1, |_| false).unwrap_err();
     let second = ix.find(1, |_| false).unwrap_err();
@@ -259,7 +407,7 @@ fn a_hole_stays_good_while_its_slot_is_empty_and_no_entry_moves() {
     // at another slot, in the hole's table or another, leaves a hole good,
     // and a find goes on from it. A remove in its table, or a grow, moves
     // entries: the hole is stale, and a find no longer goes on from it.
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let hole = ix.find(h(4, 2), |_| false).unwrap_err();
     let other = ix.find(h(5, 2), |_| false).unwrap_err();
     ix.put(other, Id::Row(1));
@@ -303,7 +451,7 @@ fn a_find_goes_on_past_the_first_entry_of_its_hash() {
     // with the find going on at slot 3: there it finds key 1, and for a
     // key 2 not there, the hole at slot 4.
     let hk = h(4, 2);
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     add(&mut ix, &mut keys, hk, 0, Id::Row(0));
     add(&mut ix, &mut keys, hk, 1, Id::Row(1));
@@ -332,7 +480,7 @@ fn apart(i: u32, j: u32) -> bool {
 
 #[test]
 fn reserve_gives_each_table_room_for_its_new_keys_at_once() {
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut order = Vec::new();
     let hashes: Vec<u32> = (0..20).map(|n| h(9, n)).collect();
     ix.reserve(&hashes[..4], &mut order, apart);
@@ -352,7 +500,7 @@ fn reserve_counts_each_key_of_a_step_once() {
     // Table 9 holds one key in 8 slots. Steps of 8, 272 and 4,096 asks of
     // that key leave it so: one key, and room for one more, at most half
     // full. Counted one an ask, it grew to 32, 1,024 and 16,384 slots.
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut order = Vec::new();
     let mut keys = BTreeMap::new();
     let hot = h(9, 3);
@@ -398,7 +546,7 @@ fn a_remove_makes_an_older_hole_stale() {
     // and 3, so slot 4 is empty: a put at slot 5 would sit past it, where
     // no find of that key looks. So a remove makes a hole stale.
     let start = |n: u32| h(4, 2 | (n << 8));
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     for n in 0..3 {
         add(&mut ix, &mut keys, start(n), u64::from(n), Id::Row(n));
@@ -426,7 +574,7 @@ fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     // Key 1's next slot is empty, so its remove shifts nothing and leaves
     // slot 3 empty: a put at 4 would sit past it, where no find of key 2
     // looks.
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     for n in 0..2 {
         add(&mut ix, &mut keys, at(2, n), u64::from(n), Id::Row(n));
@@ -444,7 +592,7 @@ fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     // 3; a miss of key 2, which starts at slot 2, walks both and gives the
     // hole at 4. Key 1 sits at its own start, so the remove of key 0 moves
     // nothing and leaves slot 2 empty, where a find of key 2 stops.
-    let mut ix = Index::new();
+    let mut ix = Index::new(Key::FIXED);
     let mut keys = BTreeMap::new();
     add(&mut ix, &mut keys, at(2, 0), 0, Id::Row(0));
     add(&mut ix, &mut keys, at(3, 1), 1, Id::Row(1));
@@ -497,7 +645,7 @@ fn hash_of(key: u64) -> u32 {
 fn many_steps_agree_with_a_plain_model() {
     for seed in 1..=8u64 {
         let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let mut ix = Index::new();
+        let mut ix = Index::new(Key::FIXED);
         // The model: key to id. `keys` is the other way, for the index's
         // questions.
         let mut model: BTreeMap<u64, Id> = BTreeMap::new();
@@ -566,7 +714,7 @@ fn a_step_that_goes_on_from_its_warming_finds_what_finds_from_the_start_find() {
     let mut order = Vec::new();
     for seed in 1..=8u64 {
         let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let mut ix = Index::new();
+        let mut ix = Index::new(Key::FIXED);
         let mut model: BTreeMap<u64, Id> = BTreeMap::new();
         let mut keys: BTreeMap<Id, u64> = BTreeMap::new();
         let mut next = 0;

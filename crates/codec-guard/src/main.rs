@@ -35,7 +35,8 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 /// One group holding every slot of its resource, as a group alone does.
-const OPTS: GroupOpts = GroupOpts { resource: [0x6c; 16], group: 1, slots: 2, held: (0, 2) };
+const OPTS: GroupOpts =
+    GroupOpts { resource: [0x6c; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
 /// One copy of the group: the group, its chunks and its effects.
 struct Replica {

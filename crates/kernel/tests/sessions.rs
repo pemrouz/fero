@@ -213,6 +213,7 @@ impl T {
             project: "shop",
             member: [1; 16],
             seed: [seed; 16],
+            index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
             dials: flow::Dials::default(),
             fresh_ms: 20,

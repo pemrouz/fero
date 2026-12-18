@@ -1178,8 +1178,8 @@ const APPLY_FILES: [&str; 13] = [
     "window.rs",
 ];
 
-/// Words that hash a key or read a record: the kernel's key hash and
-/// `wire`'s FNV-1a under it, the slot's hash, `wire`'s two batch readers
+/// Words that hash a key or read a record: the kernel's key hash and the
+/// SipHash-1-3 under it, `wire`'s FNV-1a, the slot's hash, `wire`'s two batch readers
 /// and the walk of a read batch's records, and its reader of records,
 /// changes and steps. A word counts where it is called (`read(`, or
 /// `read::<` with its types named), where a function is made under it
@@ -1191,7 +1191,7 @@ const APPLY_FILES: [&str; 13] = [
 /// the same name does not, since `open`, `read` and `slot` are also the
 /// tail's and the tables' own names. `Reader` counts wherever it stands:
 /// it is called through `Reader::new`.
-const HASH_READ_WORDS: [&str; 8] = ["hash", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
+const HASH_READ_WORDS: [&str; 9] = ["hash", "sip13", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
 
 /// Each hash or read word the apply's files name: the file, the word, how
 /// many times, and why none is a hash or a read on the leader's apply from
@@ -1231,7 +1231,12 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 10] = [
         3,
         "the free hash made, for the tests and the bench; and `Index::hash` made, which counts each hash and then calls the free one: the one hash of a key the kernel's code makes, called by the judge and the apply from bytes",
     ),
-    ("index.rs", "fnv1a64", 2, "`wire`'s FNV-1a, brought in and called once, inside the free hash"),
+    (
+        "index.rs",
+        "sip13",
+        4,
+        "SipHash-1-3 made, and called once inside the free hash; and twice inside `Key::group`, which Node calls once for each group it makes, never the apply",
+    ),
 ];
 
 /// How many times each hash or read word is called, made, brought in by
@@ -1375,6 +1380,7 @@ fn the_hash_and_read_scan_can_fail() {
             planted(&index, made, &format!("{made}    pub(crate) fn rehash(&self, key: &[u8]) -> u32 {{\n        hash(key)\n    }}\n\n")),
         ),
         ("index.rs", planted(&index, made, &format!("{made}    pub(crate) fn mix(key: &[u8]) -> u64 {{\n        fnv1a64(key)\n    }}\n\n"))),
+        ("index.rs", planted(&index, made, &format!("{made}    pub(crate) fn mix(&self, key: &[u8]) -> u64 {{\n        sip13(self.key.k, key)\n    }}\n\n"))),
     ];
     for (k, (name, text)) in bad.iter().enumerate() {
         assert!(!apply_broken(Some((name, text))).is_empty(), "plant {k} in {name} not seen");

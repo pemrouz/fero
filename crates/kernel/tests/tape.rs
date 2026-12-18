@@ -63,6 +63,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     project: "shop",
     member: [1; 16],
     seed: [7; 16],
+    index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,
     dials: DIALS,
     fresh_ms: 20,

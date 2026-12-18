@@ -37,8 +37,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use wire::num::ix;
-use wire::slot::fnv1a64;
+use wire::num::{ix, len64};
 
 /// The bits of the hash that pick a table.
 pub const TABLE_BITS: u32 = 6;
@@ -113,12 +112,11 @@ impl Table {
     fn mask(&self) -> u32 {
         // A table holds a power of two slots, at most 2^31 (`grow`
         // checks), so its count fits and the mask is at most 2^31 - 1.
-        // Keys that spread evenly keep each table at most 2^26 slots. Keys
-        // that fall in few tables can take one past: keys picked to, and
-        // counters written as big-endian bytes, whose last bytes move few
-        // of the hash's top bits (the bench's spread lines). There a
-        // start's bits reach the bits that picked the table: still right,
-        // only slower (DESIGN 7.2).
+        // Keys that spread evenly keep each table at most 2^26 slots. Only
+        // keys that fall in few tables can take one past, which a keyed
+        // hash leaves to chance (DESIGN 7.2, "Keys picked to collide").
+        // There a start's bits reach the bits that picked the table: still
+        // right, only slower.
         u32::try_from(self.slots.len()).unwrap_or(u32::MAX) - 1
     }
 }
@@ -128,6 +126,8 @@ impl Table {
 pub struct Index {
     tables: Vec<Table>,
     len: u32,
+    /// The key its hash is keyed by: its group's ([`Key::group`]).
+    key: Key,
     /// How many finds it made, when the tally is built (CP3). A cell, so a
     /// find keeps taking the index unchanged.
     #[cfg(feature = "tally")]
@@ -142,20 +142,131 @@ pub struct Index {
     hashes: core::cell::Cell<u64>,
 }
 
-impl Default for Index {
-    fn default() -> Index {
-        Index::new()
+/// The 128-bit key a group's key index hashes by (DESIGN 7.2, "Keys picked
+/// to collide"). A server draws a life's key from its random source and
+/// writes it in the life's `node-<E>` record, so a replay makes the same
+/// index; Node keys each group's index by [`Key::group`]. Only the world
+/// and the tests hand in [`Key::FIXED`]. Its `Debug` does not print it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    k: [u64; 2],
+}
+
+impl Key {
+    /// The key the world and the tests hand in: fixed, so a run is the
+    /// same each time. A server never runs with it.
+    pub const FIXED: Key = Key::new(*b"fero fixed key\0\0");
+
+    /// The key of 16 bytes, read as two little-endian `u64`s.
+    #[must_use]
+    pub const fn new(b: [u8; 16]) -> Key {
+        let [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7] = b;
+        Key {
+            k: [
+                u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]),
+                u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]),
+            ],
+        }
+    }
+
+    /// Its 16 bytes, as [`Key::new`] read them.
+    #[must_use]
+    pub const fn bytes(&self) -> [u8; 16] {
+        let [a0, a1, a2, a3, a4, a5, a6, a7] = self.k[0].to_le_bytes();
+        let [b0, b1, b2, b3, b4, b5, b6, b7] = self.k[1].to_le_bytes();
+        [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7]
+    }
+
+    /// The key of group `group` of the resource whose id is `resource`,
+    /// from a life's key: SipHash-1-3 under this key of the id, the group's
+    /// number in two little-endian bytes and a last byte of 0, then of 1,
+    /// as its two halves. So no two groups of a life share a key, and one
+    /// group's key tells nothing of the life's.
+    #[must_use]
+    pub fn group(&self, resource: &[u8; 16], group: u16) -> Key {
+        let [g0, g1] = group.to_le_bytes();
+        let mut input = [0u8; 19];
+        let (id, tail) = input.split_at_mut(16);
+        id.copy_from_slice(resource);
+        tail.copy_from_slice(&[g0, g1, 0]);
+        let first = sip13(self.k, &input);
+        if let Some(last) = input.last_mut() {
+            *last = 1;
+        }
+        Key { k: [first, sip13(self.k, &input)] }
     }
 }
 
-/// The 32-bit hash the index keys by: FNV-1a 64 over the key's bytes,
-/// its two halves folded together by XOR. The kernel's own code hashes a
-/// row key whole only through [`Index::hash`], which counts; this is for
-/// the tests and the bench. The slot's hash of a key's partition step is
-/// `wire`'s `slot_of`, which nothing here counts (DESIGN 5.5, CP4).
+impl core::fmt::Debug for Key {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Key(..)")
+    }
+}
+
+/// SipHash-1-3 of `bytes` under the key `k`: one compression round a word
+/// of 8 bytes and three to finish, Rust's own hash for its hashed maps
+/// (Aumasson and Bernstein's SipHash, with its round counts 1 and 3).
 #[must_use]
-pub fn hash(key: &[u8]) -> u32 {
-    let h = fnv1a64(key);
+pub fn sip13(k: [u64; 2], bytes: &[u8]) -> u64 {
+    let [k0, k1] = k;
+    let mut v = [
+        k0 ^ 0x736f_6d65_7073_6575,
+        k1 ^ 0x646f_7261_6e64_6f6d,
+        k0 ^ 0x6c79_6765_6e65_7261,
+        k1 ^ 0x7465_6462_7974_6573,
+    ];
+    let mut words = bytes.chunks_exact(8);
+    for w in &mut words {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(w);
+        compress(&mut v, u64::from_le_bytes(b));
+    }
+    // The last word: the bytes left, and the length's low byte at the top.
+    let rest = words.remainder();
+    let mut b = [0u8; 8];
+    if let Some(head) = b.get_mut(..rest.len()) {
+        head.copy_from_slice(rest);
+    }
+    compress(&mut v, u64::from_le_bytes(b) | len64(bytes) << 56);
+    v[2] ^= 0xff;
+    round(&mut v);
+    round(&mut v);
+    round(&mut v);
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+/// One word into the state: one SipRound between its two XORs.
+#[inline]
+fn compress(v: &mut [u64; 4], m: u64) {
+    v[3] ^= m;
+    round(v);
+    v[0] ^= m;
+}
+
+/// SipRound.
+#[inline]
+fn round(v: &mut [u64; 4]) {
+    v[0] = v[0].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(13) ^ v[0];
+    v[0] = v[0].rotate_left(32);
+    v[2] = v[2].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(16) ^ v[2];
+    v[0] = v[0].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(21) ^ v[0];
+    v[2] = v[2].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(17) ^ v[2];
+    v[2] = v[2].rotate_left(32);
+}
+
+/// The 32-bit hash the index keys by: SipHash-1-3 under `key` over the
+/// row key's bytes, its two halves folded together by XOR. The kernel's
+/// own code hashes a row key whole only through [`Index::hash`], which
+/// counts; this is for the tests and the bench. The slot's hash of a key's
+/// partition step is `wire`'s `slot_of`, which nothing here counts (DESIGN
+/// 5.5, CP4).
+#[must_use]
+pub fn hash(key: &Key, bytes: &[u8]) -> u32 {
+    let h = sip13(key.k, bytes);
     let [a, b, c, d, ..] = (h ^ (h >> 32)).to_le_bytes();
     u32::from_le_bytes([a, b, c, d])
 }
@@ -168,13 +279,15 @@ impl Index {
         cap(&self.tables) + self.tables.iter().map(|t| cap(&t.slots)).sum::<u64>()
     }
 
-    /// An index with no key: 64 tables of [`START`] slots.
+    /// An index with no row key, its hash keyed by `key`: 64 tables of
+    /// [`START`] slots.
     #[must_use]
-    pub fn new() -> Index {
+    pub fn new(key: Key) -> Index {
         let tables = (0..TABLES).map(|_| Table { slots: vec![0; ix(START)], len: 0, stamp: 0 }).collect();
         Index {
             tables,
             len: 0,
+            key,
             #[cfg(feature = "tally")]
             finds: core::cell::Cell::new(0),
             #[cfg(feature = "tally")]
@@ -193,7 +306,7 @@ impl Index {
     pub fn hash(&self, key: &[u8]) -> u32 {
         #[cfg(feature = "tally")]
         self.hashes.set(self.hashes.get() + 1);
-        hash(key)
+        hash(&self.key, key)
     }
 
     /// How many keys [`Index::hash`] hashed (CP4).

@@ -322,6 +322,7 @@ mod tests {
                 project: "shop",
                 member: c.mine().name,
                 seed,
+                index_key: kernel::index::Key::FIXED,
                 members: &members,
                 dials: kernel::flow::Dials::default(),
                 fresh_ms: 20,

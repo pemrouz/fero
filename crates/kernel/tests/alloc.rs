@@ -96,7 +96,7 @@ const FILES: &[&str] = &[
 /// (its indent aside), and why.
 const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("group.rs", "pub fn new(o: &GroupOpts) -> Group {", "a new group, made once"),
-    ("index.rs", "pub fn new() -> Index {", "a new group's key index"),
+    ("index.rs", "pub fn new(key: Key) -> Index {", "a new group's key index"),
     ("index.rs", "fn grow(table: &mut Table) {", "a table grows for new keys, not for a known key's record"),
     ("streams.rs", "pub(crate) fn new() -> Streams {", "a new group's stream table"),
     ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
@@ -338,7 +338,8 @@ mod room {
 
     use super::common::group;
 
-    const OPTS: GroupOpts = GroupOpts { resource: [9; 16], group: 2, slots: 16, held: (0, 16) };
+    const OPTS: GroupOpts =
+        GroupOpts { resource: [9; 16], group: 2, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
     /// Known keys, in one partition so one slot, and the writers' streams,
     /// numbered in that slot.
     const KEYS: u64 = 24;
@@ -986,6 +987,7 @@ mod room {
                         project: "shop",
                         member: *me,
                         seed: [u8::try_from(n).unwrap() + 1; 16],
+                        index_key: kernel::index::Key::FIXED,
                         members: &THREE,
                         dials: flow::Dials::default(),
                         fresh_ms: 20,

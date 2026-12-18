@@ -36,7 +36,7 @@ mod common;
 use common::group;
 
 const RES: [u8; 16] = [5; 16];
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 16, held: (0, 16) };
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
 
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();

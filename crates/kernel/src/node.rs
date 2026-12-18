@@ -28,6 +28,7 @@ use crate::consensus::{Back, Consensus, Drive, Restore, Row, Said};
 use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
+use crate::index::Key;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
@@ -47,6 +48,12 @@ pub struct NodeOpts<'a> {
     /// 16 bytes for this life's `HELLO` nonces: under a world the life's
     /// seed, in 1b bytes the shell reads from a random source once a life.
     pub seed: [u8; 16],
+    /// The life's key for its key indexes (DESIGN 7.2, "Keys picked to
+    /// collide"): each group's index hashes by its [`Key::group`]. A server
+    /// reads it from its random source once a life, apart from `seed`,
+    /// which a peer may learn; the world and the tests give
+    /// [`Key::FIXED`].
+    pub index_key: Key,
     /// The cluster's servers, in the order of their server numbers: a
     /// server's number is its place here, the number a `moved` and a
     /// `Dropped` target name. This server's member id is among them. In 1a
@@ -380,6 +387,8 @@ pub struct Node {
     pub(crate) project: String,
     pub(crate) member: [u8; 16],
     pub(crate) seed: [u8; 16],
+    /// `NodeOpts.index_key`.
+    pub(crate) index_key: Key,
     pub(crate) links: Links,
     /// The cluster, in server number order.
     pub(crate) cluster: Vec<Server>,
@@ -511,6 +520,7 @@ impl Node {
             project: String::from(o.project),
             member: o.member,
             seed: o.seed,
+            index_key: o.index_key,
             links,
             cluster,
             by_peer,
@@ -1255,10 +1265,11 @@ pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
     id
 }
 
-/// A resource's group `group`, made: 4,096 slots, its half of them held.
-pub(crate) fn made(id: [u8; 16], group: u16) -> Held {
+/// A resource's group `group`, made: 4,096 slots, its half of them held,
+/// its key index keyed by the life's key `key` ([`Key::group`]).
+pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
     let first = u32::from(group) * SPLIT;
-    let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT) };
+    let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT), key: key.group(&id, group) };
     Held {
         g: Group::new(&o),
         term: None,

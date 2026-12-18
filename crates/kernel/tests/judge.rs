@@ -48,7 +48,7 @@ use common::group;
 
 const RES: [u8; 16] = [5; 16];
 /// Two slots, as the simulator's world has.
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2, held: (0, 2) };
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -777,10 +777,10 @@ fn a_leaders_marks_are_a_followers_after_a_left_out_write_and_a_gap() {
 /// would grow twice.
 #[test]
 fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
-    let t = kernel::index::hash(&key("g0")) >> 26;
+    let t = kernel::index::hash(&OPTS.key, &key("g0")) >> 26;
     let rows: Vec<&'static str> = (0..)
         .map(|i| &*String::leak(format!("g{i}")))
-        .filter(|r| kernel::index::hash(&key(r)) >> 26 == t)
+        .filter(|r| kernel::index::hash(&OPTS.key, &key(r)) >> 26 == t)
         .take(8)
         .collect();
     let mut j = J::new();
@@ -1235,6 +1235,30 @@ fn asks_in_one_step_are_judged_as_if_one_at_a_time() {
     assert_eq!(all.records(), 4);
 }
 
+/// DESIGN 7.2, "Keys picked to collide": a group's key index hashes by the
+/// key its options hand in. 64 keys picked to share one table under the
+/// tests' key fill that table in a group made with it, and spread over the
+/// tables of a group made with another key (64 keys over 64 tables are 1
+/// a table on average; 10 or more in any one comes about once in 140,000
+/// such draws); both groups answer every ask alike.
+#[test]
+fn a_groups_key_index_hashes_by_the_key_its_options_hand_in() {
+    let picked: Vec<&'static str> = (0..)
+        .map(|i| &*String::leak(format!("k{i}")))
+        .filter(|r| kernel::index::hash(&kernel::index::Key::FIXED, &key(r)) >> 26 == 0)
+        .take(64)
+        .collect();
+    let asks: Vec<A> = picked.iter().zip(1..).map(|(r, n)| set(r, &[], Value::Int(1), n)).collect();
+    let mut j = J::with(&GroupOpts { key: kernel::index::Key::FIXED, ..OPTS });
+    j.judge(&asks);
+    assert_eq!(j.g.key_index().table(0).0, 64, "the tests' key: one table holds them all");
+    let mut k = J::with(&GroupOpts { key: kernel::index::Key::new([0x3c; 16]), ..OPTS });
+    k.judge(&asks);
+    let most = (0..kernel::index::TABLES).map(|t| k.g.key_index().table(t).0).max().unwrap();
+    assert!(most < 10, "another key leaves {most} of the picked keys in one table");
+    assert_eq!(k.waiting(), j.waiting(), "the same answers");
+}
+
 #[test]
 fn a_hot_key_grows_no_table() {
     // One key judged, then steps of 8, 272 and 4,096 asks of it alone. The
@@ -1244,7 +1268,7 @@ fn a_hot_key_grows_no_table() {
     // 32, 1,024 and 16,384 slots, and a table never shrinks.
     let mut j = J::new();
     j.judge(&[set("hot", &[], Value::Int(0), 1)]);
-    let t = kernel::index::hash(&key("hot")) >> (32 - kernel::index::TABLE_BITS);
+    let t = kernel::index::hash(&OPTS.key, &key("hot")) >> (32 - kernel::index::TABLE_BITS);
     assert_eq!(j.g.key_index().table(t), (1, 8));
     let mut n = 1;
     for size in [8, 272, 4096] {
@@ -1334,7 +1358,7 @@ mod counted {
     #[test]
     fn cp3_one_index_probe_and_one_stream_probe_an_ask() {
         let rows = ["arow", "brow", "crow", "drow", "erow"];
-        let table = |row: &str| kernel::index::hash(&key(row)) >> 26;
+        let table = |row: &str| kernel::index::hash(&OPTS.key, &key(row)) >> 26;
         let mut tables: Vec<u32> = rows.iter().map(|r| table(r)).collect();
         tables.sort_unstable();
         tables.dedup();
@@ -1356,34 +1380,30 @@ mod counted {
         let t = j.g.tally();
         assert_eq!((t.index_finds, t.stream_finds, t.records), (40, 40, 40));
         assert_eq!(t.index_slots, 50);
-        // Two new keys whose bytes differ only at the end share a table
-        // (DESIGN 7.2's crowded tables).
-        assert_eq!(table("ab"), table("bb"));
+        // Two new keys in one table, the second found by a search.
+        let bb = (0..).map(|i| &*String::leak(format!("b{i}"))).find(|r| table(r) == table("ab")).unwrap();
         let mut j = J::new();
-        j.judge(&[set("ab", &[], Value::Int(1), 1), set("bb", &[], Value::Int(1), 2)]);
+        j.judge(&[set("ab", &[], Value::Int(1), 1), set(bb, &[], Value::Int(1), 2)]);
         assert_eq!(j.g.tally().index_finds, 2);
-        // A burst of 256 new keys that count up, crowding a few tables, each
-        // of 8 slots, then the first 16 again: in one step.
-        let names: Vec<&'static str> = (0..256).map(|i| &*String::leak(format!("u{i}"))).collect();
+        // A burst of 256 new keys crowding 8 tables, each of 8 slots, found
+        // by a search, then the first 16 again: in one step.
+        let names: Vec<&'static str> =
+            (0..).map(|i| &*String::leak(format!("u{i}"))).filter(|r| table(r) < 8).take(256).collect();
         let mut burst: Vec<A> = names.iter().zip(1..).map(|(r, n)| set(r, &[], Value::Int(1), n)).collect();
         burst.extend(names[..16].iter().zip(257..).map(|(r, n)| set(r, &[], Value::Int(2), n)));
-        let mut crowded: Vec<u32> = names.iter().map(|r| table(r)).collect();
-        crowded.sort_unstable();
-        crowded.dedup();
-        assert!(crowded.len() < 16, "the burst crowds {} tables", crowded.len());
         let mut j = J::new();
         j.judge(&burst);
         let t = j.g.tally();
         assert_eq!((t.index_finds, t.stream_finds, t.records), (272, 272, 272));
         assert_eq!(j.waiting().len(), 272, "every ask taken");
-        // Two keys of one 32-bit hash (found by a search of `c{i}`): the
-        // second goes on past the first's entry.
-        let h = kernel::index::hash(&key("c42932"));
-        assert_eq!(h, kernel::index::hash(&key("c48410")));
+        // Two keys of one 32-bit hash under the tests' key (found by a
+        // search of `c{i}`): the second goes on past the first's entry.
+        let h = kernel::index::hash(&OPTS.key, &key("c103255"));
+        assert_eq!(h, kernel::index::hash(&OPTS.key, &key("c121607")));
         let mut j = J::new();
-        j.judge(&[set("c42932", &[], Value::Int(1), 1)]);
+        j.judge(&[set("c103255", &[], Value::Int(1), 1)]);
         assert_eq!(j.g.tally().index_slots, 2, "the hole at the hash's start, read again going on");
-        j.judge(&[set("c48410", &[], Value::Int(2), 2), set("c42932", &["a"], Value::Int(3), 3).guard(9)]);
+        j.judge(&[set("c121607", &[], Value::Int(2), 2), set("c103255", &["a"], Value::Int(3), 3).guard(9)]);
         assert_eq!(j.g.tally().index_finds, 3);
         // The step reads the first key's slot once for each ask; the new key
         // goes on past it to the next slot, empty, and puts its key there.
@@ -1403,13 +1423,15 @@ mod counted {
     /// and an ask after it would find its key again from the start.
     #[test]
     fn cp3_two_new_keys_of_one_hash_take_room_for_two() {
-        let h = kernel::index::hash(&key("c42932"));
-        assert_eq!(h, kernel::index::hash(&key("c48410")));
+        let h = kernel::index::hash(&OPTS.key, &key("c103255"));
+        assert_eq!(h, kernel::index::hash(&OPTS.key, &key("c121607")));
         let t = h >> 26;
         // Three keys of the same table with other hashes, found by a search.
         let others: Vec<&'static str> = (0..)
             .map(|i| &*String::leak(format!("f{i}")))
-            .filter(|r| kernel::index::hash(&key(r)) >> 26 == t && kernel::index::hash(&key(r)) != h)
+            .filter(|r| {
+                kernel::index::hash(&OPTS.key, &key(r)) >> 26 == t && kernel::index::hash(&OPTS.key, &key(r)) != h
+            })
             .take(3)
             .collect();
         let mut j = J::new();
@@ -1418,9 +1440,9 @@ mod counted {
         assert_eq!(j.g.key_index().table(t), (3, 8), "room for one key more at most half full");
         let finds = j.g.tally().index_finds;
         j.judge(&[
-            set("c42932", &[], Value::Int(1), 4),
-            set("c48410", &[], Value::Int(2), 5),
-            set("c42932", &[], Value::Int(3), 6),
+            set("c103255", &[], Value::Int(1), 4),
+            set("c121607", &[], Value::Int(2), 5),
+            set("c103255", &[], Value::Int(3), 6),
         ]);
         assert_eq!(j.g.tally().index_finds - finds, 3, "one find an ask");
         assert_eq!(j.g.key_index().table(t), (5, 16), "two keys put, in a table grown before the step");

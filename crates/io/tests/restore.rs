@@ -113,6 +113,7 @@ impl Run {
             project: "shop",
             member: ME,
             seed: [7; 16],
+            index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
             dials: kernel::flow::Dials::default(),
             fresh_ms: 20,

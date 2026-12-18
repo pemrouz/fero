@@ -68,11 +68,16 @@ use best::kernel::Op;
 use best::rows::Rows;
 use best::store2::Store2;
 use kernel::chunks::CHUNK;
-use kernel::index::{self, Id, TABLES, TABLE_BITS};
+use kernel::index::{self, Id, Key, TABLES, TABLE_BITS};
 use kernel::{Big, Chunks, Index, KeyWords, Share};
 use place_bytes::{ChunksBytes, ShareBytes};
 use wire::value::{equals, put_value, Value};
 use wire::{Keys, Reader, Version};
+
+/// The key the bench's key indexes hash by: the tests' fixed key, as the
+/// kernel's step frames hand in (kernel DESIGN 7.2, "Keys picked to
+/// collide").
+const KEY: Key = Key::FIXED;
 
 /// Rows in each store, as PK1 asks.
 const ROWS: u32 = 1_000_000;
@@ -403,7 +408,7 @@ fn build_asks_over(rows: u32) -> (Asks, Vec<Op>) {
 /// `u0` to `u{n-1}`, each `best::value::put_row(i)` at version 0: the rows
 /// best's `fill` makes.
 fn fill_words(n: u32) -> Words {
-    let mut s = Words { chunks: Chunks::new(), share: Share::new(), index: Index::new(), big: Big::new() };
+    let mut s = Words { chunks: Chunks::new(), share: Share::new(), index: Index::new(KEY), big: Big::new() };
     let mut v = Vec::new();
     for i in 0..n {
         let key = format!("u{i}");
@@ -411,7 +416,8 @@ fn fill_words(n: u32) -> Words {
         best::value::put_row(&mut v, i);
         let k = KeyWords::pack(key.as_bytes());
         let Words { chunks, big, .. } = &s;
-        let found = s.index.find(index::hash(key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
+        let found =
+            s.index.find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
         let Err(hole) = found else { panic!("u{i} twice") };
         let row = s.share.give(&mut s.chunks);
         s.chunks.place_mut(row).make(&mut s.big, key.as_bytes(), &v, Version::ZERO, (Version::ZERO, true));
@@ -422,15 +428,16 @@ fn fill_words(n: u32) -> Words {
 
 /// The same rows, places in bytes.
 fn fill_bytes(n: u32) -> Bytes {
-    let mut s = Bytes { chunks: ChunksBytes::new(), share: ShareBytes::new(), index: Index::new(), big: Big::new() };
+    let mut s = Bytes { chunks: ChunksBytes::new(), share: ShareBytes::new(), index: Index::new(KEY), big: Big::new() };
     let mut v = Vec::new();
     for i in 0..n {
         let key = format!("u{i}");
         v.clear();
         best::value::put_row(&mut v, i);
         let Bytes { chunks, big, .. } = &s;
-        let found =
-            s.index.find(index::hash(key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, key.as_bytes())));
+        let found = s
+            .index
+            .find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, key.as_bytes())));
         let Err(hole) = found else { panic!("u{i} twice") };
         let row = s.share.give(&mut s.chunks);
         s.chunks.place_mut(row).make(&mut s.big, key.as_bytes(), &v, Version::ZERO, (Version::ZERO, true));
@@ -497,7 +504,7 @@ where
 {
     s.hashes.clear();
     for &(k0, k1) in &a.keys[from..from + STEP] {
-        s.hashes.push(index::hash(&a.src[k0..k1]));
+        s.hashes.push(index::hash(&KEY, &a.src[k0..k1]));
     }
     s.rows.clear();
     for &h in &s.hashes {
@@ -550,7 +557,7 @@ fn cold_step(w: &mut Words, a: &Asks, from: usize) {
         let (k0, k1) = a.keys[k];
         let key = KeyWords::pack(&a.src[k0..k1]);
         let Words { chunks, big, .. } = &*w;
-        let found = w.index.find(index::hash(key.key()), |id| is_row(id, |r| chunks.place(r).key_is(big, &key)));
+        let found = w.index.find(index::hash(&KEY, key.key()), |id| is_row(id, |r| chunks.place(r).key_is(big, &key)));
         let Ok(Id::Row(row)) = found else { panic!("a known key is found") };
         let (v0, v1) = a.values[k];
         let p = w.chunks.place_mut(row);
@@ -578,12 +585,12 @@ fn check_agree(w: &Words, b: &Bytes, best: &Store2) {
         let key = format!("u{i}");
         let k = KeyWords::pack(key.as_bytes());
         let found =
-            w.index.find(index::hash(key.as_bytes()), |id| is_row(id, |r| w.chunks.place(r).key_is(&w.big, &k)));
+            w.index.find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| w.chunks.place(r).key_is(&w.big, &k)));
         let Ok(Id::Row(r)) = found else { panic!("words lost {key}") };
         let pw = w.chunks.place(r);
-        let found = b
-            .index
-            .find(index::hash(key.as_bytes()), |id| is_row(id, |r| b.chunks.place(r).key_is(&b.big, key.as_bytes())));
+        let found = b.index.find(index::hash(&KEY, key.as_bytes()), |id| {
+            is_row(id, |r| b.chunks.place(r).key_is(&b.big, key.as_bytes()))
+        });
         let Ok(Id::Row(r)) = found else { panic!("bytes lost {key}") };
         let pb = b.chunks.place(r);
         let theirs = best.read(key.as_bytes()).expect("best holds the row");
@@ -648,7 +655,7 @@ fn equals_reading(n: u32) -> bool {
 fn spread(shape: &str, n: u32, mut key: impl FnMut(u32) -> Vec<u8>) {
     let mut count = [0u32; TABLES as usize];
     for i in 0..n {
-        count[(index::hash(&key(i)) >> (32 - TABLE_BITS)) as usize] += 1;
+        count[(index::hash(&KEY, &key(i)) >> (32 - TABLE_BITS)) as usize] += 1;
     }
     let empty = count.iter().filter(|&&c| c == 0).count();
     let (low, high) = (count.iter().min().copied().unwrap_or(0), count.iter().max().copied().unwrap_or(0));
@@ -707,7 +714,8 @@ fn long_burst() {
             let key = format!("u{i}");
             let k = KeyWords::pack(key.as_bytes());
             let Words { chunks, big, .. } = &w;
-            let found = w.index.find(index::hash(key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
+            let found =
+                w.index.find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
             let Ok(Id::Row(r)) = found else { panic!("a known key") };
             let p = w.chunks.place_mut(r);
             p.set_value(&mut w.big, pass);

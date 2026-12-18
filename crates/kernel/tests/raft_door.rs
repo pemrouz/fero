@@ -78,6 +78,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], consensus: Consensus) -
         project: "shop",
         member,
         seed: [7; 16],
+        index_key: kernel::index::Key::FIXED,
         members,
         dials: flow::Dials::default(),
         fresh_ms: 20,

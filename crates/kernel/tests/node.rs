@@ -137,6 +137,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     project: "shop",
     member: [1; 16],
     seed: [7; 16],
+    index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,
     dials: DIALS,
     fresh_ms: FRESH_MS,
@@ -2138,6 +2139,21 @@ fn n_wake_a_marks_read_gives_a_name_part_s_streams_as_they_stand() {
     t.step(NodeIn::Line(LineCall::Read { resource: 1, form: 5, operands: &name, buf: &mut small }));
     assert_eq!(t.out.line, 0);
     t.done();
+}
+
+/// DESIGN 7.2, "Keys picked to collide": each group Node makes hashes its
+/// key index by its own key, made from the life's key (`index_key`), the
+/// resource's id and the group's number; another life's key makes others.
+#[test]
+fn each_group_node_makes_hashes_by_a_key_from_the_lifes_key() {
+    let life = kernel::index::Key::new([0x5e; 16]);
+    let mut t = T::made(&NodeOpts { index_key: life, ..OPTS });
+    assert_eq!(t.open(NAME), 1);
+    for g in 0..2 {
+        let (group, _) = t.node.group(1, g).unwrap();
+        assert_eq!(group.opts().key, life.group(&id(), g), "group {g}");
+        assert_ne!(group.opts().key, OPTS.index_key.group(&id(), g), "group {g} under another life's key");
+    }
 }
 
 #[test]

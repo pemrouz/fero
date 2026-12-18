@@ -30,7 +30,8 @@ use wire::{Keys, Reader};
 mod common;
 use common::group;
 
-const OPTS: GroupOpts = GroupOpts { resource: [6; 16], group: 0, slots: 2, held: (0, 2) };
+const OPTS: GroupOpts =
+    GroupOpts { resource: [6; 16], group: 0, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
 /// `too-large` (SHAPES 11.7).
 const TOO_LARGE: u8 = 11;

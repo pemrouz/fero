@@ -241,6 +241,9 @@ impl Server {
         let reads = reader.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the reader's port"))?;
         let answers = reader.answers().ok_or_else(|| std::io::Error::other("the reader's answers"))?;
         let seed = clock::random16()?;
+        // The life's key for its key indexes, apart from the seed, which a
+        // peer may learn (kernel DESIGN 7.2, "Keys picked to collide").
+        let key = clock::random16()?;
         let (mtx, mrx) = mpsc::sync_channel(o.links.queue);
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
@@ -255,6 +258,7 @@ impl Server {
             me: o.me,
             hosts: o.hosts.clone(),
             seed,
+            key,
             raft,
             flow: o.flow,
             fresh_ms: 2 * election_ms,

@@ -109,7 +109,7 @@ impl Group {
             next_end: 1,
             term: None,
             share: Share::new(),
-            index: Index::new(),
+            index: Index::new(o.key),
             big: Big::new(),
             window: Window::new(),
             room: Room::default(),

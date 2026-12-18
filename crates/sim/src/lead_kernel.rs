@@ -437,7 +437,13 @@ impl Path for KernelPath {
         let group = u16::try_from(group).expect("a group number fits 16 bits");
         KernelPath {
             chunks: Chunks::new(),
-            g: Group::new(&GroupOpts { resource: RESOURCE, group, slots: SLOTS, held: (0, SLOTS) }),
+            g: Group::new(&GroupOpts {
+                resource: RESOURCE,
+                group,
+                slots: SLOTS,
+                held: (0, SLOTS),
+                key: kernel::index::Key::FIXED,
+            }),
             fx: Effects::new(),
             scratch: Vec::new(),
             value: Vec::new(),

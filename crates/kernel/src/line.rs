@@ -411,7 +411,7 @@ impl Node {
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
         let number = self.next;
         self.next += 1;
-        let groups = [made(id, 0), made(id, 1)];
+        let groups = [made(id, 0, &self.index_key), made(id, 1, &self.index_key)];
         let r = Resource { id, name: String::from(name), chunks: Chunks::new(), groups, opened: false };
         self.resources.insert(number, r);
         self.ids.insert(id, number);

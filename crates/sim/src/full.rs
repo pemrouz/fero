@@ -843,6 +843,7 @@ impl FullWorld {
             project: PROJECT,
             member: member_id(server),
             seed: seed16,
+            index_key: kernel::index::Key::FIXED,
             members: &members,
             dials: self.dials,
             fresh_ms: FRESH_MS,

@@ -10,6 +10,7 @@ use wire::ask::AskParts;
 use wire::change::Steps;
 
 use crate::effect::Reply;
+use crate::index::Key;
 
 /// What a group is, given once when it is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,11 @@ pub struct GroupOpts {
     /// slot `moved` at once. A server's two groups split the 4,096 slots at
     /// 2,048 (server/DESIGN.md 2.4); a group alone holds them all.
     pub held: (u32, u32),
+    /// The key the group's key index hashes by (DESIGN 7.2, "Keys picked
+    /// to collide"): Node's is the life's key's [`Key::group`]; the world
+    /// and the tests hand in [`Key::FIXED`] or their own. No answer hangs
+    /// on it, only where a key's entry sits.
+    pub key: Key,
 }
 
 impl GroupOpts {

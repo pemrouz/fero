@@ -435,6 +435,9 @@ pub struct Made {
     pub hosts: Vec<String>,
     /// `NodeOpts.seed`.
     pub seed: [u8; 16],
+    /// `NodeOpts.index_key`'s bytes: the life's key for its key indexes
+    /// (kernel DESIGN 7.2, "Keys picked to collide").
+    pub key: [u8; 16],
     /// Node's Raft dials, the life's first chain number among them.
     pub raft: kernel::Dials,
     /// `flow`'s dials.
@@ -450,7 +453,7 @@ pub struct Made {
 }
 
 /// The record's first words.
-const MADE_HEAD: &str = "fero-node 1";
+const MADE_HEAD: &str = "fero-node 2";
 
 impl Made {
     /// The record's name in the folder of life `epoch`.
@@ -467,13 +470,14 @@ impl Made {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} seed={} first={} tick-ms={} committed={} inflight={} \
+            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} first={} tick-ms={} committed={} inflight={} \
              uncommitted={} memory={} ping-ms={} ping-most-ms={} restore-at-open={} ping-idle={} transfer={} \
              ring={} queue={} part={} frame={} past={} fresh-ms={} session-ms={} election-ms={} project={}\n",
             self.every,
             self.me,
             self.hosts.join(","),
             hex(&self.seed),
+            hex(&self.key),
             r.first_chain,
             r.tick_ms,
             r.committed_per_ready,
@@ -506,7 +510,7 @@ impl Made {
             .strip_suffix('\n')
             .and_then(|t| t.strip_prefix(MADE_HEAD))
             .and_then(|t| t.strip_prefix(' '))
-            .ok_or("node settings: not one line that begins `fero-node 1`")?;
+            .ok_or("node settings: not one line that begins `fero-node 2`")?;
         let mut fields = body.split(' ');
         let mut next = |key: &str| -> Result<&str, String> {
             let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
@@ -533,6 +537,8 @@ impl Made {
         let hosts: Vec<String> = next("hosts")?.split(',').map(String::from).collect();
         let seed = unhex("seed", next("seed")?)?;
         let seed: [u8; 16] = seed.try_into().map_err(|_| "node settings: a seed not of 16 bytes".to_string())?;
+        let key = unhex("key", next("key")?)?;
+        let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
         let mut raft = kernel::Dials { first_chain: num("first", next("first")?)?, ..kernel::Dials::default() };
         raft.tick_ms = num("tick-ms", next("tick-ms")?)?;
         raft.committed_per_ready = num("committed", next("committed")?)?;
@@ -571,6 +577,7 @@ impl Made {
             me: usize::try_from(me).map_err(|_| format!("node settings: `me={me}`"))?,
             hosts,
             seed,
+            key,
             raft,
             flow,
             fresh_ms,
@@ -608,6 +615,7 @@ impl Made {
             project: &self.project,
             member,
             seed: self.seed,
+            index_key: kernel::index::Key::new(self.key),
             members,
             dials: self.flow,
             fresh_ms: self.fresh_ms,
@@ -798,6 +806,7 @@ mod tests {
             me: 1,
             hosts: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
             seed: [0xab; 16],
+            key: [0xcd; 16],
             raft: kernel::Dials { first_chain: 77, transfer: Some((1, 2)), ..kernel::Dials::default() },
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
@@ -813,7 +822,11 @@ mod tests {
         assert_eq!(Made::parse(&m.line()), Ok(m.clone()));
         let none = Made { raft: kernel::Dials { transfer: None, ..m.raft }, ..m };
         assert_eq!(Made::parse(&none.line()), Ok(none.clone()));
-        assert!(none.line().starts_with("fero-node 1 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed=abab"));
+        let seed = "abab".repeat(8);
+        let key = "cdcd".repeat(8);
+        let head =
+            format!("fero-node 2 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed={seed} key={key} first=77 ");
+        assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
     }
 
@@ -822,9 +835,11 @@ mod tests {
         let line = made().line();
         for bad in [
             line.trim_end().to_string(),
-            line.replace("fero-node 1", "fero-node 2"),
+            line.replace("fero-node 2", "fero-node 1"),
             line.replace("every=", "evry="),
             line.replace("seed=abab", "seed=zzab"),
+            line.replace("key=cdcd", "key=cd"),
+            line.replace(&format!(" key={}", "cd".repeat(16)), ""),
             line.replace("ping-idle=0", "ping-idle=2"),
             line.replace("transfer=1:2", "transfer=1"),
             line.replace('\n', " more=1\n"),
