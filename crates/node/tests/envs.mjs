@@ -10,11 +10,12 @@
 // Node frees it. The main thread's calls then find no server, and no wake comes. The main thread
 // starts a server of its own on the same dir; room() gives null, since the worker had the one
 // view, so every take is copied (risk 9's fallback), and the main thread's own wakes reach its
-// loop as it opens a resource and reads its rows through `data`.
+// loop as it opens a resource and reads its rows through `data`. Along the way, an argument over a
+// SharedArrayBuffer is refused (fix 3).
 import { Worker } from 'node:worker_threads'
 import assert from 'node:assert/strict'
 import { lineRoom } from '../../../server/line.ts'
-import { openInput } from '../../../server/calls.ts'
+import { openInput, roomInput } from '../../../server/calls.ts'
 import { startShell, stopShell } from '../../../server/shell.ts'
 import { fero } from '../../../server/open.ts'
 import { Writer } from '../../../client/src/codec/num.ts'
@@ -53,6 +54,13 @@ for (let i = 0; i < 2000; i++) junk.push(Buffer.alloc(256, 0x41))
 // 4. No server runs: the main thread's calls find none, and no wake comes.
 assert.throws(open, /a line call before start\(\)/)
 assert.throws(() => a.stop(), /stop\(\) before start\(\)/)
+// An argument over a SharedArrayBuffer, which another thread may write during the call, is
+// refused before anything else is read (fix 3): the settings, an input, a buffer.
+const shared = (b) => { const u = new Uint8Array(new SharedArrayBuffer(b.length)); u.set(b); return u }
+const sab = /a Uint8Array over a SharedArrayBuffer/
+assert.throws(() => a.start(shared(value(settings)), () => {}), sab)
+assert.throws(() => a.step(14, shared(openInput('#sessions', value({}))), null), sab)
+assert.throws(() => a.step(16, roomInput(8), new Uint8Array(new SharedArrayBuffer(8))), sab)
 await sleep(500)
 say('the worker ended, and its server with it')
 

@@ -101,6 +101,9 @@ test('outside a world the addon starts one server; its take room is one external
   const h = health()
   assert.ok(h.durable !== null, 'the journal row comes first')
   assert.deepEqual(h.links, [], 'one host: no member link')
+  // A buffer over a SharedArrayBuffer, which another thread may write during the call, is refused
+  // (H8's review, fix 3).
+  assert.throws(() => line().health(new Uint8Array(new SharedArrayBuffer(64))), /a Uint8Array over a SharedArrayBuffer/)
 })
 
 test('a server\'s open by fero outside a world, an own write and a read through data, all over the addon', async () => {

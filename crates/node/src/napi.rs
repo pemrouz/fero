@@ -52,7 +52,7 @@ const TSFN_NONBLOCKING: i32 = 0;
 /// `napi_tsfn_release`.
 const TSFN_RELEASE: i32 = 0;
 
-// Node's own functions, 15 of them. Node gives them when it loads the
+// Node's own functions, 16 of them. Node gives them when it loads the
 // addon, so the library is built with them undefined.
 extern "C" {
     fn napi_create_function(
@@ -91,6 +91,7 @@ extern "C" {
     fn napi_get_null(env: napi_env, result: *mut napi_value) -> napi_status;
     fn napi_throw_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status;
     fn napi_create_string_utf8(env: napi_env, s: *const c_char, length: usize, result: *mut napi_value) -> napi_status;
+    fn napi_is_arraybuffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
     fn napi_create_threadsafe_function(
         env: napi_env,
         func: napi_value,
@@ -162,18 +163,28 @@ enum Arg<'a> {
 
 /// Runs `f` over the bytes of `v`, a `Uint8Array`: the take room itself
 /// when it is a view of the whole room; else its own bytes, refused when
-/// they overlap the room. `None` when `v` is no `Uint8Array`.
+/// they overlap the room or lie in a `SharedArrayBuffer`. `None` when `v`
+/// is no `Uint8Array`.
 #[allow(unsafe_code)] // calls into Node; each block says why it is sound
 fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Option<Result<R, &'static str>> {
     let mut kind = -1;
     let mut len = 0usize;
     let mut data: *mut c_void = ptr::null_mut();
+    let mut buffer: napi_value = ptr::null_mut();
     // SAFETY: every out-pointer is a local; Node checks that `v` is a
     // typed array and fails otherwise.
-    let st =
-        unsafe { napi_get_typedarray_info(env, v, &mut kind, &mut len, &mut data, ptr::null_mut(), ptr::null_mut()) };
+    let st = unsafe { napi_get_typedarray_info(env, v, &mut kind, &mut len, &mut data, &mut buffer, ptr::null_mut()) };
     if st != OK || kind != UINT8_ARRAY {
         return None;
+    }
+    let mut plain = false;
+    // SAFETY: `buffer` is the array's buffer, which Node gave just above;
+    // `plain` is a local Node writes one bool into.
+    let st = unsafe { napi_is_arraybuffer(env, buffer, &mut plain) };
+    if st != OK || !plain {
+        // A `SharedArrayBuffer`: another thread may write it during the
+        // call (H8's review fixes, fix 3).
+        return Some(Err("a Uint8Array over a SharedArrayBuffer, which another thread may write during the call"));
     }
     match crate::place(data.addr(), len, crate::room_at()) {
         Place::Room => return Some(Ok(f(Arg::Room))),
@@ -186,9 +197,11 @@ fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Optio
     // SAFETY: Node says `data` points at the array's first byte, with
     // `len` bytes after it. The array is an argument of this call, so it
     // stays alive and in place until the call returns, and the slice does
-    // not leave `f`. No JavaScript runs during the call, and the bytes lie
-    // apart from the take room (checked above), so nothing else reads or
-    // writes them while `f` holds them.
+    // not leave `f`. Nothing else reads or writes the bytes while `f` holds
+    // them: they lie in a plain `ArrayBuffer` (checked above), which only
+    // this environment's thread reaches, and no JavaScript runs there
+    // during the call; and they lie apart from the take room (checked
+    // above), which the kernel thread may write.
     let b = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), len) };
     Some(Ok(f(Arg::Own(b))))
 }
@@ -355,6 +368,7 @@ extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
         Arg::Room => None,
     }) {
         Some(Ok(Some(s))) => s,
+        Some(Err(why)) => return thrown(env, &format!("fero: start's settings refused: {why}")),
         _ => return thrown(env, "fero: start's settings are a Uint8Array of their own"),
     };
     let Some(t) = wake_of(env, argv[1]) else { return thrown(env, "fero: start's wake is a function") };
@@ -385,6 +399,7 @@ extern "C" fn step(env: napi_env, info: napi_callback_info) -> napi_value {
         Arg::Room => None,
     }) {
         Some(Ok(Some(i))) => i,
+        Some(Err(why)) => return thrown(env, &format!("fero: a line call refused: {why}")),
         _ => return thrown(env, "fero: a line call's input is a Uint8Array of its own"),
     };
     // A buffer that is no Uint8Array is none: `io` refuses a call that
