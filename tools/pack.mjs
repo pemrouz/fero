@@ -224,6 +224,9 @@ if (addon !== null) {
   // A test build of the addon (spec/SHELL.md 5.5, "The rows on the addon"): only the cargo feature
   // `pins` puts its switches' names in the binary, and no packed install may hold one.
   if (fs.readFileSync(addon).includes('FERO_PINS_')) fail(`--addon names ${addon}, an addon built with the test feature pins`)
+  // Nor TLS (spec/SHELL.md 2.11, "`tls-timing`: the picks"): only `io`'s feature `tls-timing`
+  // brings `rustls`, whose name its code holds.
+  if (fs.readFileSync(addon).includes('rustls')) fail(`--addon names ${addon}, an addon built with the test feature tls-timing`)
   fs.mkdirSync(path.join(pkgDir, 'native', 'linux-x64'), { recursive: true })
   fs.copyFileSync(addon, path.join(pkgDir, 'native', 'linux-x64', 'fero.node'))
 }
@@ -395,9 +398,9 @@ function selftest () {
     const good = want === 'ok' ? last.startsWith('ok pack') : last.startsWith('FAIL pack') && last.includes(want)
     if (!good) fail(`selftest: ${name} gave "${last}", not ${want === 'ok' ? 'ok' : `a FAIL naming "${want}"`}`)
   }
-  // The addon's gate: a file that names a switch of the test feature `pins` is refused, and one that
-  // does not is packed.
-  for (const [name, bytes, want] of [['an addon built with pins', 'ELF..FERO_PINS_LEAD..', 'built with the test feature pins'], ['an addon without pins', 'ELF..fero..', 'ok']]) {
+  // The addon's gate: a file that names a switch of the test feature `pins`, or `rustls`, is
+  // refused, and one that names neither is packed.
+  for (const [name, bytes, want] of [['an addon built with pins', 'ELF..FERO_PINS_LEAD..', 'built with the test feature pins'], ['an addon built with tls-timing', 'ELF..rustls::conn..', 'built with the test feature tls-timing'], ['an addon without pins', 'ELF..fero..', 'ok']]) {
     for (const [t, b] of bases) fs.writeFileSync(t, b)
     const file = path.join(copy, 'addon.node')
     fs.writeFileSync(file, bytes)
@@ -411,6 +414,6 @@ function selftest () {
     const good = want === 'ok' ? last.startsWith('ok pack') : last.startsWith('FAIL pack') && last.includes(want)
     if (!good) fail(`selftest: ${name} gave "${last}", not ${want === 'ok' ? 'ok' : `a FAIL naming "${want}"`}`)
   }
-  console.log(`ok pack selftest: ${PLANTS.filter(p => p[2] !== 'ok').length + 1} plants failed by their gates, ${PLANTS.filter(p => p[2] === 'ok').length + 1} good builds green`)
+  console.log(`ok pack selftest: ${PLANTS.filter(p => p[2] !== 'ok').length + 2} plants failed by their gates, ${PLANTS.filter(p => p[2] === 'ok').length + 1} good builds green`)
   process.exit(0)
 }
