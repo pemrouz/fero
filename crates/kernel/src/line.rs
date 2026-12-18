@@ -71,6 +71,10 @@ const OPENED: u8 = 10;
 /// Kind 13, "more", with no body: the last item of a take that left items
 /// behind (SHAPES 10.3; spec/SHELL.md 2.8, cut 4).
 const MORE: u8 = 13;
+/// An item's head, its kind and its body's length, and a group as SHAPES
+/// 10.4 writes it, which kinds 7 and 8 begin with.
+const HEAD: u64 = 5;
+const GROUP: u64 = 18;
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
@@ -549,8 +553,9 @@ impl Node {
     /// bytes still fit after it, or while it fits at all when it is the
     /// last item there is; then kind 13 when items remain (SHAPES 10.3,
     /// as picked at H4c: spec/SHELL.md 5.1). So kind 13 never comes
-    /// alone. The bytes it filled. With none left from an earlier take it
-    /// gathers first.
+    /// alone. A first item that does not fit so, a resource's notices,
+    /// is given in parts ([`Node::take_part`]). The bytes it filled. With
+    /// none left from an earlier take it gathers first.
     fn take(&mut self, buf: &mut [u8]) -> u64 {
         if self.handed >= len64(&self.items) {
             self.gather();
@@ -567,11 +572,7 @@ impl Node {
             at = next;
         }
         if at == start && start < end {
-            panic!(
-                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, with kind 13's 5 bytes \
-                 after it unless it is the last: the caller's fault (server/DESIGN.md 2.5; SHAPES 10.3)",
-                u64::from(self.item_len(start)) + 5
-            );
+            return self.take_part(buf);
         }
         let n = ix64(at - start);
         buf[..n].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
@@ -581,6 +582,52 @@ impl Node {
         }
         buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
         at - start + 5
+    }
+
+    /// A take whose first item does not fit with kind 13's 5 bytes after
+    /// it, unless it is the last there is (spec/SHELL.md 2.8, "A
+    /// resource's notices told in parts"). A kind 7 or kind 8 item gives
+    /// its first part: an item of its kind and group with the most of its
+    /// entries, whole and in order, that fit with kind 13 after them; then
+    /// kind 13. The rest stays the next item: its head and group are
+    /// written just before its first entry, over bytes already handed.
+    ///
+    /// # Panics
+    /// The caller's fault, as at H4c: a first item of another kind, or one
+    /// whose first entry does not fit with its head, its group and kind 13
+    /// after it.
+    fn take_part(&mut self, buf: &mut [u8]) -> u64 {
+        let start = self.handed;
+        let kind = self.items[ix64(start)];
+        let stop = start + HEAD + u64::from(self.item_len(start));
+        let room = len64(buf);
+        // The entries after the first: where a part may end.
+        let lo = self.cuts.partition_point(|&e| e <= start + HEAD + GROUP);
+        let hi = self.cuts.partition_point(|&e| e < stop);
+        let cut = (kind == NOTICES || kind == AGAIN)
+            .then(|| self.cuts[lo..hi].iter().rev().find(|&&e| e - start + 5 <= room).copied())
+            .flatten();
+        let Some(e) = cut else {
+            panic!(
+                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, of kind {kind}, with kind \
+                 13's 5 bytes after it unless it is the last, nor, for a resource's notices, its first entry: the \
+                 caller's fault (server/DESIGN.md 2.5; SHAPES 10.3; spec/SHELL.md 2.8)",
+                stop - start
+            );
+        };
+        let (s, n) = (ix64(start), ix64(e - start));
+        buf[..n].copy_from_slice(&self.items[s..ix64(e)]);
+        let body = u32::try_from(e - start - HEAD).expect("kernel: a part is shorter than its item");
+        buf[1..5].copy_from_slice(&body.to_le_bytes());
+        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+        // The rest: its group, then its head, just before its first entry.
+        let h = ix64(e - HEAD - GROUP);
+        self.items.copy_within(s + ix64(HEAD)..s + ix64(HEAD + GROUP), h + ix64(HEAD));
+        let rest = u32::try_from(stop - e + GROUP).expect("kernel: the rest is shorter than its item");
+        self.items[h] = kind;
+        self.items[h + 1..h + 5].copy_from_slice(&rest.to_le_bytes());
+        self.handed = e - HEAD - GROUP;
+        e - start + 5
     }
 
     /// The body length of the item gathered at `at`.
@@ -598,6 +645,8 @@ impl Node {
     fn gather(&mut self) {
         let mut items = core::mem::take(&mut self.items);
         items.clear();
+        let mut cuts = core::mem::take(&mut self.cuts);
+        cuts.clear();
         self.handed = 0;
         for l in core::mem::take(&mut self.leads) {
             let Some(r) = self.resources.get(&l.resource) else { continue };
@@ -629,6 +678,7 @@ impl Node {
                     item(&mut items, AGAIN, |b| {
                         put_group(b, &r.id, group);
                         for a in &fx.again {
+                            cuts.push(len64(b));
                             put_varint(b, u64::from(a.row));
                             match a.before {
                                 Some((version, s)) => {
@@ -648,6 +698,7 @@ impl Node {
                     put_group(b, &r.id, group);
                     let mut before = fx.before.iter();
                     for n in &fx.notices {
+                        cuts.push(len64(b));
                         b.push(n.flags);
                         put_varint(b, u64::from(n.row));
                         put_position(b, n.version);
@@ -715,6 +766,7 @@ impl Node {
         });
         self.going = going;
         self.items = items;
+        self.cuts = cuts;
     }
 }
 

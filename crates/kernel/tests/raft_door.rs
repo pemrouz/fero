@@ -1151,9 +1151,11 @@ fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_
     assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 1, last: 13 }]);
     t.answer(&b[0], usize::MAX);
     assert_eq!(t.node.kept(1, 0), Some((1, 13)), "kept whole, over the log's start");
-    // It goes down again before it takes them: once the leader no longer
-    // counts it recently active (an election timeout, 10 ticks), its pin
-    // goes and the floor follows the applied index again.
+    // It goes down again before it takes them: once the leader has not
+    // seen it recently active for more than an election timeout (10
+    // ticks; about two from its last answer, as Raft clears the flag
+    // once each), its pin goes and the floor follows the applied index
+    // again (2.6, "A pin's release, fixed").
     let mut at = ms + 14;
     for _ in 0..25 {
         t.tick(at);
@@ -2214,4 +2216,189 @@ fn d33_links_8_node_takes_the_link_thread_s_parts_and_reads_no_frame() {
     let mut none = Parts::default();
     t.node.step_frame(7, &broken, &mut none, &mut t.tape, &mut t.out);
     assert_eq!(t.out.closed, [(7, 5)], "read by Node itself, closed bad-shape");
+}
+
+/// A leader of group 0 in term 1 with the memory cap at 0, so its floor
+/// is its applied index: 30 writes taken by PEER, while OTHER, holding
+/// index 1 alone, comes back 30 entries below the floor; the last tick's
+/// steady time. From the tick after it, both voters answer each heartbeat.
+fn far_below() -> (T, u64) {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=30 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+    }
+    t.tick(ms + 1);
+    assert_eq!(t.node.kept(1, 0), Some((32, 31)));
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 31, (1, 1)));
+    (t, ms + 1)
+}
+
+/// D34 (2.6, "A pin's release, fixed"): a voter that answers every
+/// heartbeat keeps its pin for as long as its catch-up takes, though
+/// check-quorum clears its recent activity once each election timeout.
+/// With the memory cap at 0 the floor is the applied index; the voter comes
+/// back holding index 1 alone, 30 entries below the floor, and the reader
+/// gives three entries a read, two of them below the floor, one read a
+/// tick: about 15 reads, past one election timeout of ticks. As built
+/// before the fix, the pin went at the first tick after a clear, the floor
+/// rose back over what was read, and the reads started again for ever.
+#[test]
+fn d34_a_voter_that_answers_keeps_its_pin_past_an_election_timeout() {
+    let (mut t, ms) = far_below();
+    let mut asked = Vec::new();
+    let mut at = ms + 1;
+    let mut sent = false;
+    while !sent {
+        t.tick(at);
+        at += 1;
+        if let Some(b) = t.out.backs.first().cloned() {
+            asked.push((b.first, b.last));
+            t.answer(&b, 3);
+        }
+        t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+        let s = t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+        sent =
+            s.iter().any(|(l, v)| *l == TO_OTHER && matches!(v, V::Append { prev: (1, 1), kind: Kind::Entries, .. }));
+        assert!(at < ms + 100, "not caught up in 100 ticks; the reads asked: {asked:?}");
+    }
+    let want: Vec<(u64, u64)> = (0..15).map(|k| (1, 31 - 2 * k)).collect();
+    assert_eq!(asked, want, "each read once, from the voter's next less one up to the floor as it falls");
+    assert!(at - ms > 1 + 10, "the catch-up outlasted an election timeout, so a clear came inside it");
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 31));
+    t.tick(at);
+    assert_eq!(t.node.kept(1, 0), Some((32, 31)), "caught up, the pin let go");
+}
+
+/// D34: Node looks at a pinned voter's recent activity before each Raft
+/// tick it gives, so a `Tick` that gives a run of them, after a pause,
+/// misses no answer. The leader came in just after the tick at `ms - 1`,
+/// so its Raft clears the voters' activity at the tick at `ms + 9`, and
+/// again at `ms + 19`. OTHER, pinned, answers after the clear at
+/// `ms + 9`; then one `Tick` gives ten Raft ticks, the last of them the
+/// next clear. Raft's own check there counts OTHER active, and its pin
+/// stays; a look only at the floor saw it last before the first clear,
+/// eleven ticks back, and let the pin go.
+#[test]
+fn d34_a_run_of_raft_ticks_in_one_tick_misses_no_answer() {
+    let (mut t, ms) = far_below();
+    for at in ms + 1..ms + 9 {
+        t.tick(at);
+        let b = t.out.backs.first().cloned().expect("a read a tick while the voter answers");
+        t.answer(&b, 3);
+        t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+        t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+    }
+    let pinned = t.node.kept(1, 0).unwrap();
+    assert!(pinned.0 < 32, "pinned below the floor: {pinned:?}");
+    t.tick(ms + 9);
+    assert_eq!(t.out.backs, [], "the clear: OTHER is not recently active at this floor");
+    assert_eq!(t.node.kept(1, 0), Some(pinned), "nor long enough to lose its pin");
+    t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+    t.heard(TO_OTHER, &beat_answer(OTHER_ID, ME_ID, 1));
+    t.tick(ms + 19);
+    assert_eq!(t.out.backs, [], "the next clear, the last of the run");
+    assert_eq!(t.node.kept(1, 0), Some(pinned), "OTHER answered inside the last election timeout: still pinned");
+}
+
+/// D35 (2.8, "A resource's notices told in parts"): a resource closed and
+/// opened again restores its copies from the journal, and the restore's
+/// applies make one notices item of every record restored, which can pass
+/// the main thread's room (at H6, about 31,000 entries made 1.5 MB against
+/// 1 MiB). A take into a room too small for it gives it in parts, each an
+/// item of kind 7 for group 0 with whole notices, kind 13 after each take
+/// but the last, and the parts joined are the item a take with room
+/// gives. Red before the cut: the first take panicked.
+#[test]
+fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
+    let make = || {
+        let (mut t, _) = T::leader(dials());
+        t.durable(2);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+        t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        for n in 1..=40 {
+            assert_eq!(client_write_n(&mut t, 7, n), []);
+            let chain = t.out.rows.last().unwrap().chain;
+            t.durable(chain);
+            t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+        }
+        assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 41);
+        let mut buf = vec![0; 1 << 16];
+        t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        let last = *t.journal.keys().last().unwrap();
+        assert_eq!(t.out.restores, [Restore { resource: id(), last }]);
+        let rows: Vec<Row> = t.journal.values().cloned().collect();
+        t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
+        assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");
+        t
+    };
+    let take = |t: &mut T, room: usize| {
+        let mut buf = vec![0; room];
+        t.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        buf.truncate(usize::try_from(t.out.line).unwrap());
+        let mut b = &buf[..];
+        let mut out = Vec::new();
+        while !b.is_empty() {
+            let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+            out.push((b[0], b[5..5 + len].to_vec()));
+            b = &b[5 + len..];
+        }
+        out
+    };
+    let whole = take(&mut make(), 1 << 16);
+    assert_eq!(
+        whole.iter().map(|i| i.0).collect::<Vec<_>>(),
+        [7, 10],
+        "the restore's notices, then the open's kind 10"
+    );
+    let notices = &whole[0].1;
+    let mut group = id().to_vec();
+    group.extend_from_slice(&0u16.to_le_bytes());
+    assert!(notices.starts_with(&group) && notices.len() > 120, "{} bytes", notices.len());
+    // Each notice's end, read on its own: nothing listens, so a notice is
+    // its flags, its row and its version (SHAPES 10.6).
+    let mut ends = Vec::new();
+    let mut r = wire::Reader::new(&notices[18..]);
+    while !r.is_done() {
+        r.u8().unwrap();
+        r.varint().unwrap();
+        r.position().unwrap();
+        ends.push(notices.len() - 18 - r.rest().len());
+    }
+    assert_eq!(ends.len(), 40, "a notice for each write restored");
+    let mut t = make();
+    let room = 64;
+    let mut joined = group.clone();
+    let mut after = Vec::new();
+    let mut takes = 0;
+    loop {
+        let got = take(&mut t, room);
+        takes += 1;
+        assert!(takes < 100);
+        let more = got.last().is_some_and(|i| i.0 == 13);
+        for (k, body) in got.iter().filter(|i| i.0 != 13) {
+            if *k == 7 {
+                assert!(after.is_empty() && body.starts_with(&group) && body.len() > group.len());
+                joined.extend_from_slice(&body[group.len()..]);
+                assert!(ends.contains(&(joined.len() - 18)), "a part ends at a notice's end");
+            } else {
+                after.push((*k, body.clone()));
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    assert!(takes > 3, "{takes} takes");
+    assert_eq!(&joined, notices, "the parts joined are the whole item, in apply order");
+    assert_eq!(after, [whole[1].clone()], "the open's kind 10 after the last part");
 }

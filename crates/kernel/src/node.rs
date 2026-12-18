@@ -431,6 +431,11 @@ pub struct Node {
     /// The items gathered at a take, and how many of their bytes went.
     pub(crate) items: Vec<u8>,
     pub(crate) handed: u64,
+    /// Where each entry of a gathered kind 7 or kind 8 item starts in
+    /// `items`, in order, so a take whose first item is one of them and
+    /// does not fit can give it in parts (spec/SHELL.md 2.8, "A resource's
+    /// notices told in parts"). Kept with its room.
+    pub(crate) cuts: Vec<u64>,
     /// Whether the main thread has taken since the last wake.
     pub(crate) taken: bool,
     /// Room for one message, and for a check's answer.
@@ -544,6 +549,7 @@ impl Node {
             leads: Vec::new(),
             items: Vec::new(),
             handed: 0,
+            cuts: Vec::new(),
             taken: true,
             msg: Vec::new(),
             check: Vec::new(),
