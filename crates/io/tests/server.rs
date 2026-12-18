@@ -1235,3 +1235,98 @@ fn the_rows_on_one_servers_threads() {
     }
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
+
+/// 2.14's rows at the process: a dir boot refuses stops the start with the
+/// refusal, never a server on a dir it cannot read. Boot's own table
+/// (`tests/boot.rs`) holds each stop at the reader; this holds that
+/// `Server::start` passes it on, for a condemned dir, a file of another
+/// dir and a file whose version boot cannot read. The three have no name in
+/// SHAPES 11.7 yet (7.3 item 10), so the start's error is boot's own.
+#[test]
+fn a_dir_boot_refuses_stops_the_start_with_boots_refusal() {
+    use ::io::boot::Refusal;
+    use ::io::server::Error;
+    // One life, stopped cleanly: its folder is the next life's retired one.
+    let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Refusal {
+        let dir = Scratch::new();
+        let hosts = vec![port()];
+        let halts: Halts = Arc::default();
+        let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+        let (folder, epoch, member) = (s.folder().to_path_buf(), s.epoch(), s.member());
+        assert!(s.stop());
+        plant(&folder, epoch, member);
+        match Server::start(opts(&dir, &hosts, 0, &halts)) {
+            Err(Error::Boot(r)) => r,
+            Err(e) => panic!("a refusal of boot, not {e}"),
+            Ok(_) => panic!("a server started on a dir boot refuses"),
+        }
+    };
+    let condemned = life(&|folder, epoch, _| std::fs::write(folder.join(format!("condemned-{epoch}")), b"").unwrap());
+    assert!(matches!(&condemned, Refusal::Condemned(p) if p.contains("flush failed")), "{condemned:?}");
+    // A whole header that names a version boot cannot read (a torn one is read past).
+    let version = life(&|folder, epoch, member| {
+        let mut head = Vec::new();
+        wire::file::put_header(&mut head, wire::journal::FILE_KIND, 2, &wire::file::Header { epoch, member });
+        head.extend_from_slice(&[0u8; 64]);
+        std::fs::write(folder.join(format!("journal-{epoch}-1")), head).unwrap();
+    });
+    assert!(matches!(&version, Refusal::Version(p) if p.contains("journal-")), "{version:?}");
+    // A segment of another dir's member id (SHAPES 6.2 field 6).
+    let other = life(&|folder, epoch, member| {
+        let mut other = member;
+        other[0] ^= 0xff;
+        let mut seg = Vec::new();
+        wire::journal::put_segment(
+            &mut seg,
+            &wire::journal::Segment { header: wire::file::Header { epoch, member: other }, first: 1, reserve: false },
+        );
+        std::fs::write(folder.join(format!("journal-{epoch}-1")), seg).unwrap();
+    });
+    assert!(matches!(&other, Refusal::Condemned(p) if p.contains("another dir")), "{other:?}");
+}
+
+/// 2.14's `disk-full` at the process: the journal thread's stop reaches the
+/// kernel thread, which halts the process with the refusal (name and code),
+/// not a hang and not a stop with no name. A tiny segment and a disk with
+/// room for no spare: the loaded server fills its one segment and the
+/// spare cannot be made. The tape is off, so the room is the journal's.
+#[test]
+fn a_full_disk_halts_the_server_disk_full() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::clone(&d) as Arc<dyn Disk>;
+    o.tape_off = true;
+    let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
+    o.journal = tiny;
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    // From here no file may grow by more than a little: the spare cannot be made.
+    d.room(64 << 10);
+    let mut l = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    l.window = 256;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(l).run(200_000, &sp, true).is_ok());
+    // The stand-in's turns go on until the halt; a turn on a server whose
+    // kernel thread has ended panics, which the halt makes the end of this loop.
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut room = Room::new(64 << 10);
+    while halts.lock().unwrap().is_empty() && Instant::now() < end {
+        if s.wait_wake(Duration::from_millis(5)) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+        }
+    }
+    let halted = !halts.lock().unwrap().is_empty();
+    stop.store(true, Ordering::Release);
+    // The writer waits for answers a halted server never gives: it is left to end with the test.
+    drop(writer);
+    let seen = halts.lock().unwrap().clone();
+    assert!(halted, "the server never halted: the disk's room was not the limit");
+    assert!(seen.iter().any(|h| h.contains("disk-full") && h.contains("71")), "halts: {seen:?}");
+    drop(s);
+}
