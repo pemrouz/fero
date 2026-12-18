@@ -150,7 +150,7 @@ impl TapeWriter {
         Some(TapeEnd {
             out: PortOut::new(tx, cap, taker),
             back: PortIn::new(back),
-            spares: Vec::new(),
+            spares: (0..self.dials.keep).map(|_| Vec::with_capacity(self.dials.hand * 2)).collect(),
             handed: 0,
             counts: Arc::clone(&self.counts),
             dials: self.dials,
@@ -283,9 +283,21 @@ impl Writer {
         // never the one just begun.
         while self.held > self.dials.window && self.kept.len() > 1 {
             let Some((old, size)) = self.kept.pop_front() else { break };
-            self.files.remove(&old)?;
+            match self.files.remove(&old) {
+                Ok(()) => {
+                    self.counts.removed.fetch_add(1, Ordering::AcqRel);
+                }
+                // Gone already: nothing is kept of it.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // A file that will not go stays in the list and is tried at
+                // the next roll; the tape goes on (SHELL 2.9, "H7's review
+                // fixes", pick 7).
+                Err(_) => {
+                    self.kept.push_front((old, size));
+                    break;
+                }
+            }
             self.held -= size;
-            self.counts.removed.fetch_add(1, Ordering::AcqRel);
         }
         Ok(())
     }

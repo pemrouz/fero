@@ -390,3 +390,50 @@ fn a_buffer_is_handed_at_the_dial_exactly() {
     written(&mut end);
     w.stop();
 }
+
+/// The window's removal skips a file that is gone (SHELL 2.9, "H7's review
+/// fixes", pick 7): the oldest file is removed behind the writer's back,
+/// and the next roll's removal of it finds nothing. The tape goes on, no
+/// failure is kept, and the window still holds. The old code ended the
+/// tape.
+#[test]
+fn a_file_the_window_finds_gone_does_not_end_the_tape() {
+    let (_m, _d, o, w, mut end) = writer(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
+    let mut from = 0;
+    while tapes(o.life.folder(), o.life.epoch()).len() < 3 {
+        give(&mut end, buffer(from, 30));
+        from += 30;
+        written(&mut end);
+    }
+    let epoch = o.life.epoch();
+    let oldest = tapes(o.life.folder(), epoch)[0].0;
+    fs::remove_file(o.life.folder().join(format!("tape-{epoch}-{oldest}"))).unwrap();
+    for _ in 0..60 {
+        give(&mut end, buffer(from, 30));
+        from += 30;
+        written(&mut end);
+    }
+    let counts = Arc::clone(w.counts());
+    w.stop();
+    assert!(counts.failed.get().is_none(), "the tape ended: {:?}", counts.failed.get());
+    assert_eq!(counts.lost.load(Ordering::Acquire), 0);
+    let held: usize = tapes(o.life.folder(), epoch).iter().map(|(_, b)| b.len()).sum();
+    assert!(u64::try_from(held).unwrap() < 3_500 + 1_000 + 1_000, "{held} bytes kept: the window did not hold");
+}
+
+/// The kernel thread's end makes its spares when it is made, so the first
+/// swaps allocate nothing on the kernel thread (SHELL 2.9, "H7's review
+/// fixes", pick 7); a give takes one, and the writer hands the buffer back.
+#[test]
+fn a_new_end_holds_its_spares() {
+    let (_m, d, _o, w, mut end) = writer(Dials { hand: 1, keep: 3, ..Dials::SHELL });
+    assert_eq!(end.spares(), 3);
+    let pause = d.pause(&[Op::WriteAllAt], "tape-*");
+    let mut b = buffer(0, 5);
+    end.give(&mut b).unwrap();
+    assert!(pause.arrived());
+    assert_eq!((end.spares(), b.capacity() >= 2), (2, true), "a give took no spare");
+    pause.go();
+    written(&mut end);
+    w.stop();
+}
