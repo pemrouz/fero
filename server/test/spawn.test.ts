@@ -167,3 +167,48 @@ setInterval(() => {}, 1000)
     kill(child)
   }
 })
+
+test('out is whole when exited resolves: a child that prints and exits at once, while this process is busy, has every byte there (the child\'s close, not its exit)', LIMIT, async () => {
+  // The child's bytes sit in the pipe, unread, when it ends: this process is held 400 ms right
+  // after the spawns, so its exit and its output are both waiting when its loop runs again.
+  const loud = script('loud.ts', `process.stdout.write('x'.repeat(60_000) + '\\n')\nprocess.stdout.write('end\\n')\n`)
+  for (let round = 0; round < 5; round++) {
+    const children = [fero.spawn(loud), fero.spawn(loud), fero.spawn(loud)]
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)
+      for (const c of children) {
+        assert.equal(await c.exited, 0, 'the child ended by itself')
+        assert.equal(c.out.length, 60_000 + 1 + 4, `out holds every byte it printed (round ${round})`)
+      }
+    } finally {
+      kill(...children)
+    }
+  }
+})
+
+test('a parent with a SIGINT listener of its own is not exited by fero.spawn\'s: its child is stopped, the parent goes on', LIMIT, async () => {
+  const idle = script('idle2.ts', `process.on('SIGINT', () => setTimeout(() => { console.log('bye'); process.exit(0) }, 100))
+console.log('hello')
+setInterval(() => {}, 1000)
+`)
+  const parent = script('mine.ts', `import { fero } from ${INDEX}
+process.on('SIGINT', () => console.log('mine'))
+const c = fero.spawn(${JSON.stringify(idle)})
+console.log('child', c.pid)
+setInterval(() => {}, 1000)
+`)
+  const p = fero.spawn(parent)
+  const childOf = (): number => Number(/child (\d+)/.exec(p.out)?.[1] ?? -1)
+  try {
+    assert.ok(await until(() => childOf() > 0 && p.out.includes('] hello'), 20_000), 'the parent echoed its child')
+    process.kill(p.pid, 'SIGINT')
+    assert.ok(await until(() => p.out.includes(`[idle2 ${childOf()}] bye`) && p.out.includes('mine'), 10_000), `the child stopped, and the parent's own listener ran (${JSON.stringify(p.out)})`)
+    assert.ok(await gone(childOf()), 'the child is gone')
+    await new Promise((ok) => { setTimeout(ok, 1500) })
+    assert.equal(p.child.exitCode, null, 'the parent is still running: it did not exit for a listener of its own')
+    assert.equal(p.child.signalCode, null)
+  } finally {
+    kill(p, childOf())
+  }
+})
+
