@@ -2462,6 +2462,12 @@ fn d36_call_4_reads_health_in_whole_rows() {
     t.step(NodeIn::Line(LineCall::Health(&mut small)));
     assert_eq!(t.out.line, u64::try_from(two).unwrap());
     assert_eq!(health_rows(&small[..two]), want[..2]);
+    // A buffer that ends exactly at the second row's end holds both rows
+    // (H8's review, plant C: a row that fits exactly left out).
+    let mut exact = vec![0u8; two];
+    t.step(NodeIn::Line(LineCall::Health(&mut exact)));
+    assert_eq!(t.out.line, u64::try_from(two).unwrap(), "a row that ends at the buffer's end fits");
+    assert_eq!(health_rows(&exact), want[..2]);
     let mut none = vec![0u8; 2];
     t.step(NodeIn::Line(LineCall::Health(&mut none)));
     assert_eq!(t.out.line, 0, "a buffer that holds no whole row gets none");
