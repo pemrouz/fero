@@ -62,7 +62,7 @@ dir while the others still hold the cluster: a server with an empty dir must not
 node examples/01/check.ts
 ```
 
-It does all of the above by itself, with `fero.spawn`, in about 20 seconds, with its own fresh
+It does all of the above by itself, with `fero.spawn`, in about 16 seconds, with its own fresh
 dirs. It checks that the total keeps counting within 10 seconds of the kill, that every write the
 client saw answered `done` is in the total exactly once, and that the restarted server's total
 agrees. It ends with a summary and `ok`, or with `FAIL example 01: <why>` and exit code 1.
