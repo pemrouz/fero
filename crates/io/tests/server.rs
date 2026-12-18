@@ -729,14 +729,13 @@ fn an_idle_wake_is_given_at_once() {
 /// reaches the leader's commit within 30 s through read-backs (the leader
 /// asked at least one), and no server halts.
 ///
-/// Red on the code as it stands, for an open bug found by this row
-/// (STATUS, "Open bugs"; spec/SHELL.md 7.2, "Found at H6's review"): the
-/// leader lets a read-back's pin go whenever Raft's `recent_active` is off
-/// at a tick, and with `check_quorum` Raft clears it every election
-/// timeout, so a catch-up of five parts starts again for ever. Ignored
-/// until that fix, which turns it on.
+/// This row found a bug Node has since fixed (spec/SHELL.md 2.6, "A pin's
+/// release, fixed"): the leader let a read-back's pin go whenever Raft's
+/// `recent_active` was off at a tick, and with `check_quorum` Raft clears
+/// it every election timeout, so a catch-up that took longer than one
+/// started again for ever. Whether this catch-up takes that long hangs on
+/// the box's timing; the door table's D34 holds the fix with none.
 #[test]
-#[ignore = "open bug: a read-back pin is let go at each election timeout (STATUS, Open bugs)"]
 fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     use common::srows::{member_opts, ports, turn_all};
     let hosts = ports(3);

@@ -348,12 +348,25 @@ struct Copy {
     /// voter is down, by Raft id.
     matches: BTreeMap<u64, u64>,
     /// While it leads: each voter whose read-backs are pinned, by Raft
-    /// id, and the floor it was first asked at; the pin goes once its
-    /// match passes that floor, or once it stops being recently active.
-    pins: BTreeMap<u64, u64>,
+    /// id; the pin goes once its match passes the floor it was first asked
+    /// at, or once Node has not seen it recently active for more than an
+    /// election timeout (spec/SHELL.md 2.6, "A pin's release, fixed").
+    pins: BTreeMap<u64, Pin>,
+    /// The Raft ticks Node has given this copy.
+    ticks: u64,
     /// Each voter's read in flight, by Raft id, named by its last index:
     /// at most one a voter, ended by an answer that ends there.
     asked: BTreeMap<u64, u64>,
+}
+
+/// A voter's pin on its read-backs.
+#[derive(Clone, Copy, Debug)]
+struct Pin {
+    /// The floor the voter was first asked at.
+    at: u64,
+    /// The copy's count of Raft ticks when Node last saw the voter
+    /// recently active.
+    heard: u64,
 }
 
 /// An answer that waits for the durable mark.
@@ -449,6 +462,25 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+impl Copy {
+    /// While a pin stands: each pinned voter Raft counts recently active
+    /// was heard at this count of Raft ticks (2.6, "A pin's release,
+    /// fixed").
+    fn heard(&mut self) {
+        if self.pins.is_empty() {
+            return;
+        }
+        let (pins, ticks) = (&mut self.pins, self.ticks);
+        self.node.with_progress(|id, _, pr| {
+            if pr.recent_active {
+                if let Some(pin) = pins.get_mut(&id) {
+                    pin.heard = ticks;
+                }
+            }
+        });
+    }
 }
 
 impl Drive {
@@ -654,6 +686,7 @@ impl Drive {
             proposed: false,
             matches: BTreeMap::new(),
             pins: BTreeMap::new(),
+            ticks: 0,
             asked: BTreeMap::new(),
         };
         self.copies.insert(key, copy);
@@ -768,7 +801,12 @@ impl Drive {
             for key in keys {
                 if let Some(c) = self.copies.get_mut(&key) {
                     for _ in 0..n.min(ELECTION_TICK) {
+                        // Raft clears a voter's recent activity only
+                        // inside a tick, so a look before each one misses
+                        // no answer.
+                        c.heard();
                         c.node.tick();
+                        c.ticks += 1;
                     }
                 }
                 self.drain(key);
@@ -790,7 +828,10 @@ impl Drive {
     /// active whose next index less one is below the floor and which has
     /// no read in flight: from that index, never from 0, up to the floor.
     /// The voter is pinned at the floor it was first asked at, until its
-    /// match passes it or it stops being recently active; a copy that
+    /// match passes it, or until, at a floor where it is not recently
+    /// active, Node has not seen it so for more than an election timeout
+    /// of Raft ticks: the first floor after the check at which Raft itself
+    /// counts it not active (2.6, "A pin's release, fixed"). A copy that
     /// stops leading lets every pin go.
     fn floors(&mut self) {
         let me = self.id();
@@ -814,8 +855,13 @@ impl Drive {
             for &(id, m, next, active) in &progress {
                 let kept = c.matches.entry(id).or_insert(m);
                 *kept = (*kept).max(m);
-                if c.pins.get(&id).is_some_and(|&at| m >= at || !active) {
-                    c.pins.remove(&id);
+                if let Some(pin) = c.pins.get_mut(&id) {
+                    if active {
+                        pin.heard = c.ticks;
+                    }
+                    if m >= pin.at || c.ticks - pin.heard > ELECTION_TICK {
+                        c.pins.remove(&id);
+                    }
                 }
                 if c.pins.contains_key(&id) {
                     pinned = pinned.min(next.saturating_sub(1));
@@ -844,7 +890,7 @@ impl Drive {
                 };
                 let first = next.saturating_sub(1).max(1);
                 c.asked.insert(id, floor);
-                c.pins.entry(id).or_insert(floor);
+                c.pins.entry(id).or_insert(Pin { at: floor, heard: c.ticks });
                 let group = Group { resource: key.0, group: key.1 };
                 self.backs.push(Back { group, voter, first, last: floor });
             }
