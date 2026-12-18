@@ -1,0 +1,137 @@
+//! `load --watch`, PERF-11's subscribers (spec/SHELL.md 5.5, "PERF-11 on
+//! `bare` and `load`"), against three `bare` processes on loopback with
+//! both leaders on server 1, the follower, server 2, serving them.
+//!
+//! `a_follower_serves_every_write_to_every_subscriber_once`: rows written
+//! before the links are made come in each link's pictures, each row once;
+//! every write after them comes to every link once, as one record of a
+//! `DELTA`, and no `END` comes. Then the binary's own lines, which the
+//! pins' runner reads: `pictured`, a line a second from the first delivery
+//! with the server's CPU ticks, and the last line's counts; and server 2's
+//! `flow` line, at most one part a batch.
+
+mod common;
+
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use ::io::load::{self, watch, Load};
+use common::bare::{ports, until, Proc, NAME, PROJECT};
+use common::Scratch;
+
+const LOAD: &str = env!("CARGO_BIN_EXE_load");
+
+/// A writer of `rows` rows, each in a partition of its own, so both
+/// groups take writes.
+fn writer(hosts: &[String], stream: u64, rows: u64, rate: u64) -> Load {
+    let mut o = load::Opts::new(PROJECT, hosts, NAME, stream);
+    o.first = 1;
+    o.window = 32;
+    o.rows = rows;
+    o.spread = true;
+    o.rate = rate;
+    Load::new(o)
+}
+
+/// Whether server 2 has applied all that server 1 has committed, and both
+/// say the same. A server says its `at` line at most every 100 ms, so this
+/// first waits 300 ms: server 1's last line is then its last word.
+fn caught_up(procs: &[Proc]) -> bool {
+    thread::sleep(Duration::from_millis(300));
+    until(|| {
+        let (a, b) = (procs[1].at(), procs[2].at());
+        a[1] > 0 && a[3] > 0 && a[0] == a[1] && a[2] == a[3] && a == b
+    })
+}
+
+#[test]
+fn a_follower_serves_every_write_to_every_subscriber_once() {
+    let hosts = ports(3);
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let env = [("FERO_BARE_LEAD", "1")];
+    let procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
+    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    assert!(until(|| procs[1].leads(0) && procs[1].leads(1)), "server 1 leads both groups");
+
+    // Forty rows before any link: each link's two pictures hold them.
+    let mut fill = writer(&hosts, 0x7701, 40, 0);
+    fill.run(40, &AtomicBool::new(false), true).unwrap();
+    assert!(caught_up(&procs), "server 2 has applied the fill");
+    let o = watch::Opts { project: PROJECT.into(), host: hosts[2].clone(), resource: NAME.into(), links: 4 };
+    let (w, _threads) = watch::start(&o).unwrap();
+    assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
+    assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");
+    assert_eq!(w.delivered.load(Ordering::Acquire), 0);
+
+    // 300 writes after: each comes to each link once.
+    let mut l = writer(&hosts, 0x7702, 100, 0);
+    l.run(300, &AtomicBool::new(false), true).unwrap();
+    assert_eq!(l.done().len(), 300);
+    assert!(until(|| w.delivered.load(Ordering::Acquire) >= 4 * 300), "every write to every link");
+    assert!(caught_up(&procs), "server 2 has applied every write");
+    assert_eq!(w.delivered.load(Ordering::Acquire), 4 * 300, "and none twice");
+    assert_eq!((w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire)), (0, 0), "no END, no break");
+    assert!(w.first.load(Ordering::Acquire) > 0, "the first delivery's time");
+
+    // The binary, as the runner reads it: two links for 3 s from the first
+    // delivery, a writer at 1,000 a second until it ends.
+    let pid = procs[2].child.id();
+    let mut c = Command::new(LOAD);
+    c.args([hosts[2].as_str(), "3", "--watch", "2", "--every", "--cpu", &pid.to_string()]);
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = Arc::clone(&lines);
+    let out = child.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            l2.lock().unwrap_or_else(PoisonError::into_inner).push(line);
+        }
+    });
+    let seen = |what: &str| lines.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|l| l == what);
+    assert!(until(|| seen("pictured")), "the binary says pictured");
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = Arc::clone(&stop);
+    let h2 = hosts.clone();
+    let writing = thread::spawn(move || writer(&h2, 0x7703, 100, 1_000).run(u64::MAX, &st, true));
+    assert!(child.wait().unwrap().success(), "the watcher ends well");
+    stop.store(true, Ordering::Release);
+    writing.join().unwrap().unwrap();
+    reader.join().unwrap();
+    let lines = lines.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(lines[0], "pictured");
+    let mut before = (0, 0);
+    for (s, line) in (1u64..).zip(&lines[1..4]) {
+        let f: Vec<&str> = line.split(' ').collect();
+        assert_eq!(
+            (f[0], f[1], f[2], f[4], f[5], f[6]),
+            ("at", &*s.to_string(), "delivered", "ended", "0", "cpu"),
+            "{line}"
+        );
+        let (n, t): (u64, u64) = (f[3].parse().unwrap(), f[7].parse().unwrap());
+        assert!(n >= before.0 && t >= before.1, "counts only grow: {line}");
+        before = (n, t);
+    }
+    assert!(before.0 > 0, "deliveries counted");
+    let last: Vec<&str> = lines[4].split(' ').collect();
+    assert_eq!((last[0], last[2], last[3], last[4]), ("delivered", "ended", "0", "rows"), "{}", lines[4]);
+    assert!(last[1].parse::<u64>().unwrap() >= before.0);
+    assert_eq!(last[5], "200", "both links' pictures: the hundred rows each");
+    assert_eq!(lines.len(), 5);
+    let out2 = Arc::clone(&procs[2].lines);
+    for p in procs {
+        assert!(p.stop(), "a clean stop");
+    }
+    // Server 2's `flow` line, before its `stopped` line: each batch's
+    // records made into one part, shared by every link.
+    let out2 = out2.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let at = |head: &str| out2.iter().position(|l| l.starts_with(head));
+    let f = at("flow ").expect("server 2 prints its flow line");
+    assert!(at("stopped ") > Some(f), "the flow line before the stop");
+    let n: Vec<u64> = out2[f].split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
+    assert_eq!(n.len(), 3, "{}", out2[f]);
+    assert!(n[1] > 0 && n[1] <= n[0], "parts no more than batches: {}", out2[f]);
+}

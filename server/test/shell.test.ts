@@ -4,7 +4,7 @@
 // and a wake or a want that comes during a step taken by a step at that step's finish.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stepper, type Steps } from '../shell.ts'
+import { stepper, watchSteps, type Steps } from '../shell.ts'
 
 /** A Main that writes down what it was asked, and a queue of macrotasks run one at a time. */
 const rig = (): { log: string[], m: Steps, queue: (() => void)[], soon: (fn: () => void) => void, next: () => void, drain: () => void } => {
@@ -79,4 +79,23 @@ test('before run(), a wake waits for the first step', () => {
   s.step()
   assert.deepEqual(r.log, ['begin', 'turn'], 'the start\'s own step takes the wake that came before it')
   r.drain()
+})
+
+test('a watcher sees each step start, with whether it turns, before begin(), and end after finish()', () => {
+  const r = rig()
+  const s = stepper(r.soon)
+  s.run(r.m)
+  watchSteps({ start: (turns) => { r.log.push(turns ? 'start turn' : 'start') }, end: () => { r.log.push('end') } })
+  try {
+    s.wake()
+    s.want()
+    r.drain()
+    assert.deepEqual(r.log, ['start turn', 'begin', 'turn', 'finish', 'end', 'start', 'begin', 'finish', 'end'])
+    watchSteps(null)
+    s.step()
+    r.drain()
+    assert.deepEqual(r.log.slice(9), ['begin', 'finish'], 'no watcher after null')
+  } finally {
+    watchSteps(null)
+  }
 })

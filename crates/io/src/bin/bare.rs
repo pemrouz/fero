@@ -11,7 +11,9 @@
 //! `up <first chain>` once open; `lead <group> <term>` and `follow <group>
 //! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
 //! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
-//! cleanly when its standard input ends, and prints `stopped <released>
+//! cleanly when its standard input ends, and prints `flow <batches>
+//! <parts> <walks>` (`flow`'s counts as the kernel thread's last tick saw
+//! them; 5.5, "PERF-11 on `bare` and `load`"), then `stopped <released>
 //! blocks <n> pauses <journal>/<links>/<reader>/<tape> tape-lost <bytes>`
 //! (5.5's counted block; the tape's bytes let go after a failed write,
 //! 2.9, "As built at H7"),
@@ -335,6 +337,8 @@ mod linux {
             say(&format!("ask-refused {}", t.refusals()));
         }
         let st = Arc::clone(s.stats());
+        let flow: Vec<String> = st.flow.iter().map(|n| n.load(Ordering::Acquire).to_string()).collect();
+        say(&format!("flow {}", flow.join(" ")));
         let tape = Arc::clone(s.tape_counts());
         let released = s.stop();
         let pauses: Vec<String> = st.pauses.iter().map(|p| p.load(Ordering::Acquire).to_string()).collect();

@@ -1,0 +1,7 @@
+{
+  "name": "fero-perf-addon",
+  "private": true,
+  "description": "The rows on the addon (spec/SHELL.md 5.5): three real servers through the package's entry, timed",
+  "type": "module",
+  "engines": { "node": ">=22.18" }
+}

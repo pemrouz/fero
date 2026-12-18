@@ -54,11 +54,6 @@ def reading(line, bar_ns):
 
 # The table's rows that wait on a step of 1b, as run.sh names them.
 WAITING = [
-    ('PERF-11', "load's subscriber (64 SUB links) and flow's encode count from bare (H11)"),
-    ("P4's batch line in the real server", 'the addon (H8) and the example (H9)'),
-    ('The kernel step at p99', "the addon (H8): the main thread's reads"),
-    ('The line, counted', 'the addon (H8)'),
-    ('Reads', 'the addon (H8)'),
     ('TLS both ways', "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)"),
     ('RT2, the thread hop', 'not in the laptop\'s list: RT2 runs 24 hours, the hop is read on the cloud box at H6'),
 ]
@@ -269,6 +264,77 @@ def pins(d):
     return out
 
 
+P11 = re.compile(r"^perf11: delivered (\d+) over seconds (\d+) to (\d+), (\d+) a second; server 2's CPU (\S+) s over them; (\d+) a core-second against 3000000", re.M)
+P11_WRITER = re.compile(r'^perf11 writer: (\S+) a second', re.M)
+P11_ENDS = re.compile(r'^perf11 ends: (\S+); links broken: (\S+)', re.M)
+P11_FLOW = re.compile(r'^perf11 flow (\d+) (\d+) (\d+)$', re.M)
+P11_SAYS = re.compile(r'^perf11: (within its bar|under its bar|not read)(.*)$', re.M)
+
+
+def perf11(d):
+    """PERF-11 (5.5, "PERF-11 on `bare` and `load`"): three runs, the middle by the ratio, judged."""
+    runs = []
+    for n, t in pin_runs(d, 'perf11'):
+        m = P11.search(t)
+        w = P11_WRITER.search(t)
+        e = P11_ENDS.search(t)
+        f = P11_FLOW.search(t)
+        v = P11_SAYS.search(t)
+        runs.append((n, m, w.group(1) if w else '-', e.groups() if e else ('-', '-'), f.groups() if f else None,
+                     v.group(1) + v.group(2) if v else 'no verdict line'))
+    if not runs:
+        return ['(not run)', '']
+    out = ['64 state-mode subscriber links to server 2, the follower; one writer to server 1 at 20,000 a second. Deliveries of the watcher\'s seconds 3 to 13 over server 2\'s CPU seconds between them, against 3,000,000 a core-second. A run whose writer answered under 19,000 a second, that saw an `END` or a broken link, whose server 2 built more parts than batches or said no `flow` line, or whose tape lost bytes, is not a pass.', '',
+           '| Run | Delivered a second | Server 2\'s CPU | A core-second | Writer a second | ENDs | Broken | Batches | Parts | The run says |',
+           '|---|---|---|---|---|---|---|---|---|---|']
+    read_ = [(n, int(m.group(6))) for n, m, *_ in runs if m]
+    mid = mid_of(read_, lambda x: x[1])
+    for n, m, w, (ends, broken), f, says in runs:
+        out.append('| %d%s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+            n, ' (middle)' if n == mid else '', m.group(4) if m else '-', (m.group(5) + ' s') if m else '-',
+            m.group(6) if m else '-', w, ends, broken, f[0] if f else '-', f[1] if f else '-', says))
+    out.append('')
+    if mid is None:
+        out += ['%d of 3 runs read so far.' % len(read_), '']
+        return out
+    ratio = dict(read_)[mid]
+    says = dict((x[0], x[5]) for x in runs)[mid]
+    if ratio < 3000000:
+        line = 'The middle is %d a core-second against 3,000,000: misses. **Judged**.' % ratio
+    elif says == 'within its bar (judged)':
+        line = 'The middle is %d a core-second against 3,000,000: holds. **Judged**.' % ratio
+    else:
+        line = 'The middle is %d a core-second against 3,000,000, within its bar, but its run is not a pass: %s. **Judged**.' % (ratio, says)
+    return out + [line, '']
+
+
+ADDON_ROWS = (
+    ('p4-real', "P4's batch line in the real server",
+     'Three servers on the addon\'s test build, both leaders on server 1; per case three runs, each a million rows filled in a first life, then 60 s at 50,000 writes a second from 8 sessions in a second life. The reading is the p99 of the three runs\' windows pooled, with the wake counted, against 0.3 ms: **judged**. The window\'s p99 and the kernel step\'s are recorded beside it.'),
+    ('kernel-step', 'The kernel step at p99',
+     'The plain case\'s load twice: while server 1\'s main thread passes over every row (call 6\'s form 3), and while pictures of every row go to one watcher, one after another. The kernel step\'s p50, p99 and max from server 1\'s report (its second life). Recorded.'),
+    ('line', 'The line, counted',
+     'Over the plain case\'s three runs: the steps that turn, a write; the kernel\'s wakes against its steps; takes after a take that left nothing behind (want 0); kind 7 notices that are not lean while nothing listens (want 0). Counted.'),
+    ('reads', 'Reads',
+     'In server 1\'s process after the fill, nothing else running: 100,000 drawn rows, each read once, ns a read. Recorded. (The window\'s time a changed row is in P4\'s batch line\'s runs.)'),
+)
+ADDON_KEEP = re.compile(r'^(p4-real [a-z]+:|kernel-step [a-z]+:|line [a-z]+:|line:|reads:|fill:|FAIL|short:|commit |toolchain |p4-real [a-z]+ run \d+: (the window a changed row|answered|stop)|kernel-step [a-z]+ run \d+: (pass |pictures|answered|stop))', re.M)
+
+
+def addon(d):
+    """The rows on the addon (5.5, "The rows on the addon"): each row's reading lines, as its run wrote them."""
+    out = []
+    for row, title, what in ADDON_ROWS:
+        t = read(os.path.join(d, row + '.txt'))
+        out += ['### ' + title, '', what, '']
+        if not t:
+            out += ['(not run)', '']
+            continue
+        lines = [ln for ln in t.split('\n') if ADDON_KEEP.match(ln)]
+        out += ['```'] + lines + ['```', '']
+    return out
+
+
 def rt1(d):
     """RT1 (5.5, "RT1"): PERF-08's frame with the recorder on, off, on, off; recorded."""
     t = read(os.path.join(d, 'rt1-1.txt'))
@@ -322,7 +388,7 @@ def main(d):
         if tails:
             out += ['### Where the tails sit', '', tails.strip(), '']
 
-    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'change', 'pins')):
+    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'change', 'pins', 'addon')):
         out += ['## Part 2', warn, 'Part 2 has not run.', '']
     else:
         out += ['## TEST-01, a fresh world (part 2)', warn,
@@ -340,8 +406,13 @@ def main(d):
         out += ['## The server pins (part 2)', warn,
                 '`perf/pins/run.sh <pin>`: three `bare` servers on loopback, both leaders on server 1, `load` clients; three runs a pin, each after the full idle check. The middle run is the median of three by the pin\'s reading.', '']
         out += pins(os.path.join(d, 'pins'))
+        out += ['## PERF-11, deliveries a core-second at a follower (part 2)', warn]
+        out += perf11(os.path.join(d, 'pins'))
         out += ['## RT1, the recorder on against off (part 2)', warn]
         out += rt1(os.path.join(d, 'pins'))
+        out += ['## The rows on the addon (part 2)', warn,
+                '`perf/addon/run.sh <row>`, each after the full idle check: three real servers through the package\'s entry, on the addon built with the test feature `pins`.', '']
+        out += addon(os.path.join(d, 'addon'))
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

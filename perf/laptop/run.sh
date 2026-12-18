@@ -8,12 +8,12 @@
 #                                   start goes on from the step that stopped
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
 #   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
-#                                   change, the server pins, RT1, then the sheet; a second start goes
-#                                   on as part1's does
+#                                   change, the server pins, RT1, PERF-11, the rows on the addon,
+#                                   then the sheet; a second start goes on as part1's does
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
-#                                   perf09-writer rt1 (no-lock is read from the server pins' runs);
-#                                   the table's other rows (perf11 p4-real kernel-step line reads tls)
-#                                   stop at once, naming the steps they wait on
+#                                   perf09-writer rt1 perf11 p4-real kernel-step line reads (no-lock
+#                                   is read from the server pins' runs); tls stops at once, naming
+#                                   the step it waits on
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -466,6 +466,26 @@ pins() {
   done
 }
 
+# The rows on the addon (5.5, "The rows on the addon"): perf/addon/run.sh, one run a row (p4-real
+# makes its three runs a case itself), after the full idle check; io's binaries and the addon's
+# test build (target/pins) first, untimed, so the run's own builds are no-ops.
+addon() {
+  row=$1
+  d=$OUT/addon
+  mkdir -p "$d"
+  marked "addon.$row" && return 0
+  data_pin
+  say "the rows on the addon: io's binaries and the addon's test build first, untimed"
+  cargo build -q --release -p io --bins
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  rm -rf "$SP/addon-work"
+  timed "addon-$row" "$d/$row.txt" env ADDON_DIR="$SP/addon-work" sh "$ROOT/perf/addon/run.sh" "$row"
+  rm -rf "$SP/addon-work"
+  tail -n 1 "$d/$row.txt.part" | grep -q '^ended ' || die "the row $row did not end (exit $rc): see $d/$row.txt.part"
+  mv "$d/$row.txt.part" "$d/$row.txt"
+  mark "addon.$row"
+}
+
 # The table's other rows: each waits on a step of 1b (spec/SHELL.md 6).
 waits() { die "$1 is not built yet: it waits on $2 (spec/SHELL.md 5.5, part 2's table; 6)"; }
 
@@ -492,12 +512,9 @@ step() {
     pk) pk ;;
     change) change ;;
     perf08 | perf08-load | perf09 | perf09-writer) pins "$1" ;;
-    perf11) waits PERF-11 "load's subscriber (64 SUB links) and flow's encode count from bare (H11)" ;;
-    p4-real) waits "P4's batch line in the real server" "the addon (H8) and the example (H9)" ;;
-    kernel-step) waits "the kernel step at p99" "the addon (H8): the main thread's reads" ;;
+    perf11) pins perf11 ;;
+    p4-real | kernel-step | line | reads) addon "$1" ;;
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
-    line) waits "the line, counted" "the addon (H8)" ;;
-    reads) waits "reads" "the addon (H8)" ;;
     rt1) pins rt1 1 ;;
     tls) waits "TLS both ways" "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)" ;;
     *) die "no step $1" ;;
@@ -518,13 +535,13 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 sheet; do step $s; done ;;
-  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1)
+    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 perf11 p4-real kernel-step line reads sheet; do step $s; done ;;
+  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | p4-real | kernel-step | line | reads)
     ready
     part1_ended
     rm -f "$OUT/stopped"
     step "$1" ;;
-  perf11 | p4-real | kernel-step | no-lock | line | reads | tls)
+  no-lock | tls)
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;

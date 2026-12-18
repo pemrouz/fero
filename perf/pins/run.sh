@@ -27,6 +27,16 @@
 #                  (`FERO_BARE_TAPE=off`); each run's p50 and p99, and the
 #                  mean of the on runs less the mean of the off runs;
 #                  recorded, never judged.
+#   perf11         PERF-11 (spec/SHELL.md 5.5, "PERF-11 on `bare` and
+#                  `load`"): one `load --watch 64` to server 2, the
+#                  follower, each link a state-mode SUB of each group, then
+#                  one writer to server 1 at 20,000 a second of 100-byte
+#                  values over 100,000 rows, no fill, 17 s; the watcher's
+#                  deliveries of seconds 3 to 13 over server 2's CPU seconds
+#                  between them, against 3,000,000 a core-second. Not a pass
+#                  if the writer answered under 19,000 a second, an END came,
+#                  a link broke, or server 2's `flow` line says more parts
+#                  than batches or is missing.
 #
 # Every run also reads each server's `stopped` line: no lock, no wait, its
 # `blocks` at 0 on all three, its pauses recorded, and its `tape-lost`
@@ -40,16 +50,17 @@
 # folder made under it, removed at the end; by default the temporary
 # folder), PINS_PORT the first of three loopback ports (47411), and
 # PINS_SHORT=1 makes a short check of the runner, not a reading: a tenth of
-# the rows, 8 sessions, 10 s timed.
+# the rows, 8 sessions, 10 s timed; for perf11, 8 links, 2,000 writes a
+# second, read over seconds 2 to 6 of 7.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cd "$root"
 pin=${1:-}
 case $pin in
-perf08 | perf08-load | perf09 | perf09-writer | rt1) ;;
+perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11) ;;
 *)
-  echo "usage: sh perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer|rt1" >&2
+  echo "usage: sh perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer|rt1|perf11" >&2
   exit 2
   ;;
 esac
@@ -228,11 +239,21 @@ rows8=100000
 rows9=1000000
 sessions=64
 secs8=60
+links11=64
+rate11=20000
+secs11=15
+from11=3
+to11=13
 if [ -n "$short" ]; then
   rows8=10000
   rows9=100000
   sessions=8
   secs8=10
+  links11=8
+  rate11=2000
+  secs11=7
+  from11=2
+  to11=6
 fi
 
 # PERF-08's frame, once: fresh servers, the fill, 5 s of warm-up, then
@@ -330,6 +351,70 @@ rt1)
       printf "rt1: the recorder on less off, the mean of two runs each: p50 %+.0f us, p99 %+.0f us (recorded)\n",
         (p50["on"] - p50["off"]) / 2000, (p99["on"] - p99["off"]) / 2000
     }' "$work/rt1"
+  ;;
+perf11)
+  start
+  hz=$(getconf CLK_TCK)
+  # The subscribers first, so their pictures are taken before any write:
+  # empty, and every row comes to be in a DELTA.
+  # shellcheck disable=SC2154
+  "$bin/load" "$h2" $secs11 --watch $links11 --every --cpu "$bare2" >"$work/watch" 2>"$work/watch-err" &
+  wp=$!
+  pids="$pids $wp"
+  wait_for "$work/watch" "pictured" 60 "the watcher" $wp
+  echo "$links11 links to server 2 pictured; the writer to server 1 at $rate11 a second, $((secs11 + 2)) s"
+  "$bin/load" "$to1" $((secs11 + 2)) 256 $rows8 0 $rate11 1 --bytes 100 --draw 1 --every >"$work/l1" 2>&1 &
+  lp=$!
+  pids="$pids $lp"
+  broke=0
+  wait $wp || broke=1
+  wait $lp || echo "the load ended badly"
+  echo "watcher: $(tail -1 "$work/watch")"
+  [ -s "$work/watch-err" ] && sed 's/^/watcher: /' "$work/watch-err" | head -5
+  stop
+  flow=$(grep '^flow ' "$work/out2" || true)
+  delivered=$(awk -v from=$from11 -v to=$to11 -v hz="$hz" '
+    $1 == "at" && $2 == from { d0 = $4; c0 = $8 }
+    $1 == "at" && $2 == to { d1 = $4; c1 = $8 }
+    END {
+      if (d1 == "" || d0 == "" || c1 !~ /^[0-9]+$/ || c0 !~ /^[0-9]+$/ || c1 <= c0) { print "-"; exit }
+      printf "%d %d %.3f %d\n", d1 - d0, (d1 - d0) / (to - from), (c1 - c0) / hz, (d1 - d0) / ((c1 - c0) / hz)
+    }' "$work/watch")
+  wrote=$(awk -v from=$from11 -v to=$to11 '
+    $1 == "at" && $2 == from { a = $4 } $1 == "at" && $2 == to { b = $4 }
+    END { if (a == "" || b == "") print "-"; else printf "%d\n", (b - a) / (to - from) }' "$work/l1")
+  ended=$(sed -n 's/^delivered [0-9]* ended \([0-9]*\) rows [0-9]*$/\1/p' "$work/watch")
+  set -- $delivered
+  if [ "$1" = - ]; then
+    echo "perf11: no reading: the watcher's lines at seconds $from11 and $to11 did not read"
+  else
+    echo "perf11: delivered $1 over seconds $from11 to $to11, $2 a second; server 2's CPU $3 s over them; $4 a core-second against 3000000"
+  fi
+  ratio=${4:-}
+  echo "perf11 writer: $wrote a second over seconds $from11 to $to11, at most $rate11"
+  echo "perf11 ends: ${ended:-unread}; links broken: $broke"
+  echo "perf11 ${flow:-flow: none from server 2}"
+  # Stricter than the frame, never looser: these make a ratio within the
+  # bar not a pass (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
+  why=""
+  [ "$wrote" = - ] || [ "$wrote" -lt $((rate11 * 95 / 100)) ] && why="$why; the writer under $((rate11 * 95 / 100)) a second"
+  [ "${ended:-x}" = 0 ] || why="$why; an END came, or the watcher did not say"
+  [ $broke = 0 ] || why="$why; a link broke"
+  if [ -z "$flow" ]; then
+    why="$why; no flow line from server 2"
+  else
+    set -- $flow
+    [ "$3" -le "$2" ] || why="$why; server 2 built more parts than batches"
+  fi
+  if [ -z "$ratio" ]; then
+    echo "perf11: not read$why ($judged)"
+  elif [ "$ratio" -lt 3000000 ]; then
+    echo "perf11: under its bar, a miss$why ($judged)"
+  elif [ -n "$why" ]; then
+    echo "perf11: within its bar, but not a pass$why ($judged)"
+  else
+    echo "perf11: within its bar ($judged)"
+  fi
   ;;
 esac
 echo "ended $(date -u +%Y-%m-%dT%H:%M:%SZ), load $(cut -d' ' -f1-3 /proc/loadavg)"

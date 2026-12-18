@@ -14,6 +14,11 @@ doctest = false
 # A test build: io's rule markers can be switched off one at a time. A
 # build that ships must never have it.
 switch = ["rule/switch"]
+# A test build of the addon (spec/SHELL.md 5.5, "The rows on the addon"):
+# its start reads who leads, each step timed and a report at stop from the
+# environment. The default build and the packed install leave it off, and
+# `tools/pack.mjs` refuses an addon built with it.
+pins = []
 
 [dependencies]
 # The rule marker (`dir-lease.*`), free in a build without `switch`.

@@ -1,0 +1,258 @@
+//! `load --watch`: subscribers over real sockets, for PERF-11 (spec/SHELL.md
+//! 5.5, "PERF-11 on `bare` and `load`").
+//!
+//! Each of `links` links sends its `HELLO` and, in the same frame, two
+//! `SUB`s, sub 1 of group 0 and sub 2 of group 1, each of the whole
+//! resource (selector 1) in state mode (mode 1) with no cursor, so each
+//! starts with a picture. A thread a link reads its frames as they come,
+//! each with `wire`'s strict reads (the frame, `SNAP`, `DELTA` with each
+//! record, `END`), and counts the rows of the pictures, the records of the
+//! `DELTA`s (a delivery is one record to one link) and the `END`s. An
+//! `END` is never answered with a new `SUB`. A link that closes before an
+//! `END` on it, a frame that does not read, or a message a subscriber is
+//! not sent is a break: its thread says so on the error stream and stops.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use kernel::resource_id;
+use wire::flow::{delta, end, put_sub, snap, STATE, WHOLE};
+use wire::frame::{self, begin, seal, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
+use wire::link::{put_hello, Hello, Role};
+use wire::Keys;
+
+use crate::clock;
+use crate::disk::{Disk, RealDisk};
+
+/// What the subscribers are started with.
+#[derive(Clone, Debug)]
+pub struct Opts {
+    /// The project.
+    pub project: String,
+    /// The one server dialled.
+    pub host: String,
+    /// The resource's name.
+    pub resource: String,
+    /// The links, each with its two subscriptions.
+    pub links: usize,
+}
+
+/// What the subscribers count, for another thread.
+#[derive(Debug, Default)]
+pub struct Watched {
+    /// Records delivered, each one record to one link.
+    pub delivered: AtomicU64,
+    /// `END`s.
+    pub ended: AtomicU64,
+    /// Rows of pictures.
+    pub rows: AtomicU64,
+    /// Links that have had the last part of both pictures.
+    pub pictured: AtomicU64,
+    /// The steady clock at the first delivery: 0 before it.
+    pub first: AtomicU64,
+    /// Links broken: closed before an `END`, or sent what does not read.
+    pub broken: AtomicU64,
+}
+
+/// The first frame of a link: its `HELLO`, then its two `SUB`s.
+#[must_use]
+pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16]) -> Vec<u8> {
+    let h = Hello { project, version: VERSION, lowest: VERSION, role: Role::Client, member: [0; 16], nonce };
+    let mut f = Vec::new();
+    begin(&mut f);
+    let _ = put_hello(&mut f, &h);
+    for group in 0..2u16 {
+        let _ = put_sub(&mut f, u64::from(group) + 1, id, WHOLE, STATE, group, &[], None);
+    }
+    let _ = seal(&mut f, VERSION, &[]);
+    f
+}
+
+/// Dials every link and sends its first frame, then starts a thread a
+/// link that reads it.
+///
+/// # Errors
+/// A link that could not be made or written, by its place.
+pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
+    let id = resource_id(&o.project, &o.resource);
+    let addr: SocketAddr = o.host.parse().map_err(|_| format!("load: watch: no address {}", o.host))?;
+    let w = Arc::new(Watched::default());
+    let mut threads = Vec::with_capacity(o.links);
+    for k in 0..o.links {
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+            .map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let _ = s.set_nodelay(true);
+        let nonce = clock::random16().unwrap_or([9; 16]);
+        s.write_all(&first_frame(&o.project, &id, nonce)).map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let w2 = Arc::clone(&w);
+        threads.push(thread::spawn(move || {
+            if let Err(e) = Link::new(k).serve(&mut s, &w2) {
+                w2.broken.fetch_add(1, Ordering::AcqRel);
+                let _ = writeln!(std::io::stderr(), "{e}");
+            }
+        }));
+    }
+    Ok((w, threads))
+}
+
+/// One link's reader.
+struct Link {
+    k: usize,
+    keys: Keys,
+    /// Each sub's picture has had its last part.
+    last: [bool; 2],
+    /// An `END` came on this link.
+    ended: bool,
+}
+
+impl Link {
+    fn new(k: usize) -> Link {
+        Link { k, keys: Keys::new(), last: [false; 2], ended: false }
+    }
+
+    /// Reads until the link closes: whole frames by their head's length.
+    fn serve(&mut self, s: &mut TcpStream, w: &Watched) -> Result<(), String> {
+        let mut buf = vec![0u8; 256 << 10];
+        let mut inb: Vec<u8> = Vec::with_capacity(1 << 20);
+        loop {
+            let n = match s.read(&mut buf) {
+                Ok(0) if self.ended => return Ok(()),
+                Ok(0) => return Err(format!("load: watch link {} closed before an END", self.k)),
+                Ok(n) => n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) if self.ended => return Ok(()),
+                Err(e) => return Err(format!("load: watch link {}: {e}", self.k)),
+            };
+            inb.extend_from_slice(&buf[..n]);
+            let mut at = 0;
+            while let Some(end) = whole(&inb[at..]) {
+                self.frame(&inb[at..at + end], w)?;
+                at += end;
+            }
+            inb.drain(..at);
+        }
+    }
+
+    /// One frame's messages, each read strictly and counted.
+    fn frame(&mut self, f: &[u8], w: &Watched) -> Result<(), String> {
+        let k = self.k;
+        let read =
+            frame::read(f, CAP).map_err(|e| format!("load: watch link {k}: a frame that does not read: {e:?}"))?;
+        for m in read.messages() {
+            match m.verb {
+                HELLO | PING => {}
+                SNAP => {
+                    let s = snap(m.flags, m.body, &mut self.keys)
+                        .map_err(|e| format!("load: watch link {k}: a SNAP: {e:?}"))?;
+                    let ix = sub_ix(s.sub).ok_or_else(|| format!("load: watch link {k}: a SNAP of sub {}", s.sub))?;
+                    w.rows.fetch_add(s.rows.left(), Ordering::Relaxed);
+                    if s.last && !self.last[ix] {
+                        self.last[ix] = true;
+                        if self.last == [true; 2] {
+                            w.pictured.fetch_add(1, Ordering::AcqRel);
+                        }
+                    }
+                }
+                DELTA => {
+                    let d =
+                        delta(m.body, &mut self.keys).map_err(|e| format!("load: watch link {k}: a DELTA: {e:?}"))?;
+                    let ix = sub_ix(d.sub).ok_or_else(|| format!("load: watch link {k}: a DELTA of sub {}", d.sub))?;
+                    if !self.last[ix] {
+                        return Err(format!("load: watch link {k}: a DELTA of sub {} before its picture", d.sub));
+                    }
+                    let n: u64 = d.runs.map(|r| r.count).sum();
+                    if w.first.load(Ordering::Acquire) == 0 {
+                        let _ =
+                            w.first.compare_exchange(0, clock::steady_ns().max(1), Ordering::AcqRel, Ordering::Acquire);
+                    }
+                    w.delivered.fetch_add(n, Ordering::Release);
+                }
+                END => {
+                    let e = end(m.body).map_err(|e| format!("load: watch link {k}: an END: {e:?}"))?;
+                    let _ = writeln!(std::io::stderr(), "load: watch link {k}: END of sub {} code {}", e.sub, e.code);
+                    self.ended = true;
+                    w.ended.fetch_add(1, Ordering::AcqRel);
+                }
+                v => return Err(format!("load: watch link {k}: a message of verb {v:#04x}")),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The place of sub 1 or 2 among a link's two.
+fn sub_ix(sub: u64) -> Option<usize> {
+    match sub {
+        1 => Some(0),
+        2 => Some(1),
+        _ => None,
+    }
+}
+
+/// The length of the whole frame at the start of `bytes`, by its head, if
+/// it is all there.
+fn whole(bytes: &[u8]) -> Option<usize> {
+    let len = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    let end = 12usize.checked_add(usize::try_from(len).ok()?)?;
+    (bytes.len() >= end).then_some(end)
+}
+
+/// A process's user and system time in clock ticks, every thread's:
+/// `/proc/<pid>/stat`'s fields 14 and 15, read through the disk seam.
+#[must_use]
+pub fn cpu_ticks(pid: u32) -> Option<u64> {
+    ticks_of(&RealDisk.read_small(&PathBuf::from(format!("/proc/{pid}/stat"))).ok()?)
+}
+
+/// Fields 14 and 15 of a `/proc/<pid>/stat` line, summed. The name, field
+/// 2, may hold spaces and brackets, so the fields are counted from after
+/// its last `)`: field 3 is the first there.
+#[must_use]
+pub fn ticks_of(stat: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(stat).ok()?;
+    let rest = text.get(text.rfind(')')? + 1..)?;
+    let mut f = rest.split_whitespace().skip(11);
+    let user: u64 = f.next()?.parse().ok()?;
+    let system: u64 = f.next()?.parse().ok()?;
+    user.checked_add(system)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_frame_is_a_hello_then_two_whole_state_subs() {
+        let id = resource_id("shop", "orders");
+        let f = first_frame("shop", &id, [3; 16]);
+        let read = frame::read(&f, CAP).unwrap();
+        let m: Vec<_> = read.messages().collect();
+        assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), vec![HELLO, frame::SUB, frame::SUB]);
+        let h = wire::link::hello(m[0].body).unwrap();
+        assert_eq!((h.project, h.role), ("shop", Role::Client));
+        for (g, m) in (0u16..).zip(&m[1..]) {
+            let s = wire::flow::sub(m.body).unwrap();
+            assert_eq!((s.sub, s.resource, s.selector, s.mode, s.group), (u64::from(g) + 1, id, WHOLE, STATE, g));
+            assert_eq!(s.cursor.left(), 0, "no cursor: a picture first");
+            assert!(s.key.is_none());
+        }
+        assert_eq!(whole(&f), Some(f.len()));
+        assert_eq!(whole(&f[..f.len() - 1]), None, "a frame not all there");
+        assert_eq!(whole(&f[..7]), None, "a head not all there");
+    }
+
+    #[test]
+    fn ticks_are_fields_14_and_15_counted_past_the_name() {
+        let line = b"4242 (a b) (c)) S 1 4242 4242 0 -1 4194560 100 0 0 0 1234 567 0 0 20 0 9 0 1000 0 0\n";
+        assert_eq!(ticks_of(line), Some(1234 + 567));
+        assert_eq!(ticks_of(b"4242 (x) S 1 2"), None, "too few fields");
+        assert_eq!(ticks_of(b"no name here"), None);
+        let me = ticks_of(&RealDisk.read_small(&PathBuf::from("/proc/self/stat")).unwrap());
+        assert!(me.is_some(), "this process's own line reads");
+    }
+}
