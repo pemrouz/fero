@@ -195,7 +195,14 @@ export const startLine = (settings: Settings, wake: () => void): void => {
   a.start(w.copy(), wake)
   let view = views.get(a)
   if (view === undefined) {
-    const ab = a.room()
+    let ab: ArrayBuffer | null
+    try {
+      ab = a.room()
+    } catch (e) {
+      // The start is undone, so no server runs with no line (H8's review, nit 3).
+      a.stop()
+      throw e
+    }
     view = ab === null ? null : new Uint8Array(ab)
     views.set(a, view)
   }

@@ -3,7 +3,7 @@
 // world (server/test/addon.test.ts holds the addon's line itself).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { installLine, uninstallLine, line, startLine, lineRoom, hostSeam, type Line } from '../line.ts'
+import { installLine, uninstallLine, line, startLine, stopLine, lineRoom, hostSeam, type Line } from '../line.ts'
 import { install, uninstall, seeded } from '../../client/src/world.ts'
 import { FeroError } from '../../client/src/error.ts'
 
@@ -66,3 +66,32 @@ test('off Linux x64 a live server is refused no-server-here before any load, at 
   assert.equal(lineRoom(), null)
 })
 
+
+test('a start whose room() throws is undone: the server is stopped, and no line is left (H8\'s review, nit 3)', () => {
+  const settings = { project: 'p', hosts: ['127.0.0.1:1'], me: 0, dir: '/nowhere' }
+  const calls: string[] = []
+  // A test's addon, through the loader's seam: its start works, then its room() throws.
+  const broken = {
+    start: () => { calls.push('start') },
+    step: () => 0,
+    room: (): ArrayBuffer | null => { calls.push('room'); throw new Error('room: refused') },
+    stop: () => { calls.push('stop') },
+  }
+  try {
+    hostSeam({ platform: 'linux', arch: 'x64', open: () => broken })
+    assert.throws(() => startLine(settings, () => {}), /room: refused/)
+    assert.deepEqual(calls, ['start', 'room', 'stop'], 'the server that started was stopped')
+    assert.throws(() => line(), /no line is installed/)
+    assert.equal(lineRoom(), null)
+    // Nothing is left behind: a start after it runs, and its stop is the addon's.
+    const room = new ArrayBuffer(8)
+    hostSeam({ platform: 'linux', arch: 'x64', open: () => ({ ...broken, room: () => room }) })
+    startLine(settings, () => {})
+    assert.equal(lineRoom()?.buffer, room)
+    stopLine()
+    assert.deepEqual(calls, ['start', 'room', 'stop', 'start', 'stop'])
+  } finally {
+    hostSeam(null)
+  }
+  assert.throws(() => line(), /no line is installed/)
+})
