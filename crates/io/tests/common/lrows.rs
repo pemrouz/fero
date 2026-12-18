@@ -628,11 +628,16 @@ fn lower_of_two(hosts: &[String]) -> usize {
 
 fn two_members_link_up_and_frames_go_both_ways() -> Result<(), String> {
     let hosts = ports(2);
-    let mut a = Side::start(&hosts, 0, QUIET, 64)?;
-    let mut b = Side::start(&hosts, 1, QUIET, 64)?;
+    let lo = lower_of_two(&hosts);
+    // The side that does not dial starts first, so the lower name's one
+    // dial finds a listener: a dial refused is made again, and counted.
+    let mut sides = [None, None];
+    for me in [1 - lo, lo] {
+        sides[me] = Some(Side::start(&hosts, me, QUIET, 64)?);
+    }
+    let [Some(mut a), Some(mut b)] = sides else { return Err("a side did not start".into()) };
     let both = a.until(WAIT_MS, |s| !s.m.is_empty()) && b.until(WAIT_MS, |s| !s.m.is_empty());
     check!(both, "no link came up: {:?} {:?}", a.m, b.m);
-    let lo = lower_of_two(&hosts);
     check!(
         [a.links().dials(), b.links().dials()] == if lo == 0 { [1, 0] } else { [0, 1] },
         "dials {} and {}: the lower name dials once",
