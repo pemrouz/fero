@@ -949,6 +949,40 @@ fn node_e_holds_each_option_it_was_made_from() {
     assert!(made.key != [0; 16] && made.key != made.seed);
 }
 
+/// Kernel DESIGN 2.2, "HK's review fixes", fix 1: a server's Node is made
+/// with the life's key. A tape's digests cannot see a wrong key (no answer
+/// hangs on where a key's entry sits), so this reads it: the Node `node_of`
+/// makes, from the `node-<E>` a running server wrote, hashes each of its
+/// resource's groups by `Key::group` of the key in that file, and by no
+/// other (not the fixed key, not the seed).
+#[test]
+fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
+    use kernel::index::Key;
+    use kernel::{LineCall, NodeIn, NodeOut, Tape};
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    assert!(s.stop());
+    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    let life = Key::new(made.key);
+    let names: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    let cluster = ::io::names::Cluster::new(PROJECT, &names, 0).unwrap();
+    let mut node = ::io::server::node_of(&made, &cluster);
+    let (mut tape, mut out) = (Tape::off(), NodeOut::default());
+    node.step(NodeIn::Line(LineCall::Open { name: "k", options: &[8, 0] }), &mut tape, &mut out);
+    let r = out.line;
+    assert_ne!(r, 0, "the resource opened");
+    let id = resource_id(PROJECT, "k");
+    for g in 0..2 {
+        let (group, _) = node.group(r, g).unwrap();
+        assert_eq!(group.opts().key, life.group(&id, g), "group {g}");
+        assert_ne!(group.opts().key, Key::FIXED.group(&id, g), "group {g} is not on the public key");
+        assert_ne!(group.opts().key, Key::new(made.seed).group(&id, g), "group {g} is not on the seed");
+    }
+}
+
 /// A project with a newline, spaces, a NUL and a high byte reads back
 /// (`node-<E>` is one line; the project is hex in it).
 #[test]

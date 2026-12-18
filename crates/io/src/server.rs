@@ -109,6 +109,17 @@ impl std::fmt::Debug for Opts {
     }
 }
 
+/// The Node a server runs: made from the life's record, `node-<E>`, as it
+/// was written, so the two cannot differ. The kernel thread's closure is
+/// this call and nothing else; a test makes a Node of a written record
+/// through it and reads the key each group hashes by (kernel DESIGN 2.2,
+/// "HK's review fixes", fix 1).
+#[must_use]
+pub fn node_of(made: &Made, cluster: &Cluster) -> Node {
+    let members = cluster.for_node();
+    Node::new(&made.opts(cluster.mine().name, &members))
+}
+
 /// The product's answer to a halt: the refusal's sentence and its code; a
 /// stop with no name yet, its sentence and status 1; a kernel fault,
 /// `kernel fault: <text>` and an abort (SHELL 2.9, "As built at H7").
@@ -249,7 +260,6 @@ impl Server {
         let (rtx, rrx) = mpsc::channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
         let lopts = links::Opts { cluster: cluster.clone(), open: false, seed, dials: o.links, asks: o.asks.clone() };
-        let mine = cluster.mine().clone();
         let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
         let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };
         let election_ms = raft.tick_ms * 10;
@@ -274,10 +284,7 @@ impl Server {
         let tape_counts = Arc::clone(writer.counts());
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
-        let make = move || {
-            let members = cluster.for_node();
-            Node::new(&made.opts(mine.name, &members))
-        };
+        let make = move || node_of(&made, &cluster);
         let mut tape = if o.tape_off {
             Tape::off()
         } else {
