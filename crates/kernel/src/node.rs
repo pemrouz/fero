@@ -180,7 +180,7 @@ pub enum LogRead<'a> {
     },
     /// One committed entry (`Past`): its index, its bytes (empty for
     /// Raft's own entry at a new term) and its batch's chain number in the
-    /// stand-in journal, any number when it holds none.
+    /// journal, any number when it holds none.
     Past {
         /// The entry's index.
         index: u64,

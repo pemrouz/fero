@@ -148,8 +148,7 @@ impl Tape {
 
     /// Puts a read of a group's log on the tape (kind 21): where the log
     /// starts, its cut's positions written out, or an entry, its batch by
-    /// one pointer into the stand-in journal, none for an entry with no
-    /// batch.
+    /// one pointer into the journal, none for an entry with no batch.
     pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
         if !self.on {
             return;

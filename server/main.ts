@@ -602,7 +602,7 @@ export class Main {
     return (this.#byName.get(name) ?? this.#make(name)).opened
   }
 
-  /** Opens a system resource with no handle, as the world's `#sessions` stands in until S5b. */
+  /** Opens a system resource with no handle and no check: the shell and the world each open `#sessions` this way at a life's start. */
   system(name: string): void {
     if (!this.#byName.has(name)) this.#make(name, true)
   }
