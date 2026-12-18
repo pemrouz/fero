@@ -1330,3 +1330,33 @@ fn a_full_disk_halts_the_server_disk_full() {
     assert!(seen.iter().any(|h| h.contains("disk-full") && h.contains("71")), "halts: {seen:?}");
     drop(s);
 }
+
+/// 2.14's `forbidden` (21) end to end: a call from outside in stream 0, the
+/// slot leader's own, is read by a link thread, marked, and answered
+/// `forbidden` by Node, on a real socket. The link table holds the mark
+/// (`outside_writes_and_calls_in_stream_0_are_marked`) and the kernel's
+/// door table holds the answer (`hand.rs`); this holds that the two meet.
+#[test]
+fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let mut c = TcpStream::connect(&hosts[0]).unwrap();
+    c.write_all(&call_frame(0)).unwrap();
+    let got = Arc::new(Mutex::new(None));
+    let g = Arc::clone(&got);
+    let reader = thread::spawn(move || {
+        let code = answer_to_one(&mut c);
+        *g.lock().unwrap() = Some(code);
+    });
+    let answered = turn_until(&s, 10_000, |_| got.lock().unwrap().is_some());
+    reader.join().unwrap();
+    assert!(answered, "the call is answered");
+    assert_eq!(*got.lock().unwrap(), Some(Some(21)), "forbidden is code 21 in SHAPES 11.7");
+    assert_eq!(s.links().map(|l| l.forbidden()), Some(1), "the link thread counted the ask it marked");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
