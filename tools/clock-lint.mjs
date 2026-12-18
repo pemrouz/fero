@@ -35,9 +35,12 @@
 //     `Function`, as in globalThis['Date'] or Reflect.get(globalThis, 'D\x61te'), or is
 //     `constructor` inside brackets;
 //   - a string whose whole text names crypto, perf_hooks, timers, vm, inspector, worker_threads,
-//     child_process, cluster or wasi, with or without `node:`,
+//     net, child_process, cluster or wasi, with or without `node:`,
 //     their subpaths too (timers/promises), or is a `data:` URL, wherever it stands: an import,
 //     require(), getBuiltinModule() or any other;
+//     (`net` and `child_process` are no clock, but a test world must meet neither: the one more
+//     file, client/src/node.ts, Node's half of a live process, may name those two and no other
+//     of these, and is read for every other name; spec/SHELL.md 2.12, "H9's review fixes", pick 2);
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
 //   - a relative path into server/test/, whose files it does not read, or to a file of an ending
 //     it does not read as code (`./clock.md`); but in server/line.ts, the one file that loads
@@ -60,6 +63,9 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ROOTS = ['client/src', 'server']
 const SKIP = 'server/test'
 const ONE_FILE = 'client/src/world.ts'
+// Node's half: a socket and a child process, named nowhere else.
+const NODE_FILE = 'client/src/node.ts'
+const NODE_ONLY = /^(?:node:)?(?:net|child_process)$/
 const CODE = /\.(?:ts|mts|cts|js|mjs|cjs)$/
 const DATA = /\.(?:json|md)$/
 
@@ -71,7 +77,7 @@ const NAMES = ['Date', 'performance', 'hrtime', 'uptime', 'crypto', 'getRandomVa
   'PerformanceObserver', 'mtime', 'atime', 'ctime', 'birthtime', 'mtimeMs', 'atimeMs', 'ctimeMs', 'birthtimeMs',
   // more that are random: a fresh id, or the collector's timing; and one that runs text as code
   'createObjectURL', 'WeakRef', 'FinalizationRegistry', '_compile']
-const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm|inspector|worker_threads|child_process|cluster|wasi)(?:\/.*)?|data:.*)$/s
+const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm|inspector|worker_threads|net|child_process|cluster|wasi)(?:\/.*)?|data:.*)$/s
 // A relative path to a file of an ending the lint does not read as code.
 const ELSEWHERE = /^\.\.?\/.*\.(?!(?:ts|mts|cts|js|mjs|cjs|json)$)[A-Za-z0-9]+$/
 // The one file that loads native code, and the endings of the addon it may name.
@@ -122,7 +128,7 @@ export function lintText(src, file = '') {
     while (end < src.length && strings[end] && src[end] !== src[k]) { if (src[end] === '\\') end++; end++ }
     const name = decode(src.slice(k + 1, end))
     const line = lineOf(code, k)
-    if (MODULES.test(name)) found.push({ line, what: `the module ${name.startsWith('data:') ? 'data:' : name}` })
+    if (MODULES.test(name) && !(file === NODE_FILE && NODE_ONLY.test(name))) found.push({ line, what: `the module ${name.startsWith('data:') ? 'data:' : name}` })
     else if (QUOTED.has(name)) found.push({ line, what: name === 'random' ? 'Math.random' : name === 'Function' ? 'Function(' : name })
     else if (name === 'constructor' && /\[\s*$/.test(code.slice(Math.max(0, k - 40), k))) found.push({ line, what: 'Function(' })
     else if (ELSEWHERE.test(name) && !(file === NATIVE_FILE && NATIVE.test(name))) found.push({ line, what: 'a path to a file it does not read' })
@@ -217,6 +223,12 @@ const PLANTS = [
   ['the module inspector/promises', 'server/main.ts', "import { Session } from 'inspector/promises'"],
   ['the module worker_threads', 'client/src/lens.ts', "import { Worker } from 'worker_threads'"],
   ['the module node:child_process', 'server/main.ts', "import { execSync } from 'node:child_process'"],
+  ['the module node:net', 'server/main.ts', "import net from 'node:net'"],
+  ['the module net', 'client/src/lens.ts', "export const c = import('net')"],
+  ['the module node:net', 'client/src/sub/node.ts', "import { connect } from 'node:net'"],
+  ['the module node:crypto', 'client/src/node.ts', "import { randomBytes } from 'node:crypto'"],
+  ['the module node:timers', 'client/src/node.ts', "import 'node:timers'"],
+  ['Date', 'client/src/node.ts', 'export const t = Date.now()'],
   ['the module cluster', 'server/main.ts', "export const c = import('cluster')"],
   ['the module node:wasi', 'server/main.ts', "import { WASI } from 'node:wasi'"],
   ['the module timers', 'server/main.ts', "export const m = { note: 'timers' }"],
@@ -304,6 +316,7 @@ const PLANTS = [
 ]
 // Plants that must stay green: the one file, server/test/, comments, strings, longer names.
 const LET_IN = [
+  ['client/src/node.ts', "import net from 'node:net'\nimport { spawn } from 'child_process'\nimport { fork } from 'node:child_process'\nexport const n = [net, spawn, fork]"],
   ['client/src/world.ts', 'export const t = Date.now() + Math.random() + performance.now()'],
   ['server/test/clock.ts', "import { setTimeout as wait } from 'node:timers/promises'; export const t = Date.now()"],
   ['server/main.ts', '// Date.now(), Math.random(), setTimeout\nexport const s = "Date.now() eval(x) Function(" + \'crypto box\''],

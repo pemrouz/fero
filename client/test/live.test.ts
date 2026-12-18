@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { Cutter, startClient, stopClient } from '../src/live.ts'
 import { CAP, HEAD } from '../src/codec/frame.ts'
-import { child, dial, install, later, seeded, uninstall } from '../src/world.ts'
+import { child, dial } from '../src/node.ts'
+import { install, later, seeded, uninstall } from '../src/world.ts'
 
 /** A frame's bytes as the cutter reads them: a header whose bytes 4 to 8 hold `len`, then `len` bytes of `fill`. */
 const frame = (len: number, fill: number): Uint8Array => {

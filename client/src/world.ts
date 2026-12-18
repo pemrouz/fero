@@ -1,4 +1,4 @@
-// The one file that reads a clock, a random source, a timer or a socket (client DESIGN 1,
+// The one file that reads a clock, a random source or a timer (client DESIGN 1,
 // its walls; spec/RECORDER.md 2.9, TEST-02's clock lint). Every other file asks here, so a
 // test world can stand in for all of them and a seed runs the same way twice.
 //
@@ -9,14 +9,10 @@
 // is a step object that takes the time it is given (client DESIGN 2.1).
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4).
-// Sockets come here too, with the links that need them, and child processes: Node's half, for
-// a live process (spec/SHELL.md 2.12, "As built at H9", pick 3). It is loaded only when Node is
-// the runtime, so a browser still loads client/ alone (BUILD 2.1), and never used under a world.
+// A socket and a child process are Node's half, for a live process, and live in node.ts
+// (spec/SHELL.md 2.12, "H9's review fixes", pick 2): this file names no `node:` module and has no
+// `await` at its top, so a browser loads client/ alone (BUILD 2.1), whatever its bundler.
 import { rule } from './rule.ts'
-
-const onNode = typeof globalThis.process?.versions?.node === 'string'
-const net = onNode ? await import('node:net') : null
-const kids = onNode ? await import('node:child_process') : null
 
 /** What a test world gives the processes it runs. */
 export interface World {
@@ -112,53 +108,12 @@ export const later = (ms: number, fn: () => void): (() => void) => {
   return () => clearTimeout(t as unknown as number)
 }
 
-/** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
-export interface Ends {
-  up(): void
-  data(bytes: Uint8Array): void
-  down(): void
-}
-
-/** A link `dial` made: bytes go out on it, and `close` ends it. */
-export interface Dialed {
-  write(bytes: Uint8Array): void
-  close(): void
-}
-
 /**
- * Dials `address` (`host:port`, a host in brackets for IPv6) over TCP with Nagle's wait off, a
- * client's live link. `ends.down` is called once, when the link ends for any reason, a failed
- * dial and `close` included. Under a world, and off Node, it throws: the runner links each
- * process, and a browser's link is a later slice's.
+ * Throws a plain `Error` naming `what` when a world is on: the guard of node.ts's calls, which
+ * no world may make. It tells the caller nothing else, so it asks nobody whether a world is on.
  */
-export const dial = (address: string, ends: Ends): Dialed => {
-  if (world !== null) throw new Error('fero: no socket is dialed under a world; its runner links each process')
-  if (net === null) throw new Error('fero: a live link needs Node.js here')
-  const at = address.lastIndexOf(':')
-  const host = address.slice(0, at).replace(/^\[(.*)\]$/, '$1')
-  const s = net.createConnection({ host, port: Number(address.slice(at + 1)), noDelay: true })
-  s.on('connect', () => ends.up())
-  s.on('data', (b: Uint8Array) => ends.data(b))
-  // An error is followed by 'close', which says the link is down.
-  s.on('error', () => {})
-  s.on('close', () => ends.down())
-  return {
-    write: (bytes) => { if (!s.destroyed) s.write(bytes) },
-    close: () => { s.destroy() },
-  }
-}
-
-/** A child process `child` started. */
-export type Child = InstanceType<NonNullable<typeof kids>['ChildProcess']>
-
-/**
- * Starts `file` with `args` in a child process of this Node.js, its standard input as `stdin`
- * says and its output piped (`fero.spawn`, `spawn.1`). Under a world, and off Node, it throws.
- */
-export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ignore'): Child => {
-  if (world !== null) throw new Error('fero: no child process is started under a world')
-  if (kids === null) throw new Error('fero: a child process needs Node.js')
-  return kids.spawn(globalThis.process.execPath, [file, ...args], { stdio: [stdin, 'pipe', 'pipe'] })
+export const onlyLive = (what: string): void => {
+  if (world !== null) throw new Error(`fero: ${what}`)
 }
 
 /**

@@ -1,0 +1,58 @@
+// Node's half of a live client process: a socket and a child process (spec/SHELL.md 2.12, "As
+// built at H9", pick 3, and "H9's review fixes", pick 2). A socket and a child process are no
+// clock, random source or timer, but a test world must not meet either, and a browser must not
+// load them: this is the one file that names `node:net` and `node:child_process`, and it is
+// reached only from `live.ts` (the client's live links) and `server/spawn.ts` (`fero.spawn`),
+// never from `index.ts`'s cone. The walls hold that (wall 6), and the clock lint lets this file
+// name those two modules and no other (tools/clock-lint.mjs). Under a world each call throws,
+// by `onlyLive`.
+import net from 'node:net'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { onlyLive } from './world.ts'
+
+/** What a link's owner gives `dial`: the link is up, bytes came, the link is down (once). */
+export interface Ends {
+  up(): void
+  data(bytes: Uint8Array): void
+  down(): void
+}
+
+/** A link `dial` made: bytes go out on it, and `close` ends it. */
+export interface Dialed {
+  write(bytes: Uint8Array): void
+  close(): void
+}
+
+/**
+ * Dials `address` (`host:port`, a host in brackets for IPv6) over TCP with Nagle's wait off, a
+ * client's live link. `ends.down` is called once, when the link ends for any reason, a failed
+ * dial and `close` included. Under a world it throws: the runner links each process, and a
+ * browser's link is a later slice's.
+ */
+export const dial = (address: string, ends: Ends): Dialed => {
+  onlyLive('no socket is dialed under a world; its runner links each process')
+  const at = address.lastIndexOf(':')
+  const host = address.slice(0, at).replace(/^\[(.*)\]$/, '$1')
+  const s = net.createConnection({ host, port: Number(address.slice(at + 1)), noDelay: true })
+  s.on('connect', () => ends.up())
+  s.on('data', (b: Uint8Array) => ends.data(b))
+  // An error is followed by 'close', which says the link is down.
+  s.on('error', () => {})
+  s.on('close', () => ends.down())
+  return {
+    write: (bytes) => { if (!s.destroyed) s.write(bytes) },
+    close: () => { s.destroy() },
+  }
+}
+
+/** A child process `child` started. */
+export type Child = ChildProcess
+
+/**
+ * Starts `file` with `args` in a child process of this Node.js, its standard input as `stdin`
+ * says and its output piped (`fero.spawn`, `spawn.1`). Under a world it throws.
+ */
+export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ignore'): Child => {
+  onlyLive('no child process is started under a world')
+  return spawn(globalThis.process.execPath, [file, ...args], { stdio: [stdin, 'pipe', 'pipe'] })
+}

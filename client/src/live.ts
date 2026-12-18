@@ -1,7 +1,7 @@
 // A client process's live links on Node (spec/SHELL.md 2.12, "As built at H9", pick 3). The
 // client is a step object (client DESIGN 2.1): it says which links to dial and which frames to
 // send, and takes what comes back. Under a world the runner drives it; here, Node's sockets do,
-// through world.ts, the one file that names a socket.
+// through node.ts, the one file that names a socket.
 //
 // `startClient(project)` makes the process's one `Client` and names it with `useClient`, so an
 // open with no client of its own runs on it. After each wake it is drained once, in a microtask;
@@ -11,7 +11,8 @@
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
-import { dial, every, mono, type Dialed } from './world.ts'
+import { dial, type Dialed } from './node.ts'
+import { every, mono } from './world.ts'
 
 /** How often the live client is ticked, in milliseconds. */
 export const TICK_MS = 10

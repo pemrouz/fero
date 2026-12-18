@@ -17,8 +17,8 @@
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
 // (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
 // by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
-// path or a literal `node:` built-in (client/src/world.ts loads Node's half so, only on Node;
-// spec/SHELL.md 2.12, "As built at H9", pick 3), and code that loads by any other road (require,
+// path or a literal `node:` built-in (client/src/world.ts loaded Node's half so, only on Node, until H9's
+// review fixes; spec/SHELL.md 2.12, "As built at H9", pick 3), and code that loads by any other road (require,
 // import.meta.resolve, dlopen) stops the build, but `dlopen` in server/line.js, the addon's loader
 // (spec/SHELL.md 2.8, "As built at H8", pick 10), the one place allowed.
 //

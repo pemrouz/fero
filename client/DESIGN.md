@@ -16,7 +16,7 @@ This page designs slice 1a's client and the live link, both halves, before their
 
 ## 0. The picks, one line each
 
-1. **Shape**: a step object with no I/O (2.1); clock, ids, sockets and timers in `client/src/world.ts` (BUILD 2.1; TEST-02).
+1. **Shape**: a step object with no I/O (2.1); clock, ids and timers in `client/src/world.ts` (BUILD 2.1; TEST-02), and a live process's sockets and child processes in `client/src/node.ts`, which a browser's import cone never reaches (spec/SHELL.md 2.12, "H9's review fixes", pick 2).
 2. **Codec**: its own, in TypeScript, byte-equal to `wire`'s goldens (V5-23 item 1).
 3. **The server's half**: a new `no_std` crate `flow` on `wire` and `rule`, stepped by Node, so a replay remakes every `DELTA` (none yet, *checked: crates/*).
 4. **Open**: one hint carrying the resource check; layout and leaders in its `ANSWER` (the server page's E7, E8); a check rides an `ASK`, never a `SUB` (`open.2`).
@@ -47,7 +47,7 @@ This page designs slice 1a's client and the live link, both halves, before their
 **Files.**
 
 ```
-client/src/   index.ts (the open)  client.ts (step object)  world.ts (clock, ids, sockets, timers)
+client/src/   index.ts (the open)  client.ts (step object)  world.ts (clock, ids, timers)  node.ts (a live process's sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
               lens write session route lease call link select fold connect get positions error
@@ -59,7 +59,7 @@ crates/wire/  new: frame.rs, link.rs, flow.rs; ask.rs grows to the whole ASK and
 
 `codec/link.ts` is the twin of `wire`'s link.rs, `HELLO` and `PING`; it is not 4.2's `link.ts`, the link step. The server imports `rule.ts`, `world.ts`, `fault.ts`, the session and stream code and the codec; the client, nothing of the server's.
 
-**Walls**, each a test. `client/` imports nothing from `server/`, `world/`, `crates/` or native code. Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto`, timers or `net`: spec/RECORDER.md's clock lint checks all but `net`, this page's wall checks `net`. Only `data.ts` imports `data`; no fero table keeps `data`'s rows (`fold-all.6`). No `WeakRef` or `FinalizationRegistry` (`link-ends.1`). `flow` has no I/O, clock or `unsafe` and never depends on `kernel`: a picture's rows come in through a writer its caller fills.
+**Walls**, each a test. `client/` imports nothing from `server/`, `world/`, `crates/` or native code. Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or timers, and only `node.ts` names `net` or `child_process`: spec/RECORDER.md's clock lint checks all of them (`net` since H9's review fixes), this page's wall checks the sockets, and wall 6 of `tools/walls.mjs` holds that the import cone of `index.ts` names no `node:` module and has no top-level `await`. Only `data.ts` imports `data`; no fero table keeps `data`'s rows (`fold-all.6`). No `WeakRef` or `FinalizationRegistry` (`link-ends.1`). `flow` has no I/O, clock or `unsafe` and never depends on `kernel`: a picture's rows come in through a writer its caller fills.
 
 ## 2. How it works
 

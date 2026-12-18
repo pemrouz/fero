@@ -4,8 +4,9 @@
 // In client/src:
 // - every file is TypeScript (`.ts`), none is a link, and every folder is read, a
 //   node_modules folder too, so no code sits where the walls do not read it;
-// - an import names a file inside client/src, a Node builtin only in world.ts (and node:fs
-//   in rule-env.ts, which a runner loads and no module imports), or `data` only in data.ts.
+// - an import names a file inside client/src, a Node builtin only in node.ts (`net` and
+//   `child_process`, Node's half of a live process, which index.ts's cone never reaches: the
+//   walls tool's wall 6) and node:fs in rule-env.ts, which a runner loads and no module imports, or `data` only in data.ts.
 //   So nothing of server/, world/ or crates/ comes in, no outside package, and no native code;
 // - an import is a path written plainly, as text in the code: never one made at run time, and
 //   none with a character but letters, digits and `. _ / @ : -` (a backslash, a percent sign
@@ -146,9 +147,9 @@ export const srcWalls = (dir: string): Break[] => {
       if (odd !== null) { say(`imports ${s}, a path with ${odd}`); continue }
       const node = builtin(s)
       if (node !== null) {
-        if (file === 'world.ts') continue
+        if (file === 'node.ts' && (node === 'net' || node === 'child_process')) continue
         if (file === 'rule-env.ts' && node === 'fs') continue
-        say(`imports the builtin ${s}${SOCKET_MODULES.has(node) ? ', a socket' : ''}, outside world.ts`)
+        say(`imports the builtin ${s}${SOCKET_MODULES.has(node) ? ', a socket' : ''}, outside node.ts`)
       } else if (s === 'data' || s.startsWith('data/')) {
         if (file !== 'data.ts') say(`imports ${s}, outside data.ts`)
       } else if (s.startsWith('./') || s.startsWith('../')) {

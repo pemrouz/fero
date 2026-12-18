@@ -1,8 +1,8 @@
 // fero.spawn (`spawn.1`; spec/SHELL.md 2.12, "As built at H9", pick 4): `node <file> ...` as a
 // child process, the reader's other terminal from code. Copied from v4's (`api/spawn.ts`, with
 // its signal file folded in), changed only where v5's walls and timings ask:
-//   - the child process and the timer come from client/src/world.ts, the one file that names
-//     them (the clock lint), and so are refused under a world;
+//   - the child process comes from client/src/node.ts, the one file that names it, and the timer
+//     from client/src/world.ts (the clock lint); both are refused under a world;
 //   - one SIGINT and one SIGTERM listener, kept here: put in place by the first live child and
 //     taken away by the last, so a process with no child keeps Node's default;
 //   - a stop waits GRACE, 15 s, not v4's 5 s: a server started again after a SIGKILL holds its
@@ -21,7 +21,8 @@
 // types a line into it (the reader's keystrokes and Enter), so a check can drive a role's
 // readline the way the README's terminal does.
 import path from 'node:path'
-import { child as start, later, type Child } from '../client/src/world.ts'
+import { child as start, type Child } from '../client/src/node.ts'
+import { later } from '../client/src/world.ts'
 
 /** What `fero.spawn` takes: whether the child's standard input is kept open for `write`. */
 export interface SpawnOpts { stdin?: 'pipe' | 'ignore' }
