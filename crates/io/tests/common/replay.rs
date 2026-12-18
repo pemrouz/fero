@@ -37,8 +37,13 @@ pub fn replay_dir(dir: &Path) -> Result<Vec<(u64, Replayed)>, String> {
 /// Replays one life of a trace.
 ///
 /// # Errors
-/// What does not read: the life's settings or its view of the journal.
+/// What does not read: the life's settings or its view of the journal; a
+/// life whose tape begins past event 0, since the window took its first
+/// files (SHELL 2.9, "H7's review fixes", pick 5).
 pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
+    if life.from > 0 {
+        return Err(format!("life {}: its tape begins at event {}; it cannot be replayed", life.epoch, life.from));
+    }
     if life.tape.is_empty() {
         return Ok(Replayed::Same(0));
     }

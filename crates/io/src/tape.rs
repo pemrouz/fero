@@ -621,6 +621,10 @@ pub struct Traced {
     pub torn: u64,
     /// Its tape files, each by its first event's number.
     pub files: Vec<u64>,
+    /// The number of the first event `tape` holds: 0 for a whole tape.
+    /// Above 0 the window removed the life's first files, and the tape
+    /// cannot be replayed (SHELL 2.9, "H7's review fixes", pick 5).
+    pub from: u64,
     /// What its Node was made with.
     pub made: Made,
 }
@@ -677,7 +681,8 @@ impl Trace {
             }
             let made = Made::read(disk, &folder, k)?;
             let (tape, torn, files) = Trace::tape(disk, &folder, k, &names)?;
-            t.lives.push(Traced { epoch: k, folder, tape, torn, files, made });
+            let from = files.first().copied().unwrap_or(0);
+            t.lives.push(Traced { epoch: k, folder, tape, torn, files, from, made });
         }
         Ok(t)
     }
@@ -687,7 +692,8 @@ impl Trace {
         let mut files: Vec<u64> =
             names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{k}-"))?.parse().ok()).collect();
         files.sort_unstable();
-        let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, 0, None);
+        let from = files.first().copied().unwrap_or(0);
+        let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, from, None);
         for &n in &files {
             let name = format!("tape-{k}-{n}");
             let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;

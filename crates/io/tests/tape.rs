@@ -16,7 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::dir::Opened;
-use ::io::tape::{events_in, Dials, TapeEnd, TapeWriter};
+use ::io::disk::RealDisk;
+use ::io::tape::{events_in, Dials, Made, TapeEnd, TapeWriter, Trace};
 use common::fault::{FaultDisk, Op};
 use common::jr::Machine;
 use wire::tape::{put_event, Event};
@@ -273,4 +274,73 @@ fn a_buffer_under_the_dial_stays() {
     assert!(b.is_empty() && b.capacity() >= 4_096, "a buffer at the dial stayed, or its swap was not made room for");
     written(&mut end);
     w.stop();
+}
+
+/// A life's `node-<E>` for the trace's reader, with nothing to say.
+fn made() -> Made {
+    Made {
+        every: 1024,
+        me: 0,
+        hosts: vec!["127.0.0.1:1".into()],
+        seed: [7; 16],
+        raft: kernel::Dials::default(),
+        flow: kernel::flow::Dials::default(),
+        fresh_ms: 1000,
+        session_ms: 1500,
+        election_ms: 500,
+        project: "shop".into(),
+    }
+}
+
+/// A life that wrote many files, its record beside them, stopped: the dir
+/// it is in, the life and the tape it wrote.
+fn rolled(dials: Dials) -> (Machine, Opened, Vec<u8>) {
+    let (m, _d, o, w, mut end) = writer(dials);
+    made().write(&o.life.files()).unwrap();
+    let mut all = Vec::new();
+    for k in 0..60 {
+        let b = buffer(k * 30, 30);
+        all.extend_from_slice(&b);
+        give(&mut end, b);
+    }
+    written(&mut end);
+    w.stop();
+    (m, o, all)
+}
+
+fn dir_of(o: &Opened) -> &Path {
+    o.life.folder().parent().unwrap()
+}
+
+/// The trace's reader checks the files follow one another (the review's
+/// plant P13): a hole between two tape files, where a file is gone, is
+/// refused, by the event number the missing file should have begun at.
+#[test]
+fn a_hole_between_two_tape_files_is_refused() {
+    let (_m, o, _all) = rolled(Dials { hand: 1, roll: 1_000, window: 1 << 20, ..Dials::SHELL });
+    let files = tapes(o.life.folder(), o.life.epoch());
+    assert!(files.len() > 3, "no roll came: {} files", files.len());
+    let ok = Trace::read(&RealDisk, dir_of(&o)).unwrap();
+    assert_eq!((ok.lives.len(), ok.lives[0].from), (1, 0), "a whole tape reads from event 0");
+    let gone = files[1].0;
+    fs::remove_file(o.life.folder().join(format!("tape-{}-{gone}", o.life.epoch()))).unwrap();
+    let err = Trace::read(&RealDisk, dir_of(&o)).unwrap_err().to_string();
+    assert!(err.contains("begins at event"), "{err}");
+}
+
+/// A life past the window (SHELL 2.9, "H7's review fixes", pick 5): the
+/// window took its first files, so its tape begins past event 0. It reads,
+/// from its first kept event, as the tape's end, whole, and says where it
+/// begins; it is not refused.
+#[test]
+fn a_life_past_the_window_reads_from_its_first_kept_event() {
+    let (_m, o, all) = rolled(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
+    let files = tapes(o.life.folder(), o.life.epoch());
+    assert!(files[0].0 > 0, "the window took nothing");
+    let t = Trace::read(&RealDisk, dir_of(&o)).unwrap();
+    let life = &t.lives[0];
+    assert_eq!(life.from, files[0].0, "where the kept tape begins");
+    assert_eq!(life.files, files.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+    assert!(all.ends_with(&life.tape[wire::file::HEADER as usize..]), "the kept tape is the tape's end");
+    assert_eq!(life.torn, 0);
 }
