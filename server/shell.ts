@@ -12,6 +12,8 @@
 // step is taken by the next. A throw from a step is the product's fault, and stops the
 // process, as a kernel fault does (pick 6). stopShell() stops the timer, the server and the line.
 // The stepping itself is stepper(), given its macrotask wait, so a test holds its order.
+// watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
+// the addon"); the shell reads no clock for it, the watcher does.
 import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
 import { Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
@@ -32,6 +34,20 @@ export interface Steps {
   finish(): void
 }
 
+/** A timed run's look at the steps (spec/SHELL.md 5.5, "The rows on the addon", the window). */
+export interface StepWatch {
+  /** A step starts, before its begin(); `turns` says whether it takes a turn (a wake's step). */
+  start(turns: boolean): void
+  /** The step's finish() has run. */
+  end(): void
+}
+
+/** The watcher the stepper tells, or null. */
+let watching: StepWatch | null = null
+
+/** Puts `w` in as the steps' watcher; null takes it off. A timed run's, never the product's. */
+export const watchSteps = (w: StepWatch | null): void => { watching = w }
+
 /** The shell's stepping, from stepper(). */
 export interface Stepper {
   /** A wake: a step with a turn, now or at the running step's finish. */
@@ -51,7 +67,8 @@ export interface Stepper {
  * macrotask queue of its own (spec/SHELL.md 2.8, "H8's review fixes", plant E). `soon` runs a
  * function in a macrotask of its own. A step is begin(), turn() when a wake came, then finish()
  * after one macrotask, so app code's reactions to the turn run first. One step at a time: a wake
- * or a want that comes during a step is taken by a step at that step's finish.
+ * or a want that comes during a step is taken by a step at that step's finish. The watcher, when
+ * one is in, is told each step's start, before begin(), and its end, after finish().
  */
 export const stepper = (soon: (fn: () => void) => void): Stepper => {
   let busy = false, woke = false, wanted = false, asked = false, stopped = false
@@ -63,11 +80,13 @@ export const stepper = (soon: (fn: () => void) => void): Stepper => {
     const m = main
     const turn = woke
     woke = false
+    watching?.start(turn)
     m.begin()
     if (turn) m.turn()
     soon(() => {
       if (stopped) return
       m.finish()
+      watching?.end()
       busy = false
       if (woke || wanted) step()
     })
