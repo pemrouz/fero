@@ -33,6 +33,8 @@
 //! sum in ns, then `slow ...`, the ten slowest calls, and `steps <input>
 //! <count> <p50 ns> <p99 ns> <max ns>`; `FERO_BARE_LISTEN=1`, the
 //! listen call on, whole rows, for the hop's fourth case;
+//! `FERO_BARE_WAKE_US=<µs>`, the wake's window that long, 0 for none
+//! (2.8, "The hop's cuts, before H8", cut 3);
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
 //! that file is there, the main thread makes a fresh point of resource
 //! 1,000, never opened, which Node faults on, so the process writes its
@@ -182,7 +184,12 @@ mod linux {
                 ..kernel::Dials::default()
             },
             flow: kernel::flow::Dials::default(),
-            run: Loop::SHELL,
+            run: Loop {
+                after_wake_ns: switch("FERO_BARE_WAKE_US")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map_or(Loop::SHELL.after_wake_ns, |us| us * 1_000),
+                ..Loop::SHELL
+            },
             tape: tape::Dials::SHELL,
             wake: Some(thread::current()),
             on_lost: lease::stop_process(),

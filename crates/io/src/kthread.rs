@@ -73,12 +73,24 @@ pub struct Loop {
     pub outbox: usize,
     /// While busy, at most one wake in this many nanoseconds: 200 µs.
     pub wake_gap_ns: u64,
+    /// The wake's window (SHELL 2.8, "The hop's cuts, before H8", cut 3):
+    /// after it gives a wake the kernel thread does not park before this
+    /// many nanoseconds have passed since, its spin running to the window's
+    /// end, so the calls the wake brings find it awake: 500 µs, a guess
+    /// H11 sets; 0 for none.
+    pub after_wake_ns: u64,
 }
 
 impl Loop {
     /// The shell's first values.
-    pub const SHELL: Loop =
-        Loop { tick_ns: 5_000_000, spin_ns: 50_000, inputs: 4096, outbox: 8 << 20, wake_gap_ns: 200_000 };
+    pub const SHELL: Loop = Loop {
+        tick_ns: 5_000_000,
+        spin_ns: 50_000,
+        inputs: 4096,
+        outbox: 8 << 20,
+        wake_gap_ns: 200_000,
+        after_wake_ns: 500_000,
+    };
 }
 
 /// How long a wake may come after its item's count before it is a lost
@@ -847,12 +859,14 @@ impl Run {
     /// then a park until the next tick or an unpark. Work waits when an
     /// item sent is still untaken; while the ask inbox is paused, only an
     /// item counted after `seen`, the count at the pass's start, since
-    /// every other untaken item is an ask the pause holds.
+    /// every other untaken item is an ask the pause holds. The spin runs
+    /// to the later of its own length and the wake's window's end.
     fn idle(&mut self, seen: u64) {
         self.lost_wakes();
         let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
-        while clock::steady_ns() < from + self.k.dials.spin_ns {
+        let until = (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns);
+        while clock::steady_ns() < until {
             if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
                 return;
             }
