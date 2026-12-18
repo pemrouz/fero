@@ -398,7 +398,7 @@ impl Group {
         fx: &mut Effects,
     ) {
         let p = &ask.parts;
-        let ch = &w.change;
+        let ch = w.change;
         let sent = Sent {
             reply: ask.reply,
             copy: p.copy,
@@ -471,7 +471,7 @@ impl Group {
             self.nothing(ask, w, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
             return;
         }
-        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(ch));
+        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);

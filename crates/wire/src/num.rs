@@ -88,16 +88,23 @@ pub const fn varint_len(v: u64) -> u32 {
     }
 }
 
-/// Appends `v` as a `varint`, in its shortest form: each byte pushed
-/// straight into `out`, with no buffer between and no call to copy one.
+/// Appends `v` as a `varint`, in its shortest form.
 #[inline]
 pub fn put_varint(out: &mut Vec<u8>, v: u64) {
+    if v < 0x80 {
+        out.push(low(v));
+        return;
+    }
+    let mut buf = [0u8; 10];
+    let mut n = 0;
     let mut v = v;
     while v >= 0x80 {
-        out.push(low(v) | 0x80);
+        buf[n] = low(v) | 0x80;
         v >>= 7;
+        n += 1;
     }
-    out.push(low(v));
+    buf[n] = low(v);
+    out.extend_from_slice(&buf[..=n]);
 }
 
 /// `n` through zigzag: 0, -1, 1, -2, ... become 0, 1, 2, 3, ...

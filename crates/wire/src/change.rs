@@ -332,25 +332,6 @@ impl<'a> Reader<'a> {
         Ok(step)
     }
 
-    /// One step of a key, read and refused as [`Reader::step`] reads and
-    /// refuses, with nothing made of it: no `str` for a text.
-    fn step_checked(&mut self) -> Result<(), Refused> {
-        let mut r = *self;
-        match r.u8()? {
-            STEP_TEXT => {
-                r.text_bytes()?;
-            }
-            STEP_NUMBER => {
-                if r.varint()? > STEP_MAX {
-                    return Err(Refused::StepTooBig);
-                }
-            }
-            _ => return Err(Refused::BadStep),
-        }
-        *self = r;
-        Ok(())
-    }
-
     /// One list of steps: its count, then that many steps.
     ///
     /// # Errors
@@ -362,10 +343,8 @@ impl<'a> Reader<'a> {
         let first = r;
         // Each step takes two bytes at least, so a count past the bytes
         // left ends in a refusal, never in a long loop.
-        // The list keeps the steps' bytes, not the steps, so each is
-        // checked and none is made.
         for _ in 0..count {
-            r.step_checked()?;
+            r.step()?;
         }
         // The walk reads the list's own steps only, so two lists compare
         // by their own bytes, whatever follows them.
