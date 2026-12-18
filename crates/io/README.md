@@ -54,6 +54,11 @@ its start check alone, which refuses to start a server with
 | `src/disk.rs` | H6's review | `SlowFlush`, a test's disk whose every flush takes a set time (moved from `bin/bare.rs`) |
 | `src/link.rs`, `src/links.rs` | H6's review | the cut waits for a header's 12 bytes; a link writes this server's `HELLO` whole before it reads; the `forbidden` marks counted (`Links::forbidden`), not carried to the kernel side |
 | `src/bin/bare.rs` | H6's review | a turn only on a wake; its 100 ms timer prints its status and checks the fault's plant with no turn |
+| `src/split.rs` | the hop's cuts | the hop's split, a test's switch (SHELL 2.8, "The hop's cuts, before H8"): each line call marked at its post, its take, its step's end and its answer, its time split into *wake*, *behind* (by the steps' inputs), *loop*, *own* and *back*, summed over all calls, the p99 tail and the calls past the room, with the ten slowest; each step's length kept by its input |
+| `src/room.rs` | the hop's cuts | `Room`, the one buffer a call that fills one writes into, made once at the take room's length and never grown or moved, lent whole with each take and read and given back in the answer, Node writing from its first byte; at H8 the addon's one external `ArrayBuffer` (cut 2) |
+| `src/kthread.rs` | the hop's cuts | `Call::Take` and `Call::Read` carry the room and `Answer` gives it back; the split's marks when its switch is on; the wake's window, `Loop::after_wake_ns` (500 µs): after it gives a wake the kernel thread spins to the window's end before it parks (cut 3) |
+| `src/server.rs` | the hop's cuts | `turn` takes into the room; `post_at` and `answer_parked` for the split's marks; `Hop.split`, the split's sums |
+| `src/bin/bare.rs` | the hop's cuts | the take room back to the main thread's 1 MiB, a reopen's notices past it told in parts (cut 5); `FERO_BARE_SPLIT=1`, the split's lines after the hop's; `FERO_BARE_WAKE_US=<µs>`, the wake's window, 0 for none |
 
 ## Its gates
 
@@ -138,6 +143,13 @@ its start check alone, which refuses to start a server with
   `tests/common/srows.rs` the quiet cluster, `link-pings.1`'s bite in
   `tests/plants.rs` (listed apart: its marker is the kernel's); the links
   table 31 rows (11 on bytes, 20 on sockets); `port.rs` a flush's wake.
+- Since the hop's cuts (SHELL 2.8, "The hop's cuts, before H8"),
+  `tests/server.rs` also holds the room's row
+  (`one_room_goes_through_takes_and_a_read`: one room through a turn's
+  takes, more takes and a read, its place and length the same, each
+  answer from its first byte), and `room.rs` its unit test. The split's
+  run is `HOP_SPLIT=1 HOP_RUNS=1 sh perf/hop/run.sh`, under the box's
+  timing lock; its times are not the hop's reading.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
