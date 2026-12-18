@@ -37,7 +37,10 @@
 //! `time` on the standard input on (`io::timing`), and printed before the
 //! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
 //! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets, then `ask-refused
-//! <n>`: only asks answered `done` are timed.
+//! <n>`: only asks answered `done` are timed. It prints `timing` once a
+//! `time` line has started the count, so a client that waits for that
+//! line has every later ask timed (spec/SHELL.md 5.5, "The timing's
+//! start, said").
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -163,6 +166,7 @@ mod linux {
                         if line.trim_ascii() == b"time" {
                             if let Some(t) = &timer {
                                 t.start();
+                                say("timing");
                             }
                         }
                         line.clear();

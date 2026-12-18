@@ -181,6 +181,9 @@ fn both_leaders_go_to_the_server_the_switch_names() {
         };
         let before = said(&procs);
         procs[k].tell("time");
+        // The count has started only once bare says so (SHELL 5.5, "The
+        // timing's start, said"): a write sent before that may go untimed.
+        assert!(until(|| procs[k].lines().iter().any(|l| l == "timing")), "the timing's start, said");
         let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7173 + k as u64);
         o.first = k;
         o.window = 1;
