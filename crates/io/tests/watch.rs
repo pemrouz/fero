@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use ::io::load::{self, watch, Load};
 use common::bare::{ports, until, Proc, NAME, PROJECT};
@@ -36,10 +37,14 @@ fn writer(hosts: &[String], stream: u64, rows: u64, rate: u64) -> Load {
 }
 
 /// Whether server 2 has applied all that server 1 has committed, and both
-/// say the same.
+/// say the same. A server says its `at` line at most every 100 ms, so this
+/// first waits 300 ms: server 1's last line is then its last word.
 fn caught_up(procs: &[Proc]) -> bool {
-    let (a, b) = (procs[1].at(), procs[2].at());
-    a[1] > 0 && a[3] > 0 && a[0] == a[1] && a[2] == a[3] && a == b
+    thread::sleep(Duration::from_millis(300));
+    until(|| {
+        let (a, b) = (procs[1].at(), procs[2].at());
+        a[1] > 0 && a[3] > 0 && a[0] == a[1] && a[2] == a[3] && a == b
+    })
 }
 
 #[test]
@@ -54,7 +59,7 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     // Forty rows before any link: each link's two pictures hold them.
     let mut fill = writer(&hosts, 0x7701, 40, 0);
     fill.run(40, &AtomicBool::new(false), true).unwrap();
-    assert!(until(|| caught_up(&procs)), "server 2 has applied the fill");
+    assert!(caught_up(&procs), "server 2 has applied the fill");
     let o = watch::Opts { project: PROJECT.into(), host: hosts[2].clone(), resource: NAME.into(), links: 4 };
     let (w, _threads) = watch::start(&o).unwrap();
     assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
@@ -66,7 +71,7 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     l.run(300, &AtomicBool::new(false), true).unwrap();
     assert_eq!(l.done().len(), 300);
     assert!(until(|| w.delivered.load(Ordering::Acquire) >= 4 * 300), "every write to every link");
-    assert!(until(|| caught_up(&procs)), "server 2 has applied every write");
+    assert!(caught_up(&procs), "server 2 has applied every write");
     assert_eq!(w.delivered.load(Ordering::Acquire), 4 * 300, "and none twice");
     assert_eq!((w.ended.load(Ordering::Acquire), w.broken.load(Ordering::Acquire)), (0, 0), "no END, no break");
     assert!(w.first.load(Ordering::Acquire) > 0, "the first delivery's time");
