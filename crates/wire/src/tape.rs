@@ -18,11 +18,11 @@
 //!
 //! **Bulk bytes by pointer.** A batch the journal holds goes on the tape as
 //! a journal pointer, a first chain number and a count of rows, never as its
-//! bytes (`input-recorder.3`). In slice 1a the pointers are a Raft fact's
-//! entries (kind 18) and a log read's entry (kind 21), into the stand-in
-//! journal the world keeps. Since step H4c a member frame whose batches the
-//! step wrote as rows goes on in its pointer form (SHAPES 10.4, kind 1):
-//! the link with bit 31 set ([`POINTED`]), the list of rows as a
+//! bytes (`input-recorder.3`). In slice 1a the pointers were a Raft fact's
+//! entries (kind 18, retired at H4c) and a log read's entry (kind 21), into
+//! the stand-in journal the world kept. Since step H4c a member frame whose
+//! batches the step wrote as rows goes on in its pointer form (SHAPES 10.4,
+//! kind 1): the link with bit 31 set ([`POINTED`]), the list of rows as a
 //! read-back's, then the frame with each batch left out ([`leave_out`],
 //! [`put_back`]). Its reader checks the list as a read-back's and that the
 //! frame's header says at least an empty batch's 55 bytes more for each
@@ -46,15 +46,10 @@
 //! event of its own (kind 2), a store call (5) and a read of health (16)
 //! are read, though slice 1a writes none of them.
 //!
-//! **A Raft fact** (kind 18, a stand-in of slice 1a). Three facts carry
-//! entries, as the kernel's door takes them: an entry to apply (one batch at
-//! most), gained (its tail) and dropped (the tail that remains). Gained and
-//! dropped then list the tail's entries that hold no batch, by index and
-//! term, so a replay puts each batch at its index. The other six facts
-//! hold no batch: appended, committed, lost, cut, the leader known (code
-//! 8, since S3c), which says who this copy now knows leads and in which
-//! term, and a read index (code 9, since S5c), which answers a fresh point
-//! (call 9).
+//! **A Raft fact** (kind 18, a stand-in of slice 1a) retired at H4c's step
+//! 4 (spec/SHELL.md 5.1): this module neither writes nor reads it, and a
+//! tape that holds one is refused as a kind it does not know
+//! ([`kind::RETIRED`]).
 //!
 //! **A log read** (kind 21, since R1b; RECORDER TE9): what Node feeds
 //! `flow` from a group's log for a reader below the ring, an input from
@@ -62,15 +57,14 @@
 //! index and each slot's position at the cut below it, the slots strictly
 //! rising and each below 4,096, as a cursor holds them, so a cut has one
 //! form. Form 2 is one entry: its index and its batch by journal pointer,
-//! as inside a Raft fact, a count of 0 with a first chain number of 0 for
-//! an entry that holds none, and never more than one batch. A sequence and
+//! a count of 0 with a first chain number of 0 for an entry that holds
+//! none, and never more than one batch. A sequence and
 //! an index are read as any `varint`: whether they are a version's or the
 //! log's is `flow`'s to judge, and a replay must take every input Node was
 //! given.
 //!
 //! The bytes follow SHAPES as stage 0 left it for slice 1a (TE1 to TE8 and
-//! 10.1's inputs in bytes), with 10.4's Raft fact and its bounds as
-//! commits 8bc236d9 and aae24d1d drew them.
+//! 10.1's inputs in bytes).
 //!
 //! The reasons a tape is refused are [`Bad`], here and not in
 //! [`crate::Refused`], since only a tape has them; a field's own refusal
@@ -151,8 +145,10 @@ pub mod kind {
     pub const HEALTH: u8 = 16;
     /// The effects digest, not an input (TE4).
     pub const DIGEST: u8 = 17;
-    /// A Raft fact, while Raft sits outside the kernel (TE3; 1a only).
-    pub const RAFT: u8 = 18;
+    /// Once a Raft fact, while Raft sat outside the kernel (TE3; 1a only),
+    /// retired at H4c's step 4: the number is not used again, and the
+    /// reader refuses it as a kind it does not know ([`super::Bad::Kind`]).
+    pub const RETIRED: u8 = 18;
     /// A local subscription: call 3 (TE2).
     pub const SUB: u8 = 19;
     /// Bytes a link sent (TE2).
@@ -161,7 +157,7 @@ pub mod kind {
     pub const LOG: u8 = 21;
     /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
     pub const FRESH: u8 = 22;
-    /// The highest kind; every kind from 1 to it is drawn.
+    /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
     pub const LAST: u8 = 22;
 }
 
@@ -175,9 +171,9 @@ pub struct Group {
 }
 
 /// A journal pointer (SHAPES 10.4): rows of the journal by chain number.
-/// The count is at least 1: a pointer names rows. Inside a Raft fact only,
-/// a count of 0 says the fact holds no batch, and then its first chain
-/// number is 0 too, so the fact has one form.
+/// The count is at least 1: a pointer names rows. Inside a log read's
+/// entry only, a count of 0 says the entry holds no batch, and then its
+/// first chain number is 0 too, so the entry has one form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pointer {
     /// The first row's chain number.
@@ -193,32 +189,6 @@ impl From<(u64, u64)> for Pointer {
     fn from((first, count): (u64, u64)) -> Self {
         Pointer { first, count }
     }
-}
-
-/// A Raft fact's code (TE3).
-pub mod fact {
-    /// Entries appended to this copy's log, by index and term; no batch.
-    pub const APPENDED: u8 = 1;
-    /// The commit index moved; no batch.
-    pub const COMMITTED: u8 = 2;
-    /// An entry to apply: one batch, or none for an entry that holds none.
-    pub const APPLY: u8 = 3;
-    /// Leadership gained, with its tail: its batches, and its entries that
-    /// hold none.
-    pub const GAINED: u8 = 4;
-    /// Leadership lost; no batch.
-    pub const LOST: u8 = 5;
-    /// A leader's tail dropped: the tail that remains, its batches and its
-    /// entries that hold none, folded again as at a gain.
-    pub const DROPPED: u8 = 6;
-    /// The log cut; no batch.
-    pub const CUT: u8 = 7;
-    /// The leader this copy now knows, and the term; no batch. Raft gives
-    /// it whenever the copy's leader or term changes (SHAPES 10.4).
-    pub const LEADER: u8 = 8;
-    /// A read index Raft gave this copy, and the fresh point it answers
-    /// as the target; no batch (server/DESIGN.md 2.13, since S5c).
-    pub const READ: u8 = 9;
 }
 
 /// A log read's form (SHAPES 10.4, kind 21).
@@ -367,27 +337,6 @@ pub enum Event<'a> {
         /// The running digest so far.
         digest: u64,
     },
-    /// Kind 18: a Raft fact (TE3; 1a only).
-    Raft {
-        /// The group the fact is about.
-        group: Group,
-        /// The fact's code, 1 to 9 ([`fact`]).
-        fact: u8,
-        /// Its index; 0 when the fact has none.
-        index: u64,
-        /// Its term; 0 when it has none.
-        term: u64,
-        /// Its target; 0 when it has none.
-        target: u64,
-        /// Its batches in the stand-in journal; a count of 0 when it holds
-        /// none.
-        entries: Pointer,
-        /// For gained and dropped, the tail's entries that hold no batch: a
-        /// `varint` count, then each its index and term as `varint`s, the
-        /// indexes strictly rising and inside the tail ([`no_batch`]). Empty
-        /// for the other facts.
-        no_batch: &'a [u8],
-    },
     /// Kind 19: a local subscription: call 3's `SUB` or `END` message.
     Sub {
         /// The local link's number.
@@ -468,23 +417,18 @@ pub enum Bad {
     Reserved,
     /// A header whose checksum is not the CRC of its fields 1 to 6.
     HeaderCrc,
-    /// An event kind SHAPES 11.10 does not give: 0, or past [`kind::LAST`].
+    /// An event kind this reader does not know: 0, past [`kind::LAST`], or
+    /// [`kind::RETIRED`], which SHAPES 11.10 keeps only so no later kind
+    /// takes it.
     Kind,
     /// An event's body with bytes after its fields.
     Trailing,
     /// A frame event that is not one whole frame: shorter than a frame's
     /// header, or not as long as the header's length says.
     NotOneFrame,
-    /// A journal pointer with a count of 0 outside a Raft fact, or one of
-    /// count 0 with a first chain number other than 0.
+    /// A journal pointer with a count of 0 outside a log read's entry, or
+    /// one of count 0 with a first chain number other than 0.
     EmptyPointer,
-    /// A Raft fact whose code is not 1 to 9; a number the fact has not
-    /// ([`fact_numbers`]) other than 0, a target past [`MOST_TARGET`], or an
-    /// empty tail's index other than 0; one that holds no batch (appended,
-    /// committed, lost, cut, the leader known, a read index) with entries; an entry to apply with more than
-    /// one; or a tail's entries with no batch out of order or outside the
-    /// tail.
-    Fact,
     /// A number past what its field holds: a marks reader's name part of
     /// 2^51 or more (SHAPES 10.1 call 6, form 5), or a journal pointer that
     /// runs past the last chain number.
@@ -562,88 +506,10 @@ fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
     put_varint(out, p.count);
 }
 
-/// Whether a Raft fact carries entries, as the kernel's door takes them
-/// (SHAPES 10.4): an entry to apply, a gained leader's tail, and the tail
-/// that remains after a drop. The other six facts' pointer has a count
-/// of 0.
-#[must_use]
-pub const fn fact_has_entries(code: u8) -> bool {
-    matches!(code, fact::APPLY | fact::GAINED | fact::DROPPED)
-}
-
-/// The numbers a Raft fact has, `[index, term, target]`, as the kernel's
-/// door takes the fact (`kernel::Input`): appended, an entry to apply and
-/// gained have an index and a term (gained's index is where its tail
-/// starts); committed and cut an index; dropped an index, where its tail
-/// starts, and its target, the server a leader transfer goes to as Raft
-/// names it, the server's number plus one, 0 for no transfer, so at most
-/// 2^32 ([`MOST_TARGET`]); lost none; the leader known its term and its
-/// target, the leader this copy now knows, as Raft names it too, 0 for
-/// none; a read index its index and, as its target, the number of the
-/// fresh point it answers (server/DESIGN.md 2.13), which a life keeps below
-/// 2^32 too. A number a fact has not is 0, and so is a tail's index when the
-/// tail is empty.
-#[must_use]
-pub const fn fact_numbers(code: u8) -> [bool; 3] {
-    match code {
-        fact::APPENDED | fact::APPLY | fact::GAINED => [true, true, false],
-        fact::COMMITTED | fact::CUT => [true, false, false],
-        fact::DROPPED => [true, false, true],
-        fact::LEADER => [false, true, true],
-        fact::READ => [true, false, true],
-        _ => [false, false, false],
-    }
-}
-
-/// The most a target can be, a dropped fact's or the leader known's: Raft's
-/// id for the last server, its number `u32::MAX` plus one.
+/// The most a fresh point's number can be in a life (server/DESIGN.md
+/// 2.13): 2^32, the bound of a Raft fact's target, which carried it, while
+/// kind 18 lived (SHAPES 10.4), kept since its retirement at H4c.
 pub const MOST_TARGET: u64 = 1 << 32;
-
-/// Whether a Raft fact is a tail, gained or dropped, and so says which of
-/// its entries hold no batch.
-#[must_use]
-pub const fn fact_is_tail(code: u8) -> bool {
-    matches!(code, fact::GAINED | fact::DROPPED)
-}
-
-/// Appends a tail's entries that hold no batch, for a gained or dropped
-/// fact's `no_batch`: their count, then each `(index, term)`.
-pub fn put_no_batch(out: &mut Vec<u8>, entries: &[(u64, u64)]) {
-    put_varint(out, len64(entries));
-    for &(index, term) in entries {
-        put_varint(out, index);
-        put_varint(out, term);
-    }
-}
-
-/// The `(index, term)` of each entry in a `no_batch` list read by
-/// [`Reader::tape_event`], in order. It walks bytes read strictly before,
-/// and gives nothing past a byte it cannot read.
-#[must_use]
-pub fn no_batch(bytes: &[u8]) -> NoBatch<'_> {
-    let mut r = Reader::new(bytes);
-    let left = r.varint().unwrap_or(0);
-    NoBatch { r, left }
-}
-
-/// The entries of a `no_batch` list ([`no_batch`]).
-#[derive(Clone, Copy, Debug)]
-pub struct NoBatch<'a> {
-    r: Reader<'a>,
-    left: u64,
-}
-
-impl Iterator for NoBatch<'_> {
-    type Item = (u64, u64);
-
-    fn next(&mut self) -> Option<(u64, u64)> {
-        if self.left == 0 {
-            return None;
-        }
-        self.left -= 1;
-        Some((self.r.varint().ok()?, self.r.varint().ok()?))
-    }
-}
 
 /// Appends a cut's positions, for a `LogFrom`'s `cut`: their count, then
 /// each `(slot, sequence)`.
@@ -751,7 +617,6 @@ impl Event<'_> {
             Event::Drain { .. } => kind::DRAIN,
             Event::Health { .. } => kind::HEALTH,
             Event::Digest { .. } => kind::DIGEST,
-            Event::Raft { .. } => kind::RAFT,
             Event::Sub { .. } => kind::SUB,
             Event::Sent { .. } => kind::SENT,
             Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
@@ -788,9 +653,6 @@ impl Event<'_> {
             Event::Take { room } | Event::Drain { room } | Event::Health { room } => v(*room),
             Event::Listen { resource, fields, .. } => v(*resource) + 1 + len64(fields),
             Event::Read { resource, room, operands, .. } => v(*resource) + v(*room) + 1 + len64(operands),
-            Event::Raft { index, term, target, entries, no_batch, .. } => {
-                GROUP + 1 + v(*index) + v(*term) + v(*target) + pointer(entries) + len64(no_batch)
-            }
             Event::Sent { count, .. } => 4 + v(*count),
             Event::LogFrom { sub, first, cut, .. } => 4 + v(*sub) + 1 + v(*first) + len64(cut),
             Event::Past { sub, index, entry, .. } => 4 + v(*sub) + 1 + v(*index) + pointer(entry),
@@ -857,15 +719,6 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.push(*form);
             out.extend_from_slice(operands);
         }
-        Event::Raft { group, fact, index, term, target, entries, no_batch } => {
-            put_group(out, group);
-            out.push(*fact);
-            put_varint(out, *index);
-            put_varint(out, *term);
-            put_varint(out, *target);
-            put_pointer(out, entries);
-            out.extend_from_slice(no_batch);
-        }
         Event::Sent { link, count } => {
             put_u32(out, *link);
             put_varint(out, *count);
@@ -926,7 +779,7 @@ impl<'a> Reader<'a> {
     pub fn tape_event_in(&mut self, keys: &mut Keys) -> Result<Event<'a>, Bad> {
         let mut r = *self;
         let k = r.u8()?;
-        if k == 0 || k > kind::LAST {
+        if k == 0 || k > kind::LAST || k == kind::RETIRED {
             return Err(Bad::Kind);
         }
         let len = r.varint()?;
@@ -962,29 +815,6 @@ impl<'a> Reader<'a> {
             return Err(Bad::TooBig);
         }
         Ok(Pointer { first, count })
-    }
-
-    /// A tail's entries that hold no batch: a count, then each its index
-    /// and term, the indexes strictly rising and inside the tail, which runs
-    /// from `from` for `batches` places and one a listed entry.
-    fn no_batch(&mut self, from: u64, batches: u64) -> Result<&'a [u8], Bad> {
-        let start = *self;
-        let count = self.varint()?;
-        // The tail's last place, `from + places - 1`, must fit a `u64`; it
-        // may be `u64::MAX` itself, as a journal pointer's last may.
-        let places = batches.checked_add(count).ok_or(Bad::Fact)?;
-        let last = from.checked_add(places.saturating_sub(1)).ok_or(Bad::Fact)?;
-        // The least index the next entry may have; none past `u64::MAX`.
-        let mut next = Some(from);
-        for _ in 0..count {
-            let index = self.varint()?;
-            self.varint()?;
-            match next {
-                Some(least) if index >= least && index <= last => next = index.checked_add(1),
-                _ => return Err(Bad::Fact),
-            }
-        }
-        Ok(self.since(start))
     }
 
     /// A cut's positions: a count, then each its slot and sequence, the
@@ -1272,39 +1102,6 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::DRAIN => Event::Drain { room: b.varint()? },
         kind::HEALTH => Event::Health { room: b.varint()? },
         kind::DIGEST => Event::Digest { inputs: b.u64()?, digest: b.u64()? },
-        kind::RAFT => {
-            let group = b.group()?;
-            let fact = b.u8()?;
-            if !(fact::APPENDED..=fact::READ).contains(&fact) {
-                return Err(Bad::Fact);
-            }
-            let index = b.varint()?;
-            let term = b.varint()?;
-            let target = b.varint()?;
-            let [has_index, has_term, has_target] = fact_numbers(fact);
-            if (!has_index && index != 0)
-                || (!has_term && term != 0)
-                || (!has_target && target != 0)
-                || target > MOST_TARGET
-            {
-                return Err(Bad::Fact);
-            }
-            let entries = b.pointer(true)?;
-            let most = match fact {
-                fact::APPLY => 1,
-                _ if fact_has_entries(fact) => u64::MAX,
-                _ => 0,
-            };
-            if entries.count > most {
-                return Err(Bad::Fact);
-            }
-            let no_batch = if fact_is_tail(fact) { b.no_batch(index, entries.count)? } else { &[] };
-            // An empty tail runs from nowhere: its index is 0, so it has one form.
-            if fact_is_tail(fact) && entries.count == 0 && no_batch == [0] && index != 0 {
-                return Err(Bad::Fact);
-            }
-            Event::Raft { group, fact, index, term, target, entries, no_batch }
-        }
         kind::SUB => {
             let link = b.u32()?;
             let message = b.take(b.left())?;

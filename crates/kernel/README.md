@@ -17,16 +17,17 @@ drops the kernel's code (DESIGN 7.2).
 Above its groups, a server's kernel state is **Node**: since the server's
 step S3a it takes a server's inputs, links and frames, and records each on
 the tape before it steps on it; since S3b it opens resources as groups,
-routes asks to them, relays answers and takes the Raft facts and the line's
-calls into them; since S3f it owns the live link's server half, the
+routes asks to them, relays answers and takes what Raft says and the
+line's calls into them; since S3f it owns the live link's server half, the
 [flow](../flow) crate, and feeds it (below, "Node, the tape and the
 links").
 
-Since slice 1b's step H4b, Node can also drive Raft itself
-([spec/SHELL.md](../../spec/SHELL.md) 2.6), behind `NodeOpts.consensus`:
-`Outside` is 1a's door, where the world drives Raft and steps its facts
-in; `Inside` keeps one etcd `RawNode` a group from the [raft](../raft)
-crate, in async storage writes, and steps the same facts itself. It hands
+Since slice 1b's step H4b, Node drives Raft itself
+([spec/SHELL.md](../../spec/SHELL.md) 2.6), as `NodeOpts.consensus`'s one
+form, `Inside` (1a's door, `Outside`, where the world drove Raft and
+stepped its facts in, went at H4c's step 4, with `NodeIn::Raft`): one
+etcd `RawNode` a group from the [raft](../raft) crate, in async storage
+writes, whose words Node steps into the group itself. It hands
 out rows for the journal and holds each answer until the durable mark
 (an input) reaches the rows it needs; it reads a member's Raft verbs
 under `links.7`'s bound, each batch an `APPEND` carries checked as it
@@ -837,16 +838,17 @@ built").
   the input on the tape whole (`input-recorder.1`), runs Node's code, then
   folds the step's effects into the tape's digest. An input is a link up
   (with the peer's `HELLO`), a link down, a frame, bytes sent, a tick, a
-  Raft fact (1a's stand-in, with its batches' chain number in the
-  stand-in journal) or a call over the line. `Node::hello` gives Node's
+  boot's piece of rows, a durable mark, a read-back, a log read below the
+  ring or a call over the line (a Raft fact, 1a's stand-in, was one until
+  H4c's step 4). `Node::hello` gives Node's
   own `HELLO` frame for a link, with a nonce made from the life's seed and
   the link's number; `Node::asks` the last step's asks in their legal
   form; `Node::resource` an open resource's number by name and
   `Node::group` a group by number. All are views: they change nothing and
   are not on the tape. `NodeOpts.members` is the cluster, a server's
-  number its place there. Since S3b a Raft fact goes to its group's door,
-  but the leader known (fact code 8, since S3c), which Node keeps: the
-  leader its Raft names, or who leads next while this copy leads, Raft's
+  number its place there. Since S3b what Raft says goes to its group's
+  door, but the leader known (fact code 8, since S3c), which Node keeps:
+  the leader its Raft names, or who leads next while this copy leads, Raft's
   word winning over a relayed `moved` or `no-leader`; and each step ends with a seal of each group this copy leads whose last
   batch has its place, its batch proposed, then the frames out, then the
   wake: the main thread is woken when Node holds an item and the main
@@ -906,8 +908,10 @@ built").
   first tick counts from that tick.
 - `tape.rs`: the tape: its header first, then one event an input, each
   written with `wire::tape`'s writer, a frame whole (`input-recorder.2`)
-  and a Raft fact's batches, and a log read's entry (kind 21, since S3f),
-  by one journal pointer (`input-recorder.3`, at both sites);
+  but a member frame's batches, by the rows that hold them (kind 1's
+  pointer form, since H4c), and a log read's entry (kind 21, since S3f),
+  by one journal pointer (`input-recorder.3`, at both sites; a Raft
+  fact's batches were its first, until kind 18 went at H4c's step 4);
   after each step the effects folded into a running FNV-1a 64 digest, in
   RECORDER 2.4's order, and the digest put on every `every` steps and once
   more at a clean stop. `Tape::off` records and folds nothing.

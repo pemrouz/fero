@@ -20,11 +20,10 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
-use wire::tape::{fact, put_cut, put_event, put_header, Event, Fnv, Group, Header};
+use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
 use crate::consensus::{Row, RowBody};
-use crate::input::Entry;
-use crate::node::{Fact, LogRead, NodeOut};
+use crate::node::{LogRead, NodeOut};
 
 /// A tape: its bytes, the steps so far and the running digest.
 #[derive(Debug)]
@@ -145,61 +144,6 @@ impl Tape {
             self.left = left;
         }
         self.list = list;
-    }
-
-    /// Puts a Raft fact about `group` on the tape (kind 18): its numbers,
-    /// its batches as one pointer into the stand-in journal from `first`,
-    /// and for a tail the entries that hold no batch.
-    pub(crate) fn fact(&mut self, group: Group, f: &Fact<'_>) {
-        if !self.on {
-            return;
-        }
-        let none: &[Entry<'_>] = &[];
-        let (code, index, term, target, entries, first) = match f {
-            Fact::Appended { index, term } => (fact::APPENDED, *index, *term, 0, none, 0),
-            Fact::Committed { index } => (fact::COMMITTED, *index, 0, 0, none, 0),
-            Fact::Apply { entry, first } => {
-                (fact::APPLY, entry.index, entry.term, 0, core::slice::from_ref(entry), *first)
-            }
-            Fact::Gained { term, tail, first } => {
-                (fact::GAINED, tail.first().map_or(0, |e| e.index), *term, 0, *tail, *first)
-            }
-            Fact::Lost => (fact::LOST, 0, 0, 0, none, 0),
-            Fact::Dropped { target, tail, first } => {
-                let target = target.map_or(0, |t| u64::from(t) + 1);
-                (fact::DROPPED, tail.first().map_or(0, |e| e.index), 0, target, *tail, *first)
-            }
-            Fact::Cut { from } => (fact::CUT, *from, 0, 0, none, 0),
-            Fact::Leader { term, leader } => (fact::LEADER, 0, *term, leader.map_or(0, |l| u64::from(l) + 1), none, 0),
-            Fact::Read { index, point } => (fact::READ, *index, 0, *point, none, 0),
-        };
-        let batches = entries.iter().filter(|e| !e.data.is_empty()).fold(0u64, |n, _| n + 1);
-        let first = if batches == 0 { 0 } else { first };
-        // A tail's entries that hold no batch: Raft's own, by index and term.
-        let mut no_batch = Vec::new();
-        if matches!(f, Fact::Gained { .. } | Fact::Dropped { .. }) {
-            let own = entries.iter().filter(|e| e.data.is_empty());
-            put_varint(&mut no_batch, own.clone().fold(0u64, |n, _| n + 1));
-            for e in own {
-                put_varint(&mut no_batch, e.index);
-                put_varint(&mut no_batch, e.term);
-            }
-        }
-        let e = Event::Raft {
-            group,
-            fact: code,
-            index,
-            term,
-            target,
-            entries: (first, batches).into(),
-            no_batch: &no_batch,
-        };
-        // `input-recorder.3`: bulk bytes by reference, the pointer alone.
-        // Off, every batch's bytes go whole into the event, after its
-        // pointer.
-        let whole: &[Entry<'_>] = rule!("input-recorder.3", none, off = entries);
-        let bytes: Vec<&[u8]> = whole.iter().map(|x| x.data).collect();
-        self.put_whole(&e, &bytes);
     }
 
     /// Puts a read of a group's log on the tape (kind 21): where the log

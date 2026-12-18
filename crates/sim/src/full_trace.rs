@@ -186,8 +186,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held
         inputs += 1;
         owed = inputs.is_multiple_of(every);
         // A read of health is Node's since H8 (spec/SHELL.md 2.8).
-        let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::Raft { .. })
-            || matches!(e, Event::BadBatch { .. });
+        let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::BadBatch { .. });
         if never {
             return Err(format!("event {n} is of a kind Node never writes"));
         }

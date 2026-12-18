@@ -166,15 +166,10 @@ impl Node {
             return;
         }
         if said.code == MOVED || said.code == NO_LEADER {
-            let leader = said.moved_to.and_then(|at| self.server_at(at));
-            let h = &mut self.resources.get_mut(&e.resource).expect("kernel: checked open").groups
-                [wire::num::ix(u32::from(e.group))];
-            // A copy that gained the group since it forwarded knows better,
-            // and so does Raft once it has named a leader for the group:
-            // its word wins over a relayed one (server/DESIGN.md 2.5).
-            if h.term.is_none() && !h.heard {
-                h.leader = if said.code == MOVED { leader } else { None };
-            }
+            // A relayed word never moves the leader known: Raft names one
+            // for each copy from its start, and its word stands
+            // (server/DESIGN.md 2.5; spec/SHELL.md 5.1, "Step 4's kernel
+            // half, the picks").
             // `client-sessions.14`: a copy is forwarded once; the refusal
             // goes back and the client sends its next copy itself. Off,
             // the same copy goes again, to the server `moved` names or to
@@ -228,10 +223,5 @@ impl Node {
             let owed = (owed && self.resources.contains_key(&resource)).then_some(resource);
             self.answer_code(origin, ask, code, owed, out);
         }
-    }
-
-    /// The number of the server whose address is `at`, if one is.
-    fn server_at(&self, at: &str) -> Option<u32> {
-        (0..u32::try_from(self.cluster.len()).ok()?).find(|&n| self.cluster[wire::num::ix(n)].address == at)
     }
 }

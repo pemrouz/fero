@@ -1,11 +1,11 @@
 //! Node's Raft drive (spec/SHELL.md 2.6, as built at H4b): the only files
 //! of the kernel that name the `raft` crate (1.2).
 //!
-//! Under [`Consensus::Inside`] Node keeps one copy a group: a `RawNode` in
+//! Node keeps one copy a group ([`Consensus::Inside`]): a `RawNode` in
 //! etcd's async storage writes, over Node's storage type (`log.rs`). Node
 //! never calls `advance`. After each step that touched a copy it drains
-//! the copy's `Ready`s and hands Node what a copy says in `Outside`'s
-//! facts, so the groups' door takes the same inputs on both paths:
+//! the copy's `Ready`s and hands Node what a copy says as the door's facts
+//! (1a's, which the world handed in until H4c's step 4):
 //! - a message to a peer becomes its verb (`verbs.rs`), sent on that
 //!   peer's member link;
 //! - a `MsgStorageAppend` puts its entries and hard state into the log and
@@ -31,13 +31,12 @@ use wire::tape::Group;
 use self::log::Log;
 use crate::input::Entry;
 
-/// Whether Node drives its groups' Raft itself (spec/SHELL.md 2.6 and 5.1,
-/// as built at H4b).
+/// Who drives the groups' Raft (spec/SHELL.md 2.6 and 5.1, as built at
+/// H4b): Node itself. 1a's door, `Outside`, where the world drove Raft and
+/// stepped its facts in (tape kind 18), went at H4c's step 4; the one form
+/// left keeps its name, so no caller of `NodeOpts` changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consensus {
-    /// 1a's door: the world drives Raft outside Node and steps its facts
-    /// in (tape kind 18). The world and every test before H4b.
-    Outside,
     /// Node's own copies, with their dials.
     Inside(Dials),
 }
@@ -299,7 +298,7 @@ impl Owned {
     }
 }
 
-/// What a copy says, in `Outside`'s facts, its entries owned.
+/// What a copy says, as the door's facts, its entries owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Said {
     Appended { index: u64, term: u64 },
@@ -632,7 +631,7 @@ impl Drive {
 
     /// A copy of each group of a resource starts, on an empty log whose
     /// voters are the cluster's servers: Node is told the leader known
-    /// (term 0, none) and the commit index (0), as `Outside`'s start does.
+    /// (term 0, none) and the commit index (0).
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
     /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
@@ -1087,7 +1086,7 @@ impl Drive {
         self.work = work;
     }
 
-    /// One `Ready` of a copy, if it has one, in `Outside`'s order of facts.
+    /// One `Ready` of a copy, if it has one, in the door's order of facts.
     fn ready(&mut self, key: Key) -> bool {
         let Some(c) = self.copies.get_mut(&key) else { return false };
         if !c.node.has_ready() {

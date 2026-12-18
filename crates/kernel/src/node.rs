@@ -66,10 +66,9 @@ pub struct NodeOpts<'a> {
     /// timeout.
     pub session_ms: u64,
     pub election_ms: u64,
-    /// Who drives the groups' Raft (spec/SHELL.md 2.6, as built at H4b):
-    /// the world, outside Node, stepping its facts in (`Outside`, 1a's
-    /// door, which the world and every test before H4b give), or Node's
-    /// own copies (`Inside`).
+    /// Node's own Raft copies and their dials (spec/SHELL.md 2.6, as built
+    /// at H4b). 1a's door, the world's Raft stepping its facts in
+    /// (`Outside`), went at H4c's step 4.
     pub consensus: Consensus,
 }
 
@@ -145,15 +144,6 @@ pub enum NodeIn<'a> {
         /// Each row from `first` to `last`, in chain order.
         rows: &'a [Row],
     },
-    /// Tape 18: a Raft fact about one group, 1a's stand-in for Raft in Node.
-    Raft {
-        /// The group's resource id.
-        resource: [u8; 16],
-        /// The group's number in its resource.
-        group: u16,
-        /// The fact.
-        fact: Fact<'a>,
-    },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 21: a read of a group's log for a local reader below the ring,
@@ -194,12 +184,13 @@ pub enum LogRead<'a> {
     },
 }
 
-/// A Raft fact (SHAPES 10.4's kind 18). An entry whose bytes are not empty
-/// holds a batch; an empty one is Raft's own entry at a new term. `first`
-/// is the stand-in journal's chain number of the fact's first batch: its
-/// batches are the rows from `first` on, in order.
+/// What a copy said, as Node's door takes it: the drive's word of a
+/// group (spec/SHELL.md 5.1, "Step 4's kernel half, the picks"). Until
+/// H4c's step 4 it was also 1a's input, kind 18 on the tape, which the
+/// world handed in. An entry whose bytes are not empty holds a batch; an
+/// empty one is Raft's own entry at a new term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fact<'a> {
+pub(crate) enum Fact<'a> {
     /// Entries appended to this copy's log, up to this index and term.
     Appended {
         /// The last index appended.
@@ -216,8 +207,6 @@ pub enum Fact<'a> {
     Apply {
         /// The entry.
         entry: Entry<'a>,
-        /// Its batch's chain number; any number when it holds none.
-        first: u64,
     },
     /// This copy leads in `term`, with the log past the applied index.
     Gained {
@@ -225,8 +214,6 @@ pub enum Fact<'a> {
         term: u64,
         /// The tail.
         tail: &'a [Entry<'a>],
-        /// The chain number of the tail's first batch.
-        first: u64,
     },
     /// This copy no longer leads.
     Lost,
@@ -236,20 +223,16 @@ pub enum Fact<'a> {
         target: Option<u32>,
         /// The tail.
         tail: &'a [Entry<'a>],
-        /// The chain number of the tail's first batch.
-        first: u64,
     },
     /// The log from index `from` on is cut.
     Cut {
         /// The first index cut.
         from: u64,
     },
-    /// The leader this copy's Raft now knows, and the term (SHAPES 10.4's
-    /// fact code 8), given whenever either changes. It stays in Node: no
+    /// The leader this copy's Raft now knows (SHAPES 10.4's fact code 8),
+    /// given whenever it or Raft's term changes. It stays in Node: no
     /// group's door takes it (server/DESIGN.md 2.5, "The leader known").
     Leader {
-        /// The term.
-        term: u64,
         /// The leader, by its server number; `None` for none.
         leader: Option<u32>,
     },
@@ -323,6 +306,10 @@ pub(crate) const SPLIT: u32 = 2048;
 /// as built at S5a). A socket's link is numbered below it.
 pub(crate) const LOCAL: u32 = 1 << 31;
 
+/// What a reader of Node's drive says if it found none: Node always has
+/// one, out of it only while a step's end steps what the copies said.
+pub(crate) const IN: &str = "kernel: Node's drive is out only inside a step's end";
+
 /// One server of the cluster, as Node keeps it.
 #[derive(Debug)]
 pub(crate) struct Server {
@@ -352,12 +339,6 @@ pub(crate) struct Held {
     /// Who leads next, as said since the gain, by a `Dropped`'s target or
     /// a leader fact: the leader known once this copy loses.
     pub(crate) target: Option<u32>,
-    /// Whether a leader fact has come for the group in this life: from
-    /// then on Raft's word wins over a relayed one.
-    pub(crate) heard: bool,
-    /// The last term a `Gained` or a leader fact gave; a leader fact's
-    /// term never falls below it.
-    pub(crate) raft_term: Option<u64>,
     /// The index the life's first `Committed` named: once it is applied,
     /// `flow` is told the group is loaded.
     pub(crate) loads: Option<u64>,
@@ -485,9 +466,11 @@ pub struct Node {
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
-    /// Under `Inside`, Node's own Raft: a copy a group (since H4b).
+    /// Node's own Raft: a copy a group (since H4b). It is out of Node only
+    /// while a step's end steps what the copies said ([`Node::settle`],
+    /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
     pub(crate) drive: Option<Drive>,
-    /// Under `Inside`, each member's last clock reading (since H4b).
+    /// Each member's last clock reading (since H4b).
     pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
     /// the sessions lapsed (since S5b).
@@ -521,13 +504,9 @@ impl Node {
             );
         }
         let mut links = Links::default();
-        let drive = match o.consensus {
-            Consensus::Outside => None,
-            Consensus::Inside(dials) => {
-                links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
-                Some(Drive::new(dials, cluster.iter().map(|s| s.peer).collect(), me, o.seed))
-            }
-        };
+        let Consensus::Inside(dials) = o.consensus;
+        links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
+        let drive = Some(Drive::new(dials, cluster.iter().map(|s| s.peer).collect(), me, o.seed));
         Node {
             project: String::from(o.project),
             member: o.member,
@@ -609,10 +588,8 @@ impl Node {
     /// log's cut whose slots do not rise below 4,096, before its record:
     /// the tape could not read it. After its record, on
     /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
-    /// is up; a read, a listen or a close of a resource not open; a Raft
-    /// fact for a group not open, or one the kernel's door refuses; a
-    /// leader fact naming a server past the cluster's list, or whose term
-    /// falls; a take too small for the next item; a call 3 that names a
+    /// is up; a read, a listen or a close of a resource not open; a take
+    /// too small for the next item; a call 3 that names a
     /// link other than local link 0, or whose message does not read; a
     /// `LinkUp` whose link has bit 31 set; a call 1 whose buffer does not
     /// read as own asks on local link 0. On an input whose code is not
@@ -679,7 +656,7 @@ impl Node {
             record(&input, tape);
         }
         if let NodeIn::Frame { link, bytes } = &input {
-            if self.drive.is_some() && self.links.role(*link) == Some(wire::link::Role::Member) {
+            if self.links.role(*link) == Some(wire::link::Role::Member) {
                 // `input-recorder.3`, its third site: a member frame's
                 // batches by the rows the step wrote (R12). Off, the frame
                 // stays whole.
@@ -708,9 +685,7 @@ impl Node {
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
                 self.gone(*link);
-                if let Some(d) = self.drive.as_mut() {
-                    d.pings.gone(*link);
-                }
+                self.drive.as_mut().expect(IN).pings.gone(*link);
             }
             NodeIn::Frame { link, bytes } => {
                 self.links.frame(*link, bytes, out);
@@ -732,36 +707,14 @@ impl Node {
                 self.deadlines(out);
                 self.fresh_deadlines();
                 self.lapse_writer(out);
-                if let Some(d) = self.drive.as_mut() {
-                    d.tick(self.now);
-                }
+                self.drive.as_mut().expect(IN).tick(self.now);
                 self.pings(out);
             }
             NodeIn::Back { group, first, entries, .. } => {
-                let d = self
-                    .drive
-                    .as_mut()
-                    .expect("kernel: a read-back under Outside is the caller's fault (spec/SHELL.md 2.6)");
-                d.back((group.resource, group.group), *first, entries);
+                self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
             }
-            NodeIn::Durable { chain } => self
-                .drive
-                .as_mut()
-                .expect("kernel: a durable mark under Outside is the caller's fault (spec/SHELL.md 2.6)")
-                .durable(*chain),
-            NodeIn::Boot { first, last, end, rows } => self
-                .drive
-                .as_mut()
-                .expect("kernel: a boot's piece under Outside is the caller's fault (spec/SHELL.md 2.6)")
-                .boot(*first, *last, *end, rows),
-            NodeIn::Raft { resource, group, fact } => {
-                assert!(
-                    self.drive.is_none(),
-                    "kernel: a Raft fact under Inside is the caller's fault: Node drives its own Raft (spec/SHELL.md \
-                     2.6)"
-                );
-                self.fact(resource, *group, fact, out);
-            }
+            NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
+            NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
@@ -772,22 +725,21 @@ impl Node {
         self.seal(clock, out);
         self.settle(clock, out);
         self.flush(out);
-        if let Some(d) = self.drive.as_mut() {
-            for (link, _) in &out.frames {
-                if self.links.role(*link) == Some(wire::link::Role::Member) {
-                    d.pings.went(*link, self.now);
-                }
+        let d = self.drive.as_mut().expect(IN);
+        for (link, _) in &out.frames {
+            if self.links.role(*link) == Some(wire::link::Role::Member) {
+                d.pings.went(*link, self.now);
             }
-            for (link, _) in &out.closed {
-                d.pings.gone(*link);
-            }
+        }
+        for (link, _) in &out.closed {
+            d.pings.gone(*link);
         }
         self.relays.ended(&self.links);
         self.wake(take, out);
     }
 
-    /// A Raft fact into its group (server/DESIGN.md 2.5, "Raft facts into
-    /// groups").
+    /// What a copy said, as a fact into its group (server/DESIGN.md 2.5,
+    /// "Raft facts into groups").
     fn fact(&mut self, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
         self.fact_marked(id, group, fact, None, out);
     }
@@ -803,26 +755,9 @@ impl Node {
         mark: Option<wire::batch::Checked>,
         out: &mut NodeOut,
     ) {
-        let number = *self
-            .ids
-            .get(id)
-            .expect("kernel: a Raft fact for a resource not open is the caller's fault (server/DESIGN.md 2.5)");
-        assert!(
-            group < 2,
-            "kernel: a Raft fact for group {group}; a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
-        );
-        if let Fact::Dropped { target: Some(t), .. } = fact {
-            assert!(
-                ix(*t) < self.cluster.len(),
-                "kernel: a Dropped whose target {t} is past the cluster's list is the caller's fault"
-            );
-        }
-        if let Fact::Leader { leader: Some(l), .. } = fact {
-            assert!(
-                ix(*l) < self.cluster.len(),
-                "kernel: a leader fact naming server {l}, past the cluster's list, is the caller's fault"
-            );
-        }
+        // The drive holds copies of open resources alone, and closes them
+        // with their resource.
+        let number = *self.ids.get(id).expect("kernel: a copy's word names an open resource");
         let me = self.me;
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = &mut r.groups[ix(u32::from(group))];
@@ -851,7 +786,6 @@ impl Node {
                 h.waits = false;
                 h.leader = Some(me);
                 h.target = None;
-                h.raft_term = h.raft_term.max(Some(term));
                 self.leads.push(Lead { resource: number, group, gained: true, term });
             }
             Fact::Lost => {
@@ -871,15 +805,7 @@ impl Node {
             }
             Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
             Fact::Read { .. } => {}
-            Fact::Leader { term, leader } => {
-                assert!(
-                    h.raft_term.is_none_or(|t| term >= t),
-                    "kernel: a leader fact whose term {term} is below the group's last, {:?}, is the caller's fault: \
-                     Raft's term never falls (server/DESIGN.md 2.5)",
-                    h.raft_term
-                );
-                h.raft_term = Some(term);
-                h.heard = true;
+            Fact::Leader { leader } => {
                 // While this copy leads it stays the leader known until its
                 // `Lost`; Raft's word is who leads next, the later word of
                 // it and a `Dropped`'s target, none when it names this
@@ -915,16 +841,10 @@ impl Node {
         }
     }
 
-    /// The time a batch sealed now is stamped with. Under `Inside`, the
-    /// leader's writer time (`kernel/src/time.rs`); under `Outside`, the
-    /// world's, as the tick gave it. Read before the drive is taken out of
-    /// Node, whose presence says which.
+    /// The time a batch sealed now is stamped with: the leader's writer
+    /// time (`kernel/src/time.rs`).
     fn writer_clock(&mut self) -> u64 {
-        if self.drive.is_some() {
-            self.readings.median(self.wall, self.now)
-        } else {
-            self.wall
-        }
+        self.readings.median(self.wall, self.now)
     }
 
     /// At the step's end, each group this copy leads whose sealed batch
@@ -958,11 +878,10 @@ impl Node {
     /// spec/SHELL.md 2.6, "Before H4c's switch"): the door said an item
     /// does not fit what is left of group `group`'s open batch, which holds
     /// records ([`crate::Effects::full`]). The group seals it now, and the
-    /// batch goes to Raft. Under `Inside` it takes its place in the same
-    /// step: the copy takes the proposal, and what the copy says of it, its
-    /// `Appended` or its `Dropped`, is stepped at once, as the step's end
-    /// steps it, so the group may seal again. Under `Outside` the batch
-    /// goes out with the step's proposals, and its place comes later.
+    /// batch goes to Raft and takes its place in the same step: the copy
+    /// takes the proposal, and what the copy says of it, its `Appended` or
+    /// its `Dropped`, is stepped at once, as the step's end steps it, so
+    /// the group may seal again.
     ///
     /// # Panics
     /// When the group leads in no term, its batch before waits, or its
@@ -982,10 +901,7 @@ impl Node {
         let next = Vec::with_capacity(self.fx.batch.len());
         let batch = core::mem::replace(&mut self.fx.batch, next);
         h.waits = true;
-        let Some(mut d) = self.drive.take() else {
-            out.proposals.push((key.0, key.1, batch));
-            return;
-        };
+        let mut d = self.drive.take().expect(IN);
         let before = d.said.len();
         d.propose(key, batch);
         // What the copy said of it, stepped with the drive out, as the
@@ -1001,19 +917,19 @@ impl Node {
         d.heard = said;
         self.drive = Some(d);
         let waits = self.resources[&number].groups[ix(u32::from(group))].waits;
-        assert!(!waits, "kernel: under Inside a batch proposed takes its place, or is dropped, in the same step");
+        assert!(!waits, "kernel: a batch proposed takes its place, or is dropped, in the same step");
     }
 
-    /// Under `Inside`, the step's end before the frames go: the batches
-    /// sealed and the read indexes asked go into their copies, and what
-    /// the copies say comes back as `Outside`'s facts, until none is left;
+    /// The step's end before the frames go: the batches sealed and the
+    /// read indexes asked go into their copies, and what the copies say
+    /// comes back as the door's facts, until none is left;
     /// then their messages go to their members' links, and their rows out
     /// (spec/SHELL.md 2.6, as built at H4b). The seals in its loop are
     /// stamped with `clock`, the step's writer time, read while the drive
     /// was in Node: with the drive out, Node would read its own wall clock
     /// and not the median (`writer-time.2`).
     fn settle(&mut self, clock: u64, out: &mut NodeOut) {
-        let Some(mut d) = self.drive.take() else { return };
+        let mut d = self.drive.take().expect(IN);
         #[cfg(feature = "tally")]
         d.sample_begin();
         loop {
@@ -1059,7 +975,7 @@ impl Node {
         self.drive = Some(d);
     }
 
-    /// What a copy said, stepped as `Outside`'s fact.
+    /// What a copy said, stepped as the door's fact.
     fn said(&mut self, resource: &[u8; 16], group: u16, s: &Said, out: &mut NodeOut) {
         let entry = crate::consensus::Owned::entry;
         let tail = crate::consensus::Owned::tail;
@@ -1069,20 +985,20 @@ impl Node {
             }
             Said::Committed { index } => self.fact(resource, group, &Fact::Committed { index: *index }, out),
             Said::Apply(e) => {
-                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, e.mark(), out);
+                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e) }, e.mark(), out);
             }
             Said::Gained { term, tail: t } => {
                 let t = tail(t);
-                self.fact(resource, group, &Fact::Gained { term: *term, tail: &t, first: 0 }, out);
+                self.fact(resource, group, &Fact::Gained { term: *term, tail: &t }, out);
             }
             Said::Lost => self.fact(resource, group, &Fact::Lost, out),
             Said::Dropped { target, tail: t } => {
                 let t = tail(t);
-                self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t, first: 0 }, out);
+                self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
-            Said::Leader { term, leader } => {
-                self.fact(resource, group, &Fact::Leader { term: *term, leader: *leader }, out);
+            Said::Leader { leader, .. } => {
+                self.fact(resource, group, &Fact::Leader { leader: *leader }, out);
             }
             Said::Read { index, point } => {
                 self.fact(resource, group, &Fact::Read { index: *index, point: *point }, out);
@@ -1090,12 +1006,9 @@ impl Node {
         }
     }
 
-    /// Under `Inside`, the clocks the last frame's `PING`s read, each
-    /// kept with the steady time it came (`writer-time.1`).
+    /// The clocks the last frame's `PING`s read, each kept with the
+    /// steady time it came (`writer-time.1`).
     fn clocks_in(&mut self) {
-        if self.drive.is_none() {
-            return;
-        }
         for &(member, clock) in self.links.pings() {
             if let Some(n) = (0u32..).zip(&self.cluster).find(|(_, s)| s.id == member).map(|(n, _)| n) {
                 self.readings.came(n, clock, self.now);
@@ -1103,12 +1016,11 @@ impl Node {
         }
     }
 
-    /// Under `Inside`, at a tick, a `PING` to each member whose link is due
-    /// one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
+    /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
     /// wall clock: while a group is here, or always with
     /// [`crate::Dials::ping_idle`].
     fn pings(&mut self, out: &mut NodeOut) {
-        let Some(d) = self.drive.as_mut() else { return };
+        let d = self.drive.as_mut().expect(IN);
         if !d.any() && !d.dials().ping_idle {
             return;
         }
@@ -1129,11 +1041,11 @@ impl Node {
         }
     }
 
-    /// Under `Inside`, a member's link that came up gets a `PING` at once,
+    /// A member's link that came up gets a `PING` at once,
     /// its first frame after `HELLO`, carrying this server's wall clock
     /// (`link-pings.1`; spec/SHELL.md 2.6, "H4b's review fixes").
     fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
-        let Some(d) = self.drive.as_mut() else { return };
+        let d = self.drive.as_mut().expect(IN);
         let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
         if member && d.pings.up(link, self.now) {
             let mut msg = Vec::new();
@@ -1143,12 +1055,12 @@ impl Node {
         }
     }
 
-    /// Under `Inside`, the Raft verbs the last frame brought from a member,
+    /// The Raft verbs the last frame brought from a member,
     /// each into its copy. One for a resource not open here, or a group
     /// past 1, is dropped: a peer may open a resource first (spec/SHELL.md
     /// 2.6, as built at H4b).
     fn verbs_in(&mut self) {
-        let Some(d) = self.drive.as_mut() else { return };
+        let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
         for (verb, flags, body) in self.links.verbs() {
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
@@ -1239,35 +1151,34 @@ impl Node {
         &self.faults
     }
 
-    /// Under `Inside`, the links the pings keep, in order: a view, for
-    /// tests.
+    /// The links the pings keep, in order: a view, for tests.
     #[must_use]
     pub fn ping_links(&self) -> Vec<u32> {
-        self.drive.as_ref().map(|d| d.pings.kept().collect()).unwrap_or_default()
+        self.drive.as_ref().expect(IN).pings.kept().collect()
     }
 
-    /// Under `Inside`, the first index a group's copy holds whole and its
-    /// last, by the resource's number. A view, for tests.
+    /// The first index a group's copy holds whole and its last, by the
+    /// resource's number. A view, for tests.
     #[must_use]
     pub fn kept(&self, resource: u64, group: u16) -> Option<(u64, u64)> {
         let id = self.resources.get(&resource)?.id;
-        self.drive.as_ref()?.kept((id, group))
+        self.drive.as_ref().expect(IN).kept((id, group))
     }
 
-    /// Under `Inside`, a group's copy as its Raft and Node know it, by the
-    /// resource's number. A view, for tests and the world's monitors
-    /// (spec/SHELL.md 5.1, "As built at H4c").
+    /// A group's copy as its Raft and Node know it, by the resource's
+    /// number. A view, for tests and the world's monitors (spec/SHELL.md
+    /// 5.1, "As built at H4c").
     #[must_use]
     pub fn copy(&self, resource: u64, group: u16) -> Option<crate::consensus::CopyView> {
         let id = self.resources.get(&resource)?.id;
-        self.drive.as_ref()?.view((id, group))
+        self.drive.as_ref().expect(IN).view((id, group))
     }
 
-    /// Under `Inside`, every copy up, by its group's resource id and
-    /// number, in that order, each as [`Node::copy`] gives it. A view, for
-    /// tests and replays (spec/SHELL.md 5.1, as built at H4c).
+    /// Every copy up, by its group's resource id and number, in that
+    /// order, each as [`Node::copy`] gives it. A view, for tests and
+    /// replays (spec/SHELL.md 5.1, as built at H4c).
     pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
-        self.drive.iter().flat_map(|d| d.views())
+        self.drive.as_ref().expect(IN).views()
     }
 
     /// A group of an open resource, by the resource's number. A view, for
@@ -1278,7 +1189,7 @@ impl Node {
         r.groups.get(ix(u32::from(group))).map(|h| (&h.g, &r.chunks))
     }
 
-    /// The room of Node's buffers that go round under `Inside`, when the
+    /// The room of Node's buffers that go round, when the
     /// tally is built, for CP1's check with whole batches through Raft
     /// (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's switch"), in
     /// three sums: the groups' (each but its open batch's, whose buffer
@@ -1310,16 +1221,16 @@ impl Node {
             + cap(&fx.ends)
             + cap(&fx.results)
             + cap(&fx.judged);
-        (groups, big, own + self.drive.as_ref().map_or(0, Drive::room))
+        (groups, big, own + self.drive.as_ref().expect(IN).room())
     }
 
-    /// The settles under `Inside` that ended with less room in the drive's
+    /// The settles that ended with less room in the drive's
     /// lists than they began with: a list let go and made again
     /// (`tests/alloc.rs`'s check through Raft). With the tally built.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn fell(&self) -> u64 {
-        self.drive.as_ref().map_or(0, |d| d.fell)
+        self.drive.as_ref().expect(IN).fell
     }
 }
 
@@ -1356,8 +1267,6 @@ pub(crate) fn made(id: [u8; 16], group: u16) -> Held {
         made: false,
         leader: None,
         target: None,
-        heard: false,
-        raft_term: None,
         loads: None,
         loaded: false,
     }
@@ -1378,7 +1287,6 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
             wire::tape::put_chains(&mut rows, chains);
             tape.put(&Event::Back { group: *group, first: *first, count: wire::num::len64(entries), rows: &rows });
         }
-        NodeIn::Raft { resource, group, fact } => tape.fact(TapeGroup { resource: *resource, group: *group }, fact),
         // `input-recorder.6`: a call over the line is recorded like a
         // frame. Off, it is not recorded.
         NodeIn::Line(call) => rule!("input-recorder.6", {

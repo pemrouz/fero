@@ -177,7 +177,7 @@ A kernel fault panics with its rule id in the text (the kernel page 2.4). By 2.1
 | The clients' ends | the client harness's history lines (the client page 5.2) | none: no slice-1 rule records a client |
 | The seed | the seed line (the server page 2.1) | none. *Changed by the shell's page* (spec/SHELL.md 2.9, "As built at H7"): what each life's Node was made with, `node-<E>` in its folder (SHAPES 6.1), since a life's `NodeOpts.seed` is random bytes and its cluster and dials come from its start |
 
-One reader reads both; a real dir is a trace as it stands. 1a's tapes hold kind 18 where 1b's hold member frames (7.1 item 2).
+One reader reads both; a real dir is a trace as it stands. 1a's tapes hold kind 18 where 1b's hold member frames (7.1 item 2). *Since H4c's step 4* (spec/SHELL.md 5.1) the reader reads 1b's form alone: kind 18 is a kind it does not know.
 
 **The simulator's trace hash is a view of the trace.** Today it is an FNV-1a hash over every step's events, never stored *(checked: crates/sim/src/trace.rs, exec.rs)*; the leader-path and P2 worlds keep theirs (no Node; the kernel page's gates 5, 6, and its pick 26 stands). The full-stack seed line prints one hash over the executive's trace, then each server's tapes and stand-in journal, then each client's history, in endpoint order. So TEST-02's "same bytes" is "same hash", and a mismatch is found by comparing kept traces event by event. A trace is kept for a red seed or with `--keep`, else hashed and dropped.
 
@@ -450,7 +450,7 @@ All are slice 1 in the ledger *(checked)*. Rust sites use `rule!` (the kernel pa
 |---|---|---|---|
 | `input-recorder.1` | `kernel/src/node.rs`: `step`'s first act | value: the input put on the tape after the step | 1a |
 | `input-recorder.2` | `kernel/src/tape.rs`: a frame's event | value: the frame put on as two events, its header, then its messages | 1a; 1b adds the split-socket test |
-| `input-recorder.3` | `kernel/src/tape.rs`: a Raft fact's entries (1a); since S3f, a log read's entry, kind 21 (1a); a frame's batches (1b) | value: the bytes whole | 1a |
+| `input-recorder.3` | `kernel/src/tape.rs`: a Raft fact's entries (1a, gone with kind 18 at H4c's step 4); since S3f, a log read's entry, kind 21 (1a); a frame's batches (1b) | value: the bytes whole | 1a |
 | `input-recorder.6` | `kernel/src/node.rs`: `step`'s record of a `NodeIn::Line` | block: the call not recorded | 1a |
 | `input-recorder.5` | the catch at the kernel thread's top, in `io` (2.5; spec/SHELL.md 2.9) | block: the process stops with no write | 1b. In 1a it is held by 2.1's order and the caller's buffer, and checked by the fault table (5.2) |
 
@@ -473,7 +473,7 @@ The configurations, `still` among them, are the server page's one table (its 5.1
 
 | Monitor | Checks | When | Catches |
 |---|---|---|---|
-| `tape-read` | every tape and stand-in journal reads strictly: the header; each event, with nothing after its body; each frame event one whole frame by SHAPES 7.1's length; a kind 18's entries only as a pointer; each pointer naming rows the journal holds, in 1a written before its event | every seed | `input-recorder.2`, `.3` |
+| `tape-read` | every tape and stand-in journal reads strictly: the header; each event, with nothing after its body; each frame event one whole frame by SHAPES 7.1's length; a kind 18's entries only as a pointer (until kind 18 retired at H4c); each pointer naming rows the journal holds, in 1a written before its event | every seed | `input-recorder.2`, `.3` |
 | `tape-calls` | per server, the line calls the world's `Line` made, by number and in order, equal the tape's call events | every seed | `input-recorder.6` |
 | `replay` | each server tape replays `same` (2.7; as built at R5, on every seed of gate 16) | every seed of the 1,000-seed reading; a shard in the loop | `input-recorder.1` at a fault; `.6` for a call that changes the kernel |
 | `same-bytes` | TEST-02: two processes, and A, B, A (2.9) | gate 16's 200 seeds; the whole reading nightly | `world.2`, `world.5`, state left between seeds |
@@ -551,6 +551,8 @@ What they read:
 
 **As built at S3c**: the leader known (fact code 8, 2.2) is a row like the other facts: a Node steps on it, and the tape after its header must be `tape-raft-leader.txt`'s bytes, byte for byte.
 
+**As built at H4c's step 4** (spec/SHELL.md 5.1, "H4c's step 4 is built"): kind 18 is gone, and with it the 11 `tape-raft-*` rows and their files (`tape-raft-leader.txt` among them) and the fault table's row of a fact on a resource not open, which the golden calls that name one still hold. A row's Node is one server of a cluster of three, its Raft driven by the other two through the tests' harness (`tests/common/inside.rs`). The planted row becomes a restore's piece that applies the bad batch, in a life begun on a journal, and the tape's last event is that piece (kind 6). The digest rows fold rows, read-backs and restores as the tape does, and read a batch as its entry row.
+
 **As built at S3f**, on R1b's kind 21 (2.2): the four `tape-log-*` golden files are rows of their own (`a_log_read_goes_on_the_tape_as_its_golden_file`): `tape-log-from`, a cut of two slots; `tape-log-from-uncut`, a cut of none; `tape-log-past`, an entry by its pointer alone; and `tape-log-past-empty`, Raft's own entry, count 0 and chain number 0 though the read gave 99. A new Node holds no feed, so it passes each over after its record, and the tape after its header must be the file's bytes, byte for byte, with no panic. With `input-recorder.3` off in a copy of the test binary the row fails, on `tape-log-past` alone (RP3 at its second site). A cut whose slots repeat, fall or pass 4,095 panics before its record and leaves nothing on the tape (`a_log_cut_out_of_order_panics_before_its_record`). In `wire`, R1b's 13 golden files, `tape-log-*` and `bad-tape-log-*`, hold the strict read of both forms and each refusal.
 
 ### 5.3 Planted mistakes, fixed now
@@ -561,7 +563,7 @@ A plant counts only on a seed that is green with no plant.
 |---|---|---|
 | RP1 | `input-recorder.1` off: an input recorded after the step | the fault table; the fault seed's replay does not fault |
 | RP2 | `.2` off: a frame recorded in chunks | `tape-read`; RC2 (two events for one input) |
-| RP3 | `.3` off: bulk bytes copied whole | `tape-read`: a kind 18 event whose entries are not one pointer; RC1 on `still` |
+| RP3 | `.3` off: bulk bytes copied whole | `tape-read`: a kind 18 event whose entries are not one pointer (until kind 18 retired at H4c; then the kernel's rows of its two other sites, a log read's entry and a member frame's batches); RC1 on `still` |
 | RP4 | `.6` off: a crossing not recorded | `tape-calls`; `replay` |
 | RP5 | `.5` off: a fault that stops before the last write | 1b: R11's test (the tape ends before the faulting input). 1a's twin in `world/`: the runner drops the tail; the trace replays with no fault |
 | RP6 | a clock read outside the one file: `Date.now()` in a fixture under `server/` | `clock-lint --selftest` |

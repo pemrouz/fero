@@ -91,6 +91,8 @@
 #[allow(dead_code)]
 mod common;
 
+use common::inside::{self, Peers, Raft};
+
 use core::panic::AssertUnwindSafe;
 use std::fs;
 use std::panic::catch_unwind;
@@ -98,7 +100,7 @@ use std::path::Path;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Consensus, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice,
+    resource_id, Consensus, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody,
     Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
@@ -109,6 +111,7 @@ use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::link::{put_hello, Hello, Role};
+use wire::raft::Kind;
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
@@ -139,7 +142,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: FRESH_MS,
     session_ms: SESSION_MS,
     election_ms: ELECTION_MS,
-    consensus: Consensus::Outside,
+    consensus: Consensus::Inside(inside::DIALS),
 };
 
 /// How long a fresh point waits, as the world gives it.
@@ -215,28 +218,64 @@ fn framed(messages: &[u8], version: u8) -> Vec<u8> {
     f
 }
 
-/// A Node, its tape and its effects.
+/// A Node, its tape and its effects, and the harness's peers.
 struct T {
     node: Node,
     tape: Tape,
     out: NodeOut,
+    peers: Peers,
+}
+
+impl Raft for T {
+    fn node(&self) -> &Node {
+        &self.node
+    }
+    fn out(&self) -> &NodeOut {
+        &self.out
+    }
+    fn peers(&mut self) -> &mut Peers {
+        &mut self.peers
+    }
+    fn input(&mut self, input: NodeIn<'_>) {
+        self.step(input);
+    }
 }
 
 impl T {
     fn new() -> T {
+        T::made(&OPTS)
+    }
+
+    /// A Node made with `opts`.
+    fn made(opts: &NodeOpts<'_>) -> T {
         start();
-        T { node: Node::new(&OPTS), tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1), out: NodeOut::default() }
+        let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
+        let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
+        T { node: Node::new(opts), tape, out: NodeOut::default(), peers }
     }
 
     /// Steps on one input and gives the links it closed.
     fn step(&mut self, i: NodeIn<'_>) -> Vec<(u32, u8)> {
+        if let NodeIn::LinkDown { link } = i {
+            self.peers.down(link);
+        }
         self.node.step(i, &mut self.tape, &mut self.out);
+        self.peers.saw(&self.out);
         self.out.closed.clone()
     }
 
+    /// A link comes up, and the links that closed: a member's link takes
+    /// the place of the harness's own for that member, whose close the
+    /// row does not see.
     fn up(&mut self, link: u32, role: Role, member: [u8; 16]) -> Vec<(u32, u8)> {
         let h = hello("shop", 1, role, member);
-        self.step(NodeIn::LinkUp { link, hello: &h })
+        let old = if role == Role::Member { self.peers.harness_link(member) } else { None };
+        let mut closed = self.step(NodeIn::LinkUp { link, hello: &h });
+        closed.retain(|c| Some(c.0) != old);
+        if role == Role::Member && !closed.iter().any(|c| c.0 == link) {
+            self.peers.linked(member, link);
+        }
+        closed
     }
 
     fn frame(&mut self, link: u32, bytes: &[u8]) -> Vec<(u32, u8)> {
@@ -913,15 +952,33 @@ impl T {
         self.out.line
     }
 
-    /// A Raft fact for group `g` of `NAME`, and what it sent.
-    fn fact(&mut self, g: u16, fact: Fact<'_>) -> Vec<Sent> {
-        self.step(NodeIn::Raft { resource: id(), group: g, fact });
+    /// Group `g` of `NAME`, as the harness names it.
+    fn key(g: u16) -> inside::Key {
+        (id(), g)
+    }
+
+    /// This copy leads group `g` in `term`, its own empty entry applied.
+    fn gain(&mut self, g: u16, term: u64) {
+        self.elect(T::key(g), term);
+    }
+
+    /// Every entry of group `g` committed and applied, as this copy leads
+    /// it: what the step that committed them sent.
+    fn commits(&mut self, g: u16) -> Vec<Sent> {
+        self.ack(T::key(g));
         self.sent()
     }
 
-    /// This copy leads group `g` in `term`, with no tail.
-    fn gain(&mut self, g: u16, term: u64) {
-        assert_eq!(self.fact(g, Fact::Gained { term, tail: &[], first: 0 }), []);
+    /// This copy of group `g` loses, to a peer's vote for a transfer in
+    /// the next term, no leader known: what that step sent.
+    fn lose(&mut self, g: u16) -> Vec<Sent> {
+        self.unseat(T::key(g));
+        self.sent()
+    }
+
+    /// `PEER` leads group `g` in term 1, as its heartbeat says.
+    fn peer_leads(&mut self, g: u16) {
+        self.heartbeat(T::key(g), 1, 1);
     }
 
     /// A client's link `link` comes up.
@@ -961,14 +1018,18 @@ impl T {
         buf
     }
 
-    /// The batches the last step proposed, each its group.
+    /// The batches the last step's journal rows hold, each its group: on a
+    /// leader, the batches it proposed, each a row of its own.
     fn proposed(&self) -> Vec<(u16, Vec<u8>)> {
         self.out
-            .proposals
+            .rows
             .iter()
-            .map(|(r, g, b)| {
-                assert_eq!(*r, id());
-                (*g, b.clone())
+            .filter_map(|r| match &r.body {
+                RowBody::Entry { batch, .. } if !batch.is_empty() => {
+                    assert_eq!(r.group.resource, id());
+                    Some((r.group.group, batch.clone()))
+                }
+                _ => None,
             })
             .collect()
     }
@@ -997,24 +1058,13 @@ impl T {
                             time: q.time_left,
                         }));
                     }
+                    // Its Raft's messages and its pings: the harness's.
+                    v if v == PING || wire::raft::is_raft(v) => {}
                     v => panic!("Node sent verb {v:#x}"),
                 }
             }
         }
         out
-    }
-
-    /// This copy leads group `g` in term 1, takes a write from client link
-    /// 9 and seals it, then a leader transfer to `PEER` drops the batch
-    /// and this copy loses: `PEER` is the leader known.
-    fn transfer(&mut self, g: u16) {
-        self.gain(g, 1);
-        self.client(9);
-        assert_eq!(self.send(9, &[w(0, g, 1).plain()]), []);
-        assert_eq!(self.proposed().len(), 1);
-        let moved = self.fact(g, Fact::Dropped { target: Some(1), tail: &[], first: 0 });
-        assert_eq!(moved, [a(9, 0, MOVED).to("peer:2").sent()]);
-        assert_eq!(self.fact(g, Fact::Lost), []);
     }
 }
 
@@ -1103,51 +1153,23 @@ fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
     let mut t = T::cluster();
     t.gain(0, 1);
     t.client(1);
-    // Judged here; its batch goes to Raft at the step's end.
+    // Judged here; its batch goes to Raft at the step's end, and takes its
+    // place there: a journal row of its own.
     assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
     let first = t.proposed();
     assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), [0]);
-    // A second write waits in the open batch while the first waits for
-    // its place.
+    // So a second write's batch goes at its own step's end, before the
+    // first commits.
     assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), []);
-    assert_eq!(t.proposed(), []);
-    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
-    assert_eq!(t.proposed().len(), 1, "the next batch goes once the last has its place");
-    // Each answer goes at its commit: field 12 for the check alone.
-    assert_eq!(t.fact(0, Fact::Committed { index: 1 }), [a(1, 0, DONE).version(1).hints(ME_0).sent()]);
-    assert_eq!(t.fact(0, Fact::Appended { index: 2, term: 1 }), []);
-    assert_eq!(t.fact(0, Fact::Committed { index: 2 }), [a(1, 1, DONE).version(2).sent()]);
+    assert_eq!(t.proposed().len(), 1, "the next batch goes, the last has its place");
+    // Each answer goes at its commit, here both at one: field 12 for the
+    // check alone.
+    let want = [a(1, 0, DONE).version(1).hints(ME_0).sent(), a(1, 1, DONE).version(2).sent()];
+    assert_eq!(t.commits(0), want);
     // The commit of a batch to a client gone sends nothing.
     assert_eq!(t.send(1, &[w(2, 0, 3)]), []);
     assert_eq!(t.step(NodeIn::LinkDown { link: 1 }), []);
-    assert_eq!(t.fact(0, Fact::Appended { index: 3, term: 1 }), []);
-    assert_eq!(t.fact(0, Fact::Committed { index: 3 }), []);
-    t.done();
-}
-
-/// The leader's seal at 1 MiB under `Outside` (`links.4`'s batch half;
-/// spec/SHELL.md 2.6, "Before H4c's switch"): three writes of 400 KiB in
-/// one frame seal the first two mid-step, the batch goes out with the
-/// step's proposals, and its place comes later. The third waits in the
-/// open batch, not sealed at the step's end while the batch before waits
-/// (an `Outside` group's sealed batch waits until `Appended`), and goes
-/// once the first has its place.
-#[test]
-fn n_route_a_leader_under_outside_seals_mid_step_and_the_next_batch_waits_for_the_place() {
-    let mut t = T::cluster();
-    t.gain(0, 1);
-    t.client(1);
-    let big = |ask, number| W { bytes: true, pad: 400 << 10, ..w(ask, 0, number).plain() };
-    assert_eq!(t.send(1, &[big(0, 1), big(1, 2), big(2, 3)]), []);
-    let first = t.proposed();
-    assert_eq!(first.len(), 1, "one batch, the other waits for the place of the first");
-    let mut keys = Keys::new();
-    let read = wire::batch::read(&first[0].1, &mut keys).unwrap();
-    assert_eq!((read.count(), first[0].1.len() <= 1 << 20), (2, true));
-    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
-    let next = t.proposed();
-    assert_eq!(next.len(), 1, "the third goes once the first has its place");
-    assert_eq!(wire::batch::read(&next[0].1, &mut keys).unwrap().count(), 1);
+    assert_eq!(t.commits(0), []);
     t.done();
 }
 
@@ -1163,8 +1185,7 @@ fn n_route_each_write_goes_to_the_group_its_slot_names() {
     for (g, batch) in t.proposed() {
         assert_eq!(&batch[4..20], &id(), "group {g}'s batch names the resource");
     }
-    assert_eq!(t.fact(1, Fact::Appended { index: 1, term: 1 }), []);
-    assert_eq!(t.fact(1, Fact::Committed { index: 1 }), [a(1, 0, DONE).version(1).hints([2, 2]).sent()]);
+    assert_eq!(t.commits(1), [a(1, 0, DONE).version(1).hints([2, 2]).sent()]);
     t.done();
 }
 
@@ -1184,12 +1205,11 @@ fn n_route_a_root_call_is_taken_and_a_bare_mark_goes_by_its_slot() {
     // Slot 2,048 is group 1's: no leader is known there.
     assert_eq!(t.send(1, &[call, mark(1, 7), mark(2, 2048)]), [a(1, 2, NO_LEADER).sent()]);
     assert_eq!(t.proposed().iter().map(|p| p.0).collect::<Vec<_>>(), [0]);
-    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
     // A bare mark's answer carries no version: it changes no row.
-    assert_eq!(t.fact(0, Fact::Committed { index: 1 }), [a(1, 1, DONE).sent()]);
+    assert_eq!(t.commits(0), [a(1, 1, DONE).sent()]);
     // Slot 2,047 is group 0's, judged here; slot 4,095 group 1's, whose
     // leader, `PEER`, is known: forwarded once.
-    t.leads(1, 1, Some(1));
+    t.peer_leads(1);
     t.member(2, PEER);
     let sent = t.send(1, &[W { stream: 6, ..mark(3, 2047) }, mark(4, 4095)]);
     assert_eq!(sent, [Sent::Q(Q { stream: 5 | 1 << 63, ..qq(2, 0, 1) })]);
@@ -1202,7 +1222,7 @@ fn n_route_a_root_call_is_taken_and_a_bare_mark_goes_by_its_slot() {
 #[test]
 fn n_relay_a_client_s_write_is_forwarded_once_and_its_answer_comes_back() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
@@ -1221,21 +1241,17 @@ fn n_relay_a_client_s_write_is_forwarded_once_and_its_answer_comes_back() {
 #[test]
 fn n_relay_a_moved_keeps_its_where_and_no_copy_goes_again() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
-    // `OTHER` leads now: the client hears where, and sends its next copy
-    // itself.
+    // `OTHER` leads now, says `PEER`: the client hears where, and sends
+    // its next copy itself. Raft's word stands: field 12 names `PEER`.
     let moved = t.messages(2, &answer_msg(0, MOVED, None, Some("other:3")));
-    assert_eq!(moved, [a(1, 7, MOVED).to("other:3").hints([1, 255]).sent()]);
-    // `OTHER` is the leader known: the next copy goes there once its link
-    // is up, and a `no-leader` from it goes back as it came.
-    t.member(3, OTHER);
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(3, 0, 1) })]);
-    assert_eq!(t.messages(3, &answer_msg(0, NO_LEADER, None, None)), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
-    // No leader is known now.
-    assert_eq!(t.send(1, &[W { copy: 2, ..w(9, 0, 1) }]), [a(1, 9, NO_LEADER).hints(NONE).sent()]);
+    assert_eq!(moved, [a(1, 7, MOVED).to("other:3").hints(PEER_0).sent()]);
+    // The entry is gone: no copy goes again, and a late answer goes
+    // nowhere.
+    assert_eq!(t.messages(2, &answer_msg(0, NO_LEADER, None, None)), []);
     t.done();
 }
 
@@ -1250,7 +1266,7 @@ fn qq(link: u32, n: u64, number: u64) -> Q {
 #[test]
 fn n_relay_a_deadline_answers_unknown() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.tick(5), []);
@@ -1269,7 +1285,7 @@ fn n_relay_a_deadline_answers_unknown() {
 #[test]
 fn n_relay_a_client_gone_ends_its_entries() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
@@ -1283,10 +1299,7 @@ impl T {
     /// A second Node of the same cluster: `PEER`, with `NAME` open as
     /// resource 1.
     fn peer() -> T {
-        start();
-        let opts = NodeOpts { member: PEER, seed: [6; 16], ..OPTS };
-        let tape = Tape::new(&Header { epoch: 1, member: PEER }, 1);
-        let mut t = T { node: Node::new(&opts), tape, out: NodeOut::default() };
+        let mut t = T::made(&NodeOpts { member: PEER, seed: [6; 16], ..OPTS });
         assert_eq!(t.open(NAME), 1);
         t
     }
@@ -1304,7 +1317,7 @@ impl T {
 fn n_relay_two_nodes_carry_a_write_and_its_answer_end_to_end() {
     // This server knows `PEER` leads group 0; `PEER` does.
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     let mut p = T::peer();
@@ -1318,8 +1331,7 @@ fn n_relay_two_nodes_carry_a_write_and_its_answer_end_to_end() {
     assert_eq!(p.proposed().len(), 1);
     // At its commit `PEER` answers on the member link, under this server's
     // ask number, with no field 12: the copy it took had no check.
-    assert_eq!(p.fact(0, Fact::Appended { index: 1, term: 1 }), []);
-    assert_eq!(p.fact(0, Fact::Committed { index: 1 }), [a(4, 0, DONE).version(1).sent()]);
+    assert_eq!(p.commits(0), [a(4, 0, DONE).version(1).sent()]);
     // That answer, in `PEER`'s own bytes, goes back to the client under
     // its ask number, with field 12.
     assert_eq!(t.frame(2, &p.frame_to(4)), []);
@@ -1336,7 +1348,8 @@ fn n_refuse_with_no_leader_known_at_once() {
     t.client(1);
     assert_eq!(t.send(1, &[w(0, 0, 1)]), [a(1, 0, NO_LEADER).hints(NONE).sent()]);
     // The leader known, with its member link down: `moved` to it.
-    t.transfer(1);
+    t.peer_leads(1);
+    t.step(NodeIn::LinkDown { link: inside::LINK + 1 });
     assert_eq!(t.send(1, &[w(1, 1, 1)]), [a(1, 1, MOVED).to("peer:2").hints([255, 0]).sent()]);
     t.done();
 }
@@ -1348,7 +1361,7 @@ fn n_refuse_a_relayed_copy_this_copy_does_not_lead() {
     // A member's copy is never forwarded again: `no-leader`, or `moved`
     // to the leader known.
     assert_eq!(t.send(2, &[w(0, 0, 1).plain()]), [a(2, 0, NO_LEADER).sent()]);
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(3, OTHER);
     assert_eq!(t.send(3, &[w(0, 0, 1).plain()]), [a(3, 0, MOVED).to("peer:2").sent()]);
     t.done();
@@ -1397,8 +1410,7 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     let asks = [W { bytes: true, stream: 6, ..w(0, 0, 1) }, W { field: Some("c"), stream: 7, ..w(1, 0, 1) }];
     assert_eq!(t.send(1, &asks), []);
     assert_eq!(t.proposed().len(), 1);
-    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
-    let sent = t.fact(0, Fact::Committed { index: 1 });
+    let sent = t.commits(0);
     assert_eq!(sent, [a(1, 0, DONE).version(1).hints(ME_0).sent(), a(1, 1, BAD_SHAPE_CODE).hints(ME_0).sent()]);
     // What slice 1 leaves out: `bad-shape` on a first send; on a resend,
     // and on a marked write's first send, no answer.
@@ -1412,24 +1424,27 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     t.done();
 }
 
+/// A loss answers `unknown`. A batch Raft drops past its dial of bytes
+/// not yet committed, with no transfer under way, answers `no-leader`. A
+/// write during a transfer is refused `moved` at the route, naming the
+/// target, so Raft drops no batch for one (the raft-door table's D11).
 #[test]
-fn n_refuse_a_loss_answers_unknown_and_a_drop_moved_or_no_leader() {
+fn n_refuse_a_loss_answers_unknown_and_a_drop_no_leader() {
     let mut t = T::cluster();
     t.gain(0, 1);
     t.client(1);
     assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
-    assert_eq!(t.fact(0, Fact::Lost), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
-    t.gain(0, 2);
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(1, 0, 1) }]), []);
+    assert_eq!(t.lose(0), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
+    t.done();
+    let mut t =
+        T::made(&NodeOpts { consensus: Consensus::Inside(kernel::Dials { uncommitted: 1, ..inside::DIALS }), ..OPTS });
+    assert_eq!(t.open(NAME), 1);
+    t.gain(0, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(1, 0, 1)]), []);
     assert_eq!(t.proposed().len(), 1);
-    let none = t.fact(0, Fact::Dropped { target: None, tail: &[], first: 0 });
-    assert_eq!(none, [a(1, 1, NO_LEADER).hints(ME_0).sent()]);
-    assert_eq!(t.send(1, &[W { copy: 2, ..w(2, 0, 1) }]), []);
-    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
-    assert_eq!(moved, [a(1, 2, MOVED).to("other:3").hints(ME_0).sent()]);
-    // `OTHER` leads once this copy loses.
-    assert_eq!(t.fact(0, Fact::Lost), []);
-    assert_eq!(t.send(1, &[W { copy: 3, ..w(3, 0, 1) }]), [a(1, 3, MOVED).to("other:3").hints([1, 255]).sent()]);
+    assert_eq!(t.send(1, &[W { stream: 6, ..w(2, 0, 1) }]), [a(1, 2, NO_LEADER).hints(ME_0).sent()]);
+    assert_eq!(t.proposed(), []);
     t.done();
 }
 
@@ -1463,17 +1478,17 @@ fn position(seq: u64) -> Vec<u8> {
 /// N7 (`main-wake.1`): a wake only once the main thread has taken.
 #[test]
 fn n_wake_once_the_main_thread_has_taken_since_the_last() {
+    // Under `Inside` an open holds both groups, applied at 0, in its step:
+    // its kind 10 wakes the main thread.
     let mut t = T::cluster();
-    assert!(!t.out.wake, "an open makes no item");
-    t.gain(0, 1);
-    assert!(t.out.wake, "a leadership item wakes the main thread");
+    assert!(t.out.wake, "the open's item wakes the main thread");
     t.tick(1);
     assert!(!t.out.wake, "no wake again before a take");
-    assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [3]);
+    assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [10]);
     assert_eq!(t.take(1 << 16), [], "nothing new");
     t.tick(2);
     assert!(!t.out.wake, "no item, no wake");
-    t.gain(1, 1);
+    assert_eq!(t.open("other"), 2);
     assert!(t.out.wake, "a take came since the last wake");
     t.done();
 }
@@ -1486,11 +1501,7 @@ fn applied() -> T {
     t.gain(1, 1);
     t.client(1);
     assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
-    let batch = t.proposed().remove(0).1;
-    t.fact(0, Fact::Appended { index: 1, term: 1 });
-    t.fact(0, Fact::Committed { index: 1 });
-    t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 1, data: &batch }, first: 1 });
-    t.fact(1, Fact::Committed { index: 0 });
+    t.commits(0);
     t
 }
 
@@ -1671,7 +1682,7 @@ fn n_wake_a_group_s_notices_past_the_room_are_told_in_parts() {
             })
             .collect();
         assert_eq!(t.send(1, &ws), []);
-        t.commit_all(2);
+        t.commit_all();
         t
     };
     let whole = items(&make().take(1 << 16));
@@ -1702,7 +1713,7 @@ fn n_wake_a_kind_8_item_past_the_room_is_told_in_parts() {
         let first: Vec<W> =
             (1..=12u64).map(|k| W { row: ROWS[usize::try_from(k - 1).unwrap()], ..w(k, 0, k + 1) }).collect();
         assert_eq!(t.send(1, &first), []);
-        t.commit_all(2);
+        t.commit_all();
         t.take(1 << 16);
         t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: false, fields: &[0] }));
         t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
@@ -1710,7 +1721,7 @@ fn n_wake_a_kind_8_item_past_the_room_is_told_in_parts() {
             .map(|k| W { row: ROWS[usize::try_from(k - 13).unwrap()], value: 7, ..w(k, 0, k + 1) })
             .collect();
         assert_eq!(t.send(1, &again), []);
-        t.commit_all(3);
+        t.commit_all();
         t
     };
     let whole = items(&make().take(1 << 16));
@@ -1741,10 +1752,10 @@ fn n_wake_only_a_first_item_is_cut_and_one_notice_too_big_is_the_caller_s_fault(
         let mut t = listening();
         let ws: Vec<W> = (1..=24u64).map(|k| W { row: ROWS[usize::from(k % 2 == 0)], ..w(k, 0, k + 1) }).collect();
         assert_eq!(t.send(1, &ws), []);
-        t.commit_all(2);
+        t.commit_all();
         assert_eq!(t.send(1, &[w(25, 1, 1)]), []);
-        t.commit_all(1);
-        assert_eq!(t.fact(1, Fact::Lost), []);
+        t.commit_all();
+        assert_eq!(t.lose(1), []);
         t
     };
     let whole = items(&make().take(1 << 16));
@@ -1772,7 +1783,7 @@ fn n_wake_only_a_first_item_is_cut_and_one_notice_too_big_is_the_caller_s_fault(
     // room of 200: the caller's fault, after its record.
     let mut t = listening();
     assert_eq!(t.send(1, &[W { bytes: true, pad: 300, ..w(1, 0, 2) }]), []);
-    t.commit_all(2);
+    t.commit_all();
     let mut buf = vec![0; 200];
     let (said, _) = fault(&mut t, NodeIn::Line(LineCall::Take(&mut buf)));
     assert!(said.contains("caller's fault") && said.contains("its first entry"), "{said}");
@@ -1824,10 +1835,7 @@ fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
     assert_eq!(t.out.line, 0);
     t.take(1 << 16);
     assert_eq!(t.send(1, &[W { value: 2, ..w(1, 0, 2) }]), []);
-    let batch = t.proposed().remove(0).1;
-    t.fact(0, Fact::Appended { index: 2, term: 1 });
-    t.fact(0, Fact::Committed { index: 2 });
-    t.fact(0, Fact::Apply { entry: Entry { index: 2, term: 1, data: &batch }, first: 2 });
+    t.commits(0);
     let mut two = Vec::new();
     put_value(&mut two, &Value::Int(2));
     // The row's first notice in the take has bit 2, and after its bytes
@@ -1859,9 +1867,9 @@ fn n_wake_a_row_s_first_notice_brings_its_bytes_before_and_listening_off_and_on_
     let g0 = group_bytes(0);
     // Row 0 is there as of the last take; row "s", row 1, is made.
     assert_eq!(t.send(1, &[W { value: 2, ..w(1, 0, 2) }, W { row: "s", value: 3, ..w(2, 0, 3) }]), []);
-    t.commit_all(2);
+    t.commit_all();
     assert_eq!(t.send(1, &[W { value: 4, ..w(3, 0, 4) }]), []);
-    t.commit_all(3);
+    t.commit_all();
     let b = Notice::BEFORE;
     let notices = [
         &g0[..],
@@ -1885,11 +1893,11 @@ fn n_wake_a_row_s_first_notice_brings_its_bytes_before_and_listening_off_and_on_
     t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
     let made = W { row: "t", value: 7, ..w(4, 0, 5) };
     assert_eq!(t.send(1, &[made, W { row: "s", value: 6, ..w(5, 0, 6) }, W { value: 5, ..w(6, 0, 7) }]), []);
-    t.commit_all(4);
+    t.commit_all();
     let again = [&g0[..], &[0, 1], &position(4), &int(4), &[1, 1], &position(3), &int(3), &[2, 0]].concat();
     assert_eq!(items(&t.take(1 << 16)), [(8, again)], "rows 0 to 2, each once, as the last take left them");
     assert_eq!(t.send(1, &[W { value: 8, ..w(7, 0, 8) }]), []);
-    t.commit_all(5);
+    t.commit_all();
     let notice = [&g0[..], &[b, 0], &position(8), &int(8), &int(5)].concat();
     assert_eq!(items(&t.take(1 << 16)), [(7, notice)], "notices again, from the rows as the kind 8 take left them");
     t.done();
@@ -1921,19 +1929,19 @@ fn parts_0() -> Vec<String> {
 }
 
 impl T {
-    /// Commits and applies, at index `index` and term 1, each batch the
-    /// last step proposed, one a group.
-    fn commit_all(&mut self, index: u64) {
-        self.apply_all(&self.proposed(), index);
+    /// Commits and applies each batch the last step proposed, as this
+    /// copy leads each group.
+    fn commit_all(&mut self) {
+        self.apply_all(&self.proposed());
     }
 
-    /// Commits and applies `batches`, each a group's, at index `index` and
-    /// term 1.
-    fn apply_all(&mut self, batches: &[(u16, Vec<u8>)], index: u64) {
-        for (g, batch) in batches {
-            self.fact(*g, Fact::Appended { index, term: 1 });
-            self.fact(*g, Fact::Committed { index });
-            self.fact(*g, Fact::Apply { entry: Entry { index, term: 1, data: batch }, first: index });
+    /// Commits and applies `batches`, each a group's, as this copy leads
+    /// each group: every entry of its group up to them.
+    fn apply_all(&mut self, batches: &[(u16, Vec<u8>)]) {
+        let mut groups: Vec<u16> = batches.iter().map(|b| b.0).collect();
+        groups.dedup();
+        for g in groups {
+            self.ack(T::key(g));
         }
     }
 
@@ -1964,7 +1972,7 @@ fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
     let at = |part: &str, row: &'static str, ask: u64| W { part: part.into(), row, stream: 5 + ask, ..w(ask, 0, 1) };
     let asks = [at(&p, "a", 0), at(&q, "r", 1), at(&p, "b", 2), at(&z, "r", 3), at(&p, "c", 4)];
     assert_eq!(t.send(1, &asks), []);
-    t.commit_all(1);
+    t.commit_all();
     // Before a take, no row was there yet.
     assert_eq!(t.read(3, &pass(0, &p)), [0, 0]);
     t.take(1 << 16);
@@ -2001,7 +2009,7 @@ fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
     // As of the last take: a row written, committed and applied since is
     // not in the pass until the next take.
     assert_eq!(t.send(1, &[at(&p, "d", 5)]), []);
-    t.commit_all(2);
+    t.commit_all();
     assert_eq!(t.read(3, &pass(0, &p)), [rows.concat(), vec![0, 0]].concat());
     t.take(1 << 16);
     let d = by_key(&mut t, &p, "d");
@@ -2027,7 +2035,7 @@ fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
     let at = |part: &str, row: &'static str, ask: u64| W { part: part.into(), row, stream: 5 + ask, ..w(ask, 0, 1) };
     let asks = [at(&p, "a", 0), at(&q, "r", 1), at(&p, "b", 2), at(&z, "r", 3)];
     assert_eq!(t.send(1, &asks), []);
-    t.commit_all(1);
+    t.commit_all();
     let count = |t: &mut T| wire::Reader::new(&t.read(4, &[])).varint().unwrap();
     let whole = |cursor: u64| {
         let mut b = Vec::new();
@@ -2067,7 +2075,7 @@ fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
     assert_eq!(t.pass_in(&whole(0), rows[0].len() + 5), []);
     // As of the last take: a row made since counts from the next take.
     assert_eq!(t.send(1, &[at(&q, "s", 4)]), []);
-    t.commit_all(2);
+    t.commit_all();
     assert_eq!(count(&mut t), 4);
     t.take(1 << 16);
     assert_eq!(count(&mut t), 5);
@@ -2079,7 +2087,7 @@ fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
     let before = [rows[0].clone(), rows[1].clone(), rows[2].clone(), s, rows[3].clone(), vec![0, 0]].concat();
     assert_eq!(whole_pass(&mut t), before);
     assert_eq!(t.send(1, &[W { value: 9, ..at(&p, "a", 5) }]), []);
-    t.commit_all(3);
+    t.commit_all();
     assert_eq!(whole_pass(&mut t), before, "row a was changed since the take, and reads as then");
     assert_eq!(count(&mut t), 5);
     t.take(1 << 16);
@@ -2115,7 +2123,7 @@ fn n_wake_a_marks_read_gives_a_name_part_s_streams_as_they_stand() {
     let name = H.to_le_bytes();
     let batches = t.proposed();
     assert_eq!(t.read(5, &name), [], "nothing committed yet");
-    t.apply_all(&batches, 1);
+    t.apply_all(&batches);
     let mut want = Vec::new();
     wire::num::put_u16(&mut want, wire::slot::slot_of(part(0).as_bytes(), 4095));
     wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 3);
@@ -2143,13 +2151,11 @@ fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     assert!(t.node.resource(NAME).is_none() && t.node.group(1, 0).is_none());
     assert_eq!(t.open(NAME), 3, "a number is never used again");
-    // A close of a resource not open, a listen to one, and a fact for
-    // one, are the caller's faults; the rows after this one hold the rest.
+    // A close of a resource not open and a listen to one are the
+    // caller's faults; the rows after this one hold the rest.
     for bad in [
         NodeIn::Line(LineCall::Close { resource: 1 }),
         NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }),
-        NodeIn::Raft { resource: [0; 16], group: 0, fact: Fact::Lost },
-        NodeIn::Raft { resource: id(), group: 2, fact: Fact::Lost },
     ] {
         let r = catch_unwind(AssertUnwindSafe(|| t.node.step(bad, &mut t.tape, &mut t.out)));
         assert!(r.is_err());
@@ -2169,10 +2175,8 @@ fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
 
 /// N-wake's caller's faults (S3's review, finding S6): a read of a
 /// resource not open, a read whose operands do not read, a read of no form
-/// from 1 to 5, a pass over a partition of more than one step, a
-/// marks read of a name part past 51 bits, and a
-/// `Dropped` whose target is past the cluster's list. Each panics after
-/// its record, the input whole as the step's one event. A read whose
+/// from 1 to 5, a pass over a partition of more than one step, and a
+/// marks read of a name part past 51 bits. Each panics after its record, the input whole as the step's one event. A read whose
 /// operands or form the tape's reader refuses leaves a tape that does not
 /// read: the line checks each call with that reader before the step, so
 /// only a caller past the line meets it (spec/RECORDER.md 7.2 item 4).
@@ -2206,18 +2210,6 @@ fn n_wake_the_caller_s_faults_panic_after_their_record() {
         assert_eq!(grew, want, "form {form}: the step's one event is the read, whole");
         assert_eq!(tape::read(&t.tape.buf).is_ok(), reads, "form {form}");
     }
-    let mut t = T::cluster();
-    let tail: &[Entry<'_>] = &[];
-    let dropped = Fact::Dropped { target: Some(3), tail, first: 0 };
-    let (said, grew) = fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: dropped });
-    assert!(said.contains("target 3 is past the cluster's list"), "{said}");
-    match wire::Reader::new(&grew).tape_event() {
-        Ok(tape::Event::Raft { group, fact, target, .. }) => {
-            assert_eq!((group.resource, group.group, fact, target), (id(), 0, tape::fact::DROPPED, 4));
-        }
-        e => panic!("the step's one event is {e:?}"),
-    }
-    t.done();
 }
 
 #[cfg(feature = "switch")]
@@ -2329,7 +2321,7 @@ fn big_write() -> Vec<u8> {
 /// 2 in those two steps.
 fn over_cap() -> (T, Vec<Vec<u8>>) {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     let small: Vec<W> = (0..128u64).map(|k| W { stream: 100 + k, ..w(k, 0, 1).plain() }).collect();
@@ -2381,7 +2373,7 @@ fn r19b_the_leader_keeps_the_member_link_up() {
 #[test]
 fn r19d_a_copy_at_the_cap_is_forwarded() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.frame(1, &framed(&big_write(), 1)), []);
@@ -2397,32 +2389,32 @@ fn r19d_a_copy_at_the_cap_is_forwarded() {
 #[test]
 fn r19c_a_relayed_answer_past_the_cap_goes_back_as_unknown() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
     // The leader's `moved` fills its frame to the cap with a long `where`.
     let moved = exactly(usize::try_from(frame::CAP).unwrap(), |len| answer_msg(0, MOVED, None, Some(&"x".repeat(len))));
-    // That `where` names no server, so no leader is known after it.
-    assert_eq!(t.messages(2, &moved), [a(1, 7, UNKNOWN).hints(NONE).sent()]);
+    // Raft's word stands: field 12 names `PEER`.
+    assert_eq!(t.messages(2, &moved), [a(1, 7, UNKNOWN).hints(PEER_0).sent()]);
     t.done();
 }
 
 /// Finding 2 of S3's review: a relayed `moved` that names this server
-/// before its `Gained` makes neither the refusal nor field 12 say it leads.
+/// before its `Gained` makes neither the refusal nor field 12 say it leads:
+/// Raft's word, `PEER`, stands.
 #[test]
 fn r21_a_relayed_moved_naming_this_server_names_no_leader_before_its_gain() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
     // `PEER` hands the group to this server, whose `Gained` has not come.
     let back = t.messages(2, &answer_msg(0, MOVED, None, Some("me:1")));
-    assert_eq!(back, [a(1, 7, MOVED).to("me:1").hints(NONE).sent()]);
-    // The client's next copy here: `no-leader`, and field 12 names no
-    // leader.
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
+    assert_eq!(back, [a(1, 7, MOVED).to("me:1").hints(PEER_0).sent()]);
+    // The client's next copy here goes to `PEER` again.
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(2, 1, 1) })]);
     // Its `Gained` comes: now the hint names this server.
     t.gain(0, 2);
     assert_eq!(t.send(1, &[W { kind: AskKind::Hint, ..w(9, 0, 1) }]), [a(1, 9, DONE).hints(ME_0).sent()]);
@@ -2435,7 +2427,7 @@ fn r21_a_relayed_moved_naming_this_server_names_no_leader_before_its_gain() {
 #[test]
 fn r20_a_deadline_made_before_the_first_tick_counts_from_it() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
@@ -2450,7 +2442,7 @@ fn r20_a_deadline_made_before_the_first_tick_counts_from_it() {
 #[test]
 fn r01_the_forwarded_copy_is_the_client_s_but_fields_1_3_and_4() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     let mut v = Vec::new();
@@ -2471,7 +2463,7 @@ fn r01_the_forwarded_copy_is_the_client_s_but_fields_1_3_and_4() {
 #[test]
 fn r02_a_close_drops_its_relays_with_no_answer() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.tick(1), []);
@@ -2486,7 +2478,7 @@ fn r02_a_close_drops_its_relays_with_no_answer() {
 #[test]
 fn r03_a_relayed_moved_after_a_gain_leaves_this_copy_the_leader_known() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
@@ -2499,7 +2491,7 @@ fn r03_a_relayed_moved_after_a_gain_leaves_this_copy_the_leader_known() {
 #[test]
 fn r04_an_answer_ends_only_the_entry_of_its_own_link() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.member(3, OTHER);
     t.client(1);
@@ -2530,7 +2522,7 @@ fn r05_slots_2047_and_2048_go_to_groups_0_and_1() {
 #[test]
 fn r06_a_relayed_wrong_cluster_goes_back_without_field_12() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
@@ -2557,12 +2549,11 @@ fn r08_an_apply_s_notice_wakes_the_main_thread() {
     t.take(1 << 16);
     assert_eq!(t.send(1, &[W { value: 2, ..w(1, 0, 2) }]), []);
     assert!(!t.out.wake);
-    let batch = t.proposed().remove(0).1;
-    t.fact(0, Fact::Appended { index: 2, term: 1 });
+    // Its row durable: not yet committed.
+    t.durable();
     assert!(!t.out.wake);
-    t.fact(0, Fact::Committed { index: 2 });
-    assert!(!t.out.wake);
-    t.fact(0, Fact::Apply { entry: Entry { index: 2, term: 1, data: &batch }, first: 2 });
+    // Committed and applied in one step.
+    t.commits(0);
     assert!(t.out.wake, "a notice made since the last take wakes the main thread");
     t.done();
 }
@@ -2570,11 +2561,12 @@ fn r08_an_apply_s_notice_wakes_the_main_thread() {
 #[test]
 fn r09_a_loss_queues_its_kind_3_item_with_the_term_it_led_in() {
     let mut t = T::cluster();
-    t.gain(0, 4);
+    t.gain(0, 1);
     t.take(1 << 16);
-    t.fact(0, Fact::Lost);
+    // The loss comes in term 2; its item names term 1.
+    t.lose(0);
     assert!(t.out.wake);
-    assert_eq!(items(&t.take(1 << 16)), [(3, [group_bytes(0), vec![0, 4]].concat())]);
+    assert_eq!(items(&t.take(1 << 16)), [(3, [group_bytes(0), vec![0, 1]].concat())]);
     t.done();
 }
 
@@ -2587,11 +2579,7 @@ fn both() -> T {
     assert_eq!(t.send(1, &[w(0, 0, 1), W { stream: 6, ..w(1, 1, 1) }]), []);
     let batches = t.proposed();
     assert_eq!(batches.iter().map(|b| b.0).collect::<Vec<_>>(), [0, 1]);
-    for (g, b) in &batches {
-        t.fact(*g, Fact::Appended { index: 1, term: 1 });
-        t.fact(*g, Fact::Committed { index: 1 });
-        t.fact(*g, Fact::Apply { entry: Entry { index: 1, term: 1, data: b }, first: 1 });
-    }
+    t.apply_all(&batches);
     t
 }
 
@@ -2630,31 +2618,10 @@ fn r11_a_read_that_just_fits_fills_its_buffer() {
 
 #[test]
 fn r13_a_resource_held_and_applied_alone_wakes_the_main_thread() {
+    // Under `Inside` the open holds both groups, applied at 0, in its step.
     let mut t = T::cluster();
-    t.fact(0, Fact::Committed { index: 0 });
-    assert!(!t.out.wake, "one group held");
-    t.fact(1, Fact::Committed { index: 0 });
     assert!(t.out.wake, "both groups held and applied");
     assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [10]);
-    t.done();
-}
-
-/// Finding 10 (a) of S3's review: a `Dropped` with no target after one
-/// with a target keeps the target, which the `Lost` then makes the leader
-/// known (server/DESIGN.md 2.5, "The leader known").
-#[test]
-fn r14_a_drop_naming_no_target_keeps_an_earlier_target() {
-    let mut t = T::cluster();
-    t.gain(0, 1);
-    t.client(1);
-    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
-    let moved = t.fact(0, Fact::Dropped { target: Some(1), tail: &[], first: 0 });
-    assert_eq!(moved, [a(1, 0, MOVED).to("peer:2").hints(ME_0).sent()]);
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(1, 0, 1) }]), []);
-    let none = t.fact(0, Fact::Dropped { target: None, tail: &[], first: 0 });
-    assert_eq!(none, [a(1, 1, NO_LEADER).hints(ME_0).sent()]);
-    assert_eq!(t.fact(0, Fact::Lost), []);
-    assert_eq!(t.send(1, &[W { copy: 2, ..w(2, 0, 1) }]), [a(1, 2, MOVED).to("peer:2").hints(PEER_0).sent()]);
     t.done();
 }
 
@@ -2679,29 +2646,13 @@ fn r15_answers_past_the_frame_cap_go_in_more_frames() {
 }
 
 #[test]
-fn r17_a_relayed_moved_to_no_server_of_the_cluster_leaves_no_leader_known() {
-    let mut t = T::cluster();
-    t.transfer(0);
-    t.member(2, PEER);
-    t.client(1);
-    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
-    let back = t.messages(2, &answer_msg(0, MOVED, None, Some("nowhere:9")));
-    assert_eq!(back, [a(1, 7, MOVED).to("nowhere:9").hints(NONE).sent()]);
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
-    t.done();
-}
-
-#[test]
 fn r18_a_listen_switches_both_groups() {
     let mut t = both();
     t.take(1 << 16);
     t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
     t.take(1 << 16);
     assert_eq!(t.send(1, &[W { value: 2, stream: 6, ..w(2, 1, 2) }]), []);
-    let b = t.proposed().remove(0).1;
-    t.fact(1, Fact::Appended { index: 2, term: 1 });
-    t.fact(1, Fact::Committed { index: 2 });
-    t.fact(1, Fact::Apply { entry: Entry { index: 2, term: 1, data: &b }, first: 2 });
+    t.commits(1);
     let mut two = Vec::new();
     put_value(&mut two, &Value::Int(2));
     let got = items(&t.take(1 << 16));
@@ -2720,9 +2671,15 @@ fn r18_a_listen_switches_both_groups() {
 // leader known", as built at S3c).
 
 impl T {
-    /// Raft's fact 8 for group `g`: `leader` leads in `term`, or none.
+    /// Raft's word for group `g`, its fact 8: server `leader` leads in
+    /// `term`, by its heartbeat, or none is known in `term`, by a peer's
+    /// vote for a transfer.
     fn leads(&mut self, g: u16, term: u64, leader: Option<u32>) {
-        assert_eq!(self.fact(g, Fact::Leader { term, leader }), []);
+        match leader {
+            Some(l) => self.heartbeat(T::key(g), term, l),
+            None => self.vote_in(T::key(g), term),
+        }
+        assert_eq!(self.view(T::key(g)).told, (term, leader));
     }
 }
 
@@ -2754,38 +2711,15 @@ fn r22_a_follower_forwards_to_the_leader_fact_8_names() {
 #[test]
 fn r23_fact_8_with_none_answers_no_leader() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     t.client(1);
-    // `PEER` was the leader known after the transfer; Raft now knows none.
+    // `PEER` was the leader known by its heartbeat; Raft now knows none.
     t.leads(0, 2, None);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [a(1, 7, NO_LEADER).hints(NONE).sent()]);
     // Raft's next word names `PEER` again.
     t.leads(0, 3, Some(1));
     assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(2, 0, 1) })]);
-    t.done();
-}
-
-#[test]
-fn r24_fact_8_naming_this_server() {
-    let mut t = T::cluster();
-    t.member(2, PEER);
-    t.client(1);
-    // Before its gain: refused `no-leader`, and field 12 names no leader.
-    t.leads(0, 1, Some(0));
-    assert_eq!(t.send(1, &[w(7, 0, 1)]), [a(1, 7, NO_LEADER).hints(NONE).sent()]);
-    // Its gain: the copy is judged here, and the hint names this server.
-    t.gain(0, 1);
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), []);
-    assert_eq!(t.proposed().len(), 1);
-    assert_eq!(t.send(1, &[hint(9)]), [a(1, 9, DONE).hints(ME_0).sent()]);
-    // While it leads, a word that `PEER` is next, then one naming this
-    // server: the later stands, so no one is next at the `Lost`.
-    t.leads(0, 1, Some(1));
-    t.leads(0, 1, Some(0));
-    assert_eq!(t.send(1, &[hint(10)]), [a(1, 10, DONE).hints(ME_0).sent()]);
-    assert_eq!(t.fact(0, Fact::Lost), [a(1, 8, UNKNOWN).hints(NONE).sent()]);
-    assert_eq!(t.send(1, &[W { copy: 2, ..w(11, 0, 1) }]), [a(1, 11, NO_LEADER).hints(NONE).sent()]);
     t.done();
 }
 
@@ -2824,75 +2758,18 @@ fn r26_a_follower_s_field_12_names_the_leader_fact_8_names() {
     t.done();
 }
 
+/// Raft's word of a later term while this copy leads: its lead ends in
+/// that step, and the leader the word names is the leader known.
 #[test]
-fn r27_while_this_copy_leads_fact_8_says_who_is_next() {
+fn r27_a_word_of_a_later_term_ends_the_lead_and_names_the_next() {
     let mut t = T::cluster();
     t.gain(0, 1);
     t.client(1);
-    // Raft names `PEER` while this copy leads: it leads on until its
-    // `Lost`, and then `PEER` is the leader known.
-    t.leads(0, 2, Some(1));
     assert_eq!(t.send(1, &[hint(0)]), [a(1, 0, DONE).hints(ME_0).sent()]);
-    assert_eq!(t.fact(0, Fact::Lost), []);
+    t.leads(0, 2, Some(1));
+    assert!(!t.view(T::key(0)).leads);
+    assert_eq!(items(&t.take(1 << 16)).iter().filter(|i| i.0 == 3).count(), 2, "the gain's item and the loss's");
     assert_eq!(t.send(1, &[hint(1)]), [a(1, 1, DONE).hints(PEER_0).sent()]);
-    // Leading again: a `Dropped`'s target, `OTHER`, then Raft's word of
-    // none, which wins: no leader known after the `Lost`.
-    t.gain(0, 3);
-    assert_eq!(t.send(1, &[w(2, 0, 1)]), []);
-    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
-    assert_eq!(moved, [a(1, 2, MOVED).to("other:3").hints(ME_0).sent()]);
-    t.leads(0, 4, None);
-    assert_eq!(t.fact(0, Fact::Lost), []);
-    assert_eq!(t.send(1, &[hint(3)]), [a(1, 3, DONE).hints(NONE).sent()]);
-    // Leading again: Raft's word of `PEER`, then a `Dropped`'s target,
-    // `OTHER`, which is later and wins.
-    t.gain(0, 5);
-    t.leads(0, 5, Some(1));
-    assert_eq!(t.send(1, &[W { copy: 1, ..w(4, 0, 1) }]), []);
-    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
-    assert_eq!(moved, [a(1, 4, MOVED).to("other:3").hints(ME_0).sent()]);
-    assert_eq!(t.fact(0, Fact::Lost), []);
-    assert_eq!(t.send(1, &[hint(5)]), [a(1, 5, DONE).hints([1, 255]).sent()]);
-    t.done();
-}
-
-#[test]
-fn r28_fact_8_s_faults_panic_after_their_record() {
-    // A leader past the cluster's list.
-    let mut t = T::cluster();
-    let past = Fact::Leader { term: 1, leader: Some(3) };
-    let (said, grew) = fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: past });
-    assert!(said.contains("naming server 3, past the cluster's list"), "{said}");
-    let mut want = Vec::new();
-    let g = tape::Group { resource: id(), group: 0 };
-    let none = tape::Pointer::from((0, 0));
-    let event = |term, target| tape::Event::Raft {
-        group: g,
-        fact: tape::fact::LEADER,
-        index: 0,
-        term,
-        target,
-        entries: none,
-        no_batch: &[],
-    };
-    tape::put_event(&mut want, &event(1, 4));
-    assert_eq!(grew, want, "the step's one event is the fact, whole");
-    t.done();
-    // A term below the last a gain or a fact 8 gave the group.
-    let mut t = T::cluster();
-    t.leads(0, 4, Some(1));
-    t.leads(0, 4, None);
-    let (said, grew) =
-        fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: Fact::Leader { term: 3, leader: None } });
-    assert!(said.contains("term 3 is below the group's last"), "{said}");
-    want.clear();
-    tape::put_event(&mut want, &event(3, 0));
-    assert_eq!(grew, want);
-    let mut t = T::cluster();
-    t.gain(1, 6);
-    let (said, _) =
-        fault(&mut t, NodeIn::Raft { resource: id(), group: 1, fact: Fact::Leader { term: 5, leader: Some(0) } });
-    assert!(said.contains("term 5 is below"), "{said}");
     t.done();
 }
 
@@ -2911,7 +2788,7 @@ fn r29_raft_s_word_outlasts_a_gain_and_a_loss() {
     t.leads(0, 1, Some(1));
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
     t.gain(0, 2);
-    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.lose(0), []);
     let back = t.messages(2, &answer_msg(0, MOVED, None, Some("other:3")));
     assert_eq!(back, [a(1, 7, MOVED).to("other:3").hints(NONE).sent()]);
     assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
@@ -2989,39 +2866,59 @@ fn end_msg(sub: u64) -> Vec<u8> {
 impl T {
     /// A Node with `dials`, `NAME` open as resource 1.
     fn dialed(dials: Dials) -> T {
-        start();
-        let node = Node::new(&NodeOpts { dials, ..OPTS });
-        let mut t = T { node, tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1), out: NodeOut::default() };
+        let mut t = T::made(&NodeOpts { dials, ..OPTS });
         assert_eq!(t.open(NAME), 1);
         t
     }
 
-    /// A Raft fact for group `g` of `NAME`, whatever it sent.
-    fn raft(&mut self, g: u16, fact: Fact<'_>) {
-        self.step(NodeIn::Raft { resource: id(), group: g, fact });
+    /// `NAME`, its rows written and marked durable, closed and opened
+    /// again in this life, as resource 2: its copies wait for the restore
+    /// the open asked of the journal, so neither group's fold is loaded
+    /// (spec/SHELL.md 2.6, "H4b's review fixes"). Under `Inside` this is
+    /// how a group's fold is not loaded: an open with no restore holds
+    /// both groups, applied at 0, in its step.
+    fn reopen(&mut self) {
+        self.durable();
+        self.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+        assert_eq!(self.open(NAME), 2);
+        assert_eq!(self.out.restores.len(), 1);
+    }
+
+    /// `NAME` led and its items taken, then reopened ([`T::reopen`]).
+    fn reopened() -> T {
+        let mut t = T::cluster();
+        t.gain(0, 1);
+        t.take(1 << 16);
+        t.reopen();
+        t
+    }
+
+    /// The journal's answer to the restore the last open asked: every row
+    /// handed out, in one piece.
+    fn restore(&mut self) {
+        let rows: Vec<Row> = self.peers.journal.values().cloned().collect();
+        let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+        self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     }
 
     /// Client link `link`'s write `n` to `[p, "r"]` of group 0, which this
-    /// copy leads in term 1, committed and applied at index `n`: its batch.
+    /// copy leads, committed and applied: its batch.
     fn commit(&mut self, link: u32, p: &str, n: u64) -> Vec<u8> {
-        self.commit_at(link, p, n, n)
+        self.commit_at(link, p, n)
     }
 
-    /// As [`T::commit`], the write number `number` in its stream, at
-    /// `index`.
-    fn commit_at(&mut self, link: u32, p: &str, number: u64, index: u64) -> Vec<u8> {
-        self.commit_w(link, &W { part: p.into(), ..w(number, 0, number).plain() }, index)
+    /// As [`T::commit`], the write number `number` in its stream.
+    fn commit_at(&mut self, link: u32, p: &str, number: u64) -> Vec<u8> {
+        self.commit_w(link, &W { part: p.into(), ..w(number, 0, number).plain() })
     }
 
-    /// As [`T::commit`], the write `w`, at `index`, in the group its
-    /// partition's slot names, which this copy leads in term 1.
-    fn commit_w(&mut self, link: u32, w: &W, index: u64) -> Vec<u8> {
+    /// As [`T::commit`], the write `w`, in the group its partition's slot
+    /// names, which this copy leads.
+    fn commit_w(&mut self, link: u32, w: &W) -> Vec<u8> {
         let g = u16::from(slot(&w.part) >= 2048);
         assert_eq!(self.frame(link, &framed(&w.bytes(), 1)), []);
         let batch = self.proposed().remove(0).1;
-        self.raft(g, Fact::Appended { index, term: 1 });
-        self.raft(g, Fact::Committed { index });
-        self.raft(g, Fact::Apply { entry: Entry { index, term: 1, data: &batch }, first: index });
+        self.ack(T::key(g));
         batch
     }
 
@@ -3112,20 +3009,24 @@ impl T {
 }
 
 /// N17 (`subscribe.4`'s Node half): a client's `SUB` before the group has
-/// applied what was committed at the open ends `retry`; then a picture,
-/// then each batch as a `DELTA` whose shared records sit in place under
-/// the frame's checksum, beside Node's own answer in one frame; an `END`
-/// stops them; a resource not open ends `retry`.
+/// applied what was committed at the open ends `retry` (under `Inside`, a
+/// reopen's before its restore); then a picture, then each batch as a
+/// `DELTA` whose shared records sit in place under the frame's checksum,
+/// beside Node's own answer in one frame; an `END` stops them; a resource
+/// not open ends `retry`.
 #[test]
 fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     let mut t = T::cluster();
     t.gain(0, 1);
+    t.reopen();
     t.client(3);
     let p = part(0);
-    // Before any entry is applied, the fold is not loaded. Off (N17), its
-    // picture goes.
+    // Before the restore, the fold is not loaded. Off (N17), its picture
+    // goes.
     t.frame(3, &framed(&whole(1, 0), 1));
     assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]], "a SUB before the fold is loaded ends retry");
+    t.restore();
+    t.gain(0, 2);
     t.commit(3, &p, 1);
     t.commit(3, &p, 2);
     // A hint and a `SUB` from sequence 1 in one frame: the hint's answer,
@@ -3134,20 +3035,20 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     both.extend(sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(slot(&p), 1)], None));
     t.frame(3, &framed(&both, 1));
     assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 2, seqs: vec![2] }]]);
-    // Each later batch, at its apply.
+    // Each later batch, at its apply, in one frame with the write's
+    // answer: the commit and the apply come in one step.
     t.commit(3, &p, 3);
-    assert_eq!(t.flows(3), [vec![F::Delta { sub: 2, seqs: vec![3] }]]);
+    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 2, seqs: vec![3] }]]);
     // From now: a picture of the one row, in one part.
     t.frame(3, &framed(&whole(4, 0), 1));
     assert_eq!(t.flows(3), [vec![F::Snap { sub: 4, rows: vec![p.clone()], last: true }]]);
     // An `END` stops them.
     t.frame(3, &framed(&[end_msg(2), end_msg(4)].concat(), 1));
     t.commit(3, &p, 4);
-    assert_eq!(t.flows(3), Vec::<Vec<F>>::new());
+    assert_eq!(t.flows(3), [vec![F::Answer]], "the write's answer alone");
     // A resource not open, and a group past the resource's two.
     // Group 1 is loaded, so a group 2 `SUB` sent to group 1 would get a
     // picture, not `retry`.
-    t.raft(1, Fact::Committed { index: 0 });
     let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
     t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
     assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: END_RETRY }, F::End { sub: 6, code: END_RETRY }]]);
@@ -3164,7 +3065,7 @@ fn n_flow_a_partition_s_picture_and_a_one_time_read() {
     let (p, q) = parts0();
     t.commit(3, &p, 1);
     // A stream's numbers are a slot's: `q`'s write is the first of its own.
-    t.commit_w(3, &W { part: q.clone(), stream: 7, ..w(2, 0, 1).plain() }, 2);
+    t.commit_w(3, &W { part: q.clone(), stream: 7, ..w(2, 0, 1).plain() });
     let a = sub_msg(1, id(), wire::flow::PARTITION, wire::flow::STATE, 0, &[], Some(&p));
     t.frame(3, &framed(&a, 1));
     assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![p.clone()], last: true }]]);
@@ -3183,7 +3084,6 @@ fn n_flow_a_partition_s_picture_and_a_one_time_read() {
 #[test]
 fn n_flow_links_down_closes_and_bytes_sent() {
     let mut t = T::cluster();
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(4);
     t.frame(4, &framed(&whole(1, 1), 1));
     let four = LinkId { no: 4, local: false };
@@ -3193,7 +3093,6 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     // The picture of group 1, empty, names its 2,048 slots: past a queue
     // cap of 64 bytes.
     let mut t = T::dialed(Dials { queue_cap: 64, ..DIALS });
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     let closed = t.frame(3, &framed(&whole(1, 1), 1));
     assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_BACKPRESSURE }]]);
@@ -3202,7 +3101,6 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     // A hint and a `SUB` in one frame: the answer's bytes and the header
     // are Node's, the picture's `flow`'s.
     let mut t = T::cluster();
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     t.frame(3, &framed(&[hint(10).bytes(), whole(1, 1)].concat(), 1));
     assert_eq!(t.out.frames.len(), 1);
@@ -3222,26 +3120,30 @@ fn n_flow_links_down_closes_and_bytes_sent() {
 
 /// A local reader (call 3): from now, each later batch as a kind 1 item,
 /// whole and in order, none for Raft's own empty entry; before the fold
-/// is loaded, `retry` as a kind 11 item; an `END` stops them; a call 3
-/// that does not read panics after its record.
+/// is loaded (a reopen's, before its restore), `retry` as a kind 11 item;
+/// an `END` stops them; a call 3 that does not read panics after its
+/// record.
 #[test]
 fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
     let mut t = T::cluster();
     t.gain(0, 1);
+    t.reopen();
     t.client(3);
     let p = part(0);
     t.call3(&reader(3, &[]));
     assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
+    t.restore();
+    t.gain(0, 2);
     t.commit(3, &p, 1);
     t.call3(&reader(3, &[]));
     let b2 = t.commit(3, &p, 2);
-    // Raft's own entry, empty.
-    t.raft(0, Fact::Committed { index: 3 });
-    t.raft(0, Fact::Apply { entry: Entry { index: 3, term: 1, data: &[] }, first: 0 });
-    let b4 = t.commit_at(3, &p, 3, 4);
+    // Raft's own entry, empty, at a gain in a later term.
+    t.lose(0);
+    t.gain(0, 4);
+    let b4 = t.commit_at(3, &p, 3);
     assert_eq!(t.local(), [(1, 3, b2), (1, 3, b4)]);
     t.call3(&end_msg(3));
-    t.commit_at(3, &p, 4, 5);
+    t.commit_at(3, &p, 4);
     assert_eq!(t.local(), []);
     // A body cut short, its length right: the caller's fault.
     let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 0, message: &[0x30, 0, 1, 0, 0, 0, 0x80] }));
@@ -3259,7 +3161,6 @@ fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
 #[test]
 fn n_flow_a_call_3_on_another_local_link_panics_after_its_record() {
     let mut t = T::cluster();
-    t.raft(0, Fact::Committed { index: 0 });
     let m = reader(3, &[]);
     let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 1, message: &m }));
     assert!(said.contains("not local link 0"), "{said}");
@@ -3275,7 +3176,6 @@ fn n_flow_a_call_3_on_another_local_link_panics_after_its_record() {
 #[test]
 fn n_flow_a_call_3_end_on_another_local_link_panics_after_its_record() {
     let mut t = T::cluster();
-    t.raft(0, Fact::Committed { index: 0 });
     let m = end_msg(3);
     let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 1, message: &m }));
     assert!(said.contains("not local link 0"), "{said}");
@@ -3319,34 +3219,34 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
     let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
     let s = slot(&p);
     t.call3(&reader(3, &[(s, 0)]));
-    let feed = |sub, next, owed| Feed { link: 0, sub, resource: 1, group: 0, to: 3, next, owed };
+    let feed = |sub, next, owed| Feed { link: 0, sub, resource: 1, group: 0, to: 4, next, owed };
     assert_eq!(t.feeds(), [feed(3, None, true)]);
-    t.log(3, LogRead::From { first: 1, cut: &[] });
-    assert_eq!(t.feeds(), [feed(3, Some(1), false)]);
-    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
+    t.log(3, LogRead::From { first: 2, cut: &[] });
     assert_eq!(t.feeds(), [feed(3, Some(2), false)]);
-    t.log(3, LogRead::Past { index: 2, batch: &b[1], chain: 2 });
+    t.log(3, LogRead::Past { index: 2, batch: &b[0], chain: 1 });
+    assert_eq!(t.feeds(), [feed(3, Some(3), false)]);
+    t.log(3, LogRead::Past { index: 3, batch: &b[1], chain: 2 });
     assert_eq!(t.feeds(), [], "every index below the ring fed, the reader joins it");
     assert_eq!(t.local(), [(1, 3, b[0].clone()), (1, 3, b[1].clone()), (1, 3, b[2].clone())]);
     // The log cut past the reader's place.
     t.call3(&reader(4, &[(s, 0)]));
-    t.log(4, LogRead::From { first: 2, cut: &[(s, 1)] });
+    t.log(4, LogRead::From { first: 3, cut: &[(s, 1)] });
     assert_eq!(t.feeds(), []);
     assert_eq!(t.local(), [(11, 4, vec![END_EXPIRED])]);
     // A `Past` past the next index.
     t.call3(&reader(5, &[(s, 0)]));
-    t.log(5, LogRead::From { first: 1, cut: &[] });
-    t.log(5, LogRead::Past { index: 2, batch: &b[1], chain: 2 });
+    t.log(5, LogRead::From { first: 2, cut: &[] });
+    t.log(5, LogRead::Past { index: 3, batch: &b[1], chain: 2 });
     assert_eq!(t.local(), [(11, 5, vec![END_RETRY])]);
     // A `Past` that does not read.
     t.call3(&reader(6, &[(s, 0)]));
-    t.log(6, LogRead::From { first: 1, cut: &[] });
-    t.log(6, LogRead::Past { index: 1, batch: &[1, 2, 3], chain: 9 });
+    t.log(6, LogRead::From { first: 2, cut: &[] });
+    t.log(6, LogRead::Past { index: 2, batch: &[1, 2, 3], chain: 9 });
     assert_eq!(t.local(), [(11, 6, vec![END_RETRY])]);
     let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
     assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: true }), "{f:?}");
     // A read for no feed.
-    t.log(9, LogRead::From { first: 1, cut: &[] });
+    t.log(9, LogRead::From { first: 2, cut: &[] });
     assert_eq!((t.feeds(), t.local()), (vec![], vec![]));
     t.done();
 }
@@ -3362,7 +3262,6 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
 #[test]
 fn n_flow_sent_shares_out_the_bytes_of_frames_over_steps() {
     let mut t = T::cluster();
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     let three = LinkId { no: 3, local: false };
     t.frame(3, &framed(&hint(10).bytes(), 1));
@@ -3402,9 +3301,10 @@ fn n_flow_two_links_get_their_deltas_in_one_step() {
     t.frame(3, &framed(&whole(1, 0), 1));
     t.frame(4, &framed(&whole(1, 0), 1));
     t.commit(3, &p, 2);
-    // The apply's step: one frame a link, both sealed in one flush.
+    // The apply's step: one frame a link, both sealed in one flush, link
+    // 3's with its write's answer, at the same commit.
     assert_eq!(t.flows(4), [vec![F::Delta { sub: 1, seqs: vec![2] }]]);
-    assert_eq!(t.flows(3), [vec![F::Delta { sub: 1, seqs: vec![2] }]]);
+    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 1, seqs: vec![2] }]]);
     t.done();
 }
 
@@ -3440,32 +3340,27 @@ fn n_flow_loaded_comes_after_its_apply_with_each_slot_s_sequence() {
     t.done();
 }
 
-/// A group is loaded at the first `Committed`'s index, though its commit
-/// runs ahead of its apply.
+/// Under `Inside` a group's fold is not loaded only while a reopen's
+/// restore runs: a `SUB` then ends `retry`. At the restore's last piece
+/// each copy commits what the journal held and applies it, and its fold
+/// is loaded: group 0's with its row, and group 1's, with nothing
+/// committed, at its commit of 0.
 #[test]
-fn n_flow_a_group_loads_though_its_commit_runs_ahead_of_its_apply() {
+fn n_flow_a_reopened_group_loads_once_its_restore_is_applied() {
     let mut t = T::cluster();
+    t.gain(0, 1);
     t.client(3);
-    t.raft(1, Fact::Committed { index: 1 });
-    t.raft(1, Fact::Committed { index: 2 });
-    t.raft(1, Fact::Apply { entry: Entry { index: 1, term: 1, data: &[] }, first: 0 });
-    t.frame(3, &framed(&whole(1, 1), 1));
-    assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![], last: true }]]);
-    t.done();
-}
-
-/// A group with nothing committed is loaded at its first `Committed
-/// { index: 0 }`, with nothing to apply: a `SUB` before it ends `retry`,
-/// and one after it gets its picture.
-#[test]
-fn n_flow_a_group_with_nothing_committed_loads_at_its_first_committed() {
-    let mut t = T::cluster();
-    t.client(3);
-    t.frame(3, &framed(&whole(1, 1), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]]);
-    t.raft(1, Fact::Committed { index: 0 });
-    t.frame(3, &framed(&whole(2, 1), 1));
-    assert_eq!(t.flows(3), [vec![F::Snap { sub: 2, rows: vec![], last: true }]]);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    t.reopen();
+    t.frame(3, &framed(&[whole(1, 0), whole(2, 1)].concat(), 1));
+    let retry = [F::End { sub: 1, code: END_RETRY }, F::End { sub: 2, code: END_RETRY }];
+    assert_eq!(t.flows(3), [retry.to_vec()]);
+    t.restore();
+    t.frame(3, &framed(&[whole(3, 0), whole(4, 1)].concat(), 1));
+    let pictures =
+        [F::Snap { sub: 3, rows: vec![p.clone()], last: true }, F::Snap { sub: 4, rows: vec![], last: true }];
+    assert_eq!(t.flows(3), [pictures.to_vec()]);
     t.done();
 }
 
@@ -3500,9 +3395,9 @@ fn n_flow_a_reader_of_group_1_gets_items_naming_group_1() {
     let mut t = T::cluster();
     t.gain(1, 1);
     t.client(3);
-    t.commit_w(3, &w(1, 1, 1).plain(), 1);
+    t.commit_w(3, &w(1, 1, 1).plain());
     t.call3(&sub_msg(3, id(), wire::flow::WHOLE, wire::flow::LOG, 1, &[], None));
-    let b = t.commit_w(3, &w(2, 1, 2).plain(), 2);
+    let b = t.commit_w(3, &w(2, 1, 2).plain());
     let got = items(&t.take(1 << 20));
     let (_, body) = got.iter().find(|i| i.0 == 1).unwrap();
     let mut r = wire::num::Reader::new(body);
@@ -3523,14 +3418,14 @@ fn n_flow_a_feed_ends_at_an_end_and_starts_fresh_at_a_sub() {
     let p = part(0);
     let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
     let s = slot(&p);
-    let feed = |next, owed| Feed { link: 0, sub: 3, resource: 1, group: 0, to: 3, next, owed };
+    let feed = |next, owed| Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next, owed };
     t.call3(&reader(3, &[(s, 0)]));
     t.call3(&end_msg(3));
     assert_eq!(t.feeds(), [], "an END ends the feed");
     t.call3(&reader(3, &[(s, 0)]));
-    t.log(3, LogRead::From { first: 1, cut: &[] });
-    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
-    assert_eq!(t.feeds(), [feed(Some(2), false)]);
+    t.log(3, LogRead::From { first: 2, cut: &[] });
+    t.log(3, LogRead::Past { index: 2, batch: &b[0], chain: 1 });
+    assert_eq!(t.feeds(), [feed(Some(3), false)]);
     t.call3(&reader(3, &[(s, 0)]));
     assert_eq!(t.feeds(), [feed(None, true)], "a SUB of the same number starts a fresh feed");
     t.done();
@@ -3549,8 +3444,8 @@ fn n_flow_a_feed_ends_at_its_resource_s_close() {
     assert_eq!(t.feeds().len(), 1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     assert_eq!(t.feeds(), [], "a close ends its resource's feeds");
-    t.log(3, LogRead::From { first: 1, cut: &[] });
-    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
+    t.log(3, LogRead::From { first: 2, cut: &[] });
+    t.log(3, LogRead::Past { index: 2, batch: &b[0], chain: 1 });
     assert_eq!((t.feeds(), t.local()), (vec![], vec![]), "a read for a feed that ended is passed over");
     t.done();
 }
@@ -3567,9 +3462,9 @@ fn n_flow_a_second_need_log_moves_the_feed_and_owes_a_log_from() {
         t.commit(3, &p, n);
     }
     t.call3(&reader(3, &[(slot(&p), 0)]));
-    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.log(3, LogRead::From { first: 2, cut: &[] });
     t.commit(3, &p, 4);
-    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next: Some(1), owed: true }]);
+    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(2), owed: true }]);
     t.done();
 }
 
@@ -3586,10 +3481,10 @@ fn n_flow_a_log_from_past_the_next_index_moves_the_feed() {
     }
     let s = slot(&p);
     t.call3(&reader(3, &[(s, 1)]));
-    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.log(3, LogRead::From { first: 2, cut: &[] });
     t.commit(3, &p, 4);
-    t.log(3, LogRead::From { first: 2, cut: &[(s, 1)] });
-    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next: Some(2), owed: false }]);
+    t.log(3, LogRead::From { first: 3, cut: &[(s, 1)] });
+    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 5, next: Some(3), owed: false }]);
     t.done();
 }
 
@@ -3597,7 +3492,6 @@ fn n_flow_a_log_from_past_the_next_index_moves_the_feed() {
 #[test]
 fn n_flow_node_s_own_close_drops_the_link_s_subscriptions() {
     let mut t = T::cluster();
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     t.frame(3, &framed(&whole(1, 1), 1));
     let three = LinkId { no: 3, local: false };
@@ -3612,7 +3506,6 @@ fn n_flow_node_s_own_close_drops_the_link_s_subscriptions() {
 #[test]
 fn n_flow_node_s_and_flow_s_bytes_past_the_cap_go_in_two_frames() {
     let mut t = T::cluster();
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     let base = 1u64 << 15;
     t.frame(3, &framed(&hint(base).bytes(), 1));
@@ -3635,9 +3528,8 @@ fn n_flow_node_s_and_flow_s_bytes_past_the_cap_go_in_two_frames() {
 fn n_flow_a_picture_of_group_1_holds_its_rows() {
     let mut t = T::cluster();
     t.gain(1, 1);
-    t.raft(0, Fact::Committed { index: 0 });
     t.client(3);
-    t.commit_w(3, &w(1, 1, 1).plain(), 1);
+    t.commit_w(3, &w(1, 1, 1).plain());
     t.frame(3, &framed(&whole(1, 1), 1));
     assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![part(1)], last: true }]]);
     t.done();
@@ -3650,7 +3542,6 @@ fn n_flow_a_picture_of_group_1_holds_its_rows() {
 fn n_flow_a_take_gives_local_items_after_notices_and_before_an_open() {
     let mut t = T::cluster();
     t.gain(0, 1);
-    t.raft(1, Fact::Committed { index: 0 });
     t.client(3);
     let p = part(0);
     t.commit(3, &p, 1);
@@ -3664,8 +3555,8 @@ fn n_flow_a_take_gives_local_items_after_notices_and_before_an_open() {
 /// no notice.
 #[test]
 fn n_flow_a_local_item_alone_wakes_the_main_thread() {
-    let mut t = T::cluster();
-    t.take(1 << 20);
+    // Under `Inside`, a fold not loaded is a reopen's, before its restore.
+    let mut t = T::reopened();
     t.call3(&reader(3, &[]));
     assert!(t.out.wake, "a kind 11 item waits");
     assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
@@ -3697,30 +3588,6 @@ fn n_flow_a_call_3_not_one_message_by_its_length_panics_before_its_record() {
     let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 0, message: &m }));
     assert!(said.contains("not one SUB or END message by its length"), "{said}");
     assert_eq!(grew, Vec::<u8>::new(), "nothing on the tape");
-    t.done();
-}
-
-/// On a leader, `flow`'s read is the only check of the applied bytes: the
-/// leader applies its own batch from its tail rows, so an entry whose
-/// checksum is wrong applies, and `flow` faults. The fault is not one of
-/// the log, and the group serves no more.
-#[test]
-fn n_flow_a_leader_s_applied_bytes_flow_cannot_read_are_node_s_fault() {
-    let mut t = T::cluster();
-    t.gain(0, 1);
-    t.client(3);
-    let wr = w(1, 0, 1).plain();
-    assert_eq!(t.frame(3, &framed(&wr.bytes(), 1)), []);
-    let mut batch = t.proposed().remove(0).1;
-    // Its checksum, the last 4 bytes, wrong: the tail rows still hold.
-    *batch.last_mut().unwrap() ^= 1;
-    t.raft(0, Fact::Appended { index: 1, term: 1 });
-    t.raft(0, Fact::Committed { index: 1 });
-    t.raft(0, Fact::Apply { entry: Entry { index: 1, term: 1, data: &batch }, first: 1 });
-    let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
-    assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: false }), "{f:?}");
-    t.frame(3, &framed(&whole(1, 0), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]], "the group serves no more");
     t.done();
 }
 
@@ -3821,8 +3688,7 @@ fn n_own_asks_at_the_leader_are_answered_as_kind_9_at_their_commit() {
     assert_eq!(t.sent(), [], "an own ask's answer goes on no link");
     assert_eq!(t.proposed().iter().map(|p| p.0).collect::<Vec<_>>(), [0]);
     assert_eq!(t.own(), [a(0, 0, DONE).hints(ME_0).sent()], "the hint at once, field 12 with it");
-    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
-    assert_eq!(t.fact(0, Fact::Committed { index: 1 }), []);
+    assert_eq!(t.commits(0), []);
     assert!(t.out.wake, "an answer waits: the main thread is woken");
     let done = [a(0, 1, DONE).version(1).hints(ME_0).sent(), a(0, 2, DONE).version(2).sent()];
     assert_eq!(t.own(), done);
@@ -3849,11 +3715,14 @@ fn n_own_the_judge_s_refusals_go_up_as_kind_9() {
 #[test]
 fn n_own_with_no_leader_known_is_refused_at_once() {
     let mut t = T::cluster();
+    // The open's kind 10 taken, so the next item wakes.
+    t.take(1 << 16);
     assert_eq!(t.hand(&[w(0, 0, 1)]), 1);
     assert!(t.out.wake, "the refusal waits for a take");
     assert_eq!(t.own(), [a(0, 0, NO_LEADER).hints(NONE).sent()]);
     // The leader known, with its member link down: `moved` to it.
-    t.transfer(1);
+    t.peer_leads(1);
+    t.step(NodeIn::LinkDown { link: inside::LINK + 1 });
     assert_eq!(t.hand(&[w(1, 1, 1)]), 1);
     assert_eq!(t.own(), [a(0, 1, MOVED).to("peer:2").hints([255, 0]).sent()]);
     t.done();
@@ -3862,7 +3731,7 @@ fn n_own_with_no_leader_known_is_refused_at_once() {
 #[test]
 fn n_own_forwarded_once_and_its_answer_back_as_kind_9() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
     assert_eq!(t.tick(5), []);
     assert_eq!(t.hand(&[w(7, 0, 1)]), 1);
@@ -3875,15 +3744,15 @@ fn n_own_forwarded_once_and_its_answer_back_as_kind_9() {
     assert_eq!(t.hand(&[w(8, 0, 2)]), 1);
     assert_eq!(t.sent(), [q(2, 1, 2)]);
     assert_eq!(t.messages(2, &answer_msg(1, MOVED, None, Some("other:3"))), []);
-    assert_eq!(t.own(), [a(0, 8, MOVED).to("other:3").hints([1, 255]).sent()]);
-    // `OTHER` leads now; at the relay's deadline, `unknown`.
-    t.member(3, OTHER);
+    assert_eq!(t.own(), [a(0, 8, MOVED).to("other:3").hints(PEER_0).sent()]);
+    // Raft's word stands: the next copy goes to `PEER` again; at the
+    // relay's deadline, `unknown`.
     assert_eq!(t.hand(&[W { copy: 1, ..w(9, 0, 2) }]), 1);
-    assert_eq!(t.sent(), [Sent::Q(Q { copy: 1, ..qq(3, 0, 2) })]);
+    assert_eq!(t.sent(), [Sent::Q(Q { copy: 1, ..qq(2, 2, 2) })]);
     assert_eq!(t.tick(1004), []);
     assert_eq!(t.own(), []);
     assert_eq!(t.tick(1005), []);
-    assert_eq!(t.own(), [a(0, 9, UNKNOWN).hints([1, 255]).sent()]);
+    assert_eq!(t.own(), [a(0, 9, UNKNOWN).hints(PEER_0).sent()]);
     t.done();
 }
 
@@ -3892,7 +3761,7 @@ fn n_own_a_loss_answers_unknown_as_kind_9() {
     let mut t = T::cluster();
     t.gain(0, 1);
     assert_eq!(t.hand(&[w(0, 0, 1)]), 1);
-    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.lose(0), []);
     assert_eq!(t.own(), [a(0, 0, UNKNOWN).hints(NONE).sent()]);
     t.done();
 }
@@ -3904,11 +3773,7 @@ fn n_own_a_take_gives_kind_9_after_the_notices_and_before_an_open() {
     t.gain(0, 1);
     t.gain(1, 1);
     assert_eq!(t.hand(&[w(0, 0, 1)]), 1);
-    let batch = t.proposed().remove(0).1;
-    t.fact(0, Fact::Appended { index: 1, term: 1 });
-    t.fact(0, Fact::Committed { index: 1 });
-    t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 1, data: &batch }, first: 1 });
-    t.fact(1, Fact::Committed { index: 0 });
+    t.commits(0);
     let kinds: Vec<u8> = items(&t.take(1 << 16)).iter().map(|i| i.0).collect();
     assert_eq!(kinds, [3, 3, 7, 9, 10]);
     // An answer alone wakes the main thread once it has taken.
@@ -3934,7 +3799,7 @@ fn n_own_a_take_gives_kind_9_before_the_local_readers_items() {
     assert_eq!(t.hand(&[W { kind: AskKind::Hint, ..w(0, 0, 1) }]), 1);
     let got = items(&t.take(1 << 20));
     let kinds: Vec<u8> = got.iter().map(|i| i.0).collect();
-    assert_eq!(kinds, [3, 7, 9, 1], "the answer, then the reader's batch");
+    assert_eq!(kinds, [3, 7, 9, 1, 10], "the answer, then the reader's batch, then the open's item");
     assert!(got[3].1.ends_with(&b2), "the batch is the reader's");
     t.done();
 }
@@ -3947,8 +3812,7 @@ fn n_own_a_bare_mark_from_the_line_goes_by_its_slot() {
     assert_eq!(t.hand(&[mark(0, 4095), W { stream: 6, ..mark(1, 7) }]), 2);
     assert_eq!(t.proposed().iter().map(|p| p.0).collect::<Vec<_>>(), [1]);
     assert_eq!(t.own(), [a(0, 1, NO_LEADER).sent()]);
-    assert_eq!(t.fact(1, Fact::Appended { index: 1, term: 1 }), []);
-    assert_eq!(t.fact(1, Fact::Committed { index: 1 }), []);
+    assert_eq!(t.commits(1), []);
     // A bare mark's answer carries no version: it changes no row.
     assert_eq!(t.own(), [a(0, 0, DONE).sent()]);
     t.done();
@@ -4135,19 +3999,18 @@ impl T {
         self.out.line
     }
 
-    /// Both groups of `NAME` held and applied, and a take that hands the
-    /// kind 10: the main thread knows the resource.
+    /// A take that hands the kind 10: both groups of `NAME` are held and
+    /// applied from their open, and the main thread knows the resource.
     fn held(&mut self) {
-        self.fact(0, Fact::Committed { index: 0 });
-        self.fact(1, Fact::Committed { index: 0 });
         assert!(items(&self.take(1 << 16)).iter().any(|i| i.0 == 10));
     }
 
-    /// A take's items, as the main thread reads them.
+    /// A take's items, as the main thread reads them, notices (kind 7)
+    /// passed over: these rows read calls and answers.
     fn ups(&mut self) -> Vec<Up> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
-        for (kind, body) in items(&self.take(1 << 16)) {
+        for (kind, body) in items(&self.take(1 << 16)).into_iter().filter(|i| i.0 != 7) {
             let mut r = wire::Reader::new(&body);
             match kind {
                 2 => {
@@ -4192,14 +4055,13 @@ impl T {
         out
     }
 
-    /// The last step's one batch, of group `g`, placed at `index` in term
-    /// 1 and committed: the answers that commit sent.
-    fn place(&mut self, g: u16, index: u64) -> Vec<End> {
+    /// The last step's one batch, of group `g`, committed: the answers
+    /// that commit sent.
+    fn place(&mut self, g: u16) -> Vec<End> {
         let batch = self.proposed();
         assert_eq!(batch.len(), 1, "one batch proposed");
         assert_eq!(batch[0].0, g);
-        self.raft(g, Fact::Appended { index, term: 1 });
-        self.raft(g, Fact::Committed { index });
+        self.ack(T::key(g));
         self.ends()
     }
 }
@@ -4219,14 +4081,14 @@ fn n_call_at_the_leader_goes_up_once_as_kind_2_and_ends_at_its_commit() {
     assert_eq!(t.messages(9, &c), [], "a call taken is answered at its end, not at once");
     assert!(t.out.wake, "a call taken waits for a take: the main thread is woken");
     // Its take record is the group's batch.
-    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.ups(), [Up::Call(9, c.clone())], "the link, then the whole ASK message");
     assert_eq!(t.ups(), [], "a call goes up once");
     // The run's hand-in: outcome 1, the value 8, and one write.
     let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
     assert_eq!(t.line1(&hand_entry(&h)), 1);
     assert_eq!(t.ends(), [], "nothing answers before the commit");
-    assert_eq!(t.place(0, 2), [ended(9, 0, int(8))], "the call's end at the commit, with its value");
+    assert_eq!(t.place(0), [ended(9, 0, int(8))], "the call's end at the commit, with its value");
     assert_eq!(t.ups(), [Up::Hand(9, 0, 1, a(9, 0, DONE).version(2))], "the write's answer, numbered, on no link");
     t.done();
 }
@@ -4238,18 +4100,18 @@ fn n_call_a_run_s_hand_ins_a_throw_and_a_late_hand_in() {
     t.held();
     t.client(9);
     assert_eq!(t.messages(9, &call(0, 1, 1)), []);
-    assert_eq!(t.place(1, 1), []);
+    assert_eq!(t.place(1), []);
     assert_eq!(t.ups().len(), 1);
     // A yield: outcome 0 and two writes, answered at their commit.
     assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, Outcome::Goes, &[1, 2]))), 1);
-    assert_eq!(t.place(1, 2), []);
+    assert_eq!(t.place(1), []);
     let hands = [Up::Hand(9, 0, 1, a(9, 0, DONE).version(2)), Up::Hand(9, 0, 2, a(9, 0, DONE).version(3))];
     assert_eq!(t.ups(), hands);
     // A throw: `threw`, its reason a text, with the write made since.
     let threw = Outcome::Refused { code: 56, reason: &text("boom") };
     assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, threw, &[3]))), 1);
     let end = End { link: 9, ask: 0, code: 56, result: None, reason: Some("boom".into()) };
-    assert_eq!(t.place(1, 3), [end]);
+    assert_eq!(t.place(1), [end]);
     assert_eq!(t.ups(), [Up::Hand(9, 0, 3, a(9, 0, DONE).version(4))]);
     // A hand-in for the call, ended: late, each change `unknown` at once.
     assert_eq!(t.line1(&hand_entry(&hand_in(1, 9, 0, Outcome::Goes, &[4]))), 1);
@@ -4268,7 +4130,7 @@ fn n_call_a_reason_that_is_no_text() {
     t.client(9);
     for (ask, code, reason, said) in [(0, 56, int(3), Some("")), (1, 22, text("m"), None)] {
         assert_eq!(t.messages(9, &call(ask, 0, ask + 1)), []);
-        assert_eq!(t.place(0, ask + 1), []);
+        assert_eq!(t.place(0), []);
         assert_eq!(t.ups().len(), 1);
         let refused = Outcome::Refused { code, reason: &reason };
         assert_eq!(t.line1(&hand_entry(&hand_in(0, 9, ask, refused, &[]))), 1);
@@ -4296,7 +4158,7 @@ fn n_call_a_repeated_or_falling_ask_number_closes_the_link() {
         t.held();
         t.client(9);
         assert_eq!(t.messages(9, &call(0, 0, 1)), []);
-        assert_eq!(t.place(0, 1), []);
+        assert_eq!(t.place(0), []);
         assert_eq!(t.ups().len(), 1);
         assert_eq!(t.frame(9, &framed(&second, 1)), [(9, BAD_SHAPE)], "{why}");
         assert_eq!(t.proposed(), [], "{why}: no call was taken");
@@ -4304,7 +4166,7 @@ fn n_call_a_repeated_or_falling_ask_number_closes_the_link() {
         // write's answer goes up, and nothing panics.
         let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
         assert_eq!(t.line1(&hand_entry(&h)), 1);
-        assert_eq!(t.place(0, 2), [], "{why}");
+        assert_eq!(t.place(0), [], "{why}");
         assert_eq!(t.ups().len(), 1, "{why}: the write's answer");
         // A lower number falls too, on a link that is up.
         t.client(10);
@@ -4325,9 +4187,9 @@ fn n_a_write_that_repeats_an_ask_number_is_judged_and_answered_as_any_write() {
     let mut other = w(0, 0, 1);
     other.stream = 6;
     assert_eq!(t.messages(9, &w(0, 0, 1).bytes()), []);
-    assert_eq!(t.place(0, 1), [ended_write(9, 0, 1)]);
+    assert_eq!(t.place(0), [ended_write(9, 0, 1)]);
     assert_eq!(t.messages(9, &other.bytes()), []);
-    assert_eq!(t.place(0, 2), [ended_write(9, 0, 1)]);
+    assert_eq!(t.place(0), [ended_write(9, 0, 1)]);
     t.done();
 }
 
@@ -4341,11 +4203,11 @@ fn n_call_a_close_drops_the_queued_kind_9_of_its_resource_s_runs() {
         t.held();
         t.client(9);
         assert_eq!(t.messages(9, &call(0, 0, 1)), []);
-        assert_eq!(t.place(0, 1), []);
+        assert_eq!(t.place(0), []);
         assert_eq!(t.ups().len(), 1);
         let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
         assert_eq!(t.line1(&hand_entry(&h)), 1);
-        assert_eq!(t.place(0, 2), [ended(9, 0, int(8))]);
+        assert_eq!(t.place(0), [ended(9, 0, int(8))]);
         // The write's kind 9 is queued, not taken yet.
         if close {
             t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
@@ -4366,7 +4228,7 @@ fn n_call_with_no_leader_is_refused_and_a_loss_before_the_take_sends_no_kind_2()
     assert_eq!(none, [a(9, 0, NO_LEADER).hints(NONE).sent()], "no leader known: refused at once");
     t.gain(0, 1);
     assert_eq!(t.messages(9, &call(1, 0, 1)), []);
-    assert_eq!(t.fact(0, Fact::Lost), [a(9, 1, UNKNOWN).hints(NONE).sent()]);
+    assert_eq!(t.lose(0), [a(9, 1, UNKNOWN).hints(NONE).sent()]);
     assert_eq!(t.ups(), [Up::Kind(3), Up::Kind(3)], "the gain and the loss, and no call");
     t.done();
 }
@@ -4379,7 +4241,7 @@ fn n_call_a_write_before_a_call_in_one_frame_is_judged_first() {
     t.client(9);
     let both = [w(0, 0, 1).bytes(), call(1, 0, 2)].concat();
     assert_eq!(t.messages(9, &both), [], "no gap: the write came first and is judged first");
-    assert_eq!(t.place(0, 1), [ended_write(9, 0, 1)]);
+    assert_eq!(t.place(0), [ended_write(9, 0, 1)]);
     assert_eq!(t.ups().len(), 1, "the call goes up");
     t.done();
 }
@@ -4390,44 +4252,28 @@ fn ended_write(link: u32, ask: u64, seq: u64) -> End {
     End { link, ask, code: DONE, result: None, reason: None }
 }
 
+/// A call goes up after its resource's kind 10. Under `Inside` the open's
+/// kind 10 waits from the open, and a call needs a copy that leads, so a
+/// take gives the kind 10 first, then the call; a call that waits for its
+/// kind 10 is a root call's, on a reopen before its restore (the rows of
+/// root calls below).
 #[test]
-fn n_call_waits_for_its_resource_s_kind_10() {
+fn n_call_goes_up_after_its_resource_s_kind_10() {
     let mut t = T::cluster();
     t.gain(0, 1);
-    t.fact(0, Fact::Committed { index: 0 });
     t.client(9);
     let c = call(0, 0, 1);
     assert_eq!(t.messages(9, &c), []);
-    assert_eq!(t.ups(), [Up::Kind(3)], "no kind 10 yet: the call waits in Node");
-    assert_eq!(t.tick(1), []);
-    assert!(!t.out.wake, "a call that waits for its kind 10 is no item yet");
-    t.fact(1, Fact::Committed { index: 0 });
-    assert!(t.out.wake, "the resource is held and applied: its kind 10 and the call go");
-    assert_eq!(t.ups(), [Up::Kind(10), Up::Call(9, c)], "kind 10 before kind 2");
-    t.done();
-}
-
-/// A call taken and waiting in Node for its resource's kind 10, then
-/// answered (a loss), goes up no more.
-#[test]
-fn n_call_answered_while_it_waits_for_its_kind_10_goes_up_no_more() {
-    let mut t = T::cluster();
-    t.gain(0, 1);
-    t.fact(0, Fact::Committed { index: 0 });
-    t.client(9);
-    assert_eq!(t.messages(9, &call(0, 0, 1)), []);
-    assert_eq!(t.ups(), [Up::Kind(3)], "taken, and waiting for the kind 10");
-    assert_eq!(t.fact(0, Fact::Lost), [a(9, 0, UNKNOWN).hints(NONE).sent()], "the loss answers it");
-    t.fact(1, Fact::Committed { index: 0 });
-    assert_eq!(t.ups(), [Up::Kind(3), Up::Kind(10)], "the loss and the open, and no call");
+    assert_eq!(t.ups(), [Up::Kind(3), Up::Kind(10), Up::Call(9, c)], "kind 10 before kind 2");
     t.done();
 }
 
 #[test]
 fn n_call_forwarded_once_with_its_path_and_method_and_its_end_relayed_back() {
     let mut t = T::cluster();
-    t.transfer(0);
+    t.peer_leads(0);
     t.member(2, PEER);
+    t.client(9);
     assert_eq!(t.tick(5), []);
     let c = call(4, 0, 2);
     t.messages(9, &c);
@@ -4478,7 +4324,7 @@ fn n_call_an_own_ask_and_a_hand_in_in_one_call_1() {
     t.held();
     t.client(9);
     assert_eq!(t.messages(9, &call(0, 0, 1)), []);
-    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.ups().len(), 1);
     let b = [
         entry(0, &W { stream: 6, ..w(3, 0, 1).plain() }),
@@ -4486,7 +4332,7 @@ fn n_call_an_own_ask_and_a_hand_in_in_one_call_1() {
     ]
     .concat();
     assert_eq!(t.line1(&b), 2, "an own ask and a hand-in, each counted");
-    assert_eq!(t.place(0, 2), [ended(9, 0, int(1))]);
+    assert_eq!(t.place(0), [ended(9, 0, int(1))]);
     let got = t.ups();
     assert_eq!(got.len(), 2);
     assert!(got.contains(&Up::Own(a(0, 3, DONE).version(2))), "{got:?}");
@@ -4585,15 +4431,15 @@ fn own_entry(message: &[u8]) -> Vec<u8> {
 
 #[test]
 fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
-    let mut t = T::cluster();
+    let mut t = T::reopened();
     t.client(9);
-    // This copy leads nothing, and the resource is not held yet.
+    // This copy leads nothing, and the resource is not held yet: its
+    // restore has not come.
     let c = root_call(0, NAME, 5);
     assert_eq!(t.messages(9, &c), [], "taken, with no group and no leader: no answer until its end");
     assert!(!t.out.wake, "nothing to hand up before its resource's kind 10");
     assert_eq!(t.proposed(), [], "no group logs it");
-    t.raft(0, Fact::Committed { index: 0 });
-    t.raft(1, Fact::Committed { index: 0 });
+    t.restore();
     assert!(t.out.wake, "the kind 10 and the call wait: the main thread is woken");
     assert_eq!(t.ups(), [Up::Kind(10), Up::Call(9, c)], "after its kind 10, the link and the whole ASK message");
     assert_eq!(t.ups(), [], "a root call goes up once");
@@ -4617,14 +4463,13 @@ fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
 /// no more: its end took it out of the calls Node holds.
 #[test]
 fn n_call_a_root_call_answered_while_it_waits_for_its_kind_10_goes_up_no_more() {
-    let mut t = T::cluster();
+    let mut t = T::reopened();
     t.client(9);
     assert_eq!(t.messages(9, &root_call(0, NAME, 5)), []);
     assert_eq!(t.ups(), [], "taken, and waiting for the kind 10");
     assert_eq!(t.line1(&hand_entry(&root_end(9, 0, Outcome::Ended(&int(8))))), 1);
     assert_eq!(t.ends(), [ended(9, 0, int(8))], "its end answers it");
-    t.raft(0, Fact::Committed { index: 0 });
-    t.raft(1, Fact::Committed { index: 0 });
+    t.restore();
     assert_eq!(t.ups(), [Up::Kind(10)], "the open, and no call");
     t.done();
 }
@@ -4645,12 +4490,12 @@ fn n_call_an_own_call_goes_up_on_local_link_0_with_bit_31_and_ends_as_kind_9() {
     // A path call of the line, at the leader of its group.
     let c = call_on(1, 0, 6, 1);
     assert_eq!(t.line1(&own_entry(&c)), 1);
-    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.ups(), [Up::Call(LOCAL, c)]);
     // Its run's hand-in names that link: its write's answer comes up on it
     // with its number, and the call's end as an own ask's, number 0.
     assert_eq!(t.line1(&hand_entry(&hand_in(0, LOCAL, 1, Outcome::Ended(&int(9)), &[1]))), 1);
-    assert_eq!(t.place(0, 2), [], "nothing on a link");
+    assert_eq!(t.place(0), [], "nothing on a link");
     assert_eq!(t.ups(), [Up::Hand(LOCAL, 1, 1, a(LOCAL, 1, DONE).version(2)), Up::Own(a(0, 1, DONE).hints(ME_0))]);
     t.done();
 }
@@ -4683,11 +4528,11 @@ fn n_call_ask_numbers_rise_per_link_not_across_links() {
     }
     let (first, below, same) = (call(5, 0, 1), call_on(3, 0, 6, 1), call_on(5, 0, 7, 1));
     assert_eq!(t.messages(9, &first), []);
-    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.messages(10, &below), [], "a number below the first link's: the link stays up");
-    assert_eq!(t.place(0, 2), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.messages(11, &same), [], "the first link's own number: the link stays up");
-    assert_eq!(t.place(0, 3), []);
+    assert_eq!(t.place(0), []);
     assert_eq!(t.ups(), [Up::Call(9, first), Up::Call(10, below), Up::Call(11, same)], "each call taken");
     t.done();
 }
@@ -4701,34 +4546,28 @@ fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_ord
     let other = resource_id("shop", OTHER);
     let mut t = T::cluster();
     assert_eq!(t.open(OTHER), 2);
-    let raft = |t: &mut T, resource: [u8; 16], fact: Fact<'_>| t.step(NodeIn::Raft { resource, group: 0, fact });
     for r in [id(), other] {
-        raft(&mut t, r, Fact::Gained { term: 1, tail: &[], first: 0 });
-        raft(&mut t, r, Fact::Committed { index: 0 });
-        t.step(NodeIn::Raft { resource: r, group: 1, fact: Fact::Committed { index: 0 } });
+        t.elect((r, 0), 1);
     }
     assert_eq!(items(&t.take(1 << 16)).iter().filter(|i| i.0 == 10).count(), 2);
-    let commit = |t: &mut T, resource: [u8; 16], index: u64| {
-        raft(t, resource, Fact::Appended { index, term: 1 });
-        raft(t, resource, Fact::Committed { index });
-    };
+    let commit = |t: &mut T, resource: [u8; 16]| t.ack((resource, 0));
     t.client(9);
     // A call of each resource, each taken at its group 0.
     let (mine, theirs) = (call(0, 0, 1), call_in(OTHER, 1, 0, 6, 1));
     assert_eq!(t.messages(9, &[&mine[..], &theirs].concat()), []);
-    commit(&mut t, id(), 1);
-    commit(&mut t, other, 1);
+    commit(&mut t, id());
+    commit(&mut t, other);
     assert_eq!(t.ups(), [Up::Call(9, mine), Up::Call(9, theirs)]);
     // Queued in this order: the second resource's run's write, the first's,
     // then an own write to the second resource.
     assert_eq!(t.line1(&hand_entry(&hand_in_of(other, 0, 9, 1, Outcome::Goes, &[1]))), 1);
-    commit(&mut t, other, 2);
+    commit(&mut t, other);
     assert_eq!(t.line1(&hand_entry(&hand_in(0, 9, 0, Outcome::Goes, &[1]))), 1);
-    commit(&mut t, id(), 2);
+    commit(&mut t, id());
     // With no check: field 3 names the resource, and no field 12 comes back.
     let own = W { check: None, resource: other, stream: 7, ..w(3, 0, 1) };
     assert_eq!(t.line1(&entry(0, &own)), 1);
-    commit(&mut t, other, 3);
+    commit(&mut t, other);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     let got = t.ups();
     assert_eq!(got.len(), 2, "the closed resource's run's kind 9 goes, and only it: {got:?}");
@@ -4740,35 +4579,67 @@ fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_ord
 // ---- N-fresh: a fresh point (server/DESIGN.md 2.13, as built at S5c) ----
 
 /// A Node with `NAME` open, a follower whose leader known is server 1 on
-/// both groups.
+/// both groups, in term 1.
 fn followed() -> T {
     let mut t = T::cluster();
     for g in 0..2 {
-        t.fact(g, Fact::Leader { term: 1, leader: Some(1) });
+        t.peer_leads(g);
     }
     t
 }
 
 impl T {
-    /// Call 9 on resource 1: the point's number, and the reads it asked.
+    /// Call 9 on resource 1: the point's number, and the read indexes it
+    /// asked, each its group and point, as they went out: a follower's to
+    /// its leader, its context the life's tag and the point; a leader's on
+    /// its heartbeat to its peers, whose context is Raft's own.
     fn fresh(&mut self) -> (u64, Vec<(u16, u64)>) {
         self.step(NodeIn::Line(LineCall::Fresh { resource: 1 }));
-        let reads = self
-            .out
-            .reads
-            .iter()
-            .map(|(r, g, p)| {
-                assert_eq!(*r, id());
-                (*g, *p)
-            })
-            .collect();
-        (self.out.line, reads)
+        let point = self.out.line;
+        let mut reads = Vec::new();
+        for (_, f) in &self.out.frames {
+            let read = frame::read(f, frame::CAP).unwrap();
+            for m in read.messages().filter(|m| m.verb == frame::APPEND) {
+                let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST)
+                else {
+                    panic!("an APPEND that does not read");
+                };
+                let (Some(c), g) = (a.fields.context, a.fields.head.group) else { continue };
+                assert_eq!(g.resource, id());
+                let read = if a.fields.kind == Kind::ReadIndex {
+                    assert_eq!(&c[..8], &self.peers.life[..]);
+                    (g.group, u64::from_le_bytes(c[8..16].try_into().unwrap()))
+                } else {
+                    (g.group, point)
+                };
+                if !reads.contains(&read) {
+                    reads.push(read);
+                }
+            }
+        }
+        (point, reads)
     }
 
-    /// Group `g` commits and applies Raft's own entry at `index`.
-    fn apply_own(&mut self, g: u16, index: u64) {
-        self.fact(g, Fact::Committed { index });
-        self.fact(g, Fact::Apply { entry: Entry { index, term: 1, data: &[] }, first: 0 });
+    /// Read index `index` for point `point` of group `g`, as Raft gives it
+    /// back: on a follower, its leader's answer; on a leader, its peer's
+    /// answer to the last heartbeat that carried one, whose index is the
+    /// leader's commit when it was asked, and whose point is the one asked.
+    fn read_index(&mut self, g: u16, index: u64, point: u64) {
+        let key = T::key(g);
+        let v = self.view(key);
+        let (from, kind, ctx) = match v.leader {
+            Some(l) if !v.leads => (l, Kind::ReadIndex, self.peers.context(point)),
+            _ => (self.peers.helper(), Kind::Heartbeat, self.peers.beats[&key].clone()),
+        };
+        let (id, me) = (self.peers.id(from), self.peers.id(self.peers.me));
+        let m = inside::appended(key, (id, me, v.term), index, kind, Some(&ctx));
+        self.by_peer(from, &m);
+    }
+
+    /// Group `g`'s leader, server 1, commits Raft's own entry after the
+    /// copy's last, and the copy applies it.
+    fn apply_own(&mut self, g: u16) {
+        self.feed(T::key(g), 1, &[&[]], true);
     }
 
     /// The kind 12 items of a take: each point and whether it was reached.
@@ -4793,16 +4664,16 @@ fn n_fresh_a_point_is_reached_once_both_groups_apply_their_read_index() {
     assert_eq!(t.fresh(), (1, vec![(0, 1), (1, 1)]));
     assert_eq!(t.ended(), []);
     // Group 1's read index is applied already; group 0's is not.
-    t.fact(1, Fact::Read { index: 0, point: 1 });
-    t.fact(0, Fact::Read { index: 2, point: 1 });
-    t.apply_own(0, 1);
+    t.read_index(1, 0, 1);
+    t.read_index(0, 2, 1);
+    t.apply_own(0);
     assert_eq!(t.ended(), [], "group 0 has applied 1 of 2");
-    t.apply_own(0, 2);
+    t.apply_own(0);
     assert!(t.out.wake, "the point's end wakes the main thread");
     assert_eq!(t.ended(), [(1, true)]);
     // The next point is 2, and a read index Raft gives for the point that
     // ended is passed over.
-    t.fact(0, Fact::Read { index: 9, point: 1 });
+    t.read_index(0, 9, 1);
     assert_eq!(t.fresh().0, 2);
     t.done();
 }
@@ -4811,13 +4682,13 @@ fn n_fresh_a_point_is_reached_once_both_groups_apply_their_read_index() {
 fn n_fresh_a_group_that_reaches_first_waits_for_the_other() {
     let mut t = followed();
     t.fresh();
-    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.read_index(1, 0, 1);
     assert_eq!(t.ended(), [], "group 0 has no read index yet");
-    t.fact(0, Fact::Read { index: 1, point: 1 });
+    t.read_index(0, 1, 1);
     // A second read index for group 0 is passed over: the first stands.
-    t.fact(0, Fact::Read { index: 0, point: 1 });
+    t.read_index(0, 0, 1);
     assert_eq!(t.ended(), [], "group 0 waits for index 1");
-    t.apply_own(0, 1);
+    t.apply_own(0);
     assert_eq!(t.ended(), [(1, true)]);
     t.done();
 }
@@ -4827,25 +4698,26 @@ fn n_fresh_a_read_index_names_its_own_group() {
     // Group 1 applying past group 0's read index reaches nothing.
     let mut t = followed();
     t.fresh();
-    t.fact(0, Fact::Read { index: 1, point: 1 });
-    t.fact(1, Fact::Read { index: 0, point: 1 });
-    t.apply_own(1, 1);
-    t.apply_own(1, 2);
+    t.read_index(0, 1, 1);
+    t.read_index(1, 0, 1);
+    t.apply_own(1);
+    t.apply_own(1);
     assert_eq!(t.ended(), []);
-    t.apply_own(0, 1);
+    t.apply_own(0);
     assert_eq!(t.ended(), [(1, true)]);
 }
 
 #[test]
 fn n_fresh_no_leader_known_ends_the_point_at_once() {
     let mut t = T::cluster();
-    t.fact(0, Fact::Leader { term: 1, leader: Some(1) });
+    t.peer_leads(0);
+    t.take(1 << 16);
     let (point, reads) = t.fresh();
     assert_eq!((point, reads), (1, vec![]), "no read index asked while group 1 knows no leader");
     assert!(t.out.wake);
     assert_eq!(t.ended(), [(1, false)]);
     // A copy that leads knows a leader: itself.
-    t.gain(1, 2);
+    t.gain(1, 1);
     assert_eq!(t.fresh(), (2, vec![(0, 2), (1, 2)]));
     t.done();
 }
@@ -4860,8 +4732,8 @@ fn n_fresh_a_point_past_its_wait_ends_not_reached() {
     t.tick(100 + FRESH_MS);
     assert_eq!(t.ended(), [(1, false)]);
     // Its read index, late, is passed over.
-    t.fact(0, Fact::Read { index: 0, point: 1 });
-    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.read_index(0, 0, 1);
+    t.read_index(1, 0, 1);
     assert_eq!(t.ended(), []);
     t.done();
 }
@@ -4893,7 +4765,7 @@ fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
     // A row of S5c's review: a point that ended before the close, its item
     // not yet gathered, goes with the close too (SHAPES 10.3, kind 12).
     let mut t = T::cluster();
-    t.fact(0, Fact::Leader { term: 1, leader: Some(1) });
+    t.peer_leads(0);
     assert_eq!(t.fresh(), (1, vec![]), "group 1 knows no leader: the point ends at once");
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     assert_eq!(t.ended(), []);
@@ -4905,12 +4777,12 @@ fn n_fresh_a_point_on_a_leader_is_reached() {
     // A row of S5c's review: a copy that leads both groups asks its own read
     // index, and is reached once Raft gives it.
     let mut t = T::cluster();
-    t.gain(0, 2);
-    t.gain(1, 2);
+    t.gain(0, 1);
+    t.gain(1, 1);
     assert_eq!(t.fresh(), (1, vec![(0, 1), (1, 1)]));
-    t.fact(0, Fact::Read { index: 0, point: 1 });
+    t.read_index(0, 0, 1);
     assert_eq!(t.ended(), []);
-    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.read_index(1, 0, 1);
     assert_eq!(t.ended(), [(1, true)]);
     t.done();
 }
@@ -4924,15 +4796,13 @@ fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
     let mut t = followed();
     t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
     t.fresh();
-    t.fact(0, Fact::Read { index: 1, point: 1 });
-    t.fact(1, Fact::Read { index: 0, point: 1 });
+    // Group 0's read index is its write's entry, after the gain's own.
+    t.read_index(0, 2, 1);
+    t.read_index(1, 0, 1);
     t.gain(0, 2);
     t.client(9);
     assert_eq!(t.send(9, &[w(1, 0, 1)]), []);
-    let batch = t.proposed()[0].1.clone();
-    t.fact(0, Fact::Appended { index: 1, term: 2 });
-    t.fact(0, Fact::Committed { index: 1 });
-    t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 2, data: &batch }, first: 1 });
+    t.commits(0);
     let kinds: Vec<u8> =
         items(&t.take(1 << 16)).iter().map(|i| i.0).filter(|k| (7..=8).contains(k) || *k == 12).collect();
     assert_eq!(kinds, [8, 12]);
@@ -4942,11 +4812,14 @@ fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
 fn n_fresh_the_tape_holds_the_call_and_the_read_index() {
     let mut t = followed();
     t.fresh();
-    t.fact(0, Fact::Read { index: 3, point: 1 });
+    t.read_index(0, 3, 1);
     let read = tape::read(&t.tape.buf).unwrap();
     let events: Vec<_> = read.iter().collect();
-    assert!(events.iter().any(|e| matches!(e, tape::Event::Fresh { resource: 1 })));
-    assert!(events.iter().any(|e| matches!(e, tape::Event::Raft { fact: 9, index: 3, target: 1, .. })));
+    let at = events.iter().position(|e| matches!(e, tape::Event::Fresh { resource: 1 })).expect("the call");
+    // The read index comes back in its leader's frame, on the tape as that
+    // frame, the last input.
+    let frame = |e: &&tape::Event<'_>| matches!(e, tape::Event::Frame { link, .. } if *link == inside::LINK + 1);
+    assert_eq!(events[at..].iter().filter(frame).count(), 1, "{events:?}");
     t.done();
 }
 

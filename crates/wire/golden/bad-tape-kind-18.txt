@@ -1,0 +1,9 @@
+= {"form":"tape-event","refused":"Kind"}
+12                       # SHAPES 10.4 field 1 kind: 18, once a Raft fact of slice 1a, retired at H4c and kept in 11.10 so no other kind takes it; refused, never skipped
+1f                       # SHAPES 10.4 field 2 length: varint, 31 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body, never read: as kind 18 had it, the group's resource id, 16 bytes
+01 00                    # SHAPES 10.4 body, never read: the group number u16, 1
+05                       # SHAPES 10.4 body, never read: the fact code u8, 5, leadership lost
+00 00 00                 # SHAPES 10.4 body, never read: its index, term and target varints, 0
+00 00 00 00 00 00 00 00  # SHAPES 10.4 body, never read: its entries' first chain number u64, 0
+00                       # SHAPES 10.4 body, never read: its entries' count varint, 0
