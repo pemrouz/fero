@@ -90,7 +90,8 @@ pub struct Counts {
     pub written: AtomicU64,
     /// Events written, digests among them.
     pub events: AtomicU64,
-    /// Bytes let go once a failed write ended the tape.
+    /// Bytes let go: after a failed write ended the tape, and the tail a
+    /// halt that is no clean stop and no kernel fault dropped.
     pub lost: AtomicU64,
     /// Tape files made.
     pub files: AtomicU64,
@@ -350,6 +351,16 @@ impl TapeEnd {
         let full = std::mem::replace(buf, next);
         self.handed += 1;
         self.out.try_send(full)
+    }
+
+    /// A halt that is no clean stop and no kernel fault (SHELL 2.9, "H7's
+    /// review fixes", pick 4): the buffer not yet handed and the buffers
+    /// in the outbox are not written, since the disk may be full and the
+    /// dir may no longer be ours; their bytes are counted lost.
+    pub fn drop_tail(&mut self, buf: &mut Vec<u8>) {
+        let held = u64::try_from(self.out.held()).unwrap_or(u64::MAX);
+        self.counts.lost.fetch_add(len64(buf).saturating_add(held), Ordering::AcqRel);
+        buf.clear();
     }
 
     /// Tries the outbox; true when it is empty.

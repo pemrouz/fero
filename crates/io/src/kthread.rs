@@ -840,6 +840,11 @@ impl Run {
     fn halt(&mut self, h: Halt) {
         if !self.done {
             self.done = true;
+            // A fault wrote its tape; any other halt that is no clean stop
+            // drops the tail, counted (SHELL 2.9, "H7's review fixes").
+            if !matches!(h, Halt::Fault(_)) {
+                self.k.writer.drop_tail(&mut self.k.tape.buf);
+            }
             (self.k.halt)(h);
         }
     }

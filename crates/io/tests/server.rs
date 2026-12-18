@@ -767,6 +767,43 @@ fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
     assert!(stopper.join().unwrap(), "a clean stop");
 }
 
+/// A halt that is no clean stop and no kernel fault drops the tape's tail,
+/// counted (SHELL 2.9, "H7's review fixes", pick 4). The journal's next
+/// flush fails, which condemns the dir and halts the server; no tape buffer
+/// was handed (the hand size is out of reach), so the tape file is never
+/// made, and the bytes of the buffer are counted in `tape-lost`. Old code:
+/// nothing counted.
+#[test]
+fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let d = FaultDisk::new(who(41), &World::new());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.disk = Arc::clone(&d) as Arc<dyn Disk>;
+    o.tape = ::io::tape::Dials { hand: 1 << 30, ..::io::tape::Dials::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    d.fail_flush("spare-*");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0xd15c);
+    o.window = 16;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(1 << 40, &sp, false));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+    }
+    stop.store(true, Ordering::Release);
+    let _ = writer.join();
+    assert!(s.ended(), "the kernel thread did not halt");
+    let halts = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert!(halts.len() == 1 && halts[0].starts_with("Unnamed("), "the halts: {halts:?}");
+    assert!(s.tape_counts().lost.load(Ordering::Acquire) > 0, "the tape's tail was dropped with no count");
+    assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
+}
+
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
 /// loop looks at the line after each input, so a line call waits at most
 /// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
