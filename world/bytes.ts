@@ -1,7 +1,7 @@
 // A strict reader of the bytes a line call holds, as wire reads them (crates/wire: num.rs,
 // text.rs, value.rs, change.rs, tape.rs): SHAPES 1's numbers and text, a value (SHAPES 4), a
 // list of key steps (SHAPES 5.1), and the body of each tape event a line call makes (SHAPES
-// 10.1's inputs, 10.4's events: kinds 8, 11 to 15 and 19).
+// 10.1's inputs, 10.4's events: kinds 8, 11 to 16, 19 and 22).
 //
 // The test world's line reads each call through it before the call is an input, so the tape
 // holds only events its own reader reads (spec/RECORDER.md 7.2 item 4). It refuses by the name
@@ -194,6 +194,7 @@ export const readCall = (kind: number, body: Uint8Array): CallEvent => {
     case 8: e = { kind: 'hand-in', buffer: rest() }; break
     case 11: e = { kind: 'take', room: n() }; break
     case 15: e = { kind: 'drain', room: n() }; break
+    case 16: e = { kind: 'health', room: n() }; break
     case 12: {
       const resource = n()
       const on = flag()

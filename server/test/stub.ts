@@ -117,6 +117,7 @@ export class Script implements Line {
     return t.length + 5
   }
   sub(body: Uint8Array): number { this.guard('sub'); this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
+  health(): number { this.calls.push({ call: 'other', name: 'health' }); return 0 }
   drainTape(): number { this.calls.push({ call: 'other', name: 'drainTape' }); return 0 }
   read(res: number, q: ReadQuery, buf: Uint8Array): number {
     this.guard('read')

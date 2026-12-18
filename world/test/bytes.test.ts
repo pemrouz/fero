@@ -17,7 +17,7 @@ const files = fs.readdirSync(golden).filter(f => f.endsWith('.txt')).sort().map(
   return { name: f, says: JSON.parse(head.replace(/^= /, '')) as Record<string, unknown>, bytes: Uint8Array.from(hex.map(h => parseInt(h, 16))) }
 })
 
-const CALLS = new Set([8, 11, 12, 13, 14, 15, 19, 22])
+const CALLS = new Set([8, 11, 12, 13, 14, 15, 16, 19, 22])
 const bytes = (...b: number[]): Uint8Array => Uint8Array.from(b)
 
 test('a value, a text and a varint read as wire reads them, on every golden file of each', () => {
@@ -52,7 +52,7 @@ test('each line call\'s tape event reads as wire reads it, on every golden file 
       refused++
     }
   }
-  assert.deepEqual([good, refused], [16, 15])
+  assert.deepEqual([good, refused], [17, 15])
 })
 
 test('a key list reads as wire reads one: a count, then each step, refused by name', () => {

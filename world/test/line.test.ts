@@ -36,6 +36,7 @@ test('each call writes the bytes of its golden tape event', () => {
   const cases: [string, number, Uint8Array][] = [
     ['tape-take', KIND.take, roomInput(65536)],
     ['tape-drain', KIND.drainTape, roomInput(4096)],
+    ['tape-health', KIND.health, roomInput(127)],
     ['tape-read-key', KIND.read, readInput(3, { form: 'key', keys: [KEY_U1, KEY_300] }, 64)],
     ['tape-read-number', KIND.read, readInput(3, { form: 'number', numbers: [0, 300, 127] }, 64)],
     ['tape-read-pass', KIND.read, readInput(3, { form: 'pass', cursor: 0, partition: null }, 64)],
@@ -66,6 +67,7 @@ test('the line over a step passes each call with its kind, its input and the buf
   assert.equal(l.take(buf), 7)
   assert.equal(l.sub(bytes(0x33, 0, 0, 0, 0, 0)), 7)
   assert.equal(l.drainTape(buf), 7)
+  assert.equal(l.health(buf), 7)
   assert.equal(l.read(1, { form: 'count' }, buf), 7)
   assert.equal(l.listen(1, false, null), undefined)
   assert.equal(l.open('o', bytes(0x08, 0)), 7)
@@ -75,6 +77,7 @@ test('the line over a step passes each call with its kind, its input and the buf
     { kind: 11, input: [0xc8, 0x01], buf: 200 },
     { kind: 19, input: [0, 0, 0, 0, 0x33, 0, 0, 0, 0, 0], buf: null },
     { kind: 15, input: [0xc8, 0x01], buf: 200 },
+    { kind: 16, input: [0xc8, 0x01], buf: 200 },
     { kind: 13, input: [1, 0xc8, 0x01, 4], buf: 200 },
     { kind: 12, input: [1, 0, 0], buf: null },
     { kind: 14, input: [1, 1, 0x6f, 0x08, 0], buf: null },

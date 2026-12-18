@@ -40,7 +40,10 @@
 //     require(), getBuiltinModule() or any other;
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
 //   - a relative path into server/test/, whose files it does not read, or to a file of an ending
-//     it does not read as code (`./clock.md`).
+//     it does not read as code (`./clock.md`); but in server/line.ts, the one file that loads
+//     native code (the server page's wall 2), the addon's own paths (`.node`, `.so`): a live
+//     server's Rust, which reads its clock in its one clock file (spec/SHELL.md 2.8, "As built
+//     at H8", pick 10), and which a world never loads.
 //
 // Its limits: a name built at run time (globalThis['Da' + 'te']), a function's constructor
 // handed on and called later, a child process, and code it does not read. TEST-02's check, two
@@ -71,6 +74,9 @@ const NAMES = ['Date', 'performance', 'hrtime', 'uptime', 'crypto', 'getRandomVa
 const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm|inspector|worker_threads|child_process|cluster|wasi)(?:\/.*)?|data:.*)$/s
 // A relative path to a file of an ending the lint does not read as code.
 const ELSEWHERE = /^\.\.?\/.*\.(?!(?:ts|mts|cts|js|mjs|cjs|json)$)[A-Za-z0-9]+$/
+// The one file that loads native code, and the endings of the addon it may name.
+const NATIVE_FILE = 'server/line.ts'
+const NATIVE = /\.(?:node|so)$/
 
 // Each check: what it names in a finding, and a regular expression over the code (comments
 // blanked). A hit inside a string is no hit.
@@ -119,7 +125,7 @@ export function lintText(src, file = '') {
     if (MODULES.test(name)) found.push({ line, what: `the module ${name.startsWith('data:') ? 'data:' : name}` })
     else if (QUOTED.has(name)) found.push({ line, what: name === 'random' ? 'Math.random' : name === 'Function' ? 'Function(' : name })
     else if (name === 'constructor' && /\[\s*$/.test(code.slice(Math.max(0, k - 40), k))) found.push({ line, what: 'Function(' })
-    else if (ELSEWHERE.test(name)) found.push({ line, what: 'a path to a file it does not read' })
+    else if (ELSEWHERE.test(name) && !(file === NATIVE_FILE && NATIVE.test(name))) found.push({ line, what: 'a path to a file it does not read' })
     else if (file && name.startsWith('.') && `${path.posix.join(path.posix.dirname(file), name)}/`.startsWith(`${SKIP}/`)) found.push({ line, what: `a path into ${SKIP}/` })
   }
   return found.sort((a, b) => a.line - b.line || a.what.localeCompare(b.what))
@@ -253,6 +259,8 @@ const PLANTS = [
   ['the module crypto', 'server/package.json', '{ "imports": { "#c": "crypto" } }'],
   ['a path into server/test/', 'server/package.json', '{ "imports": { "#t": "./test/clock.js" } }'],
   ['a path to a file it does not read', 'server/main.cjs', "const c = require('./clock.md')"],
+  ['a path to a file it does not read', 'server/main.ts', "export const a = new URL('../native/linux-x64/fero.node', import.meta.url)"],
+  ['a path to a file it does not read', 'server/line.ts', "export const a = new URL('./clock.md', import.meta.url)"],
   ['timeStamp', 'client/src/lens.ts', 'export const t = (e: Event) => e.timeStamp'],
   ['cpuUsage', 'server/main.ts', 'export const u = process.cpuUsage()'],
   ['timeline', 'client/src/lens.ts', 'export const t = (d: any) => d.timeline.currentTime'],
@@ -309,6 +317,7 @@ const LET_IN = [
   ['server/package.json', '{ "name": "x", "note": "Date.now()" }'],
   ['server/README.md', 'Date.now() and Math.random() are read only in world.ts.'],
   ['server/main.ts', "import { x } from './crypto.ts'"],
+  ['server/line.ts', "export const a = [new URL('../native/linux-x64/fero.node', import.meta.url), new URL('../target/release/libfero_node.so', import.meta.url)]"],
   ['server/main.ts', "export const s = 'the Date', t = '[object Date]', u = 'date'"],
 ]
 

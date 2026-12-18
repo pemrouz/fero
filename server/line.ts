@@ -1,18 +1,24 @@
 // The line (SHAPES 10.1; server/DESIGN.md 2.6): the one boundary between a server's Rust and
 // its JavaScript. Take brings items up, hand-in takes writes down; the other calls subscribe,
-// read, listen and open. In slice 1a a test world fills it from the WASM build (world/line.ts);
-// in 1b the native addon will, and nothing else changes. Product code reaches it only through
-// line() here; only this file puts one in place (the server page's wall 2).
+// read, listen, open and read health. A test world fills it from the WASM build (world/line.ts);
+// a live server from the native addon (spec/SHELL.md 2.8, "As built at H8"), loaded here, and
+// nothing else changes. Product code reaches it only through line() here; only this file puts
+// one in place and only this file loads native code (the server page's wall 2).
 //
 // Each method is one of SHAPES 10.1's calls: the comment above it starts `// N: <the call's
 // name in 10.1>:`. The line check (tools/line-check.mjs, the server page's gate 13) holds the
-// two together, so a call cannot be added here, or to 10.1, alone. Call 4, read health, comes
-// in slice 1b with the threads (SHAPES question 25).
+// two together, so a call cannot be added here, or to 10.1, alone.
 //
-// Every call's input goes to the Rust side as SHAPES 10.1 draws it in bytes, and is a Node
-// input on the tape (spec/RECORDER.md 2.1). Keys and field paths are given here already in
-// those bytes, as SHAPES 5.1's lists; the codec that makes them is the client's.
+// Every call's input goes to the Rust side as SHAPES 10.1 draws it in bytes (server/calls.ts),
+// and is a Node input on the tape (spec/RECORDER.md 2.1). Keys and field paths are given here
+// already in those bytes, as SHAPES 5.1's lists; the codec that makes them is the client's.
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { worldOn } from '../client/src/world.ts'
+import { refused } from '../client/src/error.ts'
+import { Writer } from '../client/src/codec/num.ts'
+import { putValue } from '../client/src/codec/value.ts'
+import { type LineStep, lineOver } from './calls.ts'
 
 /** A row key as SHAPES 5.1's row-key list, in bytes: a count of steps, at least 1, then each. */
 export type RowKey = Uint8Array
@@ -47,6 +53,9 @@ export interface Line {
   // 3: open or close a subscription: one SUB or END message as SHAPES 7.2 draws it, on local
   // link 0. Gives a sub number, or a code.
   sub(body: Uint8Array): number
+  // 4: read health: the health rows (SHAPES 10.5) as they stand, into buf, whole rows only.
+  // Gives how many bytes.
+  health(buf: Uint8Array): number
   // 5: drain the recorder: the tape's events since the last drain (SHAPES 10.4), into buf.
   // Gives how many bytes.
   drainTape(buf: Uint8Array): number
@@ -69,12 +78,12 @@ export interface Line {
 let installed: Line | null = null
 
 /**
- * Puts the line in place, once, before any turn. In slice 1a only a test world's runner calls
- * it: a server outside a world has no line until the addon comes in 1b. So the install asks
- * whether a world is on, one of the three places that may (the server page's wall 4).
+ * Puts a test world's line in place, once, before any turn. Only a world's runner calls it: a
+ * live server's line is the addon's, put in place by startLine. So the install asks whether a
+ * world is on, one of the three places that may (the server page's wall 4).
  */
 export const installLine = (l: Line): void => {
-  if (!worldOn()) throw new Error('fero: in slice 1a only a test world installs the line; the addon comes in slice 1b')
+  if (!worldOn()) throw new Error('fero: only a test world installs a line; a live server starts the addon\'s by startLine')
   if (installed !== null) throw new Error('fero: a line is already installed')
   installed = l
 }
@@ -88,6 +97,88 @@ export const line = (): Line => {
   return installed
 }
 
+/** What a live server starts with (SHAPES 4's object; spec/SHELL.md 2.8, "As built at H8", pick 2). */
+export interface Settings {
+  /** The project's name. */
+  readonly project: string
+  /** The cluster's addresses, `host:port`, in order. */
+  readonly hosts: readonly string[]
+  /** This server's place in `hosts`. */
+  readonly me: number
+  /** Its dir. */
+  readonly dir: string
+}
+
+/** The addon's four functions (crates/node). */
+interface Addon {
+  start(settings: Uint8Array, wake: () => void): void
+  step: LineStep
+  room(): ArrayBuffer | null
+  stop(): void
+}
+
+/**
+ * The addon's file (pick 10): the one `FERO_ADDON` names, else the packed install's beside the
+ * package's server/, else the repo's release build.
+ */
+const addonFile = (): string => {
+  const named = process.env['FERO_ADDON']
+  if (named !== undefined && named !== '') return named
+  const packed = fileURLToPath(new URL('../native/linux-x64/fero.node', import.meta.url))
+  if (existsSync(packed)) return packed
+  return fileURLToPath(new URL('../target/release/libfero_node.so', import.meta.url))
+}
+
+let addon: Addon | null = null
+
+/** The addon, loaded once. Off Linux x64 a server cannot run here: refused before any load. */
+const load = (): Addon => {
+  if (addon !== null) return addon
+  if (process.platform !== 'linux' || process.arch !== 'x64') {
+    throw refused('no-server-here', '', { detail: `a server on ${process.platform} ${process.arch}`, hint: 'Run the server on Linux x64; a client runs anywhere.' })
+  }
+  const m = { exports: {} as Addon }
+  process.dlopen(m, addonFile())
+  addon = m.exports
+  return addon
+}
+
+/** The live server's addon and the take room's view, while it runs. */
+let live: { addon: Addon, room: Uint8Array | null } | null = null
+
+/**
+ * Starts this process's server and puts the line over the addon in place (pick 11): the
+ * settings as one SHAPES 4 object, and `wake`, which the kernel thread calls, through Node's
+ * loop, when the main thread has a turn to take. Refused under a world, whose line is its own.
+ * A refusal at the start throws an Error whose `code` is its SHAPES 11.7 name.
+ */
+export const startLine = (settings: Settings, wake: () => void): void => {
+  if (worldOn()) throw new Error('fero: a test world installs its own line; the addon\'s is a live server\'s')
+  if (installed !== null || live !== null) throw new Error('fero: a line is already installed')
+  const a = load()
+  const w = new Writer()
+  putValue(w, { project: settings.project, hosts: [...settings.hosts], me: settings.me, dir: settings.dir })
+  a.start(w.copy(), wake)
+  const ab = a.room()
+  live = { addon: a, room: ab === null ? null : new Uint8Array(ab) }
+  installed = lineOver(a.step)
+}
+
+/** Stops the live server cleanly and takes its line away. */
+export const stopLine = (): void => {
+  if (live === null) throw new Error('fero: no live server runs')
+  const a = live.addon
+  live = null
+  installed = null
+  a.stop()
+}
+
+/**
+ * The take room's view (pick 4): a take into it is filled in place and copies nothing. Null
+ * when no live server runs, or when V8 refused the addon's external buffer (7.1, risk 9).
+ */
+export const lineRoom = (): Uint8Array | null => live?.room ?? null
+
 // What the text of this file cannot show, the type check holds (the server page's gate 13):
 // `Line` has these methods and no more, wherever an interface adds to it; the install takes a
 // `Line` and line() gives one, no more; a read has call 6's five forms. The line check holds
@@ -95,7 +186,7 @@ export const line = (): Line => {
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 type Holds<T extends true> = T
 export type LineHolds = [
-  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'drainTape' | 'read' | 'listen' | 'open' | 'close' | 'fresh'>>,
+  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'health' | 'drainTape' | 'read' | 'listen' | 'open' | 'close' | 'fresh'>>,
   Holds<Exact<ReturnType<typeof line>, Line>>,
   Holds<Exact<Parameters<typeof installLine>, [l: Line]>>,
   Holds<Exact<ReadQuery['form'], 'key' | 'number' | 'pass' | 'count' | 'marks'>>,

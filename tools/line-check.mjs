@@ -34,7 +34,8 @@ const DESIGN = 'server/DESIGN.md'
 const LINE = 'server/line.ts'
 
 // Calls of 10.1 that `Line` leaves out for now, each with its name in 10.1 and why.
-const DEFERRED = new Map([[4, { name: 'read health', why: 'read health comes in slice 1b with the threads (SHAPES question 25)' }]])
+// None since slice 1b's step H8, which brought call 4, read health (spec/SHELL.md 2.8, "As built at H8").
+const DEFERRED = new Map()
 
 // A signature with its spaces taken out, so two that differ only in spacing are one.
 const sig = s => s.replace(/\s+/g, ' ').replace(/\s*([(),:|=>[\]{};<?])\s*/g, '$1').trim()
@@ -153,7 +154,8 @@ export function typeLists(text) {
 }
 
 // The check over the three texts: a list of problems, empty when they agree.
-export function check(shapesText, designText, lineText) {
+export function check(shapesText, designText, lineText, deferred = DEFERRED) {
+  const DEFERRED = deferred
   const { calls, forms: shapesForms, problems } = shapesCalls(shapesText)
   const drawn = sketch(designText)
   const got = lineMethods(lineText)
@@ -208,8 +210,8 @@ function report() {
     return 1
   }
   const ns = [...new Set(methods.map(m => m.n))].sort((a, b) => a - b)
-  const waits = [...DEFERRED].map(([n, { why }]) => `call ${n} waits: ${why}`).join('; ')
-  console.log(`ok line-check: Line's ${methods.length} methods are SHAPES 10.1's calls ${ns.join(', ')} of ${calls.size}, as 2.6 draws them; ${waits}`)
+  const waits = [...DEFERRED].map(([n, { why }]) => `; call ${n} waits: ${why}`).join('')
+  console.log(`ok line-check: Line's ${methods.length} methods are SHAPES 10.1's calls ${ns.join(', ')} of ${calls.size}, as 2.6 draws them${waits}`)
   return 0
 }
 
@@ -229,6 +231,7 @@ function selftest() {
   const D = (a, b) => [shapes, swap(design, a, b), line]
   const L = (a, b) => [shapes, design, swap(line, a, b)]
   const TAKE = /\n {2}\/\/ 2: take:[\s\S]*?take\(buf: Uint8Array\): number/
+  const HEALTH = new Map([[4, { name: 'read health', why: 'a plant' }]])
   const plants = [
     ['a method with no tag', 'has 0 tags', L('  // 2: take:', '  // take:')],
     ['a method added with no tag', 'is not in server/DESIGN.md 2.6', L('  // 2: take:', '  // a helper, no call of 10.1\n  helper(): void\n  // 2: take:')],
@@ -253,7 +256,8 @@ function selftest() {
     ['not a method in 2.6', 'not a method of the sketch', D('number                                // 5', 'number; readonly size: number      // 5')],
     ['a method twice in 2.6', 'is a method of the sketch twice', D('number                                // 5', 'number; take(buf: Uint8Array): number // 5')],
     ['a call left out', '`take`, 2.6\'s call 2, is no method', L(TAKE, '')],
-    ['a deferred call put in', 'is deferred', L('  // 5: drain the recorder:', '  // 4: read health: the health rows.\n  readHealth(buf: Uint8Array): number\n  // 5: drain the recorder:')],
+    // The deferred calls, with call 4 deferred again as it was before H8 (the list is empty now).
+    ['a deferred call put in', 'call 4 is deferred (a plant); take it out of DEFERRED', [shapes, design, line], HEALTH],
     ['a tag naming another call', 'but SHAPES 10.1 names it', L('  // 6: read rows:', '  // 6: read row:')],
     ['a tag running into the call\'s name', 'but SHAPES 10.1 names it', L('  // 6: read rows:', '  // 6: read rowsy:')],
     ['two tags on one method', 'has 2 tags', L('  // 7: listen:', '  // 6: read rows: again\n  // 7: listen:')],
@@ -268,23 +272,23 @@ function selftest() {
     ['a signature changed in 2.6', 'signature is not 2.6\'s', D('drainTape(buf: Uint8Array): number', 'drainTape(buf: Uint8Array, len: number): number')],
     ['a method gone from 2.6', '`close` is not in server/DESIGN.md 2.6', D('; close(res: number): void', '')],
     ['a method\'s number changed in 2.6', 'but 2.6 makes it call 3', D('number                                // 5', 'number                                // 3')],
-    ['a deferred call in 2.6', 'which is deferred', D('number                                // 5', 'number                                // 5\n  readHealth(buf: Uint8Array): number                               // 4')],
+    ['a deferred call in 2.6', 'which is deferred', [shapes, design, line], HEALTH],
     ['a line of 2.6 with no number', 'with no call number', D('number                                // 5', 'number')],
     ['no sketch in 2.6', 'no sketch', D('export interface Line {\n  handIn', 'export interface Lines {\n  handIn')],
     ['a call added to 10.1', 'is no method of server/DESIGN.md 2.6\'s sketch', S('| 8 | open or close a resource |', '| 10 | read the moon | A buffer | Moon rows | S |\n| 8 | open or close a resource |')],
     ['a call gone from 10.1', '`sub`\'s tag names call 3, which SHAPES 10.1 does not give', S(/\n\| 3 \| open or close a subscription \|[^\n]*/, '')],
     ['a call gone from 10.1, seen from 2.6', '2.6 draws `sub` as call 3, which SHAPES 10.1 does not give', S(/\n\| 3 \| open or close a subscription \|[^\n]*/, '')],
     ['a call renamed in 10.1', 'but SHAPES 10.1 names it "hand over"', S('| 1 | hand in |', '| 1 | hand over |')],
-    ['the deferred call renamed in 10.1', 'deferred as "read health", but SHAPES 10.1 names it', S('| 4 | read health |', '| 4 | read wealth |')],
-    ['the deferred call gone from 10.1', 'call 4 is deferred, but SHAPES 10.1 does not give it', S(/\n\| 4 \| read health \|[^\n]*/, '')],
+    ['the deferred call renamed in 10.1', 'deferred as "read health", but SHAPES 10.1 names it', S('| 4 | read health |', '| 4 | read wealth |'), HEALTH],
+    ['the deferred call gone from 10.1', 'call 4 is deferred, but SHAPES 10.1 does not give it', S(/\n\| 4 \| read health \|[^\n]*/, ''), HEALTH],
     ['a call twice in 10.1', 'is in the table twice', S('| 4 | read health |', '| 5 | read health |')],
     ['no table in 10.1', 'no table of calls', S(/\n\| \d+ \| [^\n]*/g, '')],
     ['no section 10.1', 'no section 10.1', S('### 10.1 ', '### 10.0 ')],
     ['no interface', 'no `export interface Line {`', L('export interface Line {', 'export interface Lines {')],
     ['something not a method', 'not a method of `Line`', L('  // 2: take:', '  readonly size: number\n  // 2: take:')],
   ]
-  for (const [what, says, [s, d, l]] of plants) {
-    const got = check(s, d, l).problems
+  for (const [what, says, [s, d, l], deferred] of plants) {
+    const got = check(s, d, l, deferred).problems
     if (!got.some(p => p.includes(says))) missed.push(`${what}: the check gave ${got.length ? got.join('; ') : 'nothing'}, not "${says}"`)
   }
   // Forms that differ only in spacing or case pass.

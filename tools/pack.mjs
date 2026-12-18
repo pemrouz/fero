@@ -18,11 +18,14 @@
 // (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
 // by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
 // path, and code that loads by any other road (require, import.meta.resolve, dlopen) stops the
-// build until H8's addon loader is named here as the one place allowed.
+// build, but `dlopen` in server/line.js, the addon's loader (spec/SHELL.md 2.8, "As built at H8",
+// pick 10), the one place allowed.
 //
 // The test: the tarball installed by `npm install --offline` in a fresh folder outside the
 // repo, and each entry imported there with plain `node`, no flags, on Node 22 (NODE22, or the
-// Node that runs this tool) and on Node 26 (NODE26; with none named the test says so).
+// Node that runs this tool) and on Node 26 (NODE26; with none named the test says so). With
+// --addon, the check also starts a server through the packed loader, from the installed
+// package, outside the repo: so the addon it loads is the packed one.
 //
 // The self test copies server/ and client/src/ to a scratch folder, plants one mistake at a time
 // in a server file and runs the build there: each plant must fail by the gate named beside it,
@@ -86,6 +89,9 @@ const scratchDir = (prefix) => {
 const DYNAMIC_ANY = /\bimport\s*\(/g
 const DYNAMIC = /\bimport\s*\(\s*(['"])(\.\.?\/[^'"\n]+)\1\s*\)/g
 const OTHER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b|\bdlopen\b/
+/** The addon's loader, the one module that may name `dlopen`, and the roads still closed there. */
+const LOADER = 'server/line.js'
+const LOADER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b/
 function specifiers (js, rel) {
   let mod
   try {
@@ -96,7 +102,8 @@ function specifiers (js, rel) {
   const fixed = mod.moduleRequests?.map(r => r.specifier) ?? mod.dependencySpecifiers
   const dynamic = [...js.matchAll(DYNAMIC)].map(m => m[2])
   if (dynamic.length !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path`)
-  if (OTHER_ROAD.test(js)) fail(`${rel} loads code by a road the gates cannot read (${OTHER_ROAD.exec(js)[0]})`)
+  const road = rel.replace(/\.ts$/, '.js') === LOADER ? LOADER_ROAD : OTHER_ROAD
+  if (road.test(js)) fail(`${rel} loads code by a road the gates cannot read (${road.exec(js)[0]})`)
   return [...fixed, ...dynamic]
 }
 const run = (cmd, args, opts = {}) => {
@@ -222,7 +229,7 @@ const tgz = path.join(out, tgzName)
 const packed = run('tar', ['-tzf', tgz]).split('\n').filter(Boolean)
 if (!packed.includes('package/node_modules/data/package.json')) fail('the tarball does not carry data')
 const built = `${own.length} modules (${Math.round(bytes / 1024)} KiB), data ${dataPkg.version} at ${PIN.slice(0, 12)} inside, ${packed.length} files in ${path.relative(root, tgz)}`
-const addonText = addon !== null ? 'addon put in, not loaded (its loader is H8\'s)' : 'addon: none (H8)'
+const addonText = addon === null ? 'addon: none' : testing ? 'addon packed, and a server started through the packed loader' : 'addon put in'
 if (!testing) {
   console.log(`ok pack: built, ${built}; ${addonText}`)
   process.exit(0)
@@ -255,19 +262,37 @@ for (const [file, names] of Object.entries(MUST)) {
 }
 const data = await import(pathToFileURL(at + 'node_modules/data/dist/api/index.js').href)
 assert.equal(typeof data.$, 'function', 'the bundled data loads')
+if (${addon !== null}) {
+  // The packed addon, through the packed loader: a one-host server started, its health read, stopped.
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net')
+  const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)) }) })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-pack-addon-'))
+  const { startLine, stopLine, lineRoom, line } = await import(pathToFileURL(at + 'server/line.js').href)
+  startLine({ project: 'pack', hosts: ['127.0.0.1:' + port], me: 0, dir }, () => {})
+  const room = lineRoom()
+  assert.ok(room === null || room.length === 1 << 20, 'the take room is 1 MiB')
+  const buf = new Uint8Array(4096)
+  assert.ok(line().health(buf) > 0, 'health has its journal row')
+  stopLine()
+  fs.rmSync(dir, { recursive: true, force: true })
+}
 console.log('ok')
 `
 fs.writeFileSync(path.join(home, 'check.mjs'), check)
 const ran = []
 for (const [, node] of nodes) {
-  const said = run(node, ['check.mjs'], { cwd: home }).trim()
+  // FERO_ADDON cleared: the loader must find the packed addon by itself.
+  const said = run(node, ['check.mjs'], { cwd: home, env: { ...process.env, FERO_ADDON: '' } }).trim()
   if (said !== 'ok') fail(`the check on ${node} said: ${said}`)
   ran.push(run(node, ['--version']).trim())
 }
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; the example's check: H9`)
 
-/** The plants: a line put at the end of server/items.ts, and the words its FAIL must hold, or `ok`. */
+/**
+ * The plants: a line put at the end of server/items.ts (or of the file named fourth), and the
+ * words its FAIL must hold, or `ok`.
+ */
 function selftest () {
   const PLANTS = [
     ['a bare import', "import _x from 'lodash'", 'only data and node:'],
@@ -279,6 +304,11 @@ function selftest () {
     ['import() of a name', 'export const f = (n) => import(n)', 'not a literal relative path'],
     ['createRequire', "export const f = () => createRequire(import.meta.url)('evilreq')", 'by a road'],
     ['import.meta.resolve', "export const f = () => import.meta.resolve('x')", 'by a road'],
+    ['dlopen outside the loader', "export const f = (m: object) => process.dlopen(m, 'x')", 'cannot read (dlopen)'],
+    ['createRequire in the loader', "export const f = () => createRequire(import.meta.url)('x')", 'cannot read (createRequire)', 'server/line.ts'],
+    ['require in the loader', "export const f = () => require('x')", 'cannot read (require', 'server/line.ts'],
+    ['import.meta.resolve in the loader', "export const f = () => import.meta.resolve('x')", 'cannot read (import.meta.resolve)', 'server/line.ts'],
+    ['a second dlopen in the loader', "export const g = (m: object) => process.dlopen(m, 'y')", 'ok', 'server/line.ts'],
     ['a path out of the package', "export const f = () => import('../../tools/data.mjs')", 'not a TypeScript source'],
     ['a missing file', "export const f = () => import('./nothere.ts')", 'does not exist'],
     ['a world file', "import { w } from '../world/w.ts'", "not the product's"],
@@ -294,10 +324,12 @@ function selftest () {
   for (const f of ['pack.mjs', 'data.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
   fs.mkdirSync(path.join(copy, 'world'))
   fs.writeFileSync(path.join(copy, 'world', 'w.ts'), 'export const w = 1\n')
-  const target = path.join(copy, 'server', 'items.ts')
-  const base = fs.readFileSync(target, 'utf8')
-  for (const [name, line, want] of PLANTS) {
-    fs.writeFileSync(target, `${base}\n${line}\n`)
+  const bases = new Map()
+  for (const [name, line, want, file = 'server/items.ts'] of PLANTS) {
+    const target = path.join(copy, file)
+    if (!bases.has(target)) bases.set(target, fs.readFileSync(target, 'utf8'))
+    for (const [t, b] of bases) fs.writeFileSync(t, b)
+    fs.writeFileSync(target, `${bases.get(target)}\n${line}\n`)
     let said = ''
     try {
       said = execFileSync(process.execPath, [path.join(copy, 'tools', 'pack.mjs')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DATA_DIR: dataDir } })
