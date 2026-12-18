@@ -98,6 +98,10 @@ pub struct Opts {
     pub marks: u64,
     /// The most asks in one frame; 0 for no cap.
     pub frame: usize,
+    /// Each value the write's number below 1,000,000, an int, in place of
+    /// its token, so a running sum reads the rows (spec/SHELL.md 5.5, "The
+    /// rows on the addon"); a journal then no longer names each write.
+    pub number: bool,
 }
 
 impl Opts {
@@ -121,6 +125,7 @@ impl Opts {
             fill: false,
             marks: 0,
             frame: 0,
+            number: false,
         }
     }
 }
@@ -504,7 +509,12 @@ impl Load {
         };
         let at = begin_ask(f, &head);
         let mut v = Vec::new();
-        put_value(&mut v, &Value::Text(value_text(self.o.stream, n, self.o.bytes)));
+        let value = if self.o.number {
+            Value::Int(i32::try_from(n % 1_000_000).unwrap_or(0))
+        } else {
+            Value::Text(value_text(self.o.stream, n, self.o.bytes))
+        };
+        put_value(&mut v, &value);
         if call {
             put_call(f, "m", &v);
         } else {
@@ -640,6 +650,25 @@ mod tests {
         let v = value_text(7, 12, 100);
         assert_eq!(v.len(), 100);
         assert!(v.starts_with(&t) && v[t.len()..].bytes().all(|b| b == b'.'));
+    }
+
+    #[test]
+    fn a_number_write_carries_its_number_as_an_int() {
+        let frame_of = |number: bool, n: u64| {
+            let mut l = load(|o| o.number = number);
+            l.next = n;
+            l.frames(n).pop().unwrap()
+        };
+        let bytes = |v: &Value| {
+            let mut b = Vec::new();
+            put_value(&mut b, v);
+            b
+        };
+        let holds = |f: &[u8], v: &Value| f.windows(bytes(v).len()).any(|w| w == bytes(v).as_slice());
+        assert!(holds(&frame_of(true, 42), &Value::Int(42)));
+        assert!(holds(&frame_of(true, 1_000_007), &Value::Int(7)), "below a million");
+        assert!(!holds(&frame_of(true, 42), &Value::Text(token(7, 42))), "no token");
+        assert!(holds(&frame_of(false, 42), &Value::Text(token(7, 42))), "else the token");
     }
 
     #[test]

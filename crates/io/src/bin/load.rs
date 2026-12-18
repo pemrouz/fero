@@ -19,7 +19,9 @@
 //! `--every`, a line each second of the timed part, `at <s> answered <n>
 //! most <k>`: `n` every write answered so far, the fill's among them, and
 //! `k` the most writes in flight at any send in that second (0 in a second
-//! with no send).
+//! with no send); `--number`, each value the write's number below
+//! 1,000,000, an int, so a running sum reads the rows (5.5, "The rows on
+//! the addon").
 //!
 //! `--watch <n>` makes it PERF-11's subscribers in place of a writer
 //! (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`"; `io::load::watch`):
@@ -59,7 +61,7 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--watch <n> [--cpu <pid>]]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--watch <n> [--cpu <pid>]]");
         std::process::exit(2)
     }
 
@@ -72,6 +74,7 @@ mod linux {
         marks: bool,
         frame: usize,
         every: bool,
+        number: bool,
         watch: usize,
         cpu: u32,
     }
@@ -89,6 +92,7 @@ mod linux {
                 "--fill" => n.fill = true,
                 "--marks" => n.marks = true,
                 "--every" => n.every = true,
+                "--number" => n.number = true,
                 "--watch" => n.watch = usize::try_from(value()).unwrap_or_else(|_| usage()),
                 "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
                 _ if a.starts_with("--") => usage(),
@@ -194,6 +198,7 @@ mod linux {
         o.fill = named.fill;
         o.marks = if named.marks { 1_000_000 } else { 0 };
         o.frame = named.frame;
+        o.number = named.number;
         let fill = o.fill;
         let every = named.every;
         let stop = Arc::new(AtomicBool::new(false));
