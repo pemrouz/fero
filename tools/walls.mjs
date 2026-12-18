@@ -560,12 +560,12 @@ const PLANTS = [
   [[5], 'examples/01/lib', { 'examples/01/lib': { link: '../../world' } }],
   [[5], 'examples/a.ts', { 'examples/a.ts': "import { b } from './b.ts'" }],
   // Wall 6, the browser's cone from client/src/index.ts.
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import net from 'node:net'\nexport const n = net.connect" }],
+  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import path from 'node:path'\nexport const n = path.join" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import { readFileSync } from 'fs'\nexport const n = readFileSync" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = import('node:net')" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export { createConnection } from 'node:net'" }],
+  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = import('node:path')" }],
+  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export { join } from 'node:path'" }],
   [[6], 'client/src/deep/b.ts', { 'client/src/lens.ts': "import { a } from './deep/a.ts'\nexport const n = a", 'client/src/deep/a.ts': "import { b } from './b.ts'\nexport const a = b", 'client/src/deep/b.ts': "import os from 'node:os'\nexport const b = os.platform" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import { type X } from 'node:net'\nexport type { X }" }],
+  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import { type X } from 'node:path'\nexport type { X }" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = await Promise.resolve(1)" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "const onNode = true\nexport const n = onNode ? await import('./deep.ts') : null", 'client/src/deep.ts': 'export const d = 1' }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "await Promise.resolve(1)" }],
@@ -591,7 +591,7 @@ const LET_IN = [
   ['an import attribute', { 'server/main.ts': "export const j = import('./x.json', { with: { type: 'json' } })", 'server/x.json': '{}' }],
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
   ['Node\'s half outside the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport const n = await Promise.resolve(net.connect)", 'client/src/live.ts': "import { n } from './node.ts'\nexport const l = n" }],
-  ['a type of a built-in, an async function and an async arrow in the browser\'s cone', { 'client/src/lens.ts': "import type { Socket } from 'node:net'\nexport const s: Socket | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
+  ['a type of a built-in, an async function and an async arrow in the browser\'s cone', { 'client/src/lens.ts': "import type { UserInfo } from 'node:os'\nexport const s: UserInfo<string> | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
   ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
 ]
 
