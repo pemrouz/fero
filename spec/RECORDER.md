@@ -28,8 +28,8 @@ The recorder of kernel inputs, its tape, and the one trace format simulated and 
 | 2 | "The kernel" is Node, its groups and `flow`, which Node calls in its step; Raft from 1b | A replay makes every effect again, `DELTA`s too *(reasoned)* |
 | 3 | One trace format: the tape; a run's trace is its tapes, journals and, under a world, clients' histories; effects never stored | TEST-08; SHAPES 10.4 |
 | 4 | The simulator's trace hash is a view: the seed line hashes the trace; the leader-path and P2 worlds keep theirs | The kernel page's gates 5, 6 |
-| 5 | Raft's facts are a 1a-only tape kind (18), with `NodeIn::Raft`: the kernel page pick 1's exception, counted in slice 1's stand-in count, 0 at its end (BUILD 3.2 guard 3) | Raft sits outside Node in 1a (the server page pick 8) |
-| 6 | Bulk bytes in 1a by pointer into a stand-in journal per server, as SHAPES 6.3's rows | `input-recorder.3` from 1a; final shapes first (BUILD 3.2) |
+| 5 | Raft's facts are a 1a-only tape kind (18), with `NodeIn::Raft`: the kernel page pick 1's exception, counted in slice 1's stand-in count, 0 at its end (BUILD 3.2 guard 3) | Raft sits outside Node in 1a (the server page pick 8). *Gone at H4c's step 4: kind 18 is refused by a tape's reader.* |
+| 6 | Bulk bytes in 1a by pointer into a stand-in journal per server, as SHAPES 6.3's rows | `input-recorder.3` from 1a; final shapes first (BUILD 3.2). *Since H3 the bytes are `io`'s journal's, and the world's journal is its model of that disk (spec/SHELL.md 5.1).* |
 | 7 | A hand-in recorded whole | No journal holds it before the step; TE1 |
 | 8 | Reads and the drain recorded, as `input-recorder.6` says; RC2 counts their share (NOTES 52); narrowing the rule is a card only if wanted | The rule as written |
 | 9 | A digest every `every` inputs: 1 under a world, 1,024 live *(a guess)* | A replay compares, as in E-42 |

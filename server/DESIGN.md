@@ -25,7 +25,7 @@
 | 5 | Time: a fixed start + tick × 1 ms, moving only between steps | TEST-02 |
 | 6 | Ids: a seed per life; a run's from it and the call's link and ask number | No two calls share one (2.2) |
 | 7 | Routing is product code from 1a, in `kernel::node` | BUILD 2.1; 1a tests what 1b ships |
-| 8 | In 1a the world drives `raft::RawNode` and hands Node its facts | DESIGN pick 1; a counted stand-in (7.1) |
+| 8 | In 1a the world drives `raft::RawNode` and hands Node its facts | DESIGN pick 1; a counted stand-in (7.1). *Gone at H4c's step 4: each Node drives its own Raft.* |
 | 9 | Founding fixed: group 0 slots 0 to 2,047, group 1 the rest; three voters, or one with `listen: false` | BUILD 3.4's L1 row |
 | 10 | No system record logged in slice 1 (E7); the layout and leaders ride the open's check answer (E8) | Their rules are slice 2's *(checked: the ledger)* |
 | 11 | A resource id is a fixed hash of project and name | No create yet |
@@ -212,7 +212,7 @@ pub enum NodeIn<'a> {
     Frame    { link: u32, bytes: &'a [u8] },            // tape 1
     Sent     { link: u32, bytes: u32 },                 // tape 20: the network took this much
     Tick     { now: u64 },                              // tape 3
-    Raft     { res: u32, group: u16, fact: Fact<'a> },  // tape 18: 1a only, a stand-in
+    Raft     { res: u32, group: u16, fact: Fact<'a> },  // tape 18: 1a only, a stand-in; gone at H4c's step 4
     Line(LineCall<'a>),                                 // calls 1, 2, 3, 5 to 8: tape 8, 11 to 15, 19
 }
 pub struct NodeOut { pub frames: Vec<(u32, Vec<u8>)>, pub closed: Vec<(u32, u8)>,
