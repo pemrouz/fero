@@ -172,7 +172,17 @@ const HEALTH_ROOM = 64 * 1024
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no shell runs')
   const buf = new Uint8Array(HEALTH_ROOM)
-  const r = new Reader(buf.subarray(0, line().health(buf)))
+  return decodeHealth(buf.subarray(0, line().health(buf)), (id) => shell?.main.nameOf(id))
+}
+
+/**
+ * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable
+ * mark, kind 1 a group (its resource's id, its number, its role, then its term, leader, commit
+ * and applied), kind 2 a member link up. `nameOf` names a resource by its id when this life has
+ * it open. A row of a kind this reader does not know is passed over: call 4 may grow.
+ */
+export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => string | undefined): Health => {
+  const r = new Reader(bytes)
   let durable: number | null = null
   const groups: GroupHealth[] = []
   const links: number[] = []
@@ -186,12 +196,11 @@ export const health = (): Health => {
       const group = body.u16()
       const role = body.u8()
       groups.push({
-        name: shell.main.nameOf(raw) ?? null, id, group,
+        name: nameOf(raw) ?? null, id, group,
         role: role === 1 ? 'leads' : role === 2 ? 'follows' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
       })
     } else if (kind === 2) links.push(body.u32())
-    // A kind this reader does not know is passed over: call 4 may grow (SHAPES 10.5's least).
   }
   return { durable, groups, links }
 }
