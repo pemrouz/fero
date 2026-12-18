@@ -54,7 +54,6 @@ def reading(line, bar_ns):
 
 # The table's rows that wait on a step of 1b, as run.sh names them.
 WAITING = [
-    ('TLS both ways', "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)"),
     ('RT2, the thread hop', 'not in the laptop\'s list: RT2 runs 24 hours, the hop is read on the cloud box at H6'),
 ]
 
@@ -271,6 +270,32 @@ P11_FLOW = re.compile(r'^perf11 flow (\d+) (\d+) (\d+)$', re.M)
 P11_SAYS = re.compile(r'^perf11: (within its bar|under its bar|not read)(.*)$', re.M)
 
 
+TLS_P08 = re.compile(r'^perf08-(plain|tls): (\d+) writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max (\d+) us', re.M)
+TLS_P11 = re.compile(r"^perf11-(plain|tls): delivered \d+ over seconds \d+ to \d+, \d+ a second; server 2's CPU \S+ s over them; (\d+) a core-second", re.M)
+TLS_SAYS = re.compile(r'^perf11-(?:plain|tls): (?:within its bar|under its bar|not read).*$', re.M)
+
+
+def tls(d):
+    """TLS both ways (2.11, "`tls-timing`: the picks"): each run's PERF-08 and PERF-11, plain and under TLS, side by side."""
+    runs = pin_runs(d, 'tls')
+    if not runs:
+        return ['(not run)', '']
+    out = ['`perf/pins/run.sh tls`: PERF-08 and PERF-11 as their own rows run them, on the plain build and then on the build with `io`\'s test feature `tls-timing`, every link under TLS 1.3 (`TLS13_AES_128_GCM_SHA256`). Recorded beside each other as advice, never judged (BUILD 3.4); PERF-11\'s two readings answer SHAPES question 28.', '',
+           '| Run | PERF-08 p50, plain | under TLS | PERF-08 p99, plain | under TLS | PERF-11 a core-second, plain | under TLS |',
+           '|---|---|---|---|---|---|---|']
+    says = []
+    for n, t in runs:
+        p8 = dict((m.group(1), m) for m in TLS_P08.finditer(t))
+        p11 = dict((m.group(1), m.group(2)) for m in TLS_P11.finditer(t))
+        ms = lambda way, g: '%.3f ms' % (int(p8[way].group(g)) / 1000) if way in p8 else '-'
+        out.append('| %d | %s | %s | %s | %s | %s | %s |' % (
+            n, ms('plain', 3), ms('tls', 3), ms('plain', 4), ms('tls', 4), p11.get('plain', '-'), p11.get('tls', '-')))
+        says += ['run %d, %s' % (n, s) for s in TLS_SAYS.findall(t)]
+    out += ['', 'Each PERF-11 reading\'s own line, with why a reading within its bar would not be a pass:', '']
+    out += ['- ' + s for s in says] or ['- (none)']
+    return out + ['']
+
+
 def perf11(d):
     """PERF-11 (5.5, "PERF-11 on `bare` and `load`"): three runs, the middle by the ratio, judged."""
     runs = []
@@ -413,6 +438,8 @@ def main(d):
         out += ['## The rows on the addon (part 2)', warn,
                 '`perf/addon/run.sh <row>`, each after the full idle check: three real servers through the package\'s entry, on the addon built with the test feature `pins`.', '']
         out += addon(os.path.join(d, 'addon'))
+        out += ['## TLS both ways (part 2)', warn]
+        out += tls(os.path.join(d, 'pins'))
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

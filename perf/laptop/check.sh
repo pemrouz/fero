@@ -233,6 +233,27 @@ grep -qF 'p4-real plain run 1: windows 8176' "$fake/sheet.md" && { echo "FAIL la
 for w in "P4's batch line" 'The kernel step at p99' 'The line, counted' 'Reads'; do
   grep -q "^| $w" "$fake/sheet.md" && { echo "FAIL laptop-check: $w is still among the rows that wait"; exit 1; }
 done
+# TLS both ways: each run's plain and TLS readings side by side, and no longer among the rows
+# that wait.
+for n in 1 2 3; do
+  {
+    echo "pin tls"
+    echo "perf08-plain: 6000$n writes timed at server 1; p50 41$n us, p99 98$n us, max 2000 us; 0 asks refused, not timed"
+    echo "perf11-plain: delivered 1280083$n over seconds 3 to 13, 128008$n a second; server 2's CPU 0.4${n}0 s over them; 320${n}000 a core-second against 3000000"
+    echo "perf11-plain: within its bar (recorded, advice)"
+    echo "perf08-tls: 6000$n writes timed at server 1; p50 45$n us, p99 99$n us, max 2100 us; 0 asks refused, not timed"
+    echo "perf11-tls: delivered 1280083$n over seconds 3 to 13, 128008$n a second; server 2's CPU 0.5${n}0 s over them; 250${n}000 a core-second against 3000000"
+    echo "perf11-tls: under its bar, a miss (recorded, advice)"
+    echo "tls: recorded, advice (BUILD 3.4); never judged"
+    echo "ended 2026-12-18T19:00:00Z, load 1.00 1.00 1.00"
+  } > "$fake/pins/tls-$n.txt"
+done
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '## TLS both ways (part 2)' '| 2 | 0.412 ms | 0.452 ms | 0.982 ms | 0.992 ms | 3202000 | 2502000 |' \
+  '- run 3, perf11-tls: under its bar, a miss (recorded, advice)'; do
+  grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's TLS both ways lacks: $want"; exit 1; }
+done
+grep -q '^| TLS both ways |' "$fake/sheet.md" && { echo "FAIL laptop-check: TLS both ways is still among the rows that wait"; exit 1; }
 # A run whose tape lost bytes passes nothing; a run before the recorder judges nothing.
 sed 's/^server 1: \(.*\) tape-lost 0$/server 1: \1 tape-lost 4096/' "$fake/pins/perf09-3.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf09-3.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
@@ -247,4 +268,4 @@ rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11 and the rows on the addon"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon and TLS both ways"

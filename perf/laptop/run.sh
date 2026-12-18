@@ -9,11 +9,11 @@
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
 #   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
 #                                   change, the server pins, RT1, PERF-11, the rows on the addon,
-#                                   then the sheet; a second start goes on as part1's does
+#                                   TLS both ways, then the sheet; a second start goes on as
+#                                   part1's does
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
-#                                   perf09-writer rt1 perf11 p4-real kernel-step line reads (no-lock
-#                                   is read from the server pins' runs); tls stops at once, naming
-#                                   the step it waits on
+#                                   perf09-writer rt1 perf11 p4-real kernel-step line reads tls
+#                                   (no-lock is read from the server pins' runs)
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -454,6 +454,8 @@ pins() {
   mkdir -p "$d"
   say "the server pins: io's binaries built first, untimed"
   cargo build -q --release -p io --bins
+  # TLS both ways also runs a build with the test feature tls-timing, in its own target folder.
+  if [ "$pin" = tls ]; then cargo build -q --release -p io --bins --features tls-timing --target-dir "$ROOT/target/tls"; fi
   # Three runs a pin; RT1's one run is A B A B, its own repeat.
   for n in $(seq 1 "${2:-3}"); do
     marked "pins.$pin-$n" && continue
@@ -516,7 +518,7 @@ step() {
     p4-real | kernel-step | line | reads) addon "$1" ;;
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     rt1) pins rt1 1 ;;
-    tls) waits "TLS both ways" "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)" ;;
+    tls) pins tls ;;
     *) die "no step $1" ;;
   esac
 }
@@ -535,13 +537,13 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 perf11 p4-real kernel-step line reads sheet; do step $s; done ;;
-  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | p4-real | kernel-step | line | reads)
+    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 perf11 p4-real kernel-step line reads tls sheet; do step $s; done ;;
+  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | p4-real | kernel-step | line | reads | tls)
     ready
     part1_ended
     rm -f "$OUT/stopped"
     step "$1" ;;
-  no-lock | tls)
+  no-lock)
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
