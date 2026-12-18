@@ -214,6 +214,7 @@ impl Window {
     /// While something listens it carries the row's bytes, unless bit 3 or
     /// bit 5 is set, and on the row's first notice in the window bit 2 and
     /// the row as the last take left it. Gives whether it made one.
+    #[inline]
     pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8, made: bool) -> bool {
         let version = p.applied();
         if !self.listening {
