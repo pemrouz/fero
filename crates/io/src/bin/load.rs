@@ -34,6 +34,11 @@
 //! system time in clock ticks, read just after the count. It ends
 //! `seconds` after the first delivery and prints `delivered <n> ended <k>
 //! rows <n>`; it exits 1 if a link broke.
+//!
+//! `--tls <dir>`, only in a build with the test feature `tls-timing`
+//! (spec/SHELL.md 2.11, "`tls-timing`: the picks"): each link, the
+//! writer's and the subscribers', under TLS, the server checked against
+//! the folder's `ca.pem`; a build without the feature stops with status 2.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -52,17 +57,20 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::io::{self, Write};
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
 
     use ::io::clock;
+    use ::io::disk::RealDisk;
     use ::io::load::{watch, Load, Opts};
+    use ::io::sock;
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>]]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>]] [--tls <dir>]");
         std::process::exit(2)
     }
 
@@ -79,6 +87,7 @@ mod linux {
         one: bool,
         watch: usize,
         cpu: u32,
+        tls: Option<sock::Keys>,
     }
 
     fn named(all: Vec<String>) -> (Vec<String>, Named) {
@@ -86,6 +95,14 @@ mod linux {
         let mut n = Named::default();
         let mut it = all.into_iter();
         while let Some(a) = it.next() {
+            if a == "--tls" {
+                let dir = it.next().unwrap_or_else(|| usage());
+                n.tls = Some(sock::Keys::read(&RealDisk, Path::new(&dir), false).unwrap_or_else(|e| {
+                    let _ = writeln!(io::stderr(), "load: --tls: {e}");
+                    std::process::exit(2)
+                }));
+                continue;
+            }
             let mut value = || it.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| usage());
             match a.as_str() {
                 "--bytes" => n.bytes = usize::try_from(value()).unwrap_or_else(|_| usage()),
@@ -119,6 +136,7 @@ mod linux {
             host: hosts[0].clone(),
             resource: "orders".into(),
             links: named.watch,
+            tls: named.tls.clone(),
         };
         let (w, _threads) = watch::start(&o).unwrap_or_else(|e| {
             let _ = writeln!(io::stderr(), "{e}");
@@ -203,6 +221,7 @@ mod linux {
         o.frame = named.frame;
         o.number = named.number;
         o.one = named.one;
+        o.tls = named.tls.clone();
         let fill = o.fill;
         let every = named.every;
         let stop = Arc::new(AtomicBool::new(false));

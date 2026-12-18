@@ -86,6 +86,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
         asks: None,
         tape_off: false,
         split: false,
+        tls: None,
     }
 }
 

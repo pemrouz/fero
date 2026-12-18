@@ -30,3 +30,11 @@ fn the_links_table_on_bytes() {
 fn the_links_table_on_sockets() {
     run(common::lrows::SOCKET_ROWS);
 }
+
+/// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11):
+/// `cargo test --release -p io --features tls-timing`.
+#[cfg(feature = "tls-timing")]
+#[test]
+fn the_links_table_under_tls() {
+    run(common::lrows::tls::TLS_ROWS);
+}

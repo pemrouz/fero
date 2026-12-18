@@ -58,7 +58,11 @@
 //! <n>`: only asks answered `done` are timed. It prints `timing` once a
 //! `time` line has started the count, so a client that waits for that
 //! line has every later ask timed (spec/SHELL.md 5.5, "The timing's
-//! start, said").
+//! start, said");
+//! `FERO_BARE_TLS=<dir>`, only in a build with the test feature
+//! `tls-timing` (spec/SHELL.md 2.11, "`tls-timing`: the picks"): every
+//! link under TLS, with the folder's `ca.pem`, `server.pem` and
+//! `server.key`; a build without the feature stops with status 2.
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -93,7 +97,7 @@ mod linux {
     use ::io::server::{self, Hop, Opts, Server};
     use ::io::split::{self, Sums};
     use ::io::timing::AskTimes;
-    use ::io::{journal, lease, links, tape};
+    use ::io::{journal, lease, links, sock, tape};
 
     /// The split's lines (spec/SHELL.md 2.8, "The hop's cuts, before H8"):
     /// the parts over all calls, the p99 tail (the calls at or past the
@@ -167,6 +171,15 @@ mod linux {
                 std::process::exit(2)
             }
         };
+        // `tls-timing`'s keys (spec/SHELL.md 2.11): a build without the
+        // feature refuses the switch rather than run plain.
+        let tls = switch("FERO_BARE_TLS").map(|d| match sock::Keys::read(&RealDisk, Path::new(&d), true) {
+            Ok(k) => k,
+            Err(e) => {
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_TLS: {e}");
+                std::process::exit(2)
+            }
+        });
         let opts = Opts {
             project,
             hosts,
@@ -200,6 +213,7 @@ mod linux {
             asks: asks.clone(),
             tape_off,
             split,
+            tls,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,

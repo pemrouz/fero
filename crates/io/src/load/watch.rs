@@ -28,6 +28,7 @@ use wire::Keys;
 
 use crate::clock;
 use crate::disk::{Disk, RealDisk};
+use crate::sock::{self, ClientLink};
 
 /// What the subscribers are started with.
 #[derive(Clone, Debug)]
@@ -40,6 +41,9 @@ pub struct Opts {
     pub resource: String,
     /// The links, each with its two subscriptions.
     pub links: usize,
+    /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): each
+    /// link under TLS. `None`: plain.
+    pub tls: Option<sock::Keys>,
 }
 
 /// What the subscribers count, for another thread.
@@ -84,9 +88,14 @@ pub fn start(o: &Opts) -> Result<(Arc<Watched>, Vec<JoinHandle<()>>), String> {
     let w = Arc::new(Watched::default());
     let mut threads = Vec::with_capacity(o.links);
     for k in 0..o.links {
-        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        let s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
             .map_err(|e| format!("load: watch link {k}: {e}"))?;
         let _ = s.set_nodelay(true);
+        // Under TLS the handshake runs here, with two seconds for it; the
+        // reads after it wait as long as they must.
+        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut s = ClientLink::new(s, o.tls.as_ref(), addr.ip()).map_err(|e| format!("load: watch link {k}: {e}"))?;
+        let _ = s.tcp().set_read_timeout(None);
         let nonce = clock::random16().unwrap_or([9; 16]);
         s.write_all(&first_frame(&o.project, &id, nonce)).map_err(|e| format!("load: watch link {k}: {e}"))?;
         let w2 = Arc::clone(&w);
@@ -116,7 +125,7 @@ impl Link {
     }
 
     /// Reads until the link closes: whole frames by their head's length.
-    fn serve(&mut self, s: &mut TcpStream, w: &Watched) -> Result<(), String> {
+    fn serve(&mut self, s: &mut ClientLink, w: &Watched) -> Result<(), String> {
         let mut buf = vec![0u8; 256 << 10];
         let mut inb: Vec<u8> = Vec::with_capacity(1 << 20);
         loop {

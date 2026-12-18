@@ -275,6 +275,7 @@ impl Settings {
             asks: None,
             tape_off: false,
             split: pins.split,
+            tls: None,
         }
     }
 }

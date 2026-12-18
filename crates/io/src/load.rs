@@ -44,6 +44,7 @@ use wire::value::{put_value, Value};
 use wire::Keys;
 
 use crate::clock;
+use crate::sock::{self, ClientLink};
 
 /// SHAPES 11.7's codes a write may meet for now: it goes again.
 const UNKNOWN: u8 = 91;
@@ -107,6 +108,9 @@ pub struct Opts {
     /// (SHAPES 5.1; spec/SHELL.md 5.5, "The rows on the addon"). It spreads
     /// the rows as `spread` does.
     pub one: bool,
+    /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): each
+    /// link under TLS, the server checked against them. `None`: plain.
+    pub tls: Option<sock::Keys>,
 }
 
 impl Opts {
@@ -132,6 +136,7 @@ impl Opts {
             frame: 0,
             number: false,
             one: false,
+            tls: None,
         }
     }
 }
@@ -223,7 +228,7 @@ pub struct Load {
     /// Each write answered, in the order answered: its number and whether
     /// it was answered skipped.
     done: Vec<(u64, bool)>,
-    link: Option<TcpStream>,
+    link: Option<ClientLink>,
     at: usize,
     /// Bytes read and not yet a whole frame.
     inb: Vec<u8>,
@@ -347,13 +352,20 @@ impl Load {
     fn connect(&mut self) -> bool {
         let addr: Option<SocketAddr> = self.o.hosts.get(self.at).and_then(|h| h.parse().ok());
         let made = addr.and_then(|a| TcpStream::connect_timeout(&a, Duration::from_millis(200)).ok());
-        let Some(mut s) = made else {
+        let Some((s, a)) = made.zip(addr) else {
             self.next_server();
             std::thread::sleep(Duration::from_millis(20));
             return false;
         };
         let _ = s.set_nodelay(true);
-        let _ = s.set_read_timeout(Some(Duration::from_millis(2)));
+        // Under TLS the handshake runs here, with a second for it.
+        let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+        let Ok(mut s) = ClientLink::new(s, self.o.tls.as_ref(), a.ip()) else {
+            self.next_server();
+            std::thread::sleep(Duration::from_millis(20));
+            return false;
+        };
+        let _ = s.tcp().set_read_timeout(Some(Duration::from_millis(2)));
         let nonce = clock::random16().unwrap_or([9; 16]);
         let h = Hello {
             project: &self.o.project,

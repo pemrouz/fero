@@ -77,6 +77,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         asks: None,
         tape_off: false,
         split: false,
+        tls: None,
     }
 }
 

@@ -61,7 +61,7 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let mut fill = writer(&hosts, 0x7701, 40, 0);
     fill.run(40, &AtomicBool::new(false), true).unwrap();
     assert!(caught_up(&procs), "server 2 has applied the fill");
-    let o = watch::Opts { project: PROJECT.into(), host: hosts[2].clone(), resource: NAME.into(), links: 4 };
+    let o = watch::Opts { project: PROJECT.into(), host: hosts[2].clone(), resource: NAME.into(), links: 4, tls: None };
     let (w, _threads) = watch::start(&o).unwrap();
     assert!(until(|| w.pictured.load(Ordering::Acquire) == 4), "every link has both pictures");
     assert_eq!(w.rows.load(Ordering::Acquire), 4 * 40, "each row once in each link's pictures");

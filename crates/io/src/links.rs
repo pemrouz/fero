@@ -52,6 +52,7 @@ use crate::clock;
 use crate::link::{Came, Got, Inbound, Why};
 use crate::names::Cluster;
 use crate::port::{Bell, Gone, PortOut, Taker, Weigh};
+use crate::sock::{self, Sock};
 use crate::timing::AskTimes;
 use crate::Refused;
 
@@ -109,6 +110,11 @@ pub struct Opts {
     /// A test's timing of each client ask inside the server
     /// ([`AskTimes`]); `None` in the product.
     pub asks: Option<Arc<AskTimes>>,
+    /// The test feature `tls-timing`'s keys (2.11, "`tls-timing`: the
+    /// picks"): each link taken answers as a TLS server and each member
+    /// dialled is a TLS client. `None` in the product, where every link is
+    /// the socket itself.
+    pub keys: Option<sock::Keys>,
 }
 
 /// Something a link brought, on the inbox of the link's kind.
@@ -451,6 +457,7 @@ impl Links {
                 slots,
                 woke: false,
                 asks: opts.asks.clone(),
+                keys: opts.keys.clone(),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -592,7 +599,7 @@ struct Queued {
 /// One link.
 #[derive(Debug)]
 struct Conn {
-    stream: TcpStream,
+    stream: Sock,
     inbound: Inbound,
     /// The slot it was dialled for.
     slot: Option<usize>,
@@ -643,6 +650,8 @@ struct Worker {
     woke: bool,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
+    /// The test feature's keys, if its links run under TLS.
+    keys: Option<sock::Keys>,
 }
 
 /// The thread must stop: the kernel side hung up, or a poll failed.
@@ -674,7 +683,7 @@ impl Worker {
             }
         }
         for c in self.conns.values() {
-            let _ = c.stream.shutdown(Shutdown::Both);
+            let _ = c.stream.tcp().shutdown(Shutdown::Both);
         }
         let held = self.conns.len();
         self.counts.links[self.ix()].fetch_sub(held, Ordering::Relaxed);
@@ -807,11 +816,19 @@ impl Worker {
     }
 
     /// A new link on this thread: numbered, registered, this server's
-    /// `HELLO` queued first.
-    fn open(&mut self, mut s: TcpStream, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
-        let link = self.number()?;
+    /// `HELLO` queued first. Under the test feature's keys, a link taken
+    /// answers as a TLS server and a member dialled is a TLS client that
+    /// names the member by its address.
+    fn open(&mut self, s: TcpStream, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
         let _ = s.set_nodelay(true);
-        self.poll.registry().register(&mut s, token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
+        let keys = self.keys.as_ref();
+        let mut s = match slot.map(|k| self.cluster.members[self.slots[k].member].address.ip()) {
+            None => Sock::taken(s, keys),
+            Some(ip) => Sock::dialled(s, keys, ip),
+        }
+        .ok()?;
+        let link = self.number()?;
+        self.poll.registry().register(s.tcp_mut(), token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
         let mut hello = Vec::new();
         crate::link::hello(&self.cluster, &self.seed, link, &mut hello);
         let len = hello.len();
@@ -847,8 +864,8 @@ impl Worker {
         let mut end = None;
         self.lift(&mut c)?;
         if c.state == State::Open && !c.connected && c.writable {
-            match c.stream.take_error() {
-                Ok(None) => match c.stream.peer_addr() {
+            match c.stream.tcp().take_error() {
+                Ok(None) => match c.stream.tcp().peer_addr() {
                     Ok(_) => c.connected = true,
                     Err(e) if e.kind() == ErrorKind::NotConnected => c.writable = false,
                     Err(_) => end = Some(Close::Ended),
@@ -909,8 +926,8 @@ impl Worker {
 
     /// Shuts a link: no more reads or writes.
     fn shut(&self, c: &mut Conn) {
-        let _ = self.poll.registry().deregister(&mut c.stream);
-        let _ = c.stream.shutdown(Shutdown::Both);
+        let _ = self.poll.registry().deregister(c.stream.tcp_mut());
+        let _ = c.stream.tcp().shutdown(Shutdown::Both);
         c.state = State::Shut;
         c.queue.clear();
         c.queued = 0;
@@ -1092,7 +1109,16 @@ fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
             Err(_) => return Some(Close::Ended),
         }
     }
-    None
+    // Under TLS the connection may still hold records the socket has not
+    // taken; they go now, on this writable pass. A plain socket holds none.
+    match c.stream.push() {
+        Ok(false) => None,
+        Ok(true) => {
+            c.writable = false;
+            None
+        }
+        Err(_) => Some(Close::Ended),
+    }
 }
 
 /// The socket took `n` bytes from the front of the link's queue.

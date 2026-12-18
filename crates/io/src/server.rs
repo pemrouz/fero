@@ -45,6 +45,7 @@ use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
 use crate::room::Room;
+use crate::sock;
 use crate::split::{Parts, StepTimes, Sums};
 use crate::tape::{self, Counts, Made, TapeWriter};
 use crate::timing::AskTimes;
@@ -101,6 +102,10 @@ pub struct Opts {
     /// input, and each line call's answer telling how its wait was spent.
     /// Off in the product.
     pub split: bool,
+    /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11,
+    /// "`tls-timing`: the picks"): every link under TLS. `None` in the
+    /// product, and always without the feature.
+    pub tls: Option<sock::Keys>,
 }
 
 impl std::fmt::Debug for Opts {
@@ -259,7 +264,14 @@ impl Server {
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
-        let lopts = links::Opts { cluster: cluster.clone(), open: false, seed, dials: o.links, asks: o.asks.clone() };
+        let lopts = links::Opts {
+            cluster: cluster.clone(),
+            open: false,
+            seed,
+            dials: o.links,
+            asks: o.asks.clone(),
+            keys: o.tls.clone(),
+        };
         let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
         let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };
         let election_ms = raft.tick_ms * 10;
