@@ -22,6 +22,11 @@
 #                  writes of seconds 3 to 13 a second, against 500,000.
 #   perf09-writer  one session with 4,096 in flight, the same rows; against
 #                  2M, recorded.
+#   rt1            RT1 (spec/SHELL.md 5.5, "RT1"): PERF-08's run four
+#                  times on fresh servers, the recorder on, off, on, off
+#                  (`FERO_BARE_TAPE=off`); each run's p50 and p99, and the
+#                  mean of the on runs less the mean of the off runs;
+#                  recorded, never judged.
 #
 # Every run also reads each server's `stopped` line: no lock, no wait, its
 # `blocks` at 0 on all three, its pauses recorded, and its `tape-lost`
@@ -42,9 +47,9 @@ root=$(cd "$here/../.." && pwd)
 cd "$root"
 pin=${1:-}
 case $pin in
-perf08 | perf08-load | perf09 | perf09-writer) ;;
+perf08 | perf08-load | perf09 | perf09-writer | rt1) ;;
 *)
-  echo "usage: sh perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer" >&2
+  echo "usage: sh perf/pins/run.sh perf08|perf08-load|perf09|perf09-writer|rt1" >&2
   exit 2
   ;;
 esac
@@ -109,12 +114,15 @@ wait_for() {
 }
 
 # The three servers, up, both leaders on server 1; each reads its input
-# from a pipe the runner holds open (3, 4 and 5).
+# from a pipe the runner holds open (3, 4 and 5). Each start is fresh: new
+# dirs, pipes and outputs. With $tape set to `off`, the recorder is off.
+tape=
 start() {
   for i in 0 1 2; do
+    rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
@@ -174,6 +182,13 @@ fill() {
   echo "fill: $1 rows in $(($(date +%s) - t0)) s; $(grep '^answered' "$work/fill")"
 }
 
+# Starts the asks' timing on server 1, and waits until it says the count
+# has started (spec/SHELL.md 5.5, "The timing's start, said").
+time_on() {
+  echo time >&4
+  wait_for "$work/out1" "timing" 30 "server 1"
+}
+
 # Server 1's asks, from its `asks` line: p50, p99 and the longest, in us;
 # then the asks refused, which are not timed (their writes go again).
 asks() {
@@ -220,8 +235,9 @@ if [ -n "$short" ]; then
   secs8=10
 fi
 
-case $pin in
-perf08)
+# PERF-08's frame, once: fresh servers, the fill, 5 s of warm-up, then
+# $secs8 s timed; its lines named $1.
+perf08_run() {
   start
   t0=$(date +%s)
   "$bin/load" "$to1" $((secs8 + 5)) 1 $rows8 0 0 1 --fill --marks --bytes 100 --draw 1 --every >"$work/load" 2>&1 &
@@ -230,12 +246,17 @@ perf08)
   wait_for "$work/load" "filled" 600 "load's fill" $lp
   echo "fill: $rows8 rows in $(($(date +%s) - t0)) s, one session at a window of 256"
   sleep 5
-  echo time >&4
+  time_on
   echo "timing from $(date -u +%H:%M:%SZ) for $secs8 s"
   wait $lp || echo "the load ended badly"
   echo "load: $(tail -1 "$work/load")"
   stop
-  asks perf08
+  asks "$1"
+}
+
+case $pin in
+perf08)
+  perf08_run perf08
   if [ -n "${PINS_C_MS:-}" ]; then
     awk -v c="$PINS_C_MS" -v j="$judged" '
       $1 == "asks" { p99 = $4 / 1e6; bar = c + 0.5
@@ -256,7 +277,7 @@ perf08-load)
     i=$((i + 1))
   done
   sleep 5
-  echo time >&4
+  time_on
   echo "timing from $(date -u +%H:%M:%SZ) for about $secs8 s: $sessions sessions at 782 writes a second each"
   for p in $lps; do wait "$p" || echo "a load ended badly: $p"; done
   stop
@@ -290,6 +311,25 @@ perf09-writer)
   stop
   printf 'perf09-writer: '
   rate 3 13 4096 "$work/l1"
+  ;;
+rt1)
+  # A B A B: the recorder on, off, on, off, each on fresh servers.
+  n=0
+  for mode in on off on off; do
+    n=$((n + 1))
+    echo "rt1 run $n: the recorder $mode"
+    if [ $mode = off ]; then tape=off; else tape=; fi
+    perf08_run "rt1 $mode"
+    grep '^asks ' "$work/out1" | sed "s/^/rt1 $mode /" >>"$work/rt1"
+  done
+  tape=
+  awk '
+    { n[$2]++; p50[$2] += $5; p99[$2] += $6 }
+    END {
+      if (n["on"] != 2 || n["off"] != 2) { printf "rt1: %d runs on and %d off read, not 2 each\n", n["on"], n["off"]; exit }
+      printf "rt1: the recorder on less off, the mean of two runs each: p50 %+.0f us, p99 %+.0f us (recorded)\n",
+        (p50["on"] - p50["off"]) / 2000, (p99["on"] - p99["off"]) / 2000
+    }' "$work/rt1"
   ;;
 esac
 echo "ended $(date -u +%Y-%m-%dT%H:%M:%SZ), load $(cut -d' ' -f1-3 /proc/loadavg)"
