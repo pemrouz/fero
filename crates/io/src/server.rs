@@ -89,6 +89,10 @@ pub struct Opts {
     /// A test's timing of each client ask inside the server (the server
     /// pins, spec/SHELL.md 5.5); `None` in the product.
     pub asks: Option<Arc<AskTimes>>,
+    /// A test's switch for RT1 (spec/SHELL.md 5.5, "RT1"): the kernel
+    /// thread's tape is `Tape::off()`, which records and folds nothing, so
+    /// the tape writer is handed nothing. Off in the product.
+    pub tape_off: bool,
 }
 
 impl std::fmt::Debug for Opts {
@@ -258,7 +262,11 @@ impl Server {
             let members = cluster.for_node();
             Node::new(&made.opts(mine.name, &members))
         };
-        let mut tape = Tape::new(&Header { epoch: life.epoch(), member: life.member() }, DIGEST_EVERY);
+        let mut tape = if o.tape_off {
+            Tape::off()
+        } else {
+            Tape::new(&Header { epoch: life.epoch(), member: life.member() }, DIGEST_EVERY)
+        };
         // The writer writes each file's header itself.
         tape.buf.clear();
         let (ltx, lrx) = mpsc::channel();

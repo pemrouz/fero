@@ -31,6 +31,9 @@
 //! that file is there, the main thread makes a fresh point of resource
 //! 1,000, never opened, which Node faults on, so the process writes its
 //! tape and aborts with `kernel fault: <text>`;
+//! `FERO_BARE_TAPE=off`, RT1's switch: the kernel thread's tape
+//! records nothing (spec/SHELL.md 5.5, "RT1"); any other value is
+//! refused;
 //! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
 //! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
 //! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
@@ -111,6 +114,14 @@ mod linux {
         let hop = switch("FERO_BARE_HOP").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
+        let tape_off = match switch("FERO_BARE_TAPE").as_deref() {
+            None => false,
+            Some("off") => true,
+            Some(v) => {
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_TAPE is `off` or unset, not `{v}`");
+                std::process::exit(2)
+            }
+        };
         let opts = Opts {
             project,
             hosts,
@@ -137,6 +148,7 @@ mod linux {
             halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),
             asks: asks.clone(),
+            tape_off,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,

@@ -74,6 +74,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
         early: false,
         asks: None,
+        tape_off: false,
     }
 }
 
@@ -291,6 +292,43 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert_eq!(member2, member, "one dir, one member id");
     let again = clean_tape_at(&folder, epoch, member, first, &hosts);
     assert_ne!(again.seed, made.seed, "each life reads its own seed");
+}
+
+/// RT1's off form (spec/SHELL.md 5.5, "RT1"): with `tape_off` the server
+/// answers as before, but its dir holds no tape event; `node-<E>` is still
+/// written.
+#[test]
+fn a_server_with_its_tape_off_answers_and_records_nothing() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.tape_off = true;
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
+    });
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    assert_eq!(s.tape_counts().lost.load(Ordering::Acquire), 0, "nothing let go");
+    assert!(s.stop(), "a clean stop");
+    let events: usize = std::fs::read_dir(&folder)
+        .unwrap()
+        .filter_map(|e| {
+            let p = e.unwrap().path();
+            p.file_name()?.to_str()?.starts_with(&format!("tape-{epoch}-")).then_some(p)
+        })
+        .map(|p| wire::tape::read(&std::fs::read(p).unwrap()).unwrap().events.len())
+        .sum();
+    assert_eq!(events, 0, "no tape event with the tape off");
+    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    assert_eq!(made.project, PROJECT, "node-<E> is still written");
 }
 
 /// The asks' timing (spec/SHELL.md 5.5, "The server pins"): nothing is

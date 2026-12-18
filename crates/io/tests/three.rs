@@ -244,3 +244,38 @@ fn bare_reads_input_with_no_line_end_in_little_room() {
     assert!(rss < 128 << 10, "bare holds {rss} kB after 256 MiB of input");
     assert!(p.stop(), "a clean stop");
 }
+
+/// RT1's switch on `bare` (spec/SHELL.md 5.5, "RT1"): `FERO_BARE_TAPE=off`
+/// runs a server that answers writes and leaves no tape event in its dir;
+/// any other value is refused before the server starts.
+#[test]
+fn bare_runs_with_its_tape_off_and_refuses_another_value() {
+    let hosts = ports(1);
+    let dir = Scratch::new();
+    let mut bad = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_TAPE", "on")]);
+    let status = bad.child.wait().unwrap();
+    assert_eq!(status.code(), Some(2), "another value is refused");
+    assert!(until(|| bad.errs().iter().any(|l| l.contains("FERO_BARE_TAPE"))), "{:?}", bad.errs());
+    let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_TAPE", "off")]);
+    assert!(until(|| p.up()), "up");
+    assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
+    let mut l = Load::new(load::Opts::new(PROJECT, &hosts, NAME, 0x7470));
+    l.run(20, &AtomicBool::new(false), true).unwrap();
+    assert_eq!(l.done().len(), 20, "each write answered");
+    assert!(p.stop(), "a clean stop");
+    let mut events = 0;
+    let mut files = 0;
+    let mut folders = vec![dir.path().to_path_buf()];
+    while let Some(f) = folders.pop() {
+        for e in std::fs::read_dir(&f).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("tape-")) {
+                files += 1;
+                events += wire::tape::read(&std::fs::read(&path).unwrap()).unwrap().events.len();
+            }
+        }
+    }
+    assert_eq!(events, 0, "no tape event in {files} tape files");
+}
