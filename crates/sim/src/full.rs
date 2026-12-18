@@ -2337,7 +2337,6 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::Durable { .. } => 4,
         NodeIn::Boot { .. } => 6,
         NodeIn::Back { .. } => 21,
-        NodeIn::Raft { .. } => 18,
         NodeIn::Sent { .. } => 20,
         NodeIn::Log { .. } => 21,
         NodeIn::Line(c) => match c {

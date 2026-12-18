@@ -3,9 +3,9 @@
 //!
 //! - Each input Node takes goes on the tape as `wire`'s golden file of its
 //!   event says, byte for byte; a call Node does not take yet, and a call
-//!   or a fact that names a resource a new Node has not opened, panics
-//!   after its record, and its row checks the same bytes (as built at
-//!   S3b). A read, a listen and a close of a resource opened go on the
+//!   that names a resource a new Node has not opened, panics after its
+//!   record, and its row checks the same bytes (as built at S3b). A Raft
+//!   fact's rows (kind 18) went with the kind at H4c's step 4. A read, a listen and a close of a resource opened go on the
 //!   tape as their events. A read of a group's log goes on as kind 21, an
 //!   entry by its pointer alone, and a cut the tape could not read panics
 //!   before its record (as built at S3f).
@@ -23,9 +23,9 @@
 //! `tests/common/inside.rs`.
 //!
 //! Every tape a row writes reads whole with `wire::tape::read`. Each of
-//! `input-recorder.1`, `.2`, `.3` (at both its sites) and `.6` is switched
-//! off in a copy of this test binary, which must fail (RP1 to RP4; the
-//! kernel's DESIGN 5.4, gate 10).
+//! `input-recorder.1`, `.2`, `.3` (at its log site; its frame site is the
+//! raft-door table's) and `.6` is switched off in a copy of this test
+//! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
 #[allow(dead_code)]
 mod common;
@@ -37,9 +37,7 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{
-    resource_id, Consensus, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape,
-};
+use kernel::{resource_id, Consensus, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
@@ -143,17 +141,10 @@ const BATCH: &[u8] = &[0xb0, 0xb1, 0xb2];
 
 /// Each golden file of an input Node takes, with the input it records, and
 /// whether Node panics on it on a new Node: as built at S3b, a call not
-/// built yet, and a call or a fact naming a resource not open.
+/// built yet, and a call naming a resource not open.
 #[test]
 fn each_input_goes_on_the_tape_as_its_golden_file() {
     let frame = hex("f501000006000000aabbccdd030000000000");
-    let fact = |f: Fact<'static>| NodeIn::Raft { resource: [0; 16], group: 1, fact: f };
-    let gained: &[Entry<'static>] = &[
-        Entry { index: 5, term: 3, data: BATCH },
-        Entry { index: 6, term: 3, data: BATCH },
-        Entry { index: 7, term: 3, data: &[] },
-    ];
-    let dropped: &[Entry<'static>] = &[Entry { index: 5, term: 2, data: BATCH }];
     let (mut take, mut bufs) = (vec![0; 65536], [[0u8; 64]; 6]);
     let [r1, r2, r3, r4, r5, r6] = &mut bufs;
     let ops: Vec<Vec<u8>> =
@@ -179,20 +170,8 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
         ("tape-close", NodeIn::Line(LineCall::Close { resource: 300 }), true),
         ("tape-sub", NodeIn::Line(LineCall::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] }), true),
         ("tape-sub-end", NodeIn::Line(LineCall::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] }), true),
-        ("tape-raft-appended", fact(Fact::Appended { index: 5, term: 2 }), true),
-        ("tape-raft-committed", fact(Fact::Committed { index: 5 }), true),
-        ("tape-raft-apply", fact(Fact::Apply { entry: Entry { index: 6, term: 2, data: BATCH }, first: 40 }), true),
-        // An entry that holds no batch has no pointer, whatever `first` is.
-        ("tape-raft-apply-none", fact(Fact::Apply { entry: Entry { index: 7, term: 3, data: &[] }, first: 99 }), true),
-        ("tape-raft-gained", fact(Fact::Gained { term: 3, tail: gained, first: 40 }), true),
-        ("tape-raft-lost", fact(Fact::Lost), true),
-        ("tape-raft-dropped", fact(Fact::Dropped { target: None, tail: dropped, first: 40 }), true),
-        ("tape-raft-dropped-target", fact(Fact::Dropped { target: Some(1), tail: dropped, first: 40 }), true),
-        ("tape-raft-cut", fact(Fact::Cut { from: 5 }), true),
-        ("tape-raft-leader", fact(Fact::Leader { term: 3, leader: Some(1) }), true),
-        ("tape-raft-leader-none", fact(Fact::Leader { term: 4, leader: None }), true),
     ];
-    assert_eq!(rows.len(), 31);
+    assert_eq!(rows.len(), 20);
     for (name, input, panics) in rows {
         let (tape, panicked) = one(input);
         assert_eq!(tape.buf[HEADER_LEN..], golden(name), "{name}: the tape holds other bytes");
@@ -722,18 +701,13 @@ fn rp2_input_recorder_2_off_bites() {
     bites("input-recorder.2", "each_input_goes_on_the_tape_as_its_golden_file");
 }
 
-/// RP3: a Raft fact's batches recorded whole.
+/// RP3 (`input-recorder.3`), at its log site (S3f) since kind 18 and its
+/// first site retired (H4c's step 4): a log's entry written whole, not by
+/// its pointer. Its third site, a member frame's batches, is bitten by the
+/// raft-door table's D31.
 #[cfg(feature = "switch")]
 #[test]
 fn rp3_input_recorder_3_off_bites() {
-    bites("input-recorder.3", "each_input_goes_on_the_tape_as_its_golden_file");
-}
-
-/// RP3, its second site (S3f): a log's entry written whole, not by its
-/// pointer.
-#[cfg(feature = "switch")]
-#[test]
-fn rp3b_input_recorder_3_off_bites_on_a_log_s_entry() {
     bites("input-recorder.3", "a_log_read_goes_on_the_tape_as_its_golden_file");
 }
 
@@ -757,7 +731,6 @@ fn the_copies_fail_on_their_rows() {
         ("each_input_goes_on_the_tape_as_its_golden_file", "a_log_read_goes_on_the_tape_as_its_golden_file");
     for (id, test, row) in [
         ("input-recorder.2", each, "tape-frame"),
-        ("input-recorder.3", each, "tape-raft-apply"),
         ("input-recorder.3", log, "tape-log-past"),
         ("input-recorder.6", each, "tape-hand-in"),
     ] {

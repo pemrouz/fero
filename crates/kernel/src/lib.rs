@@ -188,7 +188,7 @@ pub use input::{Ask, CallAsk, Entry, GroupOpts, Input};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
-pub use node::{resource_id, Fact, LogRead, Node, NodeIn, NodeOpts, NodeOut};
+pub use node::{resource_id, LogRead, Node, NodeIn, NodeOpts, NodeOut};
 pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;

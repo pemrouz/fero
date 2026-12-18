@@ -145,15 +145,6 @@ pub enum NodeIn<'a> {
         /// Each row from `first` to `last`, in chain order.
         rows: &'a [Row],
     },
-    /// Tape 18: a Raft fact about one group, 1a's stand-in for Raft in Node.
-    Raft {
-        /// The group's resource id.
-        resource: [u8; 16],
-        /// The group's number in its resource.
-        group: u16,
-        /// The fact.
-        fact: Fact<'a>,
-    },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 21: a read of a group's log for a local reader below the ring,
@@ -194,12 +185,13 @@ pub enum LogRead<'a> {
     },
 }
 
-/// A Raft fact (SHAPES 10.4's kind 18). An entry whose bytes are not empty
-/// holds a batch; an empty one is Raft's own entry at a new term. `first`
-/// is the stand-in journal's chain number of the fact's first batch: its
-/// batches are the rows from `first` on, in order.
+/// What a copy said, as Node's door takes it: the drive's word of a
+/// group (spec/SHELL.md 5.1, "Step 4's kernel half, the picks"). Until
+/// H4c's step 4 it was also 1a's input, kind 18 on the tape, which the
+/// world handed in. An entry whose bytes are not empty holds a batch; an
+/// empty one is Raft's own entry at a new term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fact<'a> {
+pub(crate) enum Fact<'a> {
     /// Entries appended to this copy's log, up to this index and term.
     Appended {
         /// The last index appended.
@@ -216,8 +208,6 @@ pub enum Fact<'a> {
     Apply {
         /// The entry.
         entry: Entry<'a>,
-        /// Its batch's chain number; any number when it holds none.
-        first: u64,
     },
     /// This copy leads in `term`, with the log past the applied index.
     Gained {
@@ -225,8 +215,6 @@ pub enum Fact<'a> {
         term: u64,
         /// The tail.
         tail: &'a [Entry<'a>],
-        /// The chain number of the tail's first batch.
-        first: u64,
     },
     /// This copy no longer leads.
     Lost,
@@ -236,8 +224,6 @@ pub enum Fact<'a> {
         target: Option<u32>,
         /// The tail.
         tail: &'a [Entry<'a>],
-        /// The chain number of the tail's first batch.
-        first: u64,
     },
     /// The log from index `from` on is cut.
     Cut {
@@ -609,10 +595,8 @@ impl Node {
     /// log's cut whose slots do not rise below 4,096, before its record:
     /// the tape could not read it. After its record, on
     /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
-    /// is up; a read, a listen or a close of a resource not open; a Raft
-    /// fact for a group not open, or one the kernel's door refuses; a
-    /// leader fact naming a server past the cluster's list, or whose term
-    /// falls; a take too small for the next item; a call 3 that names a
+    /// is up; a read, a listen or a close of a resource not open; a take
+    /// too small for the next item; a call 3 that names a
     /// link other than local link 0, or whose message does not read; a
     /// `LinkUp` whose link has bit 31 set; a call 1 whose buffer does not
     /// read as own asks on local link 0. On an input whose code is not
@@ -754,14 +738,6 @@ impl Node {
                 .as_mut()
                 .expect("kernel: a boot's piece under Outside is the caller's fault (spec/SHELL.md 2.6)")
                 .boot(*first, *last, *end, rows),
-            NodeIn::Raft { resource, group, fact } => {
-                assert!(
-                    self.drive.is_none(),
-                    "kernel: a Raft fact under Inside is the caller's fault: Node drives its own Raft (spec/SHELL.md \
-                     2.6)"
-                );
-                self.fact(resource, *group, fact, out);
-            }
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
@@ -1069,16 +1045,16 @@ impl Node {
             }
             Said::Committed { index } => self.fact(resource, group, &Fact::Committed { index: *index }, out),
             Said::Apply(e) => {
-                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e), first: 0 }, e.mark(), out);
+                self.fact_marked(resource, group, &Fact::Apply { entry: entry(e) }, e.mark(), out);
             }
             Said::Gained { term, tail: t } => {
                 let t = tail(t);
-                self.fact(resource, group, &Fact::Gained { term: *term, tail: &t, first: 0 }, out);
+                self.fact(resource, group, &Fact::Gained { term: *term, tail: &t }, out);
             }
             Said::Lost => self.fact(resource, group, &Fact::Lost, out),
             Said::Dropped { target, tail: t } => {
                 let t = tail(t);
-                self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t, first: 0 }, out);
+                self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
             Said::Leader { term, leader } => {
@@ -1378,7 +1354,6 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
             wire::tape::put_chains(&mut rows, chains);
             tape.put(&Event::Back { group: *group, first: *first, count: wire::num::len64(entries), rows: &rows });
         }
-        NodeIn::Raft { resource, group, fact } => tape.fact(TapeGroup { resource: *resource, group: *group }, fact),
         // `input-recorder.6`: a call over the line is recorded like a
         // frame. Off, it is not recorded.
         NodeIn::Line(call) => rule!("input-recorder.6", {
