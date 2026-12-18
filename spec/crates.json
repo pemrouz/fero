@@ -10,6 +10,18 @@
     { "name": "libc", "version": "0.2.191", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix and mio: the system's C interface" },
     { "name": "bitflags", "version": "2.13.2", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: its flag types" },
     { "name": "cfg-if", "version": "1.0.5", "licence": "MIT OR Apache-2.0", "for": "io", "why": "under nix: picks code by platform while compiling" },
-    { "name": "cfg_aliases", "version": "0.2.2", "licence": "MIT", "for": "io", "why": "nix's build script: short names for its platform tests; runs while building only" }
+    { "name": "cfg_aliases", "version": "0.2.2", "licence": "MIT", "for": "io", "why": "nix's build script: short names for its platform tests; runs while building only" },
+    { "name": "rustls", "version": "0.23.49", "licence": "Apache-2.0 OR ISC OR MIT", "for": "tls-timing", "why": "the TLS of tls-timing's early number (SHELL 2.11, tls-timing: the picks): TLS 1.3 alone, its default features off, ring and std on" },
+    { "name": "ring", "version": "0.17.14", "licence": "Apache-2.0 AND ISC", "for": "tls-timing", "why": "under rustls: the provider tls-timing names, cut to TLS13_AES_128_GCM_SHA256; it has a build script, which compiles its C and assembly by cc" },
+    { "name": "rustls-webpki", "version": "0.103.17", "licence": "ISC", "for": "tls-timing", "why": "under rustls: the server's certificate checked against the test authority" },
+    { "name": "rustls-pki-types", "version": "1.16.0", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under rustls: the key and certificate types, and the PEM reads of the test keys" },
+    { "name": "untrusted", "version": "0.9.0", "licence": "ISC", "for": "tls-timing", "why": "under ring and rustls-webpki: safe reads of the certificates' bytes" },
+    { "name": "getrandom", "version": "0.2.17", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under ring: the handshake's random bytes, inside the test build alone" },
+    { "name": "once_cell", "version": "1.21.4", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under rustls: its one-time statics" },
+    { "name": "zeroize", "version": "1.9.2", "licence": "Apache-2.0 OR MIT", "for": "tls-timing", "why": "under rustls-pki-types: keys cleared when dropped" },
+    { "name": "subtle", "version": "2.6.1", "licence": "BSD-3-Clause", "for": "tls-timing", "why": "under rustls: comparisons in constant time" },
+    { "name": "cc", "version": "1.15.0", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under ring, a build edge: compiles its C and assembly" },
+    { "name": "find-msvc-tools", "version": "0.1.18", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under cc, a build edge; it finds nothing on Linux" },
+    { "name": "shlex", "version": "2.0.1", "licence": "MIT OR Apache-2.0", "for": "tls-timing", "why": "under cc, a build edge: splits its flags" }
   ]
 }

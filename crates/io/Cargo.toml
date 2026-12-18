@@ -19,6 +19,11 @@ switch = ["rule/switch"]
 # environment. The default build and the packed install leave it off, and
 # `tools/pack.mjs` refuses an addon built with it.
 pins = []
+# A test build for one early number (spec/SHELL.md 2.11, "`tls-timing`: the
+# picks"): the links wrapped in `rustls`, PERF-08 and PERF-11 read both
+# ways. Never in the packed addon: `tools/pack.mjs` refuses an addon whose
+# bytes name `rustls`, and `node` names no such feature.
+tls-timing = ["dep:rustls"]
 
 [dependencies]
 # The rule marker (`dir-lease.*`), free in a build without `switch`.
@@ -44,6 +49,10 @@ nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 # (spec/SHELL.md 2.7; V5-58). Only `os-poll` and `net`: on Linux it brings
 # `libc` alone, and its `log` feature stays off (2.7, "As built at H5").
 mio = { version = "=1.2.6", default-features = false, features = ["os-poll", "net"] }
+# Only under the feature `tls-timing` (2.11): TLS 1.3 alone, `ring`'s
+# provider, no logging. Each crate it brings is on the allow-list as the
+# feature's.
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"], optional = true }
 
 [dev-dependencies]
 # The tests switch markers off one at a time (tests/plants.rs), as flow's

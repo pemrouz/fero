@@ -64,6 +64,10 @@
 //!   kept for the process beside a read room; `room`'s asked length and
 //!   kept memory; the wake a function (`kthread::Wake`).
 //!
+//! At H11, `tls-timing` (SHELL 2.11, "`tls-timing`: the picks"):
+//! - `sock`: a link's socket, plain or, under the test feature
+//!   `tls-timing` alone, wrapped in `rustls`.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
@@ -109,6 +113,8 @@ pub mod room;
 pub mod segment;
 #[cfg(target_os = "linux")]
 pub mod server;
+#[cfg(target_os = "linux")]
+pub mod sock;
 #[cfg(target_os = "linux")]
 pub mod split;
 #[cfg(target_os = "linux")]

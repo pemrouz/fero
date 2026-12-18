@@ -91,7 +91,8 @@ const HIDING_WORDS: &[&str] = &["include", "include_bytes", "include_str"];
 
 /// The crate's dependencies: a name, and whether it is an outside crate
 /// (and so in the Linux table alone).
-const DEPS: &[(&str, bool)] = &[("kernel", false), ("mio", true), ("nix", true), ("rule", false), ("wire", false)];
+const DEPS: &[(&str, bool)] =
+    &[("kernel", false), ("mio", true), ("nix", true), ("rule", false), ("rustls", true), ("wire", false)];
 
 /// The modules the root may have off Linux.
 const EVERYWHERE: &[&str] = &["refuse", "start"];
@@ -494,7 +495,7 @@ fn the_checks_can_fail() {
     assert!(!zero_queue("let (a, b) = sync_channel(QUEUE); let (c, d) = mpsc::sync_channel(10);"));
     assert!(!zero_queue("fn my_sync_channel(0) {}"));
 
-    let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\nkernel = { path = \"../kernel\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\nmio = { version = \"=1.2.6\" }\n\n[dev-dependencies]\nx = \"1\"\n";
+    let toml = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\nkernel = { path = \"../kernel\" }\n\n[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = { version = \"=0.32.0\" }\nmio = { version = \"=1.2.6\" }\nrustls = { version = \"=0.23.49\", optional = true }\n\n[dev-dependencies]\nx = \"1\"\n";
     assert_eq!(manifest(toml), Vec::<String>::new());
     for (bad, why) in [
         ("[dependencies]\nnix = \"1\"\n", "not in the Linux table"),
