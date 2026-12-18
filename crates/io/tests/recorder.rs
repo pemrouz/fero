@@ -17,6 +17,9 @@
 //!   and every life of every dir is replayed: each `same`, but the faulted
 //!   one, whose replay must fault at its tape's last input with the run's
 //!   text (RECORDER 2.5's test, its 1b half).
+//! - `a_panic_on_another_thread_aborts_the_process` (SHELL 2.9, "H7's
+//!   review fixes", pick 2): one real `bare`, the panic made by
+//!   `FERO_BARE_PANIC`.
 
 mod common;
 
@@ -575,4 +578,45 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     assert!(twice.is_empty(), "writes held twice: {twice:?}");
     let lost: Vec<u64> = done.iter().map(|d| d.0).filter(|n| !held.contains_key(n)).collect();
     assert!(lost.is_empty(), "answered writes not held: {lost:?}");
+}
+
+/// Starts one `bare`, waits for it to be up, makes `switch`'s file, and
+/// waits for it to end: its status, and its error stream's lines once they
+/// have come. The dir is left for the caller.
+fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::ExitStatus, Vec<String>) {
+    let hosts = ports(1);
+    let plants = Scratch::new();
+    let file = plants.join("plant").to_string_lossy().into_owned();
+    let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str())]);
+    assert!(until(|| p.up()), "the server is up");
+    // A moment of life, so the tape holds inputs.
+    assert!(until(|| p.leads0().is_some()), "the server leads");
+    std::fs::write(&file, b"").unwrap();
+    let mut status = None;
+    assert!(
+        until(|| {
+            status = p.child.try_wait().unwrap();
+            status.is_some()
+        }),
+        "the process did not stop at its panic"
+    );
+    assert!(until(|| p.errs().iter().any(|l| l.contains(said))), "it said {:?}, not {said:?}", p.errs());
+    (status.unwrap(), p.errs())
+}
+
+/// The panic hook in a real process (the review's plant P8): a panic on a
+/// thread that is not the kernel thread ends the process by `SIGABRT`, with
+/// the panic's text on its error stream. With the hook never aborting, the
+/// process goes on and the row is red.
+#[test]
+fn a_panic_on_another_thread_aborts_the_process() {
+    use std::os::unix::process::ExitStatusExt;
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let (status, errs) = one_that_panics(&dir, "FERO_BARE_PANIC", "a planted panic");
+    assert_eq!(status.signal(), Some(6), "not SIGABRT: {status:?}");
+    assert!(
+        !errs.iter().any(|l| l.starts_with("kernel fault:")),
+        "a kernel fault was said for another thread: {errs:?}"
+    );
 }
