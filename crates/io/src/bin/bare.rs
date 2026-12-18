@@ -238,10 +238,10 @@ mod linux {
             let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: Vec::new() });
         }
         say(&format!("up {}", s.first_chain()));
-        // A take's room: 64 MiB, not the main thread's 1 MiB (server/main.ts),
-        // since a reopen's restore of some 30,000 entries makes one notices
-        // item past 1 MiB, which Node refuses as the caller's fault.
-        let mut room = Room::new(64 << 20);
+        // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
+        // notices past it come in parts (SHELL 2.8, "A resource's notices
+        // told in parts").
+        let mut room = Room::new(1 << 20);
         let mut timed = hop.then(|| Hop { split: split.then(Box::default), ..Hop::default() });
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
