@@ -952,6 +952,12 @@ impl Drive {
         self.copies.keys().filter_map(|k| self.view(*k).map(|v| (*k, v)))
     }
 
+    /// The durable mark: the chain number of the last row a flush covers
+    /// (call 4's journal row, SHAPES 10.5).
+    pub(crate) fn durable_mark(&self) -> u64 {
+        self.durable
+    }
+
     /// A batch Node sealed for a group: Raft takes it, or drops it, which
     /// Node hears as `Dropped` with Raft's transfer target and the tail
     /// past the applied index.

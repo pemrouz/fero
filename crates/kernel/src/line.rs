@@ -71,6 +71,12 @@ const OPENED: u8 = 10;
 /// Kind 13, "more", with no body: the last item of a take that left items
 /// behind (SHAPES 10.3; spec/SHELL.md 2.8, cut 4).
 const MORE: u8 = 13;
+
+/// SHAPES 10.5's row kinds, of slice 1's least: a group, a link, the
+/// journal.
+const HEALTH_GROUP: u8 = 1;
+const HEALTH_LINK: u8 = 2;
+const HEALTH_JOURNAL: u8 = 3;
 /// An item's head, its kind and its body's length, and a group as SHAPES
 /// 10.4 writes it, which kinds 7 and 8 begin with.
 const HEAD: u64 = 5;
@@ -91,8 +97,8 @@ const MASK: u16 = 4095;
 /// 3).
 const PASS_END: u64 = 6;
 
-/// One call over the line: calls 1 to 3 and 5 to 9 of SHAPES 10.1. Call 4,
-/// read health, is 1b's.
+/// One call over the line: calls 1 to 9 of SHAPES 10.1 (call 4, read
+/// health, since step H8 of spec/SHELL.md).
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
     /// Call 1: the writes of runs and own asks, back to back, each a
@@ -112,6 +118,9 @@ pub enum LineCall<'a> {
         /// The whole message: verb, flags, length, body.
         message: &'a [u8],
     },
+    /// Call 4: a read of health (SHAPES 10.5, slice 1's least), into the
+    /// caller's buffer.
+    Health(&'a mut [u8]),
     /// Call 5: a drain of the tape, into a buffer of `room` bytes. The
     /// caller copies the tape itself.
     Drain {
@@ -168,6 +177,7 @@ impl LineCall<'_> {
             LineCall::HandIn(b) => Event::HandIn(b),
             LineCall::Take(buf) => Event::Take { room: len64(buf) },
             LineCall::Sub { link, message } => Event::Sub { link: *link, message },
+            LineCall::Health(buf) => Event::Health { room: len64(buf) },
             LineCall::Drain { room } => Event::Drain { room: *room },
             LineCall::Read { resource, form, operands, buf } => {
                 Event::Read { resource: *resource, room: len64(buf), form: *form, operands }
@@ -179,11 +189,13 @@ impl LineCall<'_> {
         }
     }
 
-    /// The bytes the call filled: the first `line` of its buffer, for a take
-    /// or a read; none for the others.
+    /// The bytes the call filled: the first `line` of its buffer, for a take,
+    /// a read or a read of health; none for the others.
     pub(crate) fn filled(&self, line: u64) -> &[u8] {
         match self {
-            LineCall::Take(buf) | LineCall::Read { buf, .. } => &buf[..ix64(line.min(len64(buf)))],
+            LineCall::Take(buf) | LineCall::Read { buf, .. } | LineCall::Health(buf) => {
+                &buf[..ix64(line.min(len64(buf)))]
+            }
             _ => &[],
         }
     }
@@ -197,12 +209,68 @@ impl Node {
             LineCall::HandIn(b) => out.line = self.hand_in(b, out),
             LineCall::Sub { link, message } => self.local_sub(*link, message),
             LineCall::Take(buf) => out.line = self.take(buf),
+            LineCall::Health(buf) => out.line = self.health(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
             LineCall::Open { name, .. } => out.line = self.open(name),
             LineCall::Close { resource } => self.close(*resource),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
+    }
+
+    /// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8, as built
+    /// at H8): whole rows, each its kind, its length and its body, in
+    /// order, until the first that does not fit: the journal row, the
+    /// durable mark; each copy's group row, by resource id and group, its
+    /// role, term, the leader it knows (its place plus 1, 0 for none), its
+    /// commit and applied indexes; each member link up, by link. Only under
+    /// `Inside` is there a durable mark or a copy. The bytes filled.
+    fn health(&mut self, buf: &mut [u8]) -> u64 {
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
+        let put = |kind: u8, row: &mut Vec<u8>, rows: &mut Vec<u8>| {
+            rows.push(kind);
+            put_varint(rows, len64(row));
+            rows.extend_from_slice(row);
+            row.clear();
+        };
+        if let Some(d) = &self.drive {
+            put_varint(&mut row, d.durable_mark());
+            put(HEALTH_JOURNAL, &mut row, &mut rows);
+            for ((id, group), v) in d.views() {
+                row.extend_from_slice(&id);
+                put_u16(&mut row, group);
+                row.push(if v.leads { 1 } else { 2 });
+                put_varint(&mut row, v.term);
+                put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
+                put_varint(&mut row, v.commit);
+                put_varint(&mut row, v.applied);
+                put(HEALTH_GROUP, &mut row, &mut rows);
+            }
+        }
+        let mut links: Vec<u32> = self.links.member_links().collect();
+        links.sort_unstable();
+        for link in links {
+            put_u32(&mut row, link);
+            row.push(1);
+            put(HEALTH_LINK, &mut row, &mut rows);
+        }
+        // Whole rows that fit, in order: the first that does not ends it.
+        let mut rd = Reader::new(&rows);
+        let mut end = 0;
+        while !rd.is_done() {
+            let bad = "kernel: a health row Node wrote reads back";
+            rd.u8().expect(bad);
+            let len = rd.varint().expect(bad);
+            rd.take(len).expect(bad);
+            let at = ix64(len64(&rows) - rd.left());
+            if at > buf.len() {
+                break;
+            }
+            end = at;
+        }
+        buf[..end].copy_from_slice(&rows[..end]);
+        len64(&rows[..end])
     }
 
     /// Call 1: own asks and hand-ins, in order. Each own ask is read

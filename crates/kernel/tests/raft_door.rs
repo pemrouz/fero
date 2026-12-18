@@ -2402,3 +2402,67 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
     assert_eq!(&joined, notices, "the parts joined are the whole item, in apply order");
     assert_eq!(after, [whole[1].clone()], "the open's kind 10 after the last part");
 }
+
+/// Call 4's rows, read back: each `(kind, body)`.
+fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut r = wire::Reader::new(bytes);
+    let mut rows = Vec::new();
+    while !r.is_done() {
+        let kind = r.u8().unwrap();
+        let len = r.varint().unwrap();
+        rows.push((kind, r.take(len).unwrap().to_vec()));
+    }
+    rows
+}
+
+/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8, as built at
+/// H8): the journal row, each copy's group row by resource id and group,
+/// then each member link up by link, whole rows only, and on the tape as
+/// kind 16 with its buffer's size.
+#[test]
+fn d36_call_4_reads_health_in_whole_rows() {
+    let (mut t, _) = T::leader(dials());
+    let mut buf = vec![0xee; 256];
+    let from = t.tape.buf.len();
+    t.step(NodeIn::Line(LineCall::Health(&mut buf)));
+    let n = usize::try_from(t.out.line).unwrap();
+    let rows = health_rows(&buf[..n]);
+    let group = |g: u16, role: u8, term: u64, leader: u64, commit: u64, applied: u64| {
+        let mut b = id().to_vec();
+        b.extend_from_slice(&g.to_le_bytes());
+        b.push(role);
+        for v in [term, leader, commit, applied] {
+            wire::num::put_varint(&mut b, v);
+        }
+        (1, b)
+    };
+    let copies = t.node.copies().map(|((_, g), v)| (g, v.commit, v.applied)).collect::<Vec<_>>();
+    assert_eq!(copies.len(), 2);
+    let (c0, a0) = (copies[0].1, copies[0].2);
+    let (c1, a1) = (copies[1].1, copies[1].2);
+    // This server is the members' first, so its place plus 1 is 1.
+    let want = vec![
+        (3, vec![1]),
+        group(0, 1, 1, 1, c0, a0),
+        group(1, 2, 0, 0, c1, a1),
+        (2, [TO_PEER.to_le_bytes().as_slice(), &[1]].concat()),
+        (2, [TO_OTHER.to_le_bytes().as_slice(), &[1]].concat()),
+    ];
+    assert_eq!(rows, want);
+    assert!(buf[n..].iter().all(|&b| b == 0xee), "nothing past the rows is written");
+    let events = events_from(&t.tape, from);
+    assert!(
+        events.iter().any(|e| matches!(e, wire::tape::Event::Health { room: 256 })),
+        "a read of health is on the tape with its buffer's size: {events:?}"
+    );
+    // A buffer that holds the journal row and the first group row, and part
+    // of the second, gets the two whole rows alone.
+    let two: usize = 3 + (2 + want[1].1.len());
+    let mut small = vec![0u8; two + 4];
+    t.step(NodeIn::Line(LineCall::Health(&mut small)));
+    assert_eq!(t.out.line, u64::try_from(two).unwrap());
+    assert_eq!(health_rows(&small[..two]), want[..2]);
+    let mut none = vec![0u8; 2];
+    t.step(NodeIn::Line(LineCall::Health(&mut none)));
+    assert_eq!(t.out.line, 0, "a buffer that holds no whole row gets none");
+}

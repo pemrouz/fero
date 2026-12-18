@@ -409,6 +409,7 @@ fn replay_with(
             Event::Open { name, options } => NodeIn::Line(LineCall::Open { name, options }),
             Event::Close { resource } => NodeIn::Line(LineCall::Close { resource }),
             Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
+            Event::Health { room: size } => NodeIn::Line(LineCall::Health(grown(&mut room, size))),
             Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
             Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
             Event::LogFrom { link, sub, first, cut: c } => {

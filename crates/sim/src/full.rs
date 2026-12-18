@@ -1609,6 +1609,7 @@ impl FullWorld {
             Event::HandIn(b) => LineCall::HandIn(b),
             Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
             Event::Sub { link, message } => LineCall::Sub { link, message },
+            Event::Health { room } => LineCall::Health(grown(&mut fill, room)),
             Event::Drain { room } => LineCall::Drain { room },
             Event::Read { resource, room, form, operands } => {
                 LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
@@ -1624,7 +1625,7 @@ impl FullWorld {
         let closed = if let LineCall::Close { resource } = &call { Some(*resource) } else { None };
         let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
         let took = matches!(call, LineCall::Take(_));
-        let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. });
+        let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. } | LineCall::Health(_));
         if took {
             self.monitor.took(server);
         }
@@ -2346,6 +2347,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Read { .. } => 13,
             LineCall::Open { .. } | LineCall::Close { .. } => 14,
             LineCall::Drain { .. } => 15,
+            LineCall::Health(_) => 16,
             LineCall::Sub { .. } => 19,
             LineCall::Fresh { .. } => 22,
         },
