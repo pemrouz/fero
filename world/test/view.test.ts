@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, writeTrace } from '../tape.ts'
-import { type Counts, type Hop, type Path, Trace, check, checkTrace, follow, hops, isDone, page, pick, text } from '../view.ts'
+import { type Counts, type Hop, type Path, Trace, check, checkTrace, follow, hops, isDone, page, pick, text, worldSource } from '../view.ts'
 import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
@@ -34,7 +34,7 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
   const line = await r.seed(config, seed)
   const trace = r.tapes.trace as SeedTrace
-  return { tr: new Trace(sim, `${config}-${seed}`, trace), line, trace }
+  return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
 }
 
 test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {

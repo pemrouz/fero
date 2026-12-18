@@ -24,7 +24,14 @@
 //       followed); an own write has no such count in a kept trace, so it is held to the runner's
 //       count only by the test, in process (RECORDER 2.10, "Changed after review").
 //       Ends `ok view: <n> traces, <w> writes`, else `FAIL view <trace>: <text>`.
-import { writeFileSync } from 'node:fs'
+//   node world/view.ts --real <folder> [--write <k>/<E>/<link>:<n> | --write s<k>:<n>] [--html <file>]
+//   node world/view.ts --check --real <folder>...
+//       The same on a real run's dirs (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs"), made
+//       ready by `io`'s example `trace`, which replays each life native and writes its two views.
+//       A real run has no world: no history and no deriver's hops, so a write is followed from its
+//       ask's arrival to the `DELTA` leaving (RECORDER 2.10), a client's write named by the link
+//       its first copy came on; across servers the check's order is bounded by the next Tick.
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
@@ -104,7 +111,23 @@ export interface Write {
   readonly told: Line | null
   /** An own write of a life's lease, to `#sessions` (since the server's S5b); absent for a client's. */
   readonly lease?: boolean
+  /** A real run's client write: the link its first copy came on, `<server>/<life>/<link>`; absent in a world's trace. */
+  readonly link?: string
 }
+
+/**
+ * One server life as the viewer reads it: its number (a world life's from 1, a real life's its
+ * epoch), its tape, and its two views, each its bytes or why it has none; or why the life has
+ * neither.
+ */
+export interface LifeIn { readonly l: number, readonly tape: Uint8Array, readonly views: () => string | { sent: Uint8Array | string, lines: Uint8Array | string } }
+
+/**
+ * What a trace is read from: a world's kept trace, replayed by the WASM build (`run` and its
+ * history), or a real run's folder from `io`'s example `trace` (spec/SHELL.md 2.9, "TEST-08's
+ * viewer on real dirs"), whose views were replayed native.
+ */
+export interface Source { readonly run: RunInfo | null, readonly history: string | undefined, readonly servers: readonly (readonly LifeIn[])[] }
 
 /** `APPEND` (SHAPES 7.4) and its bytes before its entries' count: the common four and three more fields. */
 const APPEND = 0x12, APPEND_FIELDS = 66
@@ -186,7 +209,11 @@ const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l &
 /** All a trace holds, read once: the inputs from the tapes, the effects from the replays. */
 export class Trace {
   readonly folder: string
-  readonly run: RunInfo
+  /** A world's run; null for a real run's folder. */
+  readonly run: RunInfo | null
+  /** A real run's: followed from the ask's arrival to the `DELTA` leaving (RECORDER 2.10). */
+  readonly real: boolean
+  readonly servers: number
   readonly lines: Line[] | null
   readonly arrivals = new Map<string, Arrival[]>()
   /** Own writes, by server, in tape order, each once by its first copy. */
@@ -213,20 +240,30 @@ export class Trace {
   readonly #named = new Map<string, string>()
   /** Why a life gave no effects: a replay that differs or faults. */
   readonly gaps: string[] = []
-  /** Each server life's inputs: its event and time, by input number less 1. */
-  readonly #inputs = new Map<string, { e: number, t: number }[]>()
+  /**
+   * Each server life's inputs: its event, its time, and the time of the first Tick at or after it
+   * (a real run's bound for the order across servers; in a world's, its time).
+   */
+  readonly #inputs = new Map<string, { e: number, t: number, u: number }[]>()
+  /** Each link's role from its `HELLO`, by `<server>/<life>/<link>`. */
+  readonly roles = new Map<string, string>()
+  /** The wall clock's milliseconds that time 0 stands for: the world's start, or a real run's earliest Tick. */
+  readonly #base: number
 
-  constructor(sim: Sim, folder: string, trace: SeedTrace) {
+  constructor(folder: string, src: Source) {
     this.folder = folder
-    if (trace.run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
-    this.run = trace.run
-    this.lines = trace.history === undefined ? null : trace.history.split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as Line)
+    this.run = src.run
+    this.real = src.run === null
+    this.servers = src.servers.length
+    this.lines = src.history === undefined ? null : src.history.split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as Line)
+    this.#base = this.real ? Math.min(...src.servers.flat().map((x) => firstTick(x.tape))) : START_MS
+    if (!Number.isFinite(this.#base)) this.#base = 0
     const raw: Arrival[] = []
-    for (const [s, st] of trace.entries()) {
+    for (const [s, lives] of src.servers.entries()) {
       this.own[s] = []
       this.takes[s] = []
-      for (const [k, tape] of st.tapes.entries()) this.#life(s, k + 1, tape, raw)
-      for (const [k, tape] of st.tapes.entries()) this.#effects(sim, s, k + 1, layout({ tapes: [tape], journal: st.journal }))
+      for (const x of lives) this.#life(s, x.l, x.tape, raw)
+      for (const x of lives) this.#effects(s, x.l, x.views())
     }
     for (const [id, name] of this.names) this.ids.set(name, id)
     // Each copy named by its resource's id: a first contact's ask carries its name alone.
@@ -250,24 +287,34 @@ export class Trace {
     return { s, l, n, e: x?.e ?? -1, t: x?.t ?? -1 }
   }
 
+  /**
+   * The latest time a hop can have happened at: in a real run, the time of the first Tick at or
+   * after it on its tape (none, no bound), read by its input, since its own time is the last Tick's
+   * before it; in a world's, its time (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 5).
+   */
+  upper(a: At): number {
+    return this.real ? (this.#inputs.get(`${a.s}/${a.l}`)?.[a.n - 1]?.u ?? a.t) : a.t
+  }
+
   /** One life's tape: its links, arrivals, subs and own asks. */
   #life(s: number, l: number, tape: Uint8Array, raw: Arrival[]): void {
     const evs = events(tape)
     const first = evs.find((ev) => ev.kind === TICK)
-    let t = first === undefined ? 0 : tick(first.body)
-    const inputs: { e: number, t: number }[] = []
+    let t = first === undefined ? 0 : this.#tick(first.body)
+    const inputs: { e: number, t: number, u: number }[] = []
     this.#inputs.set(`${s}/${l}`, inputs)
     const roles = new Map<number, string>()
     for (const [e, ev] of evs.entries()) {
       if (ev.kind === DIGEST) continue
-      if (ev.kind === TICK) t = tick(ev.body)
-      inputs.push({ e, t })
+      if (ev.kind === TICK) t = this.#tick(ev.body)
+      inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
       const at: At = { s, l, n: inputs.length, e, t }
       const r = new Reader(ev.body)
       try {
         if (ev.kind === LINK_UP) {
           const link = r.u32()
           roles.set(link, readHello(ev.body.subarray(4)).role)
+          this.roles.set(`${s}/${l}/${link}`, roles.get(link) as string)
         } else if (ev.kind === FRAME) {
           const { link, frame, pointed } = frameEvent(ev.body)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
@@ -292,6 +339,18 @@ export class Trace {
         // A frame that does not read, a scripted bad one among them, is passed over (2.10, R7's picks).
       }
     }
+    // A real run's bound: each input's next Tick, read back from the end.
+    let next = Infinity
+    for (let k = inputs.length - 1; k >= 0; k--) {
+      const x = inputs[k] as { e: number, t: number, u: number }
+      if (x.u !== Infinity) next = x.u
+      else x.u = next
+    }
+  }
+
+  /** A Tick's time: its wall clock's milliseconds less the base. */
+  #tick(body: Uint8Array): number {
+    return tickMs(body) - this.#base
   }
 
   #ask(at: At, link: number, via: Arrival['via'], a: Ask, raw: Arrival[]): void {
@@ -322,31 +381,16 @@ export class Trace {
     }
   }
 
-  /** One life's effects, from its two replays: frames and batches handed out, and its takes. */
-  #effects(sim: Sim, s: number, l: number, bytes: Uint8Array): void {
-    const sent = this.#replay(sim, s, l, () => sim.replaySent(this.run, s, l, bytes))
-    if (sent !== null) this.#sent(s, l, sent)
-    const lines = this.#replay(sim, s, l, () => sim.replayLines(this.run, s, l, bytes))
-    if (lines !== null) this.#lines(s, l, lines)
-  }
-
-  #replay(sim: Sim, s: number, l: number, f: () => Uint8Array | string): Uint8Array | null {
-    let v: Uint8Array | string
-    try {
-      v = f()
-    } catch (e) {
-      const text = panicText(sim)
-      if (text === '') throw e
-      sim.fresh()
-      sim.ruleOff(this.run.ruleOff)
-      this.gaps.push(`server ${s} life ${l}: the replay faults: ${text}`)
-      return null
-    }
+  /** One life's effects, from its two views: frames and batches handed out, and its takes. */
+  #effects(s: number, l: number, v: ReturnType<LifeIn['views']>): void {
     if (typeof v === 'string') {
-      this.gaps.push(`server ${s} life ${l}: the replay ${v}`)
-      return null
+      this.gaps.push(`server ${s} life ${l}: ${v}`)
+      return
     }
-    return v
+    if (typeof v.sent === 'string') this.gaps.push(`server ${s} life ${l}: ${v.sent}`)
+    else this.#sent(s, l, v.sent)
+    if (typeof v.lines === 'string') this.gaps.push(`server ${s} life ${l}: ${v.lines}`)
+    else this.#lines(s, l, v.lines)
   }
 
   #sent(s: number, l: number, v: Uint8Array): void {
@@ -477,6 +521,24 @@ export class Trace {
       const resource = this.ids.get((x.key ?? '').split('/')[0] ?? '') ?? ZERO
       out.push({ id: `${resource}/${x.stream}/${x.slot}/${x.number}`, stream: BigInt(`0x${x.stream}`), slot: x.slot as number, number: x.number as string, who: `client ${x.process}`, process: x.process, label: `client ${x.process}'s write ${n}, ${x.f} ${x.key} = ${JSON.stringify(x.value)}`, invoked: x.at, told: ends.get(attempt(x)) ?? null })
     }
+    // A real run's client writes: each by the link its first copy came on, in its order there.
+    if (this.real) {
+      const first = new Map<string, Arrival>()
+      for (const xs of this.arrivals.values()) {
+        // Its first copy: the lowest copy number, then the earliest.
+        const a = xs.filter((x) => x.via === 'client').sort((x, y) => x.copy - y.copy || x.t - y.t || x.s - y.s || x.l - y.l || x.n - y.n)[0]
+        if (a !== undefined) first.set(a.id, a)
+      }
+      const count = new Map<string, number>()
+      for (const a of [...first.values()].sort((x, y) => x.s - y.s || x.l - y.l || x.link - y.link || x.n - y.n || x.e - y.e)) {
+        const link = `${a.s}/${a.l}/${a.link}`
+        const n = (count.get(link) ?? 0) + 1
+        count.set(link, n)
+        const [, stream, slot, number] = a.id.split('/') as [string, string, string, string]
+        const name = this.names.get(a.resource) ?? a.name ?? a.resource
+        out.push({ id: a.id, stream: BigInt(`0x${stream}`), slot: Number(slot), number, who: `server ${a.s} life ${a.l} link ${a.link}`, process: null, label: `server ${a.s} life ${a.l} link ${a.link}'s write ${n}, to ${name}`, invoked: a.t, told: null, link })
+      }
+    }
     for (const [s, own] of this.own.entries()) {
       for (const [k, a] of own.entries()) {
         const [, stream, slot, number] = a.id.split('/') as [string, string, string, string]
@@ -488,7 +550,14 @@ export class Trace {
   }
 }
 
-const tick = (body: Uint8Array): number => Number(new DataView(body.buffer, body.byteOffset + 8, 8).getBigUint64(0, true)) - START_MS
+/** A Tick's wall clock in milliseconds (SHAPES 10.4: the steady clock's nanoseconds, then this). */
+const tickMs = (body: Uint8Array): number => Number(new DataView(body.buffer, body.byteOffset + 8, 8).getBigUint64(0, true))
+
+/** A tape's first Tick's wall clock in milliseconds; none, Infinity. */
+const firstTick = (tape: Uint8Array): number => {
+  const t = events(tape).find((ev) => ev.kind === TICK)
+  return t === undefined ? Infinity : tickMs(t.body)
+}
 
 const answered = (at: At, link: number, a: Answer): Answered => ({ ...at, link, ask: a.ask, code: a.code, version: a.version })
 
@@ -508,7 +577,8 @@ export interface Path {
   /** Each forward and the answer to it. */
   readonly forwards: { a: Arrival, answers: Answered[] }[]
   readonly carried: Carried[]
-  readonly second: { process: number, why: string | null, sub: Subscription | null, hit: Carried | null, picture: boolean, callback: Line | null }[]
+  /** Hop 8: each other client (a world's by its process, a real run's by its link) with a `SUB` on the slot. */
+  readonly second: { who: string, why: string | null, sub: Subscription | null, hit: Carried | null, picture: boolean, callback: Line | null }[]
   readonly deriver: string[] | Hop[]
 }
 
@@ -539,7 +609,7 @@ export const follow = (tr: Trace, w: Write): Path => {
   const answers = latest === null ? [] : tr.answers.filter((x) => joins(x, latest))
   const forwards = arrivals.filter((a) => a.via === 'member').map((a) => ({ a, answers: tr.answers.filter((x) => joins(x, a)) }))
   const carried = tr.carried.get(w.id) ?? []
-  return { w, arrivals, latest, seals, placed, applies, appended, commits, answers, forwards, carried, second: second(tr, w, p), deriver: deriver(tr, w, p) }
+  return { w, arrivals, latest, seals, placed, applies, appended, commits, answers, forwards, carried, second: tr.real ? secondReal(tr, arrivals, p) : second(tr, w, p), deriver: tr.real ? [] : deriver(tr, w, p) }
 }
 
 /** Hop 8: each client but the writer, its `SUB` on the slot, the `DELTA` or picture that holds the write, its callback. */
@@ -552,30 +622,60 @@ const second = (tr: Trace, w: Write, p: Placed | undefined): Path['second'] => {
     if (process === w.process) continue
     const of = (sb: Subscription): boolean => processes.get(tr.sessions.get(`${sb.s}/${sb.l}/${sb.link}`) ?? '') === process && sb.selector !== 3
     const mine = tr.subs.filter(of)
-    const covers = p === undefined ? [] : mine.filter((sb) => sb.resource === p.resource && ((sb.selector === WHOLE && sb.group === (p.slot < SPLIT ? 0 : 1)) || (sb.selector === PARTITION && sb.slot === p.slot)))
+    const covers = p === undefined ? [] : mine.filter((sb) => covering(sb, p))
     if (p === undefined || covers.length === 0) {
-      out.push({ process, why: p === undefined ? 'the write has no record' : 'no SUB of the resource on the slot', sub: null, hit: null, picture: false, callback: null })
+      out.push({ who: `client ${process}`, why: p === undefined ? 'the write has no record' : 'no SUB of the resource on the slot', sub: null, hit: null, picture: false, callback: null })
       continue
     }
-    let found: { sub: Subscription, hit: Carried, picture: boolean } | null = null
-    for (const sb of covers) {
-      const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.link === sb.link && c.sub === sb.sub
-      const d = firstBy(tr.carried.get(w.id)?.filter(on) ?? [])
-      const pic = firstBy(tr.pictures.filter((c) => on(c) && c.slot === p.slot && atOrPast(c, p)))
-      const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
-      if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
-    }
+    const found = held(tr, w.id, p, covers)
     const resources = new Set(mine.map((sb) => sb.resource))
     const callback = resources.size > 1 ? null : tr.lines.find((x) => x.type === 'commit' && x.process === process && (x.positions ?? []).some((q) => q.slot === p.slot && atOrPast(q, p))) ?? null
-    out.push({ process, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback })
+    out.push({ who: `client ${process}`, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback })
   }
   return out
 }
 
+/** Of `SUB`s that cover the record at `p`, the first `DELTA` or picture that holds write `id`. */
+const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[]): { sub: Subscription, hit: Carried, picture: boolean } | null => {
+  let found: { sub: Subscription, hit: Carried, picture: boolean } | null = null
+  for (const sb of covers) {
+    const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.link === sb.link && c.sub === sb.sub
+    const d = firstBy(tr.carried.get(id)?.filter(on) ?? [])
+    const pic = firstBy(tr.pictures.filter((c) => on(c) && c.slot === p.slot && atOrPast(c, p)))
+    const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
+    if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
+  }
+  return found
+}
+
+/** Whether `SUB` `sb` covers the record at `p`: its resource, and its group or its partition. */
+const covering = (sb: Subscription, p: Placed): boolean => sb.resource === p.resource && ((sb.selector === WHOLE && sb.group === (p.slot < SPLIT ? 0 : 1)) || (sb.selector === PARTITION && sb.slot === p.slot))
+
+/**
+ * Hop 8 on a real run (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 3): each client
+ * link of any server life, but the links the write's copies came on, with a `SUB` that covers its
+ * slot, and the `DELTA` or picture that holds the write there. A real run has no callback.
+ */
+const secondReal = (tr: Trace, arrivals: readonly Arrival[], p: Placed | undefined): Path['second'] => {
+  if (p === undefined) return []
+  const mine = new Set(arrivals.filter((a) => a.via === 'client').map((a) => `${a.s}/${a.l}/${a.link}`))
+  const links = new Map<string, Subscription[]>()
+  for (const sb of tr.subs) {
+    const k = `${sb.s}/${sb.l}/${sb.link}`
+    if (sb.selector !== 3 && tr.roles.get(k) === 'client' && !mine.has(k) && covering(sb, p)) push(links, k, sb)
+  }
+  return [...links].map(([k, covers]) => {
+    const found = held(tr, arrivals[0]?.id ?? '', p, covers)
+    const [s, l, link] = k.split('/')
+    return { who: `server ${s} life ${l} link ${link}`, why: null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback: null }
+  })
+}
+
 /** Hop 9: the deriver's take of the write's batch, its marked write, that write's record and its answer. */
 const deriver = (tr: Trace, w: Write, p: Placed | undefined): string[] | Hop[] => {
-  const ds = CONFIG[tr.run.config].derivers
-  if (ds.length === 0) return [`no deriver: ${tr.run.config} runs none`]
+  const run = tr.run as RunInfo
+  const ds = CONFIG[run.config].derivers
+  if (ds.length === 0) return [`no deriver: ${run.config} runs none`]
   const name = p === undefined ? null : tr.names.get(p.resource) ?? null
   if (p === undefined) return ['the write has no record']
   if (name !== 'orders') return [`the write is to ${name ?? p.resource}, not the deriver's source`]
@@ -615,7 +715,8 @@ export const hops = (tr: Trace, path: Path): Hop[] => {
   const p = path.placed[0]
   const out: Hop[] = []
   const where = (a: At): string => `server ${a.s} life ${a.l}`
-  out.push({ t: w.invoked, who: w.who, what: w.process === null ? 'the call: an own ask in a hand-in' : 'the call (its invoke line)', pos: '-' })
+  // A real run has no call line: it begins at the ask's arrival (RECORDER 2.10).
+  if (!tr.real) out.push({ t: w.invoked, who: w.who, what: w.process === null ? 'the call: an own ask in a hand-in' : 'the call (its invoke line)', pos: '-' })
   for (const a of path.arrivals) {
     const how = a.via === 'client' ? `arrives on link ${a.link} (a client's)` : a.via === 'member' ? `forwarded on link ${a.link} (a member's)` : 'goes down in a hand-in'
     out.push({ t: a.t, who: where(a), what: `the ask ${how}: ask ${a.ask}, copy ${a.copy}, input ${a.n}`, pos: '-' })
@@ -641,14 +742,17 @@ export const hops = (tr: Trace, path: Path): Hop[] => {
     const v = versionOf(w.told)
     out.push(tr.lines === null ? { t: null, who: w.who, what: 'no history in the trace (the Rust stand-in clients)', pos: '-' } : w.told === null ? { t: null, who: w.who, what: 'told: none', pos: '-' } : { t: w.told.at, who: w.who, what: `told ${w.told.type}${w.told.type === 'ok' ? '' : ` ${String(w.told.value)}`} (its history line)`, pos: pos(v === null ? null : { slot: w.slot, seq: v.seq }) })
   }
-  if (tr.lines === null) out.push({ t: null, who: '-', what: 'the second client: no history in the trace (the Rust stand-in clients)', pos: '-' })
+  if (tr.real) {
+    if (path.second.length === 0) out.push({ t: null, who: '-', what: 'the second client: no client link but the writer\'s has a SUB of the resource on the slot', pos: '-' })
+  } else if (tr.lines === null) out.push({ t: null, who: '-', what: 'the second client: no history in the trace (the Rust stand-in clients)', pos: '-' })
   else if (path.second.length === 0 || path.second.every((x) => x.sub === null)) out.push({ t: null, who: '-', what: 'the second client: no client but the writer has a SUB of the resource on the slot', pos: '-' })
   for (const x of path.second) {
     if (x.sub === null) continue
     const sb = x.sub
-    out.push(x.hit === null ? { t: null, who: `client ${x.process}`, what: `its SUB ${sb.sub} on server ${sb.s} life ${sb.l} link ${sb.link}: no DELTA or picture holds it`, pos: '-' } : { t: x.hit.t, who: where(x.hit), what: `${x.picture ? 'a picture' : 'a DELTA'} to client ${x.process} on link ${x.hit.link}, sub ${x.hit.sub}`, pos: pos(x.hit) })
-    if (x.why !== null) out.push({ t: null, who: `client ${x.process}`, what: x.why, pos: '-' })
-    else out.push(x.callback === null ? { t: null, who: `client ${x.process}`, what: 'its callback: none', pos: '-' } : { t: x.callback.at, who: `client ${x.process}`, what: 'its callback (a commit line)', pos: pos(x.callback.positions?.find((q) => q.slot === w.slot)) })
+    out.push(x.hit === null ? { t: null, who: x.who, what: `its SUB ${sb.sub} on server ${sb.s} life ${sb.l} link ${sb.link}: no DELTA or picture holds it`, pos: '-' } : { t: x.hit.t, who: where(x.hit), what: `${x.picture ? 'a picture' : 'a DELTA'} ${tr.real ? 'leaves' : `to ${x.who}`} on link ${x.hit.link}, sub ${x.hit.sub}`, pos: pos(x.hit) })
+    if (tr.real) continue
+    if (x.why !== null) out.push({ t: null, who: x.who, what: x.why, pos: '-' })
+    else out.push(x.callback === null ? { t: null, who: x.who, what: 'its callback: none', pos: '-' } : { t: x.callback.at, who: x.who, what: 'its callback (a commit line)', pos: pos(x.callback.positions?.find((q) => q.slot === w.slot)) })
   }
   for (const d of path.deriver) out.push(typeof d === 'string' ? { t: null, who: '-', what: d, pos: '-' } : d)
   return out
@@ -657,7 +761,8 @@ export const hops = (tr: Trace, path: Path): Hop[] => {
 /** The viewer's text: a head line, then a line a hop. */
 export const text = (tr: Trace, path: Path): string[] => {
   const { w } = path
-  const head = [`view ${tr.folder}: config ${tr.run.config} seed ${tr.run.seed}`, `the write: ${w.label}, attempt ${hex16(w.stream)} slot ${w.slot} number ${w.number}`]
+  const said = tr.run === null ? `a real run of ${tr.servers} servers, from the ask's arrival to the DELTA leaving` : `config ${tr.run.config} seed ${tr.run.seed}`
+  const head = [`view ${tr.folder}: ${said}`, `the write: ${w.label}, attempt ${hex16(w.stream)} slot ${w.slot} number ${w.number}`]
   for (const g of tr.gaps) head.push(`gap: ${g}`)
   return [...head, ...hops(tr, path).map((h) => {
     const t = h.t === null ? '     -' : String(h.t).padStart(6)
@@ -702,22 +807,23 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (answer.version?.seq !== p.seq || answer.version.epoch !== p.epoch) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
   if (w.process !== null && (told?.seq !== p.seq || told.epoch !== p.epoch)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
-  // In time order.
+  // In time order: across servers, a real run's hop by the first Tick after it (pick 5).
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
+  const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))
   const firstArrival = path.arrivals[0] as Arrival
   const seal = committed[0] as Batch
   const firstApplies = new Map<number, Batch>()
   for (const x of path.applies) if (!firstApplies.has(x.s)) firstApplies.set(x.s, x)
   const checks: (string | null)[] = [
-    order('the call before its first arrival', w.invoked, firstArrival.t),
+    tr.real ? null : order('the call before its first arrival', w.invoked, firstArrival.t),
     path.arrivals.some((a) => a.s === seal.s && a.l === seal.l && a.n <= seal.n) ? null : red(`out of time order: no copy arrived on server ${seal.s} life ${seal.l} before its seal`),
-    path.appended === null ? red('on the leader\'s disk: no appended fact for its index on the sealing server') : order('its seal before the leader\'s appended', seal.t, path.appended.t),
-    ...[...firstApplies.values()].map((x) => order(`its seal before server ${x.s}'s apply`, seal.t, x.t)),
-    order('its latest copy before its answer', latest.t, answer.t),
-    order('its seal before its answer', seal.t, answer.t),
+    path.appended === null ? red('on the leader\'s disk: no appended fact for its index on the sealing server') : before('its seal before the leader\'s appended', seal, path.appended),
+    ...[...firstApplies.values()].map((x) => before(`its seal before server ${x.s}'s apply`, seal, x)),
+    before('its latest copy before its answer', latest, answer),
+    before('its seal before its answer', seal, answer),
     w.told === null ? null : order('its answer before its history line', answer.t, w.told.at),
     ...path.carried.map((c) => (path.applies.some((x) => x.s === c.s && x.l === c.l && x.n <= c.n) ? null : red(`out of time order: a DELTA on server ${c.s} life ${c.l} before that life applied it`))),
-    ...path.second.map((x) => (x.hit === null || x.callback === null ? null : order(`client ${x.process}'s ${x.picture ? 'picture' : 'DELTA'} before its callback`, x.hit.t, x.callback.at))),
+    ...path.second.map((x) => (x.hit === null || x.callback === null ? null : order(`${x.who}'s ${x.picture ? 'picture' : 'DELTA'} before its callback`, x.hit.t, x.callback.at))),
   ]
   return checks.find((c) => c !== null) ?? null
 }
@@ -728,7 +834,7 @@ export const isDone = (tr: Trace, path: Path): boolean => (path.w.process === nu
 /** TEST-08's check over one trace: the first red, and the counts. */
 export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } => {
   const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0 }
-  if (tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
+  if (!tr.real && tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
   if (tr.gaps.length > 0) return { red: `view ${tr.folder}: ${tr.gaps[0]}`, counts }
   // A DELTA or picture whose SUB is not found is red, not passed over with resource 0.
   const orphan = tr.orphans()[0]
@@ -737,7 +843,7 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     const path = follow(tr, w)
     if (!isDone(tr, path)) continue
     counts.done++
-    if (w.process === null) counts.own++
+    if (w.process === null && w.link === undefined) counts.own++
     if (w.lease === true) counts.lease++
     if (path.forwards.length > 0) counts.forwards++
     const l = path.latest
@@ -746,7 +852,9 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     const red = check(tr, path)
     if (red !== null) return { red: `view ${tr.folder}: ${red}`, counts }
   }
-  // The trace's own count: each client write its history shows answered `ok` is one followed.
+  // The trace's own count: each client write its history shows answered `ok` is one followed. A
+  // real run has no history: its test holds the count to the writers' own (pick 6).
+  if (tr.lines === null) return { red: null, counts }
   const told = tr.lines.filter((x) => x.type === 'ok' && (x.f === 'write' || x.f === 'cas') && typeof x.stream === 'string').length
   if (told !== counts.done - counts.own) return { red: `view ${tr.folder}: its history count: ${told} client writes answered done in the history, ${counts.done - counts.own} followed`, counts }
   return { red: null, counts }
@@ -757,33 +865,96 @@ export const pick = (tr: Trace, which: string | null): Write => {
   const ws = tr.writes()
   if (which === null) {
     const done = ws.filter((w) => w.process !== null && w.told?.type === 'ok').sort((a, b) => (a.told?.at ?? 0) - (b.told?.at ?? 0))[0]
-    const own = ws.find((w) => w.process === null && isDone(tr, follow(tr, w)))
-    const w = done ?? own
+    const linked = ws.filter((w) => w.link !== undefined).find((w) => isDone(tr, follow(tr, w)))
+    const own = ws.find((w) => w.process === null && w.link === undefined && isDone(tr, follow(tr, w)))
+    const w = done ?? linked ?? own
     if (w === undefined) throw new Error(`view ${tr.folder}: no write answered done`)
     return w
   }
+  const r = /^(\d+)\/(\d+)\/(\d+):(\d+)$/.exec(which)
+  if (r !== null) {
+    const who = `server ${r[1]} life ${r[2]} link ${r[3]}`
+    const w = ws.filter((x) => x.who === who)[Number(r[4]) - 1]
+    if (w === undefined) throw new Error(`view ${tr.folder}: ${who} has no write ${r[4]}`)
+    return w
+  }
   const m = /^(s?)(\d+):(\d+)$/.exec(which)
-  if (m === null) throw new Error('--write is <client endpoint>:<n> or s<server>:<n>, n from 1')
+  if (m === null) throw new Error('--write is <client endpoint>:<n>, s<server>:<n>, or on a real run <server>/<life>/<link>:<n>, n from 1')
   const who = `${m[1] === 's' ? 'server' : 'client'} ${m[2]}`
   const w = ws.filter((x) => x.who === who)[Number(m[3]) - 1]
   if (w === undefined) throw new Error(`view ${tr.folder}: ${who} has no write ${m[3]}`)
   return w
 }
 
+/** A world's kept trace as the viewer's source: each life's views replayed by the WASM build. */
+export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source => {
+  const run = trace.run
+  if (run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
+  const replay = (f: () => Uint8Array | string): Uint8Array | string => {
+    let v: Uint8Array | string
+    try {
+      v = f()
+    } catch (e) {
+      const text = panicText(sim)
+      if (text === '') throw e
+      sim.fresh()
+      sim.ruleOff(run.ruleOff)
+      return `the replay faults: ${text}`
+    }
+    return typeof v === 'string' ? `the replay ${v}` : v
+  }
+  const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tape, k): LifeIn => ({
+    l: k + 1,
+    tape,
+    views: () => {
+      const bytes = layout({ tapes: [tape], journal: st.journal })
+      return { sent: replay(() => sim.replaySent(run, s, k + 1, bytes)), lines: replay(() => sim.replayLines(run, s, k + 1, bytes)) }
+    },
+  })))
+  return { run, history: trace.history, servers }
+}
+
 /** A trace folder read whole. */
-export const readFolder = (sim: Sim, folder: string): Trace => new Trace(sim, folder, readTrace(folder).trace)
+export const readFolder = (sim: Sim, folder: string): Trace => new Trace(folder, worldSource(sim, folder, readTrace(folder).trace))
+
+/**
+ * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.9, "TEST-08's viewer
+ * on real dirs", pick 1): a folder `s<k>` a server and in it, a life by its epoch, `<E>.tape`,
+ * `<E>.sent` and `<E>.lines`, or `<E>.gap` for a life that gave no views.
+ */
+export const readReal = (folder: string): Trace => {
+  const servers: LifeIn[][] = []
+  for (const name of readdirSync(folder)) {
+    const m = /^s(\d+)$/.exec(name)
+    if (m === null) continue
+    const dir = path.join(folder, name)
+    const epochs = readdirSync(dir).map((f) => /^(\d+)\.tape$/.exec(f)?.[1]).filter((x) => x !== undefined).map(Number).sort((a, b) => a - b)
+    const file = (l: number, ext: string): Uint8Array => new Uint8Array(readFileSync(path.join(dir, `${l}.${ext}`)))
+    servers[Number(m[1])] = epochs.map((l) => ({
+      l,
+      tape: file(l, 'tape'),
+      views: () => (existsSync(path.join(dir, `${l}.gap`)) ? readFileSync(path.join(dir, `${l}.gap`), 'utf8') : { sent: file(l, 'sent'), lines: file(l, 'lines') }),
+    }))
+  }
+  if (servers.length === 0) throw new Error(`view ${folder}: no server folder (s<k>) in it; make it with io's example trace`)
+  return new Trace(folder, { run: null, history: undefined, servers: Array.from(servers, (x) => x ?? []) })
+}
 
 export const main = (argv: readonly string[]): number => {
-  const sim = new Sim(loadModule(modulePath()))
-  if (argv[0] === '--check') {
-    const folders = argv.slice(1)
+  // The WASM build is loaded only for a world's trace: a real run's views are on disk.
+  let sim: Sim | null = null
+  const real = argv.includes('--real')
+  const args = argv.filter((a) => a !== '--real')
+  const read = (f: string): Trace => (real ? readReal(f) : readFolder((sim ??= new Sim(loadModule(modulePath()))), f))
+  if (args[0] === '--check') {
+    const folders = args.slice(1)
     if (folders.length === 0) {
       console.log('world/view.ts: --check names trace folders')
       return 2
     }
     let writes = 0
     for (const f of folders) {
-      const r = checkTrace(readFolder(sim, f))
+      const r = checkTrace(read(f))
       if (r.red !== null) {
         console.log(`FAIL ${r.red}`)
         return 1
@@ -795,10 +966,10 @@ export const main = (argv: readonly string[]): number => {
     return 0
   }
   let folder: string | null = null, which: string | null = null, html: string | null = null
-  for (let k = 0; k < argv.length; k++) {
-    const a = argv[k]
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]
     if (a === '--write' || a === '--html') {
-      const v = argv[++k]
+      const v = args[++k]
       if (v === undefined) {
         console.log(`world/view.ts: ${a} needs a value`)
         return 2
@@ -813,10 +984,11 @@ export const main = (argv: readonly string[]): number => {
   }
   if (folder === null) {
     console.log('world/view.ts <trace> [--write <c>:<n> | --write s<k>:<n>] [--html <file>], or --check <trace>...')
+    console.log('with --real, <trace> is a real run\'s folder from io\'s example trace, and --write also takes <server>/<life>/<link>:<n>')
     console.log('--check holds each client write the history shows done to the trace\'s own count; own writes are held to the runner\'s count only in the test')
     return 2
   }
-  const tr = readFolder(sim, folder)
+  const tr = read(folder)
   const lines = text(tr, follow(tr, pick(tr, which)))
   for (const l of lines) console.log(l)
   if (html !== null) writeFileSync(html, page(lines))
