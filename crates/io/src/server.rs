@@ -258,7 +258,9 @@ impl Server {
             raft,
             flow: o.flow,
             fresh_ms: 2 * election_ms,
-            session_ms: 1_500,
+            // API 9's session span, which a live client renews at a third
+            // of (server/DESIGN.md 2.12, S5b's pick 4); the world gives its own.
+            session_ms: 10_000,
             election_ms,
             project: o.project.clone(),
         };
