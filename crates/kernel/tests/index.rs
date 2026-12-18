@@ -161,6 +161,38 @@ fn each_group_has_a_key_of_its_own() {
     assert_ne!(life.group(&r1, 1).bytes(), Key::new([6; 16]).group(&r1, 1).bytes(), "another life, another key");
 }
 
+/// Kernel DESIGN 2.2, "HK's review fixes", fix 2: a group's key has two
+/// halves that differ, each made under the whole life's key, and each byte
+/// of the group's number counts. Whole-key compares passed a 64-bit key
+/// (both halves alike), a second half made under a zero key, and a group
+/// number cut to its low byte.
+#[test]
+fn a_groups_key_has_two_halves_that_differ_and_each_moves_with_the_life_and_the_group() {
+    let half = |k: &Key, h: usize| -> [u8; 8] { k.bytes()[h * 8..h * 8 + 8].try_into().unwrap() };
+    let r = [9u8; 16];
+    let life: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 7 + 3).unwrap());
+    let key = Key::new(life).group(&r, 0);
+    assert_ne!(half(&key, 0), half(&key, 1), "the two halves differ");
+    // Each byte of the life's key moves both halves.
+    for i in 0..16 {
+        let mut other = life;
+        other[i] ^= 1;
+        let moved = Key::new(other).group(&r, 0);
+        assert_ne!(half(&moved, 0), half(&key, 0), "first half, life byte {i}");
+        assert_ne!(half(&moved, 1), half(&key, 1), "second half, life byte {i}");
+    }
+    // Each byte of the group's number moves both halves: some of these
+    // numbers share a low byte, so a number cut to its low byte fails.
+    let groups = [0u16, 1, 2, 255, 256, 257, 0x0100 * 2, 0x8000, 0xff00, 0xffff];
+    for (n, a) in groups.iter().enumerate() {
+        for b in &groups[n + 1..] {
+            let (ka, kb) = (Key::new(life).group(&r, *a), Key::new(life).group(&r, *b));
+            assert_ne!(half(&ka, 0), half(&kb, 0), "first half, groups {a} and {b}");
+            assert_ne!(half(&ka, 1), half(&kb, 1), "second half, groups {a} and {b}");
+        }
+    }
+}
+
 /// How the keys `keys` spread over an index keyed by `key`, each put
 /// once: the most keys any one table holds.
 fn most_a_table(key: Key, keys: &[Vec<u8>]) -> u32 {
