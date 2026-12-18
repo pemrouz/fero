@@ -20,6 +20,17 @@
 //! most <k>`: `n` every write answered so far, the fill's among them, and
 //! `k` the most writes in flight at any send in that second (0 in a second
 //! with no send).
+//!
+//! `--watch <n>` makes it PERF-11's subscribers in place of a writer
+//! (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`"; `io::load::watch`):
+//! `n` links to the first of `hosts`, each with a state-mode `SUB` of each
+//! group of the whole resource. It prints `pictured` once every link has
+//! had both pictures whole, and, with `--every`, a line each second from
+//! the first delivery, `at <s> delivered <n> ended <k>`, with ` cpu
+//! <ticks>` after it when `--cpu <pid>` names a process: its user and
+//! system time in clock ticks, read just after the count. It ends
+//! `seconds` after the first delivery and prints `delivered <n> ended <k>
+//! rows <n>`; it exits 1 if a link broke.
 
 // Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
 // so the binary only refuses `no-server-here`.
@@ -44,11 +55,11 @@ mod linux {
     use std::time::Duration;
 
     use ::io::clock;
-    use ::io::load::{Load, Opts};
+    use ::io::load::{watch, Load, Opts};
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--watch <n> [--cpu <pid>]]");
         std::process::exit(2)
     }
 
@@ -61,6 +72,8 @@ mod linux {
         marks: bool,
         frame: usize,
         every: bool,
+        watch: usize,
+        cpu: u32,
     }
 
     fn named(all: Vec<String>) -> (Vec<String>, Named) {
@@ -76,11 +89,81 @@ mod linux {
                 "--fill" => n.fill = true,
                 "--marks" => n.marks = true,
                 "--every" => n.every = true,
+                "--watch" => n.watch = usize::try_from(value()).unwrap_or_else(|_| usage()),
+                "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
                 _ if a.starts_with("--") => usage(),
                 _ => args.push(a),
             }
         }
         (args, n)
+    }
+
+    fn say(line: &str) {
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+
+    /// `--watch`: the subscribers, counted each second from the first
+    /// delivery; it never returns.
+    fn watch(hosts: &[String], seconds: u64, named: &Named) -> ! {
+        let o = watch::Opts {
+            project: "shop".into(),
+            host: hosts[0].clone(),
+            resource: "orders".into(),
+            links: named.watch,
+        };
+        let (w, _threads) = watch::start(&o).unwrap_or_else(|e| {
+            let _ = writeln!(io::stderr(), "{e}");
+            std::process::exit(1)
+        });
+        let links = u64::try_from(named.watch).unwrap_or(u64::MAX);
+        let broken = || w.broken.load(Ordering::Acquire) > 0;
+        let quit = |code: i32| -> ! {
+            say(&format!(
+                "delivered {} ended {} rows {}",
+                w.delivered.load(Ordering::Acquire),
+                w.ended.load(Ordering::Acquire),
+                w.rows.load(Ordering::Acquire)
+            ));
+            std::process::exit(code)
+        };
+        while w.pictured.load(Ordering::Acquire) < links {
+            if broken() {
+                quit(1);
+            }
+            thread::park_timeout(Duration::from_millis(1));
+        }
+        say("pictured");
+        while w.first.load(Ordering::Acquire) == 0 {
+            if broken() {
+                quit(1);
+            }
+            thread::park_timeout(Duration::from_millis(1));
+        }
+        let start = w.first.load(Ordering::Acquire);
+        let end = start.saturating_add(seconds.saturating_mul(1_000_000_000));
+        let mut next = 1;
+        loop {
+            let now = clock::steady_ns();
+            if named.every && now >= start.saturating_add(next * 1_000_000_000) {
+                let delivered = w.delivered.load(Ordering::Acquire);
+                let ended = w.ended.load(Ordering::Acquire);
+                let cpu = if named.cpu == 0 {
+                    String::new()
+                } else {
+                    watch::cpu_ticks(named.cpu).map_or_else(|| " cpu -".into(), |t| format!(" cpu {t}"))
+                };
+                say(&format!("at {next} delivered {delivered} ended {ended}{cpu}"));
+                next += 1;
+            }
+            if now >= end {
+                break;
+            }
+            let wake = if named.every { end.min(start.saturating_add(next * 1_000_000_000)) } else { end };
+            thread::park_timeout(Duration::from_nanos(wake.saturating_sub(now)));
+        }
+        quit(i32::from(broken()))
     }
 
     pub fn main() {
@@ -91,6 +174,9 @@ mod linux {
         let hosts: Vec<String> = args[0].split(',').map(String::from).collect();
         let num = |i: usize, or: u64| args.get(i).map_or(Ok(or), |a| a.parse::<u64>()).unwrap_or_else(|_| usage());
         let seconds = num(1, 0);
+        if named.watch > 0 {
+            watch(&hosts, seconds, &named);
+        }
         // A session's stream: bit 63, a deriver's mark stream, and bit 62
         // clear.
         let seed = clock::random16().unwrap_or([7; 16]);

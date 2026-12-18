@@ -25,6 +25,8 @@
 //! each answer for the next mark of the steady clock (`marks`), and put at
 //! most `frame` asks in one frame.
 
+pub mod watch;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
