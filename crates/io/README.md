@@ -59,6 +59,9 @@ its start check alone, which refuses to start a server with
 | `src/kthread.rs` | the hop's cuts | `Call::Take` and `Call::Read` carry the room and `Answer` gives it back; the split's marks when its switch is on; the wake's window, `Loop::after_wake_ns` (500 µs): after it gives a wake the kernel thread spins to the window's end before it parks (cut 3) |
 | `src/server.rs` | the hop's cuts | `turn` takes into the room; `post_at` and `answer_parked` for the split's marks; `Hop.split`, the split's sums |
 | `src/bin/bare.rs` | the hop's cuts | the take room back to the main thread's 1 MiB, a reopen's notices past it told in parts (cut 5); `FERO_BARE_SPLIT=1`, the split's lines after the hop's; `FERO_BARE_WAKE_US=<µs>`, the wake's window, 0 for none |
+| `src/line.rs` | H8 | the addon's safe half (SHELL 2.8, "As built at H8"): `Settings`, one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, else `config`; `Shell`, one server for a Node process, every dial the shell's; `step(kind, input, buf)`, each call read from its tape kind and its bytes by `wire`'s tape reader, whole, kind 15 (the drain) refused; the take room kept for the process, filled in place when the caller's buffer is that room, and a read room, grown to the largest size asked, through which reads, health and any other take are copied |
+| `src/room.rs` | H8 | a room lent with the size the caller asked, which the tape records and Node fills at most; `Room::kept`, a room never freed, so the addon's one external buffer over it cannot outlive its memory |
+| `src/kthread.rs`, `src/server.rs` | H8 | the wake a function (`Wake`) the kernel thread calls where it unparked a thread; `Call::Health`, call 4, with a room as a take and a read have |
 
 ## Its gates
 
@@ -150,6 +153,12 @@ its start check alone, which refuses to start a server with
   answer from its first byte), and `room.rs` its unit test. The split's
   run is `HOP_SPLIT=1 HOP_RUNS=1 sh perf/hop/run.sh`, under the box's
   timing lock; its times are not the hop's reading.
+- Since H8, `cargo test --release -p io` also runs `tests/line.rs`
+  (SHELL 2.8, "As built at H8"): the settings, each malformed form refused
+  `config`; and one real server driven as the addon drives it (an open,
+  takes in place and copied, call 4 until both groups lead, a read, each
+  refusal before an input, the wake called, a stop that frees the dir for
+  a second life). The addon itself is [crates/node](../node/README.md).
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
