@@ -1,4 +1,0 @@
-= {"form":"tape-event","refused":"Trailing"}
-17                       # SHAPES 10.4 field 1 kind: 23, go on (11.10)
-01                       # SHAPES 10.4 field 2 length: varint, 1
-00                       # SHAPES 10.4 body: a byte, where go on's body is empty; refused

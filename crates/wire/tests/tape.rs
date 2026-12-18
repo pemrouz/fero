@@ -323,8 +323,6 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-sub-length", BadEvent(Bad::NotOneMessage)),
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
     ("tape-fresh", Case::Event(Event::Fresh { resource: 300 })),
-    ("tape-go-on", Case::Event(Event::GoOn)),
-    ("bad-tape-go-on-body", BadEvent(Bad::Trailing)),
     (
         "tape-log-from",
         Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
@@ -357,7 +355,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-two", BadEvent(Bad::LogRead)),
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-24", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-23", BadEvent(Bad::Kind)),
     ("bad-tape-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-length-long", BadEvent(Bad::Field(Refused::LongVarint))),
     (
@@ -494,7 +492,6 @@ mod json {
                 hex(rows)
             ),
             Event::Fresh { resource } => format!("{{\"kind\":\"fresh\",\"resource\":{}}}", num(resource)),
-            Event::GoOn => "{\"kind\":\"go-on\"}".to_string(),
         }
     }
 
@@ -713,7 +710,6 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Back { group: g, first: u64::MAX, count: 1, rows: &[0; 8] },
         Event::Back { group: g, first: 1 << 40, count: 3, rows: &[1, 0, 0, 0, 0, 0, 0, 0, 0xff, 0x7f, 1] },
         Event::Fresh { resource: u64::MAX },
-        Event::GoOn,
     ]
 }
 

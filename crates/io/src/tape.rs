@@ -468,7 +468,7 @@ impl Made {
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         format!(
             "{MADE_HEAD} every={} me={} hosts={} seed={} first={} tick-ms={} committed={} inflight={} \
-             uncommitted={} memory={} ping-ms={} ping-most-ms={} restore-at-open={} ping-idle={} piece={} transfer={} \
+             uncommitted={} memory={} ping-ms={} ping-most-ms={} restore-at-open={} ping-idle={} transfer={} \
              ring={} queue={} part={} frame={} past={} fresh-ms={} session-ms={} election-ms={} project={}\n",
             self.every,
             self.me,
@@ -484,7 +484,6 @@ impl Made {
             r.ping_most_ms,
             u8::from(r.restore_at_open),
             u8::from(r.ping_idle),
-            r.apply_piece,
             transfer,
             f.ring_cap,
             f.queue_cap,
@@ -544,7 +543,6 @@ impl Made {
         raft.ping_most_ms = num("ping-most-ms", next("ping-most-ms")?)?;
         raft.restore_at_open = flag("restore-at-open", next("restore-at-open")?)?;
         raft.ping_idle = flag("ping-idle", next("ping-idle")?)?;
-        raft.apply_piece = num("piece", next("piece")?)?;
         raft.transfer = match next("transfer")? {
             "none" => None,
             t => {
@@ -800,12 +798,7 @@ mod tests {
             me: 1,
             hosts: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
             seed: [0xab; 16],
-            raft: kernel::Dials {
-                first_chain: 77,
-                transfer: Some((1, 2)),
-                apply_piece: 1024,
-                ..kernel::Dials::default()
-            },
+            raft: kernel::Dials { first_chain: 77, transfer: Some((1, 2)), ..kernel::Dials::default() },
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
             session_ms: 1500,
@@ -833,8 +826,6 @@ mod tests {
             line.replace("every=", "evry="),
             line.replace("seed=abab", "seed=zzab"),
             line.replace("ping-idle=0", "ping-idle=2"),
-            line.replace("piece=1024", "piece=-1"),
-            line.replace("piece=1024 ", ""),
             line.replace("transfer=1:2", "transfer=1"),
             line.replace('\n', " more=1\n"),
             line.replace("restore-at-open=0 ", ""),

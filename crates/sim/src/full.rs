@@ -446,8 +446,6 @@ enum In {
         entries: Vec<Held>,
     },
     Boot(Piece),
-    /// Go on: Node said more at a step, so its next piece of an apply.
-    GoOn,
 }
 
 /// One server.
@@ -575,10 +573,6 @@ pub struct FullWorld {
     /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
     /// shell's: a small one makes the leaders ask read-backs.
     memory_cap: Option<u64>,
-    /// Under `Inside`, a test's apply's piece for Node's Raft, in bytes
-    /// (spec/SHELL.md 2.8, "The hop's cuts, before H8"); none, the world's
-    /// own, keeps it off.
-    apply_piece: Option<u64>,
     /// Under `Inside` (`durable`), each entry any copy applied this seed,
     /// by group and index: its term.
     applied: BTreeMap<(([u8; 16], u16), u64), u64>,
@@ -647,7 +641,6 @@ impl FullWorld {
             early_mark: false,
             applied: BTreeMap::new(),
             memory_cap: None,
-            apply_piece: None,
             cuts: BTreeMap::new(),
             links: BTreeMap::new(),
             next_link: 0,
@@ -705,15 +698,6 @@ impl FullWorld {
     /// come: a small one makes the leaders ask read-backs.
     pub fn set_memory_cap(&mut self, cap: Option<u64>) {
         self.memory_cap = cap;
-    }
-
-    /// Under `Inside`, Node's apply's piece from the next life on, in
-    /// bytes, in place of the world's, which keeps it off: each life's
-    /// Node then applies its copies' entries a piece a step, and the
-    /// world steps a go-on when Node says more (spec/SHELL.md 2.8, "The
-    /// hop's cuts, before H8").
-    pub fn set_apply_piece(&mut self, piece: Option<u64>) {
-        self.apply_piece = piece;
     }
 
     /// Under `Inside`, a server's disk. A view, for tests.
@@ -854,11 +838,7 @@ impl FullWorld {
         // H4c).
         let first = self.store[ix(server)].durable() + 1;
         let d = inside_dials(first);
-        let consensus = Consensus::Inside(kernel::Dials {
-            memory_cap: self.memory_cap.unwrap_or(d.memory_cap),
-            apply_piece: self.apply_piece.unwrap_or(d.apply_piece),
-            ..d
-        });
+        let consensus = Consensus::Inside(kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d });
         let opts = NodeOpts {
             project: PROJECT,
             member: member_id(server),
@@ -1016,11 +996,6 @@ impl FullWorld {
         let mut o = core::mem::take(&mut s.out);
         if o.wake {
             s.woke = true;
-        }
-        // An apply in pieces: its next piece goes after the inputs
-        // already queued, one go-on queued at a time.
-        if o.more && !s.queue.iter().any(|i| matches!(i, In::GoOn)) {
-            s.queue.push_back(In::GoOn);
         }
         for (nl, f) in o.frames.drain(..) {
             let s = &mut self.servers[ix(server)];
@@ -1332,7 +1307,6 @@ impl FullWorld {
                 let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
                 self.node_step(server, input, 128, out);
             }
-            In::GoOn => self.node_step(server, NodeIn::GoOn, 64, out),
         }
     }
 
@@ -2365,7 +2339,6 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
         NodeIn::Raft { .. } => 18,
         NodeIn::Sent { .. } => 20,
         NodeIn::Log { .. } => 21,
-        NodeIn::GoOn => 23,
         NodeIn::Line(c) => match c {
             LineCall::HandIn(_) => 8,
             LineCall::Take(_) => 11,

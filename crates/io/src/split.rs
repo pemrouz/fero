@@ -34,20 +34,17 @@ pub enum Input {
     Tick = 5,
     /// A line call.
     Line = 6,
-    /// A go-on: the next piece of an apply (SHELL 2.8, "The hop's cuts,
-    /// before H8", cut 1).
-    GoOn = 7,
 }
 
 /// How many inputs the split keeps apart.
-pub const INPUTS: usize = 8;
+pub const INPUTS: usize = 7;
 
 /// Each input's name, in its number's order.
-pub const NAMES: [&str; INPUTS] = ["mark", "read", "sent", "member", "client", "tick", "line", "go-on"];
+pub const NAMES: [&str; INPUTS] = ["mark", "read", "sent", "member", "client", "tick", "line"];
 
 /// Each input, in its number's order.
 pub const ALL: [Input; INPUTS] =
-    [Input::Mark, Input::Read, Input::Sent, Input::Member, Input::Client, Input::Tick, Input::Line, Input::GoOn];
+    [Input::Mark, Input::Read, Input::Sent, Input::Member, Input::Client, Input::Tick, Input::Line];
 
 /// What the kernel thread tells of one call, in its answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -299,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_calls_parts_add_up_to_its_time() {
-        let s = Split { taken_ns: 150, done_ns: 170, parked_ns: 30, behind_ns: [0, 0, 0, 0, 40, 0, 0, 0], steps: 1 };
+        let s = Split { taken_ns: 150, done_ns: 170, parked_ns: 30, behind_ns: [0, 0, 0, 0, 40, 0, 0], steps: 1 };
         let p = Parts::of(100, 200, &s, true);
         assert_eq!((p.total, p.wake, p.behind_all(), p.looped, p.own, p.back), (100, 30, 20, 0, 20, 30));
         assert_eq!(p.wake + p.behind_all() + p.looped + p.own + p.back, p.total);

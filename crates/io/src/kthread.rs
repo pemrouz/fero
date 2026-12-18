@@ -334,9 +334,6 @@ struct Run {
     done: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
-    /// Node said at its last step that an apply waits in pieces
-    /// (`NodeOut::more`; SHELL 2.8, "The hop's cuts, before H8").
-    more: bool,
     /// The split's marks, when it is on.
     marks: Option<Marks>,
 }
@@ -413,7 +410,6 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         late: None,
         done: false,
         faulted: false,
-        more: false,
         marks,
     };
     r.k.stats.mark.store(mark, Ordering::Release);
@@ -674,27 +670,11 @@ impl Run {
         let from = self.marks.as_ref().map(|_| clock::steady_ns());
         let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
         match panic::catch_unwind(AssertUnwindSafe(|| f(node, tape, out))) {
-            Ok(()) => {
-                self.more = self.out.more;
-                self.after();
-            }
+            Ok(()) => self.after(),
             Err(p) => self.fault(&*p),
         }
         if let (Some(from), Some(m)) = (from, self.marks.as_mut()) {
             m.stepped(kind, from, clock::steady_ns());
-        }
-        if !matches!(kind, Input::Line | Input::GoOn) {
-            self.go_on();
-        }
-    }
-
-    /// An apply in pieces (SHELL 2.8, "The hop's cuts, before H8", cut
-    /// 1): while Node says more, the line looked at, then a go-on, so a
-    /// line call waits behind one piece at most.
-    fn go_on(&mut self) {
-        while self.more && !self.done && !self.faulted {
-            self.line();
-            self.step(Input::GoOn, NodeIn::GoOn);
         }
     }
 
