@@ -33,10 +33,10 @@ total 1485 from 297 orders
 ```
 
 The client prints the total it sees, how many orders it made, and the highest order such that
-every order up to it is in the total:
+every order up to it is in the total (and how many writes were answered `done`):
 
 ```
-total 1485 from 297 orders; made 300; all to 297
+total 1485 from 297 orders; made 300; all to 297; done 297
 ```
 
 Now find the server that says `leads orders/0` and kill it hard, as a crash would:

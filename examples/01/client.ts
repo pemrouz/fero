@@ -5,9 +5,9 @@
 // It writes one order every 50 ms to `orders` on the three servers: the row `order-<k>`, for k
 // from 1, holds its amount, 1 + (k % 9). It reads `totals`, which the servers derive, live
 // through `connect`, and prints, when it changes:
-//   total <sum> from <count> orders; made <m>; all to <k>
+//   total <sum> from <count> orders; made <m>; all to <k>; done <d>
 // where <k> is the highest order such that every order up to it is in the total, or was
-// refused. It keeps its own record of each write: answered `done`, or refused with a code.
+// refused, and <d> counts the writes answered `done` (a refusal moves <k>, never <d>). It keeps its own record of each write: answered `done`, or refused with a code.
 //
 // Type `stop` and Enter: it stops writing, waits until every write has its answer and every
 // `done` one is in the total, and prints its record and the rows it reads, as two lines of JSON,
@@ -67,7 +67,9 @@ setInterval(() => {
     allTo = next
   }
   const t = total()
-  const line = `total ${t.sum} from ${t.count} orders; made ${made}; all to ${allTo}`
+  let done = 0
+  for (const a of answers.values()) if (a === 'done') done++
+  const line = `total ${t.sum} from ${t.count} orders; made ${made}; all to ${allTo}; done ${done}`
   if (line !== said) {
     said = line
     console.log(line)

@@ -5,7 +5,8 @@
 // It starts the three servers and the client with fero.spawn, waits until the total counts,
 // finds the leader of each group from what the servers print (their health, call 4), kills the
 // leader of `orders`' group 0 with SIGKILL, and checks that:
-//   - the total keeps counting within 10 s: every order up to 20 past the kill is in it;
+//   - the total keeps counting within 10 s: every order up to 20 past the kill is in it or was
+//     refused, and 20 more writes were answered `done` (a refused write is no count);
 //   - every write the client saw answered is in the total exactly once;
 //   - the killed server, started again on its dir, catches up: its total agrees.
 // Then it stops all four with Ctrl-C, each of which must end cleanly, and prints `ok`. On a
@@ -87,12 +88,12 @@ const serverTotal = (n: number): string | undefined => {
 }
 
 let client: Spawned | null = null
-interface Counted { sum: number, count: number, made: number, allTo: number }
+interface Counted { sum: number, count: number, made: number, allTo: number, done: number }
 const counted = (): Counted | undefined => {
   let last: Counted | undefined
   for (const l of lines(client as Spawned)) {
-    const m = /^total (\d+) from (\d+) orders; made (\d+); all to (\d+)$/.exec(l)
-    if (m !== null) last = { sum: Number(m[1]), count: Number(m[2]), made: Number(m[3]), allTo: Number(m[4]) }
+    const m = /^total (\d+) from (\d+) orders; made (\d+); all to (\d+); done (\d+)$/.exec(l)
+    if (m !== null) last = { sum: Number(m[1]), count: Number(m[2]), made: Number(m[3]), allTo: Number(m[4]), done: Number(m[5]) }
   }
   return last
 }
@@ -114,11 +115,12 @@ const run = async (): Promise<string> => {
   const victim = leaders.get('orders/0') as number
 
   // The kill.
-  const atKill = (counted() as Counted).made
+  const atKillLine = counted() as Counted
+  const atKill = atKillLine.made
   const killed = Date.now()
   ;(servers.get(victim) as Spawned).child.kill('SIGKILL')
   await (servers.get(victim) as Spawned).exited
-  await until(`the total holding every order to ${atKill + ON_PAST_KILL} after server ${victim} was killed`, 10, () => ((counted()?.allTo ?? 0) >= atKill + ON_PAST_KILL ? true : undefined))
+  await until(`the total holding every order to ${atKill + ON_PAST_KILL}, and ${ON_PAST_KILL} more writes answered done, after server ${victim} was killed`, 10, () => { const c = counted(); return c !== undefined && c.allTo >= atKill + ON_PAST_KILL && c.done >= atKillLine.done + ON_PAST_KILL ? true : undefined })
   const countedOn = Date.now() - killed
   const others = [1, 2, 3].filter((n) => n !== victim)
   const after = await until('a leader of orders/0 again', 10, () => leaderOf('orders/0', others))
