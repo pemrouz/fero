@@ -675,6 +675,28 @@ The counts are callgrind's, each part of each side's step at 1, 8 and 64 writers
 - With writers the judge grows by about 340 ns a record from 1 to 64 with no instruction more, by the stream table's misses: `Streams::find` 0.36 to 2.11 a record, `Streams::note` at the apply 0.35 to 1.00.
 - To bring PK1 to 1.8 the step must lose 22 %, 47 % and 56 % as built at 1, 8 and 64 writers, and 22 %, 44 % and 57 % with link-time optimisation *(arithmetic)*. Nothing is loosened or moved.
 
+## The keyed hash's cost at HK (provisional, V5-41)
+
+Step HK's guard against keys picked to collide (DESIGN 7.2's point, closed at HK; DESIGN 2.2, "The key index's hash, keyed") hashes a row key with SipHash-1-3 under the group's key, where FNV-1a hashed it before. It is read by counts and by PK1 and PK2, its cost written plainly, not judged by DESIGN 5.6's (b).
+
+**Counted** (`callgrind-hk-guard.txt`, against `callgrind-hk-start.txt`): the whole step counts 87.0 instructions a record more at 1, 8 and 64 writers (4,696.4 to 4,783.4, 4,702.0 to 4,788.9, 4,700.1 to 4,787.0), 80.9 of them in the judge's warming, where each ask's key is hashed once, and 6.0 in the apply, which on the leader's path hashes nothing (CP4: it takes the hash from its tail rows); the last-level misses move by 0.010 a record or less. `sip13` is a call of its own, 116 instructions a record; FNV-1a was inlined into `Group::asks`, which counts 53 fewer.
+
+**Timed**, three kept runs of each side, each way, in turn (`hk-guard-base-1.txt` to `-3.txt` and `hk-guard-keyed-1.txt` to `-3.txt` as built, the same with `-lto-` with link-time optimisation), 2026-12-18 13:26 to 14:01 UTC, the base `51ec862e` (the code of `2e009b4c`), the guard `40182af3`. PK1, low to high and **the median**, then the kernel's whole step, the median in ns a record:
+
+| way | side | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| as built | base | 2.317 to 2.410, **2.329**; 505.9 | 3.233 to 3.336, **3.304**; 731.8 | 4.039 to 4.235, **4.093**; 893.9 |
+| as built | keyed | 2.395 to 2.411, **2.401**; 520.0 | 3.309 to 3.372, **3.328**; 724.2 | 4.115 to 4.174, **4.117**; 889.4 |
+| link-time | base | 2.288 to 2.356, **2.327**; 465.2 | 3.219 to 3.284, **3.246**; 646.0 | 4.127 to 4.234, **4.213**; 833.8 |
+| link-time | keyed | 2.357 to 2.592, **2.502**; 512.5 | 3.323 to 3.428, **3.335**; 705.8 | 4.216 to 4.436, **4.351**; 896.9 |
+
+PK2's medians: as built 2.898, 3.905 and 5.296 at the base against 3.043, 3.901 and 5.543 keyed; with link-time optimisation 2.957, 3.887 and 5.373 against 3.061, 4.017 and 5.520.
+
+- **As built** the guard costs about 14 ns a record at one writer, where the two sides' runs overlap (478.2 to 512.9 ns at the base, 492.0 to 523.4 keyed), and nothing that reads at 8 and 64 writers, where the keyed side's median is the lower: about what its 87 instructions cost at the step's mean rate, 9 ns *(arithmetic)*.
+- **With link-time optimisation** it costs 47, 60 and 63 ns a record at 1, 8 and 64 writers, and PK2 33, 35 and 53: past the base's spread at each count (at one writer 459.4 to 468.2 ns), and five to seven times what its counts bear. By the parts at one writer the judge reads 33 ns more, and the ask read and the apply, which the guard does not touch, 8 each, so part of it is the box or where the code sits. A finding, provisional (DESIGN 7.2, "The keyed hash with link-time optimisation"); nothing is loosened.
+- **PK3 and PK4 read it too**, since a field write's judge and a follower's apply from bytes each hash a key once a record: PK3 2.289 to 2.407 at the base, both ways, against 2.380 to 2.516 keyed, over its bar of 2.437 in three of six keyed runs and none of the base's; PK4 4.240 to 4.430 against 4.292 to 4.452, over its bar of 4.278 in six of six keyed runs and two of six at the base. Findings for the owner's laptop, as PK4's and PK6's misses are (V5-48); nothing is loosened.
+- **The spread lines are even for every shape** (below, "Counted readings"): no table is empty for any shape at 10,000 or a million keys, the big-endian counters among them, and the fullest table holds at most 1.26 times its share at 10,000 keys and 1.03 at a million.
+
 ## PK2 to PK6's frames since step B10
 
 Step B10 sets the rest of DESIGN 5.6's timed pins, each frame run after PK1's, its stores dropped before the next is made. How each is read, and how PK3 to PK6 are pinned, was written in DESIGN 5.6 before any of these frames ran.
@@ -731,22 +753,24 @@ These are counts, the same on every machine.
 
 **How keys spread over the key index's 64 tables.** The index picks a table by the top 6 bits of the key's hash:
 
-| Keys | Shape | Tables empty | Fewest a table | Most a table | Even |
-|---|---|---|---|---|---|
-| 10,000 | `u{i}` | 8 | 0 | 580 | 156 |
-| 10,000 | `user:{i}` | 12 | 0 | 500 | 156 |
-| 10,000 | `{i:08}` (8 digits) | 8 | 0 | 670 | 156 |
-| 10,000 | uuid-like (random hex) | 0 | 136 | 187 | 156 |
-| 1,000,000 | `u{i}` | 0 | 12,720 | 18,950 | 15,625 |
-| 1,000,000 | `user:{i}` | 0 | 12,506 | 19,200 | 15,625 |
-| 1,000,000 | `{i:08}` (8 digits) | 0 | 13,090 | 18,350 | 15,625 |
-| 1,000,000 | uuid-like (random hex) | 0 | 15,355 | 15,871 | 15,625 |
-| 10,000 | `u64 be`: a counter as 8 raw bytes, big-endian | 62 | 0 | 6,984 | 156 |
-| 10,000 | `u64 le`: the same, little-endian | 0 | 137 | 171 | 156 |
-| 10,000 | `u32 be`: a counter as 4 raw bytes, big-endian | 63 | 0 | 10,000 | 156 |
-| 1,000,000 | `u64 be` | 37 | 0 | 95,399 | 15,625 |
-| 1,000,000 | `u64 le` | 0 | 15,550 | 15,717 | 15,625 |
-| 1,000,000 | `u32 be` | 43 | 0 | 120,372 | 15,625 |
+| Keys | Shape | FNV-1a, to HK: tables empty, fewest, most a table | Keyed, since HK: tables empty, fewest, most a table | Even |
+|---|---|---|---|---|
+| 10,000 | `u{i}` | 8, 0, 580 | 0, 117, 188 | 156 |
+| 10,000 | `user:{i}` | 12, 0, 500 | 0, 128, 183 | 156 |
+| 10,000 | `{i:08}` (8 digits) | 8, 0, 670 | 0, 120, 197 | 156 |
+| 10,000 | uuid-like (random hex) | 0, 136, 187 | 0, 133, 180 | 156 |
+| 1,000,000 | `u{i}` | 0, 12,720, 18,950 | 0, 15,403, 15,798 | 15,625 |
+| 1,000,000 | `user:{i}` | 0, 12,506, 19,200 | 0, 15,364, 15,975 | 15,625 |
+| 1,000,000 | `{i:08}` (8 digits) | 0, 13,090, 18,350 | 0, 15,429, 15,998 | 15,625 |
+| 1,000,000 | uuid-like (random hex) | 0, 15,355, 15,871 | 0, 15,335, 16,042 | 15,625 |
+| 10,000 | `u64 be`: a counter as 8 raw bytes, big-endian | 62, 0, 6,984 | 0, 129, 189 | 156 |
+| 10,000 | `u64 le`: the same, little-endian | 0, 137, 171 | 0, 133, 192 | 156 |
+| 10,000 | `u32 be`: a counter as 4 raw bytes, big-endian | 63, 0, 10,000 | 0, 136, 182 | 156 |
+| 1,000,000 | `u64 be` | 37, 0, 95,399 | 0, 15,258, 15,968 | 15,625 |
+| 1,000,000 | `u64 le` | 0, 15,550, 15,717 | 0, 15,328, 16,031 | 15,625 |
+| 1,000,000 | `u32 be` | 43, 0, 120,372 | 0, 15,292, 15,889 | 15,625 |
+
+*Since HK* the bench hashes under the fixed key the world and the tests hand in (`Key::FIXED`); a server's key is drawn once a life, and any key spreads alike *(the keyed column: the spread lines of `hk-guard-keyed-1.txt`, the same in every run)*. The lines below the table are FNV-1a's, as found; the keyed hash leaves no shape crowded.
 
 Keys that count up spread unevenly: at 10,000 rows 8 to 12 tables hold none, and one holds 3 to 4 times its share. The counts for `u{i}` and `user:{i}` are the ones step B2's review found. At a million rows no table is empty, but the fullest holds about a fifth more than its share, so some tables double before others.
 
@@ -793,4 +817,6 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `results/callgrind-b9a.txt`: callgrind's counts of the same frame by call site, at step B9a's review: each call's instructions a record with all it calls, for the open batch's writes, every `memcpy`, the judge's walk for left-out tags and the strict read's text checks, kernel and best.
 - `results/hk-start-1.txt` to `-3.txt` and `hk-start-lto-1.txt` to `-3.txt`: step HK's start reading at `2e009b4c`, as built and with link-time optimisation, in turn.
 - `results/callgrind-hk-start.txt`: callgrind's counts at step HK's start, each part of each side's step by the calls between its clock reads, at 1, 8 and 64 writers, and the functions with the most instructions.
+- `results/hk-guard-base-1.txt` to `-3.txt`, `hk-guard-keyed-1.txt` to `-3.txt`, and the same with `-lto-`: the keyed hash's cost at HK, its base `51ec862e` and the guard `40182af3` in turn, as built and with link-time optimisation.
+- `results/callgrind-hk-guard.txt`: callgrind's counts of the step with the keyed hash, made as `callgrind-hk-start.txt`'s.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
