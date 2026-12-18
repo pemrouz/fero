@@ -24,10 +24,13 @@
 #                  2M, recorded.
 #
 # Every run also reads each server's `stopped` line: no lock, no wait, its
-# `blocks` at 0 on all three, its pauses recorded.
+# `blocks` at 0 on all three, its pauses recorded, and its `tape-lost`
+# summed: a run whose tape lost bytes did not time the recorder as it
+# ships, so a reading within its bar is not a pass there.
 #
-# Until the recorder runs in the shell (H7), a reading is recorded, never
-# judged: the first lines say so. PINS_C_MS gives C (the floors' C on this
+# Since H7 the recorder runs in the shell and a reading is judged; a run
+# made before it said so on its first lines, and was recorded only.
+# PINS_C_MS gives C (the floors' C on this
 # machine) for PERF-08's bar. PINS_DIR is where the servers' dirs go (a
 # folder made under it, removed at the end; by default the temporary
 # folder), PINS_PORT the first of three loopback ports (47411), and
@@ -45,8 +48,8 @@ perf08 | perf08-load | perf09 | perf09-writer) ;;
   exit 2
   ;;
 esac
-# H7 sets this to yes once the recorder runs in the shell.
-recorder=no
+# The recorder runs in the shell since H7 (spec/SHELL.md 2.9).
+recorder=yes
 echo "pin $pin"
 judged="judged"
 if [ "$recorder" = no ]; then
@@ -122,15 +125,16 @@ start() {
 }
 
 # Stops the three by closing their inputs, and reads each `stopped` line:
-# no lock, no wait.
+# no lock, no wait, and the tape's bytes let go.
 stop() {
   exec 3>&- 4>&- 5>&-
   # shellcheck disable=SC2154
   for p in $bare0 $bare1 $bare2; do wait "$p" || true; done
   pids=""
   blocks=0
+  lost=0
   for i in 0 1 2; do
-    line=$(grep '^stopped ' "$work/out$i" || echo "stopped ? blocks ? pauses ?")
+    line=$(grep '^stopped ' "$work/out$i" || echo "stopped ? blocks ? pauses ? tape-lost ?")
     echo "server $i: $line"
     b=$(echo "$line" | sed -n 's/^stopped [a-z?]* blocks \([0-9]*\) .*/\1/p')
     if [ -z "$b" ]; then
@@ -138,7 +142,23 @@ stop() {
     elif [ "$blocks" != unread ]; then
       blocks=$((blocks + b))
     fi
+    t=$(echo "$line" | sed -n 's/.* tape-lost \([0-9]*\)$/\1/p')
+    if [ -z "$t" ]; then
+      lost=unread
+    elif [ "$lost" != unread ]; then
+      lost=$((lost + t))
+    fi
   done
+  if [ "$lost" = 0 ]; then
+    echo "the recorder: tape lost 0 bytes on all three"
+  else
+    if [ "$lost" = unread ]; then
+      echo "the recorder: a server did not say what its tape lost, so a reading within its bar is not a pass"
+    else
+      echo "the recorder: tape lost $lost bytes, so a reading within its bar is not a pass"
+    fi
+    [ "$recorder" = yes ] && judged="judged; the tape lost bytes, so within its bar is not a pass"
+  fi
   if [ "$blocks" = 0 ]; then
     echo "no lock, no wait: blocks 0 on all three ($judged)"
   else
