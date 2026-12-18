@@ -234,19 +234,18 @@ impl Node {
             rows.extend_from_slice(row);
             row.clear();
         };
-        if let Some(d) = &self.drive {
-            put_varint(&mut row, d.durable_mark());
-            put(HEALTH_JOURNAL, &mut row, &mut rows);
-            for ((id, group), v) in d.views() {
-                row.extend_from_slice(&id);
-                put_u16(&mut row, group);
-                row.push(if v.leads { 1 } else { 2 });
-                put_varint(&mut row, v.term);
-                put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
-                put_varint(&mut row, v.commit);
-                put_varint(&mut row, v.applied);
-                put(HEALTH_GROUP, &mut row, &mut rows);
-            }
+        let d = self.drive.as_ref().expect(crate::node::IN);
+        put_varint(&mut row, d.durable_mark());
+        put(HEALTH_JOURNAL, &mut row, &mut rows);
+        for ((id, group), v) in d.views() {
+            row.extend_from_slice(&id);
+            put_u16(&mut row, group);
+            row.push(if v.leads { 1 } else { 2 });
+            put_varint(&mut row, v.term);
+            put_varint(&mut row, v.leader.map_or(0, |s| u64::from(s) + 1));
+            put_varint(&mut row, v.commit);
+            put_varint(&mut row, v.applied);
+            put(HEALTH_GROUP, &mut row, &mut rows);
         }
         let mut links: Vec<u32> = self.links.member_links().collect();
         links.sort_unstable();
@@ -419,11 +418,8 @@ impl Node {
         self.names.insert(String::from(name), number);
         self.flow_open(number);
         self.sessions_opened(number, name);
-        // Under `Inside`, a copy of each group starts (spec/SHELL.md 2.6,
-        // as built at H4b).
-        if let Some(d) = self.drive.as_mut() {
-            d.open(id);
-        }
+        // A copy of each group starts (spec/SHELL.md 2.6, as built at H4b).
+        self.drive.as_mut().expect(crate::node::IN).open(id);
         number
     }
 
@@ -445,9 +441,7 @@ impl Node {
         self.fresh_closed(number);
         self.flow_close(number);
         self.sessions_closed(number);
-        if let Some(d) = self.drive.as_mut() {
-            d.close(r.id);
-        }
+        self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }
 
     /// Call 7, a listen: both groups' notices switch at the next take.

@@ -253,8 +253,8 @@ impl Links {
     }
 
     /// A member's Raft verb: read, its sender the link's member and its
-    /// receiver this server, and kept as it came. Under `Outside` it closes
-    /// the link, as in 1a.
+    /// receiver this server, and kept as it came. Before the links know
+    /// the cluster ([`Links::inside`], at Node's start) none is taken.
     fn take_verb(&mut self, link: u32, member: [u8; 16], verb: u8, flags: u8, body: &[u8]) -> bool {
         let Some((me, peers)) = &self.ids else { return false };
         let Some(&from) = peers.get(&member) else { return false };

@@ -684,8 +684,8 @@ mod tests {
 
     /// `batch-checksum.1` at the apply (spec/SHELL.md 2.6, "Before H4c's
     /// switch"): an entry that came with no mark (a restore's row, a batch
-    /// this copy sealed, `Outside`'s facts) is still read strictly, so a
-    /// bad checksum there is a fault.
+    /// this copy sealed) is still read strictly, so a bad checksum there
+    /// is a fault.
     #[test]
     #[should_panic(expected = "batch-checksum.1: entry 1 does not read as a batch: BadCrc")]
     fn an_unmarked_batch_with_a_bad_checksum_is_a_fault_at_its_apply() {

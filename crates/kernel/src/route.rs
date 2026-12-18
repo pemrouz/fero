@@ -187,7 +187,7 @@ impl Node {
             // `raft-leader-transfer.2` (no switch, server/DESIGN.md 4.4):
             // while this copy's Raft hands its leadership on, a write is
             // refused `moved`, naming the target, never dropped or held.
-            let to = self.drive.as_ref().and_then(|d| d.transferee((self.resources[&number].id, group)));
+            let to = self.drive.as_ref().expect(crate::node::IN).transferee((self.resources[&number].id, group));
             if let (Some(t), Some(_)) = (to, &parts) {
                 let address = self.cluster[ix(t)].address.clone();
                 let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };

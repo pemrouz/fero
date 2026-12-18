@@ -538,13 +538,12 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
 
 // D6-D8: where a member's Raft verb is read.
 
-/// D6: under `Outside`, and on a client link always, a Raft verb closes
-/// its link, as in 1a.
+/// D6: on a client link a Raft verb closes its link, as in 1a. (Its
+/// `Outside` half, a member's verb closing its link there too, went with
+/// `Outside` at H4c's step 4.)
 #[test]
-fn d6_a_raft_verb_closes_the_link_under_outside_and_from_a_client() {
+fn d6_a_raft_verb_from_a_client_closes_the_link() {
     let v = vote(PEER_ID, ME_ID, 1, (0, 0), false);
-    let mut t = T::new(Consensus::Outside);
-    assert_eq!(t.frame(TO_PEER, &v), [(TO_PEER, BAD_SHAPE)]);
     let mut t = T::inside();
     assert_eq!(t.up(7, Role::Client, [0; 16]), []);
     assert_eq!(t.frame(7, &v), [(7, BAD_SHAPE)]);
@@ -1497,27 +1496,23 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
 }
 
-/// D21 (`link-pings.1`, as fixed at H4b's review): under `Inside` a member
-/// link's first frame after `HELLO` is a `PING`, so a reading of its clock
-/// exists before the first write; a client's link gets none, and neither
-/// does a member's under `Outside`.
+/// D21 (`link-pings.1`, as fixed at H4b's review): a member link's first
+/// frame after `HELLO` is a `PING`, so a reading of its clock exists
+/// before the first write; a client's link gets none.
 #[test]
 fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
     start();
-    for (consensus, pinged) in [(Consensus::Inside(dials()), true), (Consensus::Outside, false)] {
-        let mut t = T {
-            node: Node::new(&opts(ME, &MEMBERS, consensus)),
-            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
-            out: NodeOut::default(),
-            journal: BTreeMap::new(),
-        };
-        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
-        let want = if pinged { vec![(TO_PEER, V::Other(frame::PING))] } else { vec![] };
-        assert_eq!(t.sent(), want, "{consensus:?}");
-        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
-        assert_eq!(t.sent(), [], "{consensus:?}");
-    }
+    let mut t = T {
+        node: Node::new(&opts(ME, &MEMBERS, Consensus::Inside(dials()))),
+        tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+        out: NodeOut::default(),
+        journal: BTreeMap::new(),
+    };
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+    assert_eq!(t.sent(), [(TO_PEER, V::Other(frame::PING))]);
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    assert_eq!(t.sent(), []);
 }
 
 #[cfg(feature = "switch")]
@@ -2015,7 +2010,6 @@ fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
     assert_eq!(t.out.restores, []);
-    assert_eq!(T::new(Consensus::Outside).node.copy(1, 0), None, "no copy view under Outside");
 }
 
 /// Two batches a leader sealed, of writes 1 and 2 by a client: real
