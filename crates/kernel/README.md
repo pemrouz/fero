@@ -125,7 +125,10 @@ Built in step B2. The apply reaches them since step B4.
   probing, at most half full, growing alone, with backward-shift delete.
   It never compares keys: a find asks the caller about each id of the
   hash, and a miss gives back the hole where a put goes, so a key costs one
-  probe.
+  probe. Since step HK the hash is SipHash-1-3 under the group's key
+  (`GroupOpts.key`, made by Node from the life's `NodeOpts.index_key`),
+  folded to 32 bits, so keys a client picks cannot crowd one table
+  (DESIGN 2.2, "The key index's hash, keyed").
 - `chunks.rs`: the resource's **chunks** of places. A row number is the
   chunk's number times 1,024, plus the place's index in it. The list grows
   by a chunk and never moves a place. A region takes whole chunks through
