@@ -712,6 +712,19 @@ DESIGN 5.6, "The cuts at HK" names two cuts, both stacks of small parts aimed at
 
 PK2's medians: as built 3.007, 4.049 and 5.435 at the base against 2.861, 3.864 and 4.985 with the cut; with link-time optimisation 3.071, 4.157 and 5.477 against 3.074, 4.022 and 5.380. Counted at one writer as built, the cut's step is 4,309.0 instructions a record against the base's 4,783.4, the last-level misses the same (3.754). Best's own step read slower in the cut's runs as built (median 228.4 ns against 221.3), so PK1 fell where the kernel's step in ns did not.
 
+**Cut H2** (the apply's places; the base `6e9be60f`, whose code is `40182af3`'s, the cut `d1e93fbd`; 2026-12-18 15:31 to 16:36 UTC; `hk-h2-base-1.txt` to `-5.txt`, `hk-h2-cut-1.txt` to `-5.txt`, and the same with `-lto-`). Not kept: (b) held at one writer with link-time optimisation and failed as built.
+
+| way | side | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| as built | base | 2.353 to 2.538, **2.440**; 524.1 | 3.299 to 3.702, **3.427**; 772.6 | 3.869 to 4.391, **4.170**; 926.4 |
+| as built | cut | 2.239 to 2.378, **2.273**; 519.9 | 3.202 to 3.304, **3.266**; 743.3 | 3.870 to 4.171, **3.951**; 940.8 |
+| link-time | base | 2.440 to 2.599, **2.496**; 523.7 | 3.445 to 3.573, **3.507**; 731.4 | 4.260 to 4.550, **4.348**; 899.9 |
+| link-time | cut | 2.326 to 2.383, **2.369**; 526.1 | 3.192 to 3.495, **3.417**; 725.1 | 3.874 to 4.314, **4.187**; 905.0 |
+
+PK2's medians: as built 2.977, 3.983 and 5.444 at the base against 2.839, 3.918 and 5.251 with the cut; with link-time optimisation 3.088, 4.201 and 5.662 against 3.013, 4.225 and 5.227. Counted at one writer as built, the cut's step is 4,560.3 instructions a record against the base's 4,783.4, the last-level misses 3.753 against 3.754. Best's own step again read slower in the cut's runs (median 228.4 ns against 212.8 as built, 210.1 against 202.4 with link-time optimisation), though its code is the same in both builds.
+
+Over their bars in these 20 runs, as findings for the laptop (V5-48), nothing loosened: PK5 in all 20; PK4 in 18; PK3 in 9; PK6 in 15.
+
 ## PK2 to PK6's frames since step B10
 
 Step B10 sets the rest of DESIGN 5.6's timed pins, each frame run after PK1's, its stores dropped before the next is made. How each is read, and how PK3 to PK6 are pinned, was written in DESIGN 5.6 before any of these frames ran.
@@ -835,4 +848,5 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `results/hk-guard-base-1.txt` to `-3.txt`, `hk-guard-keyed-1.txt` to `-3.txt`, and the same with `-lto-`: the keyed hash's cost at HK, its base `51ec862e` and the guard `40182af3` in turn, as built and with link-time optimisation.
 - `results/callgrind-hk-guard.txt`: callgrind's counts of the step with the keyed hash, made as `callgrind-hk-start.txt`'s.
 - `results/hk-h1-base-1.txt` to `-5.txt`, `hk-h1-cut-1.txt` to `-5.txt`, and the same with `-lto-`: cut H1's kept runs and its base's, in turn, as built and with link-time optimisation.
+- `results/hk-h2-base-1.txt` to `-5.txt`, `hk-h2-cut-1.txt` to `-5.txt`, and the same with `-lto-`: cut H2's kept runs and its base's, in turn, as built and with link-time optimisation.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
