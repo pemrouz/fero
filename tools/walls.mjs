@@ -7,7 +7,7 @@
 //                                        break its walls and no other, every allowed form
 //                                        must pass, and the clean tree must pass
 //
-// The four walls, as the server page draws them and its gate 14 reads them:
+// The five walls, the server page's four as its gate 14 reads them, and the first example's:
 //   1. server/ and client/ never import world/, the test world; client/ never imports server/,
 //      since a browser loads client/ alone; and no file but a test imports a test/ folder, since
 //      tests are the world's own.
@@ -24,6 +24,12 @@
 //      is named only in world.ts and open.ts. No file takes world.ts whole (`import * as`,
 //      `import()`, `export *`, as types too) or takes its `install` or `uninstall`, the three
 //      that ask included. world/ and every test/ folder are the world's own and left out.
+//   5. An example imports only what a user's copy of it can (spec/SHELL.md 2.12, "As built at
+//      H9", pick 2): `node:` built-ins, the package's entry on Node (`server/index.ts`), and files
+//      of its own folder, each by one plain string, and names no loader. So the packed test can
+//      strip an example and point that one path at the package. Every file under examples/ is
+//      .ts, .json or .md, none a link, hidden or in node_modules; an example's own `data/`
+//      folder, where its servers keep their dirs and which git leaves out, is not read.
 //
 // What it reads ("read" below; in server/ but its tests, the loaders are wall 2's): every file of
 // server/ and client/. Each is .ts, .json or .md; none is a link, hidden, or in node_modules (in
@@ -52,6 +58,8 @@ const WORLD_FILE = 'client/src/world.ts'
 const LINE_FILE = 'server/line.ts'
 const OPEN_FILE = 'server/open.ts'
 const BACKING = 'server/backing.ts'
+const EXAMPLES = 'examples'
+const ENTRY = 'server/index.ts'
 const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
 const BINDS = new Set([WORLD_FILE, OPEN_FILE])
 const TEST = /^(?:server|client)\/(?:.*\/)?test\//
@@ -315,18 +323,45 @@ export function walls(root) {
   }
   // Wall 3: the clock lint, as it is.
   for (const p of clockLint(root).problems) problems.push(`wall 3: ${p}`)
-  return { files, problems }
+  // Wall 5: the examples.
+  const shown = []
+  const walkExamples = (rel, depth) => {
+    for (const name of fs.readdirSync(path.join(root, rel))) {
+      const r = `${rel}/${name}`
+      const st = fs.lstatSync(path.join(root, r))
+      if (st.isSymbolicLink()) say(5, r, 1, 'a link: the walls follow no link')
+      else if (name.startsWith('.')) say(5, r, 1, 'a hidden file or folder')
+      else if (name === 'node_modules') say(5, r, 1, 'a node_modules folder')
+      else if (st.isDirectory()) { if (!(depth === 1 && name === 'data')) walkExamples(r, depth + 1) }
+      else if (name.endsWith('.ts') && !/\.[cm]ts$/.test(name)) shown.push(r)
+      else if (!KEPT.test(name)) say(5, r, 1, 'a file that is not .ts, .json or .md')
+    }
+  }
+  if (fs.existsSync(path.join(root, EXAMPLES))) walkExamples(EXAMPLES, 0)
+  for (const f of shown.sort()) {
+    const me = parsed(f)
+    const own = path.posix.dirname(f)
+    for (const line of me.runtime) say(5, f, line, 'loads a path made at run time')
+    for (const i of me.imports) {
+      const r = resolve(root, f, i.spec)
+      if (r.kind === 'builtin' && i.spec.startsWith('node:')) continue
+      if (r.kind === 'path' && (r.to === ENTRY || (r.to !== null && path.posix.dirname(r.to) === own && own !== EXAMPLES))) continue
+      say(5, f, i.line, `imports ${i.spec ?? 'a path made at run time'}: an example imports only node: built-ins, ../../${ENTRY} and its own folder's files`)
+    }
+    for (const w of LOADERS) for (const at of names(me.code, me.strings, w)) say(5, f, lineOf(me.code, at), `names \`${w}\`, which loads code by a path the walls cannot read`)
+  }
+  return { files, examples: shown, problems }
 }
 
 function report(root, label) {
-  const { files, problems } = walls(root)
-  console.log(`walls: ${label}: ${files.length} .ts file${files.length === 1 ? '' : 's'} under ${CHECKED.join('/ and ')}/`)
+  const { files, examples, problems } = walls(root)
+  console.log(`walls: ${label}: ${files.length} .ts file${files.length === 1 ? '' : 's'} under ${CHECKED.join('/ and ')}/, ${examples.length} under ${EXAMPLES}/`)
   if (problems.length) {
     console.log(`\nFAILED walls: ${problems.length} problem${problems.length === 1 ? '' : 's'}`)
     for (const p of problems.slice(0, 60)) console.log('  - ' + p)
     return 1
   }
-  console.log(`\nok walls: ${files.length} file${files.length === 1 ? '' : 's'}, walls 1 to 4 hold`)
+  console.log(`\nok walls: ${files.length + examples.length} file${files.length + examples.length === 1 ? '' : 's'}, walls 1 to 5 hold`)
   return 0
 }
 
@@ -474,6 +509,18 @@ const PLANTS = [
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = new Worker(new URL('../../world/run.ts', import.meta.url))" }],
   [['read'], 'server/test/x.test.ts', { 'server/test/x.test.ts': "export const g = globalThis['x']" }],
   [['read'], 'client/test/x.test.ts', { 'tools/a.mjs': 'export const f = (p) => import(p)', 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
+  // Wall 5, an example's imports and files.
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { r } from '../../world/run.ts'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { open } from '../../client/src/index.ts'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { fero } from '../../server/open.ts'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { $ } from 'data'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import fs from 'fs'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "import { b } from '../02/b.ts'" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "export const f = (p: string) => import(p)" }],
+  [[5], 'examples/01/a.ts', { 'examples/01/a.ts': "export const r = process.getBuiltinModule('node:fs')" }],
+  [[5], 'examples/01/a.js', { 'examples/01/a.js': 'export const a = 1' }],
+  [[5], 'examples/01/lib', { 'examples/01/lib': { link: '../../world' } }],
+  [[5], 'examples/a.ts', { 'examples/a.ts': "import { b } from './b.ts'" }],
 ]
 const LET_IN = [
   ['a test in a deeper test folder', { 'server/derive/test/x.test.ts': CLEAN['server/test/line.test.ts'].replaceAll("'../", "'../../") }],
@@ -491,6 +538,7 @@ const LET_IN = [
   ['the open calling the binding check', { 'server/open.ts': `import { binds } from '../${W}'\nexport const b = binds('x')` }],
   ['an import attribute', { 'server/main.ts': "export const j = import('./x.json', { with: { type: 'json' } })", 'server/x.json': '{}' }],
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
+  ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
 ]
 
 function plantTree(dir, extra) {
