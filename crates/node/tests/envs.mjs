@@ -11,7 +11,8 @@
 // starts a server of its own on the same dir; room() gives null, since the worker had the one
 // view, so every take is copied (risk 9's fallback), and the main thread's own wakes reach its
 // loop as it opens a resource and reads its rows through `data`. Along the way, an argument over a
-// SharedArrayBuffer is refused (fix 3).
+// SharedArrayBuffer is refused (fix 3), and so is a kind that is not a whole number from 0 to 255
+// (fix 5).
 import { Worker } from 'node:worker_threads'
 import assert from 'node:assert/strict'
 import { lineRoom } from '../../../server/line.ts'
@@ -61,6 +62,11 @@ const sab = /a Uint8Array over a SharedArrayBuffer/
 assert.throws(() => a.start(shared(value(settings)), () => {}), sab)
 assert.throws(() => a.step(14, shared(openInput('#sessions', value({}))), null), sab)
 assert.throws(() => a.step(16, roomInput(8), new Uint8Array(new SharedArrayBuffer(8))), sab)
+// A kind that is not a whole number from 0 to 255 is refused, not cut to one that is (fix 5).
+const kind = /a line call's kind is a whole number from 0 to 255/
+for (const k of [11.7, 2 ** 32 + 11, -1, NaN, 256, Infinity, '14']) {
+  assert.throws(() => a.step(k, openInput('#sessions', value({})), null), kind, `kind ${String(k)}`)
+}
 await sleep(500)
 say('the worker ended, and its server with it')
 

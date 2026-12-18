@@ -190,13 +190,37 @@ pub(crate) fn place(at: usize, len: usize, room: Option<(usize, usize)>) -> Plac
     }
 }
 
+/// A line call's kind from the number JavaScript gave (spec/SHELL.md 2.8,
+/// "H8's review fixes", fix 5): a whole number from 0 to 255, read from
+/// its bits, so nothing is rounded or cut. A fraction, a number past 255,
+/// a negative one, an infinity and NaN give none; -0 is 0.
+pub(crate) fn kind_of(n: f64) -> Option<u8> {
+    let bits = n.to_bits();
+    let (negative, exp, frac) = (bits >> 63 == 1, (bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
+    if exp == 0 && frac == 0 {
+        return Some(0);
+    }
+    if negative {
+        return None;
+    }
+    // 1 to 255 is at least 2^0 and less than 2^8: a biased exponent from
+    // 1023 to 1030. Below it are fractions; above, numbers past 255,
+    // infinities and NaN.
+    let e = exp.checked_sub(1023).filter(|e| *e <= 7)?;
+    let whole = frac | 1 << 52;
+    let cut = 52 - e;
+    if whole & ((1 << cut) - 1) != 0 {
+        return None;
+    }
+    u8::try_from(whole >> cut).ok()
+}
+
 /// One line call (pick 3) from the environment `env`: `LineStep`.
 ///
 /// # Errors
 /// No server runs, another environment started it, or `io` refused the
 /// call before it was an input.
-pub(crate) fn step(env: usize, kind: u32, input: &[u8], buf: Buf<'_>) -> Result<u64, Fault> {
-    let kind = u8::try_from(kind).map_err(|_| fault(format!("fero: a line call refused: kind {kind}")))?;
+pub(crate) fn step(env: usize, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u64, Fault> {
     let mut p = process();
     let l = owned(&mut p, env, "a line call")?;
     let n = l.shell.step(kind, input, buf).map_err(|r| fault(format!("fero: a line call refused: {}", r.0)))?;
@@ -230,7 +254,31 @@ pub(crate) fn gone(env: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{place, Place};
+    use super::{kind_of, place, Place};
+
+    #[test]
+    fn a_kind_is_a_whole_number_from_0_to_255_never_cut() {
+        for k in 0..=255u8 {
+            assert_eq!(kind_of(f64::from(k)), Some(k));
+        }
+        assert_eq!(kind_of(-0.0), Some(0));
+        for n in [
+            11.7,
+            4_294_967_307.0,
+            -1.0,
+            256.0,
+            255.5,
+            0.5,
+            1e300,
+            f64::MIN_POSITIVE,
+            5e-324,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(kind_of(n), None, "{n}");
+        }
+    }
 
     #[test]
     fn a_buffer_is_the_room_apart_from_it_or_refused_inside_it() {

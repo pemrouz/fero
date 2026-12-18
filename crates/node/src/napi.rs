@@ -86,7 +86,7 @@ extern "C" {
         buffer: *mut napi_value,
         offset: *mut usize,
     ) -> napi_status;
-    fn napi_get_value_uint32(env: napi_env, value: napi_value, result: *mut u32) -> napi_status;
+    fn napi_get_value_double(env: napi_env, value: napi_value, result: *mut f64) -> napi_status;
     fn napi_create_int64(env: napi_env, value: i64, result: *mut napi_value) -> napi_status;
     fn napi_get_null(env: napi_env, result: *mut napi_value) -> napi_status;
     fn napi_throw_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status;
@@ -206,13 +206,18 @@ fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Optio
     Some(Ok(f(Arg::Own(b))))
 }
 
-/// A whole number below 2^32.
+/// A line call's kind: a JavaScript number as Node holds it, which
+/// `crate::kind_of` takes only when it is a whole number from 0 to 255.
 #[allow(unsafe_code)] // a call into Node; the block says why it is sound
-fn kind(env: napi_env, v: napi_value) -> Option<u32> {
-    let mut out = 0u32;
+fn kind(env: napi_env, v: napi_value) -> Option<u8> {
+    let mut out = 0f64;
     // SAFETY: `out` is a local; Node checks that `v` is a number.
-    let st = unsafe { napi_get_value_uint32(env, v, &mut out) };
-    (st == OK).then_some(out)
+    let st = unsafe { napi_get_value_double(env, v, &mut out) };
+    if st == OK {
+        crate::kind_of(out)
+    } else {
+        None
+    }
 }
 
 /// A JavaScript number, `n` below 2^53.
@@ -392,7 +397,9 @@ extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
 /// `step(kind, input, buf)`: `LineStep`.
 extern "C" fn step(env: napi_env, info: napi_callback_info) -> napi_value {
     let Some(argv) = args(env, info) else { return thrown(env, "fero: step(kind, input, buf)") };
-    let Some(k) = kind(env, argv[0]) else { return thrown(env, "fero: a line call's kind is a number") };
+    let Some(k) = kind(env, argv[0]) else {
+        return thrown(env, "fero: a line call's kind is a whole number from 0 to 255");
+    };
     // The input is copied, so it never stands beside the buffer's bytes.
     let input = match bytes(env, argv[1], |a| match a {
         Arg::Own(b) => Some(b.to_vec()),
