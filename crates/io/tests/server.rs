@@ -983,6 +983,38 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     }
 }
 
+/// Kernel DESIGN 2.2, "HK's review fixes", fix 3: `Made`'s `Debug` prints
+/// neither the life's key nor its seed, as `Key`'s prints `Key(..)`: a
+/// `{:?}` of a trace, a log line or a panic text must not leak them.
+#[test]
+fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
+    let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
+    let m = Made {
+        every: 1024,
+        me: 0,
+        hosts: vec!["127.0.0.1:1".into()],
+        seed: [0xC3; 16],
+        key: [0xA7; 16],
+        raft: dr,
+        flow: df,
+        fresh_ms: 1,
+        session_ms: 2,
+        election_ms: 3,
+        project: "shop".into(),
+    };
+    for text in [format!("{m:?}"), format!("{m:#?}")] {
+        for (what, byte) in [("key", 0xA7u8), ("seed", 0xC3)] {
+            assert!(!text.contains(&format!("{byte}, {byte}")), "the {what}'s bytes in decimal: {text}");
+            assert!(
+                !text.to_lowercase().contains(&format!("{byte:02x}{byte:02x}")),
+                "the {what}'s bytes in hex: {text}"
+            );
+        }
+        assert!(text.contains("key: Key(..)") && text.contains("seed: Seed(..)"), "{text}");
+        assert!(text.contains("shop") && text.contains("1024"), "the rest still shows: {text}");
+    }
+}
+
 /// A project with a newline, spaces, a NUL and a high byte reads back
 /// (`node-<E>` is one line; the project is hex in it).
 #[test]

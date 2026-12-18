@@ -424,8 +424,9 @@ impl TapeEnd {
 
 /// What a life's Node was made with (SHELL 2.9, "As built at H7"; SHAPES
 /// 6.1, `node-<E>`): one line of text, written once before the life's
-/// first step, so a replay of the life's tape makes the same Node.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// first step, so a replay of the life's tape makes the same Node. Its
+/// `Debug` shows neither `key` nor `seed`, as `Key`'s shows `Key(..)`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Made {
     /// The tape's digest spacing.
     pub every: u32,
@@ -450,6 +451,33 @@ pub struct Made {
     pub election_ms: u64,
     /// The project.
     pub project: String,
+}
+
+/// A secret's place in a `Debug`: its name and `(..)`, no byte of it.
+struct Hidden(&'static str);
+
+impl core::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}(..)", self.0)
+    }
+}
+
+impl core::fmt::Debug for Made {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Made")
+            .field("every", &self.every)
+            .field("me", &self.me)
+            .field("hosts", &self.hosts)
+            .field("seed", &Hidden("Seed"))
+            .field("key", &Hidden("Key"))
+            .field("raft", &self.raft)
+            .field("flow", &self.flow)
+            .field("fresh_ms", &self.fresh_ms)
+            .field("session_ms", &self.session_ms)
+            .field("election_ms", &self.election_ms)
+            .field("project", &self.project)
+            .finish()
+    }
 }
 
 /// The record's first words.
