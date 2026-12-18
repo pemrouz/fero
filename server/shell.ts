@@ -11,6 +11,7 @@
 // own write made after an await). One step at a time: a wake or an ask that comes during a
 // step is taken by the next. A throw from a step is the product's fault, and stops the
 // process, as a kernel fault does (pick 6). stopShell() stops the timer, the server and the line.
+// The stepping itself is stepper(), given its macrotask wait, so a test holds its order.
 import { type Settings, lineRoom, startLine, stopLine } from './line.ts'
 import { Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
@@ -23,14 +24,37 @@ export const DUE_MS = 10
 /** How long an own ask refused `retry` or `no-leader` waits before it goes again, in ms (pick 13). */
 export const LINE_WAIT_MS = 50
 
-/** The live shell, while it runs. */
-let shell: { main: Main, stop: () => void } | null = null
+/** What a step runs: the life's Main, as the stepper sees it. */
+export interface Steps {
+  begin(): void
+  turn(): void
+  finish(): void
+}
 
-/** Starts this process's server and its main thread. Gives the life's Main. */
-export const startShell = (settings: Settings): Main => {
-  if (shell !== null) throw new Error('fero: this process\'s shell is already started')
+/** The shell's stepping, from stepper(). */
+export interface Stepper {
+  /** A wake: a step with a turn, now or at the running step's finish. */
+  wake(): void
+  /** The client asked for a drain outside a step: a step with no turn, soon. */
+  want(): void
+  /** A step with no turn, unless one runs: the start's, and each due() that passed. */
+  step(): void
+  /** Steps `m` from now on. */
+  run(m: Steps): void
+  /** No step after this. */
+  stop(): void
+}
+
+/**
+ * The shell's stepping (pick 12), apart from its timers, so a test can hold its order with a
+ * macrotask queue of its own (spec/SHELL.md 2.8, "H8's review fixes", plant E). `soon` runs a
+ * function in a macrotask of its own. A step is begin(), turn() when a wake came, then finish()
+ * after one macrotask, so app code's reactions to the turn run first. One step at a time: a wake
+ * or a want that comes during a step is taken by a step at that step's finish.
+ */
+export const stepper = (soon: (fn: () => void) => void): Stepper => {
   let busy = false, woke = false, wanted = false, asked = false, stopped = false
-  let main: Main | null = null
+  let main: Steps | null = null
   const step = (): void => {
     if (busy || stopped || main === null) return
     busy = true
@@ -47,46 +71,62 @@ export const startShell = (settings: Settings): Main => {
       if (woke || wanted) step()
     })
   }
-  /** A step with no turn, soon: the client asked for a drain outside a step. */
-  const want = (): void => {
-    wanted = true
-    if (asked) return
-    asked = true
-    soon(() => { asked = false; if (wanted) step() })
+  return {
+    wake: () => { woke = true; step() },
+    want: () => {
+      wanted = true
+      if (asked) return
+      asked = true
+      soon(() => { asked = false; if (wanted) step() })
+    },
+    step,
+    run: (m) => { main = m },
+    stop: () => { stopped = true },
   }
-  startLine(settings, () => { woke = true; step() })
+}
+
+/** The live shell, while it runs. */
+let shell: { main: Main, stop: () => void } | null = null
+
+/** Starts this process's server and its main thread. Gives the life's Main. */
+export const startShell = (settings: Settings): Main => {
+  if (shell !== null) throw new Error('fero: this process\'s shell is already started')
+  const s = stepper(soon)
+  startLine(settings, s.wake)
+  let main: Main
   try {
     main = new Main({
       founding: { voters: settings.hosts.length, hosts: settings.hosts },
       client: (o) => new Client({ ...o, project: settings.project, lineWait: LINE_WAIT_MS }),
       data: lifeData(),
       room: lineRoom(),
-      poke: want,
+      poke: s.want,
     })
     useMain(main)
     main.system('#sessions')
   } catch (e) {
-    stopped = true
+    s.stop()
     useMain(null)
     stopLine()
     throw e
   }
+  s.run(main)
   const m = main
   const timer = every(DUE_MS, () => {
     const due = m.due()
-    if (due !== null && due <= mono()) step()
+    if (due !== null && due <= mono()) s.step()
   })
   shell = {
     main: m,
     stop: () => {
-      stopped = true
+      s.stop()
       timer()
       useMain(null)
       stopLine()
     },
   }
   // The start's own step: the open's hand-in, as a world's runner steps a life's start.
-  step()
+  s.step()
   return m
 }
 
