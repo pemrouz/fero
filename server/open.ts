@@ -4,7 +4,9 @@
 //
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
 // call or frame (`world.1`); the role; a server's options, checked against the founding the
-// shell gave (the server page's pick 22); call 8; and the open resolves once kind 10 names its
+// shell gave (the server page's pick 22; since slice 1b's H8 a live shell's founding holds its
+// hosts, spec/SHELL.md 2.8, "As built at H8", pick 13); call 8, whose options are still the
+// empty object; and the open resolves once kind 10 names its
 // number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove,
 // destroy }` since S5a: `set` and `remove` are the client's array forms (API 3.4), each a write
 // through the life's client on the line (main.ts), on a holder of the handle's own made at its
@@ -19,14 +21,15 @@
 // and one that gives none joins the first.
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
-// and one of the two that name `binds`, the binding check.
+// by `binds`, the binding check, which only it and world.ts name. Since H8 a server's open no
+// longer asks more: outside a world it needs a running main thread, as under one.
 import { rule } from '../client/src/rule.ts'
-import { binds, worldOn } from '../client/src/world.ts'
+import { binds } from '../client/src/world.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/client.ts'
 import { type Ack, type Handle, ended } from '../client/src/write.ts'
-import { type Main, currentMain } from './main.ts'
+import { type Founding, type Main, currentMain } from './main.ts'
 import type { Handler } from './run.ts'
 import type { Data } from './backing.ts'
 
@@ -53,9 +56,14 @@ export interface ServerOpened {
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
   o['server'] === true || (o['server'] !== false && SERVER_KEYS.some((k) => Object.hasOwn(o, k)))
 
-/** A server's options, checked: the voters it asks for, or a FeroError `config` (pick 22). */
-const votersOf = (name: string, o: Readonly<Record<string, unknown>>, voters: number): number | FeroError => {
-  const slice = 'slice 1a founds each group with its world\'s voters and no standby'
+/**
+ * A server's options, checked: the voters it asks for, or a FeroError `config` (pick 22). A
+ * live shell's founding holds its hosts, each a voter; a world's holds none.
+ */
+const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding): number | FeroError => {
+  const voters = founding.voters
+  const live = founding.hosts !== undefined
+  const slice = live ? 'slice 1 founds each group with each host a voter and no standby' : 'slice 1a founds each group with its world\'s voters and no standby'
   if (o['server'] !== undefined && o['server'] !== true) return refused('config', name, { detail: 'server that is not true', hint: 'Give server: true to serve, or open as a client.' })
   for (const k of Object.keys(o)) {
     if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: slice 1a takes no data seed.' })
@@ -72,7 +80,8 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, voters: nu
   const asked = solo ?? (copies as number | undefined) ?? voters
   if (asked !== voters) {
     const key = solo !== null ? 'listen' : 'copies'
-    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and this world has ${voters}`, hint: `Open it as the world is founded: ${slice}.` })
+    const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
+    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${slice}.` })
   }
   return asked
 }
@@ -116,11 +125,10 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   if (typeof name !== 'string' || name === '' || name.startsWith('#')) {
     return Promise.reject(refused('bad-name', String(name), { detail: 'a name that is empty or starts with #', hint: 'Name the resource: a name that starts with # is fero\'s own.' }))
   }
-  if (!worldOn()) return Promise.reject(new Error('fero: a server\'s open needs the line, which a test world gives in slice 1a; outside one it comes in slice 1b'))
   const m = currentMain()
   if (m === null) return Promise.reject(new Error('fero: no server\'s main thread runs in this process'))
   m.reacts()
-  const voters = votersOf(name, o, m.founding.voters)
+  const voters = votersOf(name, o, m.founding)
   if (voters instanceof FeroError) return Promise.reject(voters)
   const table = methodsOf(name, o)
   if (table instanceof FeroError) return Promise.reject(table)

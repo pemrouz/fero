@@ -120,6 +120,29 @@ test('listen: false is one voter: it opens in a world of one, and is refused in 
   })
 })
 
+test('a live founding holds its hosts, each a voter: listen: false or copies unlike them refused config (H8, pick 13)', async () => {
+  const { line, done } = scripted(() => true)
+  const m = new Main({ founding: { voters: 3, hosts: ['a:1', 'b:1', 'c:1'] }, print: () => {} })
+  useMain(m)
+  try {
+    for (const [opts, detail] of [
+      [{ server: true, listen: false }, /listen asks for 1 voter, and this cluster has 3 hosts/],
+      [{ server: true, copies: 5 }, /copies asks for 5 voters, and this cluster has 3 hosts/],
+    ] as const) {
+      const e = await outcome(fero('orders', opts))
+      assert.equal(code(e), 'config')
+      assert.match((e as FeroError).message, detail)
+    }
+    assert.deepEqual(line.calls, [])
+    assert.equal(code(await outcome(fero('orders', { server: true, copies: 3 }))), 'waiting')
+    assert.deepEqual(line.names(), ['open'])
+  } finally {
+    useMain(null)
+    done()
+  }
+  assert.throws(() => new Main({ founding: { voters: 1, hosts: ['a:1', 'b:1'] } }), /voters are not its hosts/)
+})
+
 test('under a world, a name it does not bind is refused unbound before any call (world.1)', async () => {
   await withMain(3, async (line) => {
     assert.equal(code(await outcome(fero('nowhere', { server: true }))), 'unbound')
@@ -169,7 +192,8 @@ test('a server\'s name is refused bad-name when empty or fero\'s own; outside a 
     useMain(null)
     assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
   })
-  assert.match(code(await outcome(fero('orders', { server: true }))), /comes in slice 1b/)
+  // Outside a world the open asks no more (H8): it needs a running main thread, as under one.
+  assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
 })
 
 test('a system resource opens with no handle, and its kind 10 is the main thread\'s own', async () => {

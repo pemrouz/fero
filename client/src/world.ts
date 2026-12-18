@@ -85,6 +85,17 @@ export const every = (ms: number, fn: () => void): (() => void) => {
 }
 
 /**
+ * Runs `fn` once, in a macrotask of its own, after the one running and its promise reactions:
+ * the live shell's wait before a step's finish() (spec/SHELL.md 2.8, "As built at H8", pick
+ * 12), as a world's runner waits one. Under a world it throws: the runner steps each process.
+ */
+export const soon = (fn: () => void): void => {
+  if (world !== null) throw new Error('fero: no timer is set under a world; its runner steps each process')
+  if (typeof setImmediate === 'function') setImmediate(fn)
+  else setTimeout(fn, 0)
+}
+
+/**
  * Seeded bytes for a world's runner and for tests: the same seed gives the same bytes on
  * every engine. It is sfc32, PractRand's small fast counter: its 128 bits of state are
  * filled from the seed's two 32-bit halves and warmed by 12 rounds. A seed is a whole number

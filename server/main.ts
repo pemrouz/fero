@@ -62,8 +62,15 @@ const NO_OPTIONS: Uint8Array = (() => {
   return w.copy()
 })()
 
-/** What the shell founds this server's groups with. In slice 1a the world's: three voters or one. */
-export interface Founding { readonly voters: number }
+/**
+ * What the shell founds this server's groups with: in a world its voters, three or one; on a
+ * live server (spec/SHELL.md 2.8, "As built at H8", pick 13) also its hosts, each a voter.
+ */
+export interface Founding {
+  readonly voters: number
+  /** The cluster's addresses, in order; none in a world. */
+  readonly hosts?: readonly string[]
+}
 
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
@@ -137,7 +144,8 @@ const runStreamId = (): bigint => {
 export class Main {
   readonly founding: Founding
   readonly #print: Printer
-  readonly #room = new Uint8Array(TAKE_ROOM)
+  /** The take room: the line's own on a live server (its addon's view, filled in place), else this life's. */
+  readonly #room: Uint8Array
   readonly #byName = new Map<string, Res>()
   /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
   readonly #closedNames = new Set<string>()
@@ -185,9 +193,15 @@ export class Main {
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
-  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void }) {
+  /** The live shell's ask for a step when the life's client wants a drain outside one; none in a world. */
+  readonly #poke: (() => void) | null
+
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient, data?: MakeData, say?: (line: string) => void, room?: Uint8Array | null, poke?: () => void }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
+    if (o.founding.hosts !== undefined && o.founding.hosts.length !== o.founding.voters) throw new Error('fero: a founding whose voters are not its hosts')
     this.founding = o.founding
+    this.#room = o.room ?? new Uint8Array(TAKE_ROOM)
+    this.#poke = o.poke ?? null
     this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
     this.#maker = o.client ?? null
     this.#dataMaker = o.data ?? null
@@ -207,7 +221,9 @@ export class Main {
       line: true,
       // The life's session holds a lease in `#sessions`, as a client's does (2.12, S5b's pick 11).
       lease: true,
-      wake: () => { this.#drain = true },
+      // A drain asked outside a step, by app code a live server runs at any time, asks the
+      // shell for a step (spec/SHELL.md 2.8, "As built at H8", pick 12); a world steps it.
+      wake: () => { this.#drain = true; this.#poke?.() },
       // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
       fault: (_link, e) => { throw e },
       now: mono(),
