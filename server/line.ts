@@ -113,6 +113,7 @@ export interface Settings {
 interface Addon {
   start(settings: Uint8Array, wake: () => void): void
   step: LineStep
+  /** The take room's one view, the first time the process asks; null after, or when V8 refuses it. */
   room(): ArrayBuffer | null
   stop(): void
 }
@@ -147,6 +148,14 @@ const load = (): Addon => {
 let live: { addon: Addon, room: Uint8Array | null } | null = null
 
 /**
+ * The take room's view, once the addon gave it (pick 4; spec/SHELL.md 2.8, "H8's review fixes",
+ * fix 1): the room is one for the process and the addon gives its view once, so it is kept here
+ * across this module's stops and starts. Undefined before it is asked; null when the addon gave
+ * none (V8 refused it, or another of the process's Node environments has it).
+ */
+let view: Uint8Array | null | undefined
+
+/**
  * Starts this process's server and puts the line over the addon in place (pick 11): the
  * settings as one SHAPES 4 object, and `wake`, which the kernel thread calls, through Node's
  * loop, when the main thread has a turn to take. Refused under a world, whose line is its own.
@@ -159,8 +168,11 @@ export const startLine = (settings: Settings, wake: () => void): void => {
   const w = new Writer()
   putValue(w, { project: settings.project, hosts: [...settings.hosts], me: settings.me, dir: settings.dir })
   a.start(w.copy(), wake)
-  const ab = a.room()
-  live = { addon: a, room: ab === null ? null : new Uint8Array(ab) }
+  if (view === undefined) {
+    const ab = a.room()
+    view = ab === null ? null : new Uint8Array(ab)
+  }
+  live = { addon: a, room: view }
   installed = lineOver(a.step)
 }
 

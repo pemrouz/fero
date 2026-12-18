@@ -2,7 +2,8 @@
 // world, its line the addon's (server/line.ts) and its main thread the live shell's
 // (server/shell.ts). A server's open by `fero`, an own write, a read through `data`, health
 // rows (call 4), a close made between turns, a stop and a start again on the same dir, and the
-// take room an external buffer (7.1, risk 9).
+// take room an external buffer (7.1, risk 9). And, in a child process, the addon across a
+// process's Node environments ("H8's review fixes", fix 1).
 //
 // The addon is the repo's release build, built here by cargo unless FERO_ADDON names one. Node
 // gives a process one addon server, so the tests run in order, in this one file.
@@ -151,3 +152,18 @@ test('a start the addon refuses throws its SHAPES 11.7 name, and leaves no line'
   assert.throws(() => line(), /no line is installed/)
   assert.equal(lineRoom(), null)
 })
+
+test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied (H8\'s review, fix 1)', async () => {
+  // In a child process (crates/node/tests/envs.mjs), so a crash fails this row and not the suite.
+  const dir = path.join(scratch, 'envs')
+  fs.mkdirSync(dir)
+  const file = process.env['FERO_ADDON'] ?? path.join(repo, 'target', 'release', 'libfero_node.so')
+  const child = path.join(repo, 'crates', 'node', 'tests', 'envs.mjs')
+  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', child, dir, `127.0.0.1:${await port()}`, file], {
+    encoding: 'utf8', timeout: 50_000, env: { ...process.env, FERO_ADDON: file },
+  })
+  assert.equal(r.signal, null, `the child was stopped by ${String(r.signal)} (a crash, or a wake not let go):\n${r.stdout}${r.stderr}`)
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
+  assert.match(r.stdout, /^ok$/m)
+})
+

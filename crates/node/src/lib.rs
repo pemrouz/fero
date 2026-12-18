@@ -7,8 +7,15 @@
 //! - `step(kind, input, buf)`: `LineStep`, one line call, its tape kind
 //!   and its input in SHAPES 10.1's bytes, the buffer it fills or `null`;
 //! - `room()`: one external `ArrayBuffer` over the take room, or `null`
-//!   when V8 refuses it (7.1, risk 9), once a start;
+//!   when V8 refuses it (7.1, risk 9) or it was given already: once a
+//!   process;
 //! - `stop()`: the server stopped cleanly, then the wake let go.
+//!
+//! The server belongs to the Node environment that started it, the main
+//! thread's or a worker's, named by its `napi_env` ("H8's review fixes",
+//! fix 1): a call from any other is refused before it touches the server,
+//! and that environment's cleanup hook stops the server and lets the wake
+//! go before Node tears the environment down.
 //!
 //! This file is safe Rust: it keeps the process's one server between
 //! calls and turns `io`'s answers into faults with a name. `napi.rs` is
@@ -18,7 +25,7 @@
 //! `no-server-here` before any load.
 #![cfg(target_os = "linux")]
 // Its own unit tests build this file without `napi.rs`, which alone calls
-// the four functions it gives.
+// the functions it gives.
 #![cfg_attr(test, allow(dead_code))]
 
 #[cfg(not(test))]
@@ -31,14 +38,47 @@ use io::line::{Buf, Settings, Shell};
 use io::server::Error;
 use io::Refused;
 
-/// The process's one server, while it runs.
-static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+/// What lets a server's wake go, called once, after the server has
+/// stopped: the addon's release of its threadsafe function.
+pub(crate) type LetGo = Box<dyn FnOnce() + Send>;
 
+/// The process's one server, while it runs, and whether the take room's
+/// one view was given.
 #[derive(Debug)]
+struct Process {
+    live: Option<Live>,
+    /// Whether `room()` gave the take room's view: once a process, so at
+    /// most one JavaScript view of its bytes exists ("H8's review fixes",
+    /// fix 1).
+    view_given: bool,
+}
+
+static PROCESS: Mutex<Process> = Mutex::new(Process { live: None, view_given: false });
+
 struct Live {
     shell: Shell,
-    /// Whether `room()` gave its buffer in this start.
-    room_given: bool,
+    /// The Node environment that started it, by its `napi_env`'s address:
+    /// the only one whose calls it takes.
+    env: usize,
+    /// Lets its wake go, after it stops; kept beside it under one lock, so
+    /// no call sees the one without the other.
+    let_go: LetGo,
+}
+
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Live").field("shell", &self.shell).field("env", &self.env).finish_non_exhaustive()
+    }
+}
+
+impl Live {
+    /// Stops the server, then lets its wake go: no kernel thread is left
+    /// to call it. Whether the lock's release found its own record.
+    fn stop(self) -> bool {
+        let released = self.shell.stop();
+        (self.let_go)();
+        released
+    }
 }
 
 /// What JavaScript is told when a call fails: an `Error` with `code` when
@@ -57,21 +97,37 @@ fn refused(r: &Refused) -> Fault {
     Fault { code: Some(r.name), message: format!("fero: {r}") }
 }
 
-fn live() -> MutexGuard<'static, Option<Live>> {
-    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+fn process() -> MutexGuard<'static, Process> {
+    PROCESS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts the process's server (picks 2, 5 and 6): the shell's panic hook
-/// put in once, then the settings read and the server started, its wake
-/// `wake`.
+/// The server, when one runs and `env` started it.
 ///
 /// # Errors
-/// A server already started; the settings' or the start's refusal, by
-/// name; boot's refusal or the disk's error, with none.
-pub(crate) fn start(settings: &[u8], wake: Wake) -> Result<(), Fault> {
+/// No server runs, or another environment started it.
+fn owned<'a>(p: &'a mut Process, env: usize, what: &str) -> Result<&'a mut Live, Fault> {
+    match p.live.as_mut() {
+        None => Err(fault(format!("fero: {what} before start()"))),
+        Some(l) if l.env != env => Err(fault(format!(
+            "fero: {what} refused: this process's server was started by another of its Node environments (the main \
+             thread's or a worker's), and only that one may call it"
+        ))),
+        Some(l) => Ok(l),
+    }
+}
+
+/// Starts the process's server for the environment `env` (picks 2, 5 and
+/// 6): the shell's panic hook put in once, then the settings read and the
+/// server started, its wake `wake` and `let_go` kept beside it.
+///
+/// # Errors
+/// A server already started, by any environment; the settings' or the
+/// start's refusal, by name; boot's refusal or the disk's error, with
+/// none. Then `let_go` is dropped uncalled: no kernel thread began.
+pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> Result<(), Fault> {
     static HOOK: Once = Once::new();
-    let mut live = live();
-    if live.is_some() {
+    let mut p = process();
+    if p.live.is_some() {
         return Err(fault("fero: this process's server is already started"));
     }
     let s = Settings::read(settings).map_err(|r| refused(&r))?;
@@ -80,32 +136,33 @@ pub(crate) fn start(settings: &[u8], wake: Wake) -> Result<(), Fault> {
         Error::Refused(r) => refused(&r),
         e => fault(format!("fero: the server did not start: {e}")),
     })?;
-    *live = Some(Live { shell, room_given: false });
+    p.live = Some(Live { shell, env, let_go });
     Ok(())
 }
 
-/// Where the take room is and how long, while a server runs: a buffer
-/// there is the room itself, and one that overlaps it is refused.
+/// Where the take room is and how long, once made: a buffer there is the
+/// room itself, and one that overlaps it is refused. One room for the
+/// process, so where it lies never changes.
 pub(crate) fn room_at() -> Option<(usize, usize)> {
-    let mut live = live();
-    let l = live.as_mut()?;
-    let (at, len) = l.shell.take_room();
-    Some((at.addr(), len))
+    io::line::take_room_place()
 }
 
 /// The take room's first byte and its length, for its one external
-/// buffer, once a start.
+/// buffer: the first time the process asks; `None` after, when the caller
+/// copies every take.
 ///
 /// # Errors
-/// No server runs, or its room's buffer was given already.
-pub(crate) fn room() -> Result<(*mut u8, usize), Fault> {
-    let mut live = live();
-    let Some(l) = live.as_mut() else { return Err(fault("fero: room() before start()")) };
-    if l.room_given {
-        return Err(fault("fero: the take room's buffer is given once a start"));
+/// No server runs, or another environment started it.
+pub(crate) fn room(env: usize) -> Result<Option<(*mut u8, usize)>, Fault> {
+    let mut p = process();
+    let given = p.view_given;
+    let l = owned(&mut p, env, "room()")?;
+    if given {
+        return Ok(None);
     }
-    l.room_given = true;
-    Ok(l.shell.take_room())
+    let at = l.shell.take_room();
+    p.view_given = true;
+    Ok(Some(at))
 }
 
 /// Where a buffer the caller gave lies against the take room.
@@ -133,14 +190,15 @@ pub(crate) fn place(at: usize, len: usize, room: Option<(usize, usize)>) -> Plac
     }
 }
 
-/// One line call (pick 3): `LineStep`.
+/// One line call (pick 3) from the environment `env`: `LineStep`.
 ///
 /// # Errors
-/// No server runs, or `io` refused the call before it was an input.
-pub(crate) fn step(kind: u32, input: &[u8], buf: Buf<'_>) -> Result<u64, Fault> {
+/// No server runs, another environment started it, or `io` refused the
+/// call before it was an input.
+pub(crate) fn step(env: usize, kind: u32, input: &[u8], buf: Buf<'_>) -> Result<u64, Fault> {
     let kind = u8::try_from(kind).map_err(|_| fault(format!("fero: a line call refused: kind {kind}")))?;
-    let mut live = live();
-    let Some(l) = live.as_mut() else { return Err(fault("fero: a line call before start()")) };
+    let mut p = process();
+    let l = owned(&mut p, env, "a line call")?;
     let n = l.shell.step(kind, input, buf).map_err(|r| fault(format!("fero: a line call refused: {}", r.0)))?;
     if n >= 1 << 53 {
         return Err(fault(format!("fero: a line call's result {n} is past 2^53")));
@@ -148,14 +206,26 @@ pub(crate) fn step(kind: u32, input: &[u8], buf: Buf<'_>) -> Result<u64, Fault> 
     Ok(n)
 }
 
-/// Stops the server cleanly (pick 6): whether the lock's release found
-/// its own record. The caller lets the wake go after it.
+/// Stops the server cleanly (pick 6) for the environment that started
+/// it, then lets its wake go: whether the lock's release found its own
+/// record.
 ///
 /// # Errors
-/// No server runs.
-pub(crate) fn stop() -> Result<bool, Fault> {
-    let l = live().take().ok_or_else(|| fault("fero: stop() before start()"))?;
-    Ok(l.shell.stop())
+/// No server runs, or another environment started it.
+pub(crate) fn stop(env: usize) -> Result<bool, Fault> {
+    let mut p = process();
+    owned(&mut p, env, "stop()")?;
+    let l = p.live.take().ok_or_else(|| fault("fero: stop() before start()"))?;
+    Ok(l.stop())
+}
+
+/// The environment `env` is being torn down (its cleanup hook): its
+/// server, if it runs one, stopped and its wake let go, before Node frees
+/// the wake. Anything else is left as it is.
+pub(crate) fn gone(env: usize) {
+    if let Some(l) = process().live.take_if(|l| l.env == env) {
+        l.stop();
+    }
 }
 
 #[cfg(test)]

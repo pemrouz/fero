@@ -1,18 +1,21 @@
 //! The boundary with Node: Node-API, declared by hand, as probes P4 and
-//! P4-perf declare it (spec/SHELL.md 2.8, "As built at H8", pick 8). The
-//! one file of the crate that names `unsafe`: 15 blocks and impls, each a
-//! single Node-API call or one raw read, and the two names Node looks up,
-//! 17 in all, each with its reason in a `// SAFETY:` line. `tests/rules.rs`
-//! counts them against the page.
+//! P4-perf declare it (spec/SHELL.md 2.8, "As built at H8", pick 8, and
+//! "H8's review fixes"). The one file of the crate that names `unsafe`:
+//! blocks and impls, each a single Node-API call or one raw read, and the
+//! two names Node looks up, each with its reason in a `// SAFETY:` line.
+//! `tests/rules.rs` counts them against the page.
 //!
-//! Every function here runs on the JavaScript thread that loaded the
-//! addon, but `Tsfn::call`, which the kernel thread makes and Node allows
-//! from any thread. No JavaScript runs while one of these functions does,
-//! so the bytes of an argument stay where they are until it returns.
+//! A process may run several Node environments, the main thread's and
+//! each worker's, and each that loads the addon has its own `napi_env`.
+//! Every function Node calls here runs on the thread of the environment
+//! that calls it, and no JavaScript of that environment runs meanwhile;
+//! `gone` runs on its environment's thread as Node tears it down; and
+//! `Tsfn::call` runs on the kernel thread. The server belongs to the
+//! environment that started it (`lib.rs`), and a call from any other is
+//! refused before it touches the server.
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
-use std::sync::{Mutex, PoisonError};
 
 use io::line::Buf;
 
@@ -35,6 +38,8 @@ type Callback = Option<extern "C" fn(napi_env, napi_callback_info) -> napi_value
 /// `None` is ever passed.
 type Finalize = Option<extern "C" fn(napi_env, *mut c_void, *mut c_void)>;
 type CallJs = Option<extern "C" fn(napi_env, napi_value, *mut c_void, *mut c_void)>;
+/// An environment's cleanup hook, Node-API's `napi_cleanup_hook`.
+type Cleanup = Option<extern "C" fn(*mut c_void)>;
 
 const OK: napi_status = 0;
 /// `napi_no_external_buffers_allowed`: V8's memory sandbox refuses an
@@ -47,7 +52,7 @@ const TSFN_NONBLOCKING: i32 = 0;
 /// `napi_tsfn_release`.
 const TSFN_RELEASE: i32 = 0;
 
-// Node's own functions, 13 of them. Node gives them when it loads the
+// Node's own functions, 15 of them. Node gives them when it loads the
 // addon, so the library is built with them undefined.
 extern "C" {
     fn napi_create_function(
@@ -109,6 +114,8 @@ extern "C" {
         finalize_hint: *mut c_void,
         result: *mut napi_value,
     ) -> napi_status;
+    fn napi_add_env_cleanup_hook(env: napi_env, fun: Cleanup, arg: *mut c_void) -> napi_status;
+    fn napi_remove_env_cleanup_hook(env: napi_env, fun: Cleanup, arg: *mut c_void) -> napi_status;
 }
 
 /// `text` as C text: a zero byte at its end and none inside.
@@ -224,28 +231,37 @@ fn null(env: napi_env) -> napi_value {
 #[derive(Clone, Copy, Debug)]
 struct Tsfn(napi_threadsafe_function);
 
-// SAFETY: Node's documentation says napi_call_threadsafe_function may be
-// called from any thread. The handle is only a pointer Node gave, and it
-// is released on the JavaScript thread only after the kernel thread that
-// calls it has ended (`stop`, or a start that failed before it began).
+// SAFETY: Node's documentation says napi_call_threadsafe_function and
+// napi_release_threadsafe_function may be called from any thread. The
+// handle is only a pointer Node gave. What it points at lives until it is
+// released or its environment is torn down, and neither comes while a
+// thread holds it to call: it is released only after the kernel thread,
+// its one caller, has ended (by `stop` or `gone`, or by a start that
+// failed before that thread began), and the environment's cleanup hook,
+// `gone`, stops the server and releases it before Node frees it.
 #[allow(unsafe_code)]
 unsafe impl Send for Tsfn {}
 
 impl Tsfn {
     #[allow(unsafe_code)] // a call into Node; the block says why it is sound
     fn call(self) {
-        // SAFETY: the handle is live until `release`, which comes only
-        // after the kernel thread, the one caller, has ended; a null data
-        // pointer is allowed with no call_js callback, and Node then calls
-        // the function with no arguments. A full queue cannot be: its size
-        // is unbounded, and a nonblocking call never waits.
+        // SAFETY: the handle is live: it is released only after the kernel
+        // thread, its one caller, has ended, and its environment's cleanup
+        // hook (`gone`) ends that thread and releases it before Node frees
+        // it, since Node runs an environment's hooks newest first and the
+        // hook is added after the function is made. A null data pointer is
+        // allowed with no call_js callback, and Node then calls the
+        // function with no arguments. A full queue cannot be: its size is
+        // unbounded, and a nonblocking call never waits.
         unsafe { napi_call_threadsafe_function(self.0, ptr::null_mut(), TSFN_NONBLOCKING) };
     }
 
     #[allow(unsafe_code)] // a call into Node; the block says why it is sound
     fn release(self) {
-        // SAFETY: called once a handle, on the JavaScript thread, after
-        // the only thread that called it has ended.
+        // SAFETY: called once a handle, after the only thread that called
+        // it has ended, and before its environment is torn down: by `stop`
+        // or a failed start on that environment's thread, or by its
+        // cleanup hook (`gone`), which Node runs before the function's own.
         unsafe { napi_release_threadsafe_function(self.0, TSFN_RELEASE) };
     }
 }
@@ -289,11 +305,15 @@ fn wake_of(env: napi_env, f: napi_value) -> Option<Tsfn> {
 #[allow(unsafe_code)] // a call into Node; the block says why it is sound
 fn room_of(env: napi_env, at: *mut u8, len: usize) -> napi_value {
     let mut out = ptr::null_mut();
-    // SAFETY: `at` and `len` are the take room's, whose memory is kept for
-    // the whole process and never freed (`io::room::Room::kept`), so the
-    // buffer never outlives it and needs no finalizer. JavaScript reads it
-    // only on this thread between calls; the kernel thread writes it only
-    // while this thread waits inside the call that lent it.
+    // SAFETY: `at` and `len` are the take room's, one for the process,
+    // whose memory is kept and never freed (`io::line`, `Room::kept`), so
+    // the buffer never outlives it and needs no finalizer. Rust holds those
+    // bytes as a `&'static mut [u8]` while JavaScript reads and writes them
+    // through this buffer. That holds because no Rust code touches them
+    // while JavaScript can: this is the process's one view of them (`room`
+    // gives it once), on this environment's thread, and only a call from
+    // the environment that owns the server lends them to the kernel thread,
+    // while this thread waits inside that call.
     let st = unsafe { napi_create_external_arraybuffer(env, at.cast(), len, None, ptr::null_mut(), &mut out) };
     match st {
         OK => out,
@@ -302,8 +322,30 @@ fn room_of(env: napi_env, at: *mut u8, len: usize) -> napi_value {
     }
 }
 
-/// The wake of the server running, let go at its stop.
-static WAKE: Mutex<Option<Tsfn>> = Mutex::new(None);
+/// Adds `env`'s cleanup hook, `gone`, or takes it away: whether Node did.
+#[allow(unsafe_code)] // calls into Node; each block says why it is sound
+fn hook(env: napi_env, add: bool) -> bool {
+    let st = if add {
+        // SAFETY: `gone` has the signature Node calls a hook with, and its
+        // argument is `env` itself, which it reads only as a number. A start
+        // adds it only after it began a server for this env, and a stop or
+        // the hook's own run comes before the next start, so Node never
+        // holds the same hook twice.
+        unsafe { napi_add_env_cleanup_hook(env, Some(gone), env) }
+    } else {
+        // SAFETY: the same function and argument as the add, which this
+        // env's start made; Node removes it, or finds none and does nothing.
+        unsafe { napi_remove_env_cleanup_hook(env, Some(gone), env) }
+    };
+    st == OK
+}
+
+/// `env`'s cleanup hook: Node runs it as it tears the environment down (a
+/// worker that ends or is ended), before it frees the wake. Its server,
+/// if it runs one, is stopped, then its wake let go.
+extern "C" fn gone(env: *mut c_void) {
+    crate::gone(env.addr());
+}
 
 /// `start(settings, wake)`.
 extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
@@ -316,10 +358,14 @@ extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
         _ => return thrown(env, "fero: start's settings are a Uint8Array of their own"),
     };
     let Some(t) = wake_of(env, argv[1]) else { return thrown(env, "fero: start's wake is a function") };
-    match crate::start(&settings, Box::new(move || t.call())) {
+    match crate::start(env.addr(), &settings, Box::new(move || t.call()), Box::new(move || t.release())) {
+        // After the wake is made, so Node runs this hook before the wake's own.
+        Ok(()) if hook(env, true) => ptr::null_mut(),
         Ok(()) => {
-            *WAKE.lock().unwrap_or_else(PoisonError::into_inner) = Some(t);
-            ptr::null_mut()
+            // With no hook the server could outlive this env: stopped, and
+            // its wake let go.
+            let _ = crate::stop(env.addr());
+            thrown(env, "fero: the server is stopped: Node could not add this environment's cleanup hook")
         }
         Err(f) => {
             // No kernel thread began, so none calls it.
@@ -343,11 +389,12 @@ extern "C" fn step(env: napi_env, info: napi_callback_info) -> napi_value {
     };
     // A buffer that is no Uint8Array is none: `io` refuses a call that
     // fills one without it.
+    let me = env.addr();
     let got = match bytes(env, argv[2], |a| match a {
-        Arg::Room => crate::step(k, &input, Buf::Room),
-        Arg::Own(b) => crate::step(k, &input, Buf::Own(b)),
+        Arg::Room => crate::step(me, k, &input, Buf::Room),
+        Arg::Own(b) => crate::step(me, k, &input, Buf::Own(b)),
     }) {
-        None => crate::step(k, &input, Buf::None),
+        None => crate::step(me, k, &input, Buf::None),
         Some(Ok(r)) => r,
         Some(Err(why)) => return thrown(env, &format!("fero: a line call refused: {why}")),
     };
@@ -357,22 +404,24 @@ extern "C" fn step(env: napi_env, info: napi_callback_info) -> napi_value {
     }
 }
 
-/// `room()`.
+/// `room()`: the take room's one view, the first time the process asks;
+/// `null` after.
 extern "C" fn room(env: napi_env, _info: napi_callback_info) -> napi_value {
-    match crate::room() {
-        Ok((at, len)) => room_of(env, at, len),
+    match crate::room(env.addr()) {
+        Ok(Some((at, len))) => room_of(env, at, len),
+        Ok(None) => null(env),
         Err(f) => throw(env, &f),
     }
 }
 
-/// `stop()`: the server stopped, then its wake let go.
+/// `stop()`: the server stopped, then its wake let go, then this env's
+/// cleanup hook taken away.
 extern "C" fn stop(env: napi_env, _info: napi_callback_info) -> napi_value {
-    let r = crate::stop();
-    if let Some(t) = WAKE.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        t.release();
-    }
-    match r {
-        Ok(_) => ptr::null_mut(),
+    match crate::stop(env.addr()) {
+        Ok(_) => {
+            hook(env, false);
+            ptr::null_mut()
+        }
         Err(f) => throw(env, &f),
     }
 }
@@ -398,8 +447,9 @@ fn define(
 }
 
 // SAFETY: Node finds the module's start by this exact name, and calls it
-// once, on the thread that loads the addon, with its own env and exports;
-// the body makes only the four functions.
+// each time an environment loads the addon, on that environment's thread,
+// with the env and exports of that load; the body makes only the four
+// functions.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value) -> napi_value {
