@@ -14,6 +14,12 @@ name = "fero_node"
 crate-type = ["cdylib"]
 doctest = false
 
+[features]
+# The addon's test build for the pins (spec/SHELL.md 5.5, "The rows on the
+# addon"): `io`'s `pins`. Never in a build that ships; `tools/pack.mjs`
+# refuses an addon built with it.
+pins = ["io/pins"]
+
 [dependencies]
 # The addon's safe half: the server, its settings, each call read, the
 # rooms (spec/SHELL.md 2.8, "As built at H8", pick 1). The only edge.

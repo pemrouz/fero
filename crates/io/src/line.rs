@@ -19,6 +19,10 @@
 //!   through which reads, health and any take into another buffer go,
 //!   copied out. A read never goes into the take room: `data`'s backing
 //!   reads while a take's items are still being told.
+//! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
+//!   addon"): only with the cargo feature `pins`, which no build that
+//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`
+//!   and `FERO_PINS_REPORT=1` from the environment ([`Pins`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -28,10 +32,14 @@ use wire::tape::{kind, Event};
 use wire::value::Value;
 use wire::Reader;
 
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::disk::{Disk, RealDisk};
-use crate::kthread::{Call, Loop, Wake};
+use crate::kthread::{Call, Loop, Stats, Wake};
 use crate::room::Room;
-use crate::server::{self, Error, Opts, Server};
+use crate::server::{self, Error, Hop, Opts, Server};
+use crate::split::{self, StepTimes};
 use crate::{journal, lease, links, tape, Refused};
 
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
@@ -95,6 +103,85 @@ impl Drop for Held {
         if !room.is_empty() {
             *home() = Some(room);
         }
+    }
+}
+
+/// A test build's switches (spec/SHELL.md 5.5, "The rows on the addon"):
+/// who leads, each kernel step timed, and a report at stop. Read from the
+/// environment only with the cargo feature `pins`; in every other build
+/// they are all off, and the switches' names are not in the binary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pins {
+    /// `FERO_PINS_LEAD=<k>`: every group a copy gains handed to server `k`
+    /// (the transfer's test setting, as `bare`'s `FERO_BARE_LEAD`).
+    pub lead: Option<u32>,
+    /// `FERO_PINS_SPLIT=1`: each kernel step timed by its input
+    /// (`server::Opts.split`).
+    pub split: bool,
+    /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
+    /// ([`Pins::report`]).
+    pub report: bool,
+}
+
+impl Pins {
+    /// The switches, from the environment.
+    #[cfg(feature = "pins")]
+    #[must_use]
+    pub fn read() -> Pins {
+        let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
+        Pins {
+            lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
+            split: on("FERO_PINS_SPLIT"),
+            report: on("FERO_PINS_REPORT"),
+        }
+    }
+
+    /// No switch: a build without the feature `pins`.
+    #[cfg(not(feature = "pins"))]
+    #[must_use]
+    pub const fn read() -> Pins {
+        Pins { lead: None, split: false, report: false }
+    }
+
+    /// The report's lines, as `bare` says them: each input's steps and all
+    /// of them together with their 0.5 us buckets (when the steps were
+    /// timed), the wakes, `flow`'s counts, and the `stopped` line.
+    #[must_use]
+    pub fn report(stats: &Stats, steps: Option<&StepTimes>, lost: u64, released: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        let line = |name: &str, h: &Hop| {
+            format!(
+                "steps {name} {} {} {} {}",
+                h.count(),
+                h.quantile(500_000),
+                h.quantile(990_000),
+                h.quantile(1_000_000)
+            )
+        };
+        if let Some(t) = steps {
+            let mut all = Hop::default();
+            for (name, input) in split::NAMES.iter().zip(split::ALL) {
+                let h = t.of(input);
+                all.pool(&h);
+                out.push(line(name, &h));
+            }
+            out.push(line("all", &all));
+            let mut b = String::from("step-buckets");
+            for (i, c) in all.buckets.iter().enumerate().filter(|(_, c)| **c > 0) {
+                b.push_str(&format!(" {i}:{c}"));
+            }
+            out.push(b);
+        }
+        let n = |a: &AtomicU64| a.load(Ordering::Acquire);
+        out.push(format!("wakes {} steps {}", n(&stats.wakes), n(&stats.steps)));
+        out.push(format!("flow {} {} {}", n(&stats.flow[0]), n(&stats.flow[1]), n(&stats.flow[2])));
+        let pauses: Vec<String> = stats.pauses.iter().map(|p| n(p).to_string()).collect();
+        out.push(format!(
+            "stopped {released} blocks {} pauses {} tape-lost {lost}",
+            n(&stats.blocks),
+            pauses.join("/")
+        ));
+        out
     }
 }
 
@@ -162,8 +249,8 @@ impl Settings {
     }
 
     /// The server's options: these settings and the shell's dials, with
-    /// the product's stops (pick 6).
-    fn opts(self, wake: Wake) -> Opts {
+    /// the product's stops (pick 6), and a test build's switches.
+    fn opts(self, wake: Wake, pins: Pins) -> Opts {
         let disk: Arc<dyn Disk> = Arc::new(RealDisk);
         Opts {
             project: self.project,
@@ -174,7 +261,10 @@ impl Settings {
             lease: lease::Dials::SHELL,
             journal: journal::Dials::SHELL,
             links: links::Dials::default(),
-            raft: kernel::Dials::default(),
+            raft: kernel::Dials {
+                transfer: pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k)),
+                ..kernel::Dials::default()
+            },
             flow: kernel::flow::Dials::default(),
             run: Loop::SHELL,
             tape: tape::Dials::SHELL,
@@ -184,7 +274,7 @@ impl Settings {
             early: false,
             asks: None,
             tape_off: false,
-            split: false,
+            split: pins.split,
         }
     }
 }
@@ -212,6 +302,8 @@ pub struct Shell {
     take: Held,
     /// The read room.
     read: Room,
+    /// A test build's switches, read at the start.
+    pins: Pins,
 }
 
 impl Shell {
@@ -225,8 +317,9 @@ impl Shell {
     pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
         crate::start::check().map_err(Error::Refused)?;
         let take = Held::take()?;
-        let server = Server::start(settings.opts(wake))?;
-        Ok(Shell { server, take, read: Room::new(0) })
+        let pins = Pins::read();
+        let server = Server::start(settings.opts(wake, pins))?;
+        Ok(Shell { server, take, read: Room::new(0), pins })
     }
 
     /// The take room's first byte and its length, for the addon's one
@@ -345,8 +438,23 @@ impl Shell {
     /// the lock's release found its own record. The take room goes home
     /// after the server has stopped, its memory kept, so a view of it never
     /// dangles and the next start takes into it again.
+    ///
+    /// With a test build's `FERO_PINS_REPORT=1`, the report then goes on
+    /// the error stream ([`Pins::report`]).
     pub fn stop(self) -> bool {
-        self.server.stop()
+        if !self.pins.report {
+            return self.server.stop();
+        }
+        let stats = Arc::clone(self.server.stats());
+        let tape = Arc::clone(self.server.tape_counts());
+        let steps = self.server.step_times().cloned();
+        let released = self.server.stop();
+        let lines = Pins::report(&stats, steps.as_deref(), tape.lost.load(Ordering::Acquire), released);
+        let mut err = std::io::stderr().lock();
+        for l in lines {
+            let _ = writeln!(err, "{l}");
+        }
+        released
     }
 }
 

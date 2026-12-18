@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use io::line::{Buf, Refusal, Settings, Shell, TAKE_ROOM};
+use io::kthread::Stats;
+use io::line::{Buf, Pins, Refusal, Settings, Shell, TAKE_ROOM};
+use io::split::{self, StepTimes};
 use wire::num::put_varint;
 use wire::value::{put_value, Value};
 
@@ -220,4 +222,38 @@ fn a_shell_opens_takes_reads_health_and_stops() {
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
     assert!(again.stop());
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A test build's switches (spec/SHELL.md 5.5, "The rows on the addon"):
+/// all off in a build without the feature `pins`; and the report's lines,
+/// as `bare` says them, which the pins' runner reads.
+#[test]
+fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
+    #[cfg(not(feature = "pins"))]
+    assert_eq!(Pins::read(), Pins::default(), "no switch without the feature");
+    let stats = Stats::default();
+    stats.wakes.store(3, Ordering::Release);
+    stats.steps.store(9, Ordering::Release);
+    stats.flow[0].store(5, Ordering::Release);
+    stats.flow[1].store(4, Ordering::Release);
+    let t = StepTimes::default();
+    let (tick, line) = (split::ALL[5], split::ALL[6]);
+    assert_eq!((split::NAMES[5], split::NAMES[6]), ("tick", "line"));
+    t.add(tick, 1_200);
+    t.add(line, 30_000);
+    let lines = Pins::report(&stats, Some(&t), 7, true);
+    for want in [
+        "steps tick 1 1500 1500 1500",
+        "steps line 1 30500 30500 30500",
+        "steps all 2 1500 30500 30500",
+        "step-buckets 2:1 60:1",
+        "wakes 3 steps 9",
+        "flow 5 4 0",
+        "stopped true blocks 0 pauses 0/0/0/0 tape-lost 7",
+    ] {
+        assert!(lines.iter().any(|l| l == want), "{want} in {lines:?}");
+    }
+    assert_eq!(lines.last().map(String::as_str), Some("stopped true blocks 0 pauses 0/0/0/0 tape-lost 7"));
+    let untimed = Pins::report(&stats, None, 0, false);
+    assert!(untimed.iter().all(|l| !l.starts_with("step")), "no step lines when steps were not timed");
 }
