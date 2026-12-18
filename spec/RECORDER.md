@@ -189,6 +189,7 @@ Three readings, fixed now:
 1. **Fidelity**: every server tape of the 1,000-seed reading replays `same` (E-42: 18 of 18 *(measured: E-42)*).
 2. **The check can fail**: on 100 tapes *(a guess)*, two neighbouring inputs swapped; at least one replay must differ, and the share is recorded. In E-42 an event a step late changed a follower's effects in 8 of 10 cases and the leader's in 0 to 2 *(measured: E-42)*.
 3. **A fault** replays to the same input and text (2.5).
+*A window* (the shell, 1b): a life whose tape rolled past the window has lost its first events, so it cannot be replayed from event 0; only a whole tape replays. The window serves a read of the tail (spec/SHELL.md 2.9, "H7's review fixes").
 
 **As a failing seed.** A kept trace joins `world/seeds/` with a line saying what it shows (a fault and its text, or the red monitor). Every change replays each kept trace and wants that line; a fix's commit changes the line and says why, as the kernel page's gate 6 allows. The replay's speed is recorded (E-42: 75 to 115 times the run's *(measured: E-42)*).
 
