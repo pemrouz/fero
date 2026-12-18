@@ -168,6 +168,17 @@ fn a_shell_opens_takes_reads_health_and_stops() {
         }
         thread::sleep(Duration::from_millis(20));
     }
+    // The read room grows to the largest size asked, and a later call into
+    // a smaller buffer asks only that buffer's size, so Node fills only
+    // what the caller can hold (H8's review, plant B: the ask dropped).
+    let mut big = vec![0u8; 64 * 1024];
+    let n = usize::try_from(shell.step(16, &varint(64 * 1024), Buf::Own(&mut big)).unwrap()).unwrap();
+    let all = rows(&big[..n]);
+    assert!(n > 8 && all.len() == 3, "the journal row and both groups' rows: {n} bytes, {all:?}");
+    let mut small = [0xeeu8; 8];
+    let m = usize::try_from(shell.step(16, &varint(8), Buf::Own(&mut small)).unwrap()).unwrap();
+    assert!(m <= 8, "{m} bytes filled in a buffer of 8");
+    assert_eq!(rows(&small[..m]), all[..1], "only the journal row fits in 8 bytes");
     // A take into a buffer of the caller's own, copied out.
     let mut own = vec![0u8; 512];
     let n = shell.step(11, &varint(512), Buf::Own(&mut own)).unwrap();
