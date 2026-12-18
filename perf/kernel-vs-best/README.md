@@ -649,6 +649,32 @@ The round's second judgement is the stack of small cuts at one writer: eight par
   - To bring it to 1.8 the cuts must still take off 25 %, 43 % and 56 % of the kernel's step as built, and 23 %, 42 % and 56 % with link-time optimisation *(arithmetic: one less 1.8 over PK1)*.
   - The rise rule (gate 9): each median here is above the highest of step B11's kept runs (`b11-1.txt` to `-3.txt`: 2.361, 2.901 and 3.763 as built at their highest; `b11-lto-*`: 2.325, 3.108 and 3.971), which another lane made on its own cloud machine. The code is the same, so the rise is not the code's; it is read as the machine's, as at step B10, and was not looked into further.
 
+## Readings at HK's start (provisional, V5-41)
+
+Step HK (spec/SHELL.md 6) reads where the time goes before it cuts anything, on the code it starts from, `2e009b4c`. Six kept runs through `run.sh`, as built and with link-time optimisation in turn, three each (`hk-start-1.txt` to `-3.txt` as built, `hk-start-lto-1.txt` to `-3.txt`), on 2026-12-18 from 11:57 to 12:14 UTC, the box's load 0.60 to 0.99, `run.sh` stamping 0 builds running at each start. Every run passes `calls.mjs`, both checks and its clock checks, and ends `FAIL kernel-vs-best`: on PK1's and PK2's lines, on PK5 in all six (the CRC alone 37.0 to 38.0 ns a record against 32.2), on PK4 in four (4.289 to 4.447 against 4.278) and on PK6 in four (1.275 to 1.551 against 1.268), provisional findings for the owner's laptop as before.
+
+| way | best | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| as built, PK1 | 201.8 to 211.0 (208.0) | 2.297 to 2.314, **2.304**; 484.2 to 488.3 (486.8) | 3.180 to 3.474, **3.370**; 677.5 to 707.1 (695.6) | 4.052 to 4.154, **4.124**; 848.3 to 871.2 (849.2) |
+| link-time, PK1 | 189.2 to 195.5 (193.5) | 2.322 to 2.323, **2.322**; 445.5 to 455.3 (447.5) | 3.166 to 3.271, **3.198**; 608.5 to 628.5 (616.0) | 4.134 to 4.162, **4.156**; 793.6 to 807.6 (805.9) |
+| as built, PK2 | 134.0 to 138.2 (134.1) | 2.891 to 3.189, **2.902** | 3.783 to 3.856, **3.838** | 5.255 to 5.380, **5.326** |
+| link-time, PK2 | 119.5 to 120.8 (120.7) | 2.952 to 2.976, **2.970** | 3.920 to 3.987, **3.944** | 5.320 to 5.376, **5.348** |
+
+The counts are callgrind's, each part of each side's step at 1, 8 and 64 writers, 200 steps less 0 (`callgrind-hk-start.txt`, which says how they are made). The parts' times beside them are the medians of the three runs above, as built:
+
+| Part | best: ns, Ir, LL | kernel 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| the ask read | 50.7, 720, 0.00 | 125.9, 1,716, 0.00 | 126.1, 1,716, 0.00 | 126.1, 1,716, 0.00 |
+| the judge | 127.5, 809, 3.45 | 226.0, 1,694, 3.38 | 408.2, 1,700, 4.61 | 565.8, 1,698, 5.14 |
+| the seal (best's close) | 0.3, 0, 0.00 | 38.6, 171, 0.00 | 37.3, 171, 0.00 | 37.7, 171, 0.00 |
+| `Committed` | | 13.1, 142, 0.00 | 13.3, 142, 0.00 | 13.8, 142, 0.00 |
+| the apply | 29.0, 415, 0.03 | 80.6, 972, 0.36 | 107.7, 972, 0.91 | 106.6, 972, 1.00 |
+| the whole step | 208.0, 1,946, 3.48 | 486.8, 4,696, 3.74 | 695.6, 4,702, 5.52 | 849.2, 4,700, 6.14 |
+
+- At one writer the gap is instructions, 2.4 times best's, with the misses near even; the judge, the ask read and the apply carry most of it (DESIGN 5.6, "Read at HK's start").
+- With writers the judge grows by about 340 ns a record from 1 to 64 with no instruction more, by the stream table's misses: `Streams::find` 0.36 to 2.11 a record, `Streams::note` at the apply 0.35 to 1.00.
+- To bring PK1 to 1.8 the step must lose 22 %, 47 % and 56 % as built at 1, 8 and 64 writers, and 22 %, 44 % and 57 % with link-time optimisation *(arithmetic)*. Nothing is loosened or moved.
+
 ## PK2 to PK6's frames since step B10
 
 Step B10 sets the rest of DESIGN 5.6's timed pins, each frame run after PK1's, its stores dropped before the next is made. How each is read, and how PK3 to PK6 are pinned, was written in DESIGN 5.6 before any of these frames ran.
@@ -765,4 +791,6 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `results/cachegrind-cut2.txt`: cachegrind's counts of the kernel's step at the cut round, a record: cut 2 and its base at 1, 8 and 64 writers, the functions its aim named or weighed, and rule (c)'s sum.
 - `results/cachegrind-stack.txt`: cachegrind's counts of the kernel's step at the cut round's stack of small cuts, a record at one writer: the base and each part against the commit before it, the functions that moved most, and rule (c)'s sum on the whole stack.
 - `results/callgrind-b9a.txt`: callgrind's counts of the same frame by call site, at step B9a's review: each call's instructions a record with all it calls, for the open batch's writes, every `memcpy`, the judge's walk for left-out tags and the strict read's text checks, kernel and best.
+- `results/hk-start-1.txt` to `-3.txt` and `hk-start-lto-1.txt` to `-3.txt`: step HK's start reading at `2e009b4c`, as built and with link-time optimisation, in turn.
+- `results/callgrind-hk-start.txt`: callgrind's counts at step HK's start, each part of each side's step by the calls between its clock reads, at 1, 8 and 64 writers, and the functions with the most instructions.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
