@@ -9,12 +9,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
-import { ANSWERS, OPENED } from '../items.ts'
+import { ANSWERS, LEADERSHIP, OPENED } from '../items.ts'
 import { type Own, type Script, answer, answerItem, leadership, opened, scripted, settle, take } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
-import { DONE, UNKNOWN } from '../../client/src/error.ts'
+import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/error.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { layout } from '../../client/test/script.ts'
 
@@ -22,12 +22,12 @@ import { layout } from '../../client/test/script.ts'
  * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
  * Its client holds no lease unless `lease`: the lease's own row holds it (S5b's pick 11).
  */
-const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number): Promise<void> => {
+const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number, lineWait = 0): Promise<void> => {
   const { line, done } = scripted(undefined, now)
   const m = new Main({
     founding: { voters: 3 },
     print: () => {},
-    ...(client ? { client: (o) => new Client({ ...o, project: 'shop', sessionMs: 1_500, ...(lease ? {} : { lease: false }) }) } : {}),
+    ...(client ? { client: (o) => new Client({ ...o, project: 'shop', sessionMs: 1_500, lineWait, ...(lease ? {} : { lease: false }) }) } : {}),
   })
   useMain(m)
   try {
@@ -141,6 +141,36 @@ test('an own write answered unknown goes again in the next step, with no wait', 
     answerAll(line, m, again)
     assert.ok(!((await outcome(w)) instanceof Error))
   })
+})
+
+test('an own write refused no-leader waits the line wait; a kind 3 item the turn takes ends it (SHELL 2.8, H8 pick 13)', async () => {
+  let t = 0
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    const w = h.set(['p0', 'r'], 1)
+    ready(line, m)
+    const from = line.calls.length
+    m.finish()
+    const [first] = handed(line, from)
+    assert.ok(first !== undefined)
+    line.takes.push(take([ANSWERS, answerItem(0, answer(first.ask.ask, NO_LEADER, { retryAfter: 5 }))]))
+    m.turn()
+    t = 10
+    const at = line.calls.length
+    m.finish()
+    assert.deepEqual(handed(line, at), [], 'it waits')
+    assert.equal(m.due(), 50, 'Main.due() names the copy that waits')
+    // A leader this main thread sees change: the copy goes at the step's end.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 2)]))
+    m.turn()
+    const next = line.calls.length
+    m.finish()
+    const again = handed(line, next)
+    assert.deepEqual(again.map((o) => [o.ask.kind, o.ask.copy]), [['write', 1]])
+    assert.equal(m.due(), null)
+    answerAll(line, m, again)
+    assert.ok(!((await outcome(w)) instanceof Error))
+  }, true, false, () => t, 50)
 })
 
 test('a write in flight at destroy() answers destroyed: refused before a copy left, unknown after (open.6)', async () => {

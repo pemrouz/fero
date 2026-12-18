@@ -366,6 +366,9 @@ export class Main {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
         // wait for their `unknown` (S5a).
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
+        // A leader this main thread sees change: own asks waiting out the line wait go now
+        // (spec/SHELL.md 2.8, "As built at H8", pick 13).
+        this.#client?.resend()
         for (const [k, run] of this.#runs) {
           const p = run.place
           // A root call's run has no group: no loss ends it.
