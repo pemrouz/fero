@@ -289,7 +289,7 @@ impl Server {
             halt: o.halt,
             early: o.early,
         };
-        let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make(), kit))?;
+        let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
         bell.wake();
         Ok(Server {

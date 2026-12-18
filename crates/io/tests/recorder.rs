@@ -17,9 +17,10 @@
 //!   and every life of every dir is replayed: each `same`, but the faulted
 //!   one, whose replay must fault at its tape's last input with the run's
 //!   text (RECORDER 2.5's test, its 1b half).
-//! - `a_panic_on_another_thread_aborts_the_process` (SHELL 2.9, "H7's
-//!   review fixes", pick 2): one real `bare`, the panic made by
-//!   `FERO_BARE_PANIC`.
+//! - `a_panic_on_another_thread_aborts_the_process` and
+//!   `a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts`
+//!   (SHELL 2.9, "H7's review fixes", pick 2): one real `bare` each, the
+//!   panic made by `FERO_BARE_PANIC` and `FERO_BARE_PANIC_KERNEL`.
 
 mod common;
 
@@ -619,4 +620,24 @@ fn a_panic_on_another_thread_aborts_the_process() {
         !errs.iter().any(|l| l.starts_with("kernel fault:")),
         "a kernel fault was said for another thread: {errs:?}"
     );
+}
+
+/// A panic on the kernel thread outside a step (SHELL 2.9, "H7's review
+/// fixes", pick 2) is a kernel fault: the process ends by `SIGABRT` with
+/// `kernel fault:` on its error stream, after the tape was written, and the
+/// tape replays `same`. A server's tape under 64 KiB is handed only by the
+/// fault, so a tape on disk is the fault's.
+#[test]
+fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
+    use std::os::unix::process::ExitStatusExt;
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let said = "kernel fault: a planted panic on the kernel thread, outside a step";
+    let (status, _) = one_that_panics(&dir, "FERO_BARE_PANIC_KERNEL", said);
+    assert_eq!(status.signal(), Some(6), "not SIGABRT: {status:?}");
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    assert_eq!(trace.lives.len(), 1);
+    assert!(!trace.lives[0].tape.is_empty(), "the fault wrote no tape");
+    let replayed = replay_dir(dir.path()).unwrap();
+    assert!(matches!(replayed[0].1, Replayed::Same(n) if n > 0), "{replayed:?}");
 }

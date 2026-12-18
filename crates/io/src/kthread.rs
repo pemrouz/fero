@@ -21,6 +21,9 @@
 //! kernel fault hands the writer the buffer that holds the faulting input
 //! and gives it up to a dial's time to write every buffer handed
 //! (`input-recorder.5`), then halts `Fault`; Node is never stepped again.
+//! A panic anywhere else on this thread (a step's effects, the tick's
+//! look at Node, Node's making) is caught at the thread's top and is a
+//! fault the same way.
 //!
 //! Back-pressure: each pass first tries every outbox and judges the pause
 //! (and so does each step's end). While any outbox is past its cap, the
@@ -188,6 +191,10 @@ pub struct Stats {
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
     pub pauses: [AtomicU64; 4],
+    /// A test's plant (SHELL 2.9, "H7's review fixes", pick 2): while set,
+    /// the next tick's look at Node panics on the kernel thread, outside
+    /// any step. Never set in the product.
+    pub plant: AtomicBool,
     /// The buffers waiting in the tape's outbox, as the last tick saw them
     /// (SHELL 2.9, "H7's review fixes").
     pub tape_out: AtomicU64,
@@ -272,6 +279,14 @@ impl std::fmt::Debug for Kit {
     }
 }
 
+/// A panic's text.
+fn panic_text(p: &(dyn Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no text".into())
+}
+
 /// The loop's own state beside the kit.
 struct Run {
     node: Node,
@@ -307,9 +322,20 @@ struct Run {
     faulted: bool,
 }
 
-/// Runs the loop over `node` until `stop` is set or the process is
-/// stopped.
-pub fn run(node: Node, k: Kit) {
+/// Makes Node, then runs the loop over it until `stop` is set or the
+/// process is stopped. A panic anywhere on this thread but a step's own
+/// catch (Node's making, a step's effects, the tick's look at Node) is a
+/// kernel fault as a step's is (SHELL 2.9, "H7's review fixes", pick 2):
+/// the tape's buffer handed, the writer waited for, the halt `Fault`.
+pub fn run(make: impl FnOnce() -> Node, k: Kit) {
+    let node = match panic::catch_unwind(AssertUnwindSafe(make)) {
+        Ok(n) => n,
+        Err(p) => {
+            // Node never was: the tape holds nothing to hand.
+            (k.halt)(Halt::Fault(panic_text(&*p)));
+            return;
+        }
+    };
     let mark = k.mark;
     let mut r = Run {
         node,
@@ -330,7 +356,11 @@ pub fn run(node: Node, k: Kit) {
         faulted: false,
     };
     r.k.stats.mark.store(mark, Ordering::Release);
-    r.go();
+    if let Err(p) = panic::catch_unwind(AssertUnwindSafe(|| r.go())) {
+        if !r.done {
+            r.fault(&*p);
+        }
+    }
     if !r.done {
         r.close_tape();
     }
@@ -544,6 +574,7 @@ impl Run {
             return;
         }
         let s = &self.k.stats;
+        assert!(!s.plant.load(Ordering::Acquire), "a planted panic on the kernel thread, outside a step");
         s.tape_out.store(u64::try_from(self.k.writer.waiting()).unwrap_or(u64::MAX), Ordering::Release);
         let mut first = None;
         for ((resource, group), v) in self.node.copies() {
@@ -584,11 +615,7 @@ impl Run {
     /// Off, the halt at once, and the tape on disk ends before the fault.
     fn fault(&mut self, p: &(dyn Any + Send)) {
         self.faulted = true;
-        let text = p
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_string())
-            .or_else(|| p.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a panic with no text".into());
+        let text = panic_text(p);
         rule!("input-recorder.5", {
             let until = clock::steady_ns().saturating_add(self.k.writer.dials().fault_ns);
             let mut handed = self.k.writer.give(&mut self.k.tape.buf).is_ok();

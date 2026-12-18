@@ -660,6 +660,40 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     assert!(s.stop());
 }
 
+/// A panic on the kernel thread outside a step (spec/SHELL.md 2.9, "H7's
+/// review fixes", pick 2): the tick's look at Node panics. It is a kernel
+/// fault as a step's is: the halt is `Fault` with the text, and the tape's
+/// buffer is handed, which with a hand size no step reaches is the only
+/// way tape bytes are on disk. Old code: the thread died with no halt and
+/// no tape; with `input-recorder.5` off: no tape.
+#[test]
+fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.tape = ::io::tape::Dials { hand: 1 << 30, ..::io::tape::Dials::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    assert_eq!(s.tape_counts().written.load(Ordering::Acquire), 0, "a buffer was handed before the plant");
+    s.stats().plant.store(true, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(s.ended(), "the kernel thread did not end");
+    let halts = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert!(
+        halts.len() == 1 && halts[0].starts_with("Fault(") && halts[0].contains("outside a step"),
+        "the halts: {halts:?}"
+    );
+    let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
+    drop(s);
+    let events = common::srows::tape_events(&folder, epoch).expect("the fault wrote no tape file");
+    assert!(::io::tape::events_in(&events) > 0, "the tape holds no event");
+}
+
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
 /// loop looks at the line after each input, so a line call waits at most
 /// a step or so behind the inputs. Under `load`'s flood, one ask a frame,

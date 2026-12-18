@@ -32,7 +32,10 @@
 //! 1,000, never opened, which Node faults on, so the process writes its
 //! tape and aborts with `kernel fault: <text>`; `FERO_BARE_PANIC=<path>`:
 //! once that file is there, the main thread starts a thread that panics,
-//! and the shell's panic hook must abort the process;
+//! and the shell's panic hook must abort the process; and
+//! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
+//! thread panics at its next tick outside any step, which is a kernel
+//! fault as a step's is (2.9, "H7's review fixes");
 //! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
 //! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
 //! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
@@ -110,6 +113,7 @@ mod linux {
         let hop = switch("FERO_BARE_HOP").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
+        let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let opts = Opts {
             project,
@@ -208,6 +212,10 @@ mod linux {
                 // panics, and the hook stops the process.
                 panic_other = None;
                 let _ = thread::Builder::new().name("fero-bare-panic".into()).spawn(|| panic!("a planted panic"));
+            }
+            if panic_kernel.as_deref().is_some_and(Path::exists) {
+                panic_kernel = None;
+                s.stats().plant.store(true, Ordering::Release);
             }
             if woke {
                 let _ = s.turn(&mut buf, timed.as_mut());
