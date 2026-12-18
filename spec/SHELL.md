@@ -771,7 +771,7 @@ Found while building, each the builder's:
 
 ### 2.10 Time and random bytes
 
-`io/src/clock.rs` is the only file in `io` and `node` that reads a clock or random bytes: `Instant`, `SystemTime`, and 16 bytes from `/dev/urandom` once a life for `NodeOpts.seed`, and 16 more for the disk incarnation, once, when boot finds no file in the dir (2.5). A wall test like the kernel's holds it (BUILD 2.4's lint). Each `Tick` input carries the steady clock in nanoseconds and the wall clock in milliseconds (tape kind 3). Node counts a Raft tick each 50 ms of steady time (the `NodeOpts` dial; the world sets 1 ms, 2.6), so the election timeout is 500 ms to 1 s with Raft's random spread *(reasoned: it leaves room under F-05's 1.25 s, a later slice's bar)*.
+`io/src/clock.rs` is the only file in `io` and `node` that reads a clock or random bytes: `Instant`, `SystemTime`, and 16 bytes from `/dev/urandom` once a life for `NodeOpts.seed` (and, since step HK, 16 more once a life for `NodeOpts.index_key`, the key of the life's key indexes: crates/kernel/DESIGN.md 7.2, "Keys picked to collide"), and 16 more for the disk incarnation, once, when boot finds no file in the dir (2.5). A wall test like the kernel's holds it (BUILD 2.4's lint). Each `Tick` input carries the steady clock in nanoseconds and the wall clock in milliseconds (tape kind 3). Node counts a Raft tick each 50 ms of steady time (the `NodeOpts` dial; the world sets 1 ms, 2.6), so the election timeout is 500 ms to 1 s with Raft's random spread *(reasoned: it leaves room under F-05's 1.25 s, a later slice's bar)*.
 
 ### 2.11 TLS for the early number
 
