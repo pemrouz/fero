@@ -301,6 +301,49 @@ pub fn replay_made(made: &Made<'_>, life: u32, tape: &[u8], rows: &[&[u8]], at: 
     replay_with(made, life, tape, rows, at, None)
 }
 
+/// [`replay_made`] with R7's sent view put into `view` as it goes, as
+/// [`replay_sent`] puts a world life's: a real life's view for the viewer
+/// (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs").
+///
+/// # Errors
+/// As [`replay_made`]'s.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_made_sent(
+    made: &Made<'_>,
+    life: u32,
+    tape: &[u8],
+    rows: &[&[u8]],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(made.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    view.clear();
+    replay_with(made, life, tape, rows, at, Some(View::Sent(view)))
+}
+
+/// [`replay_made`] with R9's line view put into `view` as it goes, as
+/// [`replay_lines`] puts a world life's.
+///
+/// # Errors
+/// As [`replay_made`]'s.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_made_lines(
+    made: &Made<'_>,
+    life: u32,
+    tape: &[u8],
+    rows: &[&[u8]],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(made.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    view.clear();
+    replay_with(made, life, tape, rows, at, Some(View::Lines(view)))
+}
+
 /// One life's replay in the world, on its view of the journal and its
 /// first chain number, its line view put into `view` when given: its Node
 /// made as the world made it. Gives its inputs.
