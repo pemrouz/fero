@@ -86,7 +86,7 @@ mod linux {
 
     use ::io::clock;
     use ::io::disk::{Disk, RealDisk, SlowFlush};
-    use ::io::kthread::{Call, Loop};
+    use ::io::kthread::{self, Call, Loop};
     use ::io::room::Room;
     use ::io::server::{self, Hop, Opts, Server};
     use ::io::split::{self, Sums};
@@ -191,7 +191,7 @@ mod linux {
                 ..Loop::SHELL
             },
             tape: tape::Dials::SHELL,
-            wake: Some(thread::current()),
+            wake: Some(kthread::unpark(thread::current())),
             on_lost: lease::stop_process(),
             halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),

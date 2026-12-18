@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle, Thread};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::{Node, Tape};
@@ -38,7 +38,7 @@ use crate::clock;
 use crate::dir::{self, Life};
 use crate::disk::Disk;
 use crate::journal::{self, Journal};
-use crate::kthread::{self, Answer, Call, Halt, Kit, Loop, Posted, Stats};
+use crate::kthread::{self, Answer, Call, Halt, Kit, Loop, Posted, Stats, Wake};
 use crate::lease::{self, Error as LeaseError, OnLost};
 use crate::links::{self, Links, Ups};
 use crate::names::Cluster;
@@ -79,8 +79,9 @@ pub struct Opts {
     pub run: Loop,
     /// The tape's dials.
     pub tape: tape::Dials,
-    /// The thread a wake unparks: the main thread.
-    pub wake: Option<Thread>,
+    /// What a wake calls: the main thread's ([`crate::kthread::unpark`]
+    /// for a thread, a Node-API threadsafe function for the addon).
+    pub wake: Option<Wake>,
     /// What a lost lease does (the product: the process stops `dir-held`).
     pub on_lost: OnLost,
     /// What the kernel thread does when it must stop the process.

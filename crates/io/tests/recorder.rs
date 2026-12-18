@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
-use ::io::kthread::{Call, Loop};
+use ::io::kthread::{self, Call, Loop};
 use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
@@ -79,7 +79,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
         flow: kernel::flow::Dials::default(),
         run: Loop::SHELL,
         tape: tape::Dials::SHELL,
-        wake: Some(thread::current()),
+        wake: Some(kthread::unpark(thread::current())),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
         early: false,

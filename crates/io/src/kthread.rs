@@ -108,6 +108,9 @@ pub enum Call {
     HandIn(Vec<u8>),
     /// Call 2: a take, into the room.
     Take(Room),
+    /// Call 4: a read of health, into the room (SHELL 2.8, "As built at
+    /// H8", pick 7).
+    Health(Room),
     /// Call 3: a local link's message.
     Sub {
         /// The local link.
@@ -154,6 +157,17 @@ pub enum Call {
     },
 }
 
+/// What the kernel thread calls to wake the main thread (SHELL 2.1): an
+/// unpark of a thread for `bare` and the tests, a Node-API threadsafe
+/// function for the addon (2.8, "As built at H8", pick 5). It never waits.
+pub type Wake = Box<dyn Fn() + Send>;
+
+/// A wake that unparks `t`.
+#[must_use]
+pub fn unpark(t: Thread) -> Wake {
+    Box::new(move || t.unpark())
+}
+
 /// A line call's answer: what Node gave for it (`NodeOut.line`) and what
 /// the call lent: the room, filled from its first byte, for a take or a
 /// read, and any other call's own bytes.
@@ -161,7 +175,7 @@ pub enum Call {
 pub struct Answer {
     /// Node's word for the call: for a take or a read, the bytes filled.
     pub line: u64,
-    /// A take's or a read's room, back.
+    /// A take's, a read's or a read of health's room, back.
     pub room: Option<Room>,
     /// Any other call's bytes, back.
     pub buf: Vec<u8>,
@@ -288,8 +302,9 @@ pub struct Kit {
     pub mark: u64,
     /// The dials.
     pub dials: Loop,
-    /// The thread a wake unparks, if any.
-    pub wake: Option<Thread>,
+    /// What a wake calls, if anything: the main thread's (SHELL 2.8, "As
+    /// built at H8", pick 5).
+    pub wake: Option<Wake>,
     /// The lease's touch, when no lease thread runs (`dir-lease.7` off).
     pub touch: Option<Toucher>,
     /// Set to stop the loop.
@@ -556,6 +571,10 @@ impl Run {
             }
             Call::Take(mut room) => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Take(room.bytes_mut())));
+                (Vec::new(), Some(room))
+            }
+            Call::Health(mut room) => {
+                self.step(Input::Line, NodeIn::Line(LineCall::Health(room.bytes_mut())));
                 (Vec::new(), Some(room))
             }
             Call::Sub { link, message } => {
@@ -850,8 +869,8 @@ impl Run {
         // it parks, so a wake is never lost and an unpark left over from a
         // line call's answer is never taken for one (H6's review, bug 1).
         self.k.stats.wakes.fetch_add(1, Ordering::Release);
-        if let Some(t) = &self.k.wake {
-            t.unpark();
+        if let Some(w) = &self.k.wake {
+            w();
         }
     }
 
