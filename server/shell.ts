@@ -12,10 +12,11 @@
 // step is taken by the next. A throw from a step is the product's fault, and stops the
 // process, as a kernel fault does (pick 6). stopShell() stops the timer, the server and the line.
 // The stepping itself is stepper(), given its macrotask wait, so a test holds its order.
-import { type Settings, lineRoom, startLine, stopLine } from './line.ts'
+import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
 import { Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
+import { Reader } from '../client/src/codec/num.ts'
 import { every, mono, soon } from '../client/src/world.ts'
 
 /** How often the shell asks whether a step with no turn is due, in ms. */
@@ -137,3 +138,61 @@ export const stopShell = (): void => {
   shell = null
   s.stop()
 }
+
+/** A group's row of call 4 (SHAPES 10.5, slice 1's least), its resource named when the life has it open. */
+export interface GroupHealth {
+  /** The resource's name, or null when this life has no resource of that id open. */
+  readonly name: string | null
+  /** The resource's id, 32 lower-case hex digits. */
+  readonly id: string
+  readonly group: number
+  /** Whether this server's copy leads the group, follows it, or neither. */
+  readonly role: 'leads' | 'follows' | 'none'
+  readonly term: number
+  /** The leader's place in `hosts` plus 1, as call 4 gives it; 0 when none is known. */
+  readonly leader: number
+  readonly commit: number
+  readonly applied: number
+}
+
+/** Call 4 read whole: the journal's durable mark, each group, each member link up. */
+export interface Health {
+  readonly durable: number | null
+  readonly groups: readonly GroupHealth[]
+  readonly links: readonly number[]
+}
+
+const HEALTH_ROOM = 64 * 1024
+
+/**
+ * This server's health (call 4), decoded, read on its own main thread: the one place a server's
+ * health can be read, which a check outside reads from what the server prints (spec/SHELL.md
+ * 2.12, "As built at H9", pick 5). Throws when no shell runs.
+ */
+export const health = (): Health => {
+  if (shell === null) throw new Error('fero: no shell runs')
+  const buf = new Uint8Array(HEALTH_ROOM)
+  const r = new Reader(buf.subarray(0, line().health(buf)))
+  let durable: number | null = null
+  const groups: GroupHealth[] = []
+  const links: number[] = []
+  while (!r.done()) {
+    const kind = r.u8()
+    const body = new Reader(r.take(r.varint()))
+    if (kind === 3) durable = body.varint()
+    else if (kind === 1) {
+      const raw = body.take(16)
+      const id = [...raw].map((b) => b.toString(16).padStart(2, '0')).join('')
+      const group = body.u16()
+      const role = body.u8()
+      groups.push({
+        name: shell.main.nameOf(raw) ?? null, id, group,
+        role: role === 1 ? 'leads' : role === 2 ? 'follows' : 'none',
+        term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
+      })
+    } else if (kind === 2) links.push(body.u32())
+    // A kind this reader does not know is passed over: call 4 may grow (SHAPES 10.5's least).
+  }
+  return { durable, groups, links }
+}
+

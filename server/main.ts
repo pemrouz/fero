@@ -635,6 +635,15 @@ export class Main {
   /** `name`'s id, once kind 10 named it, while it is open. */
   idOf(name: string): Uint8Array | undefined { return this.#byName.get(name)?.id ?? undefined }
 
+  /** The name of the open resource whose id is `id`, or undefined (call 4's rows name ids; spec/SHELL.md 2.12, "As built at H9", pick 5). */
+  nameOf(id: Uint8Array): string | undefined {
+    for (const [name, r] of this.#byName) {
+      const mine = r.id ?? null
+      if (mine !== null && mine.length === id.length && mine.every((b, i) => b === id[i])) return name
+    }
+    return undefined
+  }
+
   /**
    * `name`'s rows as `data` reads them (2.8, as built at S6, picks 1 to 3): its backed source,
    * made at the first call by the shell's maker, one a name in this life.
