@@ -1151,9 +1151,11 @@ fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_
     assert_eq!(b, [kernel::Back { group: g0(), voter: 2, first: 1, last: 13 }]);
     t.answer(&b[0], usize::MAX);
     assert_eq!(t.node.kept(1, 0), Some((1, 13)), "kept whole, over the log's start");
-    // It goes down again before it takes them: once the leader no longer
-    // counts it recently active (an election timeout, 10 ticks), its pin
-    // goes and the floor follows the applied index again.
+    // It goes down again before it takes them: once the leader has not
+    // seen it recently active for more than an election timeout (10
+    // ticks; about two from its last answer, as Raft clears the flag
+    // once each), its pin goes and the floor follows the applied index
+    // again (2.6, "A pin's release, fixed").
     let mut at = ms + 14;
     for _ in 0..25 {
         t.tick(at);
