@@ -8,11 +8,11 @@
 #                                   start goes on from the step that stopped
 #   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
 #   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
-#                                   change, the server pins, then the sheet; a second start goes on
-#                                   as part1's does
+#                                   change, the server pins, RT1, then the sheet; a second start goes
+#                                   on as part1's does
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
-#                                   perf09-writer (no-lock is read from the server pins' runs); the
-#                                   table's other rows (perf11 p4-real kernel-step line reads rt1 tls)
+#                                   perf09-writer rt1 (no-lock is read from the server pins' runs);
+#                                   the table's other rows (perf11 p4-real kernel-step line reads tls)
 #                                   stop at once, naming the steps they wait on
 #   sh perf/laptop/run.sh status    the steps done so far
 #
@@ -454,7 +454,8 @@ pins() {
   mkdir -p "$d"
   say "the server pins: io's binaries built first, untimed"
   cargo build -q --release -p io --bins
-  for n in 1 2 3; do
+  # Three runs a pin; RT1's one run is A B A B, its own repeat.
+  for n in $(seq 1 "${2:-3}"); do
     marked "pins.$pin-$n" && continue
     rm -rf "$SP/pins-work"
     timed "pins-$pin-$n" "$d/$pin-$n.txt" env PINS_DIR="$SP/pins-work" sh "$ROOT/perf/pins/run.sh" "$pin"
@@ -497,7 +498,7 @@ step() {
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     line) waits "the line, counted" "the addon (H8)" ;;
     reads) waits "reads" "the addon (H8)" ;;
-    rt1) waits RT1 "a switch in the shell that runs a server with the recorder off (H11)" ;;
+    rt1) pins rt1 1 ;;
     tls) waits "TLS both ways" "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)" ;;
     *) die "no step $1" ;;
   esac
@@ -517,13 +518,13 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer sheet; do step $s; done ;;
-  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer)
+    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 sheet; do step $s; done ;;
+  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1)
     ready
     part1_ended
     rm -f "$OUT/stopped"
     step "$1" ;;
-  perf11 | p4-real | kernel-step | no-lock | line | reads | rt1 | tls)
+  perf11 | p4-real | kernel-step | no-lock | line | reads | tls)
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;

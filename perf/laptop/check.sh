@@ -166,6 +166,23 @@ for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | 9.2 ms |' \
   "Part 2's rows that wait"; do
   grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's part 2 lacks: $want"; exit 1; }
 done
+# RT1: four runs read in order, and the difference.
+{
+  echo "pin rt1"
+  for m in on off on off; do
+    echo "server 1: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
+    echo "rt1 $m: 5000 writes timed at server 1; p50 6$([ $m = on ] && echo 5 || echo 0)0 us, p99 2000 us, max 9000 us; 0 asks refused, not timed"
+  done
+  echo "rt1: the recorder on less off, the mean of two runs each: p50 +50 us, p99 +0 us (recorded)"
+  echo "ended 2026-12-18T01:00:00Z, load 1.00 1.00 1.00"
+} > "$fake/pins/rt1-1.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '| 2 | off | 5000 | 0.600 ms | 2.000 ms | 9.000 ms |' \
+  'The recorder on less off, the mean of two runs each: p50 +50 us, p99 +0 us. Recorded.' \
+  '4 `stopped` lines: blocks 0 in all, tape lost 0 bytes in all.'; do
+  grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's RT1 lacks: $want"; exit 1; }
+done
+grep -q '^| RT1 |' "$fake/sheet.md" && { echo "FAIL laptop-check: RT1 is still among the rows that wait"; exit 1; }
 # A run whose tape lost bytes passes nothing; a run before the recorder judges nothing.
 sed 's/^server 1: \(.*\) tape-lost 0$/server 1: \1 tape-lost 4096/' "$fake/pins/perf09-3.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf09-3.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"

@@ -36,13 +36,19 @@
 //! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
 //! thread panics at its next tick outside any step, which is a kernel
 //! fault as a step's is (2.9, "H7's review fixes");
+//! `FERO_BARE_TAPE=off`, RT1's switch: the kernel thread's tape
+//! records nothing (spec/SHELL.md 5.5, "RT1"); any other value is
+//! refused;
 //! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
 //! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
 //! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
 //! `time` on the standard input on (`io::timing`), and printed before the
 //! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
 //! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets, then `ask-refused
-//! <n>`: only asks answered `done` are timed.
+//! <n>`: only asks answered `done` are timed. It prints `timing` once a
+//! `time` line has started the count, so a client that waits for that
+//! line has every later ask timed (spec/SHELL.md 5.5, "The timing's
+//! start, said").
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -115,6 +121,14 @@ mod linux {
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
         let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
+        let tape_off = match switch("FERO_BARE_TAPE").as_deref() {
+            None => false,
+            Some("off") => true,
+            Some(v) => {
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_TAPE is `off` or unset, not `{v}`");
+                std::process::exit(2)
+            }
+        };
         let opts = Opts {
             project,
             hosts,
@@ -141,6 +155,7 @@ mod linux {
             halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),
             asks: asks.clone(),
+            tape_off,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -170,6 +185,7 @@ mod linux {
                         if line.trim_ascii() == b"time" {
                             if let Some(t) = &timer {
                                 t.start();
+                                say("timing");
                             }
                         }
                         line.clear();

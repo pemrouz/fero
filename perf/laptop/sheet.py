@@ -59,7 +59,6 @@ WAITING = [
     ('The kernel step at p99', "the addon (H8): the main thread's reads"),
     ('The line, counted', 'the addon (H8)'),
     ('Reads', 'the addon (H8)'),
-    ('RT1', 'a switch in the shell that runs a server with the recorder off (H11)'),
     ('TLS both ways', "tls-timing (H11) on PERF-08's and PERF-11's frames (H6, H7)"),
     ('RT2, the thread hop', 'not in the laptop\'s list: RT2 runs 24 hours, the hop is read on the cloud box at H6'),
 ]
@@ -165,6 +164,8 @@ def pk(d):
 ASKS = re.compile(r'^(perf08(?:-load)?): (\d+) writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max (\d+) us', re.M)
 RATE = re.compile(r'^(perf08-load|perf09|perf09-writer): answered (\d+) over seconds (\d+) to (\d+), (\d+) a second, from (\d+) of (\d+) sessions', re.M)
 HELD = re.compile(r'^held: (.*)$', re.M)
+RT1_RUN = re.compile(r'^rt1 (on|off): (\d+) writes timed at server 1; p50 (\d+) us, p99 (\d+) us, max (\d+) us', re.M)
+RT1_LESS = re.compile(r'^rt1: the recorder on less off, the mean of two runs each: p50 (\S+) us, p99 (\S+) us', re.M)
 STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+)(?: tape-lost (\S+))?', re.M)
 
 
@@ -268,6 +269,24 @@ def pins(d):
     return out
 
 
+def rt1(d):
+    """RT1 (5.5, "RT1"): PERF-08's frame with the recorder on, off, on, off; recorded."""
+    t = read(os.path.join(d, 'rt1-1.txt'))
+    if not t:
+        return ['(not run)', '']
+    out = ['PERF-08\'s run four times on fresh servers, the recorder on, off, on, off; server 1\'s time for each write, as PERF-08\'s. Recorded, not judged (its bar is RECORDER 7.3\'s owner point).', '',
+           '| Run | Recorder | Timed | p50 | p99 | Longest |', '|---|---|---|---|---|---|']
+    for n, m in enumerate(RT1_RUN.findall(t), 1):
+        out.append('| %d | %s | %s | %.3f ms | %.3f ms | %.3f ms |' % (n, m[0], m[1], int(m[2]) / 1000, int(m[3]) / 1000, int(m[4]) / 1000))
+    less = RT1_LESS.search(t)
+    stops = STOPPED.findall(t)
+    blocks = sum(int(b) for _, _, b, _, _ in stops if b.isdigit())
+    lost = sum(int(x) for *_, x in stops if x.isdigit())
+    out += ['', ('The recorder on less off, the mean of two runs each: p50 %s us, p99 %s us. Recorded.' % less.groups()) if less else 'The run did not end with its difference.',
+            '%d `stopped` lines: blocks %d in all, tape lost %d bytes in all.' % (len(stops), blocks, lost), '']
+    return out
+
+
 def main(d):
     env = read(os.path.join(d, 'env.txt')) or ''
     cloud = 'CLOUD=1' in env
@@ -321,6 +340,8 @@ def main(d):
         out += ['## The server pins (part 2)', warn,
                 '`perf/pins/run.sh <pin>`: three `bare` servers on loopback, both leaders on server 1, `load` clients; three runs a pin, each after the full idle check. The middle run is the median of three by the pin\'s reading.', '']
         out += pins(os.path.join(d, 'pins'))
+        out += ['## RT1, the recorder on against off (part 2)', warn]
+        out += rt1(os.path.join(d, 'pins'))
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)
