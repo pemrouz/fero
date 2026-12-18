@@ -464,14 +464,23 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
         let dir = Scratch::new();
         let hosts = vec![port()];
         let halts: Halts = Arc::default();
-        let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+        // No thread to wake: the only unpark this caller gets is a call's
+        // answer, so nothing else rescues a wait that never looks again
+        // (the review's plant P9': a park of an hour).
+        let mut o = opts(&dir, &hosts, 0, &halts);
+        o.wake = None;
+        let s = Server::start(o).unwrap();
         let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
         assert!(turn_until(&s, 10_000, leads), "the server leads");
+        // An answer's unpark may come after its caller took the answer;
+        // let it come and take it, so none is left to cut the wait short.
+        thread::sleep(Duration::from_millis(100));
+        thread::park_timeout(Duration::from_millis(1));
         let call = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.call(Call::Fresh { resource: 1_000 })));
         let halts = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let _ = tx.send((call.is_err(), halts));
     });
-    let (told, halts) = rx.recv_timeout(Duration::from_secs(30)).expect("the caller still waits, 30 s on");
+    let (told, halts) = rx.recv_timeout(Duration::from_secs(10)).expect("the caller still waits, 10 s on");
     assert!(told, "the call was answered");
     assert!(halts.len() == 1 && halts[0].starts_with("Fault("), "{halts:?}");
 }
@@ -802,6 +811,73 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     assert!(halts.len() == 1 && halts[0].starts_with("Unnamed("), "the halts: {halts:?}");
     assert!(s.tape_counts().lost.load(Ordering::Acquire) > 0, "the tape's tail was dropped with no count");
     assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
+}
+
+/// `node-<E>` holds each option the Node was made from (SHELL 2.9, "H7's
+/// review fixes", pick 6; the review's plant P11, `fresh_ms` written as
+/// the election timeout, which a replay could not see since it reads what
+/// was written): a server whose dials are all away from their defaults, its
+/// record read back field by field. The election timeout is ten ticks and
+/// `fresh_ms` twice that.
+#[test]
+fn node_e_holds_each_option_it_was_made_from() {
+    let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
+    let raft = kernel::Dials {
+        tick_ms: 20,
+        committed_per_ready: dr.committed_per_ready + 1,
+        inflight_bytes: dr.inflight_bytes + 2,
+        uncommitted: dr.uncommitted + 3,
+        memory_cap: dr.memory_cap + 4,
+        ping_ms: dr.ping_ms + 1,
+        ping_most_ms: dr.ping_most_ms + 1,
+        transfer: Some((kernel::Dials::EVERY_GROUP, 0)),
+        ..dr
+    };
+    let flow = kernel::flow::Dials {
+        ring_cap: df.ring_cap + 7,
+        queue_cap: df.queue_cap + 5,
+        part_cap: df.part_cap - 3,
+        frame_budget: df.frame_budget + 11,
+        past_cap: df.past_cap + 13,
+    };
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.raft = raft;
+    o.flow = flow;
+    let s = Server::start(o).unwrap();
+    let (folder, epoch, first) = (s.folder().to_path_buf(), s.epoch(), s.first_chain());
+    assert!(s.stop());
+    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    assert_eq!(made.every, ::io::server::DIGEST_EVERY);
+    assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
+    assert_eq!(made.raft, kernel::Dials { first_chain: first, restore_at_open: true, ping_idle: true, ..raft });
+    assert_eq!(made.flow, flow);
+    assert_eq!((made.election_ms, made.fresh_ms, made.session_ms), (200, 400, 1_500));
+    assert_ne!(made.seed, [0; 16]);
+}
+
+/// A project with a newline, spaces, a NUL and a high byte reads back
+/// (`node-<E>` is one line; the project is hex in it).
+#[test]
+fn a_made_record_keeps_any_project_name() {
+    let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
+    let m = Made {
+        every: 1024,
+        me: 0,
+        hosts: vec!["127.0.0.1:1".into()],
+        seed: [3; 16],
+        raft: dr,
+        flow: df,
+        fresh_ms: 1,
+        session_ms: 2,
+        election_ms: 3,
+        project: "a b\nc\0d\u{ff}\u{1F600} ".into(),
+    };
+    let line = m.line();
+    assert_eq!(line.matches('\n').count(), 1, "the record is one line");
+    assert_eq!(Made::parse(&line), Ok(m));
 }
 
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
