@@ -55,6 +55,9 @@
 //! - `kthread`'s hand-off to the writer and its catch of a kernel fault
 //!   (`input-recorder.5`); `server`'s panic hook.
 //!
+//! Before H8, the hop's cuts (SHELL 2.8, "The hop's cuts, before H8"):
+//! - `split`: where a line call's time goes, a test's switch of `bare`.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
@@ -96,6 +99,8 @@ pub mod reader;
 pub mod segment;
 #[cfg(target_os = "linux")]
 pub mod server;
+#[cfg(target_os = "linux")]
+pub mod split;
 #[cfg(target_os = "linux")]
 pub mod tape;
 #[cfg(target_os = "linux")]

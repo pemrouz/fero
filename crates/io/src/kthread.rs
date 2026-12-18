@@ -55,6 +55,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::port::{Bell, PortBack, PortIn, PortOut};
 use crate::reader::{ReadAnswer, ReadAsk};
+use crate::split::{Input, Split, StepTimes};
 use crate::tape::TapeEnd;
 use crate::Refused;
 
@@ -146,6 +147,9 @@ pub struct Answer {
     pub line: u64,
     /// The call's buffer.
     pub buf: Vec<u8>,
+    /// The hop's split of the call (SHELL 2.8, "The hop's cuts"): all 0
+    /// unless the split is on.
+    pub split: Split,
 }
 
 /// A line call and the thread to unpark with its answer.
@@ -157,6 +161,9 @@ pub struct Posted {
     pub from: Thread,
     /// The loop's steps when it was posted ([`Stats::steps`]).
     pub at: u64,
+    /// When it was posted, on the steady clock, with the hop's split on; 0
+    /// otherwise.
+    pub posted_ns: u64,
 }
 
 /// Why the loop stopped the process (SHELL 2.2, "As built at H6").
@@ -274,6 +281,10 @@ pub struct Kit {
     /// A test's plant of the shell's one duty: `Durable` stepped as the
     /// rows go out, before their flush (section 4). Off in the product.
     pub early: bool,
+    /// The hop's split (SHELL 2.8, "The hop's cuts"), a test's switch:
+    /// with it each step is timed, by its input, and each line call's
+    /// answer tells how its wait was spent. Off in the product.
+    pub split: Option<Arc<StepTimes>>,
 }
 
 impl std::fmt::Debug for Kit {
@@ -323,6 +334,47 @@ struct Run {
     done: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
+    /// The split's marks, when it is on.
+    marks: Option<Marks>,
+}
+
+/// How many of the last steps the split keeps: more than any line call
+/// waits behind, since the loop looks at the line after each step.
+const RING: usize = 64;
+
+/// The split's marks on the kernel thread (SHELL 2.8, "The hop's cuts",
+/// the split's frame).
+struct Marks {
+    times: Arc<StepTimes>,
+    /// The last steps: each one's start, its end and its input.
+    ring: [(u64, u64, Input); RING],
+    next: usize,
+    /// The last park's start and end.
+    park: (u64, u64),
+}
+
+impl Marks {
+    /// A step of `input` from `from` to `to`.
+    fn stepped(&mut self, input: Input, from: u64, to: u64) {
+        self.times.add(input, to.saturating_sub(from));
+        self.ring[self.next % RING] = (from, to, input);
+        self.next = self.next.wrapping_add(1);
+    }
+
+    /// How the span from `t0` to `t1` was spent: in the last park, and in
+    /// each step, whole or in part.
+    fn spent(&self, t0: u64, t1: u64) -> Split {
+        let over = |(a, b): (u64, u64)| b.min(t1).saturating_sub(a.max(t0));
+        let mut s = Split { taken_ns: t1, parked_ns: over(self.park), ..Split::default() };
+        for &(from, to, input) in &self.ring {
+            let ns = over((from, to));
+            if ns > 0 {
+                s.behind_ns[input as usize] += ns;
+                s.steps += 1;
+            }
+        }
+        s
+    }
 }
 
 /// Makes Node, then runs the loop over it until `stop` is set or the
@@ -340,6 +392,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         }
     };
     let mark = k.mark;
+    let marks = k.split.clone().map(|times| Marks { times, ring: [(0, 0, Input::Tick); RING], next: 0, park: (0, 0) });
     let mut r = Run {
         node,
         k,
@@ -357,6 +410,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         late: None,
         done: false,
         faulted: false,
+        marks,
     };
     r.k.stats.mark.store(mark, Ordering::Release);
     if let Err(p) = panic::catch_unwind(AssertUnwindSafe(|| r.go())) {
@@ -419,7 +473,8 @@ impl Run {
             match a {
                 ReadAnswer::Restore(_, pieces) => {
                     for p in &pieces {
-                        self.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+                        let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
+                        self.step(Input::Read, input);
                     }
                 }
                 ReadAnswer::Back(b, read) => {
@@ -430,7 +485,7 @@ impl Run {
                         .collect();
                     let input =
                         NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
-                    self.step(input);
+                    self.step(Input::Read, input);
                 }
                 ReadAnswer::Failed(why) => self.halt(Halt::Unnamed(why)),
             }
@@ -438,7 +493,7 @@ impl Run {
         }
         while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
             any = true;
-            self.step(NodeIn::Sent { link, count });
+            self.step(Input::Sent, NodeIn::Sent { link, count });
             self.line();
         }
         if self.k.early && self.planted > self.mark {
@@ -458,7 +513,7 @@ impl Run {
         }
         self.mark = m;
         self.k.stats.mark.store(m, Ordering::Release);
-        self.step(NodeIn::Durable { chain: m });
+        self.step(Input::Mark, NodeIn::Durable { chain: m });
         while self.held.front().is_some_and(|r| r.last <= self.mark) {
             if let Some(r) = self.held.pop_front() {
                 self.ask_reader(ReadAsk::Restore(r, m));
@@ -472,48 +527,55 @@ impl Run {
             return false;
         }
         let Some(p) = self.take(|k| k.line.try_recv()) else { return false };
-        let Posted { call, from, at } = p;
+        let Posted { call, from, at, posted_ns } = p;
+        let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
         let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
         let buf = match call {
             Call::HandIn(bytes) => {
-                self.step(NodeIn::Line(LineCall::HandIn(&bytes)));
+                self.step(Input::Line, NodeIn::Line(LineCall::HandIn(&bytes)));
                 bytes
             }
             Call::Take(mut buf) => {
-                self.step(NodeIn::Line(LineCall::Take(&mut buf)));
+                self.step(Input::Line, NodeIn::Line(LineCall::Take(&mut buf)));
                 buf
             }
             Call::Sub { link, message } => {
-                self.step(NodeIn::Line(LineCall::Sub { link, message: &message }));
+                self.step(Input::Line, NodeIn::Line(LineCall::Sub { link, message: &message }));
                 message
             }
             Call::Read { resource, form, operands, mut buf } => {
-                self.step(NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: &mut buf }));
+                self.step(
+                    Input::Line,
+                    NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: &mut buf }),
+                );
                 buf
             }
             Call::Listen { resource, on, fields } => {
-                self.step(NodeIn::Line(LineCall::Listen { resource, on, fields: &fields }));
+                self.step(Input::Line, NodeIn::Line(LineCall::Listen { resource, on, fields: &fields }));
                 fields
             }
             Call::Open { name, options } => {
-                self.step(NodeIn::Line(LineCall::Open { name: &name, options: &options }));
+                self.step(Input::Line, NodeIn::Line(LineCall::Open { name: &name, options: &options }));
                 options
             }
             Call::Close { resource } => {
-                self.step(NodeIn::Line(LineCall::Close { resource }));
+                self.step(Input::Line, NodeIn::Line(LineCall::Close { resource }));
                 Vec::new()
             }
             Call::Fresh { resource } => {
-                self.step(NodeIn::Line(LineCall::Fresh { resource }));
+                self.step(Input::Line, NodeIn::Line(LineCall::Fresh { resource }));
                 Vec::new()
             }
         };
         let line = self.out.line;
+        if self.marks.is_some() {
+            split.done_ns = clock::steady_ns();
+        }
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
-            let _ = self.k.answered.give(Answer { line, buf });
+            let _ = self.k.answered.give(Answer { line, buf, split });
         }
         from.unpark();
         true
@@ -533,19 +595,19 @@ impl Run {
                 if !member {
                     self.k.stats.asks.fetch_add(1, Ordering::Relaxed);
                 }
-                self.arrived(a);
+                self.arrived(if member { Input::Member } else { Input::Client }, a);
                 return true;
             }
         }
         false
     }
 
-    fn arrived(&mut self, a: Arrived) {
+    fn arrived(&mut self, input: Input, a: Arrived) {
         match a {
-            Arrived::Up { link, hello } => self.step(NodeIn::LinkUp { link, hello: &hello }),
-            Arrived::Down { link } => self.step(NodeIn::LinkDown { link }),
+            Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
+            Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
             Arrived::Frame { link, frame, mut parts } => {
-                self.guarded(|node, tape, out| node.step_frame(link, &frame, &mut parts, tape, out));
+                self.guarded(input, |node, tape, out| node.step_frame(link, &frame, &mut parts, tape, out));
             }
         }
     }
@@ -558,7 +620,7 @@ impl Run {
             return false;
         }
         self.tick_at = now + self.k.dials.tick_ns;
-        self.step(NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
+        self.step(Input::Tick, NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
         self.publish();
         if let Some(t) = &self.k.touch {
             if now >= self.touched + t.period_ns() {
@@ -592,22 +654,27 @@ impl Run {
         }
     }
 
-    /// One step, then its effects.
-    fn step(&mut self, input: NodeIn<'_>) {
-        self.guarded(|node, tape, out| node.step(input, tape, out));
+    /// One step, then its effects; `kind` is its input as the split
+    /// keeps it.
+    fn step(&mut self, kind: Input, input: NodeIn<'_>) {
+        self.guarded(kind, |node, tape, out| node.step(input, tape, out));
     }
 
     /// One step inside the catch (SHELL 2.9, "As built at H7"), then its
     /// effects; a panic is a kernel fault. A faulted Node is never stepped
     /// again, so the unwind's broken state is never seen.
-    fn guarded(&mut self, f: impl FnOnce(&mut Node, &mut Tape, &mut NodeOut)) {
+    fn guarded(&mut self, kind: Input, f: impl FnOnce(&mut Node, &mut Tape, &mut NodeOut)) {
         if self.faulted {
             return;
         }
+        let from = self.marks.as_ref().map(|_| clock::steady_ns());
         let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
         match panic::catch_unwind(AssertUnwindSafe(|| f(node, tape, out))) {
             Ok(()) => self.after(),
             Err(p) => self.fault(&*p),
+        }
+        if let (Some(from), Some(m)) = (from, self.marks.as_mut()) {
+            m.stepped(kind, from, clock::steady_ns());
         }
     }
 
@@ -793,6 +860,9 @@ impl Run {
         let ns = self.tick_at.saturating_sub(now).max(1);
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
+        if let Some(m) = self.marks.as_mut() {
+            m.park = (now, clock::steady_ns());
+        }
         // A park that ran its whole length while items came: each must
         // have its wake, given or about to be (a sender counts and then
         // unparks, a link thread wakes at the end of its pass, and this

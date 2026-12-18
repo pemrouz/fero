@@ -44,6 +44,7 @@ use crate::links::{self, Links, Ups};
 use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
+use crate::split::{Parts, StepTimes, Sums};
 use crate::tape::{self, Counts, Made, TapeWriter};
 use crate::timing::AskTimes;
 
@@ -93,6 +94,11 @@ pub struct Opts {
     /// thread's tape is `Tape::off()`, which records and folds nothing, so
     /// the tape writer is handed nothing. Off in the product.
     pub tape_off: bool,
+    /// A test's switch for the hop's split (spec/SHELL.md 2.8, "The hop's
+    /// cuts, before H8"): each step on the kernel thread timed by its
+    /// input, and each line call's answer telling how its wait was spent.
+    /// Off in the product.
+    pub split: bool,
 }
 
 impl std::fmt::Debug for Opts {
@@ -164,6 +170,8 @@ pub struct Server {
     first_chain: u64,
     /// The wake count the main thread last turned for.
     seen: AtomicU64,
+    /// Each step's length by its input, with the hop's split on.
+    steps: Option<Arc<StepTimes>>,
 }
 
 /// Why a server did not start.
@@ -274,6 +282,7 @@ impl Server {
         let stats = Arc::new(Stats::default());
         let stop = Arc::new(AtomicBool::new(false));
         let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
+        let steps = o.split.then(|| Arc::new(StepTimes::default()));
         let kit = Kit {
             tape,
             writer: tape_end,
@@ -296,6 +305,7 @@ impl Server {
             stop: Arc::clone(&stop),
             halt: o.halt,
             early: o.early,
+            split: steps.clone(),
         };
         let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
@@ -318,6 +328,7 @@ impl Server {
             life: Some(life),
             first_chain,
             seen: AtomicU64::new(0),
+            steps,
         })
     }
 
@@ -338,8 +349,18 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post(&self, call: Call) {
+        self.post_at(call, 0);
+    }
+
+    /// Posts a line call marked with its post's time `t0` on the steady
+    /// clock, for the hop's split.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped.
+    pub fn post_at(&self, call: Call, t0: u64) {
+        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Posted { call, from: thread::current(), at: self.stats.steps.load(Ordering::Relaxed) })
+            .send(Posted { call, from: thread::current(), at, posted_ns: t0 })
             .expect("io: the kernel thread has stopped");
         self.bell.ring();
     }
@@ -351,8 +372,9 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post_unwoken(&self, call: Call) {
+        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Posted { call, from: thread::current(), at: self.stats.steps.load(Ordering::Relaxed) })
+            .send(Posted { call, from: thread::current(), at, posted_ns: 0 })
             .expect("io: the kernel thread has stopped");
         self.bell.count();
     }
@@ -372,10 +394,19 @@ impl Server {
     /// When the kernel thread has stopped.
     #[must_use]
     pub fn answer(&self) -> Answer {
+        self.answer_parked().0
+    }
+
+    /// [`Server::answer`], and whether this thread parked for it.
+    ///
+    /// # Panics
+    /// When the kernel thread has stopped.
+    #[must_use]
+    pub fn answer_parked(&self) -> (Answer, bool) {
         let mut spins = 0u32;
         loop {
             match self.answers.try_recv() {
-                Ok(a) => return a,
+                Ok(a) => return (a, spins >= 2_000),
                 Err(TryRecvError::Disconnected) => panic!("io: the kernel thread has stopped"),
                 Err(TryRecvError::Empty) => {}
             }
@@ -432,12 +463,21 @@ impl Server {
             None => s.call(call),
             Some(h) => {
                 let from = clock::steady_ns();
-                let a = s.call(call);
-                let ns = clock::steady_ns().saturating_sub(from);
+                let (a, parked) = if h.split.is_some() {
+                    s.post_at(call, from);
+                    s.answer_parked()
+                } else {
+                    (s.call(call), false)
+                };
+                let to = clock::steady_ns();
+                let ns = to.saturating_sub(from);
                 if hand {
                     h.add_hand(ns);
                 } else {
                     h.add(ns);
+                }
+                if let Some(sums) = h.split.as_deref_mut() {
+                    sums.add(&Parts::of(from, to, &a.split, parked));
                 }
                 a
             }
@@ -489,6 +529,12 @@ impl Server {
     #[must_use]
     pub const fn first_chain(&self) -> u64 {
         self.first_chain
+    }
+
+    /// Each step's length by its input, with the hop's split on.
+    #[must_use]
+    pub fn step_times(&self) -> Option<&Arc<StepTimes>> {
+        self.steps.as_ref()
     }
 
     /// What the tape writer counts.
@@ -564,11 +610,14 @@ pub struct Hop {
     /// The hand-ins' share of `buckets`, kept apart to say which call a
     /// time was; the rest are takes.
     pub hands: Vec<u64>,
+    /// With the hop's split on (spec/SHELL.md 2.8, "The hop's cuts"), each
+    /// call's parts, summed by its time's bucket.
+    pub split: Option<Box<Sums>>,
 }
 
 impl Default for Hop {
     fn default() -> Self {
-        Hop { buckets: vec![0; Hop::BUCKETS], hands: vec![0; Hop::BUCKETS] }
+        Hop { buckets: vec![0; Hop::BUCKETS], hands: vec![0; Hop::BUCKETS], split: None }
     }
 }
 
@@ -597,7 +646,7 @@ impl Hop {
     /// The hand-ins' times alone.
     #[must_use]
     pub fn hand_ins(&self) -> Hop {
-        Hop { buckets: self.hands.clone(), hands: vec![0; Hop::BUCKETS] }
+        Hop { buckets: self.hands.clone(), hands: vec![0; Hop::BUCKETS], split: None }
     }
 
     /// Adds another's counts.

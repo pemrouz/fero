@@ -82,6 +82,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         early: false,
         asks: None,
         tape_off: false,
+        split: false,
     }
 }
 

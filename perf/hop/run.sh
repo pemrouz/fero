@@ -17,7 +17,11 @@
 #
 # HOP_SECS and HOP_RUNS change a run's length and count, HOP_PORT the first
 # loopback port (one more for each run), HOP_CASES the cases run (names
-# with spaces between: idle pace calls listen).
+# with spaces between: idle pace calls listen). HOP_SPLIT=1 is the split's
+# run (SHELL 2.8, "The hop's cuts, before H8"): each call's time split
+# into its parts and each step timed by its input, printed after each
+# run's lines. It reads the clock more, so its times are not the hop's
+# reading; its frame is one run a case, HOP_RUNS=1.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -36,6 +40,8 @@ secs=${HOP_SECS:-60}
 runs=${HOP_RUNS:-3}
 port=${HOP_PORT:-47311}
 cases=${HOP_CASES:-idle pace calls listen}
+split=
+[ "${HOP_SPLIT:-}" = 1 ] && split=1 && echo "the split's run: each call's parts and each step's length (not the hop's reading)"
 echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "each case: $runs runs of $secs s"
 work=$(mktemp -d)
@@ -66,7 +72,7 @@ one() {
   port=$((port + 1))
   listen=
   [ "$7" = 1 ] && listen=1
-  FERO_BARE_HOP=1 FERO_BARE_LISTEN=$listen "$bin/bare" "$d/srv" "$host" 0 <"$d/in" >"$d/out" 2>"$d/err" &
+  FERO_BARE_HOP=1 FERO_BARE_SPLIT=$split FERO_BARE_LISTEN=$listen "$bin/bare" "$d/srv" "$host" 0 <"$d/in" >"$d/out" 2>"$d/err" &
   pid=$!
   exec 3>"$d/in"
   wait_for "$d/out" "up " "$d/err"
@@ -80,6 +86,9 @@ one() {
   echo "    $(grep '^hop ' "$d/out") (count, p50, p99, max in ns)"
   echo "    of them $(grep '^hands ' "$d/out")"
   echo "    $(grep '^stopped ' "$d/out")"
+  if [ -n "$split" ]; then
+    grep '^split \|^slow \|^steps ' "$d/out" | sed 's/^/    /'
+  fi
   grep '^buckets' "$d/out" >>"$work/$1.buckets"
   grep '^hand-buckets' "$d/out" >>"$work/$1.hands"
 }

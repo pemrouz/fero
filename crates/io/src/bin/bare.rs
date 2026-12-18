@@ -25,7 +25,13 @@
 //! `FERO_BARE_LEASE_MS=<ms>`, a lease that long, touched each twentieth of
 //! it (a restart after a kill waits out the rest of the dead holder's
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
-//! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_LISTEN=1`, the
+//! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_SPLIT=1`, with the
+//! hop's, each call's time split into its parts and each step timed by
+//! its input (spec/SHELL.md 2.8, "The hop's cuts, before H8"), printed
+//! after the hop's lines as `split <set> ...` for all calls (`all`), the
+//! p99 tail (`tail`) and the calls at or past 12 µs (`over`), each part's
+//! sum in ns, then `slow ...`, the ten slowest calls, and `steps <input>
+//! <count> <p50 ns> <p99 ns> <max ns>`; `FERO_BARE_LISTEN=1`, the
 //! listen call on, whole rows, for the hop's fourth case;
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
 //! that file is there, the main thread makes a fresh point of resource
@@ -80,8 +86,34 @@ mod linux {
     use ::io::disk::{Disk, RealDisk, SlowFlush};
     use ::io::kthread::{Call, Loop};
     use ::io::server::{self, Hop, Opts, Server};
+    use ::io::split::{self, Sums};
     use ::io::timing::AskTimes;
     use ::io::{journal, lease, links, tape};
+
+    /// The split's lines (spec/SHELL.md 2.8, "The hop's cuts, before H8"):
+    /// the parts over all calls, the p99 tail (the calls at or past the
+    /// p99's bucket) and the calls at or past the room, 12 µs; the slowest
+    /// calls; each input's steps.
+    fn say_split(h: &Hop, sums: &Sums, steps: Option<&split::StepTimes>) {
+        let tail = h.quantile(990_000).saturating_sub(Hop::WIDTH);
+        say(&sums.from(0).line("all"));
+        say(&sums.from(tail).line("tail"));
+        say(&sums.from(12_000).line("over"));
+        for p in sums.slowest() {
+            say(&split::slow_line(p));
+        }
+        let Some(steps) = steps else { return };
+        for (name, input) in split::NAMES.iter().zip(split::ALL) {
+            let t = steps.of(input);
+            say(&format!(
+                "steps {name} {} {} {} {}",
+                t.count(),
+                t.quantile(500_000),
+                t.quantile(990_000),
+                t.quantile(1_000_000)
+            ));
+        }
+    }
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -117,6 +149,7 @@ mod linux {
             None => Arc::new(RealDisk),
         };
         let hop = switch("FERO_BARE_HOP").is_some();
+        let split = hop && switch("FERO_BARE_SPLIT").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
         let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
@@ -156,6 +189,7 @@ mod linux {
             early: switch("FERO_BARE_EARLY").is_some(),
             asks: asks.clone(),
             tape_off,
+            split,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -207,7 +241,7 @@ mod linux {
         // since a reopen's restore of some 30,000 entries makes one notices
         // item past 1 MiB, which Node refuses as the caller's fault.
         let mut buf = vec![0; 64 << 20];
-        let mut timed = hop.then(Hop::default);
+        let mut timed = hop.then(|| Hop { split: split.then(Box::default), ..Hop::default() });
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
         let mut said_at = 0;
@@ -272,6 +306,9 @@ mod linux {
                     line.push_str(&format!(" {i}:{c}"));
                 }
                 say(&line);
+            }
+            if let Some(sums) = h.split.as_deref() {
+                say_split(h, sums, s.step_times().map(AsRef::as_ref));
             }
         }
         if let Some(t) = &asks {
