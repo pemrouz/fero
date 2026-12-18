@@ -49,6 +49,11 @@ its start check alone, which refuses to start a server with
 | `src/kthread.rs` | H7 | the hand-off to the tape writer after each step, its outbox a fourth cause of the ask inbox's pause; the last digest at a clean stop; Node stepped inside `catch_unwind`, and on a fault every buffer written, the faulting input last, before the halt `Fault` (`input-recorder.5`) |
 | `src/server.rs` | H7 | the tape writer started with the other threads and stopped last; `node-<E>` written before the kernel thread starts; `panic_hook()`, which aborts on a panic on any thread but the kernel thread; the halt `Fault` written and aborted on; a call's wait parks 10 ms at most at a time, so a caller sees a kernel thread that ended |
 | `src/bin/bare.rs` | H7 | the panic hook installed first; `FERO_BARE_FAULT=<path>`, R11's plant: once the file is there, a fresh point of a resource never opened; the stop line's fourth pause number (the tape) and `tape-lost <bytes>` |
+| `src/kthread.rs` | H6's review | each pass tries every outbox and judges the pause first; while the ask inbox is paused its asks are no work, so the loop parks; the line looked at after each return as after each input; `Stats` gains the passes, the asks taken, the pause now, the restores held and the most steps a line call waited (`call_wait`) (SHELL 2.2, "H6's review fixes") |
+| `src/server.rs` | H6's review | `woke` and `wait_wake`: the stand-in main thread turns only when the count of wakes has moved since its last turn, read before its park, so an unpark an answer left over is no wake |
+| `src/disk.rs` | H6's review | `SlowFlush`, a test's disk whose every flush takes a set time (moved from `bin/bare.rs`) |
+| `src/link.rs`, `src/links.rs` | H6's review | the cut waits for a header's 12 bytes; a link writes this server's `HELLO` whole before it reads; the `forbidden` marks counted (`Links::forbidden`), not carried to the kernel side |
+| `src/bin/bare.rs` | H6's review | a turn only on a wake; its 100 ms timer prints its status and checks the fault's plant with no turn |
 
 ## Its gates
 
@@ -125,6 +130,14 @@ its start check alone, which refuses to start a server with
   (red with `input-recorder.2` off), and three `bare` processes with group
   0's leader faulted, every life replayed. Its tests run one at a time: a
   replay sets the rule switches for the whole process.
+- Since H6's review (SHELL 2.2, "H6's review fixes are built"),
+  `tests/server.rs` also holds the stand-in's wait, the paused ask inbox
+  with real queues, a line call's wait behind inputs, a reopen's held
+  restore, an idle wake given at once, and a read-back past a mebibyte
+  (ignored until Node's pin bug is fixed, STATUS's open bugs);
+  `tests/common/srows.rs` the quiet cluster, `link-pings.1`'s bite in
+  `tests/plants.rs` (listed apart: its marker is the kernel's); the links
+  table 31 rows (11 on bytes, 20 on sockets); `port.rs` a flush's wake.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
