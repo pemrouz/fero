@@ -14,6 +14,9 @@ test('the type check and the tests of server/ and world/ take their sub-folders 
   for (const dir of ['server', 'world']) {
     assert.deepEqual(json(`${dir}/tsconfig.json`).include, ['**/*.ts'], `${dir}/tsconfig.json`)
     const scripts = json(`${dir}/package.json`).scripts as Record<string, string>
-    assert.equal(scripts.test, "node --test --experimental-strip-types '**/*.test.ts'", `${dir}/package.json`)
+    // The server's suite also has a time limit on each test file, so a hang in the addon test fails
+    // its run and ends it (spec/SHELL.md 2.8, "H8's review fixes").
+    const limit = dir === 'server' ? ' --test-timeout=300000' : ''
+    assert.equal(scripts.test, `node --test${limit} --experimental-strip-types '**/*.test.ts'`, `${dir}/package.json`)
   }
 })
