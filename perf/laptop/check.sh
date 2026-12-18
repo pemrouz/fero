@@ -207,6 +207,32 @@ grep -q '^| PERF-11 |' "$fake/sheet.md" && { echo "FAIL laptop-check: PERF-11 is
 sed 's/^perf11: within its bar, but not a pass; no flow line from server 2 (judged)$/perf11: within its bar (judged)/' "$fake/pins/perf11-2.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf11-2.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
 grep -qF 'The middle is 3202000 a core-second against 3,000,000: holds. **Judged**.' "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-11 middle does not hold"; exit 1; }
+# The rows on the addon: each row's reading lines reach the sheet, and none is among the rows
+# that wait.
+mkdir -p "$fake/addon"
+{
+  echo "row p4-real"
+  echo "p4-real plain run 1: the window a changed row 15757 ns"
+  echo "p4-real plain run 1: windows 8176 of 8176 steps; window p50 0.0425 p99 0.9765 max 3.7915 ms"
+  echo "p4-real plain: p99 with the wake 0.2570 ms, within 0.3 ms (judged)"
+  echo "ended 2026-12-18T19:00:00Z, load 1.00 1.00 1.00"
+} > "$fake/addon/p4-real.txt"
+{
+  echo "row reads"
+  echo "reads: 100000 drawn rows of 1000000, each read once, ns a read: find (form 1) 6051, by number (form 2) 4460, through data over the backing 5201, data's own read of a plain source 120; missing 0"
+  echo "ended 2026-12-18T19:00:00Z, load 1.00 1.00 1.00"
+} > "$fake/addon/reads.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in 'p4-real plain: p99 with the wake 0.2570 ms, within 0.3 ms (judged)' \
+  'p4-real plain run 1: the window a changed row 15757 ns' \
+  "reads: 100000 drawn rows of 1000000, each read once, ns a read: find (form 1) 6051" \
+  '### The line, counted'; do
+  grep -qF "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's rows on the addon lack: $want"; exit 1; }
+done
+grep -qF 'p4-real plain run 1: windows 8176' "$fake/sheet.md" && { echo "FAIL laptop-check: the sheet shows a run's window line, which the pooled lines read"; exit 1; }
+for w in "P4's batch line" 'The kernel step at p99' 'The line, counted' 'Reads'; do
+  grep -q "^| $w" "$fake/sheet.md" && { echo "FAIL laptop-check: $w is still among the rows that wait"; exit 1; }
+done
 # A run whose tape lost bytes passes nothing; a run before the recorder judges nothing.
 sed 's/^server 1: \(.*\) tape-lost 0$/server 1: \1 tape-lost 4096/' "$fake/pins/perf09-3.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf09-3.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
@@ -221,4 +247,4 @@ rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins and PERF-11"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11 and the rows on the addon"
