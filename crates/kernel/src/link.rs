@@ -335,13 +335,13 @@ impl Links {
         self.up.contains_key(&link)
     }
 
-    /// The link of the member whose id is `member`, when one is up.
     /// Each member's link that is up, in no set order (call 4's link rows,
     /// SHAPES 10.5).
     pub(crate) fn member_links(&self) -> impl Iterator<Item = u32> + '_ {
         self.members.values().copied()
     }
 
+    /// The link of the member whose id is `member`, when one is up.
     pub(crate) fn member(&self, member: &[u8; 16]) -> Option<u32> {
         self.members.get(member).copied()
     }
