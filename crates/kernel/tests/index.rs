@@ -186,8 +186,8 @@ fn picked(prefix: &str, count: usize, h: impl Fn(&[u8]) -> u32) -> Vec<Vec<u8>> 
         .collect()
 }
 
-/// DESIGN 7.2, "Keys picked to collide": keys picked against the unkeyed
-/// hash the index had before, FNV-1a 64 folded to 32 bits, crowd one table
+/// DESIGN 2.2, "The key index's hash, keyed": keys picked against the
+/// unkeyed hash the index had before, FNV-1a 64 folded to 32 bits, crowd one table
 /// under it; under the keyed hash they spread as any keys do. 256 keys
 /// over 64 tables are 4 a table on average; 20 or more in any one table
 /// comes about once in 1.5 million draws of 256 keys.

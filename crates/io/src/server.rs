@@ -242,7 +242,7 @@ impl Server {
         let answers = reader.answers().ok_or_else(|| std::io::Error::other("the reader's answers"))?;
         let seed = clock::random16()?;
         // The life's key for its key indexes, apart from the seed, which a
-        // peer may learn (kernel DESIGN 7.2, "Keys picked to collide").
+        // peer may learn (kernel DESIGN 2.2, "The key index's hash, keyed").
         let key = clock::random16()?;
         let (mtx, mrx) = mpsc::sync_channel(o.links.queue);
         let (atx, arx) = mpsc::sync_channel(o.links.queue);

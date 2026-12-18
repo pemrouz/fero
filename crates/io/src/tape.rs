@@ -436,7 +436,7 @@ pub struct Made {
     /// `NodeOpts.seed`.
     pub seed: [u8; 16],
     /// `NodeOpts.index_key`'s bytes: the life's key for its key indexes
-    /// (kernel DESIGN 7.2, "Keys picked to collide").
+    /// (kernel DESIGN 2.2, "The key index's hash, keyed").
     pub key: [u8; 16],
     /// Node's Raft dials, the life's first chain number among them.
     pub raft: kernel::Dials,

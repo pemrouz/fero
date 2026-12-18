@@ -2141,8 +2141,8 @@ fn n_wake_a_marks_read_gives_a_name_part_s_streams_as_they_stand() {
     t.done();
 }
 
-/// DESIGN 7.2, "Keys picked to collide": each group Node makes hashes its
-/// key index by its own key, made from the life's key (`index_key`), the
+/// DESIGN 2.2, "The key index's hash, keyed": each group Node makes
+/// hashes its key index by its own key, made from the life's key (`index_key`), the
 /// resource's id and the group's number; another life's key makes others.
 #[test]
 fn each_group_node_makes_hashes_by_a_key_from_the_lifes_key() {

@@ -114,7 +114,7 @@ impl Table {
         // checks), so its count fits and the mask is at most 2^31 - 1.
         // Keys that spread evenly keep each table at most 2^26 slots. Only
         // keys that fall in few tables can take one past, which a keyed
-        // hash leaves to chance (DESIGN 7.2, "Keys picked to collide").
+        // hash leaves to chance (DESIGN 2.2, "The key index's hash, keyed").
         // There a start's bits reach the bits that picked the table: still
         // right, only slower.
         u32::try_from(self.slots.len()).unwrap_or(u32::MAX) - 1

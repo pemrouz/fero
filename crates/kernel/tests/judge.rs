@@ -1235,8 +1235,8 @@ fn asks_in_one_step_are_judged_as_if_one_at_a_time() {
     assert_eq!(all.records(), 4);
 }
 
-/// DESIGN 7.2, "Keys picked to collide": a group's key index hashes by the
-/// key its options hand in. 64 keys picked to share one table under the
+/// DESIGN 2.2, "The key index's hash, keyed": a group's key index hashes
+/// by the key its options hand in. 64 keys picked to share one table under the
 /// tests' key fill that table in a group made with it, and spread over the
 /// tables of a group made with another key (64 keys over 64 tables are 1
 /// a table on average; 10 or more in any one comes about once in 140,000
