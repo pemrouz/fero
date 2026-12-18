@@ -102,6 +102,11 @@ pub struct Opts {
     /// its token, so a running sum reads the rows (spec/SHELL.md 5.5, "The
     /// rows on the addon"); a journal then no longer names each write.
     pub number: bool,
+    /// Each row's key the one text step `p<k>`, spread's partition alone,
+    /// as a resource's keys must be for a server's `data` to read them
+    /// (SHAPES 5.1; spec/SHELL.md 5.5, "The rows on the addon"). It spreads
+    /// the rows as `spread` does.
+    pub one: bool,
 }
 
 impl Opts {
@@ -126,6 +131,7 @@ impl Opts {
             marks: 0,
             frame: 0,
             number: false,
+            one: false,
         }
     }
 }
@@ -463,7 +469,7 @@ impl Load {
 
     /// Write `n`'s partition.
     fn part_of(&self, n: u64) -> String {
-        if self.o.spread && self.o.rows > 0 {
+        if (self.o.spread || self.o.one) && self.o.rows > 0 {
             format!("p{}", self.row_of(n))
         } else {
             self.part.clone()
@@ -485,11 +491,12 @@ impl Load {
         self.asks.insert(ask, n);
         let part = self.part_of(n);
         let row = if self.o.rows == 0 || self.o.spread { "r".to_string() } else { format!("r{}", self.row_of(n)) };
-        let rows = [Step::Text(&part), Step::Text(&row)];
+        let both = [Step::Text(&part), Step::Text(&row)];
+        let rows: &[Step<'_>] = if self.o.one && self.o.rows > 0 { &both[..1] } else { &both };
         let call = (n * 37) % 100 < self.o.calls;
         let mut path = Vec::new();
         if call {
-            put_key(&mut path, &rows, &[]);
+            put_key(&mut path, rows, &[]);
         }
         let head = AskHead {
             ask,
@@ -518,7 +525,7 @@ impl Load {
         if call {
             put_call(f, "m", &v);
         } else {
-            put_ask_write(f, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+            put_ask_write(f, Type::Update, rows, &[], None, Some(&v), Guard::None);
         }
         let _ = end_message(f, at, 0);
     }
@@ -669,6 +676,29 @@ mod tests {
         assert!(holds(&frame_of(true, 1_000_007), &Value::Int(7)), "below a million");
         assert!(!holds(&frame_of(true, 42), &Value::Text(token(7, 42))), "no token");
         assert!(holds(&frame_of(false, 42), &Value::Text(token(7, 42))), "else the token");
+    }
+
+    #[test]
+    fn a_one_step_key_is_the_rows_partition_alone() {
+        let frame_of = |one: bool| {
+            let mut l = load(|o| {
+                o.rows = 1_000;
+                o.one = one;
+            });
+            l.next = 1_234;
+            l.frames(1_234).pop().unwrap()
+        };
+        let key = |steps: &[Step<'_>]| {
+            let mut b = Vec::new();
+            put_key(&mut b, steps, &[]);
+            b
+        };
+        let holds = |f: &[u8], k: &[u8]| f.windows(k.len()).any(|w| w == k);
+        let one = key(&[Step::Text("p234")]);
+        let two = key(&[Step::Text("p234"), Step::Text("r")]);
+        assert!(holds(&frame_of(true), &one), "one step, the row's partition");
+        assert!(!holds(&frame_of(true), &two), "no second step");
+        assert!(!holds(&frame_of(false), &one), "else not that key");
     }
 
     #[test]

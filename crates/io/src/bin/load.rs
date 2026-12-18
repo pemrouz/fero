@@ -21,7 +21,8 @@
 //! `k` the most writes in flight at any send in that second (0 in a second
 //! with no send); `--number`, each value the write's number below
 //! 1,000,000, an int, so a running sum reads the rows (5.5, "The rows on
-//! the addon").
+//! the addon"); `--one`, each row's key the one text step `p<k>`, its
+//! partition alone, so a server's `data` reads the rows (it spreads them).
 //!
 //! `--watch <n>` makes it PERF-11's subscribers in place of a writer
 //! (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`"; `io::load::watch`):
@@ -61,7 +62,7 @@ mod linux {
 
     fn usage() -> ! {
         let _ =
-            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--watch <n> [--cpu <pid>]]");
+            writeln!(io::stderr(), "usage: load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]] [--bytes <n>] [--draw <seed>] [--fill] [--marks] [--frame <n>] [--every] [--number] [--one] [--watch <n> [--cpu <pid>]]");
         std::process::exit(2)
     }
 
@@ -75,6 +76,7 @@ mod linux {
         frame: usize,
         every: bool,
         number: bool,
+        one: bool,
         watch: usize,
         cpu: u32,
     }
@@ -93,6 +95,7 @@ mod linux {
                 "--marks" => n.marks = true,
                 "--every" => n.every = true,
                 "--number" => n.number = true,
+                "--one" => n.one = true,
                 "--watch" => n.watch = usize::try_from(value()).unwrap_or_else(|_| usage()),
                 "--cpu" => n.cpu = u32::try_from(value()).unwrap_or_else(|_| usage()),
                 _ if a.starts_with("--") => usage(),
@@ -199,6 +202,7 @@ mod linux {
         o.marks = if named.marks { 1_000_000 } else { 0 };
         o.frame = named.frame;
         o.number = named.number;
+        o.one = named.one;
         let fill = o.fill;
         let every = named.every;
         let stop = Arc::new(AtomicBool::new(false));
