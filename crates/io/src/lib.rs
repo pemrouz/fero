@@ -58,6 +58,12 @@
 //! Before H8, the hop's cuts (SHELL 2.8, "The hop's cuts, before H8"):
 //! - `split`: where a line call's time goes, a test's switch of `bare`.
 //!
+//! Step H8, the addon (SHELL 2.8, "As built at H8"):
+//! - `line`: the addon's safe half: one server for a Node process, its
+//!   settings, each line call's input read into a call, and the take room
+//!   kept for the process beside a read room; `room`'s asked length and
+//!   kept memory; the wake a function (`kthread::Wake`).
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
@@ -83,6 +89,8 @@ pub mod journal;
 pub mod kthread;
 #[cfg(target_os = "linux")]
 pub mod lease;
+#[cfg(target_os = "linux")]
+pub mod line;
 #[cfg(target_os = "linux")]
 pub mod link;
 #[cfg(target_os = "linux")]

@@ -1,0 +1,201 @@
+//! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): the
+//! settings read strictly, and one real server driven through `step` as
+//! the addon drives it, each call's input in SHAPES 10.1's bytes.
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use io::line::{Buf, Refusal, Settings, Shell, TAKE_ROOM};
+use wire::num::put_varint;
+use wire::value::{put_value, Value};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("io-line-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn port() -> String {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+fn settings(fields: Vec<(&str, Value)>) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_value(&mut b, &Value::Object(fields.into_iter().map(|(k, v)| (String::from(k), v)).collect()));
+    b
+}
+
+fn good(dir: &Path, host: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("project", text("shop")),
+        ("hosts", Value::Array(vec![text(host)])),
+        ("me", Value::Int(0)),
+        ("dir", text(dir.to_str().unwrap())),
+    ]
+}
+
+fn varint(n: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_varint(&mut b, n);
+    b
+}
+
+/// Call 8's open input: 1, the name, the empty object.
+fn open_input(name: &str) -> Vec<u8> {
+    let mut b = vec![1];
+    put_varint(&mut b, name.len() as u64);
+    b.extend_from_slice(name.as_bytes());
+    b.extend_from_slice(&[8, 0]);
+    b
+}
+
+/// SHAPES 10.3's items: each kind and body.
+fn items(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let kind = bytes[at];
+        let len = u32::from_le_bytes(bytes[at + 1..at + 5].try_into().unwrap()) as usize;
+        out.push((kind, bytes[at + 5..at + 5 + len].to_vec()));
+        at += 5 + len;
+    }
+    out
+}
+
+/// Call 4's rows: each kind and body.
+fn rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut r = wire::Reader::new(bytes);
+    let mut out = Vec::new();
+    while !r.is_done() {
+        let kind = r.u8().unwrap();
+        let len = r.varint().unwrap();
+        out.push((kind, r.take(len).unwrap().to_vec()));
+    }
+    out
+}
+
+#[test]
+fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
+    let dir = PathBuf::from("/srv/d");
+    let s = Settings::read(&settings(good(&dir, "127.0.0.1:1"))).unwrap();
+    assert_eq!(s, Settings { project: "shop".into(), hosts: vec!["127.0.0.1:1".into()], me: 0, dir });
+    let mut bad: Vec<Vec<u8>> = Vec::new();
+    let with = |k: &str, v: Value| {
+        let mut f = good(&PathBuf::from("/srv/d"), "127.0.0.1:1");
+        f.retain(|(n, _)| *n != k);
+        f.push((Box::leak(k.to_string().into_boxed_str()), v));
+        settings(f)
+    };
+    bad.push(with("me", Value::Int(1)));
+    bad.push(with("me", Value::Int(-1)));
+    bad.push(with("me", text("0")));
+    bad.push(with("hosts", Value::Array(vec![])));
+    bad.push(with("hosts", Value::Array(vec![Value::Int(1)])));
+    bad.push(with("project", Value::Null));
+    bad.push(with("dir", Value::Int(3)));
+    bad.push(with("listen", text("x")));
+    let mut short = good(&PathBuf::from("/srv/d"), "h");
+    short.pop();
+    bad.push(settings(short));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Array(vec![]));
+    bad.push(v);
+    let mut trailing = settings(good(&PathBuf::from("/srv/d"), "h"));
+    trailing.push(1);
+    bad.push(trailing);
+    for b in bad {
+        let r = Settings::read(&b).unwrap_err();
+        assert_eq!((r.name, r.code), ("config", 120), "{r}");
+    }
+}
+
+/// One server, driven as the addon drives it: an open, takes in place
+/// and into a buffer of the caller's own, call 4 until both groups lead, a
+/// read, the refusals before an input, and a stop that frees the dir.
+#[test]
+fn a_shell_opens_takes_reads_health_and_stops() {
+    let dir = scratch("one");
+    let host = port();
+    let wakes = Arc::new(AtomicU64::new(0));
+    let w = Arc::clone(&wakes);
+    let s = Settings::read(&settings(good(&dir, &host))).unwrap();
+    let mut shell = Shell::start(
+        s.clone(),
+        Box::new(move || {
+            w.fetch_add(1, Ordering::Relaxed);
+        }),
+    )
+    .unwrap();
+    let (ptr, len) = shell.take_room();
+    assert_eq!(len, TAKE_ROOM);
+    assert_eq!(shell.step(14, &open_input("orders"), Buf::None), Ok(1));
+    // Takes in place until kind 10 comes.
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut opened = false;
+    while !opened {
+        assert!(Instant::now() < end, "no kind 10 in 20 s");
+        let n = shell.step(11, &varint(TAKE_ROOM as u64), Buf::Room).unwrap();
+        opened = items(shell.taken(n)).iter().any(|i| i.0 == 10);
+        if !opened {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert_eq!(shell.take_room(), (ptr, len), "the take room stays where it is");
+    // Call 4 until both of `orders`' groups lead on this one voter.
+    let mut buf = vec![0u8; 4096];
+    loop {
+        assert!(Instant::now() < end, "no leader in 20 s");
+        let n = shell.step(16, &varint(4096), Buf::Own(&mut buf)).unwrap();
+        let r = rows(&buf[..usize::try_from(n).unwrap()]);
+        assert_eq!(r[0].0, 3, "the journal row first");
+        let groups: Vec<&Vec<u8>> = r.iter().filter(|x| x.0 == 1).map(|x| &x.1).collect();
+        assert_eq!(groups.len(), 2, "a row for each copy of `orders`");
+        if groups.iter().all(|g| g[18] == 1) {
+            // Its role, its term, then the leader it knows: itself, place 0, plus 1.
+            assert!(groups.iter().all(|g| g[19] >= 1 && g[20] == 1));
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    // A take into a buffer of the caller's own, copied out.
+    let mut own = vec![0u8; 512];
+    let n = shell.step(11, &varint(512), Buf::Own(&mut own)).unwrap();
+    assert!(n <= 512);
+    // Call 6's form 4, a count: none yet.
+    let mut read = [0xeeu8; 64];
+    let mut q = varint(1);
+    q.extend(varint(64));
+    q.push(4);
+    assert_eq!(shell.step(13, &q, Buf::Own(&mut read)), Ok(1));
+    assert_eq!(read[0], 0, "no row");
+    assert_eq!(read[1], 0xee, "nothing past the bytes filled");
+    // Refused before they are inputs.
+    let refused = |r: Result<u64, Refusal>| assert!(r.is_err(), "{r:?}");
+    refused(shell.step(15, &varint(64), Buf::Own(&mut [0u8; 64])));
+    refused(shell.step(3, &[0; 16], Buf::None));
+    refused(shell.step(11, &varint(64), Buf::None));
+    refused(shell.step(11, &varint(64), Buf::Own(&mut [0u8; 65])));
+    refused(shell.step(16, &varint(TAKE_ROOM as u64), Buf::Room));
+    refused(shell.step(14, &open_input("x\u{0}"), Buf::Own(&mut [0u8; 1])));
+    let mut after = varint(1);
+    after.push(0);
+    refused(shell.step(22, &after, Buf::None));
+    assert!(wakes.load(Ordering::Relaxed) > 0, "the kernel thread called the wake");
+    assert!(shell.stop(), "the lock released its own record");
+    // The dir is free again: a second life starts on it.
+    let again = Shell::start(s, Box::new(|| {})).unwrap();
+    assert!(again.first_chain() > 1, "boot read the first life's rows");
+    assert!(again.stop());
+    let _ = fs::remove_dir_all(&dir);
+}
