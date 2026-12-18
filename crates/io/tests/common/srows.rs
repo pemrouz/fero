@@ -40,6 +40,7 @@ use ::io::journal;
 use ::io::kthread::{Call, Loop};
 use ::io::links::{self, Close};
 use ::io::load::{self, Load};
+use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use wire::tape::{kind, Event};
 
@@ -87,13 +88,13 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
 }
 
 /// Turns until `what` holds or `ms` pass: whether it did.
-fn turn_until(s: &Server, buf: &mut Vec<u8>, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
+fn turn_until(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < end {
         // A turn only after a wake, as the page's main thread (SHELL 2.2,
         // "H6's review fixes").
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(buf, None);
+            let _ = s.turn(room, None);
         }
         if what(s) {
             return true;
@@ -129,12 +130,12 @@ pub fn member_opts(
 /// The stand-in main thread of every server in `servers` at once: each
 /// server that woke gets a turn, until `what` holds or `ms` pass. Whether
 /// it held.
-pub fn turn_all(servers: &[&Server], buf: &mut Vec<u8>, ms: u64, what: impl Fn() -> bool) -> bool {
+pub fn turn_all(servers: &[&Server], room: &mut Room, ms: u64, what: impl Fn() -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < end {
         for s in servers {
             if s.woke() {
-                let _ = s.turn(buf, None);
+                let _ = s.turn(room, None);
             }
         }
         if what() {
@@ -167,11 +168,11 @@ fn a_quiet_cluster_loses_no_member_link() -> Result<(), String> {
     for s in &servers {
         let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
     }
-    let mut buf = vec![0; 1 << 20];
+    let mut room = Room::new(1 << 20);
     let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
-    check!(turn_all(&servers, &mut buf, 30_000, || leads(servers[0]) && linked()), "server 0 leads, all linked");
+    check!(turn_all(&servers, &mut room, 30_000, || leads(servers[0]) && linked()), "server 0 leads, all linked");
     let (silent, dials) = silent_and_dials(&servers);
-    let _ = turn_all(&servers, &mut buf, 3_000, || false);
+    let _ = turn_all(&servers, &mut room, 3_000, || false);
     let (silent2, dials2) = silent_and_dials(&servers);
     check!(silent2 == silent, "{} links closed for silence in 3 s of quiet", silent2 - silent);
     check!(dials2 == dials, "{} dials in 3 s of quiet", dials2 - dials);
@@ -188,18 +189,18 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
-    let mut buf = vec![0; 64 << 20];
+    let mut room = Room::new(64 << 20);
     // The first life: the writes, in entries of many writes each.
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    check!(turn_until(&s, &mut buf, 10_000, leads), "the first life leads");
+    check!(turn_until(&s, &mut room, 10_000, leads), "the first life leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
     o.rows = 100_000;
     let stop = Arc::new(AtomicBool::new(false));
     let st = Arc::clone(&stop);
     let writer = thread::spawn(move || Load::new(o).run(WRITES, &st, true));
-    check!(turn_until(&s, &mut buf, 60_000, |_| writer.is_finished()), "the writes end");
+    check!(turn_until(&s, &mut room, 60_000, |_| writer.is_finished()), "the writes end");
     writer.join().unwrap()?;
     let applied = s.stats().applied[0].load(Ordering::Acquire);
     check!(s.stop(), "the first life stops cleanly");
@@ -225,7 +226,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let starter = FaultDisk::new(who_ns2(42), &world);
     let r = open_with(&starter, &dir);
     let still = stats.steps.load(Ordering::Acquire) == last;
-    let caught = turn_until(&s, &mut buf, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
+    let caught = turn_until(&s, &mut room, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
     drop(s);
     if let Ok((o, _)) = r {
         let _ = o.life.release();
@@ -283,10 +284,10 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
-    let mut buf = vec![0; 1 << 20];
+    let mut room = Room::new(1 << 20);
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    check!(turn_until(&s, &mut buf, 10_000, leads), "the server leads");
+    check!(turn_until(&s, &mut room, 10_000, leads), "the server leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0xfa17);
     o.window = 64;
     let stop = Arc::new(AtomicBool::new(false));
@@ -294,7 +295,7 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let writer = thread::spawn(move || Load::new(o).run(1 << 40, &st, false));
     // Writes go on until the tape writer has some of the tape.
     let tape = Arc::clone(s.tape_counts());
-    let wrote = turn_until(&s, &mut buf, 20_000, |_| tape.done.load(Ordering::Acquire) >= 4);
+    let wrote = turn_until(&s, &mut room, 20_000, |_| tape.done.load(Ordering::Acquire) >= 4);
     // The plant, with no turn after it: a call the kernel thread never
     // takes would never be answered.
     s.post(Call::Fresh { resource: 1_000 });

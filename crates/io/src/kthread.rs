@@ -55,6 +55,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::port::{Bell, PortBack, PortIn, PortOut};
 use crate::reader::{ReadAnswer, ReadAsk};
+use crate::room::Room;
 use crate::split::{Input, Split, StepTimes};
 use crate::tape::TapeEnd;
 use crate::Refused;
@@ -85,14 +86,16 @@ impl Loop {
 const LATE_NS: u64 = 10_000_000;
 
 /// A line call, owned, as the main thread hands it over (SHELL 2.2, "As
-/// built at H6"); SHAPES 10.1's call bytes are H8's. A buffer the call
-/// fills goes in and comes back in its answer.
+/// built at H6"); SHAPES 10.1's call bytes are H8's. A call that fills a
+/// buffer takes the main thread's [`Room`] and gives it back in its
+/// answer (SHELL 2.8, "The hop's cuts, before H8", cut 2); any other
+/// call's bytes come back too.
 #[derive(Debug)]
 pub enum Call {
     /// Call 1: a hand-in's bytes.
     HandIn(Vec<u8>),
-    /// Call 2: a take, into the buffer, whose length is its room.
-    Take(Vec<u8>),
+    /// Call 2: a take, into the room.
+    Take(Room),
     /// Call 3: a local link's message.
     Sub {
         /// The local link.
@@ -100,7 +103,7 @@ pub enum Call {
         /// The message.
         message: Vec<u8>,
     },
-    /// Call 6: a read into the buffer.
+    /// Call 6: a read into the room.
     Read {
         /// The resource's number.
         resource: u64,
@@ -108,8 +111,8 @@ pub enum Call {
         form: u8,
         /// Its operands.
         operands: Vec<u8>,
-        /// The buffer, whose length is its room.
-        buf: Vec<u8>,
+        /// The room.
+        room: Room,
     },
     /// Call 7: listening on or off.
     Listen {
@@ -139,13 +142,16 @@ pub enum Call {
     },
 }
 
-/// A line call's answer: what Node gave for it (`NodeOut.line`) and the
-/// call's own buffer back, filled when it was a take or a read.
+/// A line call's answer: what Node gave for it (`NodeOut.line`) and what
+/// the call lent: the room, filled from its first byte, for a take or a
+/// read, and any other call's own bytes.
 #[derive(Debug, Default)]
 pub struct Answer {
-    /// Node's word for the call.
+    /// Node's word for the call: for a take or a read, the bytes filled.
     pub line: u64,
-    /// The call's buffer.
+    /// A take's or a read's room, back.
+    pub room: Option<Room>,
+    /// Any other call's bytes, back.
     pub buf: Vec<u8>,
     /// The hop's split of the call (SHELL 2.8, "The hop's cuts"): all 0
     /// unless the split is on.
@@ -531,41 +537,41 @@ impl Run {
         let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
         let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
-        let buf = match call {
+        let (buf, room) = match call {
             Call::HandIn(bytes) => {
                 self.step(Input::Line, NodeIn::Line(LineCall::HandIn(&bytes)));
-                bytes
+                (bytes, None)
             }
-            Call::Take(mut buf) => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Take(&mut buf)));
-                buf
+            Call::Take(mut room) => {
+                self.step(Input::Line, NodeIn::Line(LineCall::Take(room.bytes_mut())));
+                (Vec::new(), Some(room))
             }
             Call::Sub { link, message } => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Sub { link, message: &message }));
-                message
+                (message, None)
             }
-            Call::Read { resource, form, operands, mut buf } => {
+            Call::Read { resource, form, operands, mut room } => {
                 self.step(
                     Input::Line,
-                    NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: &mut buf }),
+                    NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: room.bytes_mut() }),
                 );
-                buf
+                (operands, Some(room))
             }
             Call::Listen { resource, on, fields } => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Listen { resource, on, fields: &fields }));
-                fields
+                (fields, None)
             }
             Call::Open { name, options } => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Open { name: &name, options: &options }));
-                options
+                (options, None)
             }
             Call::Close { resource } => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Close { resource }));
-                Vec::new()
+                (Vec::new(), None)
             }
             Call::Fresh { resource } => {
                 self.step(Input::Line, NodeIn::Line(LineCall::Fresh { resource }));
-                Vec::new()
+                (Vec::new(), None)
             }
         };
         let line = self.out.line;
@@ -575,7 +581,7 @@ impl Run {
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
-            let _ = self.k.answered.give(Answer { line, buf, split });
+            let _ = self.k.answered.give(Answer { line, room, buf, split });
         }
         from.unpark();
         true

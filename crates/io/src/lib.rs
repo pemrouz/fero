@@ -96,6 +96,8 @@ pub mod port;
 #[cfg(target_os = "linux")]
 pub mod reader;
 #[cfg(target_os = "linux")]
+pub mod room;
+#[cfg(target_os = "linux")]
 pub mod segment;
 #[cfg(target_os = "linux")]
 pub mod server;

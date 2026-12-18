@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use ::io::disk::{Disk, RealDisk, SlowFlush};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
+use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Made;
 use ::io::timing::AskTimes;
@@ -82,12 +83,12 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 /// Turns after each wake until `what` holds, at most `ms`: whether it did.
 fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
-    let mut buf = vec![0; 64 << 10];
+    let mut room = Room::new(64 << 10);
     while Instant::now() < end {
         // A turn only after a wake, as the page's main thread (SHELL 2.2,
         // "H6's review fixes").
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut buf, None);
+            let _ = s.turn(&mut room, None);
         }
         if what(s) {
             return true;
@@ -221,6 +222,55 @@ fn answer_to_one(s: &mut TcpStream) -> Option<u8> {
             Ok(n) => inb.extend_from_slice(&buf[..n]),
         }
     }
+}
+
+/// The room (2.8, "The hop's cuts, before H8", cut 2): one room goes
+/// through a turn's takes, more takes and a read, its address and length
+/// the same each time, and each answer runs from its first byte: a take's
+/// whole items, a count's one number.
+#[test]
+fn one_room_goes_through_takes_and_a_read() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let resource = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] }).line;
+    let mut room = Room::new(64 << 10);
+    let (at, len) = (room.addr(), room.len());
+    let same = |r: &Room| (r.addr(), r.len()) == (at, len);
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(100, &sp, true));
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut items = 0;
+    while !(leads(&s) && writer.is_finished()) && Instant::now() < end {
+        if s.wait_wake(Duration::from_millis(5)) {
+            items += s.turn(&mut room, None).items;
+            assert!(same(&room), "a turn's takes keep the room");
+        }
+    }
+    writer.join().unwrap().unwrap();
+    assert!(items > 0, "the turns took items");
+    for _ in 0..3 {
+        let a = s.call(Call::Take(room));
+        room = a.room.expect("a take gives its room back");
+        assert!(same(&room), "a take keeps the room");
+        let b = room.filled(a.line);
+        let mut i = 0;
+        while i < b.len() {
+            i += 5 + usize::try_from(u32::from_le_bytes([b[i + 1], b[i + 2], b[i + 3], b[i + 4]])).unwrap();
+        }
+        assert_eq!(i, b.len(), "a take's items run whole from the room's first byte");
+    }
+    let a = s.call(Call::Read { resource, form: 4, operands: Vec::new(), room });
+    room = a.room.expect("a read gives its room back");
+    assert!(same(&room), "a read keeps the room");
+    let mut r = wire::Reader::new(room.filled(a.line));
+    let count = r.varint().expect("a count from the room's first byte");
+    assert!(r.is_done() && count > 0, "the count is the answer's one number: {count}");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
 }
 
 #[test]
@@ -441,7 +491,7 @@ fn a_send_whose_wake_comes_late_is_counted_a_block() {
     while st.blocks.load(Ordering::Acquire) == 0 && tries < 50 {
         tries += 1;
         thread::sleep(Duration::from_millis(7));
-        s.post_unwoken(Call::Take(vec![0; 64 << 10]));
+        s.post_unwoken(Call::Take(Room::new(64 << 10)));
         thread::sleep(Duration::from_millis(50));
         s.wake();
         let _ = s.answer();
@@ -468,7 +518,7 @@ fn a_late_wake_holds_up_no_send() {
         // Idle first, so the loop parks.
         thread::sleep(Duration::from_millis(20));
         let from = Instant::now();
-        s.post_unwoken(Call::Take(vec![0; 64 << 10]));
+        s.post_unwoken(Call::Take(Room::new(64 << 10)));
         let _ = s.answer();
         times.push(from.elapsed());
         s.wake();
@@ -540,11 +590,11 @@ fn the_stand_in_turns_only_on_a_wake() {
         let st = s.stats();
         let from = st.wakes.load(Ordering::Acquire);
         let end = Instant::now() + Duration::from_millis(ms);
-        let mut buf = vec![0; 64 << 10];
+        let mut room = Room::new(64 << 10);
         let (mut turns, mut most) = (0u64, 0u64);
         while Instant::now() < end {
             if s.wait_wake(Duration::from_millis(100)) {
-                let t = s.turn(&mut buf, None);
+                let t = s.turn(&mut room, None);
                 turns += 1;
                 most = most.max(t.takes + t.hands);
             }
@@ -944,11 +994,11 @@ fn a_line_call_waits_one_step_behind_inputs() {
     assert!(turn_until(&s, 10_000, |s| s.stats().asks.load(Ordering::Acquire) >= 1_000), "no flood");
     let before = st.call_wait.load(Ordering::Acquire);
     let asks = st.asks.load(Ordering::Acquire);
-    let mut buf = vec![0; 64 << 10];
+    let mut room = Room::new(64 << 10);
     let end = Instant::now() + Duration::from_secs(2);
     while Instant::now() < end {
         // A take: a line call that also keeps the main thread's items moving.
-        buf = s.call(Call::Take(std::mem::take(&mut buf))).buf;
+        room = s.call(Call::Take(room)).room.expect("a take gives its room back");
         thread::sleep(Duration::from_millis(1));
     }
     let waited = st.call_wait.load(Ordering::Acquire);
@@ -1013,7 +1063,7 @@ fn an_idle_wake_is_given_at_once() {
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
-    let mut buf = vec![0; 64 << 10];
+    let mut room = Room::new(64 << 10);
     for k in 0..3u64 {
         // Past the gap, so the call's own wake is never held.
         let _ = turn_until(&s, 600, |_| false);
@@ -1022,14 +1072,14 @@ fn an_idle_wake_is_given_at_once() {
         let end = Instant::now() + Duration::from_secs(5);
         let mut first = None;
         while first.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut buf, None).hands == 1 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).hands == 1 {
                 first = Some(Instant::now());
             }
         }
         let first = first.expect("the call's wake and its hand-in");
         let mut answered = None;
         while answered.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut buf, None).kinds & (1 << 9) != 0 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).kinds & (1 << 9) != 0 {
                 answered = Some(first.elapsed());
             }
         }
@@ -1071,9 +1121,9 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
         s
     };
     let mut servers: Vec<Server> = (0..3).map(start).collect();
-    let mut buf = vec![0; 1 << 20];
+    let mut room = Room::new(1 << 20);
     let all: Vec<&Server> = servers.iter().collect();
-    assert!(turn_all(&all, &mut buf, 30_000, || leads(all[0])), "server 0 leads both groups");
+    assert!(turn_all(&all, &mut room, 30_000, || leads(all[0])), "server 0 leads both groups");
     assert!(servers.pop().unwrap().stop(), "server 2 stops cleanly");
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 64;
@@ -1083,14 +1133,14 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     let sp = Arc::clone(&stop);
     let writer = thread::spawn(move || Load::new(o).run(4_096, &sp, true));
     let two: Vec<&Server> = servers.iter().collect();
-    assert!(turn_all(&two, &mut buf, 60_000, || writer.is_finished()), "load ends");
+    assert!(turn_all(&two, &mut room, 60_000, || writer.is_finished()), "load ends");
     writer.join().unwrap().unwrap();
     let st = Arc::clone(servers[0].stats());
     let commit = [st.commit[0].load(Ordering::Acquire), st.commit[1].load(Ordering::Acquire)];
     let backs = st.backs.load(Ordering::Acquire);
     servers.push(start(2));
     let all: Vec<&Server> = servers.iter().collect();
-    let caught = turn_all(&all, &mut buf, 30_000, || {
+    let caught = turn_all(&all, &mut room, 30_000, || {
         let s2 = all[2].stats();
         (0..2).all(|g| s2.commit[g].load(Ordering::Acquire) >= commit[g])
     });

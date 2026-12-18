@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
+use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, lease, links, tape};
@@ -91,12 +92,12 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
 /// Turns after each wake until `what` holds, at most `ms`: whether it did.
 fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
-    let mut buf = vec![0; 1 << 20];
+    let mut room = Room::new(1 << 20);
     while Instant::now() < end {
         // A turn only after a wake, as the page's main thread (SHELL 2.2,
         // "H6's review fixes").
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut buf, None);
+            let _ = s.turn(&mut room, None);
         }
         if what(s) {
             return true;

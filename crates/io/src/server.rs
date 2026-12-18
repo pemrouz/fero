@@ -44,6 +44,7 @@ use crate::links::{self, Links, Ups};
 use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
+use crate::room::Room;
 use crate::split::{Parts, StepTimes, Sums};
 use crate::tape::{self, Counts, Made, TapeWriter};
 use crate::timing::AskTimes;
@@ -449,15 +450,16 @@ impl Server {
     }
 
     /// The stand-in main thread's turn after a wake (SHELL 2.2, "As built
-    /// at H6"): takes into `buf`, whose length is the room, until a take
-    /// ends without kind 13, hands in one write for each call taken (kind
+    /// at H6"): takes into `room`, lent whole with each take and given
+    /// back (2.8, "The hop's cuts, before H8", cut 2), until a take ends
+    /// without kind 13, hands in one write for each call taken (kind
     /// 2), as its handler's end, and drops every other item. With `hop`,
     /// each call is timed from its post to its answer (2.8).
     ///
     /// # Panics
     /// When the kernel thread has stopped, or a take does not read as
     /// SHAPES 10.3's items.
-    pub fn turn(&self, buf: &mut Vec<u8>, mut hop: Option<&mut Hop>) -> Turn {
+    pub fn turn(&self, room: &mut Room, mut hop: Option<&mut Hop>) -> Turn {
         let mut t = Turn::default();
         let mut timed = |s: &Server, call: Call, hand: bool| match hop.as_deref_mut() {
             None => s.call(call),
@@ -483,9 +485,10 @@ impl Server {
             }
         };
         loop {
-            let a = timed(self, Call::Take(std::mem::take(buf)), false);
-            *buf = a.buf;
-            let n = usize::try_from(a.line).expect("io: a take's length");
+            let a = timed(self, Call::Take(std::mem::take(room)), false);
+            *room = a.room.expect("io: a take's answer gives its room back");
+            let buf = room.filled(a.line);
+            let n = buf.len();
             t.takes += 1;
             let mut hands = Vec::new();
             let mut more = false;

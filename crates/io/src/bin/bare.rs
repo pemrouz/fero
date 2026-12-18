@@ -85,6 +85,7 @@ mod linux {
     use ::io::clock;
     use ::io::disk::{Disk, RealDisk, SlowFlush};
     use ::io::kthread::{Call, Loop};
+    use ::io::room::Room;
     use ::io::server::{self, Hop, Opts, Server};
     use ::io::split::{self, Sums};
     use ::io::timing::AskTimes;
@@ -240,7 +241,7 @@ mod linux {
         // A take's room: 64 MiB, not the main thread's 1 MiB (server/main.ts),
         // since a reopen's restore of some 30,000 entries makes one notices
         // item past 1 MiB, which Node refuses as the caller's fault.
-        let mut buf = vec![0; 64 << 20];
+        let mut room = Room::new(64 << 20);
         let mut timed = hop.then(|| Hop { split: split.then(Box::default), ..Hop::default() });
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
@@ -268,7 +269,7 @@ mod linux {
                 s.stats().plant.store(true, Ordering::Release);
             }
             if woke {
-                let _ = s.turn(&mut buf, timed.as_mut());
+                let _ = s.turn(&mut room, timed.as_mut());
             }
             let st = s.stats();
             for (g, was) in leads.iter_mut().enumerate() {
