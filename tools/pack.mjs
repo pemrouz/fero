@@ -17,7 +17,8 @@
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
 // (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
 // by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
-// path, and code that loads by any other road (require, import.meta.resolve, dlopen) stops the
+// path or a literal `node:` built-in (client/src/world.ts loads Node's half so, only on Node;
+// spec/SHELL.md 2.12, "As built at H9", pick 3), and code that loads by any other road (require, import.meta.resolve, dlopen) stops the
 // build, but `dlopen` in server/line.js, the addon's loader (spec/SHELL.md 2.8, "As built at H8",
 // pick 10), the one place allowed.
 //
@@ -85,9 +86,9 @@ const scratchDir = (prefix) => {
   return d
 }
 
-/** A module's specifiers: the static ones by V8's parser, the dynamic ones only as literal paths. */
+/** A module's specifiers: the static ones by V8's parser, the dynamic ones only as literal paths or `node:` built-ins. */
 const DYNAMIC_ANY = /\bimport\s*\(/g
-const DYNAMIC = /\bimport\s*\(\s*(['"])(\.\.?\/[^'"\n]+)\1\s*\)/g
+const DYNAMIC = /\bimport\s*\(\s*(['"])(\.\.?\/[^'"\n]+|node:[a-z_]+(?:\/[a-z_]+)*)\1\s*\)/g
 const OTHER_ROAD = /\brequire\s*\(|\bcreateRequire\b|\bimport\.meta\.resolve\b|\bdlopen\b/
 /** The addon's loader, the one module that may name `dlopen`, and the roads still closed there. */
 const LOADER = 'server/line.js'
@@ -101,7 +102,7 @@ function specifiers (js, rel) {
   }
   const fixed = mod.moduleRequests?.map(r => r.specifier) ?? mod.dependencySpecifiers
   const dynamic = [...js.matchAll(DYNAMIC)].map(m => m[2])
-  if (dynamic.length !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path`)
+  if (dynamic.length !== [...js.matchAll(DYNAMIC_ANY)].length) fail(`${rel} has a dynamic import that is not a literal relative path or node: built-in`)
   const road = rel.replace(/\.ts$/, '.js') === LOADER ? LOADER_ROAD : OTHER_ROAD
   if (road.test(js)) fail(`${rel} loads code by a road the gates cannot read (${road.exec(js)[0]})`)
   return [...fixed, ...dynamic]
@@ -302,6 +303,9 @@ function selftest () {
     ['import() with options', "export const f = () => import('evildyn', { with: {} })", 'not a literal relative path'],
     ['import() of a template', 'export const f = () => import(`eviltpl`)', 'not a literal relative path'],
     ['import() of a name', 'export const f = (n) => import(n)', 'not a literal relative path'],
+    ['import() of a bare name', "export const f = () => import('evilbare')", 'not a literal relative path'],
+    ['import() of a made node: name', "export const f = (n) => import('node:' + n)", 'not a literal relative path'],
+    ['import() of a node: built-in', "export const f = () => import('node:fs')", 'ok'],
     ['createRequire', "export const f = () => createRequire(import.meta.url)('evilreq')", 'by a road'],
     ['import.meta.resolve', "export const f = () => import.meta.resolve('x')", 'by a road'],
     ['dlopen outside the loader', "export const f = (m: object) => process.dlopen(m, 'x')", 'cannot read (dlopen)'],
