@@ -697,6 +697,21 @@ PK2's medians: as built 2.898, 3.905 and 5.296 at the base against 3.043, 3.901 
 - **PK3 and PK4 read it too**, since a field write's judge and a follower's apply from bytes each hash a key once a record: PK3 2.289 to 2.407 at the base, both ways, against 2.380 to 2.516 keyed, over its bar of 2.437 in three of six keyed runs and none of the base's; PK4 4.240 to 4.430 against 4.292 to 4.452, over its bar of 4.278 in six of six keyed runs and two of six at the base. Findings for the owner's laptop, as PK4's and PK6's misses are (V5-48); nothing is loosened.
 - **The spread lines are even for every shape** (below, "Counted readings"): no table is empty for any shape at 10,000 or a million keys, the big-endian counters among them, and the fullest table holds at most 1.26 times its share at 10,000 keys and 1.03 at a million.
 
+## The cuts at HK (provisional, V5-41)
+
+DESIGN 5.6, "The cuts at HK" names two cuts, both stacks of small parts aimed at one writer, each judged by 5.6's rule, (a) to (d), on five kept runs of the cut and five of its base, in turn, each way. Its verdicts are in 5.6, "Read at HK's cuts". PK1 low to high and **the median**, then the kernel's whole step, the median in ns a record:
+
+**Cut H1** (fewer instructions on the read and the notes; the base `202944c0`, whose code is `40182af3`'s, the cut `3d7d531e`; 2026-12-18 14:01 to 15:05 UTC; `hk-h1-base-1.txt` to `-5.txt`, `hk-h1-cut-1.txt` to `-5.txt`, and the same with `-lto-`). Not kept: (b) failed at one writer, both ways.
+
+| way | side | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| as built | base | 2.361 to 2.563, **2.453**; 541.1 | 3.367 to 3.445, **3.412**; 760.9 | 4.048 to 4.415, **4.206**; 953.9 |
+| as built | cut | 2.212 to 2.397, **2.341**; 581.1 | 3.152 to 3.293, **3.235**; 788.1 | 3.822 to 4.114, **3.977**; 884.7 |
+| link-time | base | 2.398 to 2.504, **2.425**; 486.6 | 3.320 to 3.707, **3.378**; 684.8 | 4.145 to 4.466, **4.252**; 875.4 |
+| link-time | cut | 2.318 to 2.499, **2.385**; 500.1 | 3.160 to 3.645, **3.437**; 735.2 | 3.777 to 4.544, **4.269**; 899.3 |
+
+PK2's medians: as built 3.007, 4.049 and 5.435 at the base against 2.861, 3.864 and 4.985 with the cut; with link-time optimisation 3.071, 4.157 and 5.477 against 3.074, 4.022 and 5.380. Counted at one writer as built, the cut's step is 4,309.0 instructions a record against the base's 4,783.4, the last-level misses the same (3.754). Best's own step read slower in the cut's runs as built (median 228.4 ns against 221.3), so PK1 fell where the kernel's step in ns did not.
+
 ## PK2 to PK6's frames since step B10
 
 Step B10 sets the rest of DESIGN 5.6's timed pins, each frame run after PK1's, its stores dropped before the next is made. How each is read, and how PK3 to PK6 are pinned, was written in DESIGN 5.6 before any of these frames ran.
@@ -819,4 +834,5 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `results/callgrind-hk-start.txt`: callgrind's counts at step HK's start, each part of each side's step by the calls between its clock reads, at 1, 8 and 64 writers, and the functions with the most instructions.
 - `results/hk-guard-base-1.txt` to `-3.txt`, `hk-guard-keyed-1.txt` to `-3.txt`, and the same with `-lto-`: the keyed hash's cost at HK, its base `51ec862e` and the guard `40182af3` in turn, as built and with link-time optimisation.
 - `results/callgrind-hk-guard.txt`: callgrind's counts of the step with the keyed hash, made as `callgrind-hk-start.txt`'s.
+- `results/hk-h1-base-1.txt` to `-5.txt`, `hk-h1-cut-1.txt` to `-5.txt`, and the same with `-lto-`: cut H1's kept runs and its base's, in turn, as built and with link-time optimisation.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
