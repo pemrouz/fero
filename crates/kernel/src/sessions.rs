@@ -180,12 +180,14 @@ impl Node {
 
     /// Call 8 closed resource `number`: `#sessions`' tables and the removes
     /// out go with it. The sessions lapsed stay: the groups were fed them.
+    /// So do the writer's numbers (spec/SHELL.md 7.5, as built at H8): its
+    /// stream is the life's, and a number from 1 again in a slot would be
+    /// answered as a repeat with no record.
     pub(crate) fn sessions_closed(&mut self, number: u64) {
         if self.sessions.is(number) {
             let s = &mut self.sessions;
             s.resource = None;
             s.groups = [Leases::default(), Leases::default()];
-            s.nums.clear();
             s.out.clear();
         }
     }

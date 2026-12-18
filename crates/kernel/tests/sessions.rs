@@ -660,3 +660,40 @@ fn n15_presence_rows_3_off_bites() {
 fn n16_writer_time_6_off_bites() {
     bites("writer-time.6", "a_lease_lapses_once_past_its_end_and_not_before");
 }
+
+/// `#sessions` closed and opened again in one life (spec/SHELL.md 7.5, as
+/// built at H8; server/DESIGN.md 7.2): the close keeps the lapse writer's
+/// numbers, so its next remove in a slot is numbered past its last, never
+/// again from 1, which the group's stream table, restored from the log,
+/// would answer as a repeat with no record.
+#[test]
+fn a_close_of_sessions_keeps_the_writer_s_numbers() {
+    let mut t = T::new(7);
+    t.gain(SESSIONS, 0, 1);
+    let s = session(0, 1);
+    t.register(s, 0);
+    t.tick(2 + SESSION_MS);
+    assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 1)]);
+    t.commit(SESSIONS, 0);
+    t.tick(3_000);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    // Opened again, its copy applies its log again, as a restore gives it,
+    // then leads.
+    assert_eq!(t.open(SESSIONS), 3);
+    t.logs.remove(&(resource_id("shop", SESSIONS), 0));
+    let log: Vec<Vec<u8>> = t.entries.iter().filter(|e| e.0 == SESSIONS && e.1 == 0).map(|e| e.2.clone()).collect();
+    for b in &log {
+        t.follow(SESSIONS, 0, b);
+    }
+    let term = 2;
+    t.logs.entry((resource_id("shop", SESSIONS), 0)).or_default().1 = term;
+    t.fact(SESSIONS, 0, Fact::Gained { term, tail: &[], first: 0 });
+    // The session renews, its second write in its slot.
+    let k = key(s);
+    let ask = t.send(&set(SESSIONS, &[&k], s, 2));
+    t.commit(SESSIONS, 0);
+    assert_eq!(t.said(), [(ask, DONE)]);
+    t.tick(3_001 + SESSION_MS);
+    assert_eq!(t.proposed(SESSIONS, 0), [lapse(7, s, 2)], "the writer's next number in the slot");
+    t.done();
+}
