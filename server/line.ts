@@ -110,7 +110,7 @@ export interface Settings {
 }
 
 /** The addon's four functions (crates/node). */
-interface Addon {
+export interface Addon {
   start(settings: Uint8Array, wake: () => void): void
   step: LineStep
   /** The take room's one view, the first time the process asks; null after, or when V8 refuses it. */
@@ -130,17 +130,42 @@ const addonFile = (): string => {
   return fileURLToPath(new URL('../target/release/libfero_node.so', import.meta.url))
 }
 
+/** What the loader reads (pick 10): where this process runs, and how it loads a file of native code. */
+export interface Host {
+  readonly platform: string
+  readonly arch: string
+  readonly open: (file: string) => Addon
+}
+
+/** Node's own: this process's platform and processor, and process.dlopen. */
+const native: Host = {
+  platform: process.platform,
+  arch: process.arch,
+  open: (file) => {
+    const m = { exports: {} as Addon }
+    process.dlopen(m, file)
+    return m.exports
+  },
+}
+
+let host: Host = native
+
+/**
+ * The loader's seam, for a test alone (spec/SHELL.md 2.8, "H8's review fixes", plant K): what it
+ * gives takes the place of Node's own, key by key, until hostSeam(null) gives Node's own back. A
+ * test's addon is never kept, so each start opens it again.
+ */
+export const hostSeam = (h: Partial<Host> | null): void => { host = h === null ? native : { ...native, ...h } }
+
 let addon: Addon | null = null
 
-/** The addon, loaded once. Off Linux x64 a server cannot run here: refused before any load. */
+/** The addon, loaded once. Off Linux x64 a server cannot run here: refused before any load, at every start. */
 const load = (): Addon => {
-  if (addon !== null) return addon
-  if (process.platform !== 'linux' || process.arch !== 'x64') {
-    throw refused('no-server-here', '', { detail: `a server on ${process.platform} ${process.arch}`, hint: 'Run the server on Linux x64; a client runs anywhere.' })
+  if (host.platform !== 'linux' || host.arch !== 'x64') {
+    throw refused('no-server-here', '', { detail: `a server on ${host.platform} ${host.arch}`, hint: 'Run the server on Linux x64; a client runs anywhere.' })
   }
-  const m = { exports: {} as Addon }
-  process.dlopen(m, addonFile())
-  addon = m.exports
+  if (host !== native) return host.open(addonFile())
+  if (addon === null) addon = native.open(addonFile())
   return addon
 }
 
@@ -149,11 +174,11 @@ let live: { addon: Addon, room: Uint8Array | null } | null = null
 
 /**
  * The take room's view, once the addon gave it (pick 4; spec/SHELL.md 2.8, "H8's review fixes",
- * fix 1): the room is one for the process and the addon gives its view once, so it is kept here
- * across this module's stops and starts. Undefined before it is asked; null when the addon gave
- * none (V8 refused it, or another of the process's Node environments has it).
+ * fix 1), by addon: the room is one for the process and the addon gives its view once, so it is
+ * kept here across this module's stops and starts. None before it is asked; null when the addon
+ * gave none (V8 refused it, or another of the process's Node environments has it).
  */
-let view: Uint8Array | null | undefined
+const views = new WeakMap<Addon, Uint8Array | null>()
 
 /**
  * Starts this process's server and puts the line over the addon in place (pick 11): the
@@ -168,9 +193,11 @@ export const startLine = (settings: Settings, wake: () => void): void => {
   const w = new Writer()
   putValue(w, { project: settings.project, hosts: [...settings.hosts], me: settings.me, dir: settings.dir })
   a.start(w.copy(), wake)
+  let view = views.get(a)
   if (view === undefined) {
     const ab = a.room()
     view = ab === null ? null : new Uint8Array(ab)
+    views.set(a, view)
   }
   live = { addon: a, room: view }
   installed = lineOver(a.step)
