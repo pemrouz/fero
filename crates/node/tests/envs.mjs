@@ -66,7 +66,7 @@ say('the worker ended, and its server with it')
 
 // 5. The main thread's own server on the same dir, with no take room: every take copied.
 startShell(settings)
-assert.equal(lineRoom(), null, 'the worker had the room\'s one view')
+assert.ok(lineRoom() === null, 'the worker had the room\'s one view')
 const orders = await fero('orders', { server: true })
 const sets = []
 const obj = {}

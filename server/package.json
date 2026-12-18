@@ -5,6 +5,6 @@
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "node --test --experimental-strip-types '**/*.test.ts'"
+    "test": "node --test --test-timeout=300000 --experimental-strip-types '**/*.test.ts'"
   }
 }

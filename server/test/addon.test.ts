@@ -6,8 +6,10 @@
 // process's Node environments ("H8's review fixes", fix 1).
 //
 // The addon is the repo's release build, built here by cargo unless FERO_ADDON names one. Node
-// gives a process one addon server, so the tests run in order, in this one file.
-import { test } from 'node:test'
+// gives a process one addon server, so the tests run in order, in this one file. Each test has a
+// time limit and an `after` hook stops a shell left running, so a hang fails its test and the file
+// still ends (H8's review, plants D and G); the server suite adds a limit on the whole file.
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -84,18 +86,38 @@ const watch = (h: ServerOpened): unknown[] => {
 let settings: Settings
 let m: Main
 
-test('outside a world the addon starts one server; its take room is one external buffer (risk 9)', async () => {
+/** Each test's time limit, in ms: a hang fails its test. */
+const LIMIT = { timeout: 60_000 }
+
+after(() => {
+  // A test that failed or timed out may leave the shell running; stopped, so the file ends.
+  try { stopShell() } catch { /* none runs */ }
+})
+
+/** Whether this Node's V8 runs its memory sandbox, which refuses an external buffer (7.1, risk 9). */
+const sandbox = Number((process.config.variables as Record<string, unknown>)['v8_enable_sandbox'] ?? 0) !== 0
+
+test('outside a world the addon starts one server; its take room is one external buffer (risk 9)', LIMIT, async () => {
   settings = { project: 'shop', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: path.join(scratch, 'one') }
   fs.mkdirSync(settings.dir)
   m = startShell(settings)
   assert.throws(() => startShell(settings), /already started/)
   assert.throws(() => startLine(settings, () => {}), /already installed/)
   const room = lineRoom()
-  // On this box's Node 22, V8's sandbox is off and the external buffer is made: takes are in place.
-  assert.ok(room !== null, 'V8 refused the external buffer')
-  assert.equal(room.length, TAKE_ROOM)
-  assert.ok(room.buffer instanceof ArrayBuffer)
-  assert.equal(room.buffer.byteLength, TAKE_ROOM)
+  if (sandbox) {
+    // V8 refuses the external buffer: every take is copied (the worker row below runs a whole
+    // shell so).
+    assert.ok(room === null, 'a Node with V8\'s sandbox on gives no take room')
+  } else {
+    // On this box's Node 22, V8's sandbox is off and the external buffer is made: takes are in place.
+    assert.ok(room !== null, 'V8 refused the external buffer with its sandbox off')
+    assert.equal(room.length, TAKE_ROOM)
+    assert.ok(room.buffer instanceof ArrayBuffer)
+    assert.equal(room.buffer.byteLength, TAKE_ROOM)
+    // A view over part of the take room is refused, through the addon (H8's review, plant A).
+    assert.throws(() => line().take(room.subarray(1)), /a buffer over part of the take room/)
+    assert.throws(() => line().take(room.subarray(0, 64)), /a buffer over part of the take room/)
+  }
   // `#sessions`, opened at the start: both its groups led by this one host, in term 1 or later.
   await until('#sessions led', () => { const g = health().groups; return g.length === 2 && g.every((x) => x.role === 1 && x.leader === 1) })
   const h = health()
@@ -106,7 +128,7 @@ test('outside a world the addon starts one server; its take room is one external
   assert.throws(() => line().health(new Uint8Array(new SharedArrayBuffer(64))), /a Uint8Array over a SharedArrayBuffer/)
 })
 
-test('a server\'s open by fero outside a world, an own write and a read through data, all over the addon', async () => {
+test('a server\'s open by fero outside a world, an own write and a read through data, all over the addon', LIMIT, async () => {
   const orders = await fero('orders', { server: true }) as ServerOpened
   assert.equal(orders.name, 'orders')
   await until('orders led', () => health().groups.filter((g) => g.role === 1).length === 4)
@@ -120,7 +142,7 @@ test('a server\'s open by fero outside a world, an own write and a read through 
   await orders.destroy()
 })
 
-test('a close made between turns reaches the line: the next take and a health read show it gone', async () => {
+test('a close made between turns reaches the line: the next take and a health read show it gone', LIMIT, async () => {
   const totals = await fero('totals', { server: true }) as ServerOpened
   await until('totals led', () => health().groups.filter((g) => g.role === 1).length === 4)
   const before = health().groups.map((g) => g.id)
@@ -136,27 +158,31 @@ test('a close made between turns reaches the line: the next take and a health re
   await again.destroy()
 })
 
-test('a stop, and a start again on the same dir: the rows come back from the journal', async () => {
+test('a stop, and a start again on the same dir: the rows come back from the journal, in the same take room', LIMIT, async () => {
+  const first = lineRoom()
   stopShell()
   assert.throws(() => line(), /no line is installed/)
   assert.throws(() => stopShell(), /no shell runs/)
   assert.throws(() => stopLine(), /no live server runs/)
   assert.equal(lineRoom(), null)
   m = startShell(settings)
+  // The take room is one for the process, and its view is kept across starts (fix 2; fix 1).
+  // Held by `===`, not assert.equal: that one's failure would print a diff of 1 MiB of bytes.
+  assert.ok(lineRoom() === first, 'the same view of the same take room')
   const orders = await fero('orders', { server: true }) as ServerOpened
   const sets = watch(orders)
   await until('the rows read again', () => JSON.stringify(sets.at(-1)) === JSON.stringify({ k1: { qty: 2 }, k2: { qty: 5 } }))
   stopShell()
 })
 
-test('a start the addon refuses throws its SHAPES 11.7 name, and leaves no line', async () => {
+test('a start the addon refuses throws its SHAPES 11.7 name, and leaves no line', LIMIT, async () => {
   const bad = { ...settings, me: 3 }
   assert.throws(() => startShell(bad), (e: unknown) => e instanceof Error && (e as { code?: string }).code === 'config' && /me 3, not a place among 1 hosts/.test(e.message))
   assert.throws(() => line(), /no line is installed/)
   assert.equal(lineRoom(), null)
 })
 
-test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied (H8\'s review, fix 1)', async () => {
+test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied (H8\'s review, fix 1)', LIMIT, async () => {
   // In a child process (crates/node/tests/envs.mjs), so a crash fails this row and not the suite.
   const dir = path.join(scratch, 'envs')
   fs.mkdirSync(dir)
