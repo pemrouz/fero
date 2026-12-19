@@ -196,8 +196,11 @@ env_txt() {
     echo "redis: $(redis-server --version)"
     echo "python: $(python3 --version)"
     echo "SP: $SP on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
+    # The clock (5.5, the clock): its source, and whether the distribution's own time service runs.
+    echo "clock: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2> /dev/null || echo unknown);" \
+      "systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null || true)"
   } >> "$OUT/env.txt" 2>&1
-  tail -n 25 "$OUT/env.txt" >&2
+  tail -n 26 "$OUT/env.txt" >&2
 }
 
 # The floors (5.5 part 1 item 1): all nine runs in one sitting, so a stop starts them over.

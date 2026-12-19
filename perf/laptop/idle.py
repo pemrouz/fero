@@ -11,6 +11,12 @@
   idle.py log-stop <step>      stop it
   idle.py selftest             the parsing and the rules, on made-up samples
 
+The clock is checked too: WSL2's steady and wall clocks against its raw counter, which no time
+service adjusts, over each full check and over each step's whole span (log-start to log-stop).
+Either off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step at once
+with "the clock is off", exit 75: a time service that speeds or steps the clock makes every time
+a run takes wrong (spec/SHELL.md 5.5, "Part 1 as built", the clock).
+
 Exit 0 when idle. When the wait runs out it writes $LAP_OUT/stopped (why, and the samples) and
 exits 75, so the step stops and part 1 can be started again. Every check adds one line to
 $LAP_OUT/idle.jsonl. Nothing goes to stdout: P4's runs write their readings there.
@@ -26,6 +32,8 @@ WIN_MAX = 10.0          # Windows's processor time, % over each 5 s sample
 SAMPLES = 12            # 12 x 5 s = 60 s
 EVERY = 5               # seconds between samples
 WAIT = 600              # at most ten minutes
+CLOCK_MAX = 0.001       # the steady and wall clocks against the raw counter: 0.1 % of the span,
+CLOCK_FLOOR = 0.1       # or 0.1 s when that is more
 COUNTER = os.environ.get('WIN_COUNTER', r'\Processor(_Total)\% Processor Time')
 CLOUD = os.environ.get('CLOUD') == '1'
 OUT = os.environ.get('LAP_OUT', '')
@@ -80,15 +88,47 @@ def record(line):
             f.write(json.dumps(line) + '\n')
 
 
-def stop(line, why):
+def stop(line, why, head='not idle'):
     line['idle'] = False
     line['why'] = why
     record(line)
     if OUT:
-        with open(os.path.join(OUT, 'stopped'), 'w') as f:
-            f.write('not idle at step %s: %s\n%s\n' % (STEP, why, json.dumps(line)))
+        # A second stop on the way out (a logger stopped by the cleanup) adds to the first's reason.
+        with open(os.path.join(OUT, 'stopped'), 'a') as f:
+            f.write('%s at step %s: %s\n%s\n' % (head, line.get('step', STEP), why, json.dumps(line)))
     err('stopped: %s (waited %d s); start part 1 again once that is put right' % (why, line.get('waited_s', 0)))
     sys.exit(75)
+
+
+def clocks():
+    """The raw counter, the steady clock and the wall clock, read together, in seconds."""
+    return [time.clock_gettime(time.CLOCK_MONOTONIC_RAW), time.clock_gettime(time.CLOCK_MONOTONIC),
+            time.clock_gettime(time.CLOCK_REALTIME)]
+
+
+def clock_off(a, b):
+    """Between two readings: the raw counter's span, and how far the steady and the wall clocks
+    moved past it (negative: behind it), in seconds."""
+    span = b[0] - a[0]
+    return {'span_s': round(span, 3), 'steady_off_s': round((b[1] - a[1]) - span, 4),
+            'wall_off_s': round((b[2] - a[2]) - span, 4)}
+
+
+def clock_bad(off):
+    room = max(CLOCK_MAX * off['span_s'], CLOCK_FLOOR)
+    return abs(off['steady_off_s']) > room or abs(off['wall_off_s']) > room
+
+
+def clock_check(line, a):
+    """Record the clock since reading a in the line, and stop if it is off."""
+    off = clock_off(a, clocks())
+    line['clock'] = off
+    if clock_bad(off):
+        stop(line, 'over %.1f s the steady clock moved %+.3f s and the wall clock %+.3f s '
+             'past the raw counter, against at most %.1f s; nothing this step timed can be read, so put the '
+             'clock right (a time service in the distribution?) and start the part again'
+             % (off['span_s'], off['steady_off_s'], off['wall_off_s'], max(CLOCK_MAX * off['span_s'], CLOCK_FLOOR)),
+             head='the clock is off')
 
 
 def judge_full(samples):
@@ -155,6 +195,7 @@ def window(deadline, line):
 
 
 def full():
+    c0 = clocks()
     t0 = time.time()
     deadline = t0 + WAIT
     line = {'check': 'full', 'step': STEP, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'cloud': CLOUD}
@@ -184,6 +225,7 @@ def full():
             samples = window(deadline, line)
     line['waited_s'] = round(time.time() - t0)
     line['samples'] = samples[-SAMPLES:]
+    clock_check(line, c0)
     if judge_full(samples) < SAMPLES:
         stop(line, 'ten minutes without 60 s of WSL2 load under %.1f and Windows under %d %%' % (LOAD_MAX, WIN_MAX))
     line['idle'] = True
@@ -229,10 +271,16 @@ def quick():
     record(line)
 
 
+def clock_path(step):
+    return os.path.join(OUT, 'wincpu', step + '.clock')
+
+
 def log_start(step):
+    os.makedirs(os.path.join(OUT, 'wincpu'), exist_ok=True)
+    with open(clock_path(step), 'w') as f:   # the step's span starts here, on the cloud too
+        json.dump(clocks(), f)
     if CLOUD:
         return
-    os.makedirs(os.path.join(OUT, 'wincpu'), exist_ok=True)
     f = open(log_path(step), 'w')     # a step started again logs afresh
     # Bounded, so a logger the stop cannot reach ends by itself: six hours at 5 s.
     p = subprocess.Popen(['typeperf.exe', COUNTER, '-si', str(EVERY), '-sc', '4320'],
@@ -249,15 +297,26 @@ def log_start(step):
 
 
 def log_stop(step):
-    if CLOUD:
-        return
     pidf = log_path(step)[:-4] + '.pid'
-    if os.path.exists(pidf):
+    if not CLOUD and os.path.exists(pidf):
         try:
             os.kill(int(open(pidf).read()), 15)
         except (ProcessLookupError, ValueError):
             pass
         os.remove(pidf)
+    # The step's whole span, read against the raw counter: a step on a clock that was off is not done.
+    cf = clock_path(step)
+    if os.path.exists(cf):
+        try:
+            a = json.load(open(cf))
+        except ValueError:
+            a = None
+        os.remove(cf)
+        if a:
+            line = {'check': 'clock', 'step': step, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'cloud': CLOUD}
+            clock_check(line, a)
+            line['idle'] = True
+            record(line)
 
 
 def selftest():
@@ -280,6 +339,18 @@ def selftest():
     assert not power_ok('Offline', 1) and not power_ok('Unknown', 1) and not power_ok('Offline', 0) and not power_ok('', -1)
     assert not bursty([5.0, 10.1, 15.0, 20.2]) and not bursty([5.0])
     assert bursty([5.0, 10.0, 10.1]), 'two samples 0.1 s apart were held back'
+    z = [0.0, 100.0, 1000.0]
+    at = lambda raw, steady, wall: [raw, 100.0 + steady, 1000.0 + wall]
+    assert clock_off(z, at(60, 60, 60)) == {'span_s': 60, 'steady_off_s': 0, 'wall_off_s': 0}
+    assert not clock_bad(clock_off(z, at(60, 60.03, 60.03))), 'a time service\'s own slew, 0.05 %, is not off'
+    assert clock_bad(clock_off(z, at(60, 66, 66))), 'the first sitting\'s clock, 10 % fast'
+    assert clock_bad(clock_off(z, at(60, 60.01, 57.5))), 'a wall clock stepped back 2.5 s'
+    assert clock_bad(clock_off(z, at(60, 59.8, 60))), 'a steady clock 0.2 s slow'
+    assert not clock_bad(clock_off(z, at(2, 2.08, 1.95))), 'under 0.1 s on a short span'
+    assert clock_bad(clock_off(z, at(1000, 1001.2, 1000))) and not clock_bad(clock_off(z, at(1000, 1000.9, 999.1)))
+    a = clocks()
+    time.sleep(0.2)
+    assert not clock_bad(clock_off(a, clocks())), 'this box\'s own clock, read twice'
     print('ok idle selftest')
 
 

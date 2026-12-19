@@ -33,6 +33,8 @@ sh ~/fero/perf/laptop/run.sh part2
 
 If `part1` or `part2` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done. To run a step again from the start, remove its mark first, for example `rm ~/fero-laptop/sheet/done/floors`.
 
+If a step stops with "the clock is off", WSL2's clock is running fast or being stepped, and nothing that step timed can be read. The script reads its steady and wall clocks against the raw counter no time service adjusts, over each quiet-minute check and over each step. A step stops when either clock is more than 0.1 % (or 0.1 s) off. On the first sitting the clock ran up to 10 % fast. The likely cause was the Ubuntu's own time service pulling one way while WSL pulled the other. See `systemctl is-active systemd-timesyncd`, and `env.txt`'s `clock:` line. Put the clock right before you start the part again.
+
 ## Sending the sheet back
 
 At its end each part writes `~/fero-laptop/sheet/sheet.md` and packs the whole results folder as `~/fero-laptop/sheet-<date>.tar.gz`. To put a copy on the Windows side as well, pack it again with a folder named:

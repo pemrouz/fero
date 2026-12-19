@@ -398,6 +398,14 @@ def main(d):
     for r in notidle:
         out.append('- not idle at `%s` (%s): %s' % (r.get('step'), r.get('at'), r.get('why')))
     out.append('')
+    # The clock (5.5, "Part 1 as built", the clock): each full check and each step's span.
+    clk = [r['clock'] for r in idle if isinstance(r.get('clock'), dict) and r['clock'].get('span_s', 0) > 0]
+    if clk:
+        worst = lambda k: max(abs(c[k]) / c['span_s'] * 100 for c in clk)
+        out += ['The clock, read %d times against the raw counter: the steady clock at most %.3f %% off its span, the wall clock %.3f %% (a step stops past 0.1 %%, or 0.1 s).' % (
+            len(clk), worst('steady_off_s'), worst('wall_off_s')), '']
+    else:
+        out += ['The clock: not read (a sitting before its check).', '']
 
     out += ['## The floors and C', warn, read(os.path.join(d, 'floors', 'floors.md')) or '(not run)', '']
 
