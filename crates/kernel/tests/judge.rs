@@ -853,6 +853,34 @@ fn a_name_every_value_inherits_is_left_out_on_any_step() {
     ]);
 }
 
+/// A left-out ask stays left out whatever its path (DESIGN 2.5,
+/// `shape-rule.2`'s frame, as corrected at SR2b's review): `bad-key` is
+/// read after the left-out checks that read no name of the path, so an ask
+/// left out by its count, its bit 6, its guard, an insert, an order step
+/// or its depth is left out with a path that names `__proto__` too, on a
+/// first send and on a resend, and changes nothing, not even the mark.
+/// Before the fix, `bad-key` came first: such an ask was refused and
+/// logged, and a marked one raised its stream's mark.
+#[test]
+fn a_left_out_ask_stays_left_out_whatever_its_path() {
+    let paths: [&[&'static str]; 3] = [&["__proto__"], &["toString", "__proto__"], &["b", "__proto__"]];
+    for path in paths {
+        let mut asks = vec![
+            set("x", path, Value::Int(2), 2).odd(Odd::Mark),
+            set("x", path, Value::Int(2), 2).odd(Odd::Mark).copy(1),
+            remove("x", path, 2).odd(Odd::Mark),
+            set("x", path, Value::Int(2), 1).stream(DERIVER),
+            set("x", path, Value::Int(2), 2).count(2),
+            set("x", path, Value::Int(2), 2).count(0).copy(1),
+            set("x", path, Value::Int(2), 2).odd(Odd::Insert),
+            set("x", path, Value::Int(2), 2).odd(Odd::At),
+            set("x", path, nested(DEPTH_MAX), 2),
+        ];
+        asks.extend((2..=6).map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
+        left_out(&asks);
+    }
+}
+
 /// Since step B11 the judge takes floats, arrays and bytes at any depth,
 /// and the apply stores them as written.
 #[test]

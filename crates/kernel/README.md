@@ -253,10 +253,11 @@ Built in step B5.
      that does not match the stream's bit 63, which is wrong in any slice
      (a deriver's marked write is judged since stage M's M2: below), a
      guard past `version`, an insert
-     or an order step, a name every JavaScript value inherits but
-     `__proto__`, a write that would nest past 60. Just before them, since
-     SR2b, a step `__proto__` is refused `bad-key` (`shape-rule.2`). Nothing
-     changes, not even the mark. Floats, arrays and bytes are taken since
+     or an order step, a write that would nest past 60, whatever the path
+     names; then, since SR2b, a step `__proto__` is refused `bad-key`
+     (`shape-rule.2`); then a name every JavaScript value inherits but
+     `__proto__` is left out too (the order since SR2b's review). A
+     left-out ask changes nothing, not even the mark. Floats, arrays and bytes are taken since
      step B11, with no walk of the value: the strict read says which tags
      a change holds (`Change::holds`);
   3. once the key's facts are found, on a row there, a field write whose

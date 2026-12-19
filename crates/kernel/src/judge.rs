@@ -20,13 +20,14 @@
 //!    record, resting on the log end (`client-sessions.9`); then one whose
 //!    number before is above the mark is refused `gap` at once
 //!    (`stream-numbers.6`);
-//! 2. a path that names `__proto__`, refused `bad-key` from the path alone
-//!    (`shape-rule.2`, V5-59), a final refusal; then what slice 1 leaves
-//!    out, refused at once with [`LEFT_OUT`]: a count of items not 1, a
-//!    bit 6 that does not match the stream's bit 63, a guard past
-//!    `version`, an insert or an order step, a field path naming one of
-//!    the other eleven names a JavaScript value inherits, a write that
-//!    would nest past 60. Nothing changes, not even the mark;
+//! 2. what slice 1 leaves out, refused at once with [`LEFT_OUT`]: a count
+//!    of items not 1, a bit 6 that does not match the stream's bit 63, a
+//!    guard past `version`, an insert or an order step, a write that would
+//!    nest past 60, whatever its path names; then a path that names
+//!    `__proto__`, refused `bad-key` from the path alone (`shape-rule.2`,
+//!    V5-59), a final refusal; then a field path naming one of the other
+//!    eleven names a JavaScript value inherits, left out too. A left-out
+//!    ask changes nothing, not even the mark;
 //! 3. the shape checks: a field write whose path steps below bytes by a
 //!    name that is not an index or `length` at the log end is refused
 //!    `bad-shape` (`shape-rule.3`, V5-50); then `shape-rule.2`'s walk of a
@@ -428,18 +429,26 @@ impl Group {
             return;
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        // What slice 1 leaves out by anything but a name of the path: left
+        // out whatever the path names, so it changes nothing, not even the
+        // mark (DESIGN 2.5, as corrected at SR2b's review).
+        if left_out(p, w) {
+            leave_out(ask, mark, fx);
+            return;
+        }
         // `shape-rule.2` (DESIGN 2.5, V5-59), one site for its three names:
-        // `bad-key` here, from the path alone, before the left-out asks;
-        // `bad-shape` and `sparse-hole` by the walk of the write's parents
-        // at the log end, after `shape-rule.3`. Each is a final refusal,
-        // logged on a resend. Off, the write or remove is taken, and the
-        // apply's fold does what `wire`'s edits do.
+        // `bad-key` here, from the path alone, just before the other
+        // inherited names are left out; `bad-shape` and `sparse-hole` by
+        // the walk of the write's parents at the log end, after
+        // `shape-rule.3`. Each is a final refusal, logged on a resend. Off,
+        // the write or remove is taken, and the apply's fold does what
+        // `wire`'s edits do.
         let shape = rule!("shape-rule.2", true, off = false);
         if shape && names_proto(ch.path()) {
             self.refuse(ask, w, slot, sid, &numbers, Spot::None, BAD_KEY, Version::ZERO, mark, fx);
             return;
         }
-        if left_out(p, w) {
+        if names_inherited_but_proto(ch.path()) {
             leave_out(ask, mark, fx);
             return;
         }
@@ -829,17 +838,20 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
     key_of(&asks[ix(place)]).unwrap_or_default()
 }
 
-/// Whether slice 1 leaves out `p`'s write `w`: the judge refuses it by
-/// [`LEFT_OUT`] before it looks at the row. A deriver's marked write is
-/// judged as any write, but a bit 6 that does not match the stream's bit
-/// 63 is left out, as the whole ask's read refuses it (`check_mark`): the
-/// record writers set bit 6 from the stream (the deriver's design, 2.9).
+/// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
+/// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
+/// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
+/// A path naming one of the other eleven inherited names is left out
+/// after `bad-key`, by the caller. A deriver's marked write is judged as
+/// any write, but a bit 6 that does not match the stream's bit 63 is left
+/// out, as the whole ask's read refuses it (`check_mark`): the record
+/// writers set bit 6 from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
         return true;
     }
-    if ch.ty() == Type::Insert || ch.at().is_some() || names_inherited_but_proto(ch.path()) {
+    if ch.ty() == Type::Insert || ch.at().is_some() {
         return true;
     }
     let Some(value) = ch.value() else { return false };
