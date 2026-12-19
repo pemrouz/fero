@@ -1,6 +1,6 @@
 //! The kernel's plants in `sim` are the ones its two pages write out.
 //!
-//! The kernel's design (crates/kernel/DESIGN.md, 4.1) fixes the 29 rule ids
+//! The kernel's design (crates/kernel/DESIGN.md, 4.1) fixes the 30 rule ids
 //! the kernel's switch turns off, each with the page's plants it carries
 //! and what must catch it. The leader-path page (models/leader-path,
 //! "Stage B: writes-only") fixes, before any run of them, where each runs:
@@ -15,7 +15,7 @@
 //! - its configurations and scripts, and whether it counts only if reached;
 //! - each of its page plants' own rows (`PLANTS`), whose union it is.
 //!
-//! Since step D4 a second table, `KERNEL_PLANTS_CALLS`, holds the 33 rows
+//! Since step D4 a second table, `KERNEL_PLANTS_CALLS`, holds the 34 rows
 //! of the record with calls. The design's 4.2 ("At D4") and the page's
 //! frame ("The frame of the kernel's record with calls", (b)) fix the
 //! seven rows that change or are new, before any run of them; the other 26
@@ -102,7 +102,7 @@ struct Paged {
 
 /// The design's 4.1 table, in its order.
 fn design_rows(design: &str) -> Vec<Paged> {
-    let lines = part(design, "### 4.1 Stage B: 29 switchable ids", "### 4.2");
+    let lines = part(design, "### 4.1 Stage B: 30 switchable ids", "### 4.2");
     let mut out = Vec::new();
     for c in cells(&lines) {
         assert_eq!(c.len(), 5, "a row of 4.1 has five cells: {c:?}");
@@ -366,27 +366,27 @@ fn pages() -> (String, String) {
 #[test]
 fn the_kernels_plants_are_the_pages() {
     let (design, page) = pages();
-    assert_eq!(design_rows(&design).len(), 29, "4.1 lists 29 ids");
+    assert_eq!(design_rows(&design).len(), 30, "4.1 lists 30 ids");
     let found = gaps(&design, &page, &KERNEL_PLANTS, false);
     assert!(found.is_empty(), "KERNEL_PLANTS and the pages differ:\n{}", found.join("\n"));
 }
 
 #[test]
 fn the_kernels_plants_with_calls_are_the_pages() {
-    // The 33 rows of the record with calls: 4.1's 29, as the pages write
+    // The 34 rows of the record with calls: 4.1's 30, as the pages write
     // them or as 4.2 ("At D4") and the page's frame change them, then the
     // four ids of stage D.
     let (design, page) = pages();
     let found = gaps(&design, &page, &KERNEL_PLANTS_CALLS, true);
     assert!(found.is_empty(), "KERNEL_PLANTS_CALLS and the pages differ:\n{}", found.join("\n"));
     let ids = |rows: &[KernelPlantRow]| -> Vec<&str> { rows.iter().map(|r| r.id).collect() };
-    assert_eq!(ids(&KERNEL_PLANTS_CALLS)[..29], ids(&KERNEL_PLANTS)[..], "stage B's 29, in 4.1's order");
+    assert_eq!(ids(&KERNEL_PLANTS_CALLS)[..30], ids(&KERNEL_PLANTS)[..], "stage B's 30, in 4.1's order");
     assert_eq!(
-        ids(&KERNEL_PLANTS_CALLS)[29..],
+        ids(&KERNEL_PLANTS_CALLS)[30..],
         ["stream-numbers.12", "stream-numbers.13", "writer-judging.9", "stream-numbers.16"],
         "then stage D's four, in 4.2's order"
     );
-    // 26 of stage B's rows run with calls as they are.
+    // 27 of stage B's rows run with calls as they are.
     let same = |a: &KernelPlantRow, b: &KernelPlantRow| format!("{a:?}") == format!("{b:?}");
     let changed: Vec<&str> =
         KERNEL_PLANTS.iter().zip(&KERNEL_PLANTS_CALLS).filter(|(a, b)| !same(a, b)).map(|(a, _)| a.id).collect();
@@ -410,8 +410,8 @@ fn each_row_with_calls_runs_what_is_built_and_the_rows_carry_the_27_plants() {
         assert!(KernelPlantRow::named_in(false, r.id).is_some_and(|n| n.id == r.id));
     }
     assert!(KernelPlantRow::named_in(true, "stream-numbers.16").is_none(), "no row of stage D writes-only");
-    assert_eq!(KernelPlantRow::table(true).len(), 29);
-    assert_eq!(KernelPlantRow::table(false).len(), 33);
+    assert_eq!(KernelPlantRow::table(true).len(), 30);
+    assert_eq!(KernelPlantRow::table(false).len(), 34);
     // The page's plants that apply to the pick and run on the kernel are
     // 30 (the kernel's design, 4.4): the 35 the model ran, less the five
     // that are not plantable. 27 ride the rows, and three are the client's

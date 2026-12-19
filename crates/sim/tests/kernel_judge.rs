@@ -122,6 +122,7 @@ use sim::lead_plain_shapes::{
 const GAP: u8 = 144;
 const RETRY: u8 = 142;
 const ABSENT_ROW: u8 = 15;
+const BAD_SHAPE: u8 = 5;
 const UNKNOWN: u8 = 91;
 const THREW: u8 = 56;
 
@@ -190,6 +191,10 @@ struct Seen {
     conflict_logged: u64,
     absent_first: u64,
     absent_logged: u64,
+    /// Since SR2b: a field write below a text, a number or null, refused
+    /// `bad-shape` (`shape-rule.2`, V5-59), first sent and logged.
+    shape_first: u64,
+    shape_logged: u64,
     repeat: u64,
     /// Answers `skipped`, given at once or waiting.
     skipped: u64,
@@ -791,6 +796,8 @@ fn note(seen: &mut Seen, j: &Judged, a: &Ask, out: &[AnswerOut]) {
         Verdict::Conflict(_) => seen.conflict_first += 1,
         Verdict::Refused(ABSENT_ROW) if j.logged() => seen.absent_logged += 1,
         Verdict::Refused(ABSENT_ROW) => seen.absent_first += 1,
+        Verdict::Refused(BAD_SHAPE) if j.logged() => seen.shape_logged += 1,
+        Verdict::Refused(BAD_SHAPE) => seen.shape_first += 1,
         Verdict::Repeat => {
             seen.repeat += 1;
             if a.body.is_call() {
@@ -829,6 +836,8 @@ fn the_kernels_judge_gives_the_models_answers_and_records() {
         ("conflict, resent and logged", seen.conflict_logged),
         ("absent-row, first sent", seen.absent_first),
         ("absent-row, resent and logged", seen.absent_logged),
+        ("bad-shape, first sent", seen.shape_first),
+        ("bad-shape, resent and logged", seen.shape_logged),
         ("a repeat", seen.repeat),
         ("a repeat answered skipped", seen.skipped),
         ("records", seen.records),
@@ -1104,6 +1113,8 @@ fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
         ("conflict, resent and logged", seen.conflict_logged),
         ("absent-row, first sent", seen.absent_first),
         ("absent-row, resent and logged", seen.absent_logged),
+        ("bad-shape, first sent", seen.shape_first),
+        ("bad-shape, resent and logged", seen.shape_logged),
         ("a repeat", seen.repeat),
         ("a repeat answered skipped", seen.skipped),
         ("records", seen.records),
@@ -1194,6 +1205,8 @@ fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
         ("conflict, resent and logged", seen.conflict_logged),
         ("absent-row, first sent", seen.absent_first),
         ("absent-row, resent and logged", seen.absent_logged),
+        ("bad-shape, first sent", seen.shape_first),
+        ("bad-shape, resent and logged", seen.shape_logged),
         ("a repeat", seen.repeat),
         ("a repeat answered skipped", seen.skipped),
         ("records", seen.records),

@@ -63,7 +63,9 @@ use crate::lead::{
     HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable,
 };
 use crate::lead::{StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{ABSENT_ROW, BAD_SHAPE, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN};
+use crate::lead::{
+    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
+};
 use crate::num::{ix, ix64, len32, len64};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
@@ -76,6 +78,7 @@ const T_TRUE: u8 = 4;
 const T_INT: u8 = 5;
 const T_TEXT: u8 = 7;
 const T_OBJ: u8 = 8;
+const T_ARR: u8 = 9;
 const T_BYTES: u8 = 10;
 
 /// Change types, in a record's kind bits 0 to 1.
@@ -121,6 +124,13 @@ fn put_value(b: &mut Vec<u8>, v: &Val) {
         Val::Bytes(s) => {
             b.push(T_BYTES);
             put_text(b, s);
+        }
+        Val::Array(items) => {
+            b.push(T_ARR);
+            put_varint(b, len64(items));
+            for v in items {
+                put_value(b, v);
+            }
         }
         Val::Obj(fs) => {
             b.push(T_OBJ);
@@ -209,6 +219,12 @@ impl<'a> Cur<'a> {
                     let _ = self.value();
                 }
             }
+            T_ARR => {
+                let n = self.varint();
+                for _ in 0..n {
+                    let _ = self.value();
+                }
+            }
             t => panic!("a value tag {t} this path does not write"),
         }
         &self.b[ix64(from)..ix64(self.at)]
@@ -232,6 +248,35 @@ fn fields(v: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
     Some(out)
 }
 
+/// An array's items as their bytes, or `None` if `v` is not an array.
+fn items(v: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut c = Cur::new(v);
+    if v.is_empty() || c.u8() != T_ARR {
+        return None;
+    }
+    let n = c.varint();
+    Some((0..n).map(|_| c.value()).collect())
+}
+
+fn array(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = vec![T_ARR];
+    put_varint(&mut b, len64(items));
+    for v in items {
+        b.extend_from_slice(v);
+    }
+    b
+}
+
+/// The index a step names in an array: its digits, with no 0 in front
+/// but for `0` itself, as JavaScript reads an array's index.
+fn index_of(step: &[u8]) -> Option<u64> {
+    let digits = !step.is_empty() && step.iter().all(u8::is_ascii_digit);
+    if !digits || (step.len() > 1 && step[0] == b'0') || step.len() > 9 {
+        return None;
+    }
+    Some(step.iter().fold(0, |n, d| n * 10 + u64::from(d - b'0')))
+}
+
 fn object(fs: &[(&[u8], Vec<u8>)]) -> Vec<u8> {
     let mut b = vec![T_OBJ];
     put_varint(&mut b, len64(fs));
@@ -242,9 +287,13 @@ fn object(fs: &[(&[u8], Vec<u8>)]) -> Vec<u8> {
     b
 }
 
-/// The value at `path`, if every step goes through an object that has it.
+/// The value at `path`, if every step goes through an object that has it
+/// or an array that has the item it names.
 fn leaf<'a>(v: &'a [u8], path: &[&[u8]]) -> Option<&'a [u8]> {
     let Some((first, rest)) = path.split_first() else { return Some(v) };
+    if let Some(its) = items(v) {
+        return leaf(its.get(ix64(index_of(first)?))?, rest);
+    }
     let fs = fields(v)?;
     let (_, inner) = fs.into_iter().find(|(k, _)| k == first)?;
     leaf(inner, rest)
@@ -257,7 +306,7 @@ fn set_at(v: &[u8], path: &[&[u8]], new: &[u8]) -> Option<Vec<u8>> {
     // when any step is missing or goes through a value that is not an
     // object. A write that leaves the leaf as it was changes nothing.
     let old = leaf(v, path).unwrap_or(&[T_UNDEF]);
-    if old == new && new[0] != T_OBJ && new[0] != T_BYTES {
+    if old == new && new[0] != T_OBJ && new[0] != T_BYTES && new[0] != T_ARR {
         return None;
     }
     Some(copy_set(v, path, new))
@@ -274,7 +323,7 @@ fn below_bytes(v: &[u8], path: &[Vec<u8>]) -> bool {
                 assert!(!index, "the model's path: the world writes no index or length below bytes");
                 return true;
             }
-            Some(&T_OBJ) => match leaf(cur, &[step.as_slice()]) {
+            Some(&T_OBJ | &T_ARR) => match leaf(cur, &[step.as_slice()]) {
                 Some(inner) => cur = inner,
                 None => return false,
             },
@@ -284,10 +333,61 @@ fn below_bytes(v: &[u8], path: &[Vec<u8>]) -> bool {
     false
 }
 
+/// What `shape-rule.2` refuses of a field write at `path` (a field remove
+/// with `remove`) on the row's log-end value `v` (V5-59; the kernel's
+/// design 2.5), read a step at a time, the first parent that refuses
+/// deciding: below a text, a number or null, a write is `bad-shape`; on an
+/// array, an index inside it reads the item and one at its length appends,
+/// any other step refuses a write `bad-shape`, and a remove whose last
+/// step is an item of it or its `length` is `sparse-hole`. Absent,
+/// `undefined` or a boolean, or bytes (`shape-rule.3`'s, judged before),
+/// end the walk with no refusal.
+fn shape_refusal(v: &[u8], path: &[Vec<u8>], remove: bool) -> Option<u8> {
+    let mut cur = v;
+    for (k, step) in path.iter().enumerate() {
+        let last = k + 1 == path.len();
+        match cur.first() {
+            Some(&T_OBJ) => cur = leaf(cur, &[step.as_slice()])?,
+            Some(&(T_NULL | T_INT | T_TEXT)) => return (!remove).then_some(BAD_SHAPE),
+            Some(&T_ARR) => {
+                let its = items(cur).expect("an array reads");
+                match index_of(step) {
+                    Some(i) if i < len64(&its) => {
+                        if remove && last {
+                            return Some(SPARSE_HOLE);
+                        }
+                        cur = its[ix64(i)];
+                    }
+                    Some(i) if i == len64(&its) && !remove => return None,
+                    _ if remove => return (last && step == b"length").then_some(SPARSE_HOLE),
+                    _ => return Some(BAD_SHAPE),
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Copies `v` with `new` at `path`. A parent that is not an object becomes
 /// a clean `{}`; a new key goes after the others.
 fn copy_set(v: &[u8], path: &[&[u8]], new: &[u8]) -> Vec<u8> {
     let Some((first, rest)) = path.split_first() else { return new.to_vec() };
+    // An index inside an array sets its item, one at its length appends,
+    // and the array is kept (V5-59); any other step through it makes a
+    // clean `{}`, which the judge never lets a write reach.
+    if let (Some(its), Some(i)) = (items(v), index_of(first)) {
+        if i <= len64(&its) {
+            let mut out: Vec<Vec<u8>> = its.iter().map(|x| x.to_vec()).collect();
+            let inner = copy_set(its.get(ix64(i)).copied().unwrap_or(&[T_UNDEF]), rest, new);
+            if i < len64(&out) {
+                out[ix64(i)] = inner;
+            } else {
+                out.push(inner);
+            }
+            return array(&out);
+        }
+    }
     let fs = fields(v).unwrap_or_default();
     let mut out: Vec<(&[u8], Vec<u8>)> = fs.iter().map(|(k, v)| (*k, v.to_vec())).collect();
     match out.iter().position(|(k, _)| k == first) {
@@ -305,6 +405,14 @@ fn copy_set(v: &[u8], path: &[&[u8]], new: &[u8]) -> Vec<u8> {
 /// `undefined`.
 fn remove_at(v: &[u8], path: &[&[u8]]) -> Option<Vec<u8>> {
     let (first, rest) = path.split_first()?;
+    // Through an array's item the array is kept; its own item, which the
+    // judge refuses `sparse-hole`, is never removed.
+    if let Some(its) = items(v) {
+        let i = ix64(index_of(first).filter(|&i| i < len64(&its) && !rest.is_empty())?);
+        let mut out: Vec<Vec<u8>> = its.iter().map(|x| x.to_vec()).collect();
+        out[i] = remove_at(its[i], rest)?;
+        return Some(array(&out));
+    }
     let fs = fields(v)?;
     let i = fs.iter().position(|(k, _)| k == first)?;
     let mut out: Vec<(&[u8], Vec<u8>)> = fs.iter().map(|(k, v)| (*k, v.to_vec())).collect();
@@ -991,6 +1099,11 @@ impl ModelPath {
     fn rules(&mut self, c: &Change, key: &[u8], guard: bool) -> (Decide, (Version, bool, Option<u32>)) {
         let whole = c.path.is_empty();
         let remove = matches!(c.kind, ChangeKind::Remove);
+        // @rule shape-rule.2: a step `__proto__` is refused bad-key from the
+        // path alone, before the key's facts are read.
+        if c.path.iter().any(|s| s == b"__proto__") {
+            return (Decide::Refuse(BAD_KEY), (Version::default(), false, None));
+        }
         let (ve, pe, place, only_overlay) = self.facts(key, remove);
         if place.is_some_and(|p| self.places[ix(p)].va != ve) {
             self.tally.end_differs += 1;
@@ -999,11 +1112,19 @@ impl ModelPath {
             self.tally.overlay_only += 1;
         }
         let end = (ve, pe, place);
+        // @rule shape-rule.2: a field write or remove on a row there, read
+        // on its log-end value after shape-rule.3's check: bad-shape below
+        // a text, a number or null or on an array by a name, `length` or an
+        // index past its end; sparse-hole for an array's own item.
+        let shape = |v: &[u8]| shape_refusal(v, &c.path, remove);
         // @rule writer-judging.7: the shape check before the guard.
         // @rule shape-rule.3: on a row there, a field write whose path steps
         // below bytes by a name at the log end is refused bad-shape.
         if !whole && !remove && pe && self.end_bytes(key).is_some_and(|v| below_bytes(v, &c.path)) {
             return (Decide::Refuse(BAD_SHAPE), end);
+        }
+        if let Some(code) = (!whole && pe).then(|| self.end_bytes(key).and_then(shape)).flatten() {
+            return (Decide::Refuse(code), end);
         }
         // @rule judged-writes.6 (G3): a field write to a row not there is
         // refused absent-row. (Planted mistake G3: it is taken.)

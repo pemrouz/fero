@@ -651,6 +651,10 @@ pub fn fixed_keys(group: u32) -> Vec<Key> {
 
 const FIELDS: [&str; 3] = ["f", "g", "h"];
 const INNER: [&str; 2] = ["u", "v"];
+/// The second steps `shapes` draws (V5-59): `INNER`'s two, indices of an
+/// array of up to 2 items, inside, at its length and past it, `length`,
+/// and `__proto__`.
+const INNER_SHAPES: [&str; 7] = ["u", "v", "0", "1", "2", "length", "__proto__"];
 const TEXTS: [&str; 4] = ["t0", "t1", "t2", "t3"];
 
 /// A value from 64 bits. `whole` asks for a whole row: an object most of
@@ -687,6 +691,14 @@ fn value(bits: u64, whole: bool, depth: u32) -> Val {
 fn bytes(bits: u64) -> Val {
     let b = bits.to_le_bytes();
     Val::Bytes(b[4..5 + ix(u32::from(b[6] % 3))].to_vec())
+}
+
+/// An array of 0 to 2 items from 64 bits, its length from byte 5, each
+/// item drawn as a value one level down is: null, undefined, a boolean,
+/// an int or a text (`shapes`, V5-59).
+fn array(bits: u64) -> Val {
+    let n = bits.to_le_bytes()[5] % 3;
+    Val::Array((0..n).map(|k| value(mix(bits ^ (u64::from(k) + 1) << 40), false, 1)).collect())
 }
 
 /// A key of `group`'s fixed keys, other than `k`, in the same slot as `k`:
@@ -782,7 +794,11 @@ impl Maker {
         let field: Vec<Vec<u8>> = {
             let f = FIELDS[ix(below(fpick, 3))].as_bytes().to_vec();
             if fpick % 10 < 3 {
-                vec![f, INNER[ix(u32::from(fpick.to_le_bytes()[1] % 2))].as_bytes().to_vec()]
+                // In `shapes`, the second step from seven names by the same
+                // byte (V5-59).
+                let b = fpick.to_le_bytes()[1];
+                let inner = if cfg.shapes { INNER_SHAPES[ix(u32::from(b % 7))] } else { INNER[ix(u32::from(b % 2))] };
+                vec![f, inner.as_bytes().to_vec()]
             } else {
                 vec![f]
             }
@@ -805,8 +821,15 @@ impl Maker {
         } else if kind < m.set + m.field {
             // In `bytes`, a field write of one step writes bytes one time in
             // two, by the value draw's top bit (V5-51).
-            let v =
-                if cfg.bytes && field.len() == 1 && vbits >> 63 == 0 { bytes(vbits) } else { value(vbits, false, 0) };
+            // In `shapes`, an array one time in two, by the same bit (V5-59).
+            let top = field.len() == 1 && vbits >> 63 == 0;
+            let v = if cfg.bytes && top {
+                bytes(vbits)
+            } else if cfg.shapes && top {
+                array(vbits)
+            } else {
+                value(vbits, false, 0)
+            };
             (key, field, ChangeKind::Set(v))
         } else if kind < m.set + m.field + m.remove {
             let path = if fpick.is_multiple_of(4) { field } else { Vec::new() };

@@ -48,7 +48,7 @@ use alloc::vec::Vec;
 use crate::lead::{MOVED, NO_LEADER, RESOURCE, RETRY, SLOTS, THREW, UNKNOWN};
 use crate::num::{ix, len64};
 use kernel::chunks::CHUNK;
-use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT};
+use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT, SPARSE_HOLE};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
 use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, AskParts, Guard, Item, NO_PATH};
 use wire::batch::{begin, seal, Head};
@@ -68,6 +68,10 @@ pub struct Bench {
     pub chunks: Chunks,
     pub g: Group,
     pub fx: Effects,
+    /// The batches a table holds sealed and not yet applied, by index,
+    /// which an ask's step gives the judge through the door (the kernel's
+    /// design 2.5, "How the judge reads the log end for `shape-rule.2`").
+    pub held: Vec<(u64, Vec<u8>)>,
 }
 
 impl Bench {
@@ -77,12 +81,30 @@ impl Bench {
     pub fn new() -> Bench {
         let o =
             GroupOpts { resource: RESOURCE, group: 0, slots: SLOTS, held: (0, SLOTS), key: kernel::index::Key::FIXED };
-        Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
+        Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new(), held: Vec::new() }
     }
 
-    /// One input through the door.
+    /// One input through the door, with the batches held given to it.
+    /// The bench keeps them as a driver does (the kernel's design 2.5): a
+    /// batch sealed by [`seal_open`] as index 0 until it is appended, the
+    /// entries a gain or a drop hands, each let go at its apply, all at a
+    /// loss, those past the cut at a cut.
     pub fn step(&mut self, i: Input<'_>) {
-        self.g.step(&mut self.chunks, i, &mut self.fx);
+        match &i {
+            Input::Appended { index, .. } => {
+                if let Some(h) = self.held.iter_mut().find(|h| h.0 == 0) {
+                    h.0 = *index;
+                }
+            }
+            Input::Apply(e) => self.held.retain(|h| h.0 == 0 || h.0 > e.index),
+            Input::Gained { tail, .. } | Input::Dropped { tail, .. } => {
+                self.held = tail.iter().map(|e| (e.index, e.data.to_vec())).collect();
+            }
+            Input::Lost => self.held.clear(),
+            Input::Cut { from } => self.held.retain(|h| h.0 == 0 || h.0 < *from),
+            _ => {}
+        }
+        self.g.step_held(&mut self.chunks, i, &self.held, &mut self.fx);
     }
 }
 
@@ -655,6 +677,9 @@ fn seal_open(b: &mut Bench, clock: u64) -> Vec<u8> {
     b.step(Input::Seal { clock });
     let mut sealed = Vec::with_capacity(b.fx.batch.capacity());
     core::mem::swap(&mut sealed, &mut b.fx.batch);
+    if !sealed.is_empty() {
+        b.held.push((0, sealed.clone()));
+    }
     sealed
 }
 
@@ -885,7 +910,59 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
     want(records(b) == held + 1 && end_mark(b) == Some(16), "a resend's bad-shape is logged")?;
     judge(b, &[below.copy(0)]);
     want_judged(b, &[Verdict::Repeat], &[], "the late first copy")?;
-    want_waiting(b, &[(16, 0, BAD_SHAPE, None, None, false)], "it gets the kept refusal")
+    want_waiting(b, &[(16, 0, BAD_SHAPE, None, None, false)], "it gets the kept refusal")?;
+    shape_rows(b)
+}
+
+/// E4's rows of `shape-rule.2` (V5-59; the kernel's design 2.5 and 4.1):
+/// on a row holding an array, a text and null, applied, a field write
+/// below the text or null, or on the array by a name or an index past its
+/// end, is refused `bad-shape`; a step `__proto__` `bad-key`; a remove of
+/// the array's own item `sparse-hole`; an index inside the array and an
+/// append at its length are taken. Then that append is sealed and
+/// appended but not applied, and the judge reads it through the door: a
+/// write at the index past the new end is refused, one at the new length
+/// taken.
+fn shape_rows(b: &mut Bench) -> Result<(), String> {
+    let v = version;
+    let refused = |b: &Bench, code: u8, what: &str| want(verdicts(b) == [Verdict::Refused(code)], what);
+    let array = Value::Array(vec![Value::Int(1), Value::Int(2)]);
+    let row = Value::Object(vec![
+        (String::from("a"), array),
+        (String::from("t"), Value::Text(String::from("ab"))),
+        (String::from("n"), Value::Null),
+    ]);
+    judge(b, &[set("s", &[], row, 17)]);
+    want_judged(b, &[Verdict::Taken(v(17))], &[], "a row holding an array, a text and null")?;
+    seal_through(b, 4, 1, 7);
+    let one = || Value::Int(1);
+    // A first send's refusal leaves the mark where it was, so each is
+    // numbered right after the last take.
+    judge(b, &[set("s", &["t", "x"], one(), 18).before(17)]);
+    refused(b, BAD_SHAPE, "a field write below a text")?;
+    judge(b, &[set("s", &["n", "x"], one(), 19).before(17)]);
+    refused(b, BAD_SHAPE, "a field write below null")?;
+    judge(b, &[set("s", &["a", "x"], one(), 20).before(17)]);
+    refused(b, BAD_SHAPE, "a field write on an array by a name")?;
+    judge(b, &[set("s", &["a", "5"], one(), 21).before(17)]);
+    refused(b, BAD_SHAPE, "a field write on an array past its end")?;
+    judge(b, &[set("s", &["__proto__"], one(), 22).before(17)]);
+    refused(b, BAD_KEY, "a step __proto__")?;
+    judge(b, &[remove("s", &["a", "0"], 23).before(17)]);
+    refused(b, SPARSE_HOLE, "a remove of an array's own item")?;
+    want(records(b) == 0, "a first send's refusal logs nothing")?;
+    judge(b, &[set("s", &["a", "0"], one(), 24).before(17)]);
+    want_judged(b, &[Verdict::Taken(v(18))], &[], "an index inside the array")?;
+    judge(b, &[set("s", &["a", "2"], one(), 25)]);
+    want_judged(b, &[Verdict::Taken(v(19))], &[], "an append at the array's length")?;
+    // Sealed and appended, not applied: the judge reads it through the
+    // door, where the array is three items long.
+    seal_open(b, 8);
+    b.step(Input::Appended { index: 5, term: 1 });
+    judge(b, &[set("s", &["a", "4"], one(), 26)]);
+    refused(b, BAD_SHAPE, "past the end the held append left")?;
+    judge(b, &[set("s", &["a", "3"], one(), 27).before(25)]);
+    want_judged(b, &[Verdict::Taken(v(20))], &[], "an append at the length the held append left")
 }
 
 /// E5, the seal and the batch's place in the log. A seal of no record

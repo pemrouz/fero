@@ -79,9 +79,9 @@
 //! rule id).
 //!
 //! `lead-plants --path kernel` (step B9) runs the kernel's plants, one row
-//! a rule id, on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 29 ids
+//! a rule id, on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 30 ids
 //! of the design's 4.1, and since step D4, with calls, `KERNEL_PLANTS_CALLS`,
-//! the 33 rows of the page's record (the design's 4.2). `--only` names rule
+//! the 34 rows of the page's record (the design's 4.2). `--only` names rule
 //! ids. Each part of a row, a configuration's seeds or a script, runs in a
 //! process of its own (`kernel-plant`) with the id switched off and
 //! `RULE_HIT_FILE` naming a fresh file, so a part counts as caught only if
@@ -92,7 +92,7 @@
 //! A row is caught when every part is; a row counted only if reached
 //! (`shape-rule.3`, and writes-only `stream-numbers.8`) is "unproven" when
 //! no part reached it. The run ends with T4: the ids caught of the rows it
-//! read, against 85 % of them rounded up: 25 of 29 writes-only, 29 of 33
+//! read, against 85 % of them rounded up: 26 of 30 writes-only, 29 of 34
 //! with calls.
 //!
 //! With calls it then runs the page's plants that switch nothing in the
@@ -1902,13 +1902,14 @@ fn t4_line(caught: usize, by_monitor: usize, all: usize) -> String {
 
 /// T4's bar: 85 % of the switchable ids, rounded up (the kernel's design,
 /// 4.2): 24 of 28 at stage B's merge, 25 of 29 since `shape-rule.3` joined
-/// at B11c's fixes, and 29 of the 33 rows with calls.
+/// at B11c's fixes, 26 of 30 since `shape-rule.2` joined at SR2b, and 29
+/// of the 34 rows with calls.
 const fn t4_bar(all: usize) -> usize {
     (all * 85).div_ceil(100)
 }
 
 // The two tables' bars, as the pages write them.
-const _: () = assert!(t4_bar(KERNEL_PLANTS.len()) == 25 && t4_bar(KERNEL_PLANTS_CALLS.len()) == 29);
+const _: () = assert!(t4_bar(KERNEL_PLANTS.len()) == 26 && t4_bar(KERNEL_PLANTS_CALLS.len()) == 29);
 
 /// Runs one part of a kernel plant's row in a process of its own, with
 /// `RULE_HIT_FILE` naming a fresh file, and reads it.
@@ -2860,7 +2861,7 @@ mod tests {
         // none of the client's or the world's plants.
         assert_eq!(kag(&["--writes-only", "--only", "stream-numbers.16"]), two);
         assert_eq!(kag(&["--writes-only", "--only", "s01"]), two);
-        // With calls: rule ids of the 33 rows, and s01, s02 and s13.
+        // With calls: rule ids of the 34 rows, and s01, s02 and s13.
         assert_eq!(kag(&["--only", "M2"]), two, "a page plant on a switch is named by its rule id");
         assert_eq!(kag(&["--only", "s09"]), two, "s09 is not plantable on the kernel");
         assert_eq!(kag(&["--only", "stream-numbers.16,nosuch"]), two);
@@ -2890,7 +2891,7 @@ mod tests {
 
     #[test]
     fn the_pages_plants_caught_are_counted_by_every_row_that_carries_them() {
-        // With calls the 33 rows carry 27 of the page's plants. X5 sits on
+        // With calls the 34 rows carry 27 of the page's plants. X5 sits on
         // two rows, so it is caught only when both are.
         let rows: Vec<&KernelPlantRow> = KERNEL_PLANTS_CALLS.iter().collect();
         let all: Vec<&str> = rows.iter().map(|r| r.id).collect();
@@ -3128,7 +3129,7 @@ mod tests {
             "T4: 29 of 33 switchable ids caught, 29 of them by a monitor in every part; the bar is 29: met"
         );
         assert!(t4_line(28, 28, 33).ends_with("the bar is 29: NOT met"));
-        assert_eq!((t4_bar(28), t4_bar(29), t4_bar(32), t4_bar(33)), (24, 25, 28, 29));
+        assert_eq!((t4_bar(28), t4_bar(29), t4_bar(30), t4_bar(32), t4_bar(33), t4_bar(34)), (24, 25, 26, 28, 29, 29));
         // A row with calls is found only in the table with calls.
         let calls = |id: &str| KernelPlantRow::named_in(false, id).expect("a row with calls");
         assert_eq!(catch_of(calls("stream-numbers.16"), "monitor: order: x"), Some(By::Monitor));

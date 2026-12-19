@@ -98,7 +98,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply, Span};
+use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Held, Input, NoneHeld, Reply, Span};
 use wire::ask::{put_ask_write, AskParts, Item};
 use wire::change::{Step, Type};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
@@ -167,6 +167,14 @@ pub struct KernelPath {
     hand_session: u64,
     /// A hand-in's bytes (SHAPES 10.2), made again for each.
     hand: Vec<u8>,
+    /// The batches this copy holds sealed and not yet applied, by index,
+    /// that the judge reads through the door (the kernel's design 2.5,
+    /// "How the judge reads the log end for `shape-rule.2`"): a copy of
+    /// each batch it seals, as index 0 until it is appended, and of each
+    /// entry a gain or a drop hands it. Each goes at its apply, all at a
+    /// loss, those past the cut at a cut. Test code's copy, never the
+    /// kernel's.
+    held: Vec<(u64, Vec<u8>)>,
 }
 
 impl KernelPath {
@@ -189,7 +197,13 @@ impl KernelPath {
 
     /// One step through the door, checked as [`door`] checks it.
     fn step(&mut self, i: Input<'_>) {
-        door(&mut self.g, &mut self.chunks, &mut self.fx, i);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, i, &NoneHeld);
+    }
+
+    /// The entries `tail` hands, held from now on in place of any before.
+    fn hold(&mut self, tail: &[LogEntry]) {
+        self.held.clear();
+        self.held.extend(tail.iter().map(|e| (e.index, e.data.clone())));
     }
 
     /// The step's answers, each as the world sends it. An answer the
@@ -311,7 +325,7 @@ impl KernelPath {
             .collect();
         let given: Vec<kernel::Ask<'_>> =
             asks.iter().zip(&writes).map(|(a, w)| kernel_ask(a, w, &mut self.keys)).collect();
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&given));
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&given), &self.held);
         self.answers(out);
         let j = self.judged();
         assert_eq!(j.len(), asks.len(), "the kernel's path: each ask gives one judgement");
@@ -338,7 +352,7 @@ impl KernelPath {
             before: ask.before,
             rows,
         };
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Call(given));
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Call(given), &self.held);
         self.scratch = scratch;
         self.answers(out);
         let mut j = self.judged();
@@ -457,6 +471,7 @@ impl Path for KernelPath {
             runs: BTreeMap::new(),
             hand_session: 0,
             hand: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -469,7 +484,7 @@ impl Path for KernelPath {
         scratch.clear();
         write_of(ask, &mut scratch, &mut self.value);
         let asks = [kernel_ask(ask, &scratch, &mut self.keys)];
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&asks));
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&asks), &self.held);
         self.scratch = scratch;
         self.answers(out);
         let mut j = self.judged();
@@ -490,18 +505,23 @@ impl Path for KernelPath {
         // one heap call a batch (2.4).
         let mut sealed = Vec::with_capacity(self.fx.batch.capacity());
         core::mem::swap(&mut sealed, &mut self.fx.batch);
+        self.held.push((0, sealed.clone()));
         Some(sealed)
     }
 
     fn appended(&mut self, index: u64, term: u64) {
         self.arm();
         self.step(Input::Appended { index, term });
+        if let Some(h) = self.held.iter_mut().find(|h| h.0 == 0) {
+            h.0 = index;
+        }
     }
 
     fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
         self.arm();
+        self.hold(tail);
         let tail = entries(tail);
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Dropped { target, tail: &tail });
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Dropped { target, tail: &tail }, &NoneHeld);
         self.answers(out);
     }
 
@@ -514,17 +534,20 @@ impl Path for KernelPath {
     fn apply(&mut self, e: &LogEntry) -> u32 {
         self.arm();
         self.step(Input::Apply(entry(e)));
+        self.held.retain(|h| h.0 == 0 || h.0 > e.index);
         self.fx.made
     }
 
     fn gained(&mut self, term: u64, tail: &[LogEntry]) {
         self.arm();
+        self.hold(tail);
         let tail = entries(tail);
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Gained { term, tail: &tail });
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Gained { term, tail: &tail }, &NoneHeld);
     }
 
     fn lost(&mut self, out: &mut Vec<AnswerOut>) {
         self.arm();
+        self.held.clear();
         self.step(Input::Lost);
         self.answers(out);
         // No call of the term runs on: the kernel answered each above.
@@ -535,6 +558,7 @@ impl Path for KernelPath {
     fn cut(&mut self, from: u64) {
         self.arm();
         self.step(Input::Cut { from });
+        self.held.retain(|h| h.0 == 0 || h.0 < from);
     }
 
     fn applied(&self) -> u64 {
@@ -593,7 +617,7 @@ impl Path for KernelPath {
             put_number(&mut bytes, count + 1);
             put_write(c, &mut bytes, &mut self.scratch);
         }
-        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::HandIn(&bytes));
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::HandIn(&bytes), &self.held);
         self.hand = bytes;
         self.value = value;
         self.answers(out);
@@ -713,10 +737,10 @@ pub fn door_steps() -> u64 {
 
 /// One step of `g` through its door, then the check that it filled only
 /// the parts of the effects its `Path` call hands on ([`reads`]).
-fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>) {
+fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>, held: &dyn Held) {
     let (name, bits) = (input_name(&i), reads(&i));
     DOOR_STEPS.fetch_add(1, Ordering::Relaxed);
-    g.step(c, i, fx);
+    g.step_held(c, i, held, fx);
     unread(fx, name, bits);
 }
 
@@ -799,6 +823,7 @@ fn value_of(v: &Val) -> Value {
         Val::Int(n) => Value::Int(*n),
         Val::Text(t) => Value::Text(text(t)),
         Val::Bytes(b) => Value::Bytes(b.clone()),
+        Val::Array(items) => Value::Array(items.iter().map(value_of).collect()),
         Val::Obj(fs) => Value::Object(fs.iter().map(|(k, v)| (text(k), value_of(v))).collect()),
     }
 }

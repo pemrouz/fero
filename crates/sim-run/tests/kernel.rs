@@ -270,6 +270,20 @@ fn shape_rule_3_bites_in_the_judges_table_alone() {
 }
 
 #[test]
+fn shape_rule_2_bites_in_the_judges_table_alone() {
+    // SR2b's marker (V5-59; the kernel's design, 4.1 and 5.4 gate 10):
+    // switched off, a field write below a text, null or an array by a name
+    // is taken, and so is a step `__proto__` and a remove of an array's
+    // own item, which turns E4's table red and no other, since no other
+    // table writes such a path.
+    let id = "shape-rule.2";
+    let (code, out) = run(&["kernel-events", "--off", id]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
+    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 37 tables red\n")), "{out}");
+}
+
+#[test]
 fn each_rule_step_b6_marks_bites_in_its_events_table() {
     // Step B6's markers (the kernel's design, 5.4 gate 10), each switched
     // off, and the table of its event that goes red: the seal's for
@@ -614,7 +628,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // it is pinned as turning no table red, and bites in a switched copy
     // of `tests/raft_door.rs` instead (row D26).
     let unstored: [&str; 1] = ["journal.7"];
-    let pinned: [(&str, &[&str]); 36] = [
+    let pinned: [(&str, &[&str]); 37] = [
         (
             "batch-checksum.1",
             &[
@@ -763,6 +777,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "mark-bare (KM4)",
             ],
         ),
+        ("shape-rule.2", &["judge (E4)"]),
         ("shape-rule.3", &["judge (E4)"]),
         (
             "slot-sequence.1",
@@ -1112,7 +1127,7 @@ fn each_row_the_record_with_calls_changes_or_adds_bites_in_every_part() {
         ("writer-judging.10", "calls", "part caught monitor by answers at seed 1\n"),
         ("writer-judging.10", "answer-timing", "part caught monitor by answers\n"),
         ("stream-numbers.12", "calls", "part caught monitor by judge at seed 1\n"),
-        ("stream-numbers.13", "calls", "part caught monitor by judge at seed 2\n"),
+        ("stream-numbers.13", "calls", "part caught monitor by judge at seed 24\n"),
         ("stream-numbers.13", "late-hand-in", "part caught monitor by judge\n"),
         ("writer-judging.9", "calls", "part caught monitor by judge at seed 1\n"),
         ("writer-judging.9", "sell-race", "part caught monitor by judge\n"),
@@ -1534,12 +1549,19 @@ fn the_cover_with_calls_on_the_kernels_path_reads_31_minima() {
         assert!(last.starts_with(&format!("FAILED lead cover {o}: ")), "{read}");
         assert!(last.ends_with(" of 31 minima met, kernel path"), "{read}");
         assert!(read.contains(&format!("ok lead sweep {o}: 24 seeds, 0 red, kernel path\n")), "{read}");
-        assert!(
-            read.contains(&format!(
-                "ok lead repeats {o}: 0 call asks judged a repeat in 24 seeds, 0 of them copies of a call a leader took, kernel path\n"
-            )),
-            "{read}"
-        );
+        // Seed 3 of `lag` has one late copy of a call no judge took on the
+        // kernel's own option, and the control has none (the seeds' runs
+        // moved when `shape-rule.2` began to refuse writes below a null, a
+        // number or a text, which they draw).
+        let repeats = if control {
+            format!("ok lead repeats {o}: 0 call asks judged a repeat in 24 seeds, 0 of them copies of a call a leader took, kernel path\n")
+        } else {
+            format!(
+                "ok lead repeats {o}: 1 call asks judged a repeat in 1 of 24 seeds, 0 of them copies of a call a leader took, \
+                 kernel path; the first of each configuration: lag seed 3\n"
+            )
+        };
+        assert!(read.contains(&repeats), "{read}");
     }
     // The model's path reads the page's 33, as before.
     let (_, out) = run(&["lead-sweep", "--option", "kag-c0", "--count", "3"]);
@@ -1675,19 +1697,21 @@ fn replayed(config: &str, from: &str, count: &str) -> String {
 
 #[test]
 fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_seed() {
-    // Seed 18 of `lag` is the first seed of the kernel's record where a
+    // Seed 3 of `lag` is the first seed of the kernel's record where a
     // call ask is judged a repeat: one late copy of a call no judge ever
     // took, so the first count is 1 and the second 0. No other test held
     // a count above 0, so a counter that never counted passed them all.
+    // (It was seed 18 before `shape-rule.2` refused writes below a null,
+    // a number or a text: the seeds draw such writes, so their runs moved.)
     let counts = |err: &str| err.lines().find(|l| l.starts_with("call asks judged a repeat: ")).map(str::to_string);
     let one = Some("call asks judged a repeat: 1, of them copies of a call a leader took: 0".to_string());
     let none = Some("call asks judged a repeat: 0, of them copies of a call a leader took: 0".to_string());
-    assert_eq!(counts(&replayed("lag", "18", "1")), one);
-    // Seed 19 counts none, and so do seeds 18 and 19 together count one:
+    assert_eq!(counts(&replayed("lag", "3", "1")), one);
+    // Seed 4 counts none, and so do seeds 3 and 4 together count one:
     // each seed starts its counts again.
-    assert_eq!(counts(&replayed("lag", "19", "1")), none);
-    assert_eq!(counts(&replayed("lag", "18", "2")), one);
-    assert_eq!(counts(&replayed("lag", "17", "3")), one);
+    assert_eq!(counts(&replayed("lag", "4", "1")), none);
+    assert_eq!(counts(&replayed("lag", "3", "2")), one);
+    assert_eq!(counts(&replayed("lag", "2", "3")), one);
     // The sweep's line of those seeds, and the cover's reading of it: it
     // fails on the first count as the reading's point 3 is written, and
     // not on the second.
@@ -1698,7 +1722,7 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
         "--configs",
         "lag",
         "--from",
-        "17",
+        "2",
         "--count",
         "3",
         "--path",
@@ -1706,8 +1730,8 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
     ]);
     assert_eq!(code, Some(0), "{out}");
     let line = out.lines().find(|l| l.starts_with("repeats ")).expect("the counts' line");
-    assert_eq!(line, "repeats lag asks 1 seeds 1 first 18 taken 0 taken-seeds 0 taken-first none");
-    let file = kept("sweep-lag-18", &out);
+    assert_eq!(line, "repeats lag asks 1 seeds 1 first 3 taken 0 taken-seeds 0 taken-first none");
+    let file = kept("sweep-lag-3", &out);
     let (code, read) = run(&[
         "lead-cover",
         "--option",
@@ -1725,7 +1749,7 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
     assert_eq!(code, Some(0), "{read}");
     assert!(
         read.contains(
-            "repeats lag kag-c0: call asks judged a repeat 1, in 1 of 3 seeds; the first such seed: seed 18; \
+            "repeats lag kag-c0: call asks judged a repeat 1, in 1 of 3 seeds; the first such seed: seed 3; \
              of them copies of a call a leader took 0, in 0 seeds; the first such seed: none\n"
         ),
         "{read}"
@@ -1734,7 +1758,7 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
         read.lines().last(),
         Some(
             "ok lead repeats kag-c0: 1 call asks judged a repeat in 1 of 3 seeds, 0 of them copies of a call a leader took, \
-             kernel path; the first of each configuration: lag seed 18"
+             kernel path; the first of each configuration: lag seed 3"
         ),
         "{read}"
     );

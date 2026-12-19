@@ -38,8 +38,10 @@ use alloc::vec::Vec;
 
 // Answer codes, as SHAPES 11.7 numbers them.
 const OK: u8 = 0;
+const BAD_KEY: u8 = 3;
 const BAD_SHAPE: u8 = 5;
 const ABSENT: u8 = 15;
+const SPARSE_HOLE: u8 = 17;
 const CONFLICT: u8 = 50;
 const THREW: u8 = 56;
 const UNKNOWN: u8 = 91;
@@ -85,13 +87,29 @@ enum Tree {
     Object(Vec<(Vec<u8>, Tree)>),
     /// A `Uint8Array`, in the `bytes` configuration only.
     Bytes(Vec<u8>),
+    /// An array, in the `shapes` configuration only (V5-59).
+    Array(Vec<Tree>),
+}
+
+/// The item a step names in an array, as JavaScript reads an index: a
+/// plain run of digits, with no 0 in front but `0` itself.
+fn item_index(step: &[u8]) -> Option<u64> {
+    let plain = match step {
+        [] => false,
+        [b'0'] => true,
+        [first, ..] => *first != b'0' && step.iter().all(u8::is_ascii_digit),
+    };
+    if !plain {
+        return None;
+    }
+    core::str::from_utf8(step).ok()?.parse().ok()
 }
 
 impl Tree {
     /// The same value by JavaScript's `Object.is`: a primitive equal to a
     /// primitive. Two objects never are, nor two bytes.
     fn same(&self, other: &Tree) -> bool {
-        !matches!(self, Tree::Object(_) | Tree::Bytes(_)) && self == other
+        !matches!(self, Tree::Object(_) | Tree::Bytes(_) | Tree::Array(_)) && self == other
     }
 
     /// Whether a field write at `path` steps below bytes by a name, which
@@ -111,10 +129,43 @@ impl Tree {
                     Some((_, v)) => cur = v,
                     None => return false,
                 },
+                Tree::Array(items) => match item_index(step).and_then(|i| items.get(ix64(i))) {
+                    Some(v) => cur = v,
+                    None => return false,
+                },
                 _ => return false,
             }
         }
         false
+    }
+
+    /// What `shape-rule.2` refuses of a field write at `path`, or with
+    /// `remove` a field remove, on this value, the row's at the log end
+    /// (V5-59; the kernel's design 2.5): the first parent that refuses
+    /// decides. A text, a number or null refuses a write, `bad-shape`. An
+    /// array takes an index inside it (its item read next) and, for a
+    /// write, one at its length (an append, nothing below); any other step
+    /// refuses a write, `bad-shape`, and a remove's last step that is an
+    /// item of it or its `length` is `sparse-hole`. Absent, `undefined`, a
+    /// boolean or bytes end the walk: no refusal of this rule.
+    fn shape(&self, path: &[Vec<u8>], remove: bool) -> Option<u8> {
+        let mut cur = self;
+        for (n, step) in path.iter().enumerate() {
+            let last = n + 1 == path.len();
+            cur = match cur {
+                Tree::Object(fs) => &fs.iter().find(|(k, _)| k == step)?.1,
+                Tree::Null | Tree::Int(_) | Tree::Text(_) => return (!remove).then_some(BAD_SHAPE),
+                Tree::Array(items) => match item_index(step) {
+                    Some(i) if i < len64(items) && remove && last => return Some(SPARSE_HOLE),
+                    Some(i) if i < len64(items) => &items[ix64(i)],
+                    Some(i) if i == len64(items) && !remove => return None,
+                    _ if remove => return (last && step == b"length").then_some(SPARSE_HOLE),
+                    _ => return Some(BAD_SHAPE),
+                },
+                Tree::Undefined | Tree::False | Tree::True | Tree::Bytes(_) => return None,
+            };
+        }
+        None
     }
 
     /// Whether the value holds bytes anywhere.
@@ -122,6 +173,7 @@ impl Tree {
         match self {
             Tree::Bytes(_) => true,
             Tree::Object(fs) => fs.iter().any(|(_, v)| v.holds_bytes()),
+            Tree::Array(items) => items.iter().any(Tree::holds_bytes),
             _ => false,
         }
     }
@@ -186,6 +238,10 @@ impl Reader<'_> {
                 let n = self.number();
                 Tree::Object((0..n).map(|_| (self.string(), self.tree())).collect())
             }
+            9 => {
+                let n = self.number();
+                Tree::Array((0..n).map(|_| self.tree()).collect())
+            }
             10 => Tree::Bytes(self.string()),
             t => panic!("plain: value tag {t} is not in the model"),
         }
@@ -237,6 +293,13 @@ fn write_tree(out: &mut Vec<u8>, t: &Tree) {
             out.push(10);
             write_string(out, b);
         }
+        Tree::Array(items) => {
+            out.push(9);
+            write_number(out, len64(items));
+            for v in items {
+                write_tree(out, v);
+            }
+        }
         Tree::Object(fs) => {
             out.push(8);
             write_number(out, len64(fs));
@@ -258,56 +321,90 @@ fn tree_of(v: &Val) -> Tree {
         Val::Int(i) => Tree::Int(i64::from(*i)),
         Val::Text(s) => Tree::Text(s.clone()),
         Val::Bytes(b) => Tree::Bytes(b.clone()),
+        Val::Array(items) => Tree::Array(items.iter().map(tree_of).collect()),
         Val::Obj(fs) => Tree::Object(fs.iter().map(|(k, v)| (k.clone(), tree_of(v))).collect()),
     }
 }
 
 /// The value at a path, or `undefined` when a step is missing or goes
-/// through something that is not an object (`data` 5's `leafAt`).
+/// through something that is neither an object nor an array that holds
+/// the item (`data` 5's `leafAt`).
 fn read_at<'a>(t: &'a Tree, path: &[Vec<u8>]) -> Option<&'a Tree> {
     let mut cur = t;
     for step in path {
-        let Tree::Object(fs) = cur else { return None };
-        cur = &fs.iter().find(|(k, _)| k == step)?.1;
+        cur = match cur {
+            Tree::Object(fs) => &fs.iter().find(|(k, _)| k == step)?.1,
+            Tree::Array(items) => items.get(ix64(item_index(step)?))?,
+            _ => return None,
+        };
     }
     Some(cur)
 }
 
 /// `data` 5's field write: no change when the leaf is already the same
-/// value; else every parent that is not an object becomes `{}`, and a new
-/// field goes last.
+/// value; else an index inside an array sets its item and one at its
+/// length appends, the array kept (V5-59); every other parent that is not
+/// an object becomes `{}`, and a new field goes last.
 fn write_at(t: &mut Tree, path: &[Vec<u8>], value: Tree) {
     let old = read_at(t, path).unwrap_or(&Tree::Undefined);
     if old.same(&value) {
         return;
     }
-    let mut cur = t;
-    for step in path {
-        if !matches!(cur, Tree::Object(_)) {
-            *cur = Tree::Object(Vec::new());
-        }
-        let Tree::Object(fs) = cur else { unreachable!("made an object above") };
-        let at = match fs.iter().position(|(k, _)| k == step) {
-            Some(i) => i,
-            None => {
-                fs.push((step.clone(), Tree::Undefined));
-                fs.len() - 1
-            }
-        };
-        cur = &mut fs[at].1;
-    }
-    *cur = value;
+    put_at(t, path, value);
 }
 
-/// `data` 5's field remove: nothing when a parent is missing or not an
-/// object, when the field is missing, or when it holds `undefined`.
+/// Puts `value` at `path` below `cur`, a step at a time: an array keeps
+/// an index inside it or at its length, any other parent that is not an
+/// object becomes `{}`.
+fn put_at(cur: &mut Tree, path: &[Vec<u8>], value: Tree) {
+    let Some((step, rest)) = path.split_first() else {
+        *cur = value;
+        return;
+    };
+    let kept = match cur {
+        Tree::Array(items) => item_index(step).filter(|&i| i <= len64(items)),
+        _ => None,
+    };
+    if let (Some(i), Tree::Array(items)) = (kept, &mut *cur) {
+        if i == len64(items) {
+            items.push(Tree::Undefined);
+        }
+        put_at(&mut items[ix64(i)], rest, value);
+        return;
+    }
+    if !matches!(cur, Tree::Object(_)) {
+        *cur = Tree::Object(Vec::new());
+    }
+    let Tree::Object(fs) = cur else { unreachable!("made an object above") };
+    let at = match fs.iter().position(|(k, _)| k == step) {
+        Some(i) => i,
+        None => {
+            fs.push((step.clone(), Tree::Undefined));
+            fs.len() - 1
+        }
+    };
+    put_at(&mut fs[at].1, rest, value);
+}
+
+/// `data` 5's field remove: nothing when a parent is missing or neither
+/// an object nor an array that holds the item, when the field is
+/// missing, or when it holds `undefined`. An array a remove goes through
+/// is kept; its own item, which the judge refuses, is never removed.
 fn remove_at(t: &mut Tree, path: &[Vec<u8>]) {
     let Some((last, parents)) = path.split_last() else { return };
     let mut cur = t;
     for step in parents {
-        let Tree::Object(fs) = cur else { return };
-        let Some(i) = fs.iter().position(|(k, _)| k == step) else { return };
-        cur = &mut fs[i].1;
+        cur = match cur {
+            Tree::Object(fs) => {
+                let Some(i) = fs.iter().position(|(k, _)| k == step) else { return };
+                &mut fs[i].1
+            }
+            Tree::Array(items) => {
+                let Some(i) = item_index(step).filter(|&i| i < len64(items)) else { return };
+                &mut items[ix64(i)]
+            }
+            _ => return,
+        };
     }
     let Tree::Object(fs) = cur else { return };
     if let Some(i) = fs.iter().position(|(k, _)| k == last) {
@@ -372,6 +469,7 @@ fn shapes_value(t: &Tree) -> Value {
         Tree::Int(i) => Value::Int(i32::try_from(*i).expect("plain: an int past 32 bits has no SHAPES form")),
         Tree::Text(s) => Value::Text(s.clone()),
         Tree::Bytes(b) => Value::Bytes(b.clone()),
+        Tree::Array(items) => Value::Array(items.iter().map(shapes_value).collect()),
         Tree::Object(fs) => Value::Object(fs.iter().map(|(k, v)| (k.clone(), shapes_value(v))).collect()),
     }
 }
@@ -385,8 +483,9 @@ fn tree_from(v: Value) -> Tree {
         Value::Int(i) => Tree::Int(i64::from(i)),
         Value::Text(s) => Tree::Text(s),
         Value::Bytes(b) => Tree::Bytes(b),
+        Value::Array(items) => Tree::Array(items.into_iter().map(tree_from).collect()),
         Value::Object(fs) => Tree::Object(fs.into_iter().map(|(k, v)| (k, tree_from(v))).collect()),
-        Value::Float(_) | Value::Array(_) => {
+        Value::Float(_) => {
             panic!("plain: a SHAPES value kind that is not in the model")
         }
     }
@@ -755,15 +854,22 @@ fn fold_one(t: &mut Option<Tree>, it: &Item) {
     }
 }
 
-/// Whether the write `c` is a field write whose path steps below bytes at
-/// a copy's log end: its key's value folded from the plain rows at `k`,
-/// then `tail`, then `items`, the records the copy accepted earlier in
-/// this step. Looked at only once a write held bytes (`seen`).
-fn below_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[Item], c: &Change) -> bool {
-    let ChangeKind::Set(v) = &c.kind else { return false };
-    *seen |= tree_of(v).holds_bytes();
-    if !*seen || c.path.is_empty() {
-        return false;
+/// What the log end refuses of the field write or remove `c` by its
+/// value there: its key's value folded from the plain rows at `k`, then
+/// `tail`, then `items`, the records the copy accepted earlier in this
+/// step. A field write below bytes by a name is `bad-shape`
+/// (`shape-rule.3`), looked at only once a write held bytes (`seen`);
+/// then `shape-rule.2`'s kinds (V5-59), for every field write and remove.
+fn shape_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[Item], c: &Change) -> Option<u8> {
+    let remove = match &c.kind {
+        ChangeKind::Set(v) => {
+            *seen |= tree_of(v).holds_bytes();
+            false
+        }
+        ChangeKind::Remove => true,
+    };
+    if c.path.is_empty() {
+        return None;
     }
     let key = steps_of(&c.key);
     let bytes = g.bytes;
@@ -772,7 +878,11 @@ fn below_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[
         read(&e.data, bytes).1.iter().filter(|it| it.key == key).for_each(|it| fold_one(&mut t, it));
     }
     items.iter().filter(|it| it.key == key).for_each(|it| fold_one(&mut t, it));
-    t.is_some_and(|t| t.below_bytes(&c.path))
+    let t = t?;
+    if !remove && *seen && t.below_bytes(&c.path) {
+        return Some(BAD_SHAPE);
+    }
+    t.shape(&c.path, remove)
 }
 
 /// The plain model of one group.
@@ -924,13 +1034,19 @@ enum Plan {
     Change,
 }
 
-fn plan(fact: Fact, c: &Change, below: bool) -> Plan {
+fn plan(fact: Fact, c: &Change, shape: Option<u8>) -> Plan {
     let whole = c.path.is_empty();
     let remove = matches!(c.kind, ChangeKind::Remove);
-    // A field write below bytes by a name, on a row there: `bad-shape`
-    // (`shape-rule.3`, V5-50), before `absent-row`.
-    if below && fact.here {
-        return Plan::Refuse(BAD_SHAPE, None);
+    // A step `__proto__`, from the path alone: `bad-key` (`shape-rule.2`,
+    // V5-59), before the row is read.
+    if c.path.iter().any(|s| s.as_slice() == b"__proto__") {
+        return Plan::Refuse(BAD_KEY, None);
+    }
+    // On a row there, read at the log end: a field write below bytes by a
+    // name, `bad-shape` (`shape-rule.3`, V5-50); then `shape-rule.2`'s
+    // kinds, `bad-shape` or `sparse-hole` (V5-59). Before `absent-row`.
+    if let (Some(code), true) = (shape, fact.here) {
+        return Plan::Refuse(code, None);
     }
     if !whole && !remove && !fact.here {
         return Plan::Refuse(ABSENT, None);
@@ -1261,13 +1377,13 @@ impl Plain {
         commit: u64,
     ) -> (Judged, Vec<AnswerOut>) {
         self.prepare(group, server, tail, commit);
-        let below = match &ask.body {
+        let shape = match &ask.body {
             AskBody::Write(c) => {
                 let k = self.base(group, commit);
                 let items = self.mine.get(&(server, group)).map_or(&[][..], |m| &m.items[..]);
-                below_at(&mut self.groups[ix(group)], &mut self.bytes_seen, k, tail, items, c)
+                shape_at(&mut self.groups[ix(group)], &mut self.bytes_seen, k, tail, items, c)
             }
-            AskBody::Call(_) => false,
+            AskBody::Call(_) => None,
         };
         let (retry, at_end, first, table) = (self.retry, self.at_end, self.first, self.table);
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
@@ -1380,7 +1496,7 @@ impl Plain {
             }
         };
         let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
-        let p = plan(fact, c, below);
+        let p = plan(fact, c, shape);
         let (verdict, said) = match p {
             Plan::Refuse(code, current) => {
                 let verdict =
@@ -1464,8 +1580,8 @@ impl Plain {
             let own = facts.lines.get(&(s, 0)).map_or(0, |l| l.mark);
             let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
             let seq = facts.seqs[ix(s)] + 1;
-            let below = below_at(&mut groups[ix(group)], &mut *bytes_seen, k, tail, &m.items, c);
-            let p = plan(fact, c, below);
+            let shape = shape_at(&mut groups[ix(group)], &mut *bytes_seen, k, tail, &m.items, c);
+            let p = plan(fact, c, shape);
             let (verdict, said) = match p {
                 Plan::Refuse(code, current) => {
                     let verdict = if code == CONFLICT {

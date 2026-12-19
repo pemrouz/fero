@@ -67,8 +67,13 @@ const MAX_INFLIGHT_MSGS: i64 = 256;
 
 // Answer codes (SHAPES 11.7). 0 is done.
 pub const DONE: u8 = 0;
+/// `bad-key`, a step `__proto__` (`shape-rule.2`, V5-59).
+pub const BAD_KEY: u8 = 3;
 pub const BAD_SHAPE: u8 = 5;
 pub const ABSENT_ROW: u8 = 15;
+/// `sparse-hole`, a remove of an array's own item or its `length`
+/// (`shape-rule.2`, V5-59).
+pub const SPARSE_HOLE: u8 = 17;
 pub const CONFLICT: u8 = 50;
 pub const THREW: u8 = 56;
 pub const TIMEOUT: u8 = 90;
@@ -134,6 +139,9 @@ pub enum Val {
     /// A `Uint8Array`, SHAPES 4's tag 10: drawn only in the `bytes`
     /// configuration (V5-51).
     Bytes(Vec<u8>),
+    /// An array, SHAPES 4's tag 9: drawn only in the `shapes`
+    /// configuration (V5-59).
+    Array(Vec<Val>),
 }
 
 /// The guard a write carries. Slice 1 judges only `version`.
@@ -953,9 +961,10 @@ const fn kernel_row(
 /// `writer-time.3`; the design's 4.1). Since B11c's fixes a 29th row,
 /// `shape-rule.3` (V5-50), counted only if reached; since V5-51 it runs on
 /// `bytes`, whose seeds write bytes and then a field write below them.
+/// Since SR2b a 30th, `shape-rule.2` (V5-59), on `shapes`, counted.
 /// `tests/kernel_plants_page.rs`
 /// reads both pages and wants this table the same.
-pub const KERNEL_PLANTS: [KernelPlantRow; 29] = [
+pub const KERNEL_PLANTS: [KernelPlantRow; 30] = [
     kernel_row(
         "writer-judging.1",
         &["M1", "G1"],
@@ -1012,6 +1021,7 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 29] = [
     kernel_row("row-store.3", &["M6"], &["listen"], &["read-between"], &["reads"]),
     kernel_row("row-store.4", &["M7"], &["listen"], &["listen-window"], &["mirror"]),
     KernelPlantRow { if_reached: true, ..kernel_row("shape-rule.3", &[], &["bytes"], &[], &["judge"]) },
+    kernel_row("shape-rule.2", &[], &["shapes"], &[], &["judge"]),
 ];
 
 /// A stage-B row as it runs with calls: itself, but for the three rows
@@ -1037,32 +1047,32 @@ const fn with_calls(r: KernelPlantRow) -> KernelPlantRow {
     }
 }
 
-/// The kernel's plants with calls: the 33 rows of the leader-path page's
+/// The kernel's plants with calls: the 34 rows of the leader-path page's
 /// record on the kernel's path (the kernel's design, 4.2, "At D4"; the
 /// page, "The frame of the kernel's record with calls"), fixed on both
-/// pages before their first run. Stage B's 29 rows in their order, each as
+/// pages before their first run. Stage B's 30 rows in their order, each as
 /// `with_calls` gives it, then stage D's four ids in 4.2's order, each the
 /// row of its page plant. Every part of every row runs with calls and
 /// server code. A row is the union of the rows of the page's plants it
 /// carries. `tests/kernel_plants_page.rs` reads both pages and wants this
 /// table the same.
-pub const KERNEL_PLANTS_CALLS: [KernelPlantRow; 33] = {
-    let mut rows = [KERNEL_PLANTS[0]; 33];
+pub const KERNEL_PLANTS_CALLS: [KernelPlantRow; 34] = {
+    let mut rows = [KERNEL_PLANTS[0]; 34];
     let mut i = 0;
     while i < KERNEL_PLANTS.len() {
         rows[i] = with_calls(KERNEL_PLANTS[i]);
         i += 1;
     }
-    rows[29] = kernel_row("stream-numbers.12", &["s04"], &["calls"], &[], &["judge", "calls", "streams"]);
-    rows[30] = kernel_row(
+    rows[30] = kernel_row("stream-numbers.12", &["s04"], &["calls"], &[], &["judge", "calls", "streams"]);
+    rows[31] = kernel_row(
         "stream-numbers.13",
         &["X4"],
         &["calls"],
         &["late-hand-in"],
         &["judge", "calls", "streams", "answers"],
     );
-    rows[31] = kernel_row("writer-judging.9", &["M5"], &["calls"], &["sell-race"], &["judge", "guard"]);
-    rows[32] = kernel_row("stream-numbers.16", &["s19"], &["calls"], &["call-behind"], &["order", "judge"]);
+    rows[32] = kernel_row("writer-judging.9", &["M5"], &["calls"], &["sell-race"], &["judge", "guard"]);
+    rows[33] = kernel_row("stream-numbers.16", &["s19"], &["calls"], &["call-behind"], &["order", "judge"]);
     rows
 };
 
@@ -1377,6 +1387,10 @@ pub struct Config {
     /// bits its value draw already holds (V5-51; the `bytes`
     /// configuration).
     pub bytes: bool,
+    /// A field write of one step draws an array one time in two, and a
+    /// path of two steps draws its second from `u`, `v`, three indices,
+    /// `length` and `__proto__` (V5-59; the `shapes` configuration).
+    pub shapes: bool,
 }
 
 impl Config {
@@ -1426,6 +1440,7 @@ impl Config {
         writes_only: false,
         call_table: true,
         bytes: false,
+        shapes: false,
     };
 
     /// `lag`: `base`, with 1 to 6 ticks of delay and each copy holding
@@ -1492,6 +1507,14 @@ impl Config {
     /// plant of `shape-rule.3` runs it.
     pub const BYTES: Config = Config { name: "bytes", bytes: true, ..Config::BASE };
 
+    /// `shapes`: `base`, with a field write of one step drawing an array of
+    /// 0 to 2 items one time in two, and a path of two steps drawing its
+    /// second step from `u`, `v`, `0`, `1`, `2`, `length` and `__proto__`,
+    /// so writes and removes meet each kind `shape-rule.2` reads (V5-59).
+    /// Not one of the page's eight: the kernel's plant of `shape-rule.2`
+    /// runs it.
+    pub const SHAPES: Config = Config { name: "shapes", shapes: true, ..Config::BASE };
+
     /// The page's eight configurations, in its order.
     pub const ALL: [&'static str; 8] = ["base", "lag", "tail", "cut", "links", "calls", "free", "listen"];
 
@@ -1508,6 +1531,7 @@ impl Config {
             "free" => Some(Config::FREE),
             "listen" => Some(Config::LISTEN),
             "bytes" => Some(Config::BYTES),
+            "shapes" => Some(Config::SHAPES),
             _ => None,
         }
     }
@@ -2164,6 +2188,13 @@ fn hash_val(t: &mut Trace, v: &Val) {
         Val::Bytes(b) => {
             t.u8(10);
             t.bytes(b);
+        }
+        Val::Array(items) => {
+            t.u8(9);
+            t.varint(len64(items));
+            for v in items {
+                hash_val(t, v);
+            }
         }
         Val::Obj(fs) => {
             t.u8(8);
