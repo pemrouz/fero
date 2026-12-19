@@ -361,6 +361,22 @@ test('a shape check\'s bad-shape is a refusal on the row since V5-50: it rejects
   assert.equal(quiet.settled, true)
 })
 
+test('shape-rule.2\'s bad-key and sparse-hole are refusals on the row since V5-59: each rejects, and the life goes on (srchi-marks.6; pick 8)', async () => {
+  for (const [code, name] of [[3, 'bad-key'], [17, 'sparse-hole']] as const) {
+    const l = await life({ joined: [[1, O0]], manual: true })
+    const heard = l.t.set([K0, 'n', 'x'], 1, { from: hookOf(l, 1, 1) })
+    let caught: unknown = null
+    heard.then(undefined, (x: unknown) => { caught = x })
+    await go(l.s)
+    for (const g of l.s.got.filter((x) => x.ask.kind === 'write')) l.s.reply(g, { code })
+    l.s.flush()
+    await go(l.s)
+    assert.deepEqual(l.ends, [], `the life goes on: the ${name} was logged and raised the mark`)
+    assert.equal(l.iss.stopped, false)
+    assert.equal((caught as FeroError).code, name)
+  }
+})
+
 test('a refusal that leaves no record, or a bare mark\'s failure, ends the life (derive-loop.9; pick 8)', async () => {
   const l = await life({ joined: [[1, O0]], manual: true })
   const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })

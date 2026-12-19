@@ -583,11 +583,13 @@ export class Issuer {
 
 /**
  * Whether a refusal was logged on the row, so it raised the mark: `conflict`, `absent-row` or, since
- * V5-50, a shape check's `bad-shape` (`shape-rule.3`), the three the kernel logs for a marked write
- * on every copy, which the client never leaves out as a hole (2.6; pick 8 of 6.1, amended). Every
- * other refusal, a server's or the client's own, may leave the number a hole.
+ * V5-50, a shape check's `bad-shape` (`shape-rule.3`), and since V5-59 `shape-rule.2`'s `bad-key`,
+ * `bad-shape` and `sparse-hole`: the five the kernel logs for a marked write on every copy, which
+ * the client never leaves out as a hole (2.6; pick 8 of 6.1, amended). Every other refusal, a
+ * server's or the client's own, may leave the number a hole.
  */
-const onRow = (e: FeroError): boolean => e.outcome === 'refused' && (e.code === 'conflict' || e.code === 'absent-row' || e.code === 'bad-shape')
+const ON_ROW = new Set(['conflict', 'absent-row', 'bad-shape', 'bad-key', 'sparse-hole'])
+const onRow = (e: FeroError): boolean => e.outcome === 'refused' && ON_ROW.has(e.code)
 
 /** The one line a refused marked write nobody awaited prints (`derive-loop.3`). */
 const refusedLine = (name: string, e: FeroError): string =>
