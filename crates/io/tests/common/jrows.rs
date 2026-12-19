@@ -652,6 +652,12 @@ fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     let refusal = refused(&o2)?;
     let want = vec![(GA.resource, GA.group), (GB.resource, GB.group)];
     check!(matches!(&refusal, Refusal::Tainted { groups, .. } if *groups == want), "boot: {refusal:?}");
+    // The name the start passes on (V5-59, SHELL 2.14): `group-tainted`, 130.
+    let named = refusal.named();
+    check!(
+        (named.name, named.code) == ("group-tainted", 130) && named.to_string().starts_with("group-tainted (130): "),
+        "named: {named}"
+    );
     Ok(())
 }
 

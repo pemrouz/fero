@@ -510,3 +510,47 @@ fn a_read_back_past_a_mebibyte_gives_its_top_part() {
     assert_eq!(one.entries.len(), 1);
     j.stop();
 }
+
+/// SHELL 2.14's `journal-unreadable` (132, since V5-59): a read the
+/// journal cannot answer comes back from the reader's thread as that
+/// named stop, which the kernel thread halts on, so the process exits with
+/// the name and the number. A read-back of a range the journal does not
+/// hold: group A has entries 1 to 3 here, the ask is 1 to 9.
+#[test]
+fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
+    use ::io::port::Bell;
+    use ::io::reader::{ReadAnswer, ReadAsk, ReaderThread};
+    use kernel::Back;
+    let mut m = Machine::new();
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let mut r = Rows::from(b.start.next);
+    let rows = r.entries(GA, 3, 60);
+    send(&j, rows.clone(), true).unwrap();
+    let mark = *mark(&j, rows.last().unwrap().chain).unwrap().last().unwrap();
+    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let mut t = ReaderThread::start(reader, Bell::new()).unwrap();
+    let mut asks = t.port(1 << 20).unwrap();
+    let answers = t.answers().unwrap();
+    asks.try_send(ReadAsk::Back(Back { group: GA, voter: 1, first: 1, last: 9 }, mark)).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let answer = loop {
+        if let Some(a) = answers.try_recv().unwrap() {
+            break a;
+        }
+        assert!(std::time::Instant::now() < end, "the reader's thread gave no answer");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    match answer {
+        ReadAnswer::Failed(why) => {
+            assert_eq!((why.name, why.code), ("journal-unreadable", 132), "{why}");
+            assert!(why.why.contains("entries 1 to 9"), "{why}");
+            assert!(why.to_string().starts_with("journal-unreadable (132): "), "{why}");
+        }
+        other => panic!("a read-back of entries not held answered {other:?}"),
+    }
+    t.stop();
+    j.stop();
+}

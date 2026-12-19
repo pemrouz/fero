@@ -29,6 +29,7 @@ use wire::Reader;
 use crate::dir::{chain_of, Retired, RetiredFile};
 use crate::journal::{row_len, Offsets, Start};
 use crate::segment::HEAD;
+use crate::Refused;
 
 /// Tape kind 6's piece: every row from `first` to `last`, the last piece
 /// marked `end`.
@@ -70,8 +71,8 @@ pub struct Booted {
     pub spans: Vec<Span>,
 }
 
-/// Why boot refused the dir. None of these has a name in SHAPES 11.7 yet
-/// (SHELL 2.14, 7.3 item 10).
+/// Why boot refused the dir. Each has its SHAPES 11.7 name since V5-59
+/// (SHELL 2.14): [`Refusal::named`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// A flush failed in an earlier life (`journal.12`), or a file is
@@ -87,6 +88,37 @@ pub enum Refusal {
         /// What was found.
         why: String,
     },
+}
+
+impl Refusal {
+    /// The refusal by its SHAPES 11.7 name, with a sentence for the
+    /// person who reads it: `dir-condemned` (129), `dir-version` (131) or
+    /// `group-tainted` (130). The process stops on it with its number as
+    /// the exit status (SHELL 2.14).
+    #[must_use]
+    pub fn named(&self) -> Refused {
+        match self {
+            Refusal::Condemned(why) => {
+                Refused::dir_condemned(format!("boot cannot read the dir as one dir until slice 2: {why}"))
+            }
+            Refusal::Version(path) => {
+                Refused::dir_version(format!("boot cannot read the kind or the version of the file {path}"))
+            }
+            Refusal::Tainted { groups, why } => {
+                let names: Vec<String> = groups
+                    .iter()
+                    .map(|(resource, group)| {
+                        let head: String = resource.iter().take(4).map(|b| format!("{b:02x}")).collect();
+                        format!("{head}../{group}")
+                    })
+                    .collect();
+                Refused::group_tainted(format!(
+                    "{why}; the log of {} cannot be trusted until slice 2 repairs it",
+                    if names.is_empty() { "a group".to_string() } else { names.join(", ") }
+                ))
+            }
+        }
+    }
 }
 
 /// Why boot did not give rows.

@@ -33,7 +33,7 @@ use std::time::Duration;
 use kernel::{Node, Tape};
 use wire::tape::Header;
 
-use crate::boot::{self, Error as BootError, Refusal};
+use crate::boot::{self, Error as BootError};
 use crate::clock;
 use crate::dir::{self, Life};
 use crate::disk::Disk;
@@ -125,8 +125,9 @@ pub fn node_of(made: &Made, cluster: &Cluster) -> Node {
     Node::new(&made.opts(cluster.mine().name, &members))
 }
 
-/// The product's answer to a halt: the refusal's sentence and its code; a
-/// stop with no name yet, its sentence and status 1; a kernel fault,
+/// The product's answer to a halt: the refusal's sentence and its code
+/// (the four disk stops among them since V5-59); a gone thread, a fault
+/// with no name, its sentence and status 1; a kernel fault,
 /// `kernel fault: <text>` and an abort (SHELL 2.9, "As built at H7").
 pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
     Box::new(|h: Halt| match h {
@@ -195,10 +196,9 @@ pub struct Server {
 /// Why a server did not start.
 #[derive(Debug)]
 pub enum Error {
-    /// A named refusal (`dir-held`, a bad `hosts`, the start's).
+    /// A named refusal (`dir-held`, a bad `hosts`, the start's, and since
+    /// V5-59 boot's: `dir-condemned`, `group-tainted`, `dir-version`).
     Refused(crate::Refused),
-    /// Boot's refusal with no name yet (7.3 item 10).
-    Boot(Refusal),
     /// The disk's or the system's error.
     Io(std::io::Error),
 }
@@ -207,7 +207,6 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Refused(r) => write!(f, "{r}"),
-            Error::Boot(r) => write!(f, "boot refused the dir: {r:?}"),
             Error::Io(e) => write!(f, "{e}"),
         }
     }
@@ -232,7 +231,8 @@ impl Server {
     /// Starts a server: see the module's page.
     ///
     /// # Errors
-    /// A refusal, boot's, or the disk's or the system's error.
+    /// A named refusal (among them boot's three: `dir-condemned`,
+    /// `group-tainted`, `dir-version`), or the disk's or the system's error.
     pub fn start(o: Opts) -> Result<Server, Error> {
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
@@ -242,7 +242,7 @@ impl Server {
         let (life, retired) = (opened.life, opened.retired);
         let booted = match boot::boot(&retired, life.member(), o.journal.piece) {
             Ok(b) => b,
-            Err(BootError::Refused(r)) => return Err(Error::Boot(r)),
+            Err(BootError::Refused(r)) => return Err(Error::Refused(r.named())),
             Err(BootError::Disk(e)) => return Err(Error::Io(e)),
         };
         let first_chain = booted.start.next;

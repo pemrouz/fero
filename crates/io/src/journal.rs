@@ -124,8 +124,9 @@ impl Weigh for Buffer {
 /// Why the journal stopped.
 #[derive(Debug)]
 pub enum Stop {
-    /// A write or a flush failed (`journal.12`): the dir is condemned. Its
-    /// refusal has no name in SHAPES 11.7 yet (SHELL 7.3 item 10).
+    /// A write or a flush failed (`journal.12`): the dir is condemned. The
+    /// kernel thread stops the process on it as `dir-condemned` (129, SHELL
+    /// 2.14): this is its sentence.
     Condemned(String),
     /// The disk had no room for the next segment (`disk-full`, 71).
     Full(Refused),

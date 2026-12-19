@@ -201,10 +201,12 @@ pub struct Posted {
 /// Why the loop stopped the process (SHELL 2.2, "As built at H6").
 #[derive(Debug)]
 pub enum Halt {
-    /// A named refusal: `disk-full`, `dir-held`.
+    /// A named refusal: `disk-full`, `dir-held`, and since V5-59
+    /// `dir-condemned` (the journal's stop after a failed write or flush)
+    /// and `journal-unreadable` (a read the journal could not answer).
     Refused(Refused),
-    /// A stop with no name yet (a condemned dir, 7.3 item 10; a read the
-    /// journal could not answer): its sentence.
+    /// A thread of the process gone, a fault with no name (SHELL 2.14):
+    /// its sentence.
     Unnamed(String),
     /// A kernel fault (SHELL 2.9, "As built at H7"): a panic in Node's
     /// step, its text. The tape holds the faulting input, unless
@@ -501,7 +503,7 @@ impl Run {
                     self.durable(m);
                 }
                 Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
-                Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Unnamed(why)),
+                Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Refused(Refused::dir_condemned(why))),
             }
             self.line();
         }
@@ -524,7 +526,7 @@ impl Run {
                         NodeIn::Back { group: b.group, first: read.first, entries: &entries, chains: &read.chains };
                     self.step(Input::Read, input);
                 }
-                ReadAnswer::Failed(why) => self.halt(Halt::Unnamed(why)),
+                ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
         }

@@ -898,7 +898,14 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     let _ = writer.join();
     assert!(s.ended(), "the kernel thread did not halt");
     let halts = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    assert!(halts.len() == 1 && halts[0].starts_with("Unnamed("), "the halts: {halts:?}");
+    // The stop has its name since V5-59: `dir-condemned`, 129 (SHELL 2.14).
+    assert!(
+        halts.len() == 1
+            && halts[0].starts_with("Refused(")
+            && halts[0].contains("\"dir-condemned\"")
+            && halts[0].contains("code: 129"),
+        "the halts: {halts:?}"
+    );
     assert!(s.tape_counts().lost.load(Ordering::Acquire) > 0, "the tape's tail was dropped with no count");
     assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
 }
@@ -1238,17 +1245,19 @@ fn the_rows_on_one_servers_threads() {
 }
 
 /// 2.14's rows at the process: a dir boot refuses stops the start with the
-/// refusal, never a server on a dir it cannot read. Boot's own table
-/// (`tests/boot.rs`) holds each stop at the reader; this holds that
-/// `Server::start` passes it on, for a condemned dir, a file of another
-/// dir and a file whose version boot cannot read. The three have no name in
-/// SHAPES 11.7 yet (7.3 item 10), so the start's error is boot's own.
+/// refusal's name, never a server on a dir it cannot read. Boot's own
+/// table (`tests/boot.rs`) holds each stop at the reader; this holds that
+/// `Server::start` passes it on by its SHAPES 11.7 name (V5-59), for a
+/// condemned dir and a file of another dir (`dir-condemned`, 129) and a
+/// file whose version boot cannot read (`dir-version`, 131). A tainted
+/// group (`group-tainted`, 130) is held at boot's rows, which read the
+/// name the start passes on.
 #[test]
-fn a_dir_boot_refuses_stops_the_start_with_boots_refusal() {
-    use ::io::boot::Refusal;
+fn a_dir_boot_refuses_stops_the_start_with_its_name() {
     use ::io::server::Error;
+    use ::io::Refused;
     // One life, stopped cleanly: its folder is the next life's retired one.
-    let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Refusal {
+    let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Refused {
         let dir = Scratch::new();
         let hosts = vec![port()];
         let halts: Halts = Arc::default();
@@ -1257,13 +1266,16 @@ fn a_dir_boot_refuses_stops_the_start_with_boots_refusal() {
         assert!(s.stop());
         plant(&folder, epoch, member);
         match Server::start(opts(&dir, &hosts, 0, &halts)) {
-            Err(Error::Boot(r)) => r,
+            Err(Error::Refused(r)) => r,
             Err(e) => panic!("a refusal of boot, not {e}"),
             Ok(_) => panic!("a server started on a dir boot refuses"),
         }
     };
     let condemned = life(&|folder, epoch, _| std::fs::write(folder.join(format!("condemned-{epoch}")), b"").unwrap());
-    assert!(matches!(&condemned, Refusal::Condemned(p) if p.contains("flush failed")), "{condemned:?}");
+    let named = |r: &Refused| (r.name, r.code);
+    assert_eq!(named(&condemned), ("dir-condemned", 129), "{condemned}");
+    assert!(condemned.why.contains("flush failed"), "{condemned}");
+    assert!(condemned.to_string().starts_with("dir-condemned (129): "), "{condemned}");
     // A whole header that names a version boot cannot read (a torn one is read past).
     let version = life(&|folder, epoch, member| {
         let mut head = Vec::new();
@@ -1271,7 +1283,8 @@ fn a_dir_boot_refuses_stops_the_start_with_boots_refusal() {
         head.extend_from_slice(&[0u8; 64]);
         std::fs::write(folder.join(format!("journal-{epoch}-1")), head).unwrap();
     });
-    assert!(matches!(&version, Refusal::Version(p) if p.contains("journal-")), "{version:?}");
+    assert_eq!(named(&version), ("dir-version", 131), "{version}");
+    assert!(version.why.contains("journal-"), "{version}");
     // A segment of another dir's member id (SHAPES 6.2 field 6).
     let other = life(&|folder, epoch, member| {
         let mut other = member;
@@ -1283,7 +1296,46 @@ fn a_dir_boot_refuses_stops_the_start_with_boots_refusal() {
         );
         std::fs::write(folder.join(format!("journal-{epoch}-1")), seg).unwrap();
     });
-    assert!(matches!(&other, Refusal::Condemned(p) if p.contains("another dir")), "{other:?}");
+    assert_eq!(named(&other), ("dir-condemned", 129), "{other}");
+    assert!(other.why.contains("another dir"), "{other}");
+}
+
+/// The product's stop on a dir boot refuses, in a real `bare` process
+/// (SHELL 2.14, V5-59): its sentence on the error stream with the name and
+/// the number, `dir-condemned (129): ...`, and 129 as its exit status. A
+/// first life stopped cleanly; a flush failure planted in its folder; the
+/// second life's start refuses.
+#[test]
+fn a_real_process_on_a_condemned_dir_exits_with_the_name_and_129() {
+    use common::bare::{until, Proc, LEASE};
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let first = Proc::start(dir.path(), &hosts, 0, LEASE);
+    assert!(until(|| first.up()), "the first life did not come up");
+    assert!(first.stop(), "the first life did not stop cleanly");
+    let lives: Vec<u64> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.strip_prefix('e')?.parse().ok())
+        .collect();
+    assert_eq!(lives.len(), 1, "one life's folder: {lives:?}");
+    let epoch = lives[0];
+    std::fs::write(dir.path().join(format!("e{epoch}/condemned-{epoch}")), b"").unwrap();
+    let mut second = Proc::start(dir.path(), &hosts, 0, LEASE);
+    let end = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = second.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end, "the second life did not stop");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(129), "the exit status");
+    assert!(
+        until(|| second.errs().iter().any(|l| l.starts_with("dir-condemned (129): "))),
+        "the error stream: {:?}",
+        second.errs()
+    );
+    assert!(!second.up(), "a server came up on a condemned dir");
 }
 
 /// 2.14's `disk-full` at the process: the journal thread's stop reaches the

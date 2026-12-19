@@ -36,6 +36,7 @@ use crate::boot::{node_row, pieces, read_whole, whole, Booted, Piece, Span};
 use crate::dir::{chain_of, Files, Retired};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::segment::HEAD;
+use crate::Refused;
 
 /// The most bytes of batches a read-back's answer gives: the top part of
 /// its range, at least one entry (SHELL 2.2, "As built at H6"), as the
@@ -336,7 +337,8 @@ pub enum ReadAnswer {
     Back(Back, BackRead),
     /// A read the journal could not answer: the process must stop, since
     /// a restore or a read-back left unanswered holds its copy for ever.
-    Failed(String),
+    /// It stops as `journal-unreadable` (132, SHELL 2.14).
+    Failed(Refused),
 }
 
 /// The asks the reader's thread takes at once; the rest wait in the
@@ -421,17 +423,20 @@ fn serve(mut reader: JournalReader, rx: &Receiver<ReadAsk>, tx: &Sender<ReadAnsw
         let answer = match ask {
             ReadAsk::Restore(r, mark) => match reader.restore(&r, mark) {
                 Ok(pieces) => ReadAnswer::Restore(r, pieces),
-                Err(e) => {
-                    ReadAnswer::Failed(format!("the journal could not be read for a restore to chain {}: {e}", r.last))
-                }
+                Err(e) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                    "the journal could not be read for a restore to chain {}: {e}",
+                    r.last
+                ))),
             },
             ReadAsk::Back(b, mark) => match reader.back(&b, mark) {
                 Ok(Some(read)) => ReadAnswer::Back(b, read),
-                Ok(None) => ReadAnswer::Failed(format!(
+                Ok(None) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
                     "the journal does not hold group {}'s entries {} to {} under chain {mark}",
                     b.group.group, b.first, b.last
-                )),
-                Err(e) => ReadAnswer::Failed(format!("the journal could not be read for a read-back: {e}")),
+                ))),
+                Err(e) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                    "the journal could not be read for a read-back: {e}"
+                ))),
             },
         };
         if tx.send(answer).is_err() {

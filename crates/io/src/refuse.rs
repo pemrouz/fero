@@ -38,6 +38,35 @@ impl Refused {
         Refused { name: "disk-full", code: 71, why }
     }
 
+    /// `dir-condemned` (129): a dir marked condemned after a write or a
+    /// flush failed (`journal.12`), or one holding a file of another dir
+    /// (SHAPES 6.2 field 6). Healed only in slice 2 (SHELL 2.14).
+    #[must_use]
+    pub fn dir_condemned(why: String) -> Self {
+        Refused { name: "dir-condemned", code: 129, why }
+    }
+
+    /// `group-tainted` (130): a group whose journal has a row that cannot
+    /// be read with rows after it (`journal.16`). Repaired only in slice 2.
+    #[must_use]
+    pub fn group_tainted(why: String) -> Self {
+        Refused { name: "group-tainted", code: 130, why }
+    }
+
+    /// `dir-version` (131): a file whose kind or version boot cannot read
+    /// (`journal.17`).
+    #[must_use]
+    pub fn dir_version(why: String) -> Self {
+        Refused { name: "dir-version", code: 131, why }
+    }
+
+    /// `journal-unreadable` (132): a restore or a read-back the journal
+    /// reader cannot read, which would hold its copy for ever.
+    #[must_use]
+    pub fn journal_unreadable(why: String) -> Self {
+        Refused { name: "journal-unreadable", code: 132, why }
+    }
+
     /// `config` (120): the start's settings do not hold together, such as
     /// a member list that names one member twice, or an address to listen
     /// on that `links.6` does not allow (SHELL 2.7).

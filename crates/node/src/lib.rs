@@ -121,9 +121,10 @@ fn owned<'a>(p: &'a mut Process, env: usize, what: &str) -> Result<&'a mut Live,
 /// server started, its wake `wake` and `let_go` kept beside it.
 ///
 /// # Errors
-/// A server already started, by any environment; the settings' or the
-/// start's refusal, by name; boot's refusal or the disk's error, with
-/// none. Then `let_go` is dropped uncalled: no kernel thread began.
+/// A server already started, by any environment; the settings', the
+/// start's or boot's refusal, by name (boot's since V5-59:
+/// `dir-condemned`, `group-tainted`, `dir-version`); the disk's error,
+/// with none. Then `let_go` is dropped uncalled: no kernel thread began.
 pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> Result<(), Fault> {
     static HOOK: Once = Once::new();
     let mut p = process();
