@@ -260,23 +260,42 @@ fn bytes_spread_into_keys_holding_their_numbers_then_the_field() {
 
 // The third edge: an array. `pathCopy` at 290 keeps an array
 // (`shallowCopy` slices it) and sets the step on it: an item for an index,
-// a named field otherwise. SHAPES 4 has no bytes for the named field, so
-// the kernel makes a clean `{}` for every step: the named split of the
-// kernel's design, 3.6 and 7.2.
+// a named field otherwise. An index inside the array, or equal to its
+// length, keeps it here too (V5-59). SHAPES 4 has no bytes for a named
+// field or a hole, so any other step makes a clean `{}`: a split the
+// judge never lets a write reach, since `shape-rule.2` refuses it (the
+// kernel's design 2.5 and 3.6).
 
 #[test]
-fn below_an_array_a_write_makes_a_clean_object() {
+fn below_an_array_an_index_inside_it_or_at_its_end_keeps_it() {
     let row = obj(&[("a", arr(&[n(1), n(2)]))]);
-    // data 5 gives `{a: [5, 2]}` here; the kernel gives the split.
-    assert_eq!(set(&row, &[s("a"), Step::Number(0)], &n(5)), Ok(Some(obj(&[("a", obj(&[("0", n(5))]))]))));
-    // data 5 gives an array with a named field, which has no bytes.
+    // An item set, and an append, as data 5 gives them.
+    assert_eq!(set(&row, &[s("a"), Step::Number(0)], &n(5)), Ok(Some(obj(&[("a", arr(&[n(5), n(2)]))]))));
+    assert_eq!(set(&row, &[s("a"), s("1")], &n(5)), Ok(Some(obj(&[("a", arr(&[n(1), n(5)]))]))));
+    assert_eq!(set(&row, &[s("a"), Step::Number(2)], &n(5)), Ok(Some(obj(&[("a", arr(&[n(1), n(2), n(5)]))]))));
+    // Through an item, and through an append, which holds a clean `{}`.
+    let deep = obj(&[("a", arr(&[obj(&[("x", n(1))])]))]);
+    let want = obj(&[("a", arr(&[obj(&[("x", n(1)), ("y", n(2))])]))]);
+    assert_eq!(set(&deep, &[s("a"), Step::Number(0), s("y")], &n(2)), Ok(Some(want)));
+    let want = obj(&[("a", arr(&[obj(&[("x", n(1))]), obj(&[("y", n(2))])]))]);
+    assert_eq!(set(&deep, &[s("a"), Step::Number(1), s("y")], &n(2)), Ok(Some(want)));
+    // An append of undefined leaves the leaf as it was: `Same`, as in
+    // data 5.
+    assert_eq!(set(&row, &[s("a"), Step::Number(2)], &U), Ok(None));
+    // data 5 gives an array with a named field, or with a hole, which have
+    // no bytes: the split, which `shape-rule.2` keeps a judged write from.
     assert_eq!(set(&row, &[s("a"), s("x")], &n(1)), Ok(Some(obj(&[("a", obj(&[("x", n(1))]))]))));
+    assert_eq!(set(&row, &[s("a"), Step::Number(3)], &n(1)), Ok(Some(obj(&[("a", obj(&[("3", n(1))]))]))));
+    assert_eq!(set(&row, &[s("a"), s("01")], &n(1)), Ok(Some(obj(&[("a", obj(&[("01", n(1))]))]))));
     // `leafAt` reads an item and the count, as data 5 does.
     assert_eq!(set(&row, &[s("a"), Step::Number(1)], &n(2)), Ok(None));
     assert_eq!(set(&row, &[s("a"), s("length")], &n(2)), Ok(None));
     assert_eq!(set(&row, &[s("a"), Step::Number(1), s("x")], &U), Ok(None));
     // A whole row that is an array.
     assert_eq!(set(&arr(&[n(1)]), &[s("x")], &n(1)), Ok(Some(obj(&[("x", n(1))]))));
+    assert_eq!(set(&arr(&[n(1)]), &[s("0")], &n(4)), Ok(Some(arr(&[n(4)]))));
+    assert_eq!(set(&arr(&[n(1)]), &[s("1")], &n(4)), Ok(Some(arr(&[n(1), n(4)]))));
+    assert_eq!(set(&arr(&[]), &[s("0")], &n(4)), Ok(Some(arr(&[n(4)]))));
 }
 
 // `pathDelete` at 244 to 255: an array's own item, or its own `length`,
@@ -569,11 +588,15 @@ fn object_is(a: &Js, b: &Js) -> bool {
     }
 }
 
-/// `shallowCopy` (199), as `pathCopy` calls it, with the kernel's split:
-/// an array becomes a clean `{}`, counted, where data 5 keeps it.
-fn copy_for_set(v: &Js, split: &mut u32) -> Js {
+/// `shallowCopy` (199), as `pathCopy` calls it before it sets `step`,
+/// with the kernel's split: an array is kept for an index inside it or
+/// equal to its length, as data 5 keeps it, and becomes a clean `{}`,
+/// counted, for any other step, where data 5 keeps it with a named field
+/// or a hole.
+fn copy_for_set(v: &Js, step: &str, split: &mut u32) -> Js {
     match v {
         Js::Object(f) => Js::Object(f.clone()),
+        Js::Array(a) if index(step).is_some_and(|i| i <= a.len()) => Js::Array(a.clone()),
         Js::Array(_) => {
             *split += 1;
             Js::Object(Vec::new())
@@ -586,9 +609,19 @@ fn copy_for_set(v: &Js, split: &mut u32) -> Js {
     }
 }
 
-/// `dst[name] = v` on an object.
+/// `dst[name] = v` on an object, or on an array kept for an index inside
+/// it or at its end.
 fn put(dst: &mut Js, name: &str, v: Js) {
-    let Js::Object(f) = dst else { unreachable!("a copy for a write is an object") };
+    if let Js::Array(a) = dst {
+        let i = index(name).expect("an array is kept only for an index");
+        if i < a.len() {
+            a[i] = v;
+        } else {
+            a.push(v);
+        }
+        return;
+    }
+    let Js::Object(f) = dst else { unreachable!("a copy for a write is an object or an array") };
     match f.iter_mut().find(|(k, _)| k == name) {
         Some((_, old)) => *old = v,
         None => f.push((name.to_string(), v)),
@@ -600,7 +633,7 @@ fn path_copy(row: &Js, path: &[String], value: &Js, split: &mut u32) -> Js {
     if path.is_empty() {
         return value.clone();
     }
-    let mut root = copy_for_set(row, split);
+    let mut root = copy_for_set(row, &path[0], split);
     fill(&mut root, path, value, split);
     root
 }
@@ -612,7 +645,7 @@ fn fill(dst: &mut Js, path: &[String], value: &Js, split: &mut u32) {
         return;
     }
     let cur = get(dst, p);
-    let mut next = if is_object(&cur) { copy_for_set(&cur, split) } else { Js::Object(Vec::new()) };
+    let mut next = if is_object(&cur) { copy_for_set(&cur, &rest[0], split) } else { Js::Object(Vec::new()) };
     fill(&mut next, rest, value, split);
     put(dst, p, next);
 }
@@ -874,10 +907,12 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
 // place (the kernel's design 2.3, built at step B4). Where every step of
 // the path walks into an object that holds the field, `copy_set` copies
 // the row around the new leaf, so `set_at`'s row is the old one with the
-// leaf's bytes written over. Through an array it is not: `set_at` makes a
-// clean `{}` there (the named split, 3.6), where writing over the leaf
-// keeps the array. And a leaf of the same length can still nest past 60.
-// These pin what that way of writing may lean on, and where it must not.
+// leaf's bytes written over. Through an array's item it is too, since
+// V5-59: `set_at` keeps the array for an index inside it, as data 5 does
+// (3.6), though the kernel's fold still writes in place only through
+// objects (`leaf_span`). And a leaf of the same length can still nest past
+// 60. These pin what that way of writing may lean on, and where it must
+// not.
 
 /// `row` with the bytes of the leaf at `path` written over by `new`: none
 /// unless the leaf is a value the row holds and `new` has its length.
@@ -918,21 +953,19 @@ fn a_same_length_leaf_is_written_over_only_where_every_step_walks_an_object() {
     assert_eq!(written_over(&row, &[s("a")], &enc(&obj(&[]))).as_ref(), Some(&row));
     assert_eq!(set_bytes(&row, &[s("a")], &enc(&obj(&[]))), Ok((Edit::Changed, row.clone())));
 
-    // Through an array, `set_at` makes a clean `{}` and writing over the
-    // leaf keeps the array: two rows for one write.
+    // Through an array's item, `set_at` keeps the array, so its row is the
+    // one written over too, though the step is not into an object.
     let row = enc(&obj(&[("a", arr(&[n(1), n(2)]))]));
     let path = [s("a"), Step::Number(0)];
     assert!(!walks_objects_only(&row, &path));
     let over = written_over(&row, &path, &enc(&n(3))).unwrap();
     assert_eq!(Reader::new(&over).value_tree(), Ok(obj(&[("a", arr(&[n(3), n(2)]))])));
-    let (edit, out) = set_bytes(&row, &path, &enc(&n(3))).unwrap();
-    assert_eq!((edit, Reader::new(&out).value_tree()), (Edit::Changed, Ok(obj(&[("a", obj(&[("0", n(3))]))]))));
+    assert_eq!(set_bytes(&row, &path, &enc(&n(3))), Ok((Edit::Changed, over)));
     // A whole row that is an array.
     let row = enc(&arr(&[n(1), n(2)]));
     let over = written_over(&row, &[Step::Number(1)], &enc(&n(5))).unwrap();
     assert_eq!(Reader::new(&over).value_tree(), Ok(arr(&[n(1), n(5)])));
-    let (edit, out) = set_bytes(&row, &[Step::Number(1)], &enc(&n(5))).unwrap();
-    assert_eq!((edit, Reader::new(&out).value_tree()), (Edit::Changed, Ok(obj(&[("1", n(5))]))));
+    assert_eq!(set_bytes(&row, &[Step::Number(1)], &enc(&n(5))), Ok((Edit::Changed, over)));
 
     // Past 60 deep: a value nested 60 deep written over a text of its
     // length, one step down. `set_at` refuses it; written over, the row
@@ -954,7 +987,7 @@ fn a_same_length_leaf_is_written_over_only_where_every_step_walks_an_object() {
 #[test]
 fn seeded_same_length_writes_through_objects_give_set_ats_row() {
     let mut rng = Rng(0x6a09_e667_f3bc_c908);
-    let (mut over, mut same, mut split) = (0u32, 0u32, 0u32);
+    let (mut over, mut same, mut items) = (0u32, 0u32, 0u32);
     for _ in 0..200_000 {
         let row = rng.value(3);
         let path = rng.path(&js(&row));
@@ -967,25 +1000,25 @@ fn seeded_same_length_writes_through_objects_give_set_ats_row() {
         let Ok(Leaf::Value(old)) = leaf_at(&row_bytes, &path_steps[..]) else { continue };
         let Some(new_bytes) = (0..32).map(|_| enc(&rng.value(2))).find(|b| b.len() == old.len()) else { continue };
         let written = written_over(&row_bytes, &path_steps, &new_bytes).expect("the leaf's length");
-        let edit = set_bytes(&row_bytes, &path_steps, &new_bytes);
-        if walks_objects_only(&row_bytes, &path_steps) {
-            match edit {
-                Ok((Edit::Changed, out)) => {
-                    assert_eq!(out, written, "{row:?} {path:?}");
+        // A leaf the row holds as a value is reached through objects and
+        // arrays' items alone, and `set_at` keeps both.
+        match set_bytes(&row_bytes, &path_steps, &new_bytes) {
+            Ok((Edit::Changed, out)) => {
+                assert_eq!(out, written, "{row:?} {path:?}");
+                if walks_objects_only(&row_bytes, &path_steps) {
                     over += 1;
+                } else {
+                    items += 1;
                 }
-                Ok((Edit::Same, _)) => {
-                    assert_eq!(written, row_bytes, "{row:?} {path:?}");
-                    same += 1;
-                }
-                Err(why) => panic!("{row:?} {path:?}: {why:?}"),
             }
-        } else if let Ok((Edit::Changed, out)) = edit {
-            assert_ne!(out, written, "{row:?} {path:?}");
-            split += 1;
+            Ok((Edit::Same, _)) => {
+                assert_eq!(written, row_bytes, "{row:?} {path:?}");
+                same += 1;
+            }
+            Err(why) => panic!("{row:?} {path:?}: {why:?}"),
         }
     }
-    assert!(over > 2_000 && same > 500 && split > 800, "{over} written over, {same} same, {split} through an array");
+    assert!(over > 2_000 && same > 500 && items > 800, "{over} written over, {same} same, {items} through an item");
 }
 
 // `leaf_span` (built at step B4) says where the old leaf sits only where
@@ -1204,4 +1237,173 @@ fn a_nan_over_a_nan_is_the_same_and_minus_zero_is_not_zero() {
     let mut out = Vec::new();
     assert_eq!(set_at(&row, &[s("x"), s("y")][..], &enc(&n(1)), &mut out), Ok(Edit::Changed));
     assert_eq!(out, enc(&obj(&[("x", obj(&[("y", n(1))]))])));
+}
+
+// `shape_at`: what `shape-rule.2` reads of a write's parents (V5-59; the
+// kernel's design 2.5). A field write below a text, a number or null, or
+// an array stepped by a name, `length` or an index past its end, is
+// `bad-shape`; a remove of an array's own item or `length` is
+// `sparse-hole`; an index inside an array or at its end is taken.
+
+#[test]
+fn shape_at_reads_each_parent_by_its_kind() {
+    use wire::edit::{shape_at, Shape};
+    let at = |row: &Value, path: &[Step<'_>], remove: bool| shape_at(&enc(row), path, remove).unwrap();
+    let row = obj(&[
+        ("o", obj(&[("x", n(1))])),
+        ("a", arr(&[obj(&[("x", n(1))]), n(2)])),
+        ("t", t("ab")),
+        ("n", n(3)),
+        ("f", Value::Float(0x3ff8_0000_0000_0000)),
+        ("z", Value::Null),
+        ("u", U),
+        ("b", Value::Bool(true)),
+        ("y", Value::Bytes(vec![1, 2])),
+    ]);
+    // Objects, absent fields, undefined and booleans take any step below.
+    for path in [vec![s("o"), s("x")], vec![s("o"), s("q"), s("r")], vec![s("u"), s("r")], vec![s("b"), s("r")]] {
+        assert_eq!(at(&row, &path, false), Shape::Fits, "{path:?}");
+        assert_eq!(at(&row, &path, true), Shape::Fits, "{path:?}");
+    }
+    // A text, a number, a float and null refuse a write below them; a
+    // remove below them changes nothing.
+    for name in ["t", "n", "f", "z"] {
+        for below in [s("x"), s("0"), s("length")] {
+            assert_eq!(at(&row, &[s(name), below], false), Shape::BadShape, "{name}");
+            assert_eq!(at(&row, &[s(name), below], true), Shape::Fits, "{name}");
+        }
+    }
+    // The row itself as a parent.
+    assert_eq!(at(&t("ab"), &[s("x")], false), Shape::BadShape);
+    assert_eq!(at(&n(1), &[s("x")], false), Shape::BadShape);
+    assert_eq!(at(&Value::Null, &[s("x")], false), Shape::BadShape);
+    assert_eq!(at(&Value::Bool(false), &[s("x")], false), Shape::Fits);
+    assert_eq!(at(&U, &[s("x")], false), Shape::Fits);
+    // An array: an index inside it or at its end is taken, and a step
+    // below an item reads the item; a name, `length` or an index past its
+    // end refuses a write.
+    assert_eq!(at(&row, &[s("a"), Step::Number(1)], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(2)], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(2), s("x")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(0), s("x")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(1), s("x")], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("a"), Step::Number(3)], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("a"), s("x")], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("a"), s("length")], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("a"), s("01")], false), Shape::BadShape);
+    assert_eq!(at(&arr(&[]), &[s("0")], false), Shape::Fits);
+    assert_eq!(at(&arr(&[]), &[s("x")], false), Shape::BadShape);
+    // A remove: an array's own item or `length` is a hole; any other
+    // remove through an array changes nothing; through an item it walks on.
+    assert_eq!(at(&row, &[s("a"), Step::Number(0)], true), Shape::SparseHole);
+    assert_eq!(at(&row, &[s("a"), s("length")], true), Shape::SparseHole);
+    assert_eq!(at(&row, &[s("a"), Step::Number(2)], true), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), s("x")], true), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), s("x"), s("y")], true), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(0), s("x")], true), Shape::Fits);
+    assert_eq!(at(&row, &[s("a"), Step::Number(1), s("x")], true), Shape::Fits);
+    assert_eq!(at(&arr(&[n(1)]), &[s("0")], true), Shape::SparseHole);
+    // Bytes: an index inside them or `length` reads a number, which
+    // refuses a write below it; an index past the end reads nothing; any
+    // other name is `shape-rule.3`'s, so this walk stops with no refusal.
+    assert_eq!(at(&row, &[s("y"), Step::Number(0)], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("y"), Step::Number(0), s("x")], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("y"), s("length"), s("x")], false), Shape::BadShape);
+    assert_eq!(at(&row, &[s("y"), Step::Number(5), s("x")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("y"), s("x"), s("q")], false), Shape::Fits);
+    assert_eq!(at(&row, &[s("y"), Step::Number(0)], true), Shape::Fits);
+    // The first step that refuses decides: a hole past a text is not read.
+    assert_eq!(at(&obj(&[("t", t("a"))]), &[s("t"), s("x")], false), Shape::BadShape);
+}
+
+#[test]
+fn proto_is_told_apart_from_the_other_inherited_names() {
+    use wire::edit::{names_inherited_but_proto, names_proto};
+    let p: &[Step<'_>] = &[s("a"), s("__proto__")];
+    assert!(names_proto(p) && !names_inherited_but_proto(p) && names_inherited(p));
+    let p: &[Step<'_>] = &[s("toString"), s("b")];
+    assert!(!names_proto(p) && names_inherited_but_proto(p) && names_inherited(p));
+    let p: &[Step<'_>] = &[s("__proto__"), s("valueOf")];
+    assert!(names_proto(p) && names_inherited_but_proto(p));
+    let p: &[Step<'_>] = &[s("a"), Step::Number(0), s("proto")];
+    assert!(!names_proto(p) && !names_inherited_but_proto(p) && !names_inherited(p));
+}
+
+/// `shape-rule.2` read on a row of the model of data 5, by the rule's own
+/// words: each step's parent by its kind, the first refusal deciding.
+fn model_shape(row: &Js, path: &[String], remove: bool) -> wire::edit::Shape {
+    use wire::edit::Shape;
+    let mut cur = row.clone();
+    for (k, p) in path.iter().enumerate() {
+        let last = k + 1 == path.len();
+        cur = match &cur {
+            Js::Object(f) => match f.iter().find(|(key, _)| key == p) {
+                Some((_, v)) => v.clone(),
+                None => return Shape::Fits,
+            },
+            Js::Undefined | Js::Bool(_) => return Shape::Fits,
+            Js::Null | Js::Num(_) | Js::Float(_) | Js::Text(_) => {
+                return if remove { Shape::Fits } else { Shape::BadShape };
+            }
+            Js::Array(a) => match index(p) {
+                Some(i) if i < a.len() && remove && last => return Shape::SparseHole,
+                Some(i) if i < a.len() => a[i].clone(),
+                Some(i) if i == a.len() && !remove => return Shape::Fits,
+                _ if remove => return if last && p == "length" { Shape::SparseHole } else { Shape::Fits },
+                _ => return Shape::BadShape,
+            },
+            Js::Bytes(b) => {
+                let number = match index(p) {
+                    Some(i) => i < b.len(),
+                    None if p == "length" => true,
+                    None => return Shape::Fits,
+                };
+                if remove || !number || last {
+                    return Shape::Fits;
+                }
+                return Shape::BadShape;
+            }
+        };
+    }
+    Shape::Fits
+}
+
+#[test]
+fn seeded_shape_at_reads_as_the_rule_and_keeps_the_edits_from_their_splits() {
+    use wire::edit::{shape_at, Shape};
+    let mut rng = Rng(0x510e_527f_ade6_82d1);
+    let (mut fits, mut bad, mut holes) = (0u32, 0u32, 0u32);
+    for _ in 0..40_000 {
+        let row = rng.value(3);
+        let row_js = js(&row);
+        let path = rng.path(&row_js);
+        if path.is_empty() || path.iter().any(|p| OBJECT_PROTOTYPE.contains(&p.as_str())) {
+            continue;
+        }
+        let path_steps = steps(&path, &mut rng);
+        let row_bytes = enc(&row);
+        for remove in [false, true] {
+            let got = shape_at(&row_bytes, &path_steps[..], remove).expect("a row read strictly walks");
+            assert_eq!(got, model_shape(&row_js, &path, remove), "{row:?} {path:?} remove {remove}");
+            match got {
+                Shape::Fits => fits += 1,
+                Shape::BadShape => bad += 1,
+                Shape::SparseHole => holes += 1,
+            }
+            if remove {
+                // A hole is what data 5's `pathDelete` throws on, and only
+                // that.
+                if !inherited(&row_js, &path, false) {
+                    assert_eq!(got == Shape::SparseHole, path_delete(&row_js, &path).is_err(), "{row:?} {path:?}");
+                }
+            } else if got == Shape::Fits && !inherited(&row_js, &path, true) {
+                // A write the rule takes meets no split: the edits give data
+                // 5's row.
+                let mut splits = 0;
+                let _ = path_copy(&row_js, &path, &js(&n(1)), &mut splits);
+                assert_eq!(splits, 0, "{row:?} {path:?}");
+            }
+        }
+    }
+    assert!(fits > 20_000 && bad > 5_000 && holes > 300, "{fits} taken, {bad} bad-shape, {holes} holes");
 }

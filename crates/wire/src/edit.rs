@@ -32,11 +32,14 @@
 //!   `length` (any other name is refused, below). A remove of one byte
 //!   spreads the others.
 //! - Below an array, `data` 5 keeps the array and sets the field on it.
-//!   SHAPES 4 has no bytes for an array with a named field, so a write here
-//!   makes a clean `{}` in the array's place, whatever the step. This is a
-//!   named split from `data` 5, an open point of the kernel's design (7.2).
-//!   A remove through an array keeps it, as `data` 5 does, since the result
-//!   has bytes.
+//!   An index inside the array sets that item and keeps the array, and an
+//!   index equal to its length appends an item, as `data` 5 does. SHAPES 4
+//!   has no bytes for an array with a named field or a hole, so any other
+//!   step (a name, `length`, an index past the end) makes a clean `{}` in
+//!   the array's place: a split from `data` 5 that the judge never lets a
+//!   write reach, since `shape-rule.2` refuses such a write `bad-shape`
+//!   (V5-59; the kernel's design 2.5 and 3.6). A remove through an array
+//!   keeps it, as `data` 5 does, since the result has bytes.
 //!
 //! **Refusals.** A remove of an array's item, or of its `length`, would
 //! leave a hole: `data` 5 throws, and here it is [`Refused::SparseHole`],
@@ -84,9 +87,10 @@
 //! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
 //! and undefined here, so a write of undefined to one is [`Edit::Same`]
 //! here and a change there. The shape rule refuses a number or a text as a
-//! parent from slice 4 (`shape-rule.2`), which closes it. A boolean's
-//! prototype adds no name past `Object.prototype`'s. Below an array is the
-//! named split above.
+//! parent (`shape-rule.2`, in slice 1 since V5-59), which closes it: the
+//! judge reads a write's parents at the log end with [`shape_at`]. A
+//! boolean's prototype adds no name past `Object.prototype`'s. Below an
+//! array is the split above, which the same rule closes.
 
 use alloc::vec::Vec;
 
@@ -191,6 +195,139 @@ pub fn names_inherited<'s>(path: impl FieldPath<'s>) -> bool {
         path = rest;
     }
     false
+}
+
+/// The one inherited name `shape-rule.2` refuses by name, `bad-key`
+/// (V5-59): the other eleven keep the judge's internal code.
+const PROTO: &[u8] = b"__proto__";
+
+/// Whether a step of `path` is `__proto__`, which `shape-rule.2` refuses
+/// `bad-key` from the path alone (V5-59; the kernel's design 2.5).
+#[must_use]
+pub fn names_proto<'s>(path: impl FieldPath<'s>) -> bool {
+    let mut path = path;
+    while let Some((step, rest)) = path.split_step() {
+        if matches!(step, Step::Text(s) if s.as_bytes() == PROTO) {
+            return true;
+        }
+        path = rest;
+    }
+    false
+}
+
+/// Whether a step of `path` names one of `Object.prototype`'s names other
+/// than `__proto__`: [`names_inherited`] less [`names_proto`]. The judge
+/// leaves such a path out with its internal code (the kernel's design
+/// 2.5), since V5-59 names `__proto__` alone.
+#[must_use]
+pub fn names_inherited_but_proto<'s>(path: impl FieldPath<'s>) -> bool {
+    let mut path = path;
+    while let Some((step, rest)) = path.split_step() {
+        if matches!(step, Step::Text(s) if s.as_bytes() != PROTO && INHERITED.contains(&s.as_bytes())) {
+            return true;
+        }
+        path = rest;
+    }
+    false
+}
+
+/// What `shape-rule.2` reads of a write at a path ([`shape_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Shape {
+    /// The rule refuses nothing: every parent the path walks takes the
+    /// step, or a step reaches a place where the rest of the path makes a
+    /// clean `{}` (or, for a remove, changes nothing).
+    Fits,
+    /// A field write whose parent is a text, a number or null, or an array
+    /// stepped by a name, `length` or an index past its end (`bad-shape`).
+    BadShape,
+    /// A remove whose last step names an array's own item or its `length`
+    /// (`sparse-hole`).
+    SparseHole,
+}
+
+/// What `shape-rule.2` reads of a field write of `path` on `row`, or with
+/// `remove` of a field remove, `row` being the row's value at the log end
+/// (V5-59; the kernel's design 2.5, "How the judge reads the log end for
+/// `shape-rule.2`"). One walk, a step at a time, each step read by the
+/// kind of its parent, the first that refuses deciding:
+/// - an object: the step reads its field, absent or its value;
+/// - an array: an index below its length reads the item; an index equal
+///   to it is an append, with nothing below it; any other step refuses a
+///   write ([`Shape::BadShape`]). A remove's last step that is an index
+///   below the length or `length` is [`Shape::SparseHole`]; any other
+///   remove through an array changes nothing;
+/// - a text, a number or null: a write is [`Shape::BadShape`]; a remove
+///   changes nothing;
+/// - bytes: an index below their length or `length` reads a number, so a
+///   step below it refuses a write; an index past the end reads nothing;
+///   any other name is `shape-rule.3`'s, judged before, so the walk stops
+///   there with no refusal of its own. A remove through bytes is not this
+///   rule's;
+/// - absent, undefined or a boolean: a write makes a clean `{}` there and
+///   a remove changes nothing, so the walk stops with no refusal.
+///
+/// A path that names an inherited name is never walked by the judge: it
+/// is refused or left out before. `row` is one value read strictly already.
+///
+/// # Errors
+/// As [`part`] and [`crate::value::Fields::find`], for the values a step
+/// reads.
+pub fn shape_at<'s>(row: &[u8], path: impl FieldPath<'s>, remove: bool) -> Result<Shape, Refused> {
+    let mut cur = row;
+    let mut path = path;
+    while let Some((step, rest)) = path.split_step() {
+        path = rest;
+        let last = rest.step_count() == 0;
+        let mut buf = [0; ix(DIGITS)];
+        let name = step.name(&mut buf);
+        let below = match part(cur)? {
+            Part::Object(fields) => fields.find(name)?,
+            Part::Undefined | Part::Bool(_) => None,
+            Part::Null | Part::Int(_) | Part::Float(_) | Part::Text(_) => {
+                return Ok(if remove { Shape::Fits } else { Shape::BadShape });
+            }
+            Part::Array(mut items) => {
+                let count = items.left();
+                match index_of(name) {
+                    Some(i) if i < count => {
+                        if remove && last {
+                            return Ok(Shape::SparseHole);
+                        }
+                        for _ in 0..i {
+                            items.next().transpose()?;
+                        }
+                        items.next().transpose()?
+                    }
+                    Some(i) if i == count && !remove => None,
+                    _ if remove => {
+                        return Ok(if last && name == LENGTH { Shape::SparseHole } else { Shape::Fits });
+                    }
+                    _ => return Ok(Shape::BadShape),
+                }
+            }
+            Part::Bytes(b) => {
+                if remove {
+                    return Ok(Shape::Fits);
+                }
+                let number = match index_of(name) {
+                    Some(i) => i < len64(b),
+                    None if name == LENGTH => true,
+                    None => return Ok(Shape::Fits),
+                };
+                if number && !last {
+                    return Ok(Shape::BadShape);
+                }
+                None
+            }
+        };
+        match below {
+            Some(v) => cur = v,
+            None => return Ok(Shape::Fits),
+        }
+    }
+    Ok(Shape::Fits)
 }
 
 impl Step<'_> {
@@ -413,7 +550,8 @@ pub enum Span {
     },
     /// A step walks into something that is not an object, or into an
     /// object that lacks the field. Only [`set_at`] says what such a write
-    /// gives: through an array, for one, it makes a clean `{}`.
+    /// gives: through an array, for one, it keeps the array for an index
+    /// inside it or at its end, and makes a clean `{}` for any other step.
     Copy,
 }
 
@@ -523,6 +661,41 @@ fn copy_set<'s, P: FieldPath<'s>>(
             if hit.is_none() {
                 put_bytes(out, step.name(&mut buf));
                 copy_set(None, rest, new, false, out)?;
+            }
+            Ok(())
+        }
+        Some(&ARRAY) => {
+            let mut r = Reader::new(cur);
+            r.u8()?;
+            let count = r.varint()?;
+            // An index inside the array sets its item, and one equal to its
+            // length appends, as `data` 5 does; any other step makes a
+            // clean `{}`, which `shape-rule.2` keeps a judged write from.
+            let Some(i) = index_of(name).filter(|&i| i <= count) else { return clean(name, rest, new, out) };
+            let start = r;
+            let mut found = None;
+            for j in 0..count {
+                let at = r;
+                let item = r.skip_value()?;
+                if j == i {
+                    found = Some((at, item, r));
+                }
+            }
+            if !r.is_done() {
+                return Err(Refused::Trailing);
+            }
+            out.push(ARRAY);
+            put_varint(out, count + u64::from(i == count));
+            match found {
+                Some((at, item, after)) => {
+                    out.extend_from_slice(at.since(start));
+                    copy_set(Some(item), rest, new, false, out)?;
+                    out.extend_from_slice(r.since(after));
+                }
+                None => {
+                    out.extend_from_slice(r.since(start));
+                    copy_set(None, rest, new, false, out)?;
+                }
             }
             Ok(())
         }
