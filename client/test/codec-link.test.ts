@@ -427,7 +427,8 @@ const ELEVEN_SEVEN: Record<number, string> = {
   100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
   107: 'view-too-big', 108: 'scan-lost', 109: 'schema-changed',
   120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',
-  126: 'no-server-here', 127: 'unbound', 128: 'admin-only',
+  126: 'no-server-here', 127: 'unbound', 128: 'admin-only', 129: 'dir-condemned', 130: 'group-tainted', 131: 'dir-version',
+  132: 'journal-unreadable',
   140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
 }
 
@@ -443,7 +444,7 @@ const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason', (code: number
 }
 
 test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
-  assert.equal(Object.keys(ELEVEN_SEVEN).length, 73)
+  assert.equal(Object.keys(ELEVEN_SEVEN).length, 77)
   const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
   const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no' }
   const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
@@ -472,7 +473,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
       putRefuses(putAnswer, { ...a, [f]: carried.includes(f) ? null : given[f] }, 'Unencodable', `code ${code}: ${f}`)
     }
   }
-  assert.equal(named, 74)
+  assert.equal(named, 78)
 })
 
 test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {

@@ -769,7 +769,7 @@ fn the_refusal_codes_are_the_ones_shapes_11_7_names() {
         blocks += 1;
     }
     assert_eq!(blocks, 7, "SHAPES 11.7 has seven blocks");
-    assert!(section.contains("73 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
+    assert!(section.contains("77 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
     let list: Vec<(u8, String)> = CODES.iter().map(|(number, name)| (*number, (*name).to_string())).collect();
     assert_eq!(list, named, "the plain codec's codes are not SHAPES 11.7's");
     // The numbers rise, so no code is there twice, and 0 is no refusal.

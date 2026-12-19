@@ -248,10 +248,10 @@ pub struct HandIn {
 }
 
 /// SHAPES 11.7's refusal codes: each number with its name, row by row of
-/// the page's table, 73 in all. 0 is not among them: it means done.
+/// the page's table, 77 in all. 0 is not among them: it means done.
 /// `tests/plain_shapes.rs` reads the page's table and holds this list to
 /// it.
-pub const CODES: [(u8, &str); 73] = [
+pub const CODES: [(u8, &str); 77] = [
     // 1 to 49: fix the call.
     (1, "invalid-key"),
     (2, "unencodable"),
@@ -324,6 +324,10 @@ pub const CODES: [(u8, &str); 73] = [
     (126, "no-server-here"),
     (127, "unbound"),
     (128, "admin-only"),
+    (129, "dir-condemned"),
+    (130, "group-tainted"),
+    (131, "dir-version"),
+    (132, "journal-unreadable"),
     // 140 to 159: inside fero only.
     (140, "no-leader"),
     (141, "moved"),

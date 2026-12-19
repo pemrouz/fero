@@ -19,7 +19,7 @@
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
 //! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
 //! (124), since a failed check is answered with it clear. Flags that do not
-//! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 73
+//! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 77
 //! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code says
 //! which of fields 6 to 9 follow, so it is must-understand (SHAPES 7.5
 //! field 3, 11.11), and a new code comes with a new protocol version.
@@ -81,11 +81,11 @@ pub const WRONG_CLUSTER: u8 = 124;
 /// A leader hint that names no member.
 pub const NO_LEADER_HINT: u8 = 255;
 
-/// Whether a code is 0, done, or one of the 73 refusal codes SHAPES 11.7
-/// names.
+/// Whether a code is 0, done, or one of the 77 refusal codes SHAPES 11.7
+/// names (129 to 132, the disk stops, since V5-59).
 #[must_use]
 pub const fn is_named(code: u8) -> bool {
-    matches!(code, 0..=26 | 50..=60 | 70..=75 | 90..=93 | 100..=109 | 120..=128 | 140..=146)
+    matches!(code, 0..=26 | 50..=60 | 70..=75 | 90..=93 | 100..=109 | 120..=132 | 140..=146)
 }
 
 /// Whether a code carries field 6, retry after: `no-leader`, `moved`,

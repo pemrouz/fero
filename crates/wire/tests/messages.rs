@@ -522,10 +522,10 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
         &[70, 71, 72, 73, 74, 75],
         &[90, 91, 92, 93],
         &[100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
-        &[120, 121, 122, 123, 124, 125, 126, 127, 128],
+        &[120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132],
         &[140, 141, 142, 143, 144, 145, 146],
     ];
-    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 73);
+    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 77);
     for code in 0..=u8::MAX {
         let named = code == 0 || names.iter().any(|b| b.contains(&code));
         assert_eq!(answer::is_named(code), named, "code {code}");

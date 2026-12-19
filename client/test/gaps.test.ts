@@ -107,9 +107,9 @@ const shapesCodes = (): Map<number, string> => {
   return codes
 }
 
-test('the client names each code as SHAPES 11.7 does, all 73, and the codec reads those and done alone', () => {
+test('the client names each code as SHAPES 11.7 does, all 77, and the codec reads those and done alone', () => {
   const codes = shapesCodes()
-  assert.equal(codes.size, 73)
+  assert.equal(codes.size, 77)
   for (let n = 0; n < 256; n++) {
     assert.equal(codeName(n), codes.get(n) ?? null, `code ${n}`)
     assert.equal(isNamed(n), n === 0 || codes.has(n), `the codec on code ${n}`)

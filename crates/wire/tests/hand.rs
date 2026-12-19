@@ -24,17 +24,17 @@ const U1: [Step<'static>; 1] = [Step::Text("u1")];
 const NULL: [u8; 1] = [0x01];
 
 /// The refusal codes SHAPES 11.7 names, typed from its table number by
-/// number, block by block: 72 of them. This list is the test's own; it
+/// number, block by block: 77 of them. This list is the test's own; it
 /// takes nothing from `wire::answer`, so the two are held against each
 /// other below.
 #[rustfmt::skip]
-const NAMED: [u8; 73] = [
+const NAMED: [u8; 77] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
     70, 71, 72, 73, 74, 75,
     90, 91, 92, 93,
     100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
-    120, 121, 122, 123, 124, 125, 126, 127, 128,
+    120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132,
     140, 141, 142, 143, 144, 145, 146,
 ];
 /// `threw` in SHAPES 11.7's table: the one code that comes with changes.
@@ -371,7 +371,7 @@ fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
     // A code that is not named is refused at the code, before its reason is
     // read: a reason that does not read, or bytes that end there, change
     // nothing. A named code's reason is read, and its fault named.
-    for code in [0u8, 27, 49, 61, 69, 76, 89, 94, 99, 110, 119, 129, 139, 147, 200, 255] {
+    for code in [0u8, 27, 49, 61, 69, 76, 89, 94, 99, 110, 119, 133, 139, 147, 200, 255] {
         for rest in [&[][..], &[0x00], &[0x07, 0x01, 0xff, 0x00], &[0x01]] {
             let mut bytes = lay(&HEAD, Outcome::Goes, &[])[..AT_OUTCOME].to_vec();
             bytes.extend_from_slice(&[0x02, code]);

@@ -1,7 +1,7 @@
 // Errors (client DESIGN 2.3 step 6; API 8): every failure an app sees is a FeroError, with a
 // code, an outcome and a hint that names the next call to make (`error-shape.1`).
 //
-// The code is one of SHAPES 11.7's 73 names. A refusal on the wire is its number (an ANSWER's
+// The code is one of SHAPES 11.7's 77 names. A refusal on the wire is its number (an ANSWER's
 // field 3); this file names it. The outcome says whether the attempt may have committed:
 // `refused`, no and never; `unknown`, maybe. It is `refused` but for block 90's codes once a
 // copy left the client (the caller says which). A code of block 140 is fero's own (`no-leader`,
@@ -34,7 +34,8 @@ const NAMES: Readonly<Record<number, string>> = {
   100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
   107: 'view-too-big', 108: 'scan-lost', 109: 'schema-changed',
   120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',
-  126: 'no-server-here', 127: 'unbound', 128: 'admin-only',
+  126: 'no-server-here', 127: 'unbound', 128: 'admin-only', 129: 'dir-condemned', 130: 'group-tainted', 131: 'dir-version',
+  132: 'journal-unreadable',
   140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
 }
 
