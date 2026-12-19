@@ -870,6 +870,28 @@ What turns green, each run on this box *(timed numbers provisional, V5-41)*:
 
 What turns green, each run on this box *(timed numbers provisional, V5-41)*: the client's suite (438), the server's and the world's (346, `spawn.test.ts` 7), `client/test/bite.ts` (`ok bite: 57 of 57 ids go red`), `server/test/bite.ts` and `derive-bite.ts` (14 of 14 each), the type check of `client`, `server`, `world` and `examples`, `ok walls` (walls 1 to 6) and its self test, `ok line-check`, `ok clock-lint` and its self test, `ok rule-scan` (226 sites: none added or moved), `ok ledger-gate`, `node tools/pack.mjs --test --addon target/release/libfero_node.so` (`ok pack: ... the example's check ok on v22.23.5 in 15.5 s`) and its `--selftest` (21 plants, 6 good builds). No Rust file was touched.
 
+**As built at N1** *(the builder's picks, written before the code, 2026-12-19; [V5-60](../docs/DECISIONS.md) is the owner's answer, and it fixes the names and the handle shape; these picks fill what it leaves open)*. The package's entry on Node, `server/index.ts`, gives `fero` and `FeroError`, and nothing else a user starts a process with. The six old names (`startShell`, `stopShell`, `health`, `startClient`, `stopClient`, `derive`) leave the entry, and so do their imports in the first example. What a user meets:
+
+```
+const server = await fero.server({ project, hosts, me, dir })   // a handle
+server.health()                                                  // call 4, decoded, as health() was
+server.stop()                                                    // stops the server, as stopShell() did
+const link = await fero.connect(project)                         // a handle
+link.close()                                                     // ends the link, as stopClient() did
+fero.derive(source, target, fn, opts)                            // as derive() was
+fero(name, opts), fero.spawn(...)                                // as they were
+```
+
+1. **What the names are.** `fero.server`, `fero.connect` and `fero.derive` are properties of `fero`, beside `fero.spawn`. Their arguments, what they do and their one-a-process limits are as built: one server and one client a process, the server on this process's main thread, settings as `startShell` took them, the project as `startClient` took it (no URL form), `derive`'s arguments and options unchanged.
+2. **Both resolve to a handle, as a Promise.** The work is done before the Promise settles, so `await fero.server(...)` gives a running server whose groups may still be electing (the open still waits for them, as before). What was a throw is now a rejection of that Promise, with the same error: a second `fero.server` in one process rejects `this process's shell is already started`, a settings error rejects `config`, and `fero.connect` rejects when a live client already runs, under a world and off Node, as `startClient` threw.
+3. **The handles.** A server's handle has `stop()` and `health()`; a link's handle has `close()`. Nothing else: the `Main` that `startShell` gave back is not on the handle. `stop()` and `close()` return nothing and finish before they return (the stop is synchronous as built). A handle belongs to the server or link that made it: a handle's call after a later one was started never touches the later one.
+4. **Stopping twice.** As built, `stopShell()` twice threw `no shell runs` and `stopClient()` twice was nothing. The handles keep that: `server.stop()` twice throws `fero: no shell runs`, and `server.health()` after a stop throws the same; `link.close()` twice is nothing.
+5. **No new type names.** The handles' types are not exported from the entry; a user's editor reads them from the calls. `Health` and `GroupHealth` stay exported, as they are what `health()` gives.
+6. **Inside.** The functions `startShell`, `stopShell`, `health`, `startClient` and `stopClient` stay as the names inside `server/shell.ts` and `client/src/live.ts`, which the handles call; no file outside `server/` and `client/` imports them, apart from the addon tests (`server/test/addon.test.ts`, `crates/node/tests/envs.mjs`), which drive a shell without a handle on purpose. `derive` keeps its name inside `server/derive/`.
+7. **The install.** `tools/pack.mjs`'s list of names that must be there for `server/index.ts` is `fero` and `FeroError`; the test also checks that `fero.server`, `fero.connect`, `fero.derive` and `fero.spawn` are functions and that none of the six old names is exported. The first example and its packed run use the new names.
+
+Tests: `server/test/entry.test.ts` (the entry gives the three and none of the six old names), and the handles' rows in `server/test/live.test.ts` (stop and health, stop twice, a stale handle) and `client/test/live.test.ts` (connect and close, close twice, a stale handle).
+
 ### 2.13 The packed install
 
 DEP-20: `npm install fero` runs with plain `node`, `data` inside the package; the tarball test runs on Node 22 and 26 *(checked: REQUIREMENTS)*. Node.js refuses to strip types under `node_modules` *(checked: the `data` repo's build notes)*, so a build step (`tools/pack.mjs`) strips `server/`, `client/` and the example's imports to JavaScript, file for file, puts `data` 5's built package inside (`bundleDependencies`), and puts the addon at `native/linux-x64/fero.node`. The test packs, installs the tarball into a fresh folder, and runs the example's check there with plain `node`, on Node 22 and on 26 where both are present. On any platform but Linux x64 a server refuses to start with `no-server-here` (126) and a plain message naming Linux x64 (2.14); a client needs no native code (client/DESIGN.md's wall). Binaries for publishing come only from CI, and publishing is the owner's (BUILD 4.4).

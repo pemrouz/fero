@@ -68,3 +68,8 @@ client saw answered `done` is in the total exactly once, and that the restarted 
 agrees. It ends with a summary and `ok`, or with `FAIL example 01: <why>` and exit code 1.
 
 In your own project, import from `fero` where these files import `../../server/index.ts`.
+
+What the files use from `fero`: `fero.server(settings)` starts a server and gives a handle with
+`stop()` and `health()`; `fero.connect(project)` links a client process and gives a handle with
+`close()`; `fero.derive(...)` runs the deriver; `fero(name, opts)` opens a resource; and
+`fero.spawn` starts a child process.
