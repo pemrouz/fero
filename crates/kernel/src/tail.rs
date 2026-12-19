@@ -232,18 +232,18 @@ impl Tail {
         self.rows.get(ix64(g.checked_sub(self.popped)?))
     }
 
-    /// Where the bytes of the tail row at `g` sit: the index of its
-    /// batch's entry, 0 while that batch waits for its place in the log,
-    /// or `None` for the open batch.
-    pub(crate) fn batch_of(&self, g: u64) -> Option<u64> {
-        let mut end = self.popped;
-        for b in &self.batches {
-            end += u64::from(b.rows);
-            if g < end {
-                return Some(b.index);
-            }
-        }
-        None
+    /// The local number of the oldest batch row, or the open batch's when
+    /// there is none: its first tail row is the one at `popped`. The
+    /// judge's index of the tail finds each row's batch from here, with a
+    /// cursor that passes each batch once (`shape.rs`).
+    pub(crate) fn first_number(&self) -> u64 {
+        self.batches.front().map_or(self.open, |b| b.number)
+    }
+
+    /// The sealed batch of local number `n`, if the tail still holds it;
+    /// `None` for the open batch's number, or a batch gone.
+    pub(crate) fn sealed(&self, n: u64) -> Option<&Batch> {
+        self.batch(n)
     }
 
     /// What a record put in the open batch now rests on.

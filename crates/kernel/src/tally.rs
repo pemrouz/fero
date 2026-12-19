@@ -90,11 +90,14 @@ pub struct Tally {
     /// row, and a drop's fold two more a record, its sequence read and set;
     /// a walk of every slot shows here, wherever it is made.
     pub slots_reached: u64,
-    /// Tail rows the walk of the log end indexed, and field changes it
-    /// folded, each a copy of the row, for `shape-rule.2` and
-    /// `shape-rule.3` (`shape.rs`; its bound's counted test, DESIGN 2.5,
-    /// "the bound": once a record between two applies).
+    /// The walk of the log end, for `shape-rule.2` and `shape-rule.3`
+    /// (`shape.rs`; its bound's counted test, DESIGN 2.5, "The walk's work
+    /// under apply lag"): tail rows indexed and batches its cursor passed;
+    /// rows let go from the index and rows whose key moved from the
+    /// overlay to a place; field changes folded, each a copy of the row.
+    /// Between two cuts, each row once in each, whatever the lag.
     pub ends_indexed: u64,
+    pub ends_dropped: u64,
     pub ends_folded: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).

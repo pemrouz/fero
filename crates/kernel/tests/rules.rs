@@ -913,7 +913,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 36] = [
+const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -995,20 +995,28 @@ const COPY_SITES: [(&str, &str, usize, &str); 36] = [
     ("shape.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "shape.rs",
+        "VecDeque",
+        2,
+        "brought in, and the index's links: beside each row it holds, the row before of its key, its key's code \
+         and its batch's number, pushed at the back as a row is indexed and let go at the front as it is applied \
+         (since SR2b's review): numbers, no change's bytes",
+    ),
+    (
+        "shape.rs",
         "Vec",
-        12,
-        "brought in; the index's chain of rows, its open table, the read's chain, the kept folds, each one's value, \
-         the spare buffers (a list of them, each a `Vec`), the fold's second buffer, the table made again twice \
-         the size, a new spare buffer made with it, and the type a buffer's room is read from: numbers, and \
-         buffers a read folds into",
+        11,
+        "brought in; the index's open table, the read's chain, the kept folds, each one's value, the spare buffers \
+         (a list of them, each a `Vec`), the fold's second buffer, the table made again twice the size, a new \
+         spare buffer made with it, and the type a buffer's room is read from: numbers, and buffers a read folds \
+         into",
     ),
     (
         "shape.rs",
         "push",
-        6,
-        "a row's place onto the index's chain, twice (no row before it, or the row before), a row onto the read's \
-         chain, a kept fold into its list, a let-go fold's buffer onto the spares, and a new spare buffer made as \
-         the table grows: numbers and buffers, no change's bytes",
+        5,
+        "a row onto the read's chain, a kept fold into its list, a let-go fold's buffer onto the spares, twice \
+         (the index made again, and a key let go as its rows are applied), and a new spare buffer made as the \
+         table grows: numbers and buffers, no change's bytes",
     ),
     (
         "shape.rs",

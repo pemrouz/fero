@@ -1588,6 +1588,66 @@ mod counted {
         j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(5000)]);
         rests(&j, (1, 0, BAD_SHAPE, None, None, false));
     }
+
+    /// The walk's work under apply lag (DESIGN 2.5, "The walk's work under
+    /// apply lag"; SR2b's review): with the apply `lag` batches of 100
+    /// field writes behind the judge, each write walking its key past its
+    /// applied version, the index puts each tail row in once and lets it
+    /// go once, its cursor passes each batch once, and each record is
+    /// folded once, whatever the lag. Counted, not timed. Made again at
+    /// each apply, as SR2b built it, the index and the folds cost a row
+    /// about half the lag in batches.
+    #[test]
+    fn the_walk_costs_each_tail_row_the_same_whatever_the_apply_lag() {
+        const KEYS: u64 = 100;
+        let rows: Vec<&'static str> = (0..KEYS).map(|k| &*String::leak(format!("k{k}"))).collect();
+        for lag in [10_u64, 50, 100] {
+            let mut j = J::new();
+            let whole: Vec<A> =
+                rows.iter().zip(1..).map(|(r, n)| set(r, &[], obj(&[("a", Value::Int(0))]), 1).stream(n)).collect();
+            j.judge(&whole);
+            j.seal_and_apply(1, 1);
+            let t = j.g.tally();
+            let (mut index, mut stream) = (1_u64, 1_000_u64);
+            let (mut pushed, mut popped, mut sealed) = (0_u64, 0_u64, 0_u64);
+            let mut waiting = alloc::collections::VecDeque::new();
+            for round in 0..3 * lag {
+                let asks: Vec<A> = rows
+                    .iter()
+                    .map(|r| {
+                        stream += 1;
+                        set(r, &["a"], Value::Int(i32::try_from(round).unwrap()), 1).stream(stream)
+                    })
+                    .collect();
+                j.judge(&asks);
+                assert_eq!(u64::from(j.records()), KEYS, "lag {lag}, round {round}: every write taken");
+                pushed += KEYS;
+                index += 1;
+                j.seal(index, round + 2);
+                sealed += 1;
+                waiting.push_back(index);
+                if waiting.len() > usize::try_from(lag).unwrap() {
+                    let oldest = waiting.pop_front().unwrap();
+                    j.commit(oldest);
+                    j.apply(oldest);
+                    popped += KEYS;
+                }
+            }
+            let u = j.g.tally();
+            let (indexed, dropped, folded) =
+                (u.ends_indexed - t.ends_indexed, u.ends_dropped - t.ends_dropped, u.ends_folded - t.ends_folded);
+            let said = format!(
+                "lag {lag}: {pushed} rows, {sealed} batches, {popped} let go; indexed {indexed}, dropped {dropped}, \
+                 folded {folded}"
+            );
+            assert!(indexed <= pushed + sealed, "{said}: an index step more than once a row or a batch");
+            assert!(dropped <= popped, "{said}: a drop more than once a row let go");
+            assert!(folded <= pushed, "{said}: a fold more than once a row");
+            // In all, 3.05 a row at most: one index step, one drop and one
+            // fold a row, and one cursor step a batch of 100.
+            assert!((indexed + dropped + folded) * 100 <= pushed * 305, "{said}: more than 3.05 a row");
+        }
+    }
 }
 
 /// The code the log end refuses a field write (or, with `rm`, a field
@@ -2022,6 +2082,40 @@ fn a_walk_that_needs_a_batch_the_door_does_not_give_panics() {
     }
 }
 
+/// A key in the overlay keeps its rows in the walk's index when the apply
+/// moves it to a place while later rows of it are still in the tail (DESIGN
+/// 2.5, "The walk's work under apply lag"): the index keys it by the place
+/// from then on, so a walk at the place reads the rows judged when it had
+/// none. Row `y` is made in batch 1; in batch 2 its field `a` is set to a
+/// number and its field `c` written, a walk that indexes both rows by the
+/// overlay id. Once batch 1 applies, `y` has its place, and a write below
+/// the number is refused; once batch 2 applies too, still. (The review of
+/// SR2b found no kernel row for such a move: keyed by the overlay id alone,
+/// the walk read the applied value and took the write.)
+#[test]
+fn an_overlay_key_moved_to_its_place_keeps_its_later_rows() {
+    let mut j = J::new();
+    j.judge(&[set("y", &[], obj(&[("a", obj(&[]))]), 1).stream(21)]);
+    j.seal(1, 1);
+    j.judge(&[set("y", &["a"], Value::Int(5), 1).stream(22)]);
+    j.judge(&[set("y", &["c"], Value::Int(1), 1).stream(23)]);
+    assert_eq!(j.records(), 2);
+    j.seal(2, 2);
+    j.commit(2);
+    j.apply(1);
+    assert_eq!(j.row("y").map(|r| r.2), Some(false), "y has its place");
+    let below = |stream| set("y", &["a", "b"], Value::Int(1), 1).stream(stream);
+    j.judge(&[below(24)]);
+    assert_eq!(j.now(), [(1, 0, BAD_SHAPE, None, None, false)], "below the number batch 2 set");
+    j.judge(&[set("y", &["d"], Value::Int(1), 1).stream(25)]);
+    assert_eq!(j.records(), 1, "a write beside it is taken");
+    j.seal(3, 3);
+    j.commit(3);
+    j.apply(2);
+    j.judge(&[below(26)]);
+    assert_eq!(j.now(), [(1, 0, BAD_SHAPE, None, None, false)], "every batch committed: at once");
+}
+
 /// What the log end answers a write or remove at `path` of a row whose
 /// log-end value is `row`, read by the seeded test's own walk of the value
 /// as a tree (DESIGN 2.5, `shape-rule.2`'s frame and `shape-rule.3`): the
@@ -2129,18 +2223,47 @@ fn kind_value(rnd: &mut impl FnMut(u64) -> u64, deep: u32) -> Value {
 /// it seals, places, appends, commits and applies at random points, so a
 /// key's records sit in the open batch, in a batch sealed and waiting for
 /// its place, and in batches appended and not applied, all read through
-/// the door. Beside it the test keeps the full log-end value of each row,
-/// every record taken folded by `wire::edit` in order, and answers each
-/// ask by its own walk of that value as a tree (`model_answer`): every
-/// answer the judge gives must be the model's, a take or the refusal's
-/// code. Once every batch has applied, the rows the kernel holds are the
-/// model's. `JUDGE_SEEDS` sets the runs, 300 in the gates.
+/// the door. Since SR2b's review it also draws a drop of the batch that
+/// waits and a loss with a gain in the next term, which folds the entries
+/// appended (the review's extension, folded in here), so the index is made
+/// again at cuts as well as let go one row at a time at applies. Beside it
+/// the test keeps each batch's records and the rows applied, and folds the
+/// full log-end value of each row from them, every record taken folded by
+/// `wire::edit` in order; it answers each ask by its own walk of that
+/// value as a tree (`model_answer`): every answer the judge gives must be
+/// the model's, a take or the refusal's code. Once every batch has
+/// applied, the rows the kernel holds are the model's. `JUDGE_SEEDS` sets
+/// the runs, 300 in the gates.
 #[test]
 fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
     use wire::edit::{remove_at, set_at, Edit};
+    /// A record taken: its row, its field path, and its value, none for a
+    /// remove.
+    type Rec = (&'static str, Vec<&'static str>, Option<Vec<u8>>);
+    /// Folds a record taken into `rows`, as the apply does.
+    fn fold_into(rows: &mut BTreeMap<&'static str, Vec<u8>>, (row, path, value): &Rec) {
+        if path.is_empty() {
+            match value {
+                Some(v) => rows.insert(row, v.clone()),
+                None => rows.remove(row),
+            };
+            return;
+        }
+        // A field change on a row not there changes nothing.
+        let Some(cur) = rows.get(row) else { return };
+        let steps: Vec<Step<'_>> = path.iter().map(|p| Step::Text(p)).collect();
+        let mut out = Vec::new();
+        let r = match value {
+            Some(v) => set_at(cur, &steps[..], v, &mut out),
+            None => remove_at(cur, &steps[..], &mut out),
+        };
+        if r.expect("the log end takes what the model takes") == Edit::Changed {
+            rows.insert(row, out);
+        }
+    }
     let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
     let mut seen: BTreeMap<u8, u64> = BTreeMap::new();
-    let (mut taken, mut through_waits, mut through_appended) = (0_u64, 0_u64, 0_u64);
+    let (mut taken, mut through_waits, mut through_appended, mut drops, mut gains) = (0_u64, 0_u64, 0_u64, 0, 0);
     for seed in 1..=seeds {
         let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5bd1_e995 | 1;
         let mut rnd = move |n: u64| {
@@ -2152,12 +2275,22 @@ fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
         let mut j = J::new();
         let rows = ["x", "y", "z"];
         let names = ["a", "b", "0", "1", "2", "length", "0", "1", "__proto__", "toString"];
-        let mut fold: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
-        let mut sealed: Vec<u64> = Vec::new();
-        let (mut index, mut stream, mut clock) = (0_u64, 10_u64, 0_u64);
-        for _ in 0..200 {
-            match rnd(12) {
-                0..=7 => {
+        // The rows applied; the entries appended and not applied, each its
+        // index, its term, its records and its bytes; the records of the
+        // batch that waits for its place, whose bytes `j` holds; and the
+        // open batch's records.
+        let mut applied: BTreeMap<&'static str, Vec<u8>> = BTreeMap::new();
+        let mut appended: Vec<(u64, u64, Vec<Rec>, Vec<u8>)> = Vec::new();
+        let mut waits: Option<Vec<Rec>> = None;
+        let mut open: Vec<Rec> = Vec::new();
+        let (mut index, mut term, mut stream, mut clock) = (0_u64, 1_u64, 10_u64, 0_u64);
+        for _ in 0..300 {
+            match rnd(16) {
+                0..=8 => {
+                    let mut end = applied.clone();
+                    appended.iter().flat_map(|a| &a.2).chain(waits.iter().flatten()).chain(&open).for_each(|r| {
+                        fold_into(&mut end, r);
+                    });
                     let row = rows[usize::try_from(rnd(3)).unwrap()];
                     let path: Vec<&'static str> =
                         (0..rnd(4)).map(|_| names[usize::try_from(rnd(10)).unwrap()]).collect();
@@ -2165,99 +2298,108 @@ fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
                     let rm = rnd(3) == 0;
                     stream += 1;
                     let ask = if rm { remove(row, &path, 1) } else { set(row, &path, value.clone(), 1) };
-                    let cur = fold.get(row).cloned();
-                    let tree = cur.as_deref().map(|b| Reader::new(b).value_tree().expect("the fold reads"));
+                    let tree = end.get(row).map(|b| Reader::new(b).value_tree().expect("the fold reads"));
                     let want = model_answer(tree.as_ref(), &path, rm);
                     let (before, waited) = (j.records(), j.waiting().len());
                     through_waits += u64::from(j.waits.is_some());
-                    through_appended += u64::from(!j.entries.is_empty());
+                    through_appended += u64::from(!appended.is_empty());
+                    // The entries appended and not applied, and the batch
+                    // that waits for its place, through the door.
+                    j.entries = appended.iter().map(|a| (a.0, a.3.clone())).collect();
                     j.judge(&[ask.stream(stream)]);
                     let code = j.now().iter().chain(j.waiting().get(waited..).unwrap_or_default()).map(|w| w.2).next();
                     let got = (j.records() == before).then(|| code.expect("a refusal is answered"));
                     assert_eq!(got, want, "seed {seed}: {row} {path:?} rm {rm} on {tree:?}");
                     *seen.entry(got.unwrap_or(0)).or_default() += 1;
-                    if got.is_some() {
-                        continue;
-                    }
-                    taken += 1;
-                    let steps: Vec<Step<'_>> = path.iter().map(|p| Step::Text(p)).collect();
-                    let next = match (cur, path.is_empty()) {
-                        (_, true) => (!rm).then(|| enc(&value)),
-                        (None, false) => None,
-                        (Some(cur), false) => {
-                            let mut out = Vec::new();
-                            let r = if rm {
-                                remove_at(&cur, &steps[..], &mut out)
-                            } else {
-                                set_at(&cur, &steps[..], &enc(&value), &mut out)
-                            };
-                            match r.expect("the log end takes what the model takes") {
-                                Edit::Same => Some(cur),
-                                Edit::Changed => Some(out),
-                            }
-                        }
-                    };
-                    match next {
-                        Some(b) => fold.insert(row, b),
-                        None => fold.remove(row),
-                    };
-                }
-                8 => {
-                    if j.waits.is_none() && j.records() > 0 {
-                        clock += 1;
-                        j.seal_waits(clock);
+                    if got.is_none() {
+                        taken += 1;
+                        open.push((row, path, (!rm).then(|| enc(&value))));
                     }
                 }
                 9 => {
-                    index += 1;
-                    if j.waits.is_some() {
-                        j.place(index);
-                    } else if j.records() > 0 {
+                    if j.waits.is_none() && j.records() > 0 {
                         clock += 1;
-                        j.seal(index, clock);
-                    } else {
-                        index -= 1;
-                        continue;
+                        j.seal_waits(clock);
+                        waits = Some(core::mem::take(&mut open));
                     }
-                    sealed.push(index);
+                }
+                10 | 11 => {
+                    if j.waits.is_none() && j.records() > 0 {
+                        clock += 1;
+                        j.seal_waits(clock);
+                        waits = Some(core::mem::take(&mut open));
+                    }
+                    if let (Some(data), Some(recs)) = (j.waits.take(), waits.take()) {
+                        index += 1;
+                        j.g.step(&mut j.c, Input::Appended { index, term }, &mut j.fx);
+                        appended.push((index, term, recs, data));
+                    }
+                }
+                12 | 13 => {
+                    let k = usize::try_from(rnd(u64::try_from(appended.len()).unwrap() + 1)).unwrap();
+                    for (ix, t, recs, data) in appended.drain(..k) {
+                        j.g.step(&mut j.c, Input::Committed { index: ix }, &mut j.fx);
+                        j.g.step(&mut j.c, Input::Apply(Entry { index: ix, term: t, data: &data }), &mut j.fx);
+                        recs.iter().for_each(|r| fold_into(&mut applied, r));
+                    }
+                }
+                14 => {
+                    // Raft drops the batch that waits: it and the open
+                    // batch leave the log end.
+                    if j.waits.take().is_some() {
+                        drops += 1;
+                        (waits, open) = (None, Vec::new());
+                        let tail: Vec<Entry<'_>> =
+                            appended.iter().map(|a| Entry { index: a.0, term: a.1, data: &a.3 }).collect();
+                        j.g.step(&mut j.c, Input::Dropped { target: None, tail: &tail }, &mut j.fx);
+                    }
                 }
                 _ => {
-                    let k = usize::try_from(rnd(u64::try_from(sealed.len()).unwrap() + 1)).unwrap();
-                    for ix in sealed.drain(..k) {
-                        j.commit(ix);
-                        j.apply(ix);
-                    }
+                    // A loss, then a gain in the next term, which folds the
+                    // entries appended: the batch that waits and the open
+                    // batch go.
+                    gains += 1;
+                    j.g.step(&mut j.c, Input::Lost, &mut j.fx);
+                    (j.waits, waits, open) = (None, None, Vec::new());
+                    term += 1;
+                    let tail: Vec<Entry<'_>> =
+                        appended.iter().map(|a| Entry { index: a.0, term: a.1, data: &a.3 }).collect();
+                    j.g.step(&mut j.c, Input::Gained { term, tail: &tail }, &mut j.fx);
                 }
             }
         }
-        if j.waits.is_some() {
-            index += 1;
-            j.place(index);
-            sealed.push(index);
+        // Everything left placed, committed and applied.
+        if j.waits.is_none() && j.records() > 0 {
+            clock += 1;
+            j.seal_waits(clock);
+            waits = Some(core::mem::take(&mut open));
         }
-        if j.records() > 0 {
+        if let (Some(data), Some(recs)) = (j.waits.take(), waits.take()) {
             index += 1;
-            j.seal(index, clock + 1);
-            sealed.push(index);
+            j.g.step(&mut j.c, Input::Appended { index, term }, &mut j.fx);
+            appended.push((index, term, recs, data));
         }
-        for ix in sealed.drain(..) {
-            j.commit(ix);
-            j.apply(ix);
+        for (ix, t, recs, data) in appended.drain(..) {
+            j.g.step(&mut j.c, Input::Committed { index: ix }, &mut j.fx);
+            j.g.step(&mut j.c, Input::Apply(Entry { index: ix, term: t, data: &data }), &mut j.fx);
+            recs.iter().for_each(|r| fold_into(&mut applied, r));
         }
         let mut held = BTreeMap::new();
         j.g.rows(&j.c, &mut |k, _, b| {
             held.insert(k.to_vec(), b.to_vec());
         });
-        let want: BTreeMap<Vec<u8>, Vec<u8>> = fold.iter().map(|(r, b)| (key(r), b.clone())).collect();
+        let want: BTreeMap<Vec<u8>, Vec<u8>> = applied.iter().map(|(r, b)| (key(r), b.clone())).collect();
         assert_eq!(held, want, "seed {seed}: the rows are the model's");
     }
-    // The runs reach every answer, and records read through the door both
-    // while a batch waits for its place and while entries wait to apply.
+    // The runs reach every answer, records read through the door both
+    // while a batch waits for its place and while entries wait to apply,
+    // and drops and gains.
     for code in [0, BAD_KEY, LEFT_OUT, BAD_SHAPE, SPARSE_HOLE, ABSENT_ROW] {
         assert!(seen.get(&code).copied().unwrap_or(0) > seeds / 4, "code {code}: {seen:?}");
     }
     assert!(taken > seeds * 40, "taken {taken}");
     assert!(through_waits > seeds * 5 && through_appended > seeds * 20, "{through_waits} {through_appended}");
+    assert!(drops > seeds && gains > seeds, "drops {drops}, gains {gains}");
 }
 
 /// `shape-rule.2` bites (DESIGN 2.5, its frame: off, the write or remove

@@ -369,6 +369,7 @@ impl Group {
             streams_reached: self.streams.handed(),
             slots_reached: self.seq.reached(),
             ends_indexed: self.ends.indexed,
+            ends_dropped: self.ends.dropped,
             ends_folded: self.ends.folded,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             ..self.tally

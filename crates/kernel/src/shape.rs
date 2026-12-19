@@ -21,24 +21,35 @@
 //! each key's rows with a change, newest first: each row read once, the
 //! chain's head found in an open table of this module's own, keyed by the
 //! key's row number, or its overlay id while it has no place (an id the
-//! apply moved to a place reads as that place). The index is made again
-//! at the first read after any row left the tail, from the front or the
-//! back ([`Tail::cuts`]), since a place may then hold a key an overlay id
-//! named, and an overlay id may name another key.
+//! apply moved to a place reads as that place). Beside each row it keeps
+//! the link to the key's row before it, the key's code and the batch the
+//! row sits in, found by a cursor that passes each batch once.
+//!
+//! **Rows that leave.** Rows applied leave the index one at a time, at
+//! the first read after the apply (DESIGN 2.5, "The walk's work under
+//! apply lag", since SR2b's review): a key whose newest row left goes from
+//! the table, with its kept fold; a key the apply moved from the overlay
+//! to a place is keyed by the place from then on, its rows' codes with it,
+//! at the first of its rows that leaves while others stay; a read stops
+//! at the first row that left, since the applied value holds it. The index
+//! is made again only after rows left from the back or all at once
+//! ([`Tail::cuts`]: a loss, a gain, a drop, a cut).
 //!
 //! **How they are folded.** From the key's last whole-row record, else
 //! from the applied value, each later field change by `wire`'s edits in
 //! order, a refusal changing nothing, as the apply's fold does (DESIGN
 //! 3.6). The value folded is kept with the last record folded, so a later
-//! read of the key folds only the records judged since; kept values go
-//! when the index is made again. So between two applies each tail row is
-//! indexed once and each record of a key read is folded once, the bound
-//! the bytes log kept before it went. The buffers and the table keep their
-//! room, so there is no heap call once they have grown: the table makes a
-//! spare fold buffer for each two of its slots as it grows, and every
-//! buffer is given one shared room, the longest value folded rounded up
-//! to a power of two, at most [`ROOM_MOST`] (CP1).
+//! read of the key folds only the records judged since; an apply leaves
+//! it, since it moves the applied value and never the log end. So between
+//! two cuts each tail row is indexed once, let go once, moved at most
+//! once and folded at most once, and each batch is passed once, whatever
+//! the lag: the bound the bytes log kept before it went. The buffers and
+//! the table keep their room, so there is no heap call once they have
+//! grown: the table makes a spare fold buffer for each two of its slots as
+//! it grows, and every buffer is given one shared room, the longest value
+//! folded rounded up to a power of two, at most [`ROOM_MOST`] (CP1).
 
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use wire::edit::{remove_at, set_at, Edit};
@@ -50,7 +61,7 @@ use crate::input::Held;
 use crate::overlay::Overlay;
 use crate::tail::{Kind, Row, Spot, Tail};
 
-/// No row: the end of a chain.
+/// No row: the end of a chain; and no key, for a row with no change.
 const NONE: u64 = u64::MAX;
 
 /// No kept fold.
@@ -82,9 +93,25 @@ struct Slot {
 
 const FREE: Slot = Slot { key: 0, last: NONE, fold: NO_FOLD };
 
+/// What the index keeps beside each tail row it holds.
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    /// The place of the row before it with a change of the same key, or
+    /// [`NONE`].
+    prev: u64,
+    /// Its key's code, or [`NONE`] for a row with no change.
+    code: u64,
+    /// The local number of the batch it sits in: a sealed batch's, or the
+    /// open batch's.
+    batch: u64,
+}
+
 /// A key's value as folded at its last read.
 #[derive(Debug)]
 struct Fold {
+    /// The key's code: its slot's, which a fold let go finds to move
+    /// another fold into its place.
+    key: u64,
     /// The place in the order judged of the last record folded.
     through: u64,
     /// Whether the row is there in the value folded.
@@ -95,14 +122,17 @@ struct Fold {
 /// The judge's index of the tail and its kept folds.
 #[derive(Debug, Default)]
 pub(crate) struct Ends {
-    /// The tail's rows let go and its cuts when the index was made.
+    /// The tail's rows let go, and its cuts, as the index last read them.
     popped: u64,
     cuts: u64,
     /// The place in the order judged past the last row indexed.
     upto: u64,
-    /// For each row indexed, from `popped` on, the place of the row before
-    /// it with a change of the same key, or [`NONE`].
-    prev: Vec<u64>,
+    /// For each row indexed, from `popped` on, its link, its key's code and
+    /// its batch.
+    links: VecDeque<Link>,
+    /// The cursor that finds a row's batch: a batch's local number and the
+    /// place of its first row.
+    at: (u64, u64),
     /// The open table: a power of two of slots, at most half of them used.
     table: Vec<Slot>,
     used: u64,
@@ -120,11 +150,26 @@ pub(crate) struct Ends {
     room: u64,
     /// A read's rows, newest first.
     chain: Vec<u64>,
-    /// Rows indexed, and field changes folded (the bound's counted test).
+    /// The bound's counted test (DESIGN 2.5, "The walk's work under apply
+    /// lag"): rows indexed and batches the cursor passed; rows let go and
+    /// rows whose key moved from the overlay to a place; field changes
+    /// folded.
     #[cfg(feature = "tally")]
     pub(crate) indexed: u64,
     #[cfg(feature = "tally")]
+    pub(crate) dropped: u64,
+    #[cfg(feature = "tally")]
     pub(crate) folded: u64,
+}
+
+/// Counts one step in the walk's tally, when it is built.
+macro_rules! step {
+    ($e:expr, $field:ident) => {
+        #[cfg(feature = "tally")]
+        {
+            $e.$field += 1;
+        }
+    };
 }
 
 impl Ends {
@@ -134,7 +179,7 @@ impl Ends {
         use crate::tally::cap;
         let folds: u64 = self.folds.iter().map(|f| cap(&f.value)).sum();
         let spare: u64 = self.spare.iter().map(cap).sum();
-        cap(&self.prev)
+        cap(&self.links)
             + len64(&self.table) * 24
             + cap(&self.folds)
             + cap(&self.spare)
@@ -171,16 +216,17 @@ impl Ends {
         };
         let s = self.table[ix64(at)];
         // The rows to fold, newest first: those since the kept fold, else
-        // back to the key's last whole-row record.
+        // back to the key's last whole-row record, or to its first row
+        // still in the tail, past the applied value.
         self.chain.clear();
         let through = (s.fold != NO_FOLD).then(|| self.folds[ix(s.fold)].through);
         let mut g = s.last;
-        while g != NONE && through.is_none_or(|t| g > t) {
+        while g != NONE && g >= self.popped && through.is_none_or(|t| g > t) {
             self.chain.push(g);
             if through.is_none() && row(tail, g).path.len <= 1 {
                 break;
             }
-            g = self.prev[ix64(g - self.popped)];
+            g = self.links[ix64(g - self.popped)].prev;
         }
         let f = if s.fold == NO_FOLD {
             // The table holds every key with a change, and there are as
@@ -189,7 +235,7 @@ impl Ends {
             let mut value = self.spare.pop().unwrap_or_default();
             value.clear();
             value.extend_from_slice(applied.unwrap_or(&EMPTY));
-            self.folds.push(Fold { through: NONE, there: applied.is_some(), value });
+            self.folds.push(Fold { key: code, through: NONE, there: applied.is_some(), value });
             let f = u32::try_from(self.folds.len() - 1).expect("kernel: fewer folds than tail rows");
             self.table[ix64(at)].fold = f;
             f
@@ -198,11 +244,11 @@ impl Ends {
         };
         #[cfg(feature = "tally")]
         let mut folded = 0;
-        let Ends { chain, folds, next, .. } = &mut *self;
+        let Ends { chain, folds, next, links, popped, .. } = &mut *self;
         let fold = &mut folds[ix(f)];
         for &g in chain.iter().rev() {
             let r = row(tail, g);
-            let bytes = batch_of(tail, open, held, g);
+            let bytes = batch_of(tail, open, held, links[ix64(g - *popped)].batch);
             let span = |b: crate::tail::Bytes| &bytes[ix(b.at)..ix(b.at) + ix(b.len)];
             if r.path.len <= 1 {
                 fold.there = r.kind != Kind::Remove;
@@ -252,34 +298,47 @@ impl Ends {
         fold.there.then_some(&fold.value[..])
     }
 
-    /// Indexes the tail's rows past those indexed, made again from the
-    /// tail's first row when any row has left it since.
+    /// Brings the index up to the tail: made again from the tail's first
+    /// row after rows left from the back or all at once; else the rows
+    /// applied since let go, then the rows pushed since indexed.
     fn index(&mut self, tail: &Tail, overlay: &Overlay) {
-        if tail.popped() != self.popped || tail.cuts() != self.cuts || self.upto > tail.pushed() {
+        if tail.cuts() != self.cuts || tail.popped() < self.popped || self.upto > tail.pushed() {
             self.popped = tail.popped();
             self.cuts = tail.cuts();
             self.upto = self.popped;
-            self.prev.clear();
+            self.links.clear();
             self.table.fill(FREE);
             self.used = 0;
             for f in self.folds.drain(..) {
                 self.spare.push(f.value);
             }
+            self.at = (tail.first_number(), self.popped);
         }
+        self.let_go(tail, overlay);
         while self.upto < tail.pushed() {
             let g = self.upto;
             self.upto += 1;
-            #[cfg(feature = "tally")]
-            {
-                self.indexed += 1;
+            step!(self, indexed);
+            // The batch it sits in: past the cursor's while the row is past
+            // that batch's rows. The open batch has no row yet, so the
+            // cursor stops there.
+            let (mut n, mut first) = self.at;
+            while let Some(b) = tail.sealed(n) {
+                let end = first + u64::from(b.rows);
+                if g < end {
+                    break;
+                }
+                (n, first) = (n + 1, end);
+                step!(self, indexed);
             }
+            self.at = (n, first);
             let r = row(tail, g);
             let key = match r.kind {
                 Kind::Update(_) | Kind::Remove => code(r.spot, overlay),
                 _ => None,
             };
             let Some(key) = key else {
-                self.prev.push(NONE);
+                self.links.push_back(Link { prev: NONE, code: NONE, batch: n });
                 continue;
             };
             if (self.used + 1) * 2 > len64(&self.table) {
@@ -291,9 +350,107 @@ impl Ends {
                 *s = Slot { key: key + 1, last: NONE, fold: NO_FOLD };
                 self.used += 1;
             }
-            self.prev.push(s.last);
+            self.links.push_back(Link { prev: s.last, code: key, batch: n });
             s.last = g;
         }
+    }
+
+    /// Lets go each row the apply let go since the last read, oldest
+    /// first. A key whose newest row left goes from the table with its
+    /// kept fold. A key in the overlay that the apply moved to a place is
+    /// keyed by the place, once, at the first of its rows that leaves while
+    /// others stay: its first whole-row set, which made it in the overlay,
+    /// is the first of its rows the index holds, so no row indexed before
+    /// names the place.
+    fn let_go(&mut self, tail: &Tail, overlay: &Overlay) {
+        let to = tail.popped();
+        while self.popped < to {
+            let Some(link) = self.links.pop_front() else {
+                // Never indexed, nor any row after it.
+                self.popped = to;
+                break;
+            };
+            self.popped += 1;
+            step!(self, dropped);
+            let Some(at) = (link.code != NONE).then(|| self.find(link.code)).flatten() else { continue };
+            let s = self.table[ix64(at)];
+            if s.last < to {
+                self.unslot(at);
+                if s.fold != NO_FOLD {
+                    self.free(s.fold);
+                }
+            } else if link.code & OVERLAY != 0 {
+                let id = u32::try_from(link.code & !OVERLAY).expect("kernel: an overlay id is below 2^31");
+                // Its newest row is still in the tail and names the id, so
+                // the overlay still holds it.
+                if let Some(place) = overlay.moved(id) {
+                    self.rekey(at, u64::from(place));
+                }
+            }
+        }
+        self.upto = self.upto.max(self.popped);
+        if self.at.0 < tail.first_number() {
+            self.at = (tail.first_number(), self.popped);
+        }
+    }
+
+    /// Keys the slot at `at` by `place`, the row number of the place its
+    /// overlay key left for, with its kept fold and the codes of its rows.
+    fn rekey(&mut self, at: u64, place: u64) {
+        let s = self.unslot(at);
+        let to = self.slot(place);
+        assert!(
+            self.table[ix64(to)].key == 0,
+            "shape-rule.2: the index holds row {place} before the overlay key that moved there"
+        );
+        self.table[ix64(to)] = Slot { key: place + 1, ..s };
+        self.used += 1;
+        if s.fold != NO_FOLD {
+            self.folds[ix(s.fold)].key = place;
+        }
+        let mut g = s.last;
+        while g != NONE && g >= self.popped {
+            let l = &mut self.links[ix64(g - self.popped)];
+            l.code = place;
+            g = l.prev;
+            step!(self, dropped);
+        }
+    }
+
+    /// Lets go kept fold `f`: its buffer goes back to the spare ones, and
+    /// the last fold takes its number.
+    fn free(&mut self, f: u32) {
+        let gone = self.folds.swap_remove(ix(f));
+        self.spare.push(gone.value);
+        if let Some(moved) = self.folds.get(ix(f)) {
+            let at = self.find(moved.key).expect("kernel: a kept fold's key is in the table");
+            self.table[ix64(at)].fold = f;
+        }
+    }
+
+    /// Takes the slot at `at` out of the table and gives it: each slot of
+    /// its run past it that may move back does (a backward-shift delete),
+    /// so a find never meets a hole before its key.
+    fn unslot(&mut self, at: u64) -> Slot {
+        let gone = self.table[ix64(at)];
+        let mask = len64(&self.table) - 1;
+        let (mut hole, mut i) = (at, (at + 1) & mask);
+        loop {
+            let s = self.table[ix64(i)];
+            if s.key == 0 {
+                break;
+            }
+            // It may fill the hole when its home is not between the hole
+            // and it.
+            if (i.wrapping_sub(home(s.key - 1, mask)) & mask) >= (i.wrapping_sub(hole) & mask) {
+                self.table[ix64(hole)] = s;
+                hole = i;
+            }
+            i = (i + 1) & mask;
+        }
+        self.table[ix64(hole)] = FREE;
+        self.used -= 1;
+        gone
     }
 
     /// The slot of `key` in the table, if it is there.
@@ -309,9 +466,7 @@ impl Ends {
     /// table has an empty slot, since it is at most half used.
     fn slot(&self, key: u64) -> u64 {
         let mask = len64(&self.table) - 1;
-        // A key's code is a row number or an overlay id, which the kernel
-        // gives out and no caller picks: Fibonacci hashing spreads them.
-        let mut at = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) & mask;
+        let mut at = home(key, mask);
         loop {
             let k = self.table[ix64(at)].key;
             if k == 0 || k == key + 1 {
@@ -343,6 +498,13 @@ impl Ends {
     }
 }
 
+/// Where `key` starts its search in a table of `mask + 1` slots. A key's
+/// code is a row number or an overlay id, which the kernel gives out and
+/// no caller picks: Fibonacci hashing spreads them.
+fn home(key: u64, mask: u64) -> u64 {
+    (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) & mask
+}
+
 /// A buffer's room in bytes.
 fn cap64(v: &Vec<u8>) -> u64 {
     u64::try_from(v.capacity()).unwrap_or(u64::MAX)
@@ -366,16 +528,18 @@ fn row(tail: &Tail, g: u64) -> &Row {
     }
 }
 
-/// The bytes of the batch the tail row at `g` sits in: the open batch's,
-/// or the one `held` gives.
-fn batch_of<'b>(tail: &Tail, open: &'b [u8], held: &'b dyn Held, g: u64) -> &'b [u8] {
-    match tail.batch_of(g) {
+/// The bytes of batch `n`, a local number: the open batch's, or those of
+/// the sealed batch's entry, which `held` gives (index 0 while it waits for
+/// its place in the log).
+fn batch_of<'b>(tail: &Tail, open: &'b [u8], held: &'b dyn Held, n: u64) -> &'b [u8] {
+    match tail.sealed(n) {
         None => open,
-        Some(index) => match held.batch(index) {
-            Some(b) => b,
+        Some(b) => match held.batch(b.index) {
+            Some(bytes) => bytes,
             None => panic!(
-                "shape-rule.2: the judge reads the batch at index {index} (0: sealed, not yet in the log), sealed \
-                 and not yet applied, and the caller holds none through the door (DESIGN 2.5)"
+                "shape-rule.2: the judge reads the batch at index {} (0: sealed, not yet in the log), sealed \
+                 and not yet applied, and the caller holds none through the door (DESIGN 2.5)",
+                b.index
             ),
         },
     }
