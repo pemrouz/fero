@@ -79,8 +79,8 @@ test('a live client on a socket opens, writes and reads a real server\'s resourc
   l.close()
   l.close()
   s.stop()
-  assert.throws(() => s.stop(), /no shell runs/, 'stop twice throws, as stopShell did')
-  assert.throws(() => s.health(), /no shell runs/, 'health after stop throws')
+  assert.throws(() => s.stop(), /no server runs/, 'stop twice throws, as stopShell did')
+  assert.throws(() => s.health(), /no server runs/, 'health after stop throws')
 })
 
 test('a stale handle never touches the server or link that came after it', { timeout: 60_000 }, async () => {
@@ -90,8 +90,8 @@ test('a stale handle never touches the server or link that came after it', { tim
   a.stop()
   const b = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir })
   server = b
-  assert.throws(() => a.stop(), /no shell runs/)
-  assert.throws(() => a.health(), /no shell runs/)
+  assert.throws(() => a.stop(), /no server runs/)
+  assert.throws(() => a.health(), /no server runs/)
   assert.ok(Array.isArray(b.health().groups), 'the new server still answers')
   const x = await fero.connect('live-test')
   x.close()

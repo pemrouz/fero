@@ -110,7 +110,7 @@ let shell: { main: Main, stop: () => void } | null = null
 
 /** Starts this process's server and its main thread. Gives the life's Main. */
 export const startShell = (settings: Settings): Main => {
-  if (shell !== null) throw new Error('fero: this process\'s shell is already started')
+  if (shell !== null) throw new Error('fero: this process\'s server is already started')
   const s = stepper(soon)
   startLine(settings, s.wake)
   let main: Main
@@ -152,7 +152,7 @@ export const startShell = (settings: Settings): Main => {
 
 /** Stops the shell: its timer, its server and its line. */
 export const stopShell = (): void => {
-  if (shell === null) throw new Error('fero: no shell runs')
+  if (shell === null) throw new Error('fero: no server runs')
   const s = shell
   shell = null
   s.stop()
@@ -174,7 +174,7 @@ export interface ServerHandle {
 export const server = async (settings: Settings): Promise<ServerHandle> => {
   startShell(settings)
   const mine = shell
-  const live = (): void => { if (shell === null || shell !== mine) throw new Error('fero: no shell runs') }
+  const live = (): void => { if (shell === null || shell !== mine) throw new Error('fero: no server runs') }
   return {
     stop: () => { live(); stopShell() },
     health: () => { live(); return health() },
@@ -209,10 +209,10 @@ const HEALTH_ROOM = 64 * 1024
 /**
  * This server's health (call 4), decoded, read on its own main thread: the one place a server's
  * health can be read, which a check outside reads from what the server prints (spec/SHELL.md
- * 2.12, "As built at H9", pick 5). Throws when no shell runs.
+ * 2.12, "As built at H9", pick 5). Throws when no server runs.
  */
 export const health = (): Health => {
-  if (shell === null) throw new Error('fero: no shell runs')
+  if (shell === null) throw new Error('fero: no server runs')
   const buf = new Uint8Array(HEALTH_ROOM)
   return decodeHealth(buf.subarray(0, line().health(buf)), (id) => shell?.main.nameOf(id))
 }

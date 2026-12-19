@@ -162,7 +162,7 @@ test('a stop, and a start again on the same dir: the rows come back from the jou
   const first = lineRoom()
   stopShell()
   assert.throws(() => line(), /no line is installed/)
-  assert.throws(() => stopShell(), /no shell runs/)
+  assert.throws(() => stopShell(), /no server runs/)
   assert.throws(() => stopLine(), /no live server runs/)
   assert.equal(lineRoom(), null)
   m = startShell(settings)
