@@ -253,8 +253,9 @@ Built in step B5.
      that does not match the stream's bit 63, which is wrong in any slice
      (a deriver's marked write is judged since stage M's M2: below), a
      guard past `version`, an insert
-     or an order step, a name every JavaScript value inherits, a write
-     that would nest past 60. Nothing
+     or an order step, a name every JavaScript value inherits but
+     `__proto__`, a write that would nest past 60. Just before them, since
+     SR2b, a step `__proto__` is refused `bad-key` (`shape-rule.2`). Nothing
      changes, not even the mark. Floats, arrays and bytes are taken since
      step B11, with no walk of the value: the strict read says which tags
      a change holds (`Change::holds`);
@@ -264,10 +265,14 @@ Built in step B5.
      `bad-shape` (`shape-rule.3`, since V5-50; it was left out before).
      The judge reads the log end exactly: the applied value, walked only
      when `ba` says bytes may sit there, and where a record judged but not
-     applied may hold bytes (`bp`, or the overlay's flag), the key's
-     records through the bytes log (DESIGN 2.5); then a field write to a
-     row not there at the log end is refused `absent-row`
-     (`judged-writes.6`);
+     applied may hold bytes (`bp`, or the overlay's flag), the value the
+     walk folds (below). Then, since SR2b, `shape-rule.2`: a field write
+     below a text, a number or null, or on an array by a name, `length` or
+     an index past its end, is refused `bad-shape`, and a remove of an
+     array's item or its `length` `sparse-hole`, read by `wire`'s
+     `shape_at` a step at a time on the row's log-end value (DESIGN 2.5).
+     Then a field write to a row not there at the log end is refused
+     `absent-row` (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
      (`judged-writes.1`); a failed one is refused `conflict` with the
      version the row holds;
@@ -276,8 +281,8 @@ Built in step B5.
   6. the take: the record into the open batch, the key's log-end facts on
      its place, or in the overlay for a key with no place yet, the mark
      raised and the answer kept.
-- A final refusal (`client-sessions.7`: `conflict`, `absent-row` and
-  `bad-shape`): a first send's leaves no record
+- A final refusal (`client-sessions.7`: `conflict`, `absent-row`,
+  `bad-shape`, and since SR2b `bad-key` and `sparse-hole`): a first send's leaves no record
   and its answer rests on the log end it was judged on; a resend's is
   logged as an outcome record. A deriver's marked write refused on the
   row is logged on every copy, its first send too (`srchi-marks.6`).
@@ -285,6 +290,17 @@ Built in step B5.
   (`Group::waiting`); one that rests on no record goes at once. Until
   step B6, nothing counted as committed; since B6 the answers wait in
   the tail (below).
+- `shape.rs` (since SR2b): how a walk finds a key's log-end value. A key
+  at its applied version is read in place. Else an index over the tail
+  rows chains each key's records newest first, and the walk folds them
+  with `wire::edit` from the last whole-row record, else the applied
+  value, else `{}`, keeping the fold for the next walk of that key. A
+  record in the open batch is read from the group; one in a batch sealed
+  and not yet applied is read through the door: the caller steps the
+  group by `Group::step_held` and a view of the batches it holds
+  (`kernel::Held`; index 0, the sealed batch waiting for its place). A
+  walk that needs a batch the view does not give panics, naming
+  `shape-rule.2`. It replaced the bytes log (B11b's), which went at SR2b.
 - `end.rs`: a key's log-end facts, its place's (`writer-judging.1`), else
   the overlay's (`fold-all.2`), else not there. The find the warming made
   is the ask's one probe of the key index: when its first entry is not the
@@ -335,7 +351,11 @@ commits, a field write to a row not there, a remove
 of nothing, each thing left out, floats, arrays and bytes taken at any
 depth, a field write below bytes refused `bad-shape` each way it is read
 (the applied value, a judged record, the overlay, a gain's fold) and
-logged on a resend, so a late earlier copy gets the kept refusal, a new key in the overlay until its first
+logged on a resend, `shape-rule.2`'s kinds (a parent made an array, a
+text, a number or null by a record in each place it can sit, with the
+door and without it; an index inside an array and an append kept;
+`__proto__`; a walk that needs a batch not given) and its seeded test
+against a model that keeps every row's full log-end value, so a late earlier copy gets the kept refusal, a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time; and a seeded run, with

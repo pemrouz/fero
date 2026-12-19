@@ -32,7 +32,7 @@ other answer, and pairs checked after a definite answer. Then the calls with a r
 last answer and how many of them were told `unknown` (of every session, then of the clients), and
 the calls whose `ok` a relay passed back. Each pair is checked again at the end of
 the seed, once every copy has applied every entry, since an answer may leave before any copy has
-applied what it rests on. All eight configurations of the page are built. A ninth, `bytes` (V5-51), is named only by `lead` and the kernel's plant of `shape-rule.3`; no sweep runs it.
+applied what it rests on. All eight configurations of the page are built. A ninth, `bytes` (V5-51), is named only by `lead` and the kernel's plant of `shape-rule.3`, and a tenth, `shapes` (V5-59, since SR2b), only by `lead` and the plant of `shape-rule.2`; no sweep runs either.
 
 `--heal N` sets the end-of-seed heal of `lead`, `lead-sweep` and `lead-plants`: after the
 configuration's ticks every link heals and every server restarts, and the seed has at most N calm
@@ -166,12 +166,12 @@ the marker and caught nothing, or was first caught outside its row, is a miss, a
 caught it (`reached, caught by judge at seed 1, outside its row: ...`); one that never reached the
 marker is `not reached`, and a catch in a process that never reached it fails the hit proof. A row is
 `caught` when every part is; `stream-numbers.8` and, since the kernel's B11c fixes, `shape-rule.3`, counted only if reached, are `unproven` when no part
-reached them (`shape-rule.3`'s marker is reached by every field write; since V5-51 its row runs on `bytes`, a ninth configuration whose seeds write bytes and then a field write below them, so it is caught; the design's 4.1). Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
-caught`) and the T4 line (`T4: N of 29 switchable ids caught, M of them by a monitor in every part;
-the bar is 25: met` or `NOT met`; the bar is 85 % of the rows, rounded up, worked out from their count). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
+reached them (`shape-rule.3`'s marker is reached by every field write; since V5-51 its row runs on `bytes`, a ninth configuration whose seeds write bytes and then a field write below them, so it is caught; the design's 4.1; since SR2b `shape-rule.2`'s row runs on `shapes`, a tenth, whose seeds write arrays, texts, numbers and null and then field writes and removes below them). Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
+caught`) and the T4 line (`T4: N of 30 switchable ids caught, M of them by a monitor in every part;
+the bar is 26: met` or `NOT met`; the bar is 85 % of the rows, rounded up, worked out from their count). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ended `FAILED`, T4 at 23 of 28 (the design's 7.2, "T4 under its bar at stage B").
 Since the owner's answer on that point (V5-47), with four rows widened after the run, it ended `ok`, 28 of 28;
-today, with `shape-rule.3`'s row (V5-50), it ends `ok`, 29 of 29. Every
+with `shape-rule.3`'s row (V5-50), it ended `ok`, 29 of 29; since SR2b `shape-rule.2`'s row makes 30, whose full run is not read yet. Every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
 
@@ -190,7 +190,7 @@ the model's line (`caught s13 stream-numbers.15 caught by finish at seed 1 of ca
 nested: caught by finish`); `--only` takes those three ids too. Without `--only` it prints the count
 of the page's plants (`the page's plants: 30 of 30 caught: 27 of 27 on kernel switches, 3 of 3 of
 the client's and the world's`; a plant on a switch is caught when every row that carries it is),
-then T4 of the 33 rows, whose bar is 29. It ends `ok lead plants kag-c0: 33 of 33 rule ids caught,
+then T4 of the 34 rows (33 until SR2b), whose bar is 29. It ends `ok lead plants kag-c0: 34 of 34 rule ids caught,
 3 of 3 of the client's and the world's plants caught, kernel path`, or `FAILED` with exit 1 when a
 row is missed or one of the three is not caught by a monitor of its row. For the control,
 `lead-plants --path kernel --option ka-c0` runs s01 and s02 alone (s13 does not apply to it) and no
