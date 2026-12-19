@@ -158,6 +158,29 @@ export const stopShell = (): void => {
   s.stop()
 }
 
+/** What `fero.server` resolves to (spec/SHELL.md 2.12, "As built at N1"): one server's stop and health. */
+export interface ServerHandle {
+  /** Stops this server, its main thread's timer and its line. Throws when it is already stopped. */
+  stop(): void
+  /** This server's health (call 4), decoded. Throws when it is stopped. */
+  health(): Health
+}
+
+/**
+ * `fero.server(settings)`: starts this process's server and resolves to its handle. A start
+ * that cannot be made rejects with the error `startShell` threw. The handle belongs to this
+ * start: once it is stopped, or another server runs, it never touches the other.
+ */
+export const server = async (settings: Settings): Promise<ServerHandle> => {
+  startShell(settings)
+  const mine = shell
+  const live = (): void => { if (shell === null || shell !== mine) throw new Error('fero: no shell runs') }
+  return {
+    stop: () => { live(); stopShell() },
+    health: () => { live(); return health() },
+  }
+}
+
 /** A group's row of call 4 (SHAPES 10.5, slice 1's least), its resource named when the life has it open. */
 export interface GroupHealth {
   /** The resource's name, or null when this life has no resource of that id open. */

@@ -13,7 +13,7 @@
 // `done` one is in the total, and prints its record and the rows it reads, as two lines of JSON,
 // then `settled`. Ctrl-C stops it.
 import readline from 'node:readline'
-import { FeroError, fero, startClient, stopClient } from '../../server/index.ts'
+import { FeroError, fero } from '../../server/index.ts'
 
 const PROJECT = 'example-01'
 const HOSTS = ['127.0.0.1:47101', '127.0.0.1:47102', '127.0.0.1:47103']
@@ -21,12 +21,13 @@ const PACE_MS = 50
 
 const amount = (k: number): number => 1 + (k % 9)
 
+let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 process.on('SIGINT', () => {
-  stopClient()
+  link?.close()
   process.exit(0)
 })
 
-startClient(PROJECT)
+link = await fero.connect(PROJECT)
 const orders = await fero('orders', { hosts: HOSTS })
 const totals = await fero('totals', { hosts: HOSTS })
 

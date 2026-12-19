@@ -14,7 +14,7 @@
 // Ctrl-C stops it cleanly.
 import fs from 'node:fs'
 import path from 'node:path'
-import { derive, fero, health, startShell, stopShell, type ServerOpened } from '../../server/index.ts'
+import { fero, type ServerOpened } from '../../server/index.ts'
 
 const PROJECT = 'example-01'
 const HOSTS = ['127.0.0.1:47101', '127.0.0.1:47102', '127.0.0.1:47103']
@@ -29,10 +29,11 @@ const dir = path.join(root, String(n))
 fs.mkdirSync(dir, { recursive: true })
 
 let stopping = false
+let stopServer: (() => void) | undefined
 const stop = (): void => {
   if (stopping) return
   stopping = true
-  try { stopShell() } catch { /* not started */ }
+  try { stopServer?.() } catch { /* not started */ }
   console.log(`server ${n} stopped`)
   process.exit(0)
 }
@@ -41,14 +42,15 @@ process.on('SIGTERM', stop)
 
 // A start on a dir whose last server was killed waits out that server's lease first.
 const started = performance.now()
-startShell({ project: PROJECT, hosts: HOSTS, me: n - 1, dir })
+const server = await fero.server({ project: PROJECT, hosts: HOSTS, me: n - 1, dir })
+stopServer = () => { server.stop() }
 console.log(`server ${n} up in ${Math.round(performance.now() - started)} ms, pid ${process.pid}`)
 
 const orders = await fero('orders', { server: true }) as ServerOpened
 const totals = await fero('totals', { server: true }) as ServerOpened
 
 interface Entry { rec: { type: string }, value: unknown, partition: string, version: string }
-derive(orders, totals, (e: Entry) => {
+fero.derive(orders, totals, (e: Entry) => {
   const order = e.partition
   if (e.rec.type === 'remove') {
     totals.remove([`o:${order}`], { from: e })
@@ -62,7 +64,7 @@ derive(orders, totals, (e: Entry) => {
 // Its groups, as it sees them: a line when one changes.
 const seen = new Map<string, string>()
 setInterval(() => {
-  for (const g of health().groups) {
+  for (const g of server.health().groups) {
     if (g.name !== 'orders' && g.name !== 'totals') continue
     const key = `${g.name}/${g.group}`
     const line = g.role === 'leads' ? `leads ${key} (term ${g.term})`

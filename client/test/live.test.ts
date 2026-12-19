@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { Cutter, Links, TICK_MS, startClient, stopClient, type Sink } from '../src/live.ts'
+import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
 import { open } from '../src/index.ts'
 import { CAP, HEAD } from '../src/codec/frame.ts'
 import { child, dial, type Dialed, type Ends } from '../src/node.ts'
@@ -233,6 +233,28 @@ test('the live client closes a link its reader refuses: a socket that sends a ba
     stopClient()
     for (const s of sockets) s.destroy()
     server.close()
+  }
+})
+
+test('connect gives a handle whose close ends the link: twice is nothing, and a stale handle leaves a later link alone', async () => {
+  const a = await connect('p')
+  await assert.rejects(connect('p'), /already runs/)
+  a.close()
+  a.close()
+  const b = await connect('p')
+  a.close()
+  await assert.rejects(connect('p'), /already runs/, 'the stale close left b running')
+  b.close()
+  const c = await connect('p')
+  c.close()
+})
+
+test('under a world connect rejects, as startClient threw', async () => {
+  install({ now: () => 0, fill: seeded(1n), binds: () => true })
+  try {
+    await assert.rejects(connect('p'), /no timer is set under a world/)
+  } finally {
+    uninstall()
   }
 })
 

@@ -17,8 +17,7 @@ import { Worker } from 'node:worker_threads'
 import assert from 'node:assert/strict'
 import { lineRoom } from '../../../server/line.ts'
 import { openInput, roomInput } from '../../../server/calls.ts'
-import { startShell, stopShell } from '../../../server/shell.ts'
-import { fero } from '../../../server/open.ts'
+import { fero } from '../../../server/index.ts'
 import { Writer } from '../../../client/src/codec/num.ts'
 import { putValue } from '../../../client/src/codec/value.ts'
 
@@ -71,7 +70,7 @@ await sleep(500)
 say('the worker ended, and its server with it')
 
 // 5. The main thread's own server on the same dir, with no take room: every take copied.
-startShell(settings)
+const server = await fero.server(settings)
 assert.ok(lineRoom() === null, 'the worker had the room\'s one view')
 const orders = await fero('orders', { server: true })
 const sets = []
@@ -87,5 +86,5 @@ while (sets.at(-1) !== want) {
   await sleep(5)
 }
 await orders.destroy()
-stopShell()
+server.stop()
 say('ok')

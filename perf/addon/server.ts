@@ -31,7 +31,8 @@
 //   stopped                            after the stop, the addon's report already on the error stream
 import { createInterface } from 'node:readline'
 import { PerformanceObserver, performance } from 'node:perf_hooks'
-import { fero, health, startShell, stopShell, type ServerOpened } from '../../server/index.ts'
+import { fero, type ServerOpened } from '../../server/index.ts'
+import { currentMain } from '../../server/main.ts'
 import { line } from '../../server/line.ts'
 import { watchSteps } from '../../server/shell.ts'
 import { Backing } from '../../server/backing.ts'
@@ -61,7 +62,8 @@ const say = (s: string): void => { process.stdout.write(`${s}\n`) }
 
 // ---- the server ----
 const started = performance.now()
-const main = startShell({ project: 'shop', hosts, me: n, dir })
+const server = await fero.server({ project: 'shop', hosts, me: n, dir })
+const main = currentMain()
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
 
 interface At { set(v: unknown): unknown }
@@ -207,7 +209,7 @@ let rowsSaid = -1
 let sumSaid = Number.NaN
 setInterval(() => {
   if (timing) return
-  for (const g of health().groups) {
+  for (const g of server.health().groups) {
     if (g.name !== 'orders') continue
     const s = `${g.role === 'leads' ? 'leads' : 'not'} orders/${g.group}`
     if (seen.get(`${g.group}`) !== s) {
@@ -307,7 +309,7 @@ const stop = (): void => {
   stopping = true
   timing = false
   watchSteps(null)
-  stopShell()
+  server.stop()
   say('stopped')
   process.exit(0)
 }

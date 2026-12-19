@@ -178,3 +178,19 @@ export const stopClient = (): void => {
   l.stop()
   useClient(null)
 }
+
+/** What `fero.connect` resolves to (spec/SHELL.md 2.12, "As built at N1"): the link's end. */
+export interface LinkHandle {
+  /** Closes the live client's links and stops its tick. Twice, or after another link began, does nothing. */
+  close(): void
+}
+
+/**
+ * `fero.connect(project)`: links this process's client to `project` and resolves to its handle.
+ * What `startClient` threw rejects. The handle belongs to this link: once it is closed, or
+ * another began, it never touches the other.
+ */
+export const connect = async (project: string): Promise<LinkHandle> => {
+  const mine = startClient(project)
+  return { close: () => { if (live !== null && live.client === mine) stopClient() } }
+}
