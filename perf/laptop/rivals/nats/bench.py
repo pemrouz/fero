@@ -142,7 +142,7 @@ def run_cmds(cmds, procs):
     bg = [subprocess.Popen(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for c in cmds[:-1]]
     if bg:
         time.sleep(1.0)  # let the subscribers connect before the publisher starts
-    fg = subprocess.run(cmds[-1], capture_output=True, text=True, timeout=240)
+    fg = subprocess.run(cmds[-1], capture_output=True, text=True, timeout=1200)
     outs = []
     for p in bg:
         try:

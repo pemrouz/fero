@@ -33,7 +33,13 @@ def res_py(s):
     return s.replace("\nRES = HERE + '/results'\n", "\nRES = os.environ.get('RES', HERE + '/results')\n")
 
 def kafka_py(s):
-    return s.replace("\n    results = HERE + '/results'\n", "\n    results = os.environ.get('RES', HERE + '/results')\n")
+    s = s.replace("\n    results = HERE + '/results'\n", "\n    results = os.environ.get('RES', HERE + '/results')\n")
+    # The timed command's limit, made longer after the laptop's first sitting (5.5, "Part 1 as built").
+    return s.replace('bg_ready=None, timeout=300):', 'bg_ready=None, timeout=1200):')
+
+def nats_py(s):
+    # As res_py, and the timed command's limit made longer after the laptop's first sitting.
+    return res_py(s).replace('text=True, timeout=240)', 'text=True, timeout=1200)')
 
 def kafka_sh(s):
     return lock(s).replace('"$HERE/results', '"${RES:-$HERE/results}')
@@ -55,7 +61,7 @@ groups = {
                                  ('E09a2-redis-memtier/bench.py', 'rivals/redis/bench.py', res_py),
                                  ('E09a2-redis-memtier/nreq.json', 'rivals/redis/nreq.json', same)],
     'rivals/nats/design.diff': [('E09b-nats/run.sh', 'rivals/nats/run.sh', lock),
-                                ('E09b-nats/bench.py', 'rivals/nats/bench.py', res_py),
+                                ('E09b-nats/bench.py', 'rivals/nats/bench.py', nats_py),
                                 ('E09b-nats/msgs.json', 'rivals/nats/msgs.json', same)],
     'rivals/kafka/design.diff': [('E09c-kafka/run.sh', 'rivals/kafka/run.sh', kafka_sh),
                                  ('E09c-kafka/kbench.py', 'rivals/kafka/kbench.py', kafka_py),

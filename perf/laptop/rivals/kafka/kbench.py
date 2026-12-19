@@ -295,7 +295,7 @@ def parse_e2e1(out):
 
 # ---------------------------------------------------------------- one test
 
-def measure(procs, fg_cmd, bg_cmd=None, bg_ready=None, timeout=300):
+def measure(procs, fg_cmd, bg_cmd=None, bg_ready=None, timeout=1200):
     """Run fg_cmd (with bg_cmd beside it, started first). Return outputs and CPU use of brokers and clients."""
     la = loadavg()
     bg = None
