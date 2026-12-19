@@ -621,3 +621,18 @@ Consequences:
 - `shape-rule.2` moves from slice 4 to slice 1 in the ledger. Slice 1 already held 282 records, its budget of 269 with its 5 % of headroom, so the move raises slice 1's budget to 270 and lowers slice 4's to 141; layer L2 and the whole (838) do not change.
 - The kernel's judge reads the kind of each parent on a write's path at the log end. PK1 and PK2, already over their bar, are read again after it. The codec guard is to go green on its whole draw in slice 1 (SHELL 6), so gate 10's codec line can turn green.
 - Each of the four stops ends the process with its name, as `disk-full` and `dir-held` do.
+
+## V5-60 — The names a live process starts by: one object style (2026-12-19; card 0019, question 1, the row on SHELL 7.3 item 18; the owner's answer)
+
+Context: the first example and the package's entry on Node start a server and a client by the test package's names, `startShell`, `stopShell`, `health`, `startClient`, `stopClient` and `derive`, which no one chose and which an install gives (SHELL 7.3 item 18). Card 0019's question 1 asked whether to keep them or name them; the owner asked for options and chose a style of objects.
+
+Decision:
+1. A server is started by `fero.server(settings)`, which resolves to a handle; the handle's `stop()` stops it and its `health()` reads its health.
+2. A client process is linked by `fero.connect(...)`, which resolves to a handle; the handle's `close()` ends the link.
+3. The deriver is `fero.derive(...)`.
+4. The six old names leave the package's entry. Their arguments and what they do stay as built; only the names and the handle shape change.
+
+REJECTED: keeping the test package's names, and the other naming styles offered with this one.
+
+Consequences:
+- server/index.ts, the first example, `tools/pack.mjs`'s list of names an install must give, the tests that start a live process, and the pages that name them (SHELL 2.12, 7.3 item 18; CLAUDE.md; STATUS) change to the new names. No byte, rule, budget or bar changes. The other rows of card 0019 stay open.

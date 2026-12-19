@@ -1,6 +1,6 @@
 # Question 19. Slice 1's end: names, rule texts, what stays, bars not met, two promises
 
-**Open from 2026-12-19.** Five questions, yours under V5-40: words users meet (question 1), the text of rules (question 2), what may stay past slice 1 (question 3), bars not met (question 4) and two promises (question 5). The speed bars judged on the laptop (PK1 to PK6, TEST-01, RT1, CP1's batch half and the others) are not here: they follow as a card of their own when the laptop's sheet is in. The points come from the owner points of [spec/SHELL.md](../SHELL.md) 7.3 and its section 6, [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 7.3, [client/DESIGN.md](../../client/DESIGN.md) 7.3, [server/DESIGN.md](../../server/DESIGN.md) 7.3, [spec/RECORDER.md](../RECORDER.md) 7.3, [spec/NOTES.md](../NOTES.md) and STATUS's "Next" item 4 and "Open bugs". [Card 0018](0018-slice1b-four.md) held four other points of slice 1, answered as V5-59.
+**Open from 2026-12-19; one row answered (V5-60, see the end).** Five questions, yours under V5-40: words users meet (question 1), the text of rules (question 2), what may stay past slice 1 (question 3), bars not met (question 4) and two promises (question 5). The speed bars judged on the laptop (PK1 to PK6, TEST-01, RT1, CP1's batch half and the others) are not here: they follow as a card of their own when the laptop's sheet is in. The points come from the owner points of [spec/SHELL.md](../SHELL.md) 7.3 and its section 6, [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 7.3, [client/DESIGN.md](../../client/DESIGN.md) 7.3, [server/DESIGN.md](../../server/DESIGN.md) 7.3, [spec/RECORDER.md](../RECORDER.md) 7.3, [spec/NOTES.md](../NOTES.md) and STATUS's "Next" item 4 and "Open bugs". [Card 0018](0018-slice1b-four.md) held four other points of slice 1, answered as V5-59.
 
 1. **Words users meet.** Eight small names and shapes, none fixed yet.
 2. **The text of rules.** Six rules whose words and the built code differ a little. May the words follow the code?
@@ -185,3 +185,7 @@ Cost: none now.
 - What a stopped link tells the app, and `f.data.get()` with no whole held (client 7.3 items 5 and 6): meant for slices 4 and 8, not due at slice 1's end.
 - The push on a link's writable pass with nothing queued (SHELL 2.11): no owner's word needed; the builder holds it by a test.
 - What the pages mark as the builder's and the points answered or due later (card 0003, P7, the licence, the founding race, the 1 MB caps' pins).
+
+## Answered so far
+
+- **The names a live process starts by** (question 1, second row), 2026-12-19 ([V5-60](../../docs/DECISIONS.md)): the owner chose a style of objects. `fero.server(settings)` resolves to a handle with `stop()` and `health()`; `fero.connect(...)` resolves to a handle with `close()`; the deriver is `fero.derive(...)`. The six old names leave the package's entry.
