@@ -763,6 +763,9 @@ struct W {
     bytes: bool,
     /// With `bytes`, this many bytes instead, when not 0.
     pad: usize,
+    /// When not 0, the value is an array of this many ints, 1, 2, ...,
+    /// not `value`.
+    items: i32,
     value: i32,
     /// The row key's second step, after the partition.
     row: &'static str,
@@ -790,6 +793,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         slot: 7,
         bytes: false,
         pad: 0,
+        items: 0,
         value: 1,
         row: "r",
     }
@@ -830,6 +834,7 @@ impl W {
                 let value = match (self.bytes, self.pad) {
                     (true, 0) => Value::Bytes(vec![1, 2]),
                     (true, n) => Value::Bytes(vec![7; n]),
+                    _ if self.items > 0 => Value::Array((1..=self.items).map(Value::Int).collect()),
                     _ => Value::Int(self.value),
                 };
                 put_value(&mut v, &value);
@@ -1422,6 +1427,67 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     ];
     assert_eq!(t.send(1, &left), [a(1, 2, LEFT_OUT_AS).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);
+    t.done();
+}
+
+/// `shape-rule.2` read through Node's own door (crates/kernel/DESIGN.md
+/// 2.5, "The test that reads it", since SR2b's review): Node seals and
+/// proposes each step's batch, and the judge of a later step reads it
+/// back from the copy's Raft log (`Log::view`, `Drive::held`,
+/// `Node::step_judged`), before the durable mark, so before any commit or
+/// apply. A field write below a number is refused `bad-shape`; on an
+/// array, an append at its length is taken and the array kept, an index
+/// past its end or a name refused; first on keys in the overlay, then on
+/// a placed row past its applied version. Every answer goes at the commit.
+#[test]
+fn n_judge_reads_shape_rule_2_through_the_batches_raft_holds() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    // Row `r` a number, row `q` an array of two: each sealed and proposed
+    // in its own step, neither durable.
+    let at = |ask: u64, stream: u64, row: &'static str| W { stream, row, ..w(ask, 0, 1) };
+    assert_eq!(t.send(1, &[W { value: 5, ..at(0, 6, "r") }]), []);
+    assert_eq!(t.send(1, &[W { items: 2, ..at(1, 7, "q") }]), []);
+    assert_eq!(t.proposed().len(), 1, "each step seals and proposes its batch");
+    let below = |ask: u64, stream: u64, row: &'static str, field: &'static str| W {
+        field: Some(field),
+        ..at(ask, stream, row)
+    };
+    let asks = [
+        below(2, 8, "r", "f"),
+        below(3, 9, "q", "2"),
+        below(4, 10, "q", "3"),
+        below(5, 11, "q", "5"),
+        below(6, 12, "q", "x"),
+    ];
+    assert_eq!(t.send(1, &asks), [], "every answer waits for the commit");
+    let sent = t.commits(0);
+    assert_eq!(
+        sent,
+        [
+            a(1, 0, DONE).version(1).hints(ME_0).sent(),
+            a(1, 1, DONE).version(2).hints(ME_0).sent(),
+            a(1, 2, BAD_SHAPE_CODE).hints(ME_0).sent(),
+            a(1, 3, DONE).version(3).hints(ME_0).sent(),
+            a(1, 4, DONE).version(4).hints(ME_0).sent(),
+            a(1, 5, BAD_SHAPE_CODE).hints(ME_0).sent(),
+            a(1, 6, BAD_SHAPE_CODE).hints(ME_0).sent(),
+        ]
+    );
+    // Applied, each row has its place. Row `r` set to an array, past its
+    // applied version, sealed; then below it, in a later step.
+    assert_eq!(t.send(1, &[W { items: 1, ..at(7, 13, "r") }]), []);
+    assert_eq!(t.send(1, &[below(8, 14, "r", "1"), below(9, 15, "r", "f")]), []);
+    let sent = t.commits(0);
+    assert_eq!(
+        sent,
+        [
+            a(1, 7, DONE).version(5).hints(ME_0).sent(),
+            a(1, 8, DONE).version(6).hints(ME_0).sent(),
+            a(1, 9, BAD_SHAPE_CODE).hints(ME_0).sent(),
+        ]
+    );
     t.done();
 }
 
