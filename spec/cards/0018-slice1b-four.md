@@ -1,6 +1,6 @@
 # Question 18. Slice 1b: the thread hop's miss, writes below an array, the caps' unit, four stops' names
 
-**Open from 2026-12-18.** Four questions, yours under V5-40: a speed bar's miss (question 1), a rule moved between slices (question 2), a number users meet (question 3), and refusal names, a fixed shape (question 4). Raised by the shell's page, [spec/SHELL.md](../SHELL.md) 7.3, items 15, 16, 12 and 10, where each has its full reading.
+**Answered 2026-12-19 (see Answer); open from 2026-12-18.** Four questions, yours under V5-40: a speed bar's miss (question 1), a rule moved between slices (question 2), a number users meet (question 3), and refusal names, a fixed shape (question 4). Raised by the shell's page, [spec/SHELL.md](../SHELL.md) 7.3, items 15, 16, 12 and 10, where each has its full reading.
 
 1. **The thread hop misses its room on the cloud box.** May the addon (H8) be built now, and the hop judged on the laptop?
 2. **A field write below an array.** The server and the client disagree on the row. Which way closes it?
@@ -133,3 +133,13 @@ Fewer names; less for a script to tell apart.
 ### C: names of your own
 
 Answer in words.
+
+## Answer
+
+**The recommended option on each**, the owner's choice, 2026-12-19 ([V5-59](../../docs/DECISIONS.md)). Question 1 was not asked again: H8 was built on option A and the laptop's sheet reads the hop. Question 2, A+: all of `shape-rule.2` is in slice 1, with an index equal to an array's length taken; the rule's move raises slice 1's budget to 270 and lowers slice 4's to 141. Question 3, A: the caps are in MiB. Question 4, A: `dir-condemned`, `group-tainted`, `dir-version` and `journal-unreadable`.
+
+*Added with the answer, 2026-12-19, not part of the question as asked:* question 2's option A+ moves one rule record from slice 4 to slice 1. Slice 1 held 282 records against a ceiling of 282 (its budget of 269 with 5 % of headroom), so the move needs the budget line below, which the ledger gate reads:
+
+```
+budget 0018: layers L0 86 L1 218 L2 115 L3 146 L4 107 L5 110 D 56 | slices S0 0 S1 270 S2 132 S3 58 S4 141 S5 78 S6 84 S7 22 S8 54 | whole 838 | headroom 5 %
+```

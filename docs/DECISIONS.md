@@ -600,3 +600,24 @@ REJECTED:
 
 Consequences:
 - spec/SHELL.md's steps H1 to H12 may start; no step waits on the card. slices.json moves the mark model from slice 1's models to slice 2's. No rule, budget, bar or byte shape changes.
+
+## V5-59 — Slice 1b's four: the hop judged on the laptop, all of `shape-rule.2` in slice 1, the caps in MiB, four stops' names (2026-12-19; card 0018; the owner's answer, the recommended option on each)
+
+Context: the shell's page (spec/SHELL.md 7.3, items 15, 16, 12 and 10) raised four questions that are the owner's under V5-40: a speed bar's miss, a rule moved between slices, a number users meet, and refusal names, a fixed shape. The owner took the recommended option on questions 2, 3 and 4. Question 1 was not asked again: H8 was built on its option A, and the laptop's sheet reads the hop, as option A says.
+
+Decision:
+1. **The thread hop is judged on the laptop** (question 1, option A). Its misses on the cloud box stay provisional findings; P4's line read on the laptop is the kill (SHELL 2.8, 5.5).
+2. **All of `shape-rule.2` is in slice 1** (question 2, option A+). A field write whose parent, or the row, is a text, a number or null, a step on an array that is a name or `length`, or an index past an array's end, is refused `bad-shape`; a key `__proto__` at any step is refused `bad-key`; a remove of an array's own item is refused `sparse-hole`. An index inside an array is taken and the array kept, as `data` does, and so is an index equal to the array's length (an append, which leaves no hole).
+3. **The caps are in MiB** (question 3, option A). A record and a batch are at most 2^20 bytes, as built; SHAPES and the API page say MiB where they say MB.
+4. **The four disk stops are named** (question 4, option A): `dir-condemned` (a dir marked condemned, or one holding a file of another dir), `group-tainted` (a group whose journal has an unreadable row with rows after it), `dir-version` (a file whose version boot cannot read) and `journal-unreadable` (a restore or read-back the journal reader cannot read). They join SHAPES 11.7.
+
+REJECTED:
+- Question 1: B, cut inside an entry's apply now; C, a client frame stepped in pieces; D, a longer spin for the answer; E, a core of its own for each thread; F, a longer wake window.
+- Question 2: A, the array half only (the guard stays red on two classes until slice 4); B, `data` 5 makes a clean `{}` below an array; C, SHAPES bytes for an array with named fields; D, leave it until slice 4.
+- Question 3: B, MB as 10^6 bytes.
+- Question 4: B, one name, `dir-broken`, for all four; C, other names.
+
+Consequences:
+- `shape-rule.2` moves from slice 4 to slice 1 in the ledger. Slice 1 already held 282 records, its budget of 269 with its 5 % of headroom, so the move raises slice 1's budget to 270 and lowers slice 4's to 141; layer L2 and the whole (838) do not change.
+- The kernel's judge reads the kind of each parent on a write's path at the log end. PK1 and PK2, already over their bar, are read again after it. The codec guard is to go green on its whole draw in slice 1 (SHELL 6), so gate 10's codec line can turn green.
+- Each of the four stops ends the process with its name, as `disk-full` and `dir-held` do.
