@@ -343,8 +343,7 @@ impl Node {
         let mut rest: Option<Vec<u8>> = None;
         loop {
             let now = rest.as_deref().unwrap_or(bytes);
-            let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
-            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::HandIn(now), &mut self.fx);
+            self.step_judged(number, group, Input::HandIn(now), "kernel: an id names an open resource");
             let full = self.fx.full;
             self.answers(number, out);
             let Some(at) = full else { break };

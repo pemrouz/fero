@@ -379,12 +379,18 @@ fn the_edit_laws_hold_through_the_store() {
         &Row(obj(&[("b", obj(&[("0", n(9)), ("1", n(2))]))])),
     );
     edit_case("a byte's remove", &row, &[s("b"), Step::Number(0)], None, &Row(obj(&[("b", obj(&[("1", n(2))]))])));
-    // Below an array, a clean `{}`: the named split (3.6). A new leaf of
-    // the old one's length through an array index is not written in
-    // place: the row is set_at's (2.3).
+    // Below an array, an index inside it sets the item and one at its end
+    // appends, the array kept (3.6, since V5-59); any other step makes a
+    // clean `{}`, which `shape-rule.2` keeps a judged write from. A new
+    // leaf of the old one's length through an array index is not written
+    // in place: the row is set_at's (2.3).
     let row = obj(&[("a", arr(&[n(1), n(2)]))]);
-    let want = Row(obj(&[("a", obj(&[("0", n(5))]))]));
+    let want = Row(obj(&[("a", arr(&[n(5), n(2)]))]));
     edit_case("same length through an array index", &row, &[s("a"), Step::Number(0)], Some(&n(5)), &want);
+    let want = Row(obj(&[("a", arr(&[n(1), n(2), n(5)]))]));
+    edit_case("an append at an array's length", &row, &[s("a"), Step::Number(2)], Some(&n(5)), &want);
+    let want = Row(obj(&[("a", obj(&[("x", n(5))]))]));
+    edit_case("a name below an array", &row, &[s("a"), s("x")], Some(&n(5)), &want);
     edit_case("an item as it was", &row, &[s("a"), Step::Number(1)], Some(&n(2)), &Same);
     edit_case("a whole row that is an array", &arr(&[n(1)]), &[s("x")], Some(&n(1)), &Row(obj(&[("x", n(1))])));
     // A remove of an array's item is refused (a sparse hole): the row and

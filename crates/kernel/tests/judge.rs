@@ -34,7 +34,7 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT};
+use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT, SPARSE_HOLE};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
@@ -183,6 +183,10 @@ impl A {
     }
 }
 
+/// Set in the copy of this binary that runs with `shape-rule.2` off.
+#[cfg(feature = "switch")]
+const SHAPE_OFF: &str = "KERNEL_JUDGE_SHAPE_OFF";
+
 /// One group on one copy, judging asks.
 struct J {
     g: Group,
@@ -190,6 +194,12 @@ struct J {
     fx: Effects,
     /// Each batch sealed, by its entry's index.
     entries: Vec<(u64, Vec<u8>)>,
+    /// The batch sealed and not yet given its place in the log, if any:
+    /// the door gives it as index 0 (DESIGN 2.5).
+    waits: Option<Vec<u8>>,
+    /// Whether the door gives the batches held: off, a step gives none, as
+    /// `Group::step` does.
+    door: bool,
 }
 
 impl J {
@@ -199,7 +209,14 @@ impl J {
 
     /// A group made with `o`, leading in term 1.
     fn with(o: &GroupOpts) -> J {
-        let mut j = J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
+        let mut j =
+            J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, door: true };
+        // In the copy of this binary that the bite below runs, with
+        // `shape-rule.2` off.
+        #[cfg(feature = "switch")]
+        if std::env::var_os(SHAPE_OFF).is_some() {
+            rule::switch_off("shape-rule.2");
+        }
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -228,7 +245,31 @@ impl J {
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
             .collect();
-        self.g.step(&mut self.c, Input::Asks(&list), &mut self.fx);
+        // The entries of the log past what was applied, and the batch
+        // that waits for its place, through the door (DESIGN 2.5).
+        if !self.door {
+            self.g.step(&mut self.c, Input::Asks(&list), &mut self.fx);
+            return;
+        }
+        let mut held: Vec<(u64, &[u8])> = self.entries.iter().map(|e| (e.0, &e.1[..])).collect();
+        if let Some(b) = &self.waits {
+            held.push((0, b));
+        }
+        self.g.step_held(&mut self.c, Input::Asks(&list), &held, &mut self.fx);
+    }
+
+    /// The open batch sealed with writer time from `clock`, left to wait
+    /// for its place in the log (index 0 at the door).
+    fn seal_waits(&mut self, clock: u64) {
+        self.g.step(&mut self.c, Input::Seal { clock }, &mut self.fx);
+        self.waits = Some(core::mem::take(&mut self.fx.batch));
+    }
+
+    /// The batch that waits given its place as entry `index` of term 1.
+    fn place(&mut self, index: u64) {
+        self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
+        let data = self.waits.take().expect("a batch waits");
+        self.entries.push((index, data));
     }
 
     /// The answers the last step gave at once.
@@ -607,7 +648,7 @@ fn a_bare_mark_is_judged_with_no_key_and_one_stream_probe() {
         set("x", &[], Value::Null, number).stream(DERIVER).odd(Odd::Bare(slot)).before(before)
     };
     let asks = [
-        set("x", &[], Value::Int(1), 1),
+        set("x", &[], obj(&[]), 1),
         bare(256 + 255, 0),
         set("y", &[], Value::Int(2), 2),
         bare(2 * 256 + 255, 256 + 255),
@@ -807,7 +848,7 @@ fn the_guards_past_version_an_insert_and_an_order_step_are_left_out() {
 fn a_name_every_value_inherits_is_left_out_on_any_step() {
     left_out(&[
         set("x", &["toString"], Value::Int(2), 2),
-        set("x", &["b", "__proto__"], Value::Int(2), 2),
+        set("x", &["b", "valueOf"], Value::Int(2), 2),
         remove("x", &["constructor"], 2),
     ]);
 }
@@ -974,7 +1015,7 @@ fn a_write_beside_bytes_not_yet_applied_is_taken() {
     j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2), set("x", &["c"], Value::Int(1), 3)]);
     assert_eq!((j.now(), j.records()), (vec![], 2), "a write beside bytes not yet applied is taken");
     j.seal_and_apply(2, 9);
-    j.judge(&[set("x", &["b"], Value::Int(2), 4), set("x", &["b", "c"], Value::Int(1), 5)]);
+    j.judge(&[set("x", &["b"], obj(&[]), 4), set("x", &["b", "c"], Value::Int(1), 5)]);
     assert_eq!((j.now(), j.records()), (vec![], 2), "a write below bytes a later record replaced is taken");
 }
 
@@ -986,9 +1027,9 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
     let mut j = J::new();
     j.judge(&[set("x", &[], obj(&[]), 1), set("y", &[], obj(&[]), 2)]);
     j.seal_and_apply(1, 9);
-    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 3), set("y", &["b"], Value::Int(1), 4)]);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 3), set("y", &["b"], obj(&[]), 4)]);
     j.seal(2, 9);
-    let (_, data) = j.entries.pop().unwrap();
+    let data = j.entries.last().unwrap().1.clone();
     let tail = [Entry { index: 2, term: 1, data: &data }];
     j.g.step(&mut j.c, Input::Lost, &mut j.fx);
     j.g.step(&mut j.c, Input::Gained { term: 3, tail: &tail }, &mut j.fx);
@@ -1047,7 +1088,7 @@ fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
     j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
     j.seal(2, 9);
     j.judge(&[set("x", &["b"], obj(&[]), 3), set("x", &["e"], Value::Bytes(vec![1]), 4)]);
-    let (_, data) = j.entries.pop().unwrap();
+    let data = j.entries.last().unwrap().1.clone();
     seal_and_drop(&mut j, &[Entry { index: 2, term: 1, data: &data }]);
     // At the log end x is `{b: bytes}`: entry 2 stays, the batch that put
     // `{}` over the bytes and the bytes at e is gone.
@@ -1401,7 +1442,7 @@ mod counted {
         let h = kernel::index::hash(&OPTS.key, &key("c103255"));
         assert_eq!(h, kernel::index::hash(&OPTS.key, &key("c121607")));
         let mut j = J::new();
-        j.judge(&[set("c103255", &[], Value::Int(1), 1)]);
+        j.judge(&[set("c103255", &[], obj(&[]), 1)]);
         assert_eq!(j.g.tally().index_slots, 2, "the hole at the hash's start, read again going on");
         j.judge(&[set("c121607", &[], Value::Int(2), 2), set("c103255", &["a"], Value::Int(3), 3).guard(9)]);
         assert_eq!(j.g.tally().index_finds, 3);
@@ -1449,14 +1490,13 @@ mod counted {
         assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
 
-    /// The bytes log's memory is bounded (DESIGN 2.5; found at B11b's
-    /// review): a log that never empties, since one record of a key with
-    /// bytes always waits unapplied, still lets its front go, and moves
-    /// its live part down once the part let go passes half its buffer. So
-    /// its room stays flat over a long run, where without that move it
-    /// grows by each record's bytes for as long as the run lasts.
+    /// The walk's memory is bounded (DESIGN 2.5, as the bytes log's was
+    /// since B11b's review, the bytes log gone at SR2b): while one record
+    /// of a key with bytes always waits unapplied, the walk's index is
+    /// made again at each apply in the room it had, and its kept folds'
+    /// buffers are used again. So its room stays flat over a long run.
     #[test]
-    fn the_bytes_logs_room_stays_flat_while_a_record_always_waits() {
+    fn the_walks_room_stays_flat_while_a_record_always_waits() {
         let mut j = J::new();
         j.judge(&[set("x", &[], obj(&[]), 1)]);
         j.seal_and_apply(1, 9);
@@ -1473,22 +1513,24 @@ mod counted {
                 j.apply(index - 1);
             }
             if i % 1000 == 999 {
-                rooms.push(j.g.room().log);
+                rooms.push(j.g.room().ends);
             }
         }
-        // Two records of about 1,000 bytes live at most, and the check's
-        // two fold buffers: a few times that, the same at each reading.
-        assert!(rooms.iter().all(|&r| r == rooms[0]), "the log's room moves: {rooms:?}");
-        assert!(rooms[0] < 16_000, "the log's room passes a few records: {rooms:?}");
+        // The fold buffers, as many as the walk's table of 64 holds keys
+        // before it grows (32), and the second one, each of the one room
+        // they share, 1,024 bytes for a row of about 1,000 (DESIGN 2.5),
+        // and the index: the same at each reading.
+        assert!(rooms.iter().all(|&r| r == rooms[0]), "the walk's room moves: {rooms:?}");
+        assert!(rooms[0] < 33 * 1024 + 4_096, "the walk's room passes its buffers and index: {rooms:?}");
     }
 
     /// The bound on a check's cost on a key with bytes (DESIGN 2.5, "the
-    /// bound"; found at B11b's review): the log keeps each checked key's
-    /// folded value, so n field writes to one key with bytes, judged
-    /// before an apply, fold each record once, not each record again at
-    /// every check (about n x n / 2 folds, each a copy of the row). Two
-    /// keys judged in turn walk each other's records once too. After an
-    /// apply the kept values go, and a key is folded in full once more.
+    /// bound"; found at B11b's review, held by the walk since SR2b): the
+    /// walk keeps each read key's folded value, so n field writes to one
+    /// key with bytes, judged before an apply, fold each record once, not
+    /// each record again at every check (about n x n / 2 folds, each a
+    /// copy of the row), and each tail row is indexed once. After an apply
+    /// the kept values go, and a key is folded in full once more.
     #[test]
     fn a_check_on_a_key_with_bytes_folds_each_record_once() {
         let n = 400_u64;
@@ -1502,9 +1544,9 @@ mod counted {
             j.judge(&[set(row, &["c"], Value::Int(i32::try_from(i).unwrap()), 1).stream(100 + i)]);
         }
         assert_eq!(u64::from(j.records()), n, "every write beside the bytes taken");
-        let (walked, folded) = (j.g.tally().log_walked - t.log_walked, j.g.tally().log_folded - t.log_folded);
+        let (walked, folded) = (j.g.tally().ends_indexed - t.ends_indexed, j.g.tally().ends_folded - t.ends_folded);
         assert!(folded < n, "{folded} folds for {n} writes: a record folded more than once");
-        assert!(walked < 2 * n, "{walked} records walked for {n} writes");
+        assert!(walked < 2 * n, "{walked} tail rows indexed for {n} writes");
         // Sealed and applied in part: what stays is folded in full once,
         // then once a record again.
         j.seal(2, 9);
@@ -1513,10 +1555,36 @@ mod counted {
         for i in 0..n {
             j.judge(&[set("x", &["d"], Value::Int(1), 1).stream(1000 + i)]);
         }
-        let folded = j.g.tally().log_folded - t.log_folded;
+        let folded = j.g.tally().ends_folded - t.ends_folded;
         assert!(folded < 3 * n, "{folded} folds in all: the kept value is folded once a record");
         j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(5000)]);
         rests(&j, (1, 0, BAD_SHAPE, None, None, false));
+    }
+}
+
+/// The code the log end refuses a field write (or, with `rm`, a field
+/// remove) at `path` with, of the four the judge reads from the path and
+/// the value there (DESIGN 2.5), by `wire`'s own reads: `bad-key` for
+/// `__proto__`, left out for another inherited name, `bad-shape` below
+/// bytes by a name (`shape-rule.3`), then `shape-rule.2`'s kinds. `None`
+/// when none of them refuses it, or the row is not there (`cur`), where
+/// other rules answer.
+fn shape_code(cur: Option<&[u8]>, path: &[Step<'_>], rm: bool) -> Option<u8> {
+    use wire::edit::{leaf_at, names_inherited, names_proto, shape_at, Shape};
+    if names_proto(path) {
+        return Some(BAD_KEY);
+    }
+    if names_inherited(path) {
+        return Some(LEFT_OUT);
+    }
+    let cur = cur?;
+    if !rm && matches!(leaf_at(cur, path), Err(Refused::Inherited)) {
+        return Some(BAD_SHAPE);
+    }
+    match shape_at(cur, path, rm).expect("a row the fold wrote reads") {
+        Shape::Fits => None,
+        Shape::BadShape => Some(BAD_SHAPE),
+        Shape::SparseHole => Some(SPARSE_HOLE),
     }
 }
 
@@ -1544,17 +1612,21 @@ fn drawn(pick: u64) -> Value {
 /// points, so a key's records are judged while others that may hold bytes
 /// wait unapplied. Beside it, the test keeps the log end the plain way:
 /// each taken write folded into its row with `wire`'s edits. A write the
-/// judge takes must be one those edits take there (but a remove of an
-/// array's item or `length`, which the fold refuses on both sides alike,
-/// as STATUS's builder's line of 2026-12-04 says), and once every batch
-/// has applied, the rows the kernel holds are the rows of the fold. Since
-/// the owner's answer V5-48 it holds the judge the other way too: a write
-/// refused must be one the log end refuses, a field write below bytes by a
-/// name there, refused `bad-shape` since V5-50, or a path with a name every
-/// value inherits, left out, never one it takes (DESIGN 2.5). `JUDGE_SEEDS` sets the runs, 300 in the gates.
+/// judge takes must be one those edits take there (since V5-59 with no
+/// exception: the judge refuses a remove of an array's item or `length`,
+/// which the fold refused on both sides alike, as STATUS's builder's line
+/// of 2026-12-04 said), and once every batch has applied, the rows the
+/// kernel holds are the rows of the fold. Since the owner's answer V5-48
+/// it holds the judge the other way too: a write refused must be one the
+/// log end refuses, a field write below bytes by a name there, refused
+/// `bad-shape` since V5-50, or a path with a name every value inherits,
+/// left out, never one it takes (DESIGN 2.5); since V5-59 with the three
+/// codes of `shape-rule.2` too, read by `wire::edit::shape_at` on the
+/// fold (`shape_code`), the judge's answer the fold's for each of the
+/// four. `JUDGE_SEEDS` sets the runs, 300 in the gates.
 #[test]
 fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
-    use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit};
+    use wire::edit::{remove_at, set_at, Edit};
     let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
     let (mut taken, mut refused_rightly) = (0_u64, 0_u64);
     for seed in 1..=seeds {
@@ -1600,13 +1672,17 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
                             } else {
                                 set_at(&cur, &steps[..], &enc(&value), &mut out)
                             };
+                            assert_eq!(
+                                shape_code(Some(&cur), &steps[..], rm),
+                                None,
+                                "seed {seed}: taken {row} {path:?}, which the log end refuses"
+                            );
                             match r {
                                 Ok(Edit::Same) => Some(cur),
                                 Ok(Edit::Changed) => Some(out),
-                                // A remove of an array's item or `length`
-                                // is refused at the fold on both sides
-                                // alike, and changes nothing (B4).
-                                Err(Refused::SparseHole) if rm => Some(cur),
+                                // Since V5-59 the judge refuses a remove of
+                                // an array's item or `length` (`sparse-hole`)
+                                // where the fold refused it on both sides.
                                 Err(why) => {
                                     panic!("seed {seed}: taken {row} {path:?}, which the log end refuses: {why:?}")
                                 }
@@ -1616,24 +1692,24 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
                             Some(b) => fold.insert(row, b),
                             None => fold.remove(row),
                         };
-                    } else if let Some(code) = j
-                        .now()
-                        .iter()
-                        .chain(j.waiting().get(waited..).unwrap_or_default())
-                        .map(|w| w.2)
-                        .find(|&c| c == LEFT_OUT || c == BAD_SHAPE)
-                    {
+                    } else {
                         // A name every value inherits is left out from the
-                        // path alone; a write below bytes by a name is
-                        // refused `bad-shape` (V5-50).
-                        let truth = cur.as_deref().map(|c| leaf_at(c, &steps[..]));
-                        let below = !rm && !path.is_empty() && matches!(truth, Some(Err(Refused::Inherited)));
-                        let inherited = names_inherited(&steps[..]);
-                        assert!(
-                            if code == BAD_SHAPE { below && !inherited } else { inherited },
-                            "seed {seed}: refused {row} {path:?} with {code}, where the log end gives another answer"
+                        // path alone, `__proto__` refused `bad-key`; a
+                        // write below bytes by a name is refused
+                        // `bad-shape` (V5-50); and since V5-59 the kinds on
+                        // the path refuse `bad-shape` or `sparse-hole`.
+                        let code = j
+                            .now()
+                            .iter()
+                            .chain(j.waiting().get(waited..).unwrap_or_default())
+                            .map(|w| w.2)
+                            .find(|&c| [LEFT_OUT, BAD_SHAPE, BAD_KEY, SPARSE_HOLE].contains(&c));
+                        let want = if path.is_empty() { None } else { shape_code(cur.as_deref(), &steps[..], rm) };
+                        assert_eq!(
+                            code, want,
+                            "seed {seed}: refused {row} {path:?}, where the log end gives another answer"
                         );
-                        refused_rightly += 1;
+                        refused_rightly += u64::from(code.is_some());
                     }
                 }
                 7 | 8 => {
@@ -1673,98 +1749,512 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
     assert!(taken > seeds * 20 && refused_rightly > seeds, "taken {taken}, refused rightly {refused_rightly}");
 }
 
-/// What the judge's below-bytes check rests on (DESIGN 2.5): where bytes
-/// sit at the log end, and so whether a field write steps below them by a
-/// name, depends only on the records judged once the key's row or a
-/// record of it might hold bytes, never on the value before them, as long
-/// as that value holds no bytes. So two values with no bytes, folded with
-/// the same records by `wire`'s edits, give the same verdict on every
-/// path, and on every record on the way. Seeded, over values that hold
-/// texts at the root and below, arrays, numbers, null and objects.
+/// Where bytes sit at the log end is read on the log end's own value
+/// (DESIGN 2.5, "A correction found while building", SR2b): an array
+/// applied, made an object by a record with no bytes, then given bytes at
+/// an index and a field past where the array ended. The bytes log folded
+/// from the applied value, kept the array, made it a clean object at the
+/// index past its end and lost the bytes, so the write below them was
+/// taken; the walk folds every record and refuses it.
 #[test]
-fn where_bytes_sit_does_not_depend_on_a_value_with_none() {
-    use wire::edit::{leaf_at, remove_at, set_at, Edit};
+fn bytes_put_where_an_array_was_are_read_at_the_log_end() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("p", Value::Array(vec![Value::Int(1)]))]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[
+        set("x", &["p"], obj(&[]), 2),
+        set("x", &["p", "0"], Value::Bytes(vec![1]), 3),
+        set("x", &["p", "3"], Value::Int(1), 4),
+    ]);
+    assert_eq!((j.now(), j.records()), (vec![], 3));
+    j.judge(&[set("x", &["p", "0", "x"], Value::Int(1), 5)]);
+    assert_eq!(j.records(), 3, "below bytes at the log end");
+    rests(&j, (5, 0, BAD_SHAPE, None, None, false));
+}
+
+/// Where a parent's record sits when a field write below it is judged
+/// (DESIGN 2.5, "The test that reads it"): in the open batch, in a batch
+/// sealed and waiting for its place (index 0 at the door), in an entry
+/// appended and not applied, or applied.
+#[derive(Clone, Copy, Debug)]
+enum Sits {
+    Open,
+    Waits,
+    Appended,
+    Applied,
+}
+
+const SITS: [Sits; 4] = [Sits::Open, Sits::Waits, Sits::Appended, Sits::Applied];
+
+/// A row `x` applied as `{}`, then `x.p` set to `parent` and left where
+/// `sits` says, then `ask`, numbered 7, judged: its refusal's code, or
+/// none when it was taken.
+fn below(parent: &Value, sits: Sits, ask: A, door: bool) -> (Option<u8>, J) {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["p"], parent.clone(), 1).stream(2)]);
+    match sits {
+        Sits::Open => {}
+        Sits::Waits => j.seal_waits(9),
+        Sits::Appended => j.seal(2, 9),
+        Sits::Applied => {
+            j.seal_and_apply(2, 9);
+        }
+    }
+    j.door = door;
+    let before = j.records();
+    j.judge(&[ask.stream(3).before(0)]);
+    if j.records() > before {
+        return (None, j);
+    }
+    let code = j.now().iter().chain(&j.waiting()).find(|w| w.0 == 7).map(|w| w.2);
+    (Some(code.expect("an answer to the write")), j)
+}
+
+/// Every batch of a run of `below` that took its write applied, in
+/// order: then the row `x` holds.
+fn settle(j: &mut J, sits: Sits) -> Vec<u8> {
+    match sits {
+        Sits::Open => {
+            j.seal_and_apply(2, 9);
+        }
+        Sits::Waits | Sits::Appended => {
+            if j.waits.is_some() {
+                j.place(2);
+            }
+            j.seal(3, 9);
+            j.commit(3);
+            j.apply(2);
+            j.apply(3);
+        }
+        Sits::Applied => {
+            j.seal_and_apply(3, 9);
+        }
+    }
+    let mut x = None;
+    j.g.rows(&j.c, &mut |k, _, b| {
+        if k == key("x").as_slice() {
+            x = Some(b.to_vec());
+        }
+    });
+    x.expect("x is there")
+}
+
+/// Whether a walk of `ask`'s path, with the parent's record where `sits`
+/// says, needs a batch the door holds: a field write or remove on the row
+/// `x`, past its applied version, with a held batch's row (DESIGN 2.5,
+/// "When the judge walks"). `__proto__` and another inherited name are
+/// read from the path alone, before any walk.
+fn needs_door(sits: Sits, ask: &A) -> bool {
+    use wire::edit::names_inherited;
+    let steps: Vec<Step<'_>> = ask.path.iter().map(|p| Step::Text(p)).collect();
+    matches!(sits, Sits::Waits | Sits::Appended) && ask.row == "x" && !names_inherited(&steps[..])
+}
+
+/// The panic text of `f`, if it panics.
+fn panics(f: impl FnOnce()) -> Option<String> {
+    let e = std::panic::catch_unwind(core::panic::AssertUnwindSafe(f)).err()?;
+    Some(
+        e.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()))
+            .unwrap_or_default(),
+    )
+}
+
+/// `shape-rule.2` reads each parent's kind at the log end, wherever the
+/// record that made it sits (DESIGN 2.5; V5-59): a write below a text, a
+/// number or null is refused `bad-shape`, and below an array by a name,
+/// by `length` or by an index past its end; a remove of an array's item
+/// or of its `length` is refused `sparse-hole`; any other remove below
+/// them is taken, as is a write below a boolean or a field not there.
+/// Each row with the door and without it: without, a walk that needs a
+/// held batch panics naming the rule, and every other answer is the same.
+#[test]
+fn shape_rule_2_reads_each_parents_kind_at_the_log_end() {
+    let arr = Value::Array(vec![Value::Int(1), Value::Int(2)]);
+    let cases: [(Value, A, Option<u8>); 15] = [
+        (arr.clone(), set("x", &["p", "a"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (arr.clone(), set("x", &["p", "length"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (arr.clone(), set("x", &["p", "5"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (arr.clone(), set("x", &["p", "0", "a"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (Value::Text("ab".into()), set("x", &["p", "a"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (Value::Text("ab".into()), set("x", &["p", "0"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (Value::Int(5), set("x", &["p", "a"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (Value::Null, set("x", &["p", "a"], Value::Int(5), 7), Some(BAD_SHAPE)),
+        (arr.clone(), remove("x", &["p", "0"], 7), Some(SPARSE_HOLE)),
+        (arr.clone(), remove("x", &["p", "length"], 7), Some(SPARSE_HOLE)),
+        (arr.clone(), remove("x", &["p", "a"], 7), None),
+        (arr.clone(), remove("x", &["p", "5"], 7), None),
+        (Value::Int(5), remove("x", &["p", "a", "b"], 7), None),
+        (Value::Bool(true), set("x", &["p", "a"], Value::Int(5), 7), None),
+        (obj(&[]), set("x", &["p", "a", "b"], Value::Int(5), 7), None),
+    ];
+    for (parent, ask, want) in &cases {
+        for sits in SITS {
+            let (got, _) = below(parent, sits, ask.clone(), true);
+            assert_eq!(got, *want, "{parent:?} {sits:?} {ask:?}");
+            let text = panics(|| assert_eq!(below(parent, sits, ask.clone(), false).0, *want, "{sits:?} {ask:?}"));
+            if needs_door(sits, ask) {
+                let text = text.unwrap_or_default();
+                assert!(text.starts_with("shape-rule.2: "), "{parent:?} {sits:?} {ask:?}: {text}");
+            } else {
+                assert_eq!(text, None, "{parent:?} {sits:?} {ask:?}: no batch held is read");
+            }
+        }
+    }
+}
+
+/// An index inside an array and an append at its length are taken, and
+/// the apply keeps the array (V5-59; `wire::edit`, 3.6), wherever the
+/// array's record sits when the write is judged.
+#[test]
+fn an_index_inside_an_array_and_an_append_keep_it() {
+    let arr = Value::Array(vec![Value::Int(1), Value::Int(2)]);
+    for sits in SITS {
+        let (got, mut j) = below(&arr, sits, set("x", &["p", "0"], Value::Int(9), 7), true);
+        assert_eq!(got, None, "{sits:?}: an index inside the array is taken");
+        let want = obj(&[("p", Value::Array(vec![Value::Int(9), Value::Int(2)]))]);
+        assert_eq!(settle(&mut j, sits), enc(&want), "{sits:?}: the array kept, its item set");
+        let (got, mut j) = below(&arr, sits, set("x", &["p", "2"], Value::Int(9), 7), true);
+        assert_eq!(got, None, "{sits:?}: an append at the array's length is taken");
+        let want = obj(&[("p", Value::Array(vec![Value::Int(1), Value::Int(2), Value::Int(9)]))]);
+        assert_eq!(settle(&mut j, sits), enc(&want), "{sits:?}: the array kept, one item longer");
+    }
+}
+
+/// An append at an array's length after an append sealed and not yet
+/// applied reads the length the sealed append left, through the door:
+/// taken, and the array kept, where the applied length would refuse it
+/// (DESIGN 2.5, "The test that reads it").
+#[test]
+fn an_append_after_a_sealed_append_reads_its_length() {
+    for sits in [Sits::Waits, Sits::Appended] {
+        let mut j = J::new();
+        j.judge(&[set("x", &[], obj(&[("p", Value::Array(vec![Value::Int(1)]))]), 1)]);
+        j.seal_and_apply(1, 9);
+        j.judge(&[set("x", &["p", "1"], Value::Int(2), 1).stream(2)]);
+        match sits {
+            Sits::Waits => j.seal_waits(9),
+            _ => j.seal(2, 9),
+        }
+        let before = j.records();
+        j.judge(&[set("x", &["p", "2"], Value::Int(3), 1).stream(3)]);
+        assert_eq!(j.records(), before + 1, "{sits:?}: the append at the log end's length is taken");
+        j.judge(&[set("x", &["p", "4"], Value::Int(3), 1).stream(4)]);
+        assert_eq!(j.records(), before + 1, "{sits:?}: an index past the log end's length is not");
+        let want = obj(&[("p", Value::Array(vec![Value::Int(1), Value::Int(2), Value::Int(3)]))]);
+        assert_eq!(settle(&mut j, sits), enc(&want), "{sits:?}: the array kept, two items longer");
+    }
+}
+
+/// `__proto__` is refused `bad-key` from the path alone, alone or beside
+/// another name every value inherits, before the left-out asks, on a row
+/// there or not; a path with another such name only is left out, as
+/// before (V5-59; DESIGN 2.5).
+#[test]
+fn proto_is_refused_bad_key_and_the_other_inherited_names_left_out() {
+    let asks = [
+        (set("x", &["__proto__"], Value::Int(5), 7), BAD_KEY),
+        (set("x", &["p", "__proto__"], Value::Int(5), 7), BAD_KEY),
+        (set("x", &["toString", "__proto__"], Value::Int(5), 7), BAD_KEY),
+        (remove("x", &["__proto__"], 7), BAD_KEY),
+        (set("y", &["__proto__"], Value::Int(5), 7), BAD_KEY),
+        (set("x", &["p", "toString"], Value::Int(5), 7), LEFT_OUT),
+        (remove("x", &["valueOf"], 7), LEFT_OUT),
+    ];
+    for (ask, want) in &asks {
+        for (sits, door) in SITS.into_iter().flat_map(|s| [(s, true), (s, false)]) {
+            let (got, _) = below(&obj(&[]), sits, ask.clone(), door);
+            assert_eq!(got, Some(*want), "{sits:?} {door} {ask:?}: read from the path alone");
+        }
+    }
+}
+
+/// A walk that needs a batch the door does not give panics, naming the
+/// rule and the index: the caller's fault, as an apply of the wrong entry
+/// is (DESIGN 2.5). A record in the open batch or applied needs none.
+#[test]
+fn a_walk_that_needs_a_batch_the_door_does_not_give_panics() {
+    let arr = Value::Array(vec![Value::Int(1)]);
+    for (sits, index) in [(Sits::Waits, 0), (Sits::Appended, 2)] {
+        let text = panics(|| {
+            below(&arr, sits, set("x", &["p", "a"], Value::Int(5), 7), false);
+        })
+        .unwrap_or_default();
+        assert!(
+            text.starts_with(&format!("shape-rule.2: the judge reads the batch at index {index} ")),
+            "{sits:?}: {text}"
+        );
+    }
+    for sits in [Sits::Open, Sits::Applied] {
+        let (got, _) = below(&arr, sits, set("x", &["p", "a"], Value::Int(5), 7), false);
+        assert_eq!(got, Some(BAD_SHAPE), "{sits:?}: no batch held is read");
+    }
+}
+
+/// What the log end answers a write or remove at `path` of a row whose
+/// log-end value is `row`, read by the seeded test's own walk of the value
+/// as a tree (DESIGN 2.5, `shape-rule.2`'s frame and `shape-rule.3`): the
+/// code it is refused with, or `None` when it is taken. A first step whose
+/// parent refuses decides.
+fn model_answer(row: Option<&Value>, path: &[&str], rm: bool) -> Option<u8> {
+    const INHERITED: [&str; 12] = [
+        "constructor",
+        "__defineGetter__",
+        "__defineSetter__",
+        "hasOwnProperty",
+        "__lookupGetter__",
+        "__lookupSetter__",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "toString",
+        "valueOf",
+        "__proto__",
+        "toLocaleString",
+    ];
+    if path.contains(&"__proto__") {
+        return Some(BAD_KEY);
+    }
+    if path.iter().any(|p| INHERITED.contains(p)) {
+        return Some(LEFT_OUT);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let Some(mut cur) = row else {
+        // A field remove of a row not there is a remove of nothing.
+        return (!rm).then_some(ABSENT_ROW);
+    };
+    // The index a name gives: its digits, with no leading 0 but `0`.
+    let index = |name: &str| -> Option<usize> {
+        (!name.is_empty() && name.bytes().all(|d| d.is_ascii_digit()) && (name == "0" || !name.starts_with('0')))
+            .then(|| name.parse().ok())
+            .flatten()
+    };
+    let refuse = |code: u8| (!rm).then_some(code);
+    for (i, name) in path.iter().enumerate() {
+        let last = i + 1 == path.len();
+        cur = match cur {
+            Value::Object(fields) => &fields.iter().find(|f| f.0 == *name)?.1,
+            Value::Undefined | Value::Bool(_) => return None,
+            Value::Null | Value::Int(_) | Value::Float(_) | Value::Text(_) => return refuse(BAD_SHAPE),
+            Value::Array(items) => match index(name) {
+                Some(k) if k < items.len() => {
+                    if rm && last {
+                        return Some(SPARSE_HOLE);
+                    }
+                    &items[k]
+                }
+                Some(k) if k == items.len() && !rm => return None,
+                _ if rm => return (last && *name == "length").then_some(SPARSE_HOLE),
+                _ => return Some(BAD_SHAPE),
+            },
+            Value::Bytes(b) => {
+                let number = match index(name) {
+                    Some(k) => k < b.len(),
+                    None if *name == "length" => true,
+                    // `shape-rule.3`: a name below bytes.
+                    None => return refuse(BAD_SHAPE),
+                };
+                return if number && !last { refuse(BAD_SHAPE) } else { None };
+            }
+        };
+    }
+    None
+}
+
+/// The values the kinds test writes, `deep` levels down at most: texts,
+/// numbers, null, booleans, arrays, objects and bytes, any of them inside
+/// an array or an object.
+fn kind_value(rnd: &mut impl FnMut(u64) -> u64, deep: u32) -> Value {
+    let names = ["a", "b", "0", "1", "length"];
+    let pick = if deep == 0 { rnd(7) } else { rnd(12) };
+    match pick {
+        0 => Value::Text("ab".into()),
+        1 => Value::Int(3),
+        2 => Value::Float(1 << 63),
+        3 => Value::Null,
+        4 => Value::Bytes(vec![1, 2]),
+        5 => Value::Bool(true),
+        6 => Value::Undefined,
+        7..=9 => Value::Array((0..rnd(3)).map(|_| kind_value(rnd, deep - 1)).collect()),
+        _ => {
+            let mut fields: Vec<(String, Value)> = Vec::new();
+            for _ in 0..rnd(3) {
+                let name = names[usize::try_from(rnd(5)).unwrap()];
+                if fields.iter().all(|f| f.0 != name) {
+                    fields.push((name.to_string(), kind_value(rnd, deep - 1)));
+                }
+            }
+            Value::Object(fields)
+        }
+    }
+}
+
+/// `shape-rule.2` is exact at the log end, over seeded runs (DESIGN 2.5,
+/// "The test that reads it"; SR2b). Each run writes to three rows, with
+/// texts, numbers, null, booleans, arrays, objects and bytes as values at
+/// any depth, and field writes and field removes of up to three steps
+/// among `a`, `b`, `0`, `1`, `2`, `length`, `__proto__` and `toString`;
+/// it seals, places, appends, commits and applies at random points, so a
+/// key's records sit in the open batch, in a batch sealed and waiting for
+/// its place, and in batches appended and not applied, all read through
+/// the door. Beside it the test keeps the full log-end value of each row,
+/// every record taken folded by `wire::edit` in order, and answers each
+/// ask by its own walk of that value as a tree (`model_answer`): every
+/// answer the judge gives must be the model's, a take or the refusal's
+/// code. Once every batch has applied, the rows the kernel holds are the
+/// model's. `JUDGE_SEEDS` sets the runs, 300 in the gates.
+#[test]
+fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
+    use wire::edit::{remove_at, set_at, Edit};
     let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
-    let names = ["a", "b", "c", "0", "1", "5", "length"];
-    let mut met = 0_u64;
-    for seed in 1..=seeds * 10 {
-        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut seen: BTreeMap<u8, u64> = BTreeMap::new();
+    let (mut taken, mut through_waits, mut through_appended) = (0_u64, 0_u64, 0_u64);
+    for seed in 1..=seeds {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5bd1_e995 | 1;
         let mut rnd = move |n: u64| {
             s ^= s << 13;
             s ^= s >> 7;
             s ^= s << 17;
             s % n
         };
-        // A value with no bytes, `deep` levels at most.
-        fn plain(rnd: &mut dyn FnMut(u64) -> u64, names: &[&str], deep: u32) -> Value {
-            match if deep == 0 { rnd(4) } else { rnd(7) } {
-                0 => Value::Int(1),
-                1 => Value::Text("ab".into()),
-                2 => Value::Null,
-                3 => Value::Bool(true),
-                4 => Value::Array((0..rnd(3)).map(|_| plain(rnd, names, deep - 1)).collect()),
-                _ => {
-                    let mut f: Vec<(String, Value)> = Vec::new();
-                    for _ in 0..rnd(4) {
-                        let k = names[usize::try_from(rnd(6)).unwrap()];
-                        if !f.iter().any(|(n, _)| n == k) {
-                            f.push((k.into(), plain(rnd, names, deep - 1)));
-                        }
+        let mut j = J::new();
+        let rows = ["x", "y", "z"];
+        let names = ["a", "b", "0", "1", "2", "length", "0", "1", "__proto__", "toString"];
+        let mut fold: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        let mut sealed: Vec<u64> = Vec::new();
+        let (mut index, mut stream, mut clock) = (0_u64, 10_u64, 0_u64);
+        for _ in 0..200 {
+            match rnd(12) {
+                0..=7 => {
+                    let row = rows[usize::try_from(rnd(3)).unwrap()];
+                    let path: Vec<&'static str> =
+                        (0..rnd(4)).map(|_| names[usize::try_from(rnd(10)).unwrap()]).collect();
+                    let value = kind_value(&mut rnd, 2);
+                    let rm = rnd(3) == 0;
+                    stream += 1;
+                    let ask = if rm { remove(row, &path, 1) } else { set(row, &path, value.clone(), 1) };
+                    let cur = fold.get(row).cloned();
+                    let tree = cur.as_deref().map(|b| Reader::new(b).value_tree().expect("the fold reads"));
+                    let want = model_answer(tree.as_ref(), &path, rm);
+                    let (before, waited) = (j.records(), j.waiting().len());
+                    through_waits += u64::from(j.waits.is_some());
+                    through_appended += u64::from(!j.entries.is_empty());
+                    j.judge(&[ask.stream(stream)]);
+                    let code = j.now().iter().chain(j.waiting().get(waited..).unwrap_or_default()).map(|w| w.2).next();
+                    let got = (j.records() == before).then(|| code.expect("a refusal is answered"));
+                    assert_eq!(got, want, "seed {seed}: {row} {path:?} rm {rm} on {tree:?}");
+                    *seen.entry(got.unwrap_or(0)).or_default() += 1;
+                    if got.is_some() {
+                        continue;
                     }
-                    Value::Object(f)
+                    taken += 1;
+                    let steps: Vec<Step<'_>> = path.iter().map(|p| Step::Text(p)).collect();
+                    let next = match (cur, path.is_empty()) {
+                        (_, true) => (!rm).then(|| enc(&value)),
+                        (None, false) => None,
+                        (Some(cur), false) => {
+                            let mut out = Vec::new();
+                            let r = if rm {
+                                remove_at(&cur, &steps[..], &mut out)
+                            } else {
+                                set_at(&cur, &steps[..], &enc(&value), &mut out)
+                            };
+                            match r.expect("the log end takes what the model takes") {
+                                Edit::Same => Some(cur),
+                                Edit::Changed => Some(out),
+                            }
+                        }
+                    };
+                    match next {
+                        Some(b) => fold.insert(row, b),
+                        None => fold.remove(row),
+                    };
+                }
+                8 => {
+                    if j.waits.is_none() && j.records() > 0 {
+                        clock += 1;
+                        j.seal_waits(clock);
+                    }
+                }
+                9 => {
+                    index += 1;
+                    if j.waits.is_some() {
+                        j.place(index);
+                    } else if j.records() > 0 {
+                        clock += 1;
+                        j.seal(index, clock);
+                    } else {
+                        index -= 1;
+                        continue;
+                    }
+                    sealed.push(index);
+                }
+                _ => {
+                    let k = usize::try_from(rnd(u64::try_from(sealed.len()).unwrap() + 1)).unwrap();
+                    for ix in sealed.drain(..k) {
+                        j.commit(ix);
+                        j.apply(ix);
+                    }
                 }
             }
         }
-        let path = |rnd: &mut dyn FnMut(u64) -> u64, most: u64| -> Vec<&'static str> {
-            (0..rnd(most)).map(|_| names[usize::try_from(rnd(7)).unwrap()]).collect()
-        };
-        let below = |row: &Option<Vec<u8>>, p: &[&str]| -> bool {
-            let steps: Vec<Step<'_>> = p.iter().map(|n| Step::Text(n)).collect();
-            row.as_deref().is_some_and(|r| matches!(leaf_at(r, &steps[..]), Err(Refused::Inherited)))
-        };
-        let mut rows = [Some(enc(&plain(&mut rnd, &names, 3))), Some(enc(&plain(&mut rnd, &names, 3)))];
-        for _ in 0..12 {
-            let p = path(&mut rnd, 4);
-            let whole = p.is_empty();
-            let rm = rnd(5) == 0;
-            let value = drawn(rnd(9));
-            // The judge takes no field change on a row not there, and no
-            // field write below bytes by a name: both rows agree on both.
-            assert_eq!(rows[0].is_some(), rows[1].is_some(), "seed {seed}");
-            if !whole && rows[0].is_none() {
-                continue;
-            }
-            assert_eq!(below(&rows[0], &p), below(&rows[1], &p), "seed {seed}: a record {p:?} on the way");
-            if !whole && !rm && below(&rows[0], &p) {
-                continue;
-            }
-            let steps: Vec<Step<'_>> = p.iter().map(|n| Step::Text(n)).collect();
-            for row in &mut rows {
-                *row = if whole {
-                    (!rm).then(|| enc(&value))
-                } else {
-                    let cur = row.take().unwrap();
-                    let mut out = Vec::new();
-                    let r = if rm {
-                        remove_at(&cur, &steps[..], &mut out)
-                    } else {
-                        set_at(&cur, &steps[..], &enc(&value), &mut out)
-                    };
-                    Some(match r {
-                        Ok(Edit::Changed) => out,
-                        // A refusal at the fold changes nothing, on both
-                        // sides alike.
-                        Ok(Edit::Same) | Err(_) => cur,
-                    })
-                };
-            }
-            for _ in 0..4 {
-                let w = path(&mut rnd, 5);
-                let (x, y) = (below(&rows[0], &w), below(&rows[1], &w));
-                assert_eq!(x, y, "seed {seed}: a write to {w:?}");
-                met += u64::from(x);
-            }
+        if j.waits.is_some() {
+            index += 1;
+            j.place(index);
+            sealed.push(index);
         }
+        if j.records() > 0 {
+            index += 1;
+            j.seal(index, clock + 1);
+            sealed.push(index);
+        }
+        for ix in sealed.drain(..) {
+            j.commit(ix);
+            j.apply(ix);
+        }
+        let mut held = BTreeMap::new();
+        j.g.rows(&j.c, &mut |k, _, b| {
+            held.insert(k.to_vec(), b.to_vec());
+        });
+        let want: BTreeMap<Vec<u8>, Vec<u8>> = fold.iter().map(|(r, b)| (key(r), b.clone())).collect();
+        assert_eq!(held, want, "seed {seed}: the rows are the model's");
     }
-    assert!(met > seeds, "writes below bytes met: {met}");
+    // The runs reach every answer, and records read through the door both
+    // while a batch waits for its place and while entries wait to apply.
+    for code in [0, BAD_KEY, LEFT_OUT, BAD_SHAPE, SPARSE_HOLE, ABSENT_ROW] {
+        assert!(seen.get(&code).copied().unwrap_or(0) > seeds / 4, "code {code}: {seen:?}");
+    }
+    assert!(taken > seeds * 40, "taken {taken}");
+    assert!(through_waits > seeds * 5 && through_appended > seeds * 20, "{through_waits} {through_appended}");
+}
+
+/// `shape-rule.2` bites (DESIGN 2.5, its frame: off, the write or remove
+/// is taken): the rows above and the seeded kinds test, run in a copy of
+/// this binary with the id off, must each go red.
+#[cfg(feature = "switch")]
+#[test]
+fn shape_rule_2_switched_off_bites_on_the_kinds_rows_and_the_seeded_test() {
+    if std::env::var_os(SHAPE_OFF).is_some() {
+        return;
+    }
+    let tests = [
+        "shape_rule_2_reads_each_parents_kind_at_the_log_end",
+        "proto_is_refused_bad_key_and_the_other_inherited_names_left_out",
+        "seeded_judge_reads_kinds_at_the_log_end_through_the_door",
+    ];
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--test-threads", "1"])
+        .args(tests)
+        .env(SHAPE_OFF, "1")
+        .env("JUDGE_SEEDS", "20")
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && text.contains(" 3 failed;"), "the copy with shape-rule.2 off:\n{text}");
 }

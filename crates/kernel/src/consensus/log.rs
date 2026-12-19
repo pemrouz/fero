@@ -7,21 +7,26 @@
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Ref, RefCell};
 
 use raft::raftpb as pb;
 use raft::{Error, MemoryStorage, Storage};
 use wire::num::{ix64, len64};
 
 /// One copy's log, in memory, and the bytes of each batch it holds whole,
-/// from its first index on, with their sum: what the memory cap reads.
+/// from its first index on, with their sum: what the memory cap reads; and
+/// a handle to each batch's data, which the judge reads through the door
+/// (DESIGN 2.5, "How the judge reads the log end for `shape-rule.2`").
 #[derive(Clone, Debug)]
 pub(crate) struct Log(Rc<RefCell<MemoryStorage>>, Rc<RefCell<Sizes>>);
 
-/// The bytes of each entry held whole, in index order, and their sum.
+/// The bytes of each entry held whole, in index order, and their sum; and
+/// beside each, its data's handle: a count on the entry's shared bytes, no
+/// byte copied (spec/SHELL.md 2.6).
 #[derive(Debug, Default)]
 struct Sizes {
     each: VecDeque<u64>,
+    data: VecDeque<Option<pb::Data>>,
     sum: u64,
 }
 
@@ -29,6 +34,7 @@ impl Sizes {
     fn push(&mut self, e: &pb::Entry) {
         let n = e.data.as_ref().map_or(0, |d| len64(d));
         self.each.push_back(n);
+        self.data.push_back(e.data.clone());
         self.sum += n;
     }
 
@@ -36,6 +42,7 @@ impl Sizes {
     fn keep(&mut self, n: u64) {
         while len64_deque(&self.each) > n {
             self.sum -= self.each.pop_back().unwrap_or(0);
+            self.data.pop_back();
         }
     }
 
@@ -43,7 +50,25 @@ impl Sizes {
     fn drop_front(&mut self, n: u64) {
         for _ in 0..n {
             self.sum -= self.each.pop_front().unwrap_or(0);
+            self.data.pop_front();
         }
+    }
+}
+
+/// The batches a copy's log holds whole, as the door gives them to the
+/// judge ([`crate::input::Held`]): the entry at an index from its first
+/// index held whole on. Its floor never rises past the applied index, so
+/// every entry sealed and not yet applied is there; index 0 is never one
+/// (Node places a batch in the step that seals it).
+pub(crate) struct View<'a> {
+    first: u64,
+    sizes: Ref<'a, Sizes>,
+}
+
+impl crate::input::Held for View<'_> {
+    fn batch(&self, index: u64) -> Option<&[u8]> {
+        let k = index.checked_sub(self.first)?;
+        self.sizes.data.get(ix64(k))?.as_deref()
     }
 }
 
@@ -164,10 +189,17 @@ impl Log {
         self.0.borrow_mut().set_hard_state(Some(hs)).expect("kernel: a hard state is taken");
     }
 
-    /// The room of the list of batch sizes, for CP1's check through Raft.
+    /// The batches held whole, for the judge, through the door.
+    pub(crate) fn view(&self) -> View<'_> {
+        View { first: self.first(), sizes: self.1.borrow() }
+    }
+
+    /// The room of the lists of batch sizes and handles, for CP1's check
+    /// through Raft.
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        crate::tally::cap(&self.1.borrow().each)
+        let s = self.1.borrow();
+        crate::tally::cap(&s.each) + crate::tally::cap(&s.data)
     }
 }
 

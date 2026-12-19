@@ -57,6 +57,48 @@ pub struct Entry<'a> {
     pub data: &'a [u8],
 }
 
+/// The batches a caller holds sealed and not yet applied, which the judge
+/// reads through the door for `shape-rule.2` (DESIGN 2.5, "How the judge
+/// reads the log end for `shape-rule.2`"): the kernel keeps no log-end
+/// value, and a sealed batch leaves the group with the caller. Only an ask
+/// and a hand-in read it ([`crate::Group::step_held`]), and only for a
+/// field write or remove on a key whose log end is past its applied
+/// version, a record of which sits in a batch sealed and not yet applied.
+/// The kernel copies nothing out of it and keeps nothing from it past the
+/// step.
+pub trait Held {
+    /// The bytes of the batch at `index`, as sealed; index 0 names the
+    /// batch sealed last while it waits for its place in the log. `None`
+    /// when the caller holds no such batch.
+    fn batch(&self, index: u64) -> Option<&[u8]>;
+}
+
+/// Nothing held: what [`crate::Group::step`] gives the door. A caller that
+/// applies each batch before its next asks holds none the judge needs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoneHeld;
+
+impl Held for NoneHeld {
+    fn batch(&self, _: u64) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// Batches held as a list of each one's index and bytes, found by a walk
+/// from the newest: a test's or a world's.
+impl<T: AsRef<[u8]>> Held for alloc::vec::Vec<(u64, T)> {
+    fn batch(&self, index: u64) -> Option<&[u8]> {
+        self.iter().rev().find(|(i, _)| *i == index).map(|(_, b)| b.as_ref())
+    }
+}
+
+/// The same, held in a queue, oldest first: a test's or a bench's lag.
+impl<T: AsRef<[u8]>> Held for alloc::collections::VecDeque<(u64, T)> {
+    fn batch(&self, index: u64) -> Option<&[u8]> {
+        self.iter().rev().find(|(i, _)| *i == index).map(|(_, b)| b.as_ref())
+    }
+}
+
 /// One ask for the judge: the parts it reads (SHAPES 7.5), and the reply
 /// token its answer carries back. The kernel never reads the token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

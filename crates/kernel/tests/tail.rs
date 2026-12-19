@@ -159,12 +159,15 @@ struct T {
     term: u64,
     /// Each batch sealed, by its entry's index, until applied.
     entries: Vec<(u64, Vec<u8>)>,
+    /// The batch sealed last and not yet appended, if any: the door gives
+    /// it as index 0 (DESIGN 2.5).
+    sealed: Option<Vec<u8>>,
 }
 
 impl T {
     /// A group made with `o` that leads in `term`.
     fn new(o: &GroupOpts, term: u64) -> T {
-        let mut t = T { g: group(o), c: Chunks::new(), fx: Effects::new(), term, entries: Vec::new() };
+        let mut t = T { g: group(o), c: Chunks::new(), fx: Effects::new(), term, entries: Vec::new(), sealed: None };
         t.g.step(&mut t.c, Input::Gained { term, tail: &[] }, &mut t.fx);
         t
     }
@@ -190,7 +193,13 @@ impl T {
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
             .collect();
-        self.g.step(&mut self.c, Input::Asks(&list), &mut self.fx);
+        // Every batch this copy holds, through the door: the entries not
+        // yet applied and the batch sealed and not yet appended.
+        let mut held: Vec<(u64, &[u8])> = self.entries.iter().map(|e| (e.0, &e.1[..])).collect();
+        if let Some(s) = &self.sealed {
+            held.push((0, s));
+        }
+        self.g.step_held(&mut self.c, Input::Asks(&list), &held, &mut self.fx);
     }
 
     /// The answers the last step gave at once.
@@ -209,12 +218,17 @@ impl T {
     /// none when it held no record.
     fn seal(&mut self, clock: u64) -> Vec<u8> {
         self.g.step(&mut self.c, Input::Seal { clock }, &mut self.fx);
-        core::mem::take(&mut self.fx.batch)
+        let data = core::mem::take(&mut self.fx.batch);
+        if !data.is_empty() {
+            self.sealed = Some(data.clone());
+        }
+        data
     }
 
     /// The batch just sealed appended as entry `index` of this term.
     fn append(&mut self, index: u64, data: Vec<u8>) {
         self.g.step(&mut self.c, Input::Appended { index, term: self.term }, &mut self.fx);
+        self.sealed = None;
         self.entries.push((index, data));
     }
 
@@ -799,7 +813,6 @@ mod counted {
             saved: a.saved - b.saved,
             batches: a.batches - b.batches,
             time: a.time - b.time,
-            log: a.log - b.log,
             bytes: a.bytes - b.bytes,
         }
     }

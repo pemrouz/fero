@@ -192,6 +192,9 @@ pub(crate) struct Tail {
     /// the order judged is `popped` and its place in `rows`.
     pushed: u64,
     popped: u64,
+    /// How many times rows left from the back, or all at once: the judge's
+    /// index of the tail is made again after any (`shape.rs`).
+    cuts: u64,
     /// The highest commit index given.
     pub(crate) commit: u64,
     /// The tables its sites touched, when the tally is built (CP9).
@@ -217,6 +220,30 @@ impl Tail {
     /// How many tail rows were ever let go, from the front.
     pub(crate) fn popped(&self) -> u64 {
         self.popped
+    }
+
+    /// How many times rows left from the back, or all at once (`shape.rs`).
+    pub(crate) fn cuts(&self) -> u64 {
+        self.cuts
+    }
+
+    /// The tail row at `g` in the order judged, if the tail holds it.
+    pub(crate) fn row_at(&self, g: u64) -> Option<&Row> {
+        self.rows.get(ix64(g.checked_sub(self.popped)?))
+    }
+
+    /// Where the bytes of the tail row at `g` sit: the index of its
+    /// batch's entry, 0 while that batch waits for its place in the log,
+    /// or `None` for the open batch.
+    pub(crate) fn batch_of(&self, g: u64) -> Option<u64> {
+        let mut end = self.popped;
+        for b in &self.batches {
+            end += u64::from(b.rows);
+            if g < end {
+                return Some(b.index);
+            }
+        }
+        None
     }
 
     /// What a record put in the open batch now rests on.
@@ -486,6 +513,7 @@ impl Tail {
 
     /// E5: every tail row and batch row goes, and the rests stay.
     pub(crate) fn clear_rows(&mut self) {
+        self.cuts += 1;
         self.popped = self.pushed;
         self.rows.clear();
         self.batches.clear();
@@ -498,6 +526,7 @@ impl Tail {
     /// overlay goes; the batch not yet appended, the open batch's records
     /// and the rests go.
     pub(crate) fn keep_appended(&mut self) {
+        self.cuts += 1;
         while self.batches.back().is_some_and(|b| b.index == 0) {
             self.batches.pop_back();
         }
@@ -608,6 +637,7 @@ impl Tail {
     /// open batch's records leave the tail, and each overlay id they named
     /// is let go. The log end they built stays.
     pub(crate) fn pop_unplaced(&mut self, overlay: &mut Overlay) {
+        self.cuts += 1;
         if self.batches.back().is_some_and(|b| b.index == 0) {
             self.batches.pop_back();
         }

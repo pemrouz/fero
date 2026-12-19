@@ -69,7 +69,7 @@ use crate::batch::{Fit, RECORD_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
-use crate::input::Ask;
+use crate::input::{Ask, Held};
 use crate::judge::{count, judged, FORBIDDEN};
 use crate::lead::UNKNOWN;
 
@@ -86,7 +86,7 @@ impl Group {
     /// "none", or for another resource or group than this one; and on one
     /// whose first number is not above the last its run was given. Each
     /// before anything changes.
-    pub(crate) fn hand_in(&mut self, c: &mut Chunks, bytes: &[u8], fx: &mut Effects) {
+    pub(crate) fn hand_in(&mut self, c: &mut Chunks, bytes: &[u8], held: &dyn Held, fx: &mut Effects) {
         let h = match read(bytes, &mut self.room.keys) {
             Ok(h) => h,
             Err(why) => panic!("kernel: a hand-in does not read as SHAPES 10.2's bytes: {why:?}"),
@@ -156,7 +156,7 @@ impl Group {
                 stopped = true;
                 break;
             }
-            self.hand_write(c, reply, run, w.number, &w.write, fx);
+            self.hand_write(c, reply, run, w.number, &w.write, held, fx);
             last = w.number;
         }
         let Some(i) = run else { return };
@@ -196,6 +196,7 @@ impl Group {
     /// One change of a hand-in, numbered `number` in its run, judged at
     /// the log end as an ask of one write. `run`: its call's place in the
     /// running calls, none when a late hand-in is judged.
+    #[allow(clippy::too_many_arguments)]
     fn hand_write(
         &mut self,
         c: &mut Chunks,
@@ -203,6 +204,7 @@ impl Group {
         run: Option<u32>,
         number: u64,
         w: &Write<'_>,
+        held: &dyn Held,
         fx: &mut Effects,
     ) {
         let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
@@ -220,7 +222,7 @@ impl Group {
         let write = Write { change: w.change, guard, marked: w.marked };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
-        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, fx);
+        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, held, fx);
         if fx.count() > answers {
             // Answered at once.
             fx.hand(answers, number);

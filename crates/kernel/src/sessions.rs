@@ -347,8 +347,7 @@ impl Node {
                 Ask { reply: Reply { link: LAPSE_LINK, tag: 0, ask, session: stream }, parts }
             })
             .collect();
-        let r = self.resources.get_mut(&number).expect("kernel: #sessions is open");
-        r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks), &mut self.fx);
+        self.step_judged(number, group, Input::Asks(&asks), "kernel: #sessions is open");
         self.answers(number, out);
     }
 

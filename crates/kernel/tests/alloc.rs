@@ -63,10 +63,10 @@ extern crate alloc;
 use std::fs;
 use std::path::Path;
 
-/// The files a record runs through: the door, the judge, a call's take
-/// and the calls that run, a hand-in, the open batch and the seal, the
-/// tail, the apply and the fold, the window and the take, and the tables
-/// they read and write.
+/// The files a record runs through: the door, the judge and its walk of
+/// the log end, a call's take and the calls that run, a hand-in, the open
+/// batch and the seal, the tail, the apply and the fold, the window and
+/// the take, and the tables they read and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
@@ -89,7 +89,7 @@ const FILES: &[&str] = &[
     "big.rs",
     "chunks.rs",
     "window.rs",
-    "bytelog.rs",
+    "shape.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -98,6 +98,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("group.rs", "pub fn new(o: &GroupOpts) -> Group {", "a new group, made once"),
     ("index.rs", "pub fn new(key: Key) -> Index {", "a new group's key index"),
     ("index.rs", "fn grow(table: &mut Table) {", "a table grows for new keys, not for a known key's record"),
+    (
+        "shape.rs",
+        "fn grow(&mut self) {",
+        "the walk's open table grows only when more keys have records past their applied version than ever before",
+    ),
     ("streams.rs", "pub(crate) fn new() -> Streams {", "a new group's stream table"),
     ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
@@ -555,7 +560,8 @@ mod room {
                     kernel::Ask { reply: Reply { link: 1, tag: 2, ask: *n, session: 3 }, parts }
                 })
                 .collect();
-            self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
+            // The batches sealed and not yet applied, through the door.
+            self.g.step_held(&mut self.c, Input::Asks(&asks), &self.log, &mut self.fx);
             // Behind the live call: one ask more, a whole-row set on a
             // known key, in the stream of the call the last take handed
             // up, numbered right past that stream's mark. That call runs
@@ -578,7 +584,8 @@ mod room {
                     count: 1,
                     item: Item::Write(Reader::new(&item).ask_write(&mut keys).unwrap()),
                 };
-                self.g.step(&mut self.c, Input::Asks(&[kernel::Ask { reply: token, parts }]), &mut self.fx);
+                let ask = [kernel::Ask { reply: token, parts }];
+                self.g.step_held(&mut self.c, Input::Asks(&ask), &self.log, &mut self.fx);
                 let said: Vec<(Reply, u8)> = self.fx.answers.iter().map(|a| (a.reply, a.code)).collect();
                 assert_eq!(said, [(token, RETRY)], "the ask behind the live call is refused retry, at once");
             }
@@ -614,7 +621,7 @@ mod room {
                     put_number(&mut hand, number);
                     put_write(&mut hand, w);
                 }
-                self.g.step(&mut self.c, Input::HandIn(&hand), &mut self.fx);
+                self.g.step_held(&mut self.c, Input::HandIn(&hand), &self.log, &mut self.fx);
                 // With no write the call's take record, committed a step
                 // ago, is its newest: the answer goes at once.
                 assert_eq!(self.fx.ends.len(), usize::from(run.writes.is_empty()));
@@ -1234,6 +1241,7 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "with_capacity", 1, false, "a read index's context, one a fresh point"),
     ("mod.rs", "mem::take", 5, false, "the kept lists taken out of the drive while it calls itself and put back with their room (4); with the tally only, the list of what the steps did, handed to the world (1): no heap block"),
     ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
+    ("log.rs", ".clone()", 1, false, "an entry's data handle kept beside its size for the judge's door: a count on the entry's shared bytes, no heap block"),
     ("log.rs", "Default::default", 2, false, "a new or a restored log's voters"),
     ("log.rs", "to_vec", 2, false, "a new or a restored log's voters"),
     ("log.rs", "Vec::new", 1, false, "no entries: an empty list makes no heap block"),

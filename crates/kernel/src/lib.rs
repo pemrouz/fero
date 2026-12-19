@@ -136,7 +136,6 @@ macro_rules! touch {
 mod apply;
 mod batch;
 pub mod big;
-mod bytelog;
 mod calls;
 pub mod chunks;
 mod consensus;
@@ -162,6 +161,7 @@ mod route;
 mod run_stream;
 mod seq;
 mod sessions;
+mod shape;
 mod streams;
 mod tail;
 #[cfg(feature = "tally")]
@@ -184,7 +184,7 @@ pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Re
 pub use flow;
 pub use group::Group;
 pub use index::Index;
-pub use input::{Ask, CallAsk, Entry, GroupOpts, Input};
+pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};

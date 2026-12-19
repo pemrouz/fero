@@ -957,6 +957,12 @@ impl Drive {
         self.durable
     }
 
+    /// The batches the copy `key` holds whole in its log, for the judge
+    /// through the door (DESIGN 2.5); none for a copy not here.
+    pub(crate) fn held(&self, key: Key) -> Option<log::View<'_>> {
+        self.copies.get(&key).map(|c| c.log.view())
+    }
+
     /// A batch Node sealed for a group: Raft takes it, or drops it, which
     /// Node hears as `Dropped` with Raft's transfer target and the tail
     /// past the applied index.

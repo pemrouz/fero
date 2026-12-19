@@ -110,15 +110,14 @@ pub(crate) fn after(here: bool, whole: bool, remove: bool, v: Version) -> Option
     }
 }
 
-/// Whether a change just taken on a key goes into the bytes log (DESIGN
-/// 2.5): when the key's applied value may hold bytes (`applied`, its
-/// `ba`), when its records judged past the applied version are logged
-/// already (`logged`, its `bp`, unless `settled` says no record was judged
-/// past the applied version, so `logged` says nothing), or when the
-/// change's value `holds` bytes. So once a key's row or a record of it may
-/// hold bytes, every later change of it is logged until the apply meets
-/// the log end, and the change before the first logged one held no bytes
-/// on a value with none. The key's `bp` becomes the answer.
-pub(crate) fn logs(applied: bool, logged: bool, settled: bool, holds: bool) -> bool {
-    applied || (logged && !settled) || holds
+/// Whether bytes may sit in a key's records judged past its applied
+/// version once a change is taken on it (DESIGN 2.3's `bp`, 2.5): when
+/// the key's applied value may hold bytes (`applied`, its `ba`), when they
+/// may already (`pending`, its `bp`, unless `settled` says no record was
+/// judged past the applied version, so `pending` says nothing), or when
+/// the change's value `holds` bytes. The key's `bp` becomes the answer;
+/// `shape-rule.3` reads the log end only where it is on. (Until SR2b it
+/// said which changes went into the bytes log.)
+pub(crate) fn may_hold(applied: bool, pending: bool, settled: bool, holds: bool) -> bool {
+    applied || (pending && !settled) || holds
 }

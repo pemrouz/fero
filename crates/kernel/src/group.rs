@@ -7,16 +7,16 @@
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
-use crate::bytelog::Log;
 use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::index::Index;
-use crate::input::{GroupOpts, Input};
+use crate::input::{GroupOpts, Held, Input, NoneHeld};
 use crate::judge::Warm;
 use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
+use crate::shape::Ends;
 use crate::streams::Streams;
 use crate::tail::Tail;
 #[cfg(feature = "tally")]
@@ -76,7 +76,9 @@ pub struct Group {
     /// The calls taken in the term this copy leads in whose run has not
     /// ended (step D1).
     pub(crate) calls: Calls,
-    pub(crate) log: Log,
+    /// The judge's index of the tail and its kept folds, for
+    /// `shape-rule.2` (`shape.rs`).
+    pub(crate) ends: Ends,
     pub(crate) lapses: Lapses,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
@@ -121,7 +123,7 @@ impl Group {
             tail: Tail::default(),
             warm: Warm::default(),
             calls: Calls::default(),
-            log: Log::default(),
+            ends: Ends::default(),
             lapses: Lapses::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
@@ -135,11 +137,23 @@ impl Group {
     /// On a caller's fault or a kernel fault, as each input's function
     /// names it.
     pub fn step(&mut self, c: &mut Chunks, i: Input<'_>, fx: &mut Effects) {
+        self.step_held(c, i, &NoneHeld, fx);
+    }
+
+    /// Takes one input, as [`Group::step`] does, with `held` the batches
+    /// the caller holds sealed and not yet applied, which the judge reads
+    /// for `shape-rule.2` (DESIGN 2.5; [`Held`]). Only an ask and a
+    /// hand-in read it.
+    ///
+    /// # Panics
+    /// As [`Group::step`], and when the judge needs a batch `held` does
+    /// not give: the caller's fault.
+    pub fn step_held(&mut self, c: &mut Chunks, i: Input<'_>, held: &dyn Held, fx: &mut Effects) {
         fx.clear();
         match i {
-            Input::Asks(asks) => self.asks(c, asks, false, fx),
+            Input::Asks(asks) => self.asks(c, asks, false, held, fx),
             Input::Call(call) => self.call(&call, fx),
-            Input::HandIn(bytes) => self.hand_in(c, bytes, fx),
+            Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
             Input::Seal { clock } => self.seal(clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),

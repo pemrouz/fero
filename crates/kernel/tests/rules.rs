@@ -858,11 +858,12 @@ fn kernel_source_keeps_the_rules() {
 /// So is the check for a live run (`run_stream.rs`): it reads an ask's row
 /// key in place, and copies only the partition's name of a call taken.
 /// `group.rs` only hands the asks on; every other file gets from the judge
-/// a key, a hash or numbers, never the change. The bytes log copies a
-/// change a second time, only for a key whose row or record may hold bytes,
-/// which CP2's frame does not reach (DESIGN 2.5); its sites are listed so a
-/// new one is seen.
-const TAKE_FILES: [&str; 7] = ["batch.rs", "bytelog.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "tail.rs"];
+/// a key, a hash or numbers, never the change. The walk of the log end
+/// (`shape.rs`) reads a key's records in the batches, folding them into
+/// buffers of its own to read, never into the batch; its sites are listed
+/// so a new one is seen. (Until SR2b the bytes log copied a change a
+/// second time for a key with bytes; it went, DESIGN 2.5.)
+const TAKE_FILES: [&str; 7] = ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "shape.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -912,7 +913,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 37] = [
+const COPY_SITES: [(&str, &str, usize, &str); 36] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -920,18 +921,6 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
-    ("bytelog.rs", "VecDeque", 2, "the log's items, brought in and held: numbers and spans"),
-    ("bytelog.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("bytelog.rs", "Vec", 7, "brought in, the log's bytes, the check's room to fold in, and the kept folds: their list, each one's value, and the spare buffers (a list of them)"),
-    ("bytelog.rs", "push", 2, "a kept fold into its list, and a let-go fold's buffer onto the spares: no change's bytes"),
-    (
-        "bytelog.rs",
-        "extend_from_slice",
-        5,
-        "the second copy of a change, only of a key whose row or record may hold bytes (DESIGN 2.5, outside CP2's frame), the check's start value, and a later whole-row record's value met by a kept fold",
-    ),
-    ("bytelog.rs", "copy_within", 1, "the live bytes moved down once the dead front passes half the buffer"),
-    ("bytelog.rs", "set_at", 2, "the check's fold of a logged field write, brought in and called"),
     (
         "calls.rs",
         "Vec",
@@ -1003,6 +992,33 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
         "the payload of a taken call's partition name, the first step of its row key: a call holds no change, \
          and a write's key is only compared",
     ),
+    ("shape.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "shape.rs",
+        "Vec",
+        12,
+        "brought in; the index's chain of rows, its open table, the read's chain, the kept folds, each one's value, \
+         the spare buffers (a list of them, each a `Vec`), the fold's second buffer, the table made again twice \
+         the size, a new spare buffer made with it, and the type a buffer's room is read from: numbers, and \
+         buffers a read folds into",
+    ),
+    (
+        "shape.rs",
+        "push",
+        6,
+        "a row's place onto the index's chain, twice (no row before it, or the row before), a row onto the read's \
+         chain, a kept fold into its list, a let-go fold's buffer onto the spares, and a new spare buffer made as \
+         the table grows: numbers and buffers, no change's bytes",
+    ),
+    (
+        "shape.rs",
+        "extend_from_slice",
+        2,
+        "a read's start value, the applied row, and a whole-row record's value met by the fold: a read of the log \
+         end at the judge (DESIGN 2.5), never into the batch, so no second copy of the take; its room is CP1's",
+    ),
+    ("shape.rs", "resize", 1, "the open table made again twice the size, with empty slots"),
+    ("shape.rs", "set_at", 2, "the read's fold of a field write, brought in and called"),
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),

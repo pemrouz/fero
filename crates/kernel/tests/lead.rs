@@ -170,12 +170,15 @@ struct T {
     term: Option<u64>,
     /// Each entry in the log: its index, term and bytes.
     log: Vec<(u64, u64, Vec<u8>)>,
+    /// The batch sealed last and not yet appended, if any: the door gives
+    /// it as index 0 (DESIGN 2.5).
+    sealed: Option<Vec<u8>>,
 }
 
 impl T {
     /// A new copy that leads in no term.
     fn follower(o: &GroupOpts) -> T {
-        T { g: group(o), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new() }
+        T { g: group(o), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), sealed: None }
     }
 
     /// A new copy that leads in `term`, with nothing to fold.
@@ -215,7 +218,13 @@ impl T {
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
             .collect();
-        self.g.step(&mut self.c, Input::Asks(&list), &mut self.fx);
+        // Every batch this copy holds, through the door: the entries of
+        // its log and the batch sealed and not yet appended.
+        let mut held: Vec<(u64, &[u8])> = self.log.iter().map(|e| (e.0, &e.2[..])).collect();
+        if let Some(s) = &self.sealed {
+            held.push((0, s));
+        }
+        self.g.step_held(&mut self.c, Input::Asks(&list), &held, &mut self.fx);
     }
 
     /// The answers the last step gave at once.
@@ -234,13 +243,18 @@ impl T {
     /// none when it held no record.
     fn seal(&mut self, clock: u64) -> Vec<u8> {
         self.step(Input::Seal { clock });
-        core::mem::take(&mut self.fx.batch)
+        let data = core::mem::take(&mut self.fx.batch);
+        if !data.is_empty() {
+            self.sealed = Some(data.clone());
+        }
+        data
     }
 
     /// The batch just sealed appended as entry `index` of this term.
     fn append(&mut self, index: u64, data: Vec<u8>) {
         let term = self.term.expect("a copy that appends leads");
         self.step(Input::Appended { index, term });
+        self.sealed = None;
         self.log.push((index, term, data));
     }
 
@@ -288,6 +302,7 @@ impl T {
         let tail: Vec<Entry<'_>> =
             self.log.iter().filter(|e| e.0 > applied).map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
         self.g.step(&mut self.c, Input::Dropped { target, tail: &tail }, &mut self.fx);
+        self.sealed = None;
         self.now()
     }
 

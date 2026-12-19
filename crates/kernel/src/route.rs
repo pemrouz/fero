@@ -100,6 +100,21 @@ impl Node {
         self.links.lend_back(bytes, spans);
     }
 
+    /// Steps group `group` of the resource numbered `number` with an ask
+    /// or a hand-in, `open` the panic's text for a resource not open. The
+    /// door is given the batches the group's copy holds whole in Raft's
+    /// log, sealed and not yet applied, which the judge reads for
+    /// `shape-rule.2` and `shape-rule.3` (DESIGN 2.5, "How the judge reads
+    /// the log end for `shape-rule.2`"): a handle to each, no byte copied.
+    pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
+        let r = self.resources.get_mut(&number).expect(open);
+        let g = &mut r.groups[ix(u32::from(group))].g;
+        match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
+            Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
+            None => g.step(&mut r.chunks, input, &mut self.fx),
+        }
+    }
+
     /// Each group with asks in `judge` judges them, in resource and group
     /// order, the asks of a group in the order they came; then its answers
     /// go out.
@@ -116,8 +131,7 @@ impl Node {
             // are stepped again, into the next batch.
             let mut from = 0;
             loop {
-                let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-                r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks[from..]), &mut self.fx);
+                self.step_judged(number, group, Input::Asks(&asks[from..]), "kernel: a resource routed to is open");
                 let full = self.fx.full;
                 self.answers(number, out);
                 let Some(at) = full else { break };
