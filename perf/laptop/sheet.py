@@ -409,6 +409,20 @@ def main(d):
 
     out += ['## The floors and C', warn, read(os.path.join(d, 'floors', 'floors.md')) or '(not run)', '']
 
+    # A disk under steady flushing (5.5, "Part 1 as built"): recorded beside C, never a bar.
+    soak = jsonl(os.path.join(d, 'disk', 'fio.jsonl'))
+    if soak:
+        cj = os.path.join(d, 'floors', 'C.json')
+        cruns = json.load(open(cj))['fsync_3w_p99_us']['runs'] if os.path.exists(cj) else []
+        out += ['## A disk under steady flushing (recorded)', warn,
+                'The floors\' `fsync-3w-4k`, 60 s a run: runs 1 to 10 back to back, run 11 after ten minutes with nothing run. '
+                'C\'s own three runs read p99 %s µs. Recorded, never a bar: C stays the floors\' median.' % (', '.join(str(x) for x in cruns) or '-'), '',
+                '| Run | fdatasync p50 | p99 | p99.9 | writes a second (all three) |', '|---|---|---|---|---|']
+        for r in soak:
+            sl = r.get('sync_lat', {})
+            out.append('| %s | %s µs | %s µs | %s µs | %s |' % (r.get('run'), sl.get('p50_us', '-'), sl.get('p99_us', '-'), sl.get('p999_us', '-'), r.get('iops', '-')))
+        out.append('')
+
     out += ['## P4 again', warn, 'The probe\'s own verdict (`probes/p4-perf/best/judge.mjs`), as its sheet wrote it before its runs.', '',
             '```', (read(os.path.join(d, 'p4', 'results', 'verdict.txt')) or '(not run)').strip(), '```', '']
 
