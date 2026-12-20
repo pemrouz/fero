@@ -71,7 +71,21 @@ use crate::run_stream::{Part, RETRY};
 use crate::streams::{Kept, Side};
 use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
-use crate::tally::size;
+use crate::tally::{size, CallList};
+
+/// Adds `$n` to CP11's count `$field` of the running calls `$calls`, when
+/// the tally is built; off, it is nothing (DESIGN 2.5, "The running calls
+/// at once").
+macro_rules! listed {
+    ($calls:expr, $field:ident, $n:expr) => {
+        #[cfg(feature = "tally")]
+        {
+            let mut c = $calls.counts.get();
+            c.$field += $n;
+            $calls.counts.set(c);
+        }
+    };
+}
 
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
@@ -139,6 +153,10 @@ pub(crate) struct Calls {
     /// The names of the partitions the running calls are on
     /// (`run_stream.rs`), end to end in the order taken.
     names: Vec<u8>,
+    /// What the list cost, when the tally is built (CP11). A cell, so a
+    /// walk keeps taking the list unchanged.
+    #[cfg(feature = "tally")]
+    counts: core::cell::Cell<CallList>,
 }
 
 impl Calls {
@@ -148,6 +166,12 @@ impl Calls {
         use crate::tally::cap;
         let values = cap(&self.values) + cap(&self.free) + self.values.iter().map(cap).sum::<u64>();
         cap(&self.runs) + values + cap(&self.names)
+    }
+
+    /// What the list cost, when the tally is built (CP11).
+    #[cfg(feature = "tally")]
+    pub(crate) fn counted(&self) -> CallList {
+        self.counts.get()
     }
 
     /// How many calls taken since the last take are still running.
@@ -167,9 +191,14 @@ impl Calls {
     /// (`run_stream.rs`). Each run's stream is compared first, then its
     /// end, then its partition's name.
     pub(crate) fn live(&self, stream: u64, part: &Part<'_>) -> bool {
+        listed!(self, names, 1);
         self.runs.iter().any(|r| {
+            listed!(self, walked, 1);
             let (from, len) = r.name;
-            r.stream == stream && r.end.is_none() && part.is(&self.names[ix(from)..ix(from + len)])
+            r.stream == stream && r.end.is_none() && {
+                listed!(self, compared, 1);
+                part.is(&self.names[ix(from)..ix(from + len)])
+            }
         })
     }
 
@@ -189,6 +218,7 @@ impl Calls {
     fn close_up(&mut self) {
         let mut end = 0;
         for r in &mut self.runs {
+            listed!(self, names_moved, 1);
             let (from, len) = r.name;
             self.names.copy_within(ix(from)..ix(from + len), ix(end));
             r.name.0 = end;
@@ -200,7 +230,14 @@ impl Calls {
     /// The running call a hand-in names by `link` and `ask`, the link and
     /// the ask number of the ask taken (SHAPES 10.2 field 2): its place.
     pub(crate) fn find(&self, link: u32, ask: u64) -> Option<u32> {
-        self.runs.iter().zip(0u32..).find(|(r, _)| r.reply.link == link && r.reply.ask == ask).map(|(_, i)| i)
+        self.runs
+            .iter()
+            .zip(0u32..)
+            .find(|(r, _)| {
+                listed!(self, walked, 1);
+                r.reply.link == link && r.reply.ask == ask
+            })
+            .map(|(_, i)| i)
     }
 
     /// The token of the running call at `i`.
@@ -255,6 +292,7 @@ impl Calls {
         if ix(i) >= self.runs.len() - ix(self.fresh) {
             self.fresh -= 1;
         }
+        listed!(self, moved, u64::from(len32(&self.runs).unwrap_or(0) - i - 1));
         let r = self.runs.remove(ix(i));
         self.close_up();
         r
@@ -303,6 +341,7 @@ impl Calls {
         let first_fresh = all - ix(self.fresh);
         let (mut kept, mut fresh) = (0, 0u32);
         for i in 0..all {
+            listed!(self, walked, 1);
             let r = self.runs[i];
             if let Some(e) = r.end {
                 if Calls::due(tail, r.on) {
@@ -312,6 +351,7 @@ impl Calls {
                     continue;
                 }
             }
+            listed!(self, moved, u64::from(kept != i));
             self.runs[kept] = r;
             kept += 1;
             fresh += u32::from(i >= first_fresh);
@@ -367,6 +407,7 @@ impl Calls {
         let first_fresh = all - ix(self.fresh);
         let (mut kept, mut fresh) = (0, 0u32);
         for i in 0..all {
+            listed!(self, walked, 1);
             let mut r = self.runs[i];
             if r.on & BATCH != 0 && r.on & !BATCH >= dropped {
                 fx.answers.push(r.unknown());
@@ -377,6 +418,7 @@ impl Calls {
                 continue;
             }
             r.on = tail.index_of(r.on);
+            listed!(self, moved, u64::from(kept != i));
             self.runs[kept] = r;
             kept += 1;
             fresh += u32::from(i >= first_fresh);

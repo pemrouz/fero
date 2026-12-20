@@ -953,3 +953,158 @@ fn the_room_of_the_running_calls_names_is_used_again() {
         }
     }
 }
+
+/// CP11 (DESIGN 2.5, "The running calls at once"; 5.5): what the running
+/// calls' list costs, read by its counts, inside `calls.rs`, with the bounds
+/// written before the first run. `n` calls of stream 7 run, each on a
+/// partition of its own; then each of the card's three rows is counted
+/// alone, a leave both ways. A pin read by its counts: no bar on time.
+#[cfg(feature = "tally")]
+mod cp11 {
+    use super::*;
+    use kernel::tally::CallList;
+
+    /// The running calls' stream.
+    const RUNS: u64 = 7;
+    /// Asks a row of asks judges, in one step.
+    const ASKS: u64 = 64;
+
+    fn part(name: String) -> Step<'static> {
+        Step::Text(String::leak(name))
+    }
+
+    fn less(a: CallList, b: CallList) -> CallList {
+        CallList {
+            walked: a.walked - b.walked,
+            names: a.names - b.names,
+            compared: a.compared - b.compared,
+            names_moved: a.names_moved - b.names_moved,
+            moved: a.moved - b.moved,
+        }
+    }
+
+    /// A copy that leads, with `n` calls of [`RUNS`] taken and through,
+    /// all running: the copy and the calls, oldest first.
+    fn running(n: u64) -> (T, Vec<A>) {
+        let mut t = T::new(1);
+        // Stream numbers run in each slot: a call names no number before
+        // its own, since the one before may be in the other slot.
+        let calls: Vec<A> = (0..n).map(|i| call(RUNS, i + 1, part(format!("c{i}"))).before(0)).collect();
+        for c in &calls {
+            t.taken(*c);
+            assert_eq!(t.through(), [], "a take answers nothing");
+        }
+        (t, calls)
+    }
+
+    /// The asks judged in one step, sealed, appended, committed and
+    /// applied: none refused, all done. What the list cost.
+    fn judged(t: &mut T, asks: &[A]) -> CallList {
+        let value = bytes(&Value::Int(7));
+        let items: Vec<Vec<u8>> = asks
+            .iter()
+            .map(|a| {
+                let mut item = Vec::new();
+                put_ask_write(
+                    &mut item,
+                    Type::Update,
+                    &[a.part, Step::Text(a.row)],
+                    &[],
+                    None,
+                    Some(&value),
+                    Guard::None,
+                );
+                item
+            })
+            .collect();
+        let mut keys = Keys::new();
+        let list: Vec<kernel::Ask<'_>> = asks
+            .iter()
+            .zip(&items)
+            .map(|(a, item)| {
+                let write = Reader::new(item).ask_write(&mut keys).expect("a test's write reads strictly");
+                // Stream numbers run in each slot, and a writer's asks are
+                // on partitions of both: each names no number before it.
+                let parts = wire::ask::AskParts {
+                    stream: a.stream,
+                    number: a.number,
+                    floor: a.number,
+                    copy: 0,
+                    before: 0,
+                    count: 1,
+                    item: wire::ask::Item::Write(write),
+                };
+                kernel::Ask { reply: a.reply(), parts }
+            })
+            .collect();
+        let before = t.g.tally().call_list;
+        t.step(Input::Asks(&list));
+        assert_eq!(t.now(), [], "no ask is refused at once");
+        let sent = t.through();
+        assert_eq!(sent.len(), asks.len(), "every ask is done at the commit");
+        assert!(sent.iter().all(|s| s.3 == 0), "every ask is done");
+        less(t.g.tally().call_list, before)
+    }
+
+    /// One more call of [`RUNS`] taken and through, then the handler of
+    /// `leaves` ended, `None` for the new call's: what the list cost.
+    fn leave(t: &mut T, calls: &[A], leaves: Option<usize>) -> CallList {
+        let n = u64::try_from(calls.len()).unwrap();
+        let more = call(RUNS, n + 1, part(format!("c{n}"))).before(0);
+        let before = t.g.tally().call_list;
+        t.taken(more);
+        assert_eq!(t.through(), []);
+        let who = leaves.map_or(more, |i| calls[i]);
+        assert_eq!(t.end(who), [ended(who, 0)], "the end is answered at once");
+        less(t.g.tally().call_list, before)
+    }
+
+    /// A count, a whole row's, within `most` times `per`.
+    fn within(what: &str, n: u64, got: u64, per: u64, most: u64) {
+        assert!(got <= per * most, "{what} at {n} running calls: {got}, more than {per} times {most}");
+    }
+
+    #[test]
+    fn what_the_running_calls_list_costs_stays_within_its_bounds() {
+        for n in [1u64, 8, 64, 256] {
+            // 1: an ask from a stream with no running call.
+            let (mut t, _) = running(n);
+            let asks: Vec<A> = (0..ASKS).map(|k| write(100 + k % 8, k / 8 + 1, part(format!("p{k}")))).collect();
+            let one = judged(&mut t, &asks);
+            within("row 1, walked", n, one.walked, ASKS, n);
+            within("row 1, names", n, one.names, ASKS, 1);
+            within("row 1, compared", n, one.compared, ASKS, 0);
+            within("row 1, names moved", n, one.names_moved, ASKS, 0);
+            within("row 1, moved", n, one.moved, ASKS, 0);
+            assert!(one.walked >= ASKS * n, "row 1 at {n}: the walk is counted");
+            // 2: an ask from the running calls' own stream.
+            let (mut t, _) = running(n);
+            let asks: Vec<A> = (0..ASKS).map(|k| write(RUNS, n + 1 + k, part(format!("p{k}")))).collect();
+            let two = judged(&mut t, &asks);
+            within("row 2, walked", n, two.walked, ASKS, n + 1);
+            within("row 2, names", n, two.names, ASKS, 1);
+            within("row 2, compared", n, two.compared, ASKS, n);
+            within("row 2, names moved", n, two.names_moved, ASKS, 0);
+            within("row 2, moved", n, two.moved, ASKS, 0);
+            assert!(two.compared >= ASKS * n, "row 2 at {n}: the names compared are counted");
+            // 3: a leave, the others staying: the newest leaves.
+            let (mut t, calls) = running(n);
+            let newest = leave(&mut t, &calls, None);
+            within("row 3 newest, walked", n, newest.walked, 1, 3 * n + 2);
+            within("row 3 newest, names", n, newest.names, 1, 1);
+            within("row 3 newest, compared", n, newest.compared, 1, n);
+            within("row 3 newest, names moved", n, newest.names_moved, 1, n);
+            within("row 3 newest, moved", n, newest.moved, 1, 0);
+            assert!(newest.names_moved >= n, "row 3 at {n}: the names moved are counted");
+            // 3: the oldest leaves, so every other run moves down a place.
+            let (mut t, calls) = running(n);
+            let oldest = leave(&mut t, &calls, Some(0));
+            within("row 3 oldest, walked", n, oldest.walked, 1, 2 * n + 2);
+            within("row 3 oldest, names", n, oldest.names, 1, 1);
+            within("row 3 oldest, compared", n, oldest.compared, 1, n);
+            within("row 3 oldest, names moved", n, oldest.names_moved, 1, n);
+            within("row 3 oldest, moved", n, oldest.moved, 1, n);
+            assert!(oldest.names_moved >= n, "row 3 at {n}: the names moved are counted");
+        }
+    }
+}
