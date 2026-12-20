@@ -137,7 +137,8 @@ const f1 = (x: number): string => x.toFixed(2)
 /**
  * The page's bars, from one seed at the small size (`a`) and at the big (`b`), per server (5.4,
  * "How a run is counted"). B1 and B2 compare the sizes; B3 is judged over the three servers at each
- * size; B4 on each server.
+ * size, on the bytes that grow with the values (V5-61): the ask frames on the tapes and the journal
+ * together at most twice the journal; B4 on each server.
  */
 export const bars = (a: readonly ServerCount[], b: readonly ServerCount[]): Bar[] => {
   const out: Bar[] = []
@@ -152,8 +153,12 @@ export const bars = (a: readonly ServerCount[], b: readonly ServerCount[]): Bar[
   const r = [...a.keys()].map((k) => [restBytes(a[k] as ServerCount) / (a[k] as ServerCount).inputs, restBytes(b[k] as ServerCount) / (b[k] as ServerCount).inputs] as const)
   out.push({ name: 'B2', met: r.every(([x, y]) => less(x, y)), text: `tape bytes outside the ask frames, an input: ${r.map(([x, y]) => `${f1(x)} then ${f1(y)}`).join(', ')}` })
   for (const [label, c] of [['small', a], ['big', b]] as const) {
-    const t = c.reduce((n, s) => n + s.tape, 0), j = c.reduce((n, s) => n + s.journal, 0)
-    out.push({ name: `B3 ${label}`, met: t + j <= 2 * j, text: `tape ${t} and journal ${j} bytes, tape plus journal ${f1((t + j) / j)} times the journal (bar 2); the tape is ${f1(100 * t / (t + j))} % of the two; by server ${c.map((s) => f1((s.tape + s.journal) / s.journal)).join(', ')} (recorded, not judged)` })
+    const t = c.reduce((n, s) => n + s.tape, 0), j = c.reduce((n, s) => n + s.journal, 0), g = c.reduce((n, s) => n + askBytes(s), 0)
+    out.push({
+      name: `B3 ${label}`,
+      met: g + j <= 2 * j,
+      text: `ask frames ${g} and journal ${j} bytes, the bytes that grow with the values ${f1((g + j) / j)} times the journal (bar 2); recorded, not judged: the whole tape ${t} bytes, tape plus journal ${f1((t + j) / j)} times the journal, the tape ${f1(100 * t / (t + j))} % of the two, by server ${c.map((s) => f1((s.tape + s.journal) / s.journal)).join(', ')}`,
+    })
   }
   for (const [label, c] of [['small', a], ['big', b]] as const) {
     out.push({ name: `B4 ${label}`, met: c.every((s) => s.digests === s.inputs), text: `inputs ${c.map((s) => s.inputs).join(', ')}, digests ${c.map((s) => s.digests).join(', ')}` })

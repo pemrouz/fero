@@ -50,9 +50,12 @@ test('the bars read what the page fixed', () => {
   const inside = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })
   assert.equal(bars([inside(60)], [inside(60)]).find((b) => b.name === 'B1')?.met, true)
   assert.equal(bars([inside(60)], [inside(80)]).find((b) => b.name === 'B1')?.met, false)
-  // B3: tape plus journal at most twice the journal, over the servers together.
+  // B3 (V5-61): the ask frames and the journal together at most twice the journal, over the servers together:
+  // the bytes that grow with the values. The tape's other bytes are B2's, and only recorded here.
   assert.equal(bars(a, a).find((b) => b.name === 'B3 small')?.met, true)
-  assert.equal(bars([server({ tape: 5000 })], [server()]).find((b) => b.name === 'B3 small')?.met, false)
+  assert.equal(bars([server({ tape: 5000 })], [server()]).find((b) => b.name === 'B3 small')?.met, true, 'a tape that is large by its fixed part alone is no miss')
+  assert.equal(bars([server({ kinds: new Map([['1 ask', { n: 5, bytes: 900 }]]) })], [server()]).find((b) => b.name === 'B3 small')?.met, false, 'ask frames past the journal are')
+  assert.match(bars(a, a).find((b) => b.name === 'B3 small')?.text ?? '', /tape plus journal 1\.88 times the journal/, 'the old ratio is still printed')
   // B4: a digest short of an input.
   assert.equal(bars(a, [server({ digests: 49 }), server()]).find((b) => b.name === 'B4 big')?.met, false)
   assert.equal(restBytes(server()), 300)
@@ -61,7 +64,7 @@ test('the bars read what the page fixed', () => {
 test('a bar met with no listener and lost with one is named', () => {
   const ok = bars([server()], [server()])
   const bad = bars([server()], [server({ tape: 850 })])
-  assert.deepEqual(lost(ok, bad), ['B2', 'B3 big'])
+  assert.deepEqual(lost(ok, bad), ['B2'])
   assert.deepEqual(lost(ok, ok), [])
 })
 
