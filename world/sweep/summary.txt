@@ -1,64 +1,64 @@
-sweep base: seeds 1..1000, 1000 green, 0 red, 0 not run; 501.7 ms a seed (provisional)
-  client reach: a 113, b 113, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 4063, ended 31, told lapsed 17
-  lease: lapsed 24, stopped 0, renewed late 0, answered late 24, renews told conflict 7; at 0: stopped, renewed late
-  fresh: asked 83108, reached 32410, not 47631, another life's 0; at 0: another life's
+sweep base: seeds 1..1000, 1000 green, 0 red, 0 not run; 544.1 ms a seed (provisional)
+  client reach: a 108, b 108, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 4054, ended 33, told lapsed 20
+  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 7; at 0: stopped, renewed late
+  fresh: asked 82837, reached 32347, not 47428, another life's 0; at 0: another life's
 sweep solo: seeds 1..1000, 1000 green, 0 red, 0 not run; 112.1 ms a seed (provisional)
   client reach: a 145, b 112, c 0, d 0, e 0; at 0: c, d, e
   lapse: removed 0, ended 0, told lapsed 0; at 0: removed, ended, told lapsed
   lease: lapsed 0, stopped 0, renewed late 0, answered late 0, renews told conflict 0; at 0: lapsed, stopped, renewed late, answered late, renews told conflict
-sweep derive: seeds 1..1000, 1000 green, 0 red, 0 not run; 909.5 ms a seed (provisional)
-  reach: a 502, b 2028, c 9147, d 1377, e 7165, f 1144, g 0, h 0, i 0; at 0: g, h, i
-  client reach: a 112, b 112, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 4600, ended 39, told lapsed 9
-  lease: lapsed 24, stopped 0, renewed late 0, answered late 24, renews told conflict 11; at 0: stopped, renewed late
-sweep crash: seeds 1..1000, 1000 green, 0 red, 0 not run; 974.7 ms a seed (provisional)
-  reach: a 855, b 873, c 7420, d 1700, e 6397, f 1556, g 0, h 0, i 0; at 0: g, h, i
-  client reach: a 115, b 115, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 6386, ended 35, told lapsed 11
-  lease: lapsed 35, stopped 0, renewed late 0, answered late 35, renews told conflict 5; at 0: stopped, renewed late
-  fresh: asked 115250, reached 27616, not 80722, another life's 0; at 0: another life's
-sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 954.8 ms a seed (provisional)
-  reach: a 861, b 37492, c 13199, d 3695, e 42008, f 2158, g 0, h 0, i 0; at 0: g, h, i
+sweep derive: seeds 1..1000, 1000 green, 0 red, 0 not run; 793.7 ms a seed (provisional)
+  reach: a 506, b 2066, c 9170, d 1372, e 7175, f 1138, g 0, h 0, i 0; at 0: g, h, i
+  client reach: a 110, b 110, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 4577, ended 38, told lapsed 9
+  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 11; at 0: stopped, renewed late
+sweep crash: seeds 1..1000, 1000 green, 0 red, 0 not run; 693.7 ms a seed (provisional)
+  reach: a 848, b 837, c 7425, d 1690, e 6323, f 1547, g 0, h 0, i 0; at 0: g, h, i
+  client reach: a 117, b 117, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 6371, ended 32, told lapsed 15
+  lease: lapsed 38, stopped 0, renewed late 0, answered late 38, renews told conflict 5; at 0: stopped, renewed late
+  fresh: asked 115146, reached 27602, not 80655, another life's 0; at 0: another life's
+sweep two: seeds 1..1000, 1000 green, 0 red, 0 not run; 821.4 ms a seed (provisional)
+  reach: a 856, b 37325, c 13225, d 3682, e 41964, f 2151, g 0, h 0, i 0; at 0: g, h, i
   client reach: a 104, b 104, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 4900, ended 27, told lapsed 14
-  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 7; at 0: stopped, renewed late
-sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 1287.2 ms a seed (provisional)
-  client reach: a 121, b 121, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 4334, ended 18, told lapsed 6
-  lease: lapsed 15, stopped 0, renewed late 0, answered late 15, renews told conflict 11; at 0: stopped, renewed late
-sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 1330.1 ms a seed (provisional)
-  reach: a 93, b 236, c 25128, d 2336, e 3979, f 327, g 0, h 0, i 67065; at 0: g, h
-  client reach: a 108, b 108, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 5011, ended 135, told lapsed 19
-  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 13; at 0: stopped, renewed late
-sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 1431.0 ms a seed (provisional)
-  reach: a 536, b 2757, c 22791, d 4686, e 9541, f 1399, g 39, h 963, i 838
+  lapse: removed 4902, ended 26, told lapsed 14
+  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 6; at 0: stopped, renewed late
+sweep methods: seeds 1..1000, 1000 green, 0 red, 0 not run; 1241.3 ms a seed (provisional)
+  client reach: a 117, b 117, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 4296, ended 17, told lapsed 6
+  lease: lapsed 12, stopped 0, renewed late 0, answered late 12, renews told conflict 11; at 0: stopped, renewed late
+sweep behind: seeds 1..1000, 1000 green, 0 red, 0 not run; 1273.1 ms a seed (provisional)
+  reach: a 92, b 207, c 25085, d 2313, e 3920, f 321, g 0, h 0, i 66844; at 0: g, h
+  client reach: a 109, b 109, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 5025, ended 133, told lapsed 19
+  lease: lapsed 27, stopped 0, renewed late 0, answered late 27, renews told conflict 13; at 0: stopped, renewed late
+sweep cut: seeds 1..1000, 1000 green, 0 red, 0 not run; 1221.6 ms a seed (provisional)
+  reach: a 525, b 2805, c 22737, d 4681, e 9551, f 1392, g 44, h 951, i 817
   client reach: a 98, b 98, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 5320, ended 93, told lapsed 7
-  lease: lapsed 31, stopped 0, renewed late 0, answered late 31, renews told conflict 16; at 0: stopped, renewed late
-  fresh: asked 83806, reached 33177, not 47832, another life's 0; at 0: another life's
-sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 1079.6 ms a seed (provisional)
-  reach: a 713, b 361, c 2010, d 2763, e 4658, f 1436, g 0, h 997, i 0; at 0: g, i
-  client reach: a 102, b 102, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 6850, ended 67, told lapsed 10
-  lease: lapsed 30, stopped 0, renewed late 0, answered late 30, renews told conflict 15; at 0: stopped, renewed late
-sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 492.8 ms a seed (provisional)
-  client reach: a 137, b 137, c 413, d 473, e 0; at 0: e
-  lapse: removed 4125, ended 21, told lapsed 6
-  lease: lapsed 23, stopped 0, renewed late 0, answered late 23, renews told conflict 8; at 0: stopped, renewed late
-sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 483.2 ms a seed (provisional)
-  client reach: a 132, b 132, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 5501, ended 25, told lapsed 16
-  lease: lapsed 28, stopped 0, renewed late 0, answered late 28, renews told conflict 4; at 0: stopped, renewed late
-  fresh: asked 114710, reached 28010, not 79801, another life's 0; at 0: another life's
-sweep lapse: seeds 1..1000, 1000 green, 0 red, 0 not run; 565.2 ms a seed (provisional)
-  client reach: a 67, b 67, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 6869, ended 1869, told lapsed 3464
-  lease: lapsed 1019, stopped 1000, renewed late 0, answered late 19, renews told conflict 930; at 0: renewed late
-sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 560.0 ms a seed (provisional)
-  client reach: a 86, b 86, c 0, d 0, e 0; at 0: c, d, e
-  lapse: removed 3779, ended 19, told lapsed 7
-  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 9; at 0: stopped, renewed late
-  outputs: captures 201114, states compared across servers 108439, takes told 179838, kind 8 items 0; at 0: kind 8 items
+  lapse: removed 5346, ended 101, told lapsed 6
+  lease: lapsed 33, stopped 0, renewed late 0, answered late 33, renews told conflict 18; at 0: stopped, renewed late
+  fresh: asked 83626, reached 33039, not 47767, another life's 0; at 0: another life's
+sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 834.5 ms a seed (provisional)
+  reach: a 718, b 387, c 2023, d 2772, e 4673, f 1447, g 0, h 998, i 0; at 0: g, i
+  client reach: a 101, b 101, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 6805, ended 58, told lapsed 7
+  lease: lapsed 30, stopped 0, renewed late 0, answered late 30, renews told conflict 14; at 0: stopped, renewed late
+sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 384.6 ms a seed (provisional)
+  client reach: a 132, b 132, c 416, d 475, e 0; at 0: e
+  lapse: removed 4082, ended 22, told lapsed 4
+  lease: lapsed 22, stopped 0, renewed late 0, answered late 22, renews told conflict 8; at 0: stopped, renewed late
+sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 467.6 ms a seed (provisional)
+  client reach: a 130, b 130, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 5452, ended 27, told lapsed 16
+  lease: lapsed 28, stopped 0, renewed late 0, answered late 28, renews told conflict 3; at 0: stopped, renewed late
+  fresh: asked 114717, reached 27941, not 79872, another life's 0; at 0: another life's
+sweep lapse: seeds 1..1000, 1000 green, 0 red, 0 not run; 523.5 ms a seed (provisional)
+  client reach: a 69, b 69, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 6872, ended 1877, told lapsed 3395
+  lease: lapsed 1019, stopped 1000, renewed late 0, answered late 19, renews told conflict 937; at 0: renewed late
+sweep text-key: seeds 1..1000, 1000 green, 0 red, 0 not run; 607.4 ms a seed (provisional)
+  client reach: a 87, b 87, c 0, d 0, e 0; at 0: c, d, e
+  lapse: removed 3733, ended 17, told lapsed 10
+  lease: lapsed 26, stopped 0, renewed late 0, answered late 26, renews told conflict 10; at 0: stopped, renewed late
+  outputs: captures 200914, states compared across servers 108270, takes told 179600, kind 8 items 0; at 0: kind 8 items
 ok sweep: 13 configurations, 13000 seeds green
