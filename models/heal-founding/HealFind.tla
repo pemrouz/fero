@@ -408,6 +408,10 @@ NotRefound == ~(clink # 0 /\ Live(clink) /\ moves > 0 /\ clink \notin Copies0)
 NotConn == ~(clink # 0 /\ Live(clink) /\ \A d \in Dirs : ~DirUp(d))
 \* Found while a stale entry of another project or resource is listed.
 NotPastForeign == ~(clink # 0 /\ Live(clink) /\ \E d \in Dirs : xs[d] \cap {11, 12} # {})
-\* The client refused this name under another id while it held a link.
-NotPast13 == ~(clink # 0 /\ Live(clink) /\ a13 /\ \E d \in Dirs : 13 \in xs[d] /\ 13 \in cfail)
+\* The client learned the members again while it kept its link (an action
+\* check on the step).
+NotRelearned == [][~(clink # 0 /\ clink' = clink /\ cknown' # cknown)]_vars
+\* The client, holding the resource's id, checked this name under another id
+\* and refused it (an action check: the step itself is never taken).
+NotPast13 == [][~(cnext = 13 /\ cid = 1 /\ cnext' = 0 /\ clink' = 0)]_vars
 =============================================================================

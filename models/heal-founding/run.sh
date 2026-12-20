@@ -32,10 +32,10 @@ if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM="$MEM"
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFound.tla" \
     --cfg "$HERE/small.cfg" --cfg "$HERE/join.cfg" \
-    --out "$HERE/results/mutants-found" --limit 600 --resume || bad=1
+    --out "$HERE/results/mutants-found" --limit 600 || bad=1
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFind.tla" \
     --cfg "$HERE/find-small.cfg" --cfg "$HERE/find-steal.cfg" \
-    --out "$HERE/results/mutants-find" --limit 300 --resume || bad=1
+    --out "$HERE/results/mutants-find" --limit 300 || bad=1
   exit ${bad:-0}
 fi
 
@@ -48,9 +48,10 @@ reach-dropped:F:violated reach-done-big:F:violated
 aswritten-small:F:any aswritten-spread:F:any aswritten-pick:F:any
 aswritten-count:F:any aswritten-grow:F:any aswritten-big:F:any
 slot22-off:F:any slot22-on:F:any
-find-small:D:pass find-steal:D:pass find-big:D:pass
+find-small:D:pass find-steal:D:pass find-big:D:pass find-move:D:pass
 find-reach-found:D:violated find-reach-refound:D:violated find-reach-conn:D:violated
 find-reach-foreign:D:violated find-reach-13:D:violated find-reach-big:D:violated
+find-reach-relearn:D:violated
 find-first13:D:any"
 if [ $# -gt 0 ]; then
   PICK=""

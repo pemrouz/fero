@@ -587,13 +587,9 @@ NotThree == ~(\E g \in Groups : Cardinality(voters[g]) = 3 /\ Works(g))
 NotJoined == ~(\E m \in Box2 : \E g \in Groups : m \in voters[g])
 NotSpread == ~(AllUp /\ Done /\ \A g, h \in Groups : g # h => pref[g] # pref[h])
 NotRelisted == ~(AllUp /\ Done /\ cuts > 0 /\ crashes > 0)
-\* A group stepped back: one voter, a learner that is caught up and was a
-\* voter (it is the first voter of no other group and not the group's
-\* founder), and a placed machine gone.
-NotSteppedBack == ~(\E g \in Groups : /\ Cardinality(voters[g]) = 1 /\ Len(place[g]) = 3
-                                     /\ \E d \in Set(place[g]) : d \in gone
-                                     /\ \E m \in learners[g] : m \in caught[g] /\ crashes > 0 /\ chg > 0)
-\* A gone learner was dropped: a placed machine that is gone is in no config.
-NotDropped == ~(\E g \in Groups : \E d \in Set(place[g]) :
-                   d \in gone /\ d # rec[g].fv /\ d \notin voters[g] \cup learners[g])
+\* A group stepped back from two voters to one (growth.3): an action check on
+\* the step itself, since only a step back takes a voter away here.
+NotSteppedBack == [][~(\E g \in Groups : Cardinality(voters[g]) = 2 /\ Cardinality(voters'[g]) = 1)]_vars
+\* A learner left the config without being promoted (growth.4's drop).
+NotDropped == [][~(\E g \in Groups : \E m \in learners[g] : m \notin learners'[g] \cup voters'[g])]_vars
 =============================================================================
