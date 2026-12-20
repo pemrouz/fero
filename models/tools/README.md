@@ -51,7 +51,10 @@ The model's author puts these in the model. The tool reads nothing else.
 - `\* later: <slice>` at the end of a line: the sites that start on that
   line, and the comparisons on it, are **frame-dead**. This slice's frame
   never reaches them. Their mutants are listed but not run, and they
-  count at `<slice>`.
+  count at `<slice>`. The tag is not taken on trust: each such site is
+  dropped and run like the others, and the tag is accepted only if that
+  drop is equivalent on every bound. Otherwise the frame does reach the
+  site, and the last line starts `FAIL` and names the line.
 
 These are not sites: `v' = v` (it changes nothing), `UNCHANGED`, and a
 call of an action such as `/\ Go(1)` (the sites inside `Go` are its own).
@@ -131,7 +134,7 @@ nothing.
 | tlc-failed | Java or TLC stopped for its own reason: the JVM did not start, memory or stack ran out, a signal stopped it, or another exit code | counted, not caught |
 | survived | it held on every bound, and its graph is not the model's | counted, not caught |
 | equivalent | it held on every bound, and its graph is the model's on each | left out |
-| frame-dead | its line is tagged `later`; not run | left out, counted at its slice |
+| frame-dead | its line is tagged `later` (and the site's drop is equivalent); not run | left out, counted at its slice |
 
 When no bound catches a mutant, its class is the first of ill-formed,
 unbounded, timeout, tlc-failed that some bound gave. A mutant that does
@@ -222,7 +225,8 @@ mutants run:
 - the workers;
 - the rules the ablation found, and the sites that are not rules, with
   their class;
-- the `env` and `later` lines, and why each is there.
+- the `env` and `later` lines, and why each is there; each later site's
+  drop must be equivalent, and the reading gives that check.
 
 Then the mutants run, and the page adds the score under its reading. Do
 not change the marks, the bounds, the cap or the limit after the mutants
@@ -255,7 +259,9 @@ right:
   model's state count, so only the graph check tells it apart);
 - a swap that is caught (line 44);
 - a flip that is ill-formed (line 52, on the second bound);
-- an `env` line (36) and a `later:` line (63).
+- an `env` line (36) and a `later:` line (63). Line 63's drop survives,
+  so the frame does reach it: its tag is refused and the toy's run ends
+  `FAIL`, with its counts unchanged.
 
 The expected score is: rules 11, made 18, equivalent 1, frame-dead 2,
 caught 13 of 15 (86.7 %). The self test also checks the score's sums on
@@ -306,9 +312,14 @@ Each model's reading must repeat these, or say where it differs.
    the two apart.
 4. A flip or swap of a rule that is ill-formed, unbounded, times out or
    makes TLC fail stays in the denominator, not caught.
-5. Lines tagged `later` are not ablated now. Every mutant they would
-   have (drop, flips, swaps) is listed as frame-dead and counts in made
-   and in frame-dead. "Rules" counts this slice's rules only.
+5. A site on a line tagged `later` is dropped and run like the others,
+   and its tag is **accepted only if that drop is equivalent** on every
+   bound: then the frame never reaches it. Any other class (caught,
+   survived, ill-formed, unbounded, timeout, tlc-failed) refuses the tag,
+   and the last line starts `FAIL` and names the line. Every mutant a
+   later site would have (drop, flips, swaps) is listed as frame-dead,
+   not run, and counts in made and in frame-dead. "Rules" counts this
+   slice's rules only.
 6. A mutant runs on each bound until one catches it. An ill-formed,
    unbounded or timeout run on one bound does not stop the later bounds.
 7. Equivalence compares the first states, the states and the steps on

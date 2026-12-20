@@ -15,7 +15,8 @@ mutants. V5-62 fixes how they are counted for slice 2's models, by DEV-10
     states, the first states and the steps) equals the model's on every
     bound. The graphs come from TLC's `-dump dot`.
  4. A line tagged `\\* later: <slice>` holds a rule this slice's frame never
-    reaches: its mutants are listed apart and counted at that slice.
+    reaches: its mutants are listed apart and counted at that slice. The
+    tag is checked: the site's drop must be equivalent on every bound.
  5. The score: caught / (made - equivalent - frame-dead), against 85 %.
     A mutant TLC cannot evaluate, one that passes the state cap, and one
     that runs past the time limit stay in the denominator, not caught.
@@ -59,7 +60,9 @@ The marks (README.md says the same, with an example):
   \\* later: <slice>
       At the end of a line: the sites that start on it, and the comparisons
       on it, are frame-dead. Their mutants are listed, not run, and counted
-      at <slice>.
+      at <slice>. Each such site is still dropped and run, and the tag is
+      accepted only if that drop is equivalent on every bound (the frame
+      never reaches it); else the last line is FAIL and names the line.
   Not sites: `v' = v` (it changes nothing), UNCHANGED, and a call of an
   action (`/\\ Go(1)`); the sites inside the action it calls are its own.
 Comparisons are flipped only inside a site's text. Swaps are made only
@@ -962,16 +965,26 @@ def go(args, full):
     for s in model.sites:
         rec = {k: s[k] for k in ('id', 'kind', 'line', 'text', 'tag', 'slice')}
         sites.append(rec)
-        if s['tag'] != 'live':
+        if s['tag'] == 'env':
             continue
+        # A later site is dropped too: its tag says the frame never reaches
+        # it, which holds only if its drop is equivalent on every bound.
         prev = done_sites.get(s['id'])
-        if prev and prev['text'] == s['text']:
+        if prev and prev['text'] == s['text'] and prev['tag'] == s['tag']:
             rec['ablation'] = prev['ablation']
         else:
             m = model.mutants_of(s)[0]
             rec['ablation'] = strip_runs(judge(tlc, model, base, m))
             save(jpath, data)
         a = rec['ablation']
+        if s['tag'] == 'later':
+            rec['rule'] = False
+            rec['tag_ok'] = a['cls'] == 'equivalent'
+            say(f"{s['id']} {s['kind']} line {s['line']}: later ({s['slice']}), "
+                + ('tag accepted: its drop is equivalent' if rec['tag_ok']
+                   else f"TAG REFUSED: its drop is {a['cls']}" + (f" ({a['by']})" if a.get('by') else ''))
+                + f" -- {s['text']}")
+            continue
         rec['rule'] = a['cls'] == 'caught'
         say(f"{s['id']} {s['kind']} line {s['line']}: "
             + (f"rule ({a['by']})" if rec['rule'] else f"not a rule: {a['cls']}") + f" -- {s['text']}")
@@ -987,6 +1000,11 @@ def go(args, full):
         problems.append('ablation unfinished: '
                         + ', '.join(f"line {s['line']} ({s['ablation']['cls']})" for s in unfinished)
                         + '; run them again with more time or memory')
+    refused = [s for s in sites if s['tag'] == 'later' and not s['tag_ok']]
+    if refused:
+        problems.append('later tag refused: ' + ', '.join(
+            f"line {s['line']} (drop: {s['ablation']['cls']}"
+            + (f" by {s['ablation']['by']}" if s['ablation'].get('by') else '') + ')' for s in refused))
     data['problems'] = problems
     if not full:
         write_md(out, data, model, None)
@@ -1127,7 +1145,8 @@ def write_md(out, data, model, sc):
         if s['tag'] == 'env':
             res, h = 'env: not mutated', ''
         elif s['tag'] == 'later':
-            res, h = f"later: {s['slice']}", 'not run now'
+            res = f"later: {s['slice']}; tag " + ('accepted' if s['tag_ok'] else '**refused**')
+            h = f"drop {s['ablation']['cls']}: {how(s['ablation'])}"
         else:
             a = s['ablation']
             res = '**rule**' if s.get('rule') else a['cls']
