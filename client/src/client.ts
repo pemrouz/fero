@@ -140,11 +140,6 @@ export interface ClientOptions {
    */
   line?: boolean
   /**
-   * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
-   * renews every third of it (2.19 pick 4). 10,000 by default (API 9).
-   */
-  sessionMs?: number
-  /**
    * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. On the
    * line, off unless true: a server life's client asks for one (the server page's 2.12, S5b's
    * pick 11); a client of its own for a call's replay does not.
@@ -252,7 +247,7 @@ export class Client {
     this.#lineWait = opts.lineWait ?? 0
     if (!(this.#lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
-    this.#lease = lease ? new Lease(opts.sessionMs ?? SESSION_MS) : null
+    this.#lease = lease ? new Lease(this.sessionMs()) : null
     if (opts.line === true) {
       const link = new Link(this.#nextLink++, LINE, this.project, false)
       link.state = 'up'
@@ -261,6 +256,14 @@ export class Client {
       this.#line = link
     }
   }
+
+  /**
+   * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
+   * renews every third of it (2.19 pick 4). 10,000 ms (API 9), the span a server ends a lease at.
+   * No option names it (V5-61; 2.19 pick 13): the world's clients and the tests' take a shorter
+   * span from a subclass that overrides this, as a seed that runs 2 s of world time needs.
+   */
+  protected sessionMs(): number { return SESSION_MS }
 
   /** The client's time: its last tick's. */
   get now(): number { return this.#now }

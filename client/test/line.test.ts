@@ -10,7 +10,7 @@ import { type Answer } from '../src/codec/answer.ts'
 import { NO_LEADER, RETRY, UNKNOWN } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { putHello } from '../src/codec/link.ts'
-import { Script, answerBytes, frameOf, keyIn, layout, opened } from './script.ts'
+import { Script, answerBytes, frameOf, keyIn, layout, opened, spanned } from './script.ts'
 
 /** The ASKs of a drain's frames, each with its link and the verbs of its frame's messages. */
 const drained = (c: Client): { asks: { link: number, ask: Ask }[], verbs: number[], dials: number, closes: number } => {
@@ -149,7 +149,7 @@ test('a HELLO on the line is a fault of the line link, though it names the proje
 
 test('the line client holds a lease only when asked, and says when its next renew is due (server DESIGN 2.12, S5b pick 11)', () => {
   for (const lease of [false, true]) {
-    const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, sessionMs: 1_500, ...(lease ? { lease } : {}) })
+    const c = new (spanned(1_500))({ project: 'shop', wake: () => {}, line: true, now: 0, ...(lease ? { lease } : {}) })
     c.hold(c.resource('orders', ['line']))
     const first = drained(c)
     const link = (first.asks[0] as { link: number }).link

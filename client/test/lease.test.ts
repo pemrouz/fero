@@ -5,7 +5,7 @@
 // `client-sessions.5`'s client half each turn a row red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SESSIONS } from '../src/client.ts'
+import { Client, SESSIONS } from '../src/client.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { SESSION_MS, leaseKey } from '../src/lease.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -267,6 +267,15 @@ test('a destroy stops the lease and ends a renew out; the next first open regist
 test('session.ms is a whole number of at least 3 (C7\'s review)', () => {
   for (const sessionMs of [0, 2, 2.5, Number.NaN, -3]) assert.throws(() => new Script({ lease: true, sessionMs }), RangeError)
   assert.doesNotThrow(() => new Script({ lease: true, sessionMs: 3 }))
+})
+
+test('session.ms is no option of the client (V5-61): the type refuses it and the running code ignores it', () => {
+  // A span the lease refuses (below 3) is not read: the client is made, and its lease is API 9's.
+  assert.doesNotThrow(() => {
+    // @ts-expect-error the options have no `sessionMs`
+    const c = new Client({ project: 'shop', wake: () => {}, now: 0, lease: true, sessionMs: 2 })
+    c.resource('orders', ['a'])
+  })
 })
 
 test('the lease is off on the line and when asked (2.19 picks 8, 13): no write to #sessions', async () => {

@@ -551,9 +551,8 @@ export class Runner {
     if (this.#o.clients !== 'typescript') return
     const endpoint = await import('./endpoint.ts')
     this.#endpointClass = endpoint.Endpoint
-    const { Client } = await import('../client/src/client.ts')
     // A server life's client renews its lease as the world's clients do (S5b's pick 11).
-    this.#makeClient = (o) => new Client({ sessionMs: endpoint.SESSION_MS, ...o, project: PROJECT })
+    this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT })
     this.#sessionMs = endpoint.SESSION_MS
     // S6's pick 2: the backing, which loads `data`, only with the TypeScript clients.
     this.#lifeData = (await import('../server/backing.ts')).lifeData

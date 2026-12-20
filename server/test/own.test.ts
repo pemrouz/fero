@@ -11,12 +11,14 @@ import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
 import { ANSWERS, LEADERSHIP, OPENED } from '../items.ts'
 import { type Own, type Script, answer, answerItem, leadership, opened, scripted, settle, take } from './stub.ts'
-import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
 import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/error.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import { layout } from '../../client/test/script.ts'
+import { layout, spanned } from '../../client/test/script.ts'
+
+/** The step object with `session.ms` 1,500, as the world's clients have it (no option names it since V5-61). */
+const ShortClient = spanned(1_500)
 
 /**
  * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
@@ -27,7 +29,7 @@ const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = t
   const m = new Main({
     founding: { voters: 3 },
     print: () => {},
-    ...(client ? { client: (o) => new Client({ ...o, project: 'shop', sessionMs: 1_500, lineWait, ...(lease ? {} : { lease: false }) }) } : {}),
+    ...(client ? { client: (o) => new ShortClient({ ...o, project: 'shop', lineWait, ...(lease ? {} : { lease: false }) }) } : {}),
   })
   useMain(m)
   try {

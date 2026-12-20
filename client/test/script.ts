@@ -112,8 +112,13 @@ export interface ScriptOptions {
    * rows before C7 see the asks they saw; C7's rows ask for it.
    */
   lease?: boolean
-  /** The client's `session.ms`. */
+  /** The client's `session.ms`, given by a subclass of the step object, as no option names it (V5-61). */
   sessionMs?: number
+}
+
+/** The step object with a span of its own for `session.ms`, as the world's clients and the tests' have it. */
+export const spanned = (sessionMs: number | undefined): typeof Client => class extends Client {
+  protected override sessionMs(): number { return sessionMs ?? super.sessionMs() }
 }
 
 export class Script {
@@ -163,7 +168,7 @@ export class Script {
 
   constructor(opts: ScriptOptions = {}) {
     this.#serverProject = opts.serverProject ?? PROJECT
-    this.client = new Client({
+    this.client = new (spanned(opts.sessionMs))({
       project: opts.project ?? PROJECT,
       wake: () => {
         this.#woken = true
@@ -180,7 +185,6 @@ export class Script {
       print: (_where, e) => { this.printed.push(e) },
       now: 0,
       lease: opts.lease === true,
-      ...(opts.sessionMs === undefined ? {} : { sessionMs: opts.sessionMs }),
     })
   }
 

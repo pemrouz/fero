@@ -24,6 +24,15 @@ import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type
 export const SESSION_MS = 1_500
 
 /**
+ * The world's client. A seed runs about 2 s of world time, under the default's renew span of 3.3 s, so a
+ * shorter `session.ms` has each client renew its lease a few times a seed (client DESIGN 2.19 pick 10).
+ * No option names it (V5-61, 2.19 pick 13): the span comes from this subclass.
+ */
+export class WorldClient extends Client {
+  protected override sessionMs(): number { return SESSION_MS }
+}
+
+/**
  * The `lapse` configuration's stop (server DESIGN 2.12, S5b's pick 12): client 0 takes no tick and
  * no delivery for `session.ms`, the world's election timeout of 10 ms and 200 ms more, so its lease
  * lapses while it is stopped. It stops at the first of its steps at or past a tick drawn in [20,
@@ -98,15 +107,12 @@ export class Endpoint {
     const draw = new Draw(mix(own))
     setCurrent(this)
     try {
-      this.client = new Client({
+      this.client = new WorldClient({
         project: PROJECT,
         wake: () => { this.#woken = true },
         fault: (link, e) => { this.fault ??= `monitor: frames: client ${this.at} link ${link}: ${textOf(e)}` },
         now,
         print: (where, e) => { this.fault ??= `client ${this.at}: app code threw (${where}): ${textOf(e)}` },
-        // A seed runs about 2 s of world time, under the default's renew span of 3.3 s: a shorter
-        // `session.ms` has each client renew its lease a few times a seed (client DESIGN 2.19 pick 10).
-        sessionMs: SESSION_MS,
       })
     } finally {
       setCurrent(null)
