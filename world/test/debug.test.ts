@@ -14,6 +14,7 @@ import { type SeedTrace, events, writeTrace } from '../tape.ts'
 import { type Trace, ZERO, follow, isDone } from '../view.ts'
 import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
 import { versionText } from '../../client/src/codec/version.ts'
+import { worldOn } from '../../client/src/world.ts'
 import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
@@ -272,6 +273,8 @@ test('calls: each method call of methods seed 1 replays alone the same; a real r
   const calls = await replayCallsOf(o)
   assert.ok(calls.length >= 1)
   for (const c of calls) assert.equal(c.differs, null, `${c.server}/${c.life}/${c.link}:${c.ask}`)
+  // The replay's own world is taken away at its end, so a world can run after it in the same process.
+  assert.equal(worldOn(), false)
   assert.match(noCalls({ ...o, world: null }) ?? '', /^a real run's calls are not replayed yet/)
   // The command on a real run's folder says so and ends 2.
   const real = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-real-'))

@@ -450,9 +450,11 @@ export const noCalls = (o: Opened): string | null => {
 export const replayCallsOf = async (o: Opened): Promise<CallOne[]> => {
   const why = noCalls(o)
   if (why !== null || o.world === null) throw new Error(`debug: ${why}`)
-  const { install, worldOn } = await import('../client/src/world.ts')
+  const { install, uninstall, worldOn } = await import('../client/src/world.ts')
   let bytes: ((into: Uint8Array) => void) | null = null
-  if (!worldOn()) {
+  // A world of its own for the replay's clients, taken away again at the end.
+  const mine = !worldOn()
+  if (mine) {
     install({
       now: () => 0,
       fill: (into) => {
@@ -472,7 +474,11 @@ export const replayCallsOf = async (o: Opened): Promise<CallOne[]> => {
   }
   const { Client } = await import('../client/src/client.ts')
   const { PROJECT } = await import('./wasm.ts')
-  return replayEachCall({ sim: o.world.sim, draws, tables: worldTables, makeClient: (opts) => new Client({ ...opts, project: PROJECT }) }, o.world.trace)
+  try {
+    return await replayEachCall({ sim: o.world.sim, draws, tables: worldTables, makeClient: (opts) => new Client({ ...opts, project: PROJECT }) }, o.world.trace)
+  } finally {
+    if (mine) uninstall()
+  }
 }
 
 /** One call's line. */
