@@ -9,15 +9,21 @@
 //! pins' runner reads: `pictured`, a line a second from the first delivery
 //! with the server's CPU ticks, and the last line's counts; and server 2's
 //! `flow` line, at most one part a batch.
+//!
+//! `an_end_before_the_picture_ends_the_watcher`: a stand-in server that
+//! answers the first frame with an `END` (`backpressure`) and closes. The
+//! watcher must say `cut` and end, status 1, not wait for the picture for
+//! ever (5.5, "The rows on the addon", the pictures).
 
 mod common;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::io::load::{self, watch, Load};
 use common::bare::{ports, until, Proc, NAME, PROJECT};
@@ -134,4 +140,50 @@ fn a_follower_serves_every_write_to_every_subscriber_once() {
     let n: Vec<u64> = out2[f].split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
     assert_eq!(n.len(), 3, "{}", out2[f]);
     assert!(n[1] > 0 && n[1] <= n[0], "parts no more than batches: {}", out2[f]);
+}
+
+#[test]
+fn an_end_before_the_picture_ends_the_watcher() {
+    let l = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let addr = l.local_addr().expect("its address").to_string();
+    let server = thread::spawn(move || {
+        let (mut s, _) = l.accept().expect("the watcher's link");
+        // Its `HELLO` and two `SUB`s, in one frame.
+        let mut buf = [0u8; 4096];
+        let _ = s.read(&mut buf);
+        let mut f = Vec::new();
+        wire::frame::begin(&mut f);
+        wire::flow::put_end(&mut f, 1, wire::flow::BACKPRESSURE, None, None).expect("an END");
+        wire::frame::seal(&mut f, wire::frame::VERSION, &[]).expect("sealed");
+        s.write_all(&f).expect("written");
+    });
+    let mut child = Command::new(LOAD)
+        .args([addr.as_str(), "1", "--watch", "1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("load runs");
+    let end = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(st) = child.try_wait().expect("its status") {
+            break Some(st);
+        }
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    server.join().expect("the stand-in server");
+    let mut out = String::new();
+    let _ = child.stdout.take().expect("its output").read_to_string(&mut out);
+    let mut err = String::new();
+    let _ = child.stderr.take().expect("its errors").read_to_string(&mut err);
+    let status =
+        status.unwrap_or_else(|| panic!("the watcher still waits 10 s after the END; out {out:?}, err {err:?}"));
+    assert_eq!(status.code(), Some(1), "out {out:?}, err {err:?}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, ["cut", "delivered 0 ended 1 rows 0"], "err {err:?}");
+    assert!(err.contains("END of sub 1 code 72"), "err {err:?}");
 }

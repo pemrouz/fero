@@ -346,6 +346,19 @@ ADDON_ROWS = (
 ADDON_KEEP = re.compile(r'^(p4-real [a-z]+:|kernel-step [a-z]+:|line [a-z]+:|line:|reads:|fill:|FAIL|short:|commit |toolchain |p4-real [a-z]+ run \d+: (the window a changed row|answered|stop)|kernel-step [a-z]+ run \d+: (pass |pictures|answered|stop))', re.M)
 
 
+def dials(d, warn):
+    """The dials' runs (5.5, "The dials: the picks"): each dial's judge, as it wrote it; nothing if the step has not run."""
+    got = [(x, read(os.path.join(d, x + '.txt'))) for x in ('threads', 'ready')]
+    if not any(t for _, t in got):
+        return []
+    out = ['## The dials, in turn (after part 2)', warn,
+           '`perf/dials/judge.py`\'s plan: each value of a dial in turn, three rounds, each run a server pin on fresh servers after the full idle check; a value replaces the code\'s only by the page\'s rule, judged here.', '']
+    for x, t in got:
+        out += ['### ' + ('The link threads' if x == 'threads' else 'The most bytes a Ready hands out'), '',
+                '```', (t or '(not run)').strip(), '```', '']
+    return out
+
+
 def addon(d):
     """The rows on the addon (5.5, "The rows on the addon"): each row's reading lines, as its run wrote them."""
     out = []
@@ -423,7 +436,9 @@ def main(d):
             out.append('| %s | %s µs | %s µs | %s µs | %s |' % (r.get('run'), sl.get('p50_us', '-'), sl.get('p99_us', '-'), sl.get('p999_us', '-'), r.get('iops', '-')))
         out.append('')
 
-    out += ['## P4 again', warn, 'The probe\'s own verdict (`probes/p4-perf/best/judge.mjs`), as its sheet wrote it before its runs.', '',
+    # The probes print a fixed line naming the cloud box (V5-41); the sheet says where it really ran.
+    fixed = '' if cloud else ' Its last line, "provisional timing, cloud box", is the probe\'s fixed wording: this table was timed on the laptop.'
+    out += ['## P4 again', warn, 'The probe\'s own verdict (`probes/p4-perf/best/judge.mjs`), as its sheet wrote it before its runs.' + fixed, '',
             '```', (read(os.path.join(d, 'p4', 'results', 'verdict.txt')) or '(not run)').strip(), '```', '']
 
     for name, title in (('redis', 'Redis 7.0.15, memtier 2.5.2 (E-09a2)'), ('nats', 'NATS 2.10.22 (E-09b)'),
@@ -447,7 +462,7 @@ def main(d):
         out += ['## PK1 to PK6, the kernel against best (part 2)', warn,
                 'Six runs of `perf/kernel-vs-best/run.sh`, as built and with link-time optimisation in turn. Each number is the line\'s median, in the unit of its bar (ns, or the kernel over best); "(over)" marks a run where it went over its bar, and each middle says whether it holds its bar. PK1 and PK2 are read before the kernel\'s cuts, so recorded (owed by 1b\'s end); PK3 to PK6 judged on the middle of three.', '']
         out += pk(os.path.join(d, 'pk'))
-        out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).', '',
+        out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).' + ('' if cloud else ' Its "Provisional" line, naming a cloud box, is the probe\'s fixed wording: this was timed on the laptop.'), '',
                 re.sub(r'^(#+) ', lambda m: '#' * (len(m.group(1)) + 2) + ' ',
                        (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), flags=re.M), '']
         out += ['## The server pins (part 2)', warn,
@@ -462,6 +477,7 @@ def main(d):
         out += addon(os.path.join(d, 'addon'))
         out += ['## TLS both ways (part 2)', warn]
         out += tls(os.path.join(d, 'pins'))
+        out += dials(os.path.join(d, 'dials'), warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

@@ -1,0 +1,26 @@
+The dials' runs on the cloud box (spec/SHELL.md 5.5, "The dials: the picks"), provisional (V5-41).
+commit 6b0776ed; rustc 1.97.0 (2d8144b78 2026-07-07); 4 processors; 2026-12-20, 18:16 to 18:27 UTC, under the box's timing lock
+sh perf/dials/run.sh threads, then sh perf/dials/run.sh ready; each run perf/pins/run.sh <pin> on fresh servers
+every run: blocks 0, pauses 0/0/0/0, tape lost 0 on all three servers; every PERF-09 run: 64 of 64 sessions, none held below its window
+
+dial threads; the code's value 2; 3 rounds; rows perf09 perf11
+perf09, writes a second at server 1:
+  2 (the code's): 171320 172160 170950; median 171320
+  1: 160326 167782 170259; median 167782
+  4: 158585 176768 168311; median 168311
+perf11, deliveries a core-second at server 2:
+  2 (the code's): 1102766 1119212 1111212; median 1111212
+  1: 1121856 1106339 1096899; median 1106339
+  4: 1292488 1265800 1263866; median 1265800
+threads=1 does not pass
+threads=4 does not pass
+verdict: threads stays 2
+
+dial ready; the code's value 65536; 3 rounds; rows perf09
+perf09, writes a second at server 1:
+  65536 (the code's): 176000 182079 190131; median 182079
+  16384: 183084 184761 197017; median 184761
+  1048576: 175168 181004 173132; median 175168
+ready=16384 does not pass
+ready=1048576 does not pass
+verdict: ready stays 65536

@@ -33,7 +33,10 @@
 //! <ticks>` after it when `--cpu <pid>` names a process: its user and
 //! system time in clock ticks, read just after the count. It ends
 //! `seconds` after the first delivery and prints `delivered <n> ended <k>
-//! rows <n>`; it exits 1 if a link broke.
+//! rows <n>`; it exits 1 if a link broke. An `END` before every picture
+//! is whole, or before the first delivery, makes it print `cut` and end at
+//! once, status 1, as no picture or delivery may follow it (5.5, "The rows
+//! on the addon", the pictures).
 //!
 //! `--tls <dir>`, only in a build with the test feature `tls-timing`
 //! (spec/SHELL.md 2.11, "`tls-timing`: the picks"): each link, the
@@ -144,6 +147,9 @@ mod linux {
         });
         let links = u64::try_from(named.watch).unwrap_or(u64::MAX);
         let broken = || w.broken.load(Ordering::Acquire) > 0;
+        // An `END` before the pictures are whole or before the first
+        // delivery: the waits below would never end.
+        let cut = || w.ended.load(Ordering::Acquire) > 0;
         let quit = |code: i32| -> ! {
             say(&format!(
                 "delivered {} ended {} rows {}",
@@ -157,11 +163,19 @@ mod linux {
             if broken() {
                 quit(1);
             }
+            if cut() {
+                say("cut");
+                quit(1);
+            }
             thread::park_timeout(Duration::from_millis(1));
         }
         say("pictured");
         while w.first.load(Ordering::Acquire) == 0 {
             if broken() {
+                quit(1);
+            }
+            if cut() {
+                say("cut");
                 quit(1);
             }
             thread::park_timeout(Duration::from_millis(1));
