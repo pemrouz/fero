@@ -11,7 +11,7 @@ It adds no rule, no byte shape, no budget and no product code. It reads tapes an
 - **a real run's trace**: a folder `io`'s example `trace` writes (`s<k>/<E>.tape`, `.sent`, `.lines`, `.gap`).
 - **a real run's dirs**, with `--dirs <dir>... [--out <folder>]`: it runs `io`'s example `trace` on the dirs first, into `--out` or a fresh folder of the system's temporary folder, then opens that. This needs the Rust toolchain; the other two need only Node.
 
-The tool lives in `world/`, beside the viewer, until slice 7 gives the product its command line (OPS-14). The command's name there, and any words a user sees in it, are settled then, with the owner.
+The tool lives in `world/`, beside the viewer, as test code that builders use now. Slice 4's own page places its shipped form (in the package, with a real dir's lives replayed by the WASM build, and calls replayed as a tree); this first cut's parts move there. The command's name, and any words a user sees in it, are settled with the owner then.
 
 ## 2. The log: every write by its log position
 
@@ -26,18 +26,18 @@ The tool lives in `world/`, beside the viewer, until slice 7 gives the product i
 - `<what>` is `write` for a change record, `mark` for a deriver's bare mark, `refused <code>` for an outcome record, `skipped` for a record the reader steps over.
 - `<key>` is the resource's name and the row's key, then its field path, as `orders/o12` or `totals/p4.sum`.
 - `<who>` is who asked: in a world, `client <c>` (the history ties its stream to its endpoint) or `server <k>` for an own write; in a real run, `server <k> life <E> link <n>` (the link its first copy came on) or `server <k>`. A deriver's marked write reads `deriver on server <k>`.
-- `<outcome>` is the answer to the write's latest copy: `done`, another code by name, `no answer`, or `answer lost with a tape's end` (section 4).
+- `<outcome>` is the answer to the write's latest copy: `done`, another code by name, `no answer`, or `answer lost with a tape's end` (section 4). *(changed in the build)* With no answer on any tape but a history line, the history's end, as `done (its history)`; and a write whose seal a tape's end lost (section 4) but whose answer is found reads `done; its seal lost with a tape's end`, so the log shows where to look.
 
 After the log, a second part, **not in the log**: each write whose copies arrived but that no copy applied, with its latest answer. So every write the trace holds is listed once, in the log or after it.
 
-**Search.** Each word given to `list` keeps a line when the word is part of its key, or is its version (`v11` or `11`), its position (`<slot>:<seq>`), its attempt (`<slot>/<number>`), or its log place (`<resource>/<group>:<index>`). Several words must all match.
+**Search.** Each word given to `list` keeps a line when the word is part of its key, or is its version (`v11` or `11`), its position (`<slot>:<seq>`), its attempt (`<slot>/<number>`), or its log place (`<resource>/<group>:<index>`). Several words must all match. *(changed in the build)* A word may also be part of its outcome, so `list lost` finds section 4's writes.
 
 ## 3. One write, hop by hop
 
 `show <ref>` prints one write's hops. `<ref>` is a line's `#<n>`, a log place `<resource>/<group>:<index>[.<k>]` (with no `.<k>`, the place's first write), or a position `<slot>:<seq>`, written `<resource>@<slot>:<seq>` when two resources share it.
 
 The hops are the viewer's (RECORDER 2.10), in a new order (sketch ask 4): **by identity and cause, never by time across servers**.
-1. Each direct copy of the ask (on a client's link, or a hand-in), by copy number; after each, its forwards. Within one server life, by input number.
+1. Each direct copy of the ask (on a client's link, or a hand-in), by copy number; after each, its forwards. Within one server life, by input number. *(changed in the build)* A forward's direct copy is the one of its copy number on the server at the other end of its link, named by that link's `HELLO` (its member id: server k's is the id every other server's `HELLO`s name and k's never do), in the life of that server that ran at the forward's time (a server's lives never overlap). Copy number alone is not enough: several writers can share one identity (the first example runs a deriver on each server under one name, and each writes the same records), and a server started again writes some again. A forward whose sender is not found stands alone, after the direct copies, with no cause.
 2. The batch sealed, on the sealing life.
 3. The leader's own entry (its disk).
 4. Each copy's commit and fold: the sealing server first, then the others by server number; a later life's apply again is counted, not printed.
