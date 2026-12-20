@@ -12,13 +12,13 @@ import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { ENDED, type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { BACKPRESSURE, ENDED, RETRY as END_RETRY, type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
-import { Watch, callKey, rowBytes } from '../watch.ts'
+import { Watch, awayOf, callKey, rowBytes } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -884,4 +884,36 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: pressed }), 'M-move', /sub 3 went back to a, which ended sub 1 with END backpressure, while 2 member\(s\) were not left/)
+})
+
+test('awayOf: the last SUB covering a row, sent away by a lost link or by END retry or backpressure, is away until the next one goes', () => {
+  const w = new Watch(PROCESS, () => 0)
+  assert.equal(awayOf(w, 'p3'), false, 'no SUB yet')
+  w.sent(1, frame(sub(1, 0), sub(2, 1)))
+  assert.equal(awayOf(w, 'p3'), false, 'the whole live')
+  w.down(1)
+  assert.equal(awayOf(w, 'p3'), true, 'the whole\'s link lost')
+  w.sent(2, frame(sub(1, 0)))
+  assert.equal(awayOf(w, 'p3'), false, 'the whole of group 0 sent again')
+  // The other group's whole, and another row's own link, do not cover `p3`.
+  w.sent(2, frame(sub(2, 1)))
+  w.handed(2, frame(end(2, END_RETRY)))
+  assert.equal(awayOf(w, 'p3'), false, 'group 1 sent away')
+  w.sent(3, frame(part(1, 'p4')))
+  w.down(3)
+  assert.equal(awayOf(w, 'p3'), false, 'row p4 lost')
+  // The row's own link: sent away by END retry or backpressure, not by another END or the client's own.
+  w.sent(2, frame(part(3, 'p3')))
+  assert.equal(awayOf(w, 'p3'), false, 'the row link live')
+  w.handed(2, frame(end(3, END_RETRY)))
+  assert.equal(awayOf(w, 'p3'), true, 'END retry')
+  w.sent(2, frame(part(4, 'p3')))
+  w.handed(2, frame(end(4, BACKPRESSURE)))
+  assert.equal(awayOf(w, 'p3'), true, 'END backpressure')
+  w.sent(2, frame(part(5, 'p3')))
+  w.handed(2, frame(end(5, ENDED)))
+  assert.equal(awayOf(w, 'p3'), false, 'END ended stops it for good')
+  w.sent(2, frame(part(6, 'p3')))
+  w.sent(2, frame(end(6, ENDED)))
+  assert.equal(awayOf(w, 'p3'), false, 'the client ended it')
 })

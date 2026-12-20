@@ -49,7 +49,7 @@ const DOES: Record<ConfigName, string> = {
   behind: '`derive` with `flow`\'s ring at 8 KiB. Each life of server 0 stops its deriver after 4 records, writes 64 rows past the ring, and starts it again, so it must read the log below the ring.',
   cut: '`behind`, but the world also cuts the old part of `orders`\' log before the deriver starts again, and a second deriver runs on server 1.',
   'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
-  churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture.',
+  churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, so a client away a while takes a fresh picture. Once a seed, row `p3` is removed while client 0 is away from it and is not written again.',
   still: 'Three servers and one client, on `orders` alone, and no chaos at all. The client makes 10,000 whole-row sets, one a tick, over 100 rows; the recorder\'s byte and event pins are counted on it.',
   disk: '`base`, but a step\'s rows, written at once, are made durable by a flush that takes one of E-01\'s measured times, not one tick, and crashes are three times as likely, so a crash often loses rows written and not yet flushed.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',

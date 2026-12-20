@@ -34,7 +34,9 @@
 // And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
 // whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4); since C9c
 // (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1 ends its
-// row link and makes it again now and then.
+// row link and makes it again now and then. And since slice 1's end (its 2.21, "`subscribe.11`'s case,
+// drawn by design"; V5-61 item 4), row `p3` is taken away once while client 0's hold of it is
+// away (`TakeAway`): from then no app writes it, and client 1 removes it.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -63,6 +65,23 @@ export class Draw {
   }
   /** True `perMille` times in 1,000. */
   chance(perMille: number): boolean { return this.below(1000) < perMille }
+}
+
+/**
+ * On `churn`, `orders` row `p3` taken away once a seed while client 0's hold of it is away (the
+ * client page's 2.21, "`subscribe.11`'s case, drawn by design"), shared by the seed's two apps.
+ * `away` is client 0's endpoint's: its store holds `p3`, and the last `SUB` it sent that covers
+ * `p3` ended by a lost link or a server's `retry`, `backpressure` or `moved`.
+ */
+export class TakeAway {
+  readonly away: () => boolean
+  /** The apps of the seed, each asked whether a write of its to `p3` waits for its answer. */
+  readonly apps: App[] = []
+  /** From the first tick before the heal at which client 0's hold was away: no app writes `p3` again. */
+  retired = false
+  /** Whether client 1 made its remove of `p3`. */
+  made = false
+  constructor(away: () => boolean) { this.away = away }
 }
 
 /**
@@ -117,7 +136,7 @@ interface Write {
 const FIELD = 'n'
 
 /** The row of client 1's partition link on `orders`: `p3`, in group 0. */
-const PART_LINK = 'p3'
+export const PART_LINK = 'p3'
 
 /** A link's value as rows: a whole link's object, or a partition's row, absent when undefined. */
 const rowsOf = (part: string | null, value: unknown): Map<string, unknown> => {
@@ -210,6 +229,9 @@ export class App {
   /** On `still`, the rows with a set whose answer has not been read. */
   readonly #waiting = new Set<number>()
 
+  /** On `churn`, row `p3` taken away (`TakeAway`), set by the endpoint; null elsewhere. */
+  takeAway: TakeAway | null = null
+
   constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null, churn: Draw | null = null, still: Still | null = null) {
     this.#still = still
     this.#calling = calls
@@ -240,6 +262,7 @@ export class App {
     }
     if (this.#churn !== null && this.#index === 0) this.#hold(this.#churn)
     if (this.#churn !== null && this.#index === 1 && !healing) this.#cycle(this.#churn)
+    if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (this.#still !== null) {
       if (!healing) this.#write()
       return
@@ -348,6 +371,8 @@ export class App {
       if (!this.#draw.chance(300)) return
       name = this.#resources[this.#draw.below(this.#resources.length)] as string
       part = this.#draw.below(PARTS.length)
+      // On `churn`, row `p3` once taken away is not written again (`TakeAway`).
+      if (this.takeAway?.retired === true && name === 'orders' && PARTS[part] === PART_LINK) return
     } else {
       if (this.#made >= still.sets) return
       name = 'orders'
@@ -366,7 +391,6 @@ export class App {
       guard = (this.#draw.chance(100) ? known?.before : known?.last) ?? null
     }
     const n = still !== null || remove ? undefined : this.#draw.below(1000)
-    const key = this.#key(part)
     // On `churn` a row is an object, `{ n }`, and a write drawn from its own draws is a field
     // write of `n` alone (C9c's pick 7); elsewhere a row is a number, as before. On `still` it is a text.
     const path = n !== undefined && (this.#churn?.chance(300) ?? false) ? [FIELD] : []
@@ -376,6 +400,13 @@ export class App {
       this.#next = (part + 1) % still.rows
       this.#waiting.add(part)
     }
+    this.#send(f, name, part, value, path, guard)
+  }
+
+  /** A write's set or remove made, its attempt read, and its line and answer in the history. */
+  #send(f: Opened, name: string, part: number, value: unknown, path: string[], guard: string | null): void {
+    const key = this.#key(part)
+    const row = `${name}/${part}`
     const opts = guard === null ? undefined : { if: { version: guard } }
     const handle = value === undefined ? f.remove([key]) : f.set([key, ...path], value, opts)
     // Its attempt, made as the handle was: the last of the client's open attempts, unless the
@@ -414,6 +445,26 @@ export class App {
         this.#saw(name, key, fe.current)
       }
     })
+  }
+
+  /**
+   * On `churn`, before the heal (`TakeAway`): from the first tick at which client 0's hold of row
+   * `p3` is away, `p3` is retired; client 1 removes it once, at its first tick at which the hold is
+   * away and no app's write to `p3` waits for its answer.
+   */
+  #take(t: TakeAway): void {
+    const away = t.away()
+    if (away) t.retired = true
+    if (this.#index !== 1 || !away || t.made || t.apps.some((a) => a.waitsOn('orders', PART_LINK))) return
+    const f = this.#opened.get('orders')
+    if (f === undefined) return
+    t.made = true
+    this.#send(f, 'orders', PARTS.indexOf(PART_LINK), undefined, [], null)
+  }
+
+  /** Whether a write of this app's to row `key` of `name` waits for its answer. */
+  waitsOn(name: string, key: string): boolean {
+    return this.#writes.some((w) => w.resource === name && this.#key(w.part) === key && !w.handle.settled)
   }
 
   /** A read of a row, with a chance of 50 in 1,000, while none waits. */

@@ -11,9 +11,9 @@ import { Client, SESSIONS } from '../client/src/client.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
-import { App, Draw, type Still } from './app.ts'
+import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
-import { Watch, callKey } from './watch.ts'
+import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
@@ -128,6 +128,21 @@ export class Endpoint {
     // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
+  }
+
+  /**
+   * On `churn`, the seed's `TakeAway` (the client page's 2.21, "`subscribe.11`'s case, drawn by
+   * design"), given to each app: client 0's hold of row `p3` is away while its store holds the row
+   * and its frames show the last `SUB` covering it sent away.
+   */
+  static takeAway(endpoints: readonly Endpoint[]): void {
+    const e0 = endpoints[0]
+    if (e0 === undefined) return
+    const t = new TakeAway(() => awayOf(e0.watch, PART_LINK) && e0.client.reads.held('orders').includes(PART_LINK))
+    for (const e of endpoints) {
+      e.app.takeAway = t
+      t.apps.push(e.app)
+    }
   }
 
   /**

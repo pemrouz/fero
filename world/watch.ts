@@ -18,13 +18,14 @@
 // handed to any of them, matched by link and ask number; and whether a link that held a copy with
 // no answer went down before that first answer.
 import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
-import { BACKPRESSURE, PARTITION, RETRY, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
+import { BACKPRESSURE, MOVED, PARTITION, RETRY, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { Writer } from '../client/src/codec/num.ts'
+import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
 import { Place } from './history.ts'
 
 /** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
@@ -382,6 +383,20 @@ export class Watch {
       return null
     }
   }
+}
+
+/**
+ * Whether this client's hold of row `key` is away (on `churn`, `TakeAway`; the client page's 2.21,
+ * "`subscribe.11`'s case, drawn by design"): the last `SUB` it sent that covers the row, a whole's
+ * of the row's group or the row's own, ended by its link's loss or by a server's `END retry`,
+ * `backpressure` or `moved`, so the client sends it again after `AGAIN_MS`, with its cursor. A
+ * resource has two groups in this world, split at half the slots; only `orders` has links.
+ */
+export const awayOf = (w: Watch, key: string): boolean => {
+  const group = slotOfText(key) >= SLOTS / 2 ? 1 : 0
+  const s = w.subs.findLast((x) => (x.selector === WHOLE && x.group === group) || (x.selector === PARTITION && x.key === key))
+  if (s === undefined || s.end === null) return false
+  return s.end.by === 'link' || (s.end.by === 'server' && (s.end.code === RETRY || s.end.code === BACKPRESSURE || s.end.code === MOVED))
 }
 
 /**

@@ -636,6 +636,8 @@ export class Runner {
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
       for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still))
+      // On `churn`, row `p3` taken away while client 0's hold of it is away (client DESIGN 2.21).
+      if (config === 'churn') E.takeAway(this.#endpoints)
     }
     await this.#run()
     this.sim.heal()
