@@ -50,7 +50,7 @@ Slice 4 is "the read surface" in [slices.json](slices.json), and "the full API" 
 | App rules and the hold | `app-judging.1` to `.4`, `leader-code.1`, `.2`, `fold-version.2` | the kernel's hold; the rules in the server's TypeScript | 2.2 | AM, A4 |
 | Credits and pacing | `subscribe.17`, `.19`, `.33`, `.34`, `admission-credits.1` to `.4`, `write-surface.12`, `srchi-marks.13` | `flow` (Rust); the client | 2.3 | A5 |
 | The log over a link | `log-reader.1` to `.8`, `positions.4` to `.7`, `position-args.2`, `changes.1`, `.2`, `commit-object.3`, `.4` | `flow` and Node; the client | 2.4 | A6 |
-| Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | A7 |
+| Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | AV, A7 |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client | 2.6 | A8 |
 | Methods in full | `methods.3` to `.8`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | A9 |
 | `f.cluster` and the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | A10 |
@@ -137,6 +137,7 @@ A `SUB` in mode 2 with selector 4 reads records from a place (SHAPES 11.8). Node
 ### 2.5 Reads
 
 All of API 3.9 and 3.10's read verbs on every lens, on a client and in a server's app:
+- **A version on every read, first** (step AV). Slice 1 gives a version only on a write's answer (`ack.version`) and on `conflict`. An app-test sketch of four small apps found this the biggest gap: all four built a mirror deriver only to learn a row's version, which doubled their writes and made clients wait for the mirror. Slice 4's records already close it, so AV builds them before the rest of the reads: `get({ version: true })` answers the value and the row's version (`get.3`'s second half), with no trip on a held row, read from `data`'s version column, since a picture's rows carry their versions (SHAPES 7.6, `SNAP` field 7), and on a trip from the answer's rows (call 6 form 1 already gives them); each entry of a commit's diff carries its row's version after the commit (`data-sink.4`); `c.version` gives the commit's id on a link inside one partition (`connect.9`); and a row's `if: { absent: true }` and `if: { present: true }` (`judged-writes.1`'s two other row conditions; `wire::ask::Guard` kinds 3 and 4 exist, marked slice 4) are judged at the leader and taken by the client. A version keeps its partition's log order under plain `<` (SHAPES 3.1, rows 1 and 2; API 3.10): AV pins it with a test over versions from a raised epoch, and says so in the guide; across partitions versions do not compare. `if: { version }` with the version of a row never written means "never written", while `absent` means "not there now": `judged-writes.4` answers a removed key with its version as it stands, and (0, 0) only for a key never written, so the guide points to `absent` (7.2 item 11).
 - **`get` options** (`get.3` to `.5`): `{ fresh: true }` goes to the partition's leader and answers after a read index, on Node's fresh point (call 9, S5c, which today only a server's own main thread asks) and `raft-readindex.4` (the leader answers once its fold reached the index); a remote client's form, a flag on its one-time read's `SUB`, is drawn at A0 (section 3); `{ version: true }` answers the version too; `{ when: test }` holds the partition live until the test passes, then reads and lets go, ended by its signal or timeout with `aborted`. A first argument that is not options is `bad-arg`.
 - **`at()` and paths** (`lens.4` to `.6`): `at(...keys)` builds a lens with no Proxy, numbers become strings, `__proto__` and other key types are `bad-key`; `String(lens)` is its path; a step into an array by a name is `bad-path` when read.
 - **The state rule** (`state-rule.1`, `.2`): one rule for every state form; a link skips a value that is `Object.is` the last.
@@ -284,13 +285,14 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 | A0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits (7.4) | `ledger-gate`; `rule-scan` | pages | |
 | AM | The hold in the lockstep model (5.2) | its reading; six plants caught | model | |
 | AD | `data` 5's pre-release (2.15) | `data`'s suite and pins; fero's pin moved | `data`'s lane | |
+| AV | A version on every read; a row's `absent` and `present` (2.5, first item) | `get({ version: true })` held and on a trip; a diff entry's and `c.version`; the order pin; the two guards' tables | 700 | A0; `data-sink.4` from `data`'s lane for the diff entry's half, which that lane can release before the rest of AD |
 | A1 | Config (2.9) | its table | 600 | A0 |
 | A2 | The log-end value for every check (both ways timed, pick 1); value guards, ops, `touch`, merges, the shape rule's first half, batches, computed sizes (2.1) | `judge` without rooms or expiry; `log-end`; PERF-09's per-writer reading | 3,000 | A0 |
 | A3 | Rooms, expiry, fences, session-bound rows, `rows: false` (2.1) | `judge` whole; `ttl`, `room` | 2,000 | A2 |
 | A4 | App rules and the hold (2.2) | `rules`; the hold's plants | 1,800 | A2, AM; slice 2's fold version entry and watchdog wait |
 | A5 | Credits and pacing (2.3) | `pace`; `credit`; PERF-11 with credits | 1,800 | A0 |
 | A6 | The log over a link, positions, `changes()`, the commit object (2.4) | `log`; `log-exact` | 2,200 | A5 |
-| A7 | Reads (2.5) | the client's tables; `fresh` at a leader | 2,500 | A6, AD; slice 2's settings record for `open.5` |
+| A7 | Reads (2.5), less AV's part | the client's tables; `fresh` at a leader | 2,500 | A6, AD; slice 2's settings record for `open.5` |
 | A8 | Writes at any path (2.6) | the client's tables | 1,200 | A2, A3 |
 | A9 | Methods in full; reads in a handler; `ctx.now()` and `ctx.id()`; the run's stream; the nested reason (2.7) | `methods` for TEST-09; J12 with a site; the nested reason's regression test | 2,000 | A7 |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | 1,500 | A7; slice 2's write gate for `memory-guard.4` |
@@ -302,7 +304,7 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 | A16 | The ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | 2,000 | A1 to A15 |
 | A17 | The slice's end: T4, the map, the simplify review, the pins on the laptop, every earlier pin again | BUILD 3.2's "a slice is done" | pages | all |
 
-About 29,000 lines in all *(a guess; BUILD 3.5 guessed 5 to 9 weeks)*. A1, A2 and A5 need nothing of each other and can run side by side; so can A12 beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
+About 29,000 lines in all *(a guess; BUILD 3.5 guessed 5 to 9 weeks)*. AV goes first, since it is the app tests' biggest ask and needs only slice 1. A1, A2 and A5 need nothing of each other and can run side by side; so can A12 beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
 ## 7. Risks, open points and owner points
 
@@ -326,6 +328,7 @@ About 29,000 lines in all *(a guess; BUILD 3.5 guessed 5 to 9 weeks)*. A1, A2 an
 8. **How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
 9. **Where `ctx.now()`'s time comes from on a real tape** (2.7): the last tick's time before the take, if a real tape's ticks carry it; else the take's own. Closes at A9's frame, before J12's run.
 10. **Which side refuses an op on a `rows: false` resource** (2.1): the judge, which moves `stream-rows.1` to README's Rust list, or the client and the server's TypeScript, which keeps README as it is. Closes at A3's frame.
+11. **Whether `if: { version }` with a never-written row's version stays a user's way** (2.5): the builder's lean is to keep it legal, since it is how the wire says "never written", and to teach `absent` instead in the guide. Closes at AV's frame.
 
 ### 7.3 Owner points
 
@@ -346,4 +349,4 @@ Made at A0, each with its reason: SHAPES (section 3); SYSTEM's slice line; ROWST
 
 ## Sources
 
-BUILD 3.5's slice 4 row, 3.6 and 3.7; API.md sections 3, 6, 8 and 9 and API-TOUR.md sections 1 and 2 (on the `design` branch); this branch's slices.json (slice 4), ledger.json (its 151 records), NOTES 19, 40, 49, 52 and 54, ROWSTORE part 1, RECORDER 2.7 to 2.10, SHELL 2.9 and 2.13, HEAL 2.2, 2.3, 2.8 and 2.14, HOSTED.md, SKETCHES.md, SHAPES 3, 5, 7.5, 7.6, 8, 10 and 11; the decisions V5-42, V5-43, V5-49, V5-59, V5-60, V5-64 and V5-65; and two top-down sketches of 2026-12-20, kept outside this branch with their code: the change-flow sketch (a method changed, every recorded call replayed against old and new code; its findings 2, 3, 5, 6, 7 and 10 are asks of this slice) and the hosting sketch (a roll of three servers and a project put to sleep and woken; its findings 5 and 11 touch this slice, and the rest are the healing stage's and the hosted stage's).
+BUILD 3.5's slice 4 row, 3.6 and 3.7; API.md sections 3, 6, 8 and 9 and API-TOUR.md sections 1 and 2 (on the `design` branch); this branch's slices.json (slice 4), ledger.json (its 151 records), NOTES 19, 40, 49, 52 and 54, ROWSTORE part 1, RECORDER 2.7 to 2.10, SHELL 2.9 and 2.13, HEAL 2.2, 2.3, 2.8 and 2.14, HOSTED.md, SKETCHES.md, SHAPES 3, 5, 7.5, 7.6, 8, 10 and 11; the decisions V5-42, V5-43, V5-49, V5-59, V5-60, V5-64 and V5-65; and three top-down sketches of 2026-12-20, kept outside this branch with their code: the change-flow sketch (a method changed, every recorded call replayed against old and new code; its findings 2, 3, 5, 6, 7 and 10 are asks of this slice), the hosting sketch (a roll of three servers and a project put to sleep and woken; its findings 5 and 11 touch this slice, and the rest are the healing stage's and the hosted stage's); and the app-test sketch (four small apps built on slice 1 from a written guide; its first ask, a version on every read, is step AV, and its asks of reads in a method, field guards, operators on a client's lens and a browser's live link are A9, A8, A7 and A12).
