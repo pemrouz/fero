@@ -8,29 +8,41 @@ on one machine, the leader of `orders` killed with `SIGKILL` at about 21 s and s
 ## The idea
 
 The studio is a recording you move through, not a wall of gauges. fero records every input of
-every server, so any moment of a run can be opened down to the hop.
+every server, so any moment of a run can be opened down to the hop. It has three views on one
+time axis.
 
-- **One time axis.** Each write and call is a dot: when it was sent, and how long it took on a
-  log scale. Under it, a lane for each server (up, killed, down, catching up) and a lane for
-  each group's leader (who led in which term, and a red hatch where no one did).
-- **One sentence on top** says what happened. The panel on the right starts at the incident:
-  what waited and for how long, how long each group had no leader, the answers lost with the
-  dying server's tape, how it came back, and that every life replays the same.
-- **Every dot opens.** A write or a call shows its hops across the client and the servers,
-  ordered by cause, with a sentence that says why it took what it took. Empty space opens that
-  moment; a lane opens its server or its group.
-- **Log** lists every record by its place. **Changes** runs every recorded `stamp` call
-  against changed code and shows how many answer differently, the diff, and each call that moved.
-- **The look**: one ink on a white or near-black ground, hairlines, and one red kept for faults
-  only. Dense rows, numbers in a monospace face. `/` finds, `j` and `k` step, `Esc` goes back.
+- **Overview** answers "is it all right?" first: one sentence (here, recovered from one
+  incident, nothing lost), then a chart with each write's and call's latency (the slow ones as
+  dots), the app's mistakes as ticks, each group's leader (a red hatch where there was none),
+  the servers, and how many records each server was behind. Under it, the incident: what
+  happened from the kill on, what waited and for how long, the answers the dying server's
+  recording lost, and how long the project ran on two of its three copies. Beside it, the
+  app's mistakes (writes fero refused, calls whose method threw) and the slow writes outside
+  the incident.
+- **Explore** is every write and call in a list with a filter (`slow`, `refused`, `threw`,
+  `orders/1`, `server:2`, `>100ms`, `21s..23s`, a key), a line under it that says what the
+  filter shows, and the log of each group record by record. One write opens with its time split
+  into where it went (a bar to scale), a sentence that says why, the hops across the client
+  and the servers in order, and what it caused (the deriver's writes, a late apply). A moment,
+  a server (with its catch-up drawn) and a group open the same way.
+- **Changes** runs every recorded `stamp` call against changed code and says what callers
+  would see, what would no longer be written downstream, the diff, each call that moved, and
+  the same result as JSON with an exit code for a coding agent (proposed). The changes are
+  samples; the replays are real.
+- **The look**: one ink on a white or near-black ground, hairlines, one red kept for faults and
+  one amber for what the recording lost. Dense rows, numbers in a monospace face. `/` finds,
+  `j` and `k` step. On a phone the list and the detail are two screens.
 
 ## The files
 
-- `capture.ts [<out.json>]`: starts the dashboard sketch's servers and client
-  (`sketches/dashboard/`), kills and restarts the leader, stops the run, runs `io`'s example
-  `trace` on the dirs, reads them with the debugger (`world/debug.ts`), and replays every
-  `stamp` call against three changes (the change sketch's `compare.ts`). About a minute.
-- `prepare.mjs <capture.json> <out.json>`: makes the small file the page reads. Server numbers
+- `server.ts` and `client.ts`: the dashboard sketch's server and client, with `stamp`
+  refusing a value below 0 (`threw`) and every 40th order also setting a field on a row that
+  holds a number (`bad-shape`), so the recording holds both kinds of mistake.
+- `capture.ts [<out.json>]`: starts them, kills the leader with `SIGKILL` and starts it again,
+  stops the run, runs `io`'s example `trace` on the dirs, reads them with the debugger
+  (`world/debug.ts`), and replays every `stamp` call against four changes (the change sketch's
+  `compare.ts`). About a minute.
+- `prepare.mjs <capture.json> <out.json>`: makes the file the page reads. Server numbers
   become 1 to 3 everywhere, and each hop's time moves onto the run's one clock.
 - `index.html`: the prototype. It reads `data.json` beside it.
 
