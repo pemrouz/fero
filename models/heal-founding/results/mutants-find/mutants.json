@@ -1,0 +1,2832 @@
+{
+ "model": "HealFind",
+ "file": "models/heal-founding/HealFind.tla",
+ "inputs": {
+  "files": {
+   "HealFind.tla": "1b2ed90bfc16d921ab24d61657e0c0bb8c05b199a4722720931f49bc2af53d8d",
+   "HealFound.tla": "61597e55282bf1972918c537d8fe9a7399fa665d58cc76967ee43924d34868ab"
+  },
+  "cfgs": [
+   [
+    "find-small.cfg",
+    "e4a548bafd29ba2fcd08d7073ecaa3374958be3910a7024b5bfad8ca02f47f03"
+   ],
+   [
+    "find-steal.cfg",
+    "19c62abcad4438de466e080359e08d7b51689f6051a942d02cf421f3039fbd9c"
+   ]
+  ],
+  "--limit": 300,
+  "--cap": 10.0,
+  "--workers": 1,
+  "JAVA_MEM": "-Xmx3g",
+  "TLA_JAR": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+  "mutants.py": "7eb74af5b9373b7005e45b7ba16a1991570ef48d6606f53351bdd1f69d5c7dc8"
+ },
+ "bounds": [
+  {
+   "name": "find-small",
+   "cfg": "models/heal-founding/find-small.cfg"
+  },
+  {
+   "name": "find-steal",
+   "cfg": "models/heal-founding/find-steal.cfg"
+  }
+ ],
+ "settings": {
+  "cap": 10.0,
+  "limit": 300,
+  "workers": 1,
+  "java": "-Xmx3g",
+  "tlc": "2026.12.16.022133"
+ },
+ "notes": [],
+ "original": {
+  "find-small": {
+   "distinct": 77213,
+   "secs": 21.0,
+   "line": "Progress(25) at 2026-12-20 15:00:51: 366,046 states generated, 77,213 distinct states found, 0 states left on queue."
+  },
+  "find-steal": {
+   "distinct": 42630,
+   "secs": 10.9,
+   "line": "Progress(25) at 2026-12-20 15:01:03: 193,095 states generated, 42,630 distinct states found, 0 states left on queue."
+  }
+ },
+ "sites": [
+  {
+   "id": "s01",
+   "kind": "guard",
+   "line": 122,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s02",
+   "kind": "guard",
+   "line": 123,
+   "text": "BoxOf(m) = d",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s03",
+   "kind": "guard",
+   "line": 124,
+   "text": "~DirUp(d)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 7,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.1,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s04",
+   "kind": "update",
+   "line": 125,
+   "text": "dhost' = [dhost EXCEPT ![d] = m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 8,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s05",
+   "kind": "update",
+   "line": 126,
+   "text": "cdirty' = TRUE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s06",
+   "kind": "guard",
+   "line": 131,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s07",
+   "kind": "guard",
+   "line": 132,
+   "text": "DirUp(d)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s08",
+   "kind": "guard",
+   "line": 133,
+   "text": "d \\notin dl[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 12,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 25.4,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s09",
+   "kind": "update",
+   "line": 134,
+   "text": "dl' = [dl EXCEPT ![m] = @ \\cup {d}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 9,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 2.1,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s10",
+   "kind": "guard",
+   "line": 140,
+   "text": "DirUp(d)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s11",
+   "kind": "guard",
+   "line": 141,
+   "text": "d \\in dl[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 11,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 13.0,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s12",
+   "kind": "guard",
+   "line": 142,
+   "text": "m \\in copy",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 7,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.1,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s13",
+   "kind": "guard",
+   "line": 143,
+   "text": "d \\notin ann[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 12,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 24.6,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s14",
+   "kind": "update",
+   "line": 144,
+   "text": "ann' = [ann EXCEPT ![m] = @ \\cup {d}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 8.7,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s15",
+   "kind": "update",
+   "line": 145,
+   "text": "er' = [er EXCEPT ![d] = @ \\cup {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 10,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 4.3,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s16",
+   "kind": "update",
+   "line": 146,
+   "text": "ero' = [ero EXCEPT ![d] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 15,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 18.1,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s17",
+   "kind": "update",
+   "line": 147,
+   "text": "cdirty' = TRUE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s18",
+   "kind": "guard",
+   "line": 152,
+   "text": "DirUp(d)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s19",
+   "kind": "guard",
+   "line": 153,
+   "text": "d \\in ann[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 9,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s20",
+   "kind": "guard",
+   "line": 154,
+   "text": "m \\notin copy",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 8,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s21",
+   "kind": "update",
+   "line": 155,
+   "text": "ann' = [ann EXCEPT ![m] = @ \\ {d}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 14,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 27.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s22",
+   "kind": "update",
+   "line": 156,
+   "text": "er' = [er EXCEPT ![d] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 7.5,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s23",
+   "kind": "update",
+   "line": 157,
+   "text": "cdirty' = TRUE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s24",
+   "kind": "guard",
+   "line": 163,
+   "text": "DirUp(d)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s25",
+   "kind": "guard",
+   "line": 164,
+   "text": "m \\in old[d]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.2,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s26",
+   "kind": "update",
+   "line": 165,
+   "text": "old' = [old EXCEPT ![d] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 14,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 21.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s27",
+   "kind": "update",
+   "line": 166,
+   "text": "er' = [er EXCEPT ![d] = @ \\ (ero[d] \\cap {m})]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 14,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 12.2,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s28",
+   "kind": "update",
+   "line": 167,
+   "text": "ero' = [ero EXCEPT ![d] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 83093,
+      "line": "Progress(25) at 2026-12-20 15:04:34: 390,226 states generated, 83,093 distinct states found, 0 states left on queue.",
+      "secs": 22.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 50754,
+      "line": "Progress(25) at 2026-12-20 15:04:47: 225,885 states generated, 50,754 distinct states found, 0 states left on queue.",
+      "secs": 12.2,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       83093
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s29",
+   "kind": "update",
+   "line": 168,
+   "text": "cdirty' = TRUE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s30",
+   "kind": "guard",
+   "line": 176,
+   "text": "clink = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 8,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.1,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s31",
+   "kind": "guard",
+   "line": 177,
+   "text": "cnext = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-steal: Settles",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:05:13: 368,287 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 22.4,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 20,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 10.9,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s32",
+   "kind": "guard",
+   "line": 178,
+   "text": "~cwait",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:05:45: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 21.1,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42630,
+      "line": "Progress(25) at 2026-12-20 15:05:56: 193,095 states generated, 42,630 distinct states found, 0 states left on queue.",
+      "secs": 11.0,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77213
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       365969,
+       365969
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "find-steal",
+      "states": [
+       42630,
+       42630
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       193064,
+       193064
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s33",
+   "kind": "guard",
+   "line": 179,
+   "text": "a \\in cknown",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 345325,
+      "line": "Progress(26) at 2026-12-20 15:09:14: 1,854,689 states generated, 345,325 distinct states found, 0 states left on queue.",
+      "secs": 105.9,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104570,
+      "line": "Progress(23) at 2026-12-20 15:09:50: 517,126 states generated, 104,570 distinct states found, 0 states left on queue.",
+      "secs": 34.4,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       345325
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s34",
+   "kind": "guard",
+   "line": 180,
+   "text": "a \\notin cfail",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 8,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.0,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s35",
+   "kind": "update",
+   "line": 181,
+   "text": "cnext' = a",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 19,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 27.0,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s36",
+   "kind": "guard",
+   "line": 186,
+   "text": "clink = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:10:46: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 24.7,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42630,
+      "line": "Progress(25) at 2026-12-20 15:10:59: 193,095 states generated, 42,630 distinct states found, 0 states left on queue.",
+      "secs": 12.8,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77213
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       365969,
+       365969
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "find-steal",
+      "states": [
+       42630,
+       42630
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       193064,
+       193064
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s37",
+   "kind": "guard",
+   "line": 187,
+   "text": "cnext = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 9,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s38",
+   "kind": "guard",
+   "line": 188,
+   "text": "~cwait",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-steal: Rest",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 122780,
+      "line": "Progress(28) at 2026-12-20 15:12:36: 590,525 states generated, 122,780 distinct states found, 0 states left on queue.",
+      "secs": 40.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 4.8,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s39",
+   "kind": "guard",
+   "line": 189,
+   "text": "cknown \\subseteq cfail",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 101401,
+      "line": "Progress(33) at 2026-12-20 15:13:11: 484,908 states generated, 101,401 distinct states found, 0 states left on queue.",
+      "secs": 30.0,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 59790,
+      "line": "Progress(26) at 2026-12-20 15:13:31: 283,211 states generated, 59,790 distinct states found, 0 states left on queue.",
+      "secs": 19.5,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       101401
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s40",
+   "kind": "guard",
+   "line": 190,
+   "text": "DirUp(d)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s41",
+   "kind": "guard",
+   "line": 191,
+   "text": "a \\in Listing(d)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-steal: RightId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 404909,
+      "line": "Progress(25) at 2026-12-20 15:15:30: 2,157,910 states generated, 404,909 distinct states found, 0 states left on queue.",
+      "secs": 122.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "RightId",
+      "depth": 3,
+      "line": "Error: Invariant RightId is violated.",
+      "secs": 2.4,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s42",
+   "kind": "guard",
+   "line": 192,
+   "text": "a \\notin cfail",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s43",
+   "kind": "update",
+   "line": 193,
+   "text": "cnext' = a",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 10,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s44",
+   "kind": "guard",
+   "line": 199,
+   "text": "clink = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:16:08: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 24.4,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42630,
+      "line": "Progress(25) at 2026-12-20 15:16:25: 193,095 states generated, 42,630 distinct states found, 0 states left on queue.",
+      "secs": 16.9,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77213
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       365969,
+       365969
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "find-steal",
+      "states": [
+       42630,
+       42630
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       193064,
+       193064
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s45",
+   "kind": "guard",
+   "line": 200,
+   "text": "cnext = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 15,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 19.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s46",
+   "kind": "guard",
+   "line": 201,
+   "text": "~cwait",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 9,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 21.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s47",
+   "kind": "guard",
+   "line": 202,
+   "text": "cknown \\subseteq cfail",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77650,
+      "line": "Progress(25) at 2026-12-20 15:18:34: 367,713 states generated, 77,650 distinct states found, 0 states left on queue.",
+      "secs": 29.3,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 65566,
+      "line": "Progress(24) at 2026-12-20 15:18:55: 308,024 states generated, 65,566 distinct states found, 0 states left on queue.",
+      "secs": 20.3,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77650
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s48",
+   "kind": "guard",
+   "line": 203,
+   "text": "\\A d \\in Dirs : ~DirUp(d) \\/ Listing(d) \\subseteq cfail",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 10,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 8.5,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s49",
+   "kind": "update",
+   "line": 204,
+   "text": "cwait' = TRUE",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.6,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s50",
+   "kind": "guard",
+   "line": 210,
+   "text": "cwait",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 107530,
+      "line": "Progress(25) at 2026-12-20 15:19:47: 559,185 states generated, 107,530 distinct states found, 0 states left on queue.",
+      "secs": 40.1,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 69272,
+      "line": "Progress(28) at 2026-12-20 15:20:14: 361,227 states generated, 69,272 distinct states found, 0 states left on queue.",
+      "secs": 25.8,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       107530
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s51",
+   "kind": "guard",
+   "line": 211,
+   "text": "cdirty",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s52",
+   "kind": "update",
+   "line": 212,
+   "text": "cwait' = FALSE",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 9,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 6.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s53",
+   "kind": "update",
+   "line": 213,
+   "text": "cfail' = {}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 15,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 14.6,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s54",
+   "kind": "update",
+   "line": 214,
+   "text": "cdirty' = FALSE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s55",
+   "kind": "guard",
+   "line": 220,
+   "text": "cnext # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "ill-formed",
+    "at": "find-small",
+    "runs": [
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.7,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.6,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s56",
+   "kind": "guard",
+   "line": 221,
+   "text": "Answer(cnext).p = 1",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: RightId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RightId",
+      "depth": 3,
+      "line": "Error: Invariant RightId is violated.",
+      "secs": 1.5,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s57",
+   "kind": "guard",
+   "line": 222,
+   "text": "Answer(cnext).n = 1",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: RightId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RightId",
+      "depth": 3,
+      "line": "Error: Invariant RightId is violated.",
+      "secs": 1.5,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s58",
+   "kind": "guard",
+   "line": 223,
+   "text": "cid = 0 \\/ Answer(cnext).id = cid",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-steal: RightId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:21:08: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 26.8,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "RightId",
+      "depth": 12,
+      "line": "Error: Invariant RightId is violated.",
+      "secs": 6.5,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s59",
+   "kind": "update",
+   "line": 224,
+   "text": "clink' = cnext",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 7,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.5,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s60",
+   "kind": "update",
+   "line": 225,
+   "text": "cnext' = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 12,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 29.3,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s61",
+   "kind": "update",
+   "line": 226,
+   "text": "cid' = Answer(cnext).id",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:22:15: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 25.7,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17240,
+      "line": "Progress(23) at 2026-12-20 15:22:24: 68,959 states generated, 17,240 distinct states found, 0 states left on queue.",
+      "secs": 8.4,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77213
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       365969,
+       365969
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 30229,
+       "steps": 139801
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 30229,
+       "steps": 139801
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s62",
+   "kind": "update",
+   "line": 227,
+   "text": "cknown' = Members",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 118745,
+      "line": "Progress(27) at 2026-12-20 15:23:36: 555,905 states generated, 118,745 distinct states found, 0 states left on queue.",
+      "secs": 32.4,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 115150,
+      "line": "Progress(26) at 2026-12-20 15:24:09: 531,062 states generated, 115,150 distinct states found, 0 states left on queue.",
+      "secs": 33.2,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       118745
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s63",
+   "kind": "update",
+   "line": 228,
+   "text": "cfail' = {}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 84591,
+      "line": "Progress(25) at 2026-12-20 15:24:41: 394,689 states generated, 84,591 distinct states found, 0 states left on queue.",
+      "secs": 31.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 46986,
+      "line": "Progress(26) at 2026-12-20 15:24:59: 209,884 states generated, 46,986 distinct states found, 0 states left on queue.",
+      "secs": 18.4,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       84591
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s64",
+   "kind": "guard",
+   "line": 233,
+   "text": "cnext # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "ill-formed",
+    "at": "find-small",
+    "runs": [
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.3,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.4,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s65",
+   "kind": "guard",
+   "line": 234,
+   "text": "~Good(cnext)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 13.0,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s66",
+   "kind": "update",
+   "line": 235,
+   "text": "cnext' = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 12,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 13.9,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s67",
+   "kind": "update",
+   "line": 236,
+   "text": "cfail' = cfail \\cup {cnext}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 4.8,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s68",
+   "kind": "guard",
+   "line": 242,
+   "text": "clink # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "ill-formed",
+    "at": "find-small",
+    "runs": [
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.8,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "ill-formed",
+      "depth": 1,
+      "line": "java.lang.RuntimeException : Attempted to apply function: <<\"up\", \"up\", \"up\">> to argument 0, which is not in the domain of the function.",
+      "secs": 1.4,
+      "bound": "find-steal"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s69",
+   "kind": "guard",
+   "line": 243,
+   "text": "Good(clink)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 84669,
+      "line": "Progress(25) at 2026-12-20 15:26:05: 401,982 states generated, 84,669 distinct states found, 0 states left on queue.",
+      "secs": 28.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42630,
+      "line": "Progress(25) at 2026-12-20 15:26:24: 193,095 states generated, 42,630 distinct states found, 0 states left on queue.",
+      "secs": 19.1,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       84669
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s70",
+   "kind": "guard",
+   "line": 244,
+   "text": "cknown # Members",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "find-small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 12,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 30.2,
+      "bound": "find-small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s71",
+   "kind": "update",
+   "line": 245,
+   "text": "cknown' = Members",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 77213,
+      "line": "Progress(25) at 2026-12-20 15:27:22: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+      "secs": 28.2,
+      "bound": "find-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42630,
+      "line": "Progress(25) at 2026-12-20 15:27:38: 193,095 states generated, 42,630 distinct states found, 0 states left on queue.",
+      "secs": 15.0,
+      "bound": "find-steal"
+     }
+    ],
+    "check": [
+     {
+      "bound": "find-small",
+      "states": [
+       77213,
+       77213
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       365969,
+       365969
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "find-steal",
+      "states": [
+       42630,
+       42630
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       193064,
+       193064
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  }
+ ],
+ "problems": [],
+ "mutants": [
+  {
+   "id": "s03.drop",
+   "site": "s03",
+   "kind": "drop-guard",
+   "line": 124,
+   "change": "",
+   "desc": "drop: ~DirUp(d)",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 7,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.1,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s04.drop",
+   "site": "s04",
+   "kind": "drop-update",
+   "line": 125,
+   "change": "",
+   "desc": "drop: dhost' = [dhost EXCEPT ![d] = m]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 8,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s08.drop",
+   "site": "s08",
+   "kind": "drop-guard",
+   "line": 133,
+   "change": "",
+   "desc": "drop: d \\notin dl[m]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 12,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 25.4,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s09.drop",
+   "site": "s09",
+   "kind": "drop-update",
+   "line": 134,
+   "change": "",
+   "desc": "drop: dl' = [dl EXCEPT ![m] = @ \\cup {d}]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 9,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 2.1,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s11.drop",
+   "site": "s11",
+   "kind": "drop-guard",
+   "line": 141,
+   "change": "",
+   "desc": "drop: d \\in dl[m]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 11,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 13.0,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s12.drop",
+   "site": "s12",
+   "kind": "drop-guard",
+   "line": 142,
+   "change": "",
+   "desc": "drop: m \\in copy",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 7,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.1,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s13.drop",
+   "site": "s13",
+   "kind": "drop-guard",
+   "line": 143,
+   "change": "",
+   "desc": "drop: d \\notin ann[m]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 12,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 24.6,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s14.drop",
+   "site": "s14",
+   "kind": "drop-update",
+   "line": 144,
+   "change": "",
+   "desc": "drop: ann' = [ann EXCEPT ![m] = @ \\cup {d}]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 12,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 8.7,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s15.drop",
+   "site": "s15",
+   "kind": "drop-update",
+   "line": 145,
+   "change": "",
+   "desc": "drop: er' = [er EXCEPT ![d] = @ \\cup {m}]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 4.3,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s16.drop",
+   "site": "s16",
+   "kind": "drop-update",
+   "line": 146,
+   "change": "",
+   "desc": "drop: ero' = [ero EXCEPT ![d] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 15,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 18.1,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s19.drop",
+   "site": "s19",
+   "kind": "drop-guard",
+   "line": 153,
+   "change": "",
+   "desc": "drop: d \\in ann[m]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 9,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s20.drop",
+   "site": "s20",
+   "kind": "drop-guard",
+   "line": 154,
+   "change": "",
+   "desc": "drop: m \\notin copy",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 8,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s21.drop",
+   "site": "s21",
+   "kind": "drop-update",
+   "line": 155,
+   "change": "",
+   "desc": "drop: ann' = [ann EXCEPT ![m] = @ \\ {d}]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 14,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 27.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s22.drop",
+   "site": "s22",
+   "kind": "drop-update",
+   "line": 156,
+   "change": "",
+   "desc": "drop: er' = [er EXCEPT ![d] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 12,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 7.5,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s25.drop",
+   "site": "s25",
+   "kind": "drop-guard",
+   "line": 164,
+   "change": "",
+   "desc": "drop: m \\in old[d]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 6,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.2,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s26.drop",
+   "site": "s26",
+   "kind": "drop-update",
+   "line": 165,
+   "change": "",
+   "desc": "drop: old' = [old EXCEPT ![d] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 14,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 21.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s27.drop",
+   "site": "s27",
+   "kind": "drop-update",
+   "line": 166,
+   "change": "",
+   "desc": "drop: er' = [er EXCEPT ![d] = @ \\ (ero[d] \\cap {m})]",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 14,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 12.2,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s30.drop",
+   "site": "s30",
+   "kind": "drop-guard",
+   "line": 176,
+   "change": "",
+   "desc": "drop: clink = 0",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 8,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.1,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s31.drop",
+   "site": "s31",
+   "kind": "drop-guard",
+   "line": 177,
+   "change": "",
+   "desc": "drop: cnext = 0",
+   "cls": "caught",
+   "by": "find-steal: Settles",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 77213,
+     "line": "Progress(25) at 2026-12-20 15:05:13: 368,287 states generated, 77,213 distinct states found, 0 states left on queue.",
+     "secs": 22.4,
+     "bound": "find-small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 20,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 10.9,
+     "bound": "find-steal"
+    }
+   ]
+  },
+  {
+   "id": "s34.drop",
+   "site": "s34",
+   "kind": "drop-guard",
+   "line": 180,
+   "change": "",
+   "desc": "drop: a \\notin cfail",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 8,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.0,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s35.drop",
+   "site": "s35",
+   "kind": "drop-update",
+   "line": 181,
+   "change": "",
+   "desc": "drop: cnext' = a",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 19,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 27.0,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s37.drop",
+   "site": "s37",
+   "kind": "drop-guard",
+   "line": 187,
+   "change": "",
+   "desc": "drop: cnext = 0",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 9,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s38.drop",
+   "site": "s38",
+   "kind": "drop-guard",
+   "line": 188,
+   "change": "",
+   "desc": "drop: ~cwait",
+   "cls": "caught",
+   "by": "find-steal: Rest",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 122780,
+     "line": "Progress(28) at 2026-12-20 15:12:36: 590,525 states generated, 122,780 distinct states found, 0 states left on queue.",
+     "secs": 40.2,
+     "bound": "find-small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 12,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 4.8,
+     "bound": "find-steal"
+    }
+   ]
+  },
+  {
+   "id": "s41.drop",
+   "site": "s41",
+   "kind": "drop-guard",
+   "line": 191,
+   "change": "",
+   "desc": "drop: a \\in Listing(d)",
+   "cls": "caught",
+   "by": "find-steal: RightId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 404909,
+     "line": "Progress(25) at 2026-12-20 15:15:30: 2,157,910 states generated, 404,909 distinct states found, 0 states left on queue.",
+     "secs": 122.2,
+     "bound": "find-small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "RightId",
+     "depth": 3,
+     "line": "Error: Invariant RightId is violated.",
+     "secs": 2.4,
+     "bound": "find-steal"
+    }
+   ]
+  },
+  {
+   "id": "s42.drop",
+   "site": "s42",
+   "kind": "drop-guard",
+   "line": 192,
+   "change": "",
+   "desc": "drop: a \\notin cfail",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 6,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s43.drop",
+   "site": "s43",
+   "kind": "drop-update",
+   "line": 193,
+   "change": "",
+   "desc": "drop: cnext' = a",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 10,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s45.drop",
+   "site": "s45",
+   "kind": "drop-guard",
+   "line": 200,
+   "change": "",
+   "desc": "drop: cnext = 0",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 15,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 19.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s46.drop",
+   "site": "s46",
+   "kind": "drop-guard",
+   "line": 201,
+   "change": "",
+   "desc": "drop: ~cwait",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 9,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 21.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s48.drop",
+   "site": "s48",
+   "kind": "drop-guard",
+   "line": 203,
+   "change": "",
+   "desc": "drop: \\A d \\in Dirs : ~DirUp(d) \\/ Listing(d) \\subseteq cfail",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 8.5,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s49.drop",
+   "site": "s49",
+   "kind": "drop-update",
+   "line": 204,
+   "change": "",
+   "desc": "drop: cwait' = TRUE",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 6,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.6,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s52.drop",
+   "site": "s52",
+   "kind": "drop-update",
+   "line": 212,
+   "change": "",
+   "desc": "drop: cwait' = FALSE",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 9,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 6.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s53.drop",
+   "site": "s53",
+   "kind": "drop-update",
+   "line": 213,
+   "change": "",
+   "desc": "drop: cfail' = {}",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 15,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 14.6,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s56.drop",
+   "site": "s56",
+   "kind": "drop-guard",
+   "line": 221,
+   "change": "",
+   "desc": "drop: Answer(cnext).p = 1",
+   "cls": "caught",
+   "by": "find-small: RightId",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RightId",
+     "depth": 3,
+     "line": "Error: Invariant RightId is violated.",
+     "secs": 1.5,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s57.drop",
+   "site": "s57",
+   "kind": "drop-guard",
+   "line": 222,
+   "change": "",
+   "desc": "drop: Answer(cnext).n = 1",
+   "cls": "caught",
+   "by": "find-small: RightId",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RightId",
+     "depth": 3,
+     "line": "Error: Invariant RightId is violated.",
+     "secs": 1.5,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s58.drop",
+   "site": "s58",
+   "kind": "drop-guard",
+   "line": 223,
+   "change": "",
+   "desc": "drop: cid = 0 \\/ Answer(cnext).id = cid",
+   "cls": "caught",
+   "by": "find-steal: RightId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 77213,
+     "line": "Progress(25) at 2026-12-20 15:21:08: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.",
+     "secs": 26.8,
+     "bound": "find-small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "RightId",
+     "depth": 12,
+     "line": "Error: Invariant RightId is violated.",
+     "secs": 6.5,
+     "bound": "find-steal"
+    }
+   ]
+  },
+  {
+   "id": "s59.drop",
+   "site": "s59",
+   "kind": "drop-update",
+   "line": 224,
+   "change": "",
+   "desc": "drop: clink' = cnext",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 7,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.5,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s60.drop",
+   "site": "s60",
+   "kind": "drop-update",
+   "line": 225,
+   "change": "",
+   "desc": "drop: cnext' = 0",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 12,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 29.3,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s65.drop",
+   "site": "s65",
+   "kind": "drop-guard",
+   "line": 234,
+   "change": "",
+   "desc": "drop: ~Good(cnext)",
+   "cls": "caught",
+   "by": "find-small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 12,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 13.0,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s66.drop",
+   "site": "s66",
+   "kind": "drop-update",
+   "line": 235,
+   "change": "",
+   "desc": "drop: cnext' = 0",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 12,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 13.9,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s67.drop",
+   "site": "s67",
+   "kind": "drop-update",
+   "line": 236,
+   "change": "",
+   "desc": "drop: cfail' = cfail \\cup {cnext}",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 6,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 4.8,
+     "bound": "find-small"
+    }
+   ]
+  },
+  {
+   "id": "s70.drop",
+   "site": "s70",
+   "kind": "drop-guard",
+   "line": 244,
+   "change": "",
+   "desc": "drop: cknown # Members",
+   "cls": "caught",
+   "by": "find-small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 12,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 30.2,
+     "bound": "find-small"
+    }
+   ]
+  }
+ ],
+ "score": {
+  "made": 41,
+  "equivalent": 0,
+  "frame_dead": 0,
+  "caught": 41,
+  "of": 41,
+  "pct": 100.0,
+  "classes": {
+   "caught": 41,
+   "ill-formed": 0,
+   "unbounded": 0,
+   "timeout": 0,
+   "tlc-failed": 0,
+   "survived": 0,
+   "equivalent": 0,
+   "frame-dead": 0
+  },
+  "drops": {
+   "made": 41,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 41,
+   "of": 41,
+   "pct": 100.0,
+   "classes": {
+    "caught": 41,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "others": {
+   "made": 0,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 0,
+   "of": 0,
+   "pct": null,
+   "classes": {
+    "caught": 0,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "ok": true,
+  "rules": 41
+ },
+ "line": "ok mutants HealFind: rules 41, made 41, equivalent 0, frame-dead 0, caught 41 of 41 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)"
+}
