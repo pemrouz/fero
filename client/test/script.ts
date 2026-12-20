@@ -114,6 +114,8 @@ export interface ScriptOptions {
   lease?: boolean
   /** The client's `session.ms`, given by a subclass of the step object, as no option names it (V5-61). */
   sessionMs?: number
+  /** Extra options for the client as plain JavaScript gives them, past its types (for a row on an option it ignores). */
+  untyped?: Record<string, unknown>
 }
 
 /** The step object with a span of its own for `session.ms`, as the world's clients and the tests' have it. */
@@ -185,6 +187,7 @@ export class Script {
       print: (_where, e) => { this.printed.push(e) },
       now: 0,
       lease: opts.lease === true,
+      ...opts.untyped,
     })
   }
 

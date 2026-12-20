@@ -278,6 +278,20 @@ test('session.ms is no option of the client (V5-61): the type refuses it and the
   })
 })
 
+test('a client with no span of its own renews at a third of 10,000 ms, and a `sessionMs` given in JavaScript changes nothing (V5-61)', async () => {
+  // The plain client (no subclass span): the page's 10,000 ms, so its renew beat is 3,333 ms.
+  for (const untyped of [undefined, { sessionMs: 2 }, { sessionMs: 90_000 }]) {
+    const s = new Script({ lease: true, untyped })
+    await opened(s)
+    s.auto.writes = true
+    assert.equal(s.client.leaseWrites, 1, 'the register')
+    s.tick(3_332)
+    assert.equal(leaseAsks(s).length, 1, 'no renew before a third of 10,000 ms')
+    s.tick(1)
+    assert.equal(leaseAsks(s).length, 2, 'a renew at a third of 10,000 ms')
+  }
+})
+
 test('the lease is off on the line and when asked (2.19 picks 8, 13): no write to #sessions', async () => {
   const s = new Script({ lease: false })
   await opened(s)
