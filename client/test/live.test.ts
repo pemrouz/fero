@@ -1,10 +1,16 @@
 // A client process's live link on Node (spec/SHELL.md 2.12, "As built at H9", pick 3): the cut
-// of a socket's bytes into frames, world.ts's dial, timer and child process, and their refusals
+// of a socket's bytes into frames, world.ts's dial, timer and child process, the hold on the
+// process while app code waits ("A client started before its servers"), and their refusals
 // under a world. The live client against a real server is the server's test (server/test/
 // live.test.ts), since only the server's tests may start one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
 import { open } from '../src/index.ts'
 import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
@@ -14,7 +20,7 @@ import { readAsk } from '../src/codec/ask.ts'
 import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { DONE, NO_LEADER, RETRY } from '../src/error.ts'
-import { child, dial, type Dialed, type Ends } from '../src/node.ts'
+import { child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 
 /** A frame's bytes as the cutter reads them: a header whose bytes 4 to 8 hold `len`, then `len` bytes of `fill`. */
@@ -110,12 +116,13 @@ test('later runs once; what it gives back stops it', async () => {
   assert.equal(n, 1)
 })
 
-test('under a world no socket is dialed, no timer set, no child started, and no live client made', () => {
+test('under a world no socket is dialed, no timer set, no child started, no process held, and no live client made', () => {
   install({ now: () => 0, fill: seeded(1n), binds: () => true })
   try {
     assert.throws(() => dial('127.0.0.1:1', { up() {}, data() {}, down() {} }), /no socket is dialed under a world/)
     assert.throws(() => later(1, () => {}), /no timer is set under a world/)
     assert.throws(() => child('x.ts', [], 'ignore'), /no child process is started under a world/)
+    assert.throws(() => hold(), /no process is held under a world/)
     assert.throws(() => startClient('p'), /no timer is set under a world/)
   } finally {
     uninstall()
@@ -350,5 +357,117 @@ test('a copy refused no-leader or retry with a retry after of 0 waits before it 
       stopClient()
       srv.close()
     }
+  }
+})
+
+/**
+ * A server on loopback, written here, at `port`: it answers the client's HELLO, and each ask
+ * `done`, a check with a layout of one member, itself, as leader of both groups, a write with a
+ * version. `close` ends its sockets and stops it listening.
+ */
+const doneServer = async (port: number): Promise<{ close: () => void }> => {
+  const address = `127.0.0.1:${port}`
+  const sockets: net.Socket[] = []
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    s.on('error', () => {})
+    const cut = new Cutter()
+    s.on('data', (bytes: Uint8Array) => {
+      for (const f of cut.push(bytes)) {
+        const out = new Writer(64)
+        beginFrame(out)
+        for (const m of readFrame(f).messages) {
+          if (m.verb === HELLO) {
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            continue
+          }
+          if (m.verb !== ASK) continue
+          const a = readAsk(m.flags, m.body)
+          const check: CheckAnswer | null = a.check === null ? null : {
+            resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,
+            layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
+            groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),
+          }
+          const write = a.kind === 'write'
+          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })
+        }
+        sealFrame(out)
+        s.write(out.copy())
+      }
+    })
+  })
+  await new Promise<void>((ok) => { server.listen(port, '127.0.0.1', ok) })
+  return { close: () => { for (const s of sockets) s.destroy(); server.close() } }
+}
+
+/** A port on loopback that nothing listens on now. */
+const freePort = async (): Promise<number> => {
+  const s = net.createServer()
+  await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok) })
+  const port = (s.address() as net.AddressInfo).port
+  await new Promise<void>((ok) => { s.close(() => { ok() }) })
+  return port
+}
+
+/**
+ * A child Node process that starts the live client, opens `orders` on `address`, prints `opened`
+ * once the open resolves, and, with `close`, then closes its link. Gives its output, its exit code
+ * and how long it ran, or `null` for the code if it had not exited within `ms`.
+ */
+const client = (address: string, close: boolean, ms: number): { exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
+  const file = path.join(dir, 'client.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { open } from ${src('index.ts')}`,
+    'startClient(\'p\')',
+    `await open('orders', { hosts: ${JSON.stringify(address)} })`,
+    'console.log(\'opened\')',
+    close ? 'stopClient()' : '',
+  ].join('\n'))
+  const t0 = performance.now()
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  c.stdout.on('data', (b: Buffer) => { out += b.toString() })
+  c.stderr.on('data', (b: Buffer) => { out += b.toString() })
+  const exited = new Promise<{ code: number | null, out: string, ms: number }>((ok) => {
+    const timer = setTimeout(() => { ok({ code: null, out, ms: performance.now() - t0 }) }, ms)
+    c.on('close', (code) => { clearTimeout(timer); ok({ code, out, ms: performance.now() - t0 }) })
+  }).finally(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+  return { exited, kill: () => { c.kill('SIGKILL') } }
+}
+
+test('a client started with no server up waits, dialing, and its open settles once a server starts 1 s later; then it exits by itself (2.12, "A client started before its servers")', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const c = client(`127.0.0.1:${port}`, true, 10_000)
+  let srv: { close: () => void } | null = null
+  try {
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    srv = await doneServer(port)
+    const r = await c.exited
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.match(r.out, /^opened$/m, 'the open resolved')
+    assert.ok(r.ms >= 1000, `the child waited for the server: ${Math.round(r.ms)} ms`)
+  } finally {
+    c.kill()
+    srv?.close()
+  }
+})
+
+test('an idle client holds no process: its open resolved and nothing waiting, it exits by itself once its server is gone', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  const c = client(`127.0.0.1:${port}`, false, 10_000)
+  try {
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    srv.close()
+    const r = await c.exited
+    assert.equal(r.code, 0, `the child exits 0 by itself once its link is gone: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.match(r.out, /^opened$/m, 'the open resolved')
+    assert.ok(r.ms < 6000, `within 5 s of the server's close: ${Math.round(r.ms)} ms`)
+  } finally {
+    c.kill()
+    srv.close()
   }
 })

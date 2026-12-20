@@ -802,6 +802,19 @@ export class Client {
   }
 
   /**
+   * Whether app code waits on this client: an open neither resolved nor refused, a write or a
+   * call not ended, a write's `done` held for a selection, or a `get()` with no answer. The
+   * lease's own writes in `#sessions` and a `connect()` are no wait. A live shell holds its
+   * process while it is true (spec/SHELL.md 2.12, "A client started before its servers"). It
+   * changes nothing.
+   */
+  waits(): boolean {
+    for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
+    for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
+    return this.#parked.length > 0 || this.reads.waiting()
+  }
+
+  /**
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
    * client only on a wake ticks it then too (the server page's 2.12, S5b's pick 11).
    */
