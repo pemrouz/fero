@@ -25,7 +25,7 @@ Commands:
   mutants.py sites  Model.tla                      the sites the marks give (no TLC)
   mutants.py ablate Model.tla --cfg a.cfg [...]    the ablation: which sites are rules
   mutants.py run    Model.tla --cfg a.cfg [...]    ablation, mutants, checks and the score
-  mutants.py --selftest                            the toy in selftest/ against expected.json
+  mutants.py --selftest                            the tool against the answers in selftest/
 Options: --out DIR (mutants.json and mutants.md; default target/<name>/out
 here), --work DIR (TLC's scratch; default target/<name>/work here), --limit S
 (seconds one TLC run may take, default 3600), --workers N (TLC workers,

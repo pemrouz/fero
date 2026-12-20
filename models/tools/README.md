@@ -256,7 +256,9 @@ mutants run:
 - the rules the ablation found, and the sites that are not rules, with
   their class;
 - the `env` and `later` lines, and why each is there; each later site's
-  drop must be equivalent, and the reading gives that check.
+  drop must be equivalent, and the reading gives that check;
+- the notes the tool gives, and for each, why the text stays as it is or
+  how it was rewritten as bullets.
 
 Then the mutants run, and the page adds the score under its reading. Do
 not change the marks, the bounds, the cap or the limit after the mutants
@@ -270,7 +272,17 @@ tool ever ran on them. It ends with `ok mutants selftest` only when every
 answer matches. Otherwise it prints each difference and ends
 `FAIL mutants selftest: ...`.
 
-It has two parts.
+It has these parts, in the order it runs them.
+
+**TLC's lines** (`selftest/tlc.json`). Each case is the output TLC gives
+in one situation, as this TLC prints it, with its exit code and the
+verdict the tool must read from it: each form of a broken property (by
+name and by place, at the first state, temporal ones alone or several,
+at the cap or not), a deadlock, an `Assert`, an `ASSUME` and a
+`POSTCONDITION`; the JVM not starting, memory and stack running out, a
+signal; errors TLC gives for a spec it cannot evaluate; a spec that does
+not parse; and an exit code that says a property broke with no line the
+tool reads, where the tool must stop.
 
 **The toy** (`selftest/Toy.tla`, run on `small.cfg` then `big.cfg`).
 `selftest/expected.json` gives, for each site and each mutant, the class
@@ -311,6 +323,29 @@ kind) and mutants the tool must read from it. Each of those mutants must
 also parse in TLC. It also lists two tags put on the second line of a
 guard (`\* env`, `\* later: slice 9`): the tool must refuse each.
 
+**The properties** (`selftest/props/Props.tla`, run on `small.cfg` then
+`big.cfg`, from a copy). Its cfgs check a `PROPERTY` that is a
+conjunction of a state part and a step part (TLC names each part by its
+place), a named action property, a liveness property and deadlock.
+`selftest/props/expected.json` holds a rule caught by each of these; a
+liveness failure in a run that reached the cap, which is not trusted
+(line 50); a drop whose graph is the model's on the small bound and not
+on the big one (line 45); an EXCEPT with two `Upd` marks, where only the
+second is a rule and the swap is still made (line 40); and a `later` tag
+whose drop is equivalent, so the tag is accepted (line 51). Then the run
+is made again with `--resume`: with nothing changed it runs no TLC and
+ends with the same line; after each change of an input (a cfg, the
+model, a new `.tla` file, `--limit`, `--cap`, `--workers`, `JAVA_MEM`,
+the jar, the tool) it must be refused, and the refusal must name the
+change. Expected: rules 14, made 18, equivalent 1, frame-dead 1, caught
+15 of 16 (93.8 %); flips and swaps 1 of 2.
+
+**The squeeze** (`selftest/squeeze/Squeeze.tla`, one bound). Its
+ablation runs under `selftest/squeeze.py`, given as `HEAVY`, which stops
+the JVM from starting for one site, runs TLC out of memory for another,
+and waits past the time limit for a third. Each such site is
+unfinished, so the `ablate` line must start `FAIL` and name all three.
+
 ### Seen red
 
 Each planted mistake was put into a copy of `mutants.py`, and the self
@@ -325,7 +360,24 @@ test was run on that copy. It went red each time:
 
 In every row the planted tool's own score line for the toy still began
 with `ok`, and in the first three it gave a higher score. Only the self
-test showed the mistake.
+test showed the mistake. (These four were seen before the review that
+added TLC's lines, the properties and the squeeze. The toy's line then
+began `ok`; its line 63 tag is now refused.)
+
+A review then found mistakes those parts did not catch. Each was planted
+the same way in a copy of the fixed tool, and the self test went red:
+
+| planted mistake | what the self test said |
+|---|---|
+| graphs compared on the first bound only | red, 1 difference: Props line 45 `equivalent, want survived` |
+| a temporal failure in a run that reached the cap trusted as caught | red, 10 differences: the `tlc.json` case `caught, want unbounded`; Props line 50 `rule, want unbounded`, with two extra mutants; rules 15, made 20, caught 17, of 18; the last line, and the line after `--resume` |
+| an action property taken as ill-formed, not caught | red, 24 differences: two `tlc.json` cases (by name and by place); Props lines 27, 31, 38, 39, 40, 44 and 46 `ill-formed, want rule`, their drops and line 40's swap missing; rules 7, made 10, equivalent 0, caught 8, of 9; the two lines |
+| a deadlock taken as ill-formed, not caught | red, 11 differences: the `tlc.json` case; Props lines 24 and 37 `ill-formed, want rule`, their drops missing; rules 12, made 16, caught 13, of 14; the two lines |
+| `--resume` blind to the cfgs | red, 1 difference: the resume after a change of `small.cfg` was not refused, and ran no TLC |
+
+In each row the planted tool's own line for Props began with `ok`. In
+the first and last rows it was the same line as the fixed tool's: only
+the self test showed the mistake.
 
 ## Choices where V5-62 says nothing
 
