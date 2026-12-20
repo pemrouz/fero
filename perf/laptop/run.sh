@@ -14,6 +14,8 @@
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
 #                                   perf09-writer rt1 perf11 p4-real kernel-step line reads tls
 #                                   (no-lock is read from the server pins' runs)
+#   sh perf/laptop/run.sh disk      a recorded look, alone, after part 2: the floors' three-writer
+#                                   flush ten times back to back, ten minutes' rest, once more
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -244,6 +246,36 @@ for _ in range(100):
   python3 -I "$LAP/floors/floors.py" c "$d" >&2
   rm -rf "$SP/floors-work"
   mark floors
+}
+
+# A disk under steady flushing (5.5, "Part 1 as built"): recorded, never a bar; C stays the floors'.
+# The floors' fsync-3w-4k ten times back to back with no check between, ten minutes with nothing run,
+# then once more after the full check. Each run's line goes to disk/fio.jsonl, numbered in order.
+disk() {
+  marked disk && return 0
+  d=$OUT/disk
+  rm -rf "$d" "$SP/disk-work"
+  mkdir -p "$d/raw" "$SP/disk-work"
+  idle disk
+  stopped
+  log_start disk
+  for i in 1 2 3 4 5 6 7 8 9 10 11; do
+    if [ $i = 11 ]; then
+      say "disk: ten minutes with nothing run"
+      sleep 600
+      idle disk
+    fi
+    load=$(cat /proc/loadavg)
+    say "disk run $i of 11: fsync-3w-4k, 60 s"
+    fio --name=fsync-3w-4k --directory="$SP/disk-work" --rw=write --ioengine=sync --size=4G --time_based \
+      --output-format=json --percentile_list=50:90:99:99.9:99.99 --runtime=60 --bs=4k --fdatasync=1 \
+      --numjobs=3 --group_reporting > "$d/raw/fio-$i.json"
+    rm -f "$SP/disk-work"/fsync-3w-4k.*
+    python3 -I "$LAP/floors/floors.py" fio fsync-3w-4k "$i" "$d/raw/fio-$i.json" "$load" >> "$d/fio.jsonl"
+  done
+  log_stop disk
+  rm -rf "$SP/disk-work"
+  mark disk
 }
 
 # P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
@@ -522,6 +554,7 @@ step() {
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     rt1) pins rt1 1 ;;
     tls) pins tls ;;
+    disk) disk ;;
     *) die "no step $1" ;;
   esac
 }
@@ -548,7 +581,11 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
+  disk)
+    ready
+    rm -f "$OUT/stopped"
+    step disk ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac

@@ -70,6 +70,7 @@ SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh s
 | `line` | Part 2. The line between the core and the main thread, counted: wakes, takes and notices. Three runs | about 9 minutes |
 | `reads` | Part 2. Reads in the server's process: a row by key, by number, and through `data`. One run | about 2 minutes |
 | `tls` | Part 2. TLS both ways: PERF-08 and PERF-11 on the plain build, then on a test build with every link under TLS, with a test key that `openssl` makes for the run. Recorded, never judged. Three runs | about 20 minutes |
+| `disk` | In neither part: run it alone once part 2 has ended (`sh ~/fero/perf/laptop/run.sh disk`). The floors' three-writer flush ten times back to back, then ten minutes' rest, then once more, to see whether the disk slows under steady flushing. Recorded beside C, never a bar | about 25 minutes |
 
 The times are guesses. "No lock, no wait" is read from the server runs' own counts, so `no-lock` runs nothing. Each rival runs alone: the script stops if another server is already running.
 
