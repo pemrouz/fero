@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sketch-dashboard · fero project (mock host)</title>
+<!-- SKETCH, throwaway (card 0021, the top-down track): a stand-in for a hosted project's page. -->
+<style>
+  :root {
+    --bg: #111; --surface: #191919; --line: #2c2c2c; --text: #efefef; --text2: #9c9c9c;
+    --s1: #338ced; --s2: #e76624; --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 14px 22px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--text2); }
+  header .right { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
+  main { padding: 16px 22px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text2); margin: 0 0 10px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  section h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: auto; }
+  .wide { grid-column: 1 / -1; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 10px; background: #1e1e1e; }
+  .card.down { border-color: #5a2223; background: #211717; }
+  .card .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .card .name { font-weight: 600; font-size: 14px; }
+  .card .addr { color: var(--text2); font-family: ui-monospace, monospace; font-size: 11px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 12px; }
+  .kv dt { color: var(--text2); } .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; border: 1px solid; }
+  .pill.good { color: var(--good); border-color: var(--good); } .pill.warn { color: var(--warn); border-color: var(--warn); } .pill.bad { color: var(--bad); border-color: var(--bad); }
+  .pill.info { color: var(--text2); border-color: var(--line); }
+  button { background: #262626; color: var(--text); border: 1px solid #3a3a3a; border-radius: 5px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  button:hover { background: #303030; } button:disabled { opacity: .4; cursor: default; }
+  button.danger { border-color: #6b2a2b; color: #ff8a8a; } button.primary { border-color: #24518a; color: #8cc2ff; }
+  .btns { display: flex; gap: 6px; margin-top: 8px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--text2); font-weight: 500; font-size: 11px; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 3px 6px; border-bottom: 1px solid #222; vertical-align: top; }
+  td.num, th.num { text-align: right; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  .muted { color: var(--text2); }
+  .lag { display: inline-block; height: 6px; border-radius: 3px; background: var(--warn); vertical-align: middle; margin-left: 4px; }
+  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 10px; }
+  .tile { background: #1e1e1e; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+  .tile .v { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .l { color: var(--text2); font-size: 11px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text2); margin: 2px 0 4px; }
+  .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  #chart { width: 100%; height: 150px; display: block; }
+  .feed { max-height: 205px; overflow: hidden; }
+  .tl { list-style: none; margin: 0; padding: 0; max-height: 290px; overflow: auto; }
+  .tl li { padding: 3px 0 3px 18px; border-bottom: 1px solid #222; position: relative; }
+  .tl li::before { content: ''; position: absolute; left: 4px; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--text2); }
+  .tl li.bad::before { background: var(--bad); } .tl li.good::before { background: var(--good); }
+  .tl .t { color: var(--text2); font-variant-numeric: tabular-nums; margin-right: 8px; font-size: 12px; }
+  .rec { display: grid; grid-template-columns: 300px 1fr; gap: 14px; }
+  .writes { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .writes div { padding: 3px 8px; border-bottom: 1px solid #222; cursor: pointer; font-size: 12px; }
+  .writes div:hover { background: #242424; } .writes div.on { background: #1b2c44; }
+  input[type=search] { width: 100%; background: #111; border: 1px solid #3a3a3a; color: var(--text); border-radius: 5px; padding: 4px 8px; font: inherit; margin-bottom: 6px; }
+  .hops td:nth-child(1), .hops td:nth-child(2) { white-space: nowrap; }
+  .tip { position: fixed; pointer-events: none; background: #262626; border: 1px solid #3a3a3a; border-radius: 5px; padding: 5px 8px; font-size: 12px; display: none; }
+  .note { color: var(--text2); font-size: 12px; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="proj">sketch-dashboard</h1>
+  <span class="sub">project · 3 servers on this machine · a mock of the hosted view</span>
+  <div class="right"><span id="overall"></span><span class="muted" id="uptime"></span></div>
+</header>
+<main>
+  <section class="wide">
+    <h2>Servers <span class="hint">kill one hard, as a crash would, then start it again on its dir</span></h2>
+    <div class="cards" id="servers"></div>
+  </section>
+
+  <section>
+    <h2>Resources, groups and leaders <span class="hint">each resource is two groups; each group has its own leader</span></h2>
+    <div id="groups"></div>
+    <p class="note" id="sysnote"></p>
+  </section>
+
+  <section>
+    <h2>Timeline</h2>
+    <ul class="tl" id="timeline"></ul>
+  </section>
+
+  <section>
+    <h2>Live writes and calls <span class="hint">client 1: an order every 50 ms, a call to <span class="mono">stamp</span> every 250 ms</span></h2>
+    <div class="tiles" id="tiles"></div>
+    <div class="legend"><span><span class="sw" style="background:var(--s1)"></span>writes answered / s</span><span><span class="sw" style="background:var(--s2)"></span>calls answered / s</span><span><span class="sw" style="background:var(--bad);height:8px;width:8px;border-radius:50%"></span>refused</span><span><span class="sw" style="background:#666;width:2px;height:10px"></span>kill / start</span></div>
+    <svg id="chart"></svg>
+  </section>
+
+  <section>
+    <h2>Latest answers</h2>
+    <div class="feed"><table><thead><tr><th>at</th><th>what</th><th>answer</th><th class="num">took</th></tr></thead><tbody id="feed"></tbody></table></div>
+  </section>
+
+  <section class="wide">
+    <h2>Recorded inputs, replayed <span class="hint">copies each server's dir, replays every life from its tape, and follows one write hop by hop</span></h2>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><button class="primary" id="take">Take recordings and replay</button><span id="recsaid" class="muted"></span></div>
+    <div id="lives"></div>
+    <div class="rec" id="recbody" style="display:none">
+      <div><input type="search" id="q" placeholder="find a write: link, slot:number, resource"><div class="muted" id="wcount" style="font-size:11px;margin-bottom:4px"></div><div class="writes" id="writes"></div></div>
+      <div id="hops"><p class="muted">Pick a write to follow it.</p></div>
+    </div>
+  </section>
+</main>
+<div class="tip" id="tip"></div>
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const secs = (ms) => `${(ms / 1000).toFixed(1)} s`
+const clock = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+const mb = (b) => `${(b / 1048576).toFixed(0)} MB`
+let S = null
+
+const pill = (kind, text) => `<span class="pill ${kind}">${kind === 'good' ? '●' : kind === 'bad' ? '✕' : kind === 'warn' ? '▲' : '○'} ${esc(text)}</span>`
+
+function servers () {
+  $('servers').innerHTML = S.servers.map((s) => {
+    const h = s.health
+    const st = s.state === 'up' ? (s.behind ? pill('warn', 'catching up') : s.stale ? pill('warn', 'no health') : pill('good', 'up'))
+      : s.state === 'starting' ? pill('warn', s.lives > 1 ? 'starting: waits for its old lease' : 'starting')
+      : s.state === 'down' ? pill('bad', 'down (killed)') : pill('info', 'stopped')
+    const leads = h ? h.groups.filter((g) => g.role === 'leads' && g.name && !g.name.startsWith('#')).map((g) => `${g.name}/${g.group}`) : []
+    const sysLeads = h ? h.groups.filter((g) => g.role === 'leads' && g.name && g.name.startsWith('#')).length : 0
+    const applied = h ? h.groups.reduce((a, g) => a + g.applied, 0) : null
+    return `<div class="card ${s.state === 'down' ? 'down' : ''}">
+      <div class="top"><span class="name">server ${s.n}</span>${st}<span class="addr" style="margin-left:auto">127.0.0.1:${s.port}</span></div>
+      <dl class="kv">
+        <dt>pid</dt><dd>${s.pid ?? '—'} <span class="muted">· life ${s.lives}${s.upMs !== null ? ` · up in ${s.upMs < 1000 ? s.upMs + ' ms' : secs(s.upMs)}` : ''}</span></dd>
+        <dt>for</dt><dd>${secs(S.t - s.since)}</dd>
+        <dt>leads</dt><dd>${leads.length ? esc(leads.join(', ')) : '<span class="muted">no user group</span>'}${sysLeads ? ` <span class="muted">+ ${sysLeads} system</span>` : ''}</dd>
+        <dt>peers</dt><dd>${h ? `${h.links.length} of 2 linked` : '—'}</dd>
+        <dt>applied</dt><dd>${applied ?? '—'} <span class="muted">entries, all groups${h && h.durable !== null ? ` · durable to ${h.durable}` : ''}</span></dd>
+        <dt>total</dt><dd>${s.total ? esc(s.total) + ' orders' : '—'}${s.state === 'down' ? ' <span class="muted">(its last word)</span>' : ''}</dd>
+        <dt>process</dt><dd>${h ? `${h.cpu.toFixed(1)} % CPU · ${mb(h.rss)} memory` : '—'}</dd>
+        <dt>disk</dt><dd>${mb(s.disk)}</dd>
+      </dl>
+      <div class="btns"><button class="danger" ${s.state === 'up' ? '' : 'disabled'} onclick="act('kill', ${s.n})">Kill</button><button ${s.state === 'up' || s.state === 'starting' ? 'disabled' : ''} onclick="act('start', ${s.n})">Start again</button></div>
+    </div>`
+  }).join('')
+}
+
+function groups () {
+  const live = S.servers.filter((s) => s.health)
+  const rows = new Map()
+  for (const s of live) for (const g of s.health.groups) {
+    const key = `${g.name ?? g.id.slice(0, 8)}/${g.group}`
+    if (!rows.has(key)) rows.set(key, { name: g.name, group: g.group, per: {} })
+    rows.get(key).per[s.n] = g
+  }
+  const user = [...rows.entries()].filter(([k]) => !k.startsWith('#')).sort()
+  const sys = [...rows.entries()].filter(([k]) => k.startsWith('#'))
+  const cell = (r, n) => {
+    const g = r.per[n]
+    const s = S.servers[n - 1]
+    if (!g) return `<td class="num muted">${s.state === 'down' ? 'down' : '—'}</td>`
+    const top = Math.max(...Object.values(r.per).map((x) => x.applied))
+    const lag = top - g.applied
+    return `<td class="num">${g.applied}${g.role === 'leads' ? ' <b title="leads">★</b>' : ''}${lag > 5 ? `<span class="lag" style="width:${Math.min(40, 4 + lag / 5)}px" title="${lag} behind"></span>` : ''}</td>`
+  }
+  const leader = (r) => {
+    let best = null
+    for (const [n, g] of Object.entries(r.per)) if (g.role === 'leads' && (best === null || g.term > best.term)) best = { n, term: g.term }
+    return best ? `server ${best.n} <span class="muted">term ${best.term}</span>` : '<span style="color:var(--bad)">✕ none</span>'
+  }
+  $('groups').innerHTML = `<table><thead><tr><th>group</th><th>leader</th><th class="num">commit</th><th class="num">applied on 1</th><th class="num">on 2</th><th class="num">on 3</th></tr></thead><tbody>${
+    user.map(([k, r]) => `<tr><td class="mono">${esc(k)}</td><td>${leader(r)}</td><td class="num">${Math.max(...Object.values(r.per).map((x) => x.commit))}</td>${[1, 2, 3].map((n) => cell(r, n)).join('')}</tr>`).join('')
+  }</tbody></table>`
+  $('sysnote').innerHTML = sys.length ? `Also ${sys.length} system groups (${esc([...new Set(sys.map(([, r]) => r.name))].join(', '))}), led by ${esc(sys.map(([k, r]) => { const l = Object.entries(r.per).find(([, g]) => g.role === 'leads'); return `${k} → ${l ? 'server ' + l[0] : 'none'}` }).join(' · '))}. ★ = this copy leads.` : ''
+}
+
+function tiles () {
+  const c = S.client
+  const refused = Object.entries(c.refused).map(([k, v]) => `${v} ${k}`).join(', ')
+  const cref = Object.values(c.callRefused).reduce((a, b) => a + b, 0)
+  const t = (v, l) => `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`
+  $('tiles').innerHTML = [
+    t(c.done.toLocaleString(), `writes done of ${c.made.toLocaleString()} made`),
+    t(Object.values(c.refused).reduce((a, b) => a + b, 0), `writes refused${refused ? ': ' + esc(refused) : ''}`),
+    t(c.callsOk.toLocaleString(), `calls answered${cref ? `, ${cref} refused` : ''}`),
+    t(c.wP50 === null ? '—' : `${c.wP50}<span class="muted" style="font-size:13px"> / ${c.wP99} ms</span>`, `write p50 / p99, last 400${c.worst.ms > 50 ? ` · slowest ${c.worst.ms} ms (order-${c.worst.k}, ${clock(c.worst.at)})` : ''}`),
+    t(c.total ? esc(c.total.split(' from ')[0]) : '—', `client's live total, ${c.total ? esc(c.total.split(' from ')[1]) : 0} orders`),
+  ].join('')
+}
+
+let chartPts = []
+function chart () {
+  const svg = $('chart')
+  const W = svg.clientWidth, H = svg.clientHeight, L = 34, R = 8, T = 8, B = 20
+  const end = Math.floor(S.t / 1000)
+  const from = Math.max(0, end - 90)
+  const span = Math.max(2, end - from)
+  const by = new Map(S.series.map((b) => [b.t, b]))
+  const pts = []
+  for (let t = from; t < end; t++) { const b = by.get(t) ?? { t, w: 0, c: 0, wr: 0, cr: 0 }; pts.push(b) }
+  chartPts = pts
+  const max = Math.max(25, ...pts.map((p) => Math.max(p.w, p.c)))
+  const x = (t) => L + (t - from) / (span - 1) * (W - L - R)
+  const y = (v) => T + (1 - v / max) * (H - T - B)
+  const path = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`).join('')
+  const grid = [0, Math.round(max / 2), max].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#2a2a2a"/><text x="${L - 5}" y="${y(v) + 4}" fill="#9c9c9c" font-size="10" text-anchor="end">${v}</text>`).join('')
+  const lab = (t) => x(t) > W - 60 ? `x="${x(t) - 3}" text-anchor="end"` : `x="${x(t) + 3}"`
+  const marks = S.timeline.filter((e) => /killed with|started again on/.test(e.text) && e.t / 1000 >= from).map((e) => `<line x1="${x(e.t / 1000)}" x2="${x(e.t / 1000)}" y1="${T}" y2="${H - B}" stroke="#666" stroke-dasharray="3 3"/><text ${lab(e.t / 1000)} y="${T + 9}" fill="#9c9c9c" font-size="10">${/killed/.test(e.text) ? 'kill ' + e.text.match(/server (\d)/)[1] : 'start ' + e.text.match(/server (\d)/)[1]}</text>`).join('')
+  const ref = pts.filter((p) => p.wr + p.cr > 0).map((p) => `<circle cx="${x(p.t)}" cy="${y(p.wr + p.cr)}" r="4" fill="#dc3c3d" stroke="#191919" stroke-width="2"/>`).join('')
+  const ticks = [...new Set([from, Math.round(from + span / 3), Math.round(from + 2 * span / 3), end - 1])].map((t) => `<text x="${x(t)}" y="${H - 5}" fill="#9c9c9c" font-size="10" text-anchor="middle">${clock(t * 1000)}</text>`).join('')
+  svg.innerHTML = `${grid}${ticks}${marks}<path d="${path('w')}" fill="none" stroke="#338ced" stroke-width="2"/><path d="${path('c')}" fill="none" stroke="#e76624" stroke-width="2"/>${ref}<line id="cross" y1="${T}" y2="${H - B}" stroke="#777" visibility="hidden"/>`
+  svg.onmousemove = (ev) => {
+    const r = svg.getBoundingClientRect()
+    const i = Math.round((ev.clientX - r.left - L) / (W - L - R) * (span - 1))
+    const p = chartPts[i]
+    const tip = $('tip')
+    if (!p) { tip.style.display = 'none'; return }
+    const c = svg.querySelector('#cross')
+    c.setAttribute('x1', x(p.t)); c.setAttribute('x2', x(p.t)); c.setAttribute('visibility', 'visible')
+    tip.style.display = 'block'; tip.style.left = `${ev.clientX + 12}px`; tip.style.top = `${ev.clientY - 10}px`
+    tip.innerHTML = `${clock(p.t * 1000)}<br><span class="sw" style="background:#338ced"></span>${p.w} writes${p.wr ? `, ${p.wr} refused` : ''}<br><span class="sw" style="background:#e76624"></span>${p.c} calls${p.cr ? `, ${p.cr} refused` : ''}`
+  }
+  svg.onmouseleave = () => { $('tip').style.display = 'none'; const c = svg.querySelector('#cross'); if (c) c.setAttribute('visibility', 'hidden') }
+}
+
+function feed () {
+  $('feed').innerHTML = S.recent.slice(0, 11).map((e) => `<tr><td class="muted">${clock(e.t)}</td><td>${e.kind === 'write' ? `write <span class="mono">order-${e.id}</span>` : `call <span class="mono">call-${e.id}.stamp(${e.id})</span>`}</td><td>${e.answer === 'done' || e.answer.startsWith('answered') ? esc(e.answer) : `<span style="color:var(--bad)">✕ ${esc(e.answer)}</span>`}</td><td class="num">${e.ms} ms</td></tr>`).join('')
+}
+
+function timeline () {
+  $('timeline').innerHTML = S.timeline.map((e) => `<li class="${e.kind}"><span class="t">${clock(e.t)}</span>${esc(e.text)}</li>`).join('')
+}
+
+function overall () {
+  const down = S.servers.filter((s) => s.state !== 'up')
+  const behind = S.servers.filter((s) => s.behind)
+  $('overall').innerHTML = down.length === 0 && behind.length === 0 ? pill('good', 'all servers up') : down.length ? pill(down.length >= 2 ? 'bad' : 'warn', `${down.length} of 3 servers down · still serving with a majority`) : pill('warn', 'a server is catching up')
+  if (down.length >= 2) $('overall').innerHTML = pill('bad', `${down.length} of 3 servers down · no majority`)
+  $('uptime').textContent = `running ${clock(S.t)}`
+  $('proj').textContent = S.project
+}
+
+function recordings () {
+  const r = S.replay
+  $('take').disabled = r.state === 'running'
+  $('recsaid').innerHTML = r.state === 'none' ? 'Nothing taken yet.' : r.state === 'running' ? 'Copying the dirs and replaying…' : r.state === 'failed' ? `<span style="color:var(--bad)">${esc(r.said)}</span>` : `Taken at ${clock(r.at)} in ${secs(r.took)} · <span class="mono">${esc(r.said)}</span> · ${r.count.toLocaleString()} writes recorded`
+  if (r.state !== 'ready') return
+  const ran = (l) => {
+    if (!l.ran) return '—'
+    const up = l.ran.upAt ?? l.ran.startedAt
+    const end = l.ran.endedAt ?? r.at
+    return `${clock(up)} to ${l.ran.endedAt === null ? 'now' : clock(end)}${l.ran.end ? ` (${l.ran.end === 'SIGKILL' ? 'killed' : esc(l.ran.end)})` : ''} · ${secs(end - up)}`
+  }
+  const lost = (l) => {
+    if (!l.ran || l.last === null) return ''
+    const end = l.ran.endedAt ?? r.copyAt
+    const gone = end - l.last
+    return gone > 200 ? `<span style="color:var(--warn)">▲ its last ${secs(gone)} ${l.ran.endedAt !== null ? `are not on the tape${l.ran.end === 'SIGKILL' ? ': lost with the crash' : ''}` : 'are not on the tape yet: still in the buffer'}</span>` : '<span class="muted">to its end</span>'
+  }
+  $('lives').innerHTML = `<table style="margin-bottom:10px"><thead><tr><th>server</th><th>life (epoch)</th><th>ran (host clock)</th><th class="num">tape</th><th>hops on its tape</th><th>what the tape misses</th><th>replay</th></tr></thead><tbody>${
+    r.lives.map((l) => `<tr><td>server ${l.s}</td><td>${l.l}</td><td>${ran(l)}</td><td class="num">${(l.tape / 1024).toFixed(0)} KiB</td><td>${l.first === null ? '—' : `${secs(l.first)} to ${secs(l.last)}`}</td><td>${lost(l)}</td><td>${l.gap === null ? pill('good', 'replays the same') : pill('warn', l.gap.slice(0, 120))}</td></tr>`).join('')
+  }</tbody></table>`
+  $('recbody').style.display = ''
+}
+let shownAt = -1
+async function loadWrites () {
+  const q = $('q').value
+  const r = await (await fetch(`/writes?q=${encodeURIComponent(q)}`)).json()
+  $('wcount').textContent = `${r.count.toLocaleString()} writes${r.count > 200 ? ', first 200 shown' : ''}`
+  $('writes').innerHTML = r.writes.map((w) => `<div data-i="${w.i}"><span class="mono">${w.slot}:${w.number}</span> ${esc(w.label.replace(/^server (\d)/, (m, k) => `server ${Number(k) + 1}`))}</div>`).join('')
+  for (const d of $('writes').children) d.onclick = () => showHops(Number(d.dataset.i))
+}
+async function showHops (i) {
+  for (const d of $('writes').children) d.classList.toggle('on', Number(d.dataset.i) === i)
+  const r = await (await fetch(`/hops/${i}`)).json()
+  const who = (s) => s.replace(/server (\d+)/, (m, k) => `server ${Number(k) + 1}`)
+  $('hops').innerHTML = `<div style="margin-bottom:6px"><b>${esc(who(r.label))}</b> <span class="muted">· slot ${r.slot}, number ${r.number}${r.key ? ' · attempt ' + esc(r.key) : ''} · no user key: the viewer cannot name order-&lt;k&gt; yet</span></div>
+    <table class="hops"><thead><tr><th class="num">ms</th><th class="num">+ms</th><th>where</th><th>what happened</th><th>position</th></tr></thead><tbody>${
+    r.hops.map((h) => `<tr><td class="num">${h.t ?? '—'}</td><td class="num muted">${h.t === null ? '' : '+' + (h.t - r.invoked)}</td><td>${esc(who(h.who))}</td><td>${esc(h.what)}</td><td class="mono muted">${esc(h.pos)}</td></tr>`).join('')
+  }</tbody></table><p class="note">Times are each server's own clock, from its tape. Servers are numbered from 1 here; the viewer counts from 0.</p>`
+}
+$('q').oninput = () => loadWrites()
+$('take').onclick = async () => {
+  $('take').disabled = true
+  $('recsaid').textContent = 'Copying the dirs and replaying…'
+  await fetch('/recordings', { method: 'POST' })
+  await tick()
+  await loadWrites()
+}
+async function act (what, n) { await fetch(`/${what}/${n}`, { method: 'POST' }); tick() }
+
+async function tick () {
+  try { S = await (await fetch('/state')).json() } catch { return }
+  overall(); servers(); groups(); tiles(); chart(); feed(); timeline(); recordings()
+}
+tick()
+setInterval(tick, 500)
+</script>
+</body>
+</html>
