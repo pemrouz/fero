@@ -37,6 +37,9 @@ export class Routes {
     return g.leader ?? (g.members[g.turn % g.members.length] as string)
   }
 
+  /** The leader of `group` this client knows, or null. */
+  leader(group: number): string | null { return this.#groups.get(group)?.leader ?? null }
+
   /** The groups the layout names, rising. */
   groups(): number[] { return [...this.#groups.keys()].sort((a, b) => a - b) }
 

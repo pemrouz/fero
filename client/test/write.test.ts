@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { FeroError, codeName, refused } from '../src/error.ts'
 import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
 import { open } from '../src/index.ts'
+import { NOT_NOW_MS } from '../src/client.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
@@ -147,6 +148,8 @@ test('a write is encoded once, and each copy puts a fresh head before its bytes 
   s.reply(s.last(), { code: 142 })
   s.flush()
   await settle()
+  // retry with a retry after of 0: the next copy goes once the client's wait has passed (2.4).
+  s.tick(NOT_NOW_MS)
   s.reply(s.last(), { code: 144 })
   s.flush()
   s.tick(1)

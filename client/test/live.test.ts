@@ -7,7 +7,13 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
 import { open } from '../src/index.ts'
-import { CAP, HEAD } from '../src/codec/frame.ts'
+import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { Writer } from '../src/codec/num.ts'
+import { putHello } from '../src/codec/link.ts'
+import { readAsk } from '../src/codec/ask.ts'
+import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
+import { slotOfStep } from '../src/codec/slot.ts'
+import { DONE, NO_LEADER, RETRY } from '../src/error.ts'
 import { child, dial, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 
@@ -260,4 +266,89 @@ test('under a world connect rejects, as startClient threw', async () => {
 
 test('the tick is fine enough for the lease\'s renews and a call\'s deadline: 1 to 50 ms', () => {
   assert.ok(Number.isInteger(TICK_MS) && TICK_MS >= 1 && TICK_MS <= 50, `TICK_MS is ${TICK_MS}`)
+})
+
+/** The row's window and its bound, written on the page before the code (client DESIGN 2.4, "The wait after not now"). */
+const NOT_NOW_WINDOW_MS = 500
+const NOT_NOW_BOUND = NOT_NOW_WINDOW_MS / 50 + 1
+
+/**
+ * A server on loopback, written here, that knows no leader for a while: it answers the client's
+ * HELLO, each hint `done` with a check of one member, itself, naming no leader, and each copy of
+ * a write `code` with a retry after of 0, as the kernel does, for `NOT_NOW_WINDOW_MS` from the
+ * first copy of that write it gets; then `done`. It counts each write's copies in its window.
+ */
+const notNowServer = async (code: number): Promise<{ address: string, copies: Map<string, number>, close: () => void }> => {
+  const copies = new Map<string, number>()
+  const first = new Map<string, number>()
+  const sockets: net.Socket[] = []
+  let address = ''
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    s.on('error', () => {})
+    const cut = new Cutter()
+    s.on('data', (bytes: Uint8Array) => {
+      for (const f of cut.push(bytes)) {
+        const out = new Writer(64)
+        beginFrame(out)
+        for (const m of readFrame(f).messages) {
+          if (m.verb === HELLO) {
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            continue
+          }
+          if (m.verb !== ASK) continue
+          const a = readAsk(m.flags, m.body)
+          const check: CheckAnswer | null = a.check === null ? null : {
+            resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,
+            layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
+            groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: NO_LEADER_HINT })),
+          }
+          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check }
+          if (a.kind !== 'write' || a.item === null || a.item.kind !== 'write') {
+            putAnswer(out, { ...base, code: DONE })
+            continue
+          }
+          const key = `${a.numbers.stream}/${slotOfStep(a.item.write.change.rows[0] as string)}/${a.numbers.number}`
+          const now = performance.now()
+          const t0 = first.get(key) ?? now
+          first.set(key, t0)
+          if (now - t0 < NOT_NOW_WINDOW_MS) {
+            copies.set(key, (copies.get(key) ?? 0) + 1)
+            putAnswer(out, { ...base, code, retryAfter: 0 })
+          } else {
+            putAnswer(out, { ...base, code: DONE, version: { epoch: 0, seq: 1 } })
+          }
+        }
+        sealFrame(out)
+        s.write(out.copy())
+      }
+    })
+  })
+  await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok) })
+  address = `127.0.0.1:${(server.address() as net.AddressInfo).port}`
+  return { address, copies, close: () => { for (const s of sockets) s.destroy(); server.close() } }
+}
+
+test('a copy refused no-leader or retry with a retry after of 0 waits before it goes again: over a real link, at most one copy a 50 ms and one more (client DESIGN 2.4)', async () => {
+  for (const code of [NO_LEADER, RETRY]) {
+    const srv = await notNowServer(code)
+    startClient('p')
+    try {
+      const f = await open('orders', { hosts: srv.address })
+      const done = await Promise.race([
+        Promise.resolve(f.set(['k'], 1)).then(() => 'done'),
+        new Promise<string>((ok) => { setTimeout(() => { ok('no answer') }, 5000).unref() }),
+      ])
+      assert.equal(done, 'done', `code ${code}: the write ends done once the server knows a leader`)
+      // The lease's register and the order: each sent again while refused, never more often than the bound.
+      assert.equal(srv.copies.size, 2, `code ${code}: two writes refused, ${[...srv.copies.keys()].join(', ')}`)
+      for (const [key, n] of srv.copies) {
+        assert.ok(n >= 2, `code ${code}, write ${key}: ${n} copy, so it never went again`)
+        assert.ok(n <= NOT_NOW_BOUND, `code ${code}, write ${key}: ${n} copies in ${NOT_NOW_WINDOW_MS} ms, past ${NOT_NOW_BOUND}`)
+      }
+    } finally {
+      stopClient()
+      srv.close()
+    }
+  }
 })
