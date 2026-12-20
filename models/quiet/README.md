@@ -10,7 +10,13 @@ A quiet group sends nothing: its leader stops its heartbeats and its followers s
 
 ## In short
 
-*(To be written once the runs below have ended. The reading, further down, was written and committed before any of them.)*
+**The design as HEAL 2.9 writes it does not hold, and the model gives five fixes that make it hold** *(checked, measured 2026-12-20)*.
+
+- **As written**, one cut link or one crash leaves a copy that missed `QUIET` standing for ever against quiet copies whose leases never age, so the group never settles (`NoStuck` red); and a leader cut off from every voter goes quiet on an empty "every live voter" and, never ticked, leads for ever (`NoDeafLeader` red).
+- **With five fixes** (a vote ask wakes a quiet copy; a wake holds the group awake two ticks; a leader goes quiet only with a heard majority and wakes when it hears none; a follower that goes quiet starts its count from 0; a quiet leader whose Raft sends entries wakes), every property holds on nine bounds, the largest over 5,381,884 states, and each fix is needed on some bound.
+- **Timings** at `election.ms` = 2 ticks, each tight: no stand later than `2E` ticks after the last fault; a leader for two linked machines within 7 ticks; a cut-off leader steps down within `3E − 1` ticks (a ticking one: `2E − 1`); the group settled within 9 ticks.
+- **The plant** of HEAL 7.1 item 3, Node making up answers for a dead voter, turns `NoDeafLeader` red. Every reach goal (`Detects`, `CatchUp`, a write after the quiet, a follower asking to wake, the whole group quiet) is reached.
+- **The mutants are not finished**: the tool's run was stopped after two hours, 83 of 142 sites in (32 rules so far), so there is no score yet (the mutants, below).
 
 ## The world
 
@@ -197,7 +203,21 @@ So: the fixed variant holds every property on all nine bounds, the largest over 
 
 ## The mutants
 
-*(To come, after this reading's commit.)*
+**Not finished.** The tool ran as the reading says (`./run.sh mutants`) from the reading's commit. Its first step, the model on each bound, held: `w` 7,327 states, `cut` 17,283, `crash` 27,144, `iso` 172,616 *(measured)*. Its ablation then ran for two hours, on a box shared with another model's mutant runs, and was stopped there, after 83 of the model's 142 sites that are not `env` (165 sites, 23 `env`, none `later`). So there is no score and no last line yet. `results/mutants/mutants.json` keeps the 83 ablations; `--resume` keeps them when the run is made again with nothing changed:
+
+```
+cd models/quiet && TLA_JAR=<jar> JAVA_MEM=-Xmx3g python3 ../tools/mutants.py run Quiet.tla \
+  --cfg w.cfg --cfg cut.cfg --cfg crash.cfg --cfg iso.cfg --out results/mutants --limit 900 --workers 1 --resume
+```
+
+The next site, the guard `pend[l] > 0` of `Propose`, lets a write be handled that is not there: the queue goes below 0 without end, so each bound runs to its state cap. That one site takes about ten minutes; the rest take one or two minutes each *(measured)*. The remaining 59 sites and then the mutants of every rule need about two to three hours more *(measured, at this run's pace)*.
+
+**What the 83 sites gave** *(checked)*: 32 rules (their drops are caught), 33 drops that survive (no property breaks, the graph is not the model's), 17 drops that are equivalent (the graph is the model's on every bound), 1 unbounded. The rules so far, by the bound and property that caught each drop: `NoStuck` 9, `NoFalseElection` 6, `TimeGoes` 4, `OneLeader` 3, `TypeOK` 3, `NoDeafLeader` 2, `Agree` 2, `Elects` 2, `WakeBeforeJudge` 1; `w` caught 12, `cut` 11, `crash` 3, `iso` 6. Among them: `Heard`'s ping age (`raft-prevote-checkquorum.7`, caught by `NoDeafLeader` on `iso`), the quorum check's majority (`.6`), the lease's `lead[v] # 0` (`.3`, by `Elects`), a quiet copy not ticked (`line:quiet-not-ticked`, by `NoStuck`), the vote ask's wake and its idle reset (fixes 1 and 2, by `NoStuck` on `cut`), and `Propose`'s `~quiet[l]` (`quiet-groups.5`, by `WakeBeforeJudge`). A survivor so far worth a look: the lease's whole guard `~InLease(v)` in `Grant` survives, since no property here reads a needless leader change in the ticks after a fault, and a stand in a settled group is red on its own (`NoFalseElection` counts the pre-vote).
+
+**The tool's notes** (`python3 ../tools/mutants.py sites Quiet.tla`), and the decision on each, as the reading gave them:
+
+- "an IF in no site, whose condition holds no site" on lines 164 to 175 (`StandWin`), 187 to 189 (`StandLose`), 205 (`Heartbeat`), 226 to 233 (`Replicate`), 337 (`GetWake`), 367 (`EndsWake`), 387 (`WakeDeaf`), 420 to 430 (the tick): kept. Each condition picks the copy a step changes or reads a fix's switch; the rule in it is an `Upd` mark, which the tool drops.
+- "Due is an action defined outside the marked regions" and "a tag on a line that starts no site", both line 416 (`~Due` in the tick): kept. `Due` reads the actions as they are, mutated or not.
 
 ## What the model found
 
