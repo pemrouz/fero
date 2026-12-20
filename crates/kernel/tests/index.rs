@@ -136,6 +136,40 @@ fn the_hash_is_siphash_1_3_folded_to_32_bits() {
     }
 }
 
+/// DESIGN 2.2, "The stream table's start, keyed": the stream table's hash
+/// is SipHash-1-3 under the group's key of the stream's eight bytes, then
+/// the slot's two, little-endian, worked on the two numbers; it moves with
+/// every byte of the key, of the stream and of the slot.
+#[test]
+fn the_stream_hash_is_siphash_1_3_of_the_stream_and_the_slot() {
+    let keys =
+        [Key::FIXED, Key::new([0x3c; 16]), Key::new(core::array::from_fn(|i| u8::try_from(i * 11 + 7).unwrap()))];
+    let pairs =
+        [(0, 0), (1, 0), (0, 1), (u64::MAX, u16::MAX), (0x8000_0000_0000_0001, 4095), (0x0123_4567_89ab_cdef, 0x0a0b)];
+    for key in keys {
+        let b = key.bytes();
+        let k = [u64::from_le_bytes(b[..8].try_into().unwrap()), u64::from_le_bytes(b[8..].try_into().unwrap())];
+        for (stream, slot) in pairs {
+            let mut m = stream.to_le_bytes().to_vec();
+            m.extend_from_slice(&slot.to_le_bytes());
+            assert_eq!(index::stream_hash(&key, stream, slot), sip(1, 3, k, &m), "{stream:#x} in slot {slot}");
+            for bit in 0..64 {
+                let other = index::stream_hash(&key, stream ^ 1 << bit, slot);
+                assert_ne!(other, index::stream_hash(&key, stream, slot), "the stream's bit {bit}");
+            }
+            for bit in 0..16 {
+                let other = index::stream_hash(&key, stream, slot ^ 1 << bit);
+                assert_ne!(other, index::stream_hash(&key, stream, slot), "the slot's bit {bit}");
+            }
+        }
+        for byte in 0..16 {
+            let mut c = b;
+            c[byte] ^= 1;
+            assert_ne!(index::stream_hash(&Key::new(c), 7, 3), index::stream_hash(&key, 7, 3), "the key's byte {byte}");
+        }
+    }
+}
+
 #[test]
 fn a_key_reads_its_bytes_and_keeps_them_out_of_its_debug() {
     let b: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 13 + 1).unwrap());

@@ -1328,6 +1328,31 @@ fn a_groups_key_index_hashes_by_the_key_its_options_hand_in() {
     assert_eq!(k.waiting(), j.waiting(), "the same answers");
 }
 
+/// DESIGN 2.2, "The stream table's start, keyed": a group's stream table
+/// starts its probes by the key its options hand in. 64 streams picked to
+/// share a start under the tests' key make probes of 1 to 64 slots, 2,080
+/// in all, in a group made with it, and few in a group made with another
+/// key; both groups answer every ask alike. The slots read are counted
+/// with the tally, inside the table's find (CP3).
+#[cfg(feature = "tally")]
+#[test]
+fn a_groups_stream_table_starts_by_the_key_its_options_hand_in() {
+    let picked: Vec<u64> = (1u64..)
+        .filter(|&s| kernel::index::stream_hash(&kernel::index::Key::FIXED, s, 0) & 127 == 0)
+        .take(64)
+        .collect();
+    let asks: Vec<A> = picked.iter().map(|&stream| A { stream, ..set("x", &[], Value::Int(1), 1) }).collect();
+    let one = GroupOpts { slots: 1, held: (0, 1), ..OPTS };
+    let mut j = J::with(&GroupOpts { key: kernel::index::Key::FIXED, ..one });
+    j.judge(&asks);
+    assert_eq!(j.g.tally().stream_slots, 64 * 65 / 2, "the tests' key: each new stream walks every one before it");
+    let mut k = J::with(&GroupOpts { key: kernel::index::Key::new([0x3c; 16]), ..one });
+    k.judge(&asks);
+    let read = k.g.tally().stream_slots;
+    assert!(read < 2 * 64, "another key: {read} slots read for 64 new streams");
+    assert_eq!(k.waiting(), j.waiting(), "the same answers");
+}
+
 #[test]
 fn a_hot_key_grows_no_table() {
     // One key judged, then steps of 8, 272 and 4,096 asks of it alone. The

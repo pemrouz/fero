@@ -103,7 +103,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
         "fn grow(&mut self) {",
         "the walk's open table grows only when more keys have records past their applied version than ever before",
     ),
-    ("streams.rs", "pub(crate) fn new() -> Streams {", "a new group's stream table"),
+    ("streams.rs", "pub(crate) fn new(key: Key) -> Streams {", "a new group's stream table"),
     ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
     (

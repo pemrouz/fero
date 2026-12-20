@@ -28,9 +28,10 @@
 //! **Its own index.** `(slot, stream)` finds a stream's number in an open
 //! addressing table of its own, linear probing, entries `id + 1`, 0 empty,
 //! that doubles past half full. Streams are never taken out in slice 1.
-//! The hash multiplies the stream, puts the slot in the low bits,
-//! multiplies again and starts at the top bits, so slots and streams that
-//! count up spread; a unit test pins how few entries finds step past.
+//! A probe starts at SipHash-1-3 of the stream and the slot under the
+//! group's key, the one its key index hashes by, so ids a client picks
+//! cannot be made to start in one place (DESIGN 2.2, "The stream table's
+//! start, keyed"); unit tests pin how few entries finds step past.
 //!
 //! **A deriver's marks** (the deriver's design, 2.9; stage M). A deriver
 //! reader's stream has bit 63 set and its name's part in bits 12 to 62.
@@ -44,6 +45,7 @@ use wire::num::{ix, ix8, len32};
 use wire::record::MARK_STREAM;
 use wire::Version;
 
+use crate::index::{stream_hash, Key};
 use crate::tail::BATCH;
 
 /// How many kept answers a layer holds in its stream's own record before
@@ -349,9 +351,17 @@ pub(crate) struct Streams {
     list: Vec<Stream>,
     /// Each stream's spills, by its number.
     spills: Vec<Spill>,
+    /// The key its probes start by: the group's ([`GroupOpts::key`]).
+    ///
+    /// [`GroupOpts::key`]: crate::GroupOpts::key
+    key: Key,
     /// How many finds it made, when the tally is built (CP3).
     #[cfg(feature = "tally")]
     pub(crate) finds: u64,
+    /// How many slots of the index those finds read, when the tally is
+    /// built (CP3, as the key index counts its own).
+    #[cfg(feature = "tally")]
+    pub(crate) slots_read: u64,
     /// How many streams it handed out, to read or to write, when the tally
     /// is built (PK7). A read takes the table shared, so the count is a
     /// cell.
@@ -372,14 +382,18 @@ impl Streams {
         cap(&self.slots) + cap(&self.list) + cap(&self.spills) + kept
     }
 
-    pub(crate) fn new() -> Streams {
+    /// An empty table whose probes start by `key`.
+    pub(crate) fn new(key: Key) -> Streams {
         Streams {
             slots: vec![0; ix(START)],
             size: START,
             list: Vec::new(),
             spills: Vec::new(),
+            key,
             #[cfg(feature = "tally")]
             finds: 0,
+            #[cfg(feature = "tally")]
+            slots_read: 0,
             #[cfg(feature = "tally")]
             handed: core::cell::Cell::new(0),
         }
@@ -428,8 +442,12 @@ impl Streams {
             self.finds += 1;
         }
         let mask = self.size - 1;
-        let mut at = start(slot, stream, mask);
+        let mut at = start(&self.key, slot, stream, mask);
         loop {
+            #[cfg(feature = "tally")]
+            {
+                self.slots_read += 1;
+            }
             match self.slots[ix(at)] {
                 0 => break,
                 e => {
@@ -564,7 +582,7 @@ impl Streams {
         let mask = size - 1;
         let mut slots = vec![0; ix(size)];
         for (id, s) in (1u32..).zip(&self.list) {
-            let mut at = start(s.slot, s.stream, mask);
+            let mut at = start(&self.key, s.slot, s.stream, mask);
             while slots[ix(at)] != 0 {
                 at = (at + 1) & mask;
             }
@@ -583,20 +601,20 @@ pub(crate) fn committed(k: &Kept, commit: u64) -> bool {
 }
 
 /// Where `(slot, stream)` starts its probe in an index of `mask + 1`
-/// slots, a power of two: the stream mixed by a multiply, the slot put in
-/// its low bits, both mixed by a second multiply, and the start taken from
-/// the top bits, which every bit below them moves. (A slot put in the high
-/// bits before one multiply moved none of the bits a start was taken from,
-/// so all of one stream's slots started in one place.)
-fn start(slot: u16, stream: u64, mask: u32) -> u32 {
-    let h = (stream.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(slot)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    let top = h.checked_shr(64 - mask.count_ones()).unwrap_or(0);
-    u32::try_from(top).unwrap_or(0) & mask
+/// slots, a power of two: the low bits of SipHash-1-3 of the stream and
+/// the slot under `key` (DESIGN 2.2, "The stream table's start, keyed").
+/// Until V5-61 it was two fixed multiplies of the pair, which can be run
+/// backwards, so a client that picks its session ids could start them all
+/// in one place.
+fn start(key: &Key, slot: u16, stream: u64, mask: u32) -> u32 {
+    let [a, b, c, d, ..] = stream_hash(key, stream, slot).to_le_bytes();
+    u32::from_le_bytes([a, b, c, d]) & mask
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::collections::BTreeSet;
 
     fn kept(number: u64) -> Kept {
         let version = Some(Version::new(0, number).unwrap());
@@ -618,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_stream_keeps_its_number_as_the_index_grows() {
-        let mut s = Streams::new();
+        let mut s = Streams::new(Key::FIXED);
         let ids: Vec<u32> = (0..200u64).map(|n| s.find(u16::try_from(n % 2).unwrap(), n / 2)).collect();
         assert_eq!(ids, (0..200).collect::<Vec<u32>>());
         assert!(s.size >= 512, "grown past half full: {}", s.size);
@@ -637,7 +655,7 @@ mod tests {
         let mask = s.size - 1;
         let (mut sum, mut most) = (0, 0);
         for st in &s.list {
-            let mut at = start(st.slot, st.stream, mask);
+            let mut at = start(&s.key, st.slot, st.stream, mask);
             let mut n = 0u32;
             loop {
                 let e = s.slots[ix(at)];
@@ -667,13 +685,73 @@ mod tests {
             &(0..4096u64).map(|stream| (0, stream)).collect::<Vec<_>>(),
         ];
         for (k, shape) in shapes.iter().enumerate() {
-            let mut s = Streams::new();
+            let mut s = Streams::new(Key::FIXED);
             for &(slot, stream) in *shape {
                 s.find(slot, stream);
             }
             let (sum, most) = walks(&s);
             assert!(sum < 4096, "shape {k}: {sum} entries stepped past for 4,096 streams, the most {most}");
         }
+    }
+
+    /// The start before V5-61: two fixed multiplies, the top bits taken.
+    fn unkeyed(slot: u16, stream: u64, mask: u32) -> u32 {
+        let h = (stream.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(slot)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let top = h.checked_shr(64 - mask.count_ones()).unwrap_or(0);
+        u32::try_from(top).unwrap_or(0) & mask
+    }
+
+    /// The inverse of an odd number, mod 2^64 (Newton's steps).
+    fn inverse(c: u64) -> u64 {
+        let mut x = c;
+        for _ in 0..6 {
+            x = x.wrapping_mul(2u64.wrapping_sub(c.wrapping_mul(x)));
+        }
+        x
+    }
+
+    /// DESIGN 2.2, "The stream table's start, keyed": 4,096 ids in slot
+    /// 0 made by running the old start's two multiplies backwards from the
+    /// numbers 1 to 4,096, so that under it they all start in one place at
+    /// every size of the table, and a find walked about 2,048 entries. Under
+    /// the keyed start they no longer share a start: summed, they step past
+    /// fewer entries than streams, as the table's other shapes do.
+    #[test]
+    fn ids_that_crowd_the_old_start_spread_under_the_keyed_one() {
+        let back = inverse(0xbf58_476d_1ce4_e5b9).wrapping_mul(inverse(0x9e37_79b9_7f4a_7c15));
+        let ids: Vec<u64> = (1..=4096u64).map(|h| h.wrapping_mul(back)).collect();
+        for mask in [15, 1023, 8191] {
+            assert!(ids.iter().all(|&id| unkeyed(0, id, mask) == 0), "the old start crowds them at {mask}");
+        }
+        for key in [Key::FIXED, Key::new([0x3c; 16])] {
+            let mut s = Streams::new(key);
+            for &id in &ids {
+                s.find(0, id);
+            }
+            let starts: BTreeSet<u32> = ids.iter().map(|&id| start(&key, 0, id, s.size - 1)).collect();
+            let (sum, most) = walks(&s);
+            assert!(sum < 4096, "{sum} entries stepped past for 4,096 crowding ids, the most {most}");
+            assert!(starts.len() > 3000, "{} starts for 4,096 ids in {} slots", starts.len(), s.size);
+        }
+    }
+
+    /// A start crowds only under the key it was picked for: 64 ids picked
+    /// to share a start under one key, the most a client that held the key
+    /// could do, walk about 2,016 entries in a table keyed by it, and few in
+    /// one keyed by another.
+    #[test]
+    fn ids_picked_under_one_key_spread_under_another() {
+        let (held, other) = (Key::new([0x5e; 16]), Key::new([0xa1; 16]));
+        let picked: Vec<u64> = (1u64..).filter(|&id| start(&held, 3, id, 1023) == 0).take(64).collect();
+        let mut crowded = Streams::new(held);
+        let mut spread = Streams::new(other);
+        for &id in &picked {
+            crowded.find(3, id);
+            spread.find(3, id);
+        }
+        assert_eq!(walks(&crowded), (64 * 63 / 2, 63), "under the key they were picked by, one start");
+        let (sum, most) = walks(&spread);
+        assert!(sum < 128, "under another key {sum} entries stepped past, the most {most}");
     }
 
     #[test]
@@ -751,7 +829,7 @@ mod tests {
     #[cfg(feature = "tally")]
     #[test]
     fn each_way_to_a_layer_counts_the_streams_it_hands_out() {
-        let mut s = Streams::new();
+        let mut s = Streams::new(Key::FIXED);
         for slot in 0..5u16 {
             s.find(slot, 7);
         }
@@ -785,7 +863,7 @@ mod tests {
     #[test]
     fn marks_of_gives_one_name_part_s_streams_with_their_applied_marks() {
         let (h, other) = (0x3_9cf6_1f15_2e4a_u64, 0x1_0000_0000_0001_u64);
-        let mut s = Streams::new();
+        let mut s = Streams::new(Key::FIXED);
         let ours = |slot: u64| MARK_STREAM | (h << 12) | slot;
         let a = s.find(1, ours(7));
         let b = s.find(3, ours(9));
@@ -813,7 +891,7 @@ mod tests {
     #[cfg(feature = "tally")]
     #[test]
     fn steady_notes_keep_their_answers_in_the_stream_record() {
-        let mut s = Streams::new();
+        let mut s = Streams::new(Key::FIXED);
         let ids: Vec<u32> = (0..64u16).map(|slot| s.find(slot, 7)).collect();
         let room = s.room();
         for n in 1..=1_000u64 {

@@ -354,13 +354,14 @@ impl Group {
         // key index its hashes and the apply's room its reads, inside
         // them, the stream table the streams it hands out and the slots'
         // table the sequences read or written, the open batch what it
-        // writes, as it writes, and the walk of the log end what it
-        // indexes and folds.
+        // writes, as it writes, the walk of the log end what it indexes
+        // and folds, and the running calls' list what it walks and moves.
         let w = self.open.wrote;
         Tally {
             index_finds: self.index.finds(),
             index_slots: self.index.slots_read(),
             stream_finds: self.streams.finds,
+            stream_slots: self.streams.slots_read,
             records: w.records,
             batch_bytes: w.bytes,
             change_bytes: w.changes,
@@ -372,6 +373,7 @@ impl Group {
             ends_dropped: self.ends.dropped,
             ends_folded: self.ends.folded,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
+            call_list: self.calls.counted(),
             ..self.tally
         }
     }

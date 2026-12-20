@@ -49,6 +49,10 @@ pub struct Tally {
     /// Finds of the stream table, counted inside the find: the judge one
     /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,
+    /// Slots of the stream table those finds read, counted inside the
+    /// walk, as `index_slots` (CP3): so ids that share a probe's start show
+    /// here as long walks (DESIGN 2.2, "The stream table's start, keyed").
+    pub stream_slots: u64,
     /// Records the judge wrote into the open batch, counted there.
     pub records: u64,
     /// Bytes the judge wrote into the open batch, counted at each record's
@@ -102,6 +106,30 @@ pub struct Tally {
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,
+    /// What the running calls' list cost (CP11).
+    pub call_list: CallList,
+}
+
+/// CP11's counts: what the running calls' list cost, counted inside the
+/// list's own code in `calls.rs`, whoever calls it (DESIGN 2.5, "The
+/// running calls at once"). A pin read by these counts, with no bar on
+/// time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallList {
+    /// Running calls read by a walk of the whole list: the walk behind an
+    /// ask, a hand-in's find and the take's check of its token, and the
+    /// commit's and the drop's passes.
+    pub walked: u64,
+    /// Asks whose partition name was read for the walk, counted where the
+    /// walk takes it.
+    pub names: u64,
+    /// Running calls' names compared with an ask's.
+    pub compared: u64,
+    /// Names copied when a run leaves, one for each run that stays.
+    pub names_moved: u64,
+    /// Running calls moved down a place in the list, by a leave and by
+    /// the commit's and the drop's passes.
+    pub moved: u64,
 }
 
 /// CP9's counts: how many times each table of the group was touched, one
