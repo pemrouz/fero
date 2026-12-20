@@ -96,7 +96,7 @@ J. **The order of several answers of one step to one session** (found 2026-12-13
 
 **Rules with no record yet**
 
-19. `fero.drop` and `fero.erase`: no page states their rules, so OPS-13 has no record; V5-26 restated it as after the first build. SC-13's drop clause needs `fero.drop`'s rules too, and its timing names the tier's upload; slice 1's review sent that clause to the owner. *Answered 2026-12-20 (V5-64): the clause is restated without the upload, and `fero.drop`'s rules, about three records, are written in slice 4; slice 4's budget is 144.*
+19. `fero.drop` and `fero.erase`: no page states their rules, so OPS-13 has no record; V5-26 restated it as after the first build. SC-13's drop clause needs `fero.drop`'s rules too, and its timing names the tier's upload; slice 1's review sent that clause to the owner. *Answered 2026-12-20 (V5-64): the clause is restated without the upload, and `fero.drop`'s rules, about three records, are written in slice 4; slice 4's budget is 144.* *Written 2026-12-20 ([SURFACE.md](SURFACE.md) 2.13): `resource-drop.1` to `.3`, at slice 4's cap of 151, with codes that exist; no layer's budget moved.*
 20. A root write from an untyped or hostile client: refused at the client (`write-surface.5`); nothing makes the leader refuse it.
 21. **Settled by V5-26.** Operator recovery is the recover command of slice 2 (`recover.1` to `recover.3`), so F-12 is placed. Which copies' logs it compares, and how it lists what may be lost, are slice 2's to settle.
 22. Peer clock readings on Raft's messages, which `writer-time.1` needs.
