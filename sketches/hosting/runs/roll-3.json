@@ -1,0 +1,93 @@
+{
+  "mode": "Ctrl-C (no drain in slice 1)",
+  "gapMs": 0,
+  "order": [
+    1,
+    2,
+    3
+  ],
+  "steps": [
+    {
+      "server": 1,
+      "led": [
+        "totals/0"
+      ],
+      "stopCode": 0,
+      "stopMs": 11,
+      "upMs": 373,
+      "caughtUpMs": 822,
+      "stepMs": 822
+    },
+    {
+      "server": 2,
+      "led": [
+        "totals/0",
+        "totals/1"
+      ],
+      "stopCode": 0,
+      "stopMs": 13,
+      "upMs": 388,
+      "caughtUpMs": 834,
+      "stepMs": 834
+    },
+    {
+      "server": 3,
+      "led": [
+        "orders/0",
+        "orders/1",
+        "totals/1"
+      ],
+      "stopCode": 0,
+      "stopMs": 12,
+      "upMs": 302,
+      "caughtUpMs": 726,
+      "stepMs": 726
+    }
+  ],
+  "rollMs": 2385,
+  "writes": {
+    "made": 152,
+    "done": 152,
+    "refused": 0,
+    "refusedCodes": []
+  },
+  "writesDuringRoll": {
+    "count": 45,
+    "maxMs": 472,
+    "over1s": 0,
+    "over200ms": 10
+  },
+  "calls": {
+    "made": 30,
+    "answers": {
+      "b1": 19,
+      "b2": 11
+    },
+    "failed": 0,
+    "failedCodes": [],
+    "maxMs": 578,
+    "over1s": 0
+  },
+  "derivedBy": {
+    "b1": 93,
+    "b2": 59
+  },
+  "derivedRuns": "b1 x81, b2 x2, b1 x4, b2 x1, b1 x5, b2 x1, b1 x3, b2 x55",
+  "ordersBefore": {
+    "lastDerivedByBuild1": 97,
+    "firstDerivedByBuild2": 82,
+    "overlap": true
+  },
+  "totals": {
+    "server 1": "764 from 152",
+    "server 2": "764 from 152",
+    "server 3": "764 from 152"
+  },
+  "exits": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "problems": []
+}

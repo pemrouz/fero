@@ -1,0 +1,66 @@
+{
+  "door": "proxy",
+  "firstWake": {
+    "dialMs": 209,
+    "serversUpMs": 344,
+    "serversOpenMs": 344,
+    "firstDoneAfterDialMs": 579,
+    "firstDoneAfterClientStartMs": 788,
+    "refused": 0,
+    "failedCalls": 0
+  },
+  "quietMs": 3000,
+  "quietAfterLastWriteMs": 3006,
+  "idleCpuShare": [
+    0.069,
+    0.066,
+    0.066
+  ],
+  "idleCpuByThread": {
+    "node": 0.0207,
+    "link-0": 0.009,
+    "link-1": 0.0017,
+    "fero-kernel": 0.0343
+  },
+  "sleep": {
+    "stopMs": 18,
+    "exits": [
+      0,
+      0,
+      0
+    ],
+    "bytesOnDisk": 203621091
+  },
+  "wake": {
+    "dialMs": 176,
+    "serversUpMs": 401,
+    "serversOpenMs": 523,
+    "firstDoneAfterDialMs": 775,
+    "firstDoneAfterClientStartMs": 951,
+    "refused": 0,
+    "failedCalls": 0
+  },
+  "wakeAgain": {
+    "dialMs": 156,
+    "serversUpMs": 462,
+    "serversOpenMs": 684,
+    "firstDoneAfterDialMs": 896,
+    "firstDoneAfterClientStartMs": 1052,
+    "refused": 0,
+    "failedCalls": 0
+  },
+  "bytesAfterWake": 607656675,
+  "bytesAfterThreeLives": 608542231,
+  "bigFilesAfterThreeLives": [
+    "./1/e3/journal-3-851",
+    "./1/retired-1/journal-1-1",
+    "./1/retired-2/journal-2-592",
+    "./2/e3/journal-3-852",
+    "./2/retired-1/journal-1-1",
+    "./2/retired-2/journal-2-592",
+    "./3/e3/journal-3-851",
+    "./3/retired-1/journal-1-1",
+    "./3/retired-2/journal-2-591"
+  ],
+  "problems": []
+}
