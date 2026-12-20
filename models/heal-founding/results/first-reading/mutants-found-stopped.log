@@ -1,0 +1,22 @@
+model small: holds, 62404 states (18.2 s)
+model join: holds, 70480 states (25.9 s)
+s002 guard line 171: rule (join: OneId) -- OneBox(m)
+s003 guard line 172: rule (small: PlacedHold) -- disk[m].k = "none"
+s004 update line 173: not a rule: survived -- disk' = [disk EXCEPT ![m] = [k |-> "cand", v |-> m]]
+s006 guard line 179: rule (join: OneId) -- disk[m].k = "cand"
+s007 guard line 180: rule (small: OneId) -- store[Box(m)] = 0
+s008 update line 181: not a rule: survived -- store' = [store EXCEPT ![Box(m)] = disk[m].v]
+s010 guard line 191: rule (small: OneLog) -- disk[m].k = "cand"
+s011 guard line 192: rule (small: OneId) -- store[Box(m)] = disk[m].v
+s012 update line 193: rule (small: PlacedHold) -- disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> disk[m].v]]
+s013 update line 194: rule (small: LeadVoter) -- voters' = [voters EXCEPT ![0] = {m}]
+s014 update line 195: rule (small: HomeFirst) -- lead' = [lead EXCEPT ![0] = m]
+s015 update line 196: rule (small: HomeFirst) -- place' = [place EXCEPT ![0] = <<m>>]
+s016 update line 197: not a rule: survived -- holds' = [holds EXCEPT ![m] = {0}]
+s017 update line 198: rule (small: HomeFirst) -- table' = TRUE
+s018 update line 199: rule (small: Rest) -- opened' = [opened EXCEPT ![0] = ~SlotRule]
+s019 update line 200: rule (small: HomeFirst) -- rec' = [g \in Groups |-> [fv |-> m, p |-> 0]]
+s022 guard line 208: not a rule: survived -- disk[m].k = "cand"
+s023 guard line 209: rule (small: OneId) -- store[Box(m)] # 0
+s024 guard line 210: rule (small: Rest) -- store[Box(m)] # disk[m].v
+s025 update line 211: not a rule: survived -- disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> store[Box(m)]]]
