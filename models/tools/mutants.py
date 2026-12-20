@@ -119,8 +119,11 @@ the last line is FAIL and names it, to be run again with more time or
 memory.
 
 It ends with one line:
-  ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %
-or the same line starting FAIL.
+  ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %; flips and swaps c of n (p %)
+or the same line starting FAIL, when P is under 85 or a problem (an
+unfinished ablation, a refused later tag) is named after it. A rule's own
+drop is caught by construction, so the line gives the flips and swaps
+apart; the bar is read on the whole.
 """
 import argparse
 import bisect
@@ -974,6 +977,7 @@ def strip_runs(res):
 # ---------------------------------------------------------------------------
 
 DROPS = ('drop-guard', 'drop-update')
+UNFINISHED = ('tlc-failed', 'timeout')   # a site's drop that checked no property
 CLASSES = ('caught', 'ill-formed', 'unbounded', 'timeout', 'tlc-failed', 'survived',
            'equivalent', 'frame-dead')
 
@@ -1150,7 +1154,9 @@ def go(args, full):
             continue
         rec['rule'] = a['cls'] == 'caught'
         say(f"{s['id']} {s['kind']} line {s['line']}: "
-            + (f"rule ({a['by']})" if rec['rule'] else f"not a rule: {a['cls']}") + f" -- {s['text']}")
+            + (f"rule ({a['by']})" if rec['rule']
+               else f"UNFINISHED: {a['cls']}" if a['cls'] in UNFINISHED
+               else f"not a rule: {a['cls']}") + f" -- {s['text']}")
     save(jpath, data)
     rules = [s for s in sites if s.get('rule')]
     live = [s for s in sites if s['tag'] == 'live']
@@ -1158,7 +1164,7 @@ def go(args, full):
     # property was checked either: the site may still be a rule. Such an
     # ablation is unfinished, and no ok line is given until it is run again.
     problems = []
-    unfinished = [s for s in live if s['ablation']['cls'] in ('tlc-failed', 'timeout')]
+    unfinished = [s for s in live if s['ablation']['cls'] in UNFINISHED]
     if unfinished:
         problems.append('ablation unfinished: '
                         + ', '.join(f"line {s['line']} ({s['ablation']['cls']})" for s in unfinished)
@@ -1238,7 +1244,8 @@ def go(args, full):
     ok = sc['ok'] and not problems
     line = (f"{'ok' if ok else 'FAIL'} mutants {name}: rules {sc['rules']}, made {sc['made']}, "
             f"equivalent {sc['equivalent']}, frame-dead {sc['frame_dead']}, caught {sc['caught']} "
-            f"of {sc['of']} ({pct(sc['pct'])}), bar {BAR} %"
+            f"of {sc['of']} ({pct(sc['pct'])}), bar {BAR} %; flips and swaps {o['caught']} "
+            f"of {o['of']} ({pct(o['pct'])})"
             + ''.join(f'; {x}' for x in problems))
     data['line'] = line
     save(jpath, data)
@@ -1296,10 +1303,14 @@ def write_md(out, data, model, sc):
         L.append(f'**FAIL: {cell(x)}.**')
         L.append('')
     if sc:
-        L.append(f"**{'ok' if sc['ok'] else 'FAIL'}: caught {sc['caught']} of {sc['of']} "
-                 f"({pct(sc['pct'])}), bar {BAR} %.** Rules {sc['rules']}, made {sc['made']}, "
+        o = sc['others']
+        ok = sc['ok'] and not data.get('problems')
+        L.append(f"**{'ok' if ok else 'FAIL'}: caught {sc['caught']} of {sc['of']} "
+                 f"({pct(sc['pct'])}), bar {BAR} %; flips and swaps {o['caught']} of {o['of']} "
+                 f"({pct(o['pct'])}).** Rules {sc['rules']}, made {sc['made']}, "
                  f"equivalent {sc['equivalent']}, frame-dead {sc['frame_dead']}. A rule's own drop is "
-                 'caught by construction, so the drops and the other kinds are also given apart.')
+                 'caught by construction, so the bar is read on the whole, and the flips and swaps '
+                 'are also given apart.')
         L.append('')
         L.append('| kind | made | frame-dead | equivalent | scored | caught | ill-formed | unbounded '
                  '| timeout | tlc-failed | survived | caught of scored |')
@@ -1329,7 +1340,8 @@ def write_md(out, data, model, sc):
             h = f"drop {s['ablation']['cls']}: {how(s['ablation'])}"
         else:
             a = s['ablation']
-            res = '**rule**' if s.get('rule') else a['cls']
+            res = ('**rule**' if s.get('rule') else f"**unfinished: {a['cls']}**"
+                   if a['cls'] in UNFINISHED else a['cls'])
             h = how(a)
         L.append(f"| {s['id']} | {s['line']} | {s['kind']} | `{cell(s['text'])}` | {s['tag']} | "
                  f"{res} | {cell(h)} |")

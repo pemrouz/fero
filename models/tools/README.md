@@ -26,9 +26,10 @@ TLC finds a broken property. The score is the share of mutants caught.
 4. **It runs each mutant** and puts it in one class (below).
 5. **It scores**: caught / (made - equivalent - frame-dead), against 85 %.
 
-The drops of rules are caught by their own definition. So the output
-gives the drops and the other kinds (flips and swaps) apart, and then
-together. The bar is read on the whole.
+The drops of rules are caught by their own definition: a site is a rule
+only because its drop breaks a property. So the output gives the flips
+and swaps apart, on the last line too, and the drops and the whole in
+`mutants.md`. The bar is read on the whole.
 
 ## The marks
 
@@ -227,12 +228,17 @@ Environment: `JAVA_MEM` sets the JVM's memory flags (default `-Xmx2g`).
 `run` ends with one line:
 
 ```
-ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %
+ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %; flips and swaps c of n (p %)
 ```
 
-or the same line starting `FAIL` when P is under 85. `ablate` ends with
-`ok ablate <name>: ...`, which counts the rules and the other sites by
-class. The exit code is 0 for `ok`, 1 for `FAIL`.
+C of N is the score, and the bar is read on it. c of n is the share of
+the flips and swaps alone, given since the drops are caught by
+construction. The line starts `FAIL` when P is under 85, or when a
+problem is named after it: an ablation left unfinished (choice 2) or a
+`later` tag refused (choice 6). `ablate` ends with `ok ablate <name>:
+...`, which counts the rules and the other sites by class, or `FAIL
+ablate` with the same problems. The exit code is 0 for `ok`, 1 for
+`FAIL`.
 
 `mutants.json` holds every site and every mutant: its class, the bound
 and property that caught it, each run's TLC line and time, and the
@@ -341,7 +347,11 @@ Each model's reading must repeat these, or say where it differs.
    the two apart.
 4. A flip or swap of a rule that is ill-formed, unbounded, times out or
    makes TLC fail stays in the denominator, not caught.
-5. A site on a line tagged `later` is dropped and run like the others,
+5. A rule's own drop is one of its mutants, and it is caught by
+   construction. The bar is read on the whole score, drops included.
+   The last line also gives the flips and swaps' own share, so a reader
+   can see what the drops add.
+6. A site on a line tagged `later` is dropped and run like the others,
    and its tag is **accepted only if that drop is equivalent** on every
    bound: then the frame never reaches it. Any other class (caught,
    survived, ill-formed, unbounded, timeout, tlc-failed) refuses the tag,
@@ -349,27 +359,27 @@ Each model's reading must repeat these, or say where it differs.
    later site would have (drop, flips, swaps) is listed as frame-dead,
    not run, and counts in made and in frame-dead. "Rules" counts this
    slice's rules only.
-6. A mutant runs on each bound until one catches it. An ill-formed,
+7. A mutant runs on each bound until one catches it. An ill-formed,
    unbounded or timeout run on one bound does not stop the later bounds.
-7. Equivalence compares the first states, the states and the steps on
+8. Equivalence compares the first states, the states and the steps on
    every bound. Stuttering steps are left out. Action names are not
    compared. Different distinct counts mean survived, with no graph.
-8. Swaps are made only inside one update's ordered list (a sequence's
+9. Swaps are made only inside one update's ordered list (a sequence's
    appended entries, an EXCEPT's parts). Bullets are never swapped. A
    swap belongs to the list: it is made when the list's update, or any
    `Upd` mark in it, is a rule.
-9. A failed `Assert`, a deadlock (when the cfg checks it), an invariant,
-   an action property, a temporal property, a property broken by a first
-   state, a false `ASSUME` and a false `POSTCONDITION` all count as
-   caught, whether TLC names the property or gives its place. A temporal
-   failure or a false `POSTCONDITION` in a run that hit the cap counts as
-   unbounded: both read the whole graph, which the cap cut.
-10. A tag covers the sites that start on its line and the comparisons
+10. A failed `Assert`, a deadlock (when the cfg checks it), an
+    invariant, an action property, a temporal property, a property broken
+    by a first state, a false `ASSUME` and a false `POSTCONDITION` all
+    count as caught, whether TLC names the property or gives its place. A
+    temporal failure or a false `POSTCONDITION` in a run that hit the cap
+    counts as unbounded: both read the whole graph, which the cap cut.
+11. A tag covers the sites that start on its line and the comparisons
     on it; a tag on a line that goes on with an earlier site is refused.
     Text in a region that no site covers is not mutated, and is listed
     as a note: comparisons, primed variables (save `v' = v`), `IF`
     conditions, `CASE`, `LET` definitions, and calls of actions defined
     outside the regions. A bullet whose item is a list of bullets is not
     a site; its inner bullets are.
-11. The cap is per bound: the factor times the model's own distinct
+12. The cap is per bound: the factor times the model's own distinct
     states there, with one worker so the cut is fixed.
