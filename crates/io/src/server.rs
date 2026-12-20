@@ -193,28 +193,31 @@ pub struct Server {
     steps: Option<Arc<StepTimes>>,
 }
 
-/// Why a server did not start.
+/// Why a server did not start: always a named refusal. A start that fails
+/// on the system (a dir that does not exist, a disk or an operating system
+/// call that fails before the server is up) is `config`, with the system's
+/// words in its sentence (V5-61; SHELL 7.3 item 17).
 #[derive(Debug)]
 pub enum Error {
-    /// A named refusal (`dir-held`, a bad `hosts`, the start's, and since
-    /// V5-59 boot's: `dir-condemned`, `group-tainted`, `dir-version`).
+    /// A named refusal (`dir-held`, a bad `hosts`, the start's, since
+    /// V5-59 boot's: `dir-condemned`, `group-tainted`, `dir-version`, and
+    /// since V5-61 `config` for the system's own failure).
     Refused(crate::Refused),
-    /// The disk's or the system's error.
-    Io(std::io::Error),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Refused(r) => write!(f, "{r}"),
-            Error::Io(e) => write!(f, "{e}"),
         }
     }
 }
 
+impl std::error::Error for Error {}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        Error::Io(e)
+        Error::Refused(crate::Refused::config(format!("the server did not start: {e}")))
     }
 }
 
@@ -222,7 +225,7 @@ impl From<LeaseError> for Error {
     fn from(e: LeaseError) -> Self {
         match e {
             LeaseError::Refused(r) => Error::Refused(r),
-            LeaseError::Disk(e) => Error::Io(e),
+            LeaseError::Disk(e) => e.into(),
         }
     }
 }
@@ -232,7 +235,8 @@ impl Server {
     ///
     /// # Errors
     /// A named refusal (among them boot's three: `dir-condemned`,
-    /// `group-tainted`, `dir-version`), or the disk's or the system's error.
+    /// `group-tainted`, `dir-version`), or, for the disk's or the system's
+    /// error, `config` with the system's words.
     pub fn start(o: Opts) -> Result<Server, Error> {
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
@@ -243,7 +247,7 @@ impl Server {
         let booted = match boot::boot(&retired, life.member(), o.journal.piece) {
             Ok(b) => b,
             Err(BootError::Refused(r)) => return Err(Error::Refused(r.named())),
-            Err(BootError::Disk(e)) => return Err(Error::Io(e)),
+            Err(BootError::Disk(e)) => return Err(e.into()),
         };
         let first_chain = booted.start.next;
         let bell = Bell::new();

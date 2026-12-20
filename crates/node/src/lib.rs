@@ -123,8 +123,8 @@ fn owned<'a>(p: &'a mut Process, env: usize, what: &str) -> Result<&'a mut Live,
 /// # Errors
 /// A server already started, by any environment; the settings', the
 /// start's or boot's refusal, by name (boot's since V5-59:
-/// `dir-condemned`, `group-tainted`, `dir-version`); the disk's error,
-/// with none. Then `let_go` is dropped uncalled: no kernel thread began.
+/// `dir-condemned`, `group-tainted`, `dir-version`); the disk's or the
+/// system's error, as `config` (V5-61). Then `let_go` is dropped uncalled: no kernel thread began.
 pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> Result<(), Fault> {
     static HOOK: Once = Once::new();
     let mut p = process();
@@ -133,10 +133,7 @@ pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> R
     }
     let s = Settings::read(settings).map_err(|r| refused(&r))?;
     HOOK.call_once(io::server::panic_hook);
-    let shell = Shell::start(s, wake).map_err(|e| match e {
-        Error::Refused(r) => refused(&r),
-        e => fault(format!("fero: the server did not start: {e}")),
-    })?;
+    let shell = Shell::start(s, wake).map_err(|Error::Refused(r)| refused(&r))?;
     p.live = Some(Live { shell, env, let_go });
     Ok(())
 }

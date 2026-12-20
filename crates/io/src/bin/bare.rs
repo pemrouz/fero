@@ -218,10 +218,6 @@ mod linux {
         let s = match Server::start(opts) {
             Ok(s) => s,
             Err(server::Error::Refused(r)) => r.stop(),
-            Err(e) => {
-                let _ = writeln!(io::stderr(), "bare: {e}");
-                std::process::exit(1)
-            }
         };
         // The standard input's end is the clean stop; a line `time` starts
         // the asks' timing.

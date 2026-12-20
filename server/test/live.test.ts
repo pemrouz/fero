@@ -48,6 +48,14 @@ let link: Awaited<ReturnType<typeof fero.connect>> | undefined
 
 interface Lens { connect(fn: (value: unknown) => void): unknown }
 
+test('fero.server on a dir that does not exist rejects config, the system\'s words in its message (V5-61)', { timeout: 30_000 }, async () => {
+  const host = `127.0.0.1:${await port()}`
+  await assert.rejects(
+    fero.server({ project: 'live-test', hosts: [host], me: 0, dir: path.join(scratch, 'no', 'such', 'dir') }),
+    (e: unknown) => e instanceof Error && (e as { code?: string }).code === 'config' && /the server did not start: .*No such file or directory/.test(e.message),
+  )
+})
+
 test('a live client on a socket opens, writes and reads a real server\'s resource; server.health() names its groups', { timeout: 60_000 }, async () => {
   const host = `127.0.0.1:${await port()}`
   const s = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch })

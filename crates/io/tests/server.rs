@@ -1267,7 +1267,6 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
         plant(&folder, epoch, member);
         match Server::start(opts(&dir, &hosts, 0, &halts)) {
             Err(Error::Refused(r)) => r,
-            Err(e) => panic!("a refusal of boot, not {e}"),
             Ok(_) => panic!("a server started on a dir boot refuses"),
         }
     };
@@ -1300,13 +1299,39 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
     assert!(other.why.contains("another dir"), "{other}");
 }
 
+/// A start that fails on the system is refused `config` (V5-61, SHELL 7.3
+/// item 17): a dir that does not exist, a dir that is a file, with the
+/// system's words in the sentence. Before, `Server::start` gave the
+/// disk's error with no name, and the addon threw it with no code.
+#[test]
+fn a_start_that_fails_on_the_system_is_refused_config() {
+    use ::io::server::Error;
+    let halts: Halts = Arc::default();
+    let hosts = vec![port()];
+    let base = Scratch::new();
+    // A dir that does not exist.
+    let mut o = opts(&base, &hosts, 0, &halts);
+    o.dir = base.path().join("no").join("such").join("dir");
+    let Err(Error::Refused(r)) = Server::start(o) else { panic!("a start on a dir that does not exist is a refusal") };
+    assert_eq!((r.name, r.code), ("config", 120), "{r}");
+    assert!(r.to_string().starts_with("config (120): the server did not start: "), "{r}");
+    // A dir that is a file.
+    let file = base.path().join("a-file");
+    std::fs::write(&file, b"x").unwrap();
+    let mut o = opts(&base, &hosts, 0, &halts);
+    o.dir = file;
+    let Err(Error::Refused(r)) = Server::start(o) else { panic!("a start on a file is a refusal") };
+    assert_eq!((r.name, r.code), ("config", 120), "{r}");
+}
+
 /// The product's stop on a dir boot refuses, in a real `bare` process
 /// (SHELL 2.14, V5-59): its sentence on the error stream with the name and
-/// the number, `dir-condemned (129): ...`, and 129 as its exit status. A
+/// the number, `dir-condemned (129): ...`, and status 1 (V5-61: every named
+/// stop exits 1; the number is in the sentence). A
 /// first life stopped cleanly; a flush failure planted in its folder; the
 /// second life's start refuses.
 #[test]
-fn a_real_process_on_a_condemned_dir_exits_with_the_name_and_129() {
+fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_sentence() {
     use common::bare::{until, Proc, LEASE};
     let dir = Scratch::new();
     let hosts = vec![port()];
@@ -1329,13 +1354,36 @@ fn a_real_process_on_a_condemned_dir_exits_with_the_name_and_129() {
         assert!(Instant::now() < end, "the second life did not stop");
         thread::sleep(Duration::from_millis(10));
     };
-    assert_eq!(status.code(), Some(129), "the exit status");
+    assert_eq!(status.code(), Some(1), "the exit status: 1 for every named stop");
     assert!(
         until(|| second.errs().iter().any(|l| l.starts_with("dir-condemned (129): "))),
         "the error stream: {:?}",
         second.errs()
     );
     assert!(!second.up(), "a server came up on a condemned dir");
+}
+
+/// `dir-held` stops a real process the same way (V5-61): a second process on
+/// a dir a live first one holds writes `dir-held (122): ...` and exits 1.
+#[test]
+fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
+    use common::bare::{until, Proc, LEASE};
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let first = Proc::start(dir.path(), &hosts, 0, LEASE);
+    assert!(until(|| first.up()), "the first life did not come up");
+    let mut second = Proc::start(dir.path(), &hosts, 0, LEASE);
+    let end = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = second.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end, "the second process did not stop");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(1), "the exit status");
+    assert!(until(|| second.errs().iter().any(|l| l.starts_with("dir-held (122): "))), "{:?}", second.errs());
+    assert!(first.stop(), "the first life did not stop cleanly");
 }
 
 /// 2.14's `disk-full` at the process: the journal thread's stop reaches the

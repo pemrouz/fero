@@ -93,8 +93,8 @@ pub enum Refusal {
 impl Refusal {
     /// The refusal by its SHAPES 11.7 name, with a sentence for the
     /// person who reads it: `dir-condemned` (129), `dir-version` (131) or
-    /// `group-tainted` (130). The process stops on it with its number as
-    /// the exit status (SHELL 2.14).
+    /// `group-tainted` (130). The process stops on it with its number in
+    /// its sentence and exit status 1 (SHELL 2.14).
     #[must_use]
     pub fn named(&self) -> Refused {
         match self {

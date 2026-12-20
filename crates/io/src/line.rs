@@ -85,9 +85,10 @@ impl Held {
             return Ok(Held(room));
         }
         if PLACE.get().is_some() {
-            return Err(Error::Io(std::io::Error::other(
+            return Err(std::io::Error::other(
                 "io: another server of this process holds the take room: one server for a Node process",
-            )));
+            )
+            .into());
         }
         let room = Room::kept(TAKE_ROOM);
         let _ = PLACE.set((room.addr(), room.len()));

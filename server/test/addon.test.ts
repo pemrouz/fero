@@ -182,6 +182,13 @@ test('a start the addon refuses throws its SHAPES 11.7 name, and leaves no line'
   assert.equal(lineRoom(), null)
 })
 
+test('a start that fails on the system throws config with the system\'s words, and leaves no line (V5-61)', LIMIT, async () => {
+  const gone = { ...settings, dir: path.join(scratch, 'no', 'such', 'dir') }
+  assert.throws(() => startShell(gone), (e: unknown) => e instanceof Error && (e as { code?: string }).code === 'config' && /config \(120\): the server did not start: /.test(e.message) && /No such file or directory/.test(e.message), 'a dir that does not exist')
+  assert.throws(() => line(), /no line is installed/)
+  assert.equal(lineRoom(), null)
+})
+
 test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied (H8\'s review, fix 1)', LIMIT, async () => {
   // In a child process (crates/node/tests/envs.mjs), so a crash fails this row and not the suite.
   const dir = path.join(scratch, 'envs')
