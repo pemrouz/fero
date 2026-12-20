@@ -21,7 +21,10 @@
 //!   link cannot move on its own, so it is past its cap too.
 //!
 //! The ring's cap bounds what a slow reader can owe before it is cut: once
-//! the ring drops batches it was owed, they count in its link's queue.
+//! the ring drops batches it was owed, they count in its link's queue. So
+//! do a picture's parts, which go only while the link has room (`snap`),
+//! and the batches the ring drops while a picture is written, which go
+//! after its last part.
 //!
 //! **The seal** makes one frame for each remote link with something to
 //! send. A subscription's messages go first, each as it is, then its runs
@@ -116,22 +119,32 @@ struct Take {
 impl Links {
     /// Adds an item to a subscription's queue, under its link's cap.
     pub(crate) fn enqueue(&mut self, link: LinkId, sub: u64, item: Item) {
+        if !self.subs.contains_key(&(link, sub)) || !self.charge(link, item.cost()) {
+            return;
+        }
+        if let Some(s) = self.subs.get_mut(&(link, sub)) {
+            s.queue.push_back(item);
+        }
+    }
+
+    /// Counts `cost` more bytes in a link's queue, under its cap: past it,
+    /// the link is cut and nothing is counted. Gives whether they were.
+    pub(crate) fn charge(&mut self, link: LinkId, cost: u64) -> bool {
         let cap = self.dials.queue_cap;
         let l = self.links.entry(link).or_default();
         if l.closing {
-            return;
+            return false;
         }
-        let held = l.held().saturating_add(item.cost());
+        let held = l.held().saturating_add(cost);
         // A link's queue never passes its cap: past it, the link is cut.
         // Off, it grows without one.
         if rule!("subscribe.31", held > cap, off = false) {
             self.overflow(link);
-            return;
+            return false;
         }
-        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        l.queued = l.queued.saturating_add(item.cost());
+        l.queued = l.queued.saturating_add(cost);
         self.counts.peak = self.counts.peak.max(l.held());
-        s.queue.push_back(item);
+        true
     }
 
     /// A link past its cap: every waiting item is dropped, each
@@ -143,8 +156,10 @@ impl Links {
         for sub in subs {
             let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
             // Its waiting items go, an `END` not yet sent among them, so
-            // every subscription of the link gets this one.
+            // every subscription of the link gets this one; so does a
+            // picture it waited for, and the runs kept for it.
             s.queue.clear();
+            s.pic = None;
             s.state = State::Ending;
             let mut msg = Vec::new();
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
@@ -187,6 +202,7 @@ impl Links {
             next: 0,
             queue: alloc::collections::VecDeque::new(),
             feed: None,
+            pic: None,
         };
         self.subs.insert((link, sub), s);
         self.queue_end(link, sub, code, earliest);
@@ -212,6 +228,7 @@ impl Links {
     /// clears `fx` first.
     pub fn seal(&mut self, fx: &mut Effects) {
         fx.clear();
+        self.finish_waiting();
         let links: Vec<LinkId> = self.links.keys().copied().collect();
         for link in links {
             self.frame(link, fx);

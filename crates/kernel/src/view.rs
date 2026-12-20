@@ -95,6 +95,10 @@ pub enum EndItem<'a> {
     Time(u64),
 }
 
+/// A row at a place: its key, its version and its value, none when the row
+/// is not there.
+pub(crate) type PlaceRow<'a> = (&'a [u8], Version, Option<&'a [u8]>);
+
 impl Group {
     /// What the group was made with.
     #[must_use]
@@ -135,6 +139,41 @@ impl Group {
                 f(p.key(&self.big, &mut key), p.applied(), p.value(&self.big, &mut value));
             }
         }
+    }
+
+    /// The place of a key's row, counted from 0 in the order places were
+    /// given, or none for a key with no place: a picture held across steps
+    /// reads it (client/DESIGN.md 2.10, "A picture across steps"). It
+    /// finds the key in the index, as the apply does.
+    pub(crate) fn place_of(&self, c: &Chunks, key: &[u8]) -> Option<u32> {
+        let kw = KeyWords::pack(key);
+        let found = self.index.find(self.index.hash(key), |id| match id {
+            Id::Row(r) => c.place(r).key_is(&self.big, &kw),
+            Id::Overlay(o) => self.overlay.key_is(o, key),
+        });
+        let Ok(Id::Row(r)) = found else { return None };
+        self.share.number(r)
+    }
+
+    /// The row at place `k`, applied now: its key, its version and its
+    /// value, the value none when the row is not there; none past the
+    /// places given. A key or a value inline is unpacked into `key` or
+    /// `value`.
+    pub(crate) fn place_at<'a>(
+        &'a self,
+        c: &'a Chunks,
+        k: u32,
+        key: &'a mut Vec<u8>,
+        value: &'a mut Vec<u8>,
+    ) -> Option<PlaceRow<'a>> {
+        let p = c.place(self.share.row(k)?);
+        let here = p.here_applied();
+        Some((p.key(&self.big, key), p.applied(), here.then(|| p.value(&self.big, value))))
+    }
+
+    /// How many places the group has given.
+    pub(crate) fn places(&self) -> u32 {
+        self.share.given()
     }
 
     /// The applied tables: each slot's sequence, in slot order; each

@@ -29,10 +29,11 @@
 //!   batch;
 //! - `log`: a log reader below the ring, fed the log's entries below it
 //!   by Node (`LogFrom`, `Past`), then joined to the ring;
-//! - `snap`: the picture, written from Node's walk of a group's rows, cut
-//!   into parts under a cap (`subscribe.37`); a one-time read ends after it
-//!   (`subscribe.28`), and the picture names the place its rows are good at
-//!   (`subscribe.3`);
+//! - `snap`: the picture, written from Node's walk of a group's rows as
+//!   they stood at its start, across steps while its link has room
+//!   (`subscribe.31`), cut into parts under a cap (`subscribe.37`); a
+//!   one-time read ends after it (`subscribe.28`), and the picture names
+//!   the place its rows are good at (`subscribe.3`);
 //! - `queue`: each remote link's send queue under a byte cap
 //!   (`subscribe.31`), and the round's frames, in which a remote
 //!   subscription's runs are taken from the ring as its link takes bytes;
@@ -70,7 +71,7 @@ use wire::value::Keys;
 use wire::Refused;
 
 pub use effect::{Cause, Effect, Effects, Piece, Records, Span};
-pub use snap::Picture;
+pub use snap::{Picture, Took, PART_HEAD};
 
 use queue::{Item, Link};
 use ring::Ring;
@@ -227,6 +228,9 @@ pub struct Counts {
     /// so subscribers that join together share one walk (client DESIGN
     /// 2.10, F2's pick 3).
     pub walks: u64,
+    /// Pictures that waited for their link's room at least once (client
+    /// DESIGN 2.10, "A picture across steps").
+    pub waited: u64,
 }
 
 /// Where a subscription stands.
@@ -263,6 +267,8 @@ pub(crate) struct Sub {
     pub(crate) queue: VecDeque<Item>,
     /// Reading the log below the ring: its feed.
     pub(crate) feed: Option<log::Feed>,
+    /// Waiting for its picture: the picture's state.
+    pub(crate) pic: Option<snap::Pic>,
 }
 
 impl Sub {
@@ -408,8 +414,6 @@ pub struct Links {
     pub(crate) scratch: Vec<(u16, u64)>,
     /// Scratch: a cursor's sequence for each slot.
     pub(crate) cursor: Vec<u64>,
-    /// Scratch: a picture part's rows.
-    pub(crate) rows: Vec<u8>,
     pub(crate) counts: Counts,
 }
 
@@ -435,7 +439,6 @@ impl Links {
             keys: Keys::new(),
             scratch: Vec::new(),
             cursor: Vec::new(),
-            rows: Vec::new(),
             counts: Counts::default(),
         }
     }
@@ -639,6 +642,7 @@ impl Links {
             next: 0,
             queue: VecDeque::new(),
             feed: None,
+            pic: None,
         };
         self.subs.insert((link, s.sub), sub);
         if !link.local {
@@ -652,7 +656,9 @@ impl Links {
     ///
     /// - State mode: a one-time read, an empty cursor, or a cursor below
     ///   the ring's floor in some slot of the group, needs a picture
-    ///   ([`Effect::NeedPicture`]); else it joins at the ring's first batch
+    ///   ([`Effect::NeedPicture`]), whose place and place in the ring are
+    ///   taken now, the ring's end, so it gets every batch applied after
+    ///   it, after its last part; else it joins at the ring's first batch
     ///   with a record past the cursor and gets every batch from there. A
     ///   partition's link reads its slot alone: below the slot's floor it
     ///   needs a picture, else it joins at the first batch with a record
@@ -682,8 +688,12 @@ impl Links {
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {
+            let (whole, key_slot, end) = (s.selector == WHOLE, s.key_slot, g.ring.end());
+            let place = snap::place_now(self, no, whole, key_slot);
             if let Some(s) = self.subs.get_mut(&(link, sub)) {
                 s.state = State::Picture;
+                s.next = end;
+                s.pic = Some(snap::Pic::new(place));
             }
             if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
                 g.join((link, sub), s.part());
@@ -719,7 +729,8 @@ impl Links {
             g.leave((link, sub), s.part().map(|p| p.0));
         }
         if let Some(l) = self.links.get_mut(&link) {
-            l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum());
+            let owed = s.pic.as_ref().map_or(0, snap::Pic::owed_cost);
+            l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum::<u64>() + owed);
         }
     }
 

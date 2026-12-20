@@ -61,7 +61,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("local_batches_right_after_drops", local_batches_right_after_drops),
     ("applied_entry_again_is_skipped", applied_entry_again_is_skipped),
     ("picture_left_unended_ends_itself", picture_left_unended_ends_itself),
-    ("picture_row_says_when_to_stop", picture_row_says_when_to_stop),
+    ("picture_row_says_when_to_wait", held::picture_row_says_when_to_wait),
     ("applied_with_the_mark_is_opened", applied_with_the_mark_is_opened),
     ("group_of_bad_slots_is_refused", group_of_bad_slots_is_refused),
     ("members_count_the_group_s_subscriptions", members_count_the_group_s_subscriptions),
@@ -127,6 +127,15 @@ pub const ROWS: &[(&str, Row)] = &[
     ("log_started_reader_joins_at_to", log::log_started_reader_joins_at_to),
     ("applied_past_the_next_index_is_a_fault", log::applied_past_the_next_index_is_a_fault),
     ("seeded_log_reads_keep_every_record", log::seeded_log_reads_keep_every_record),
+    ("picture_past_the_cap_is_served_whole", held::picture_past_the_cap_is_served_whole),
+    ("two_pictures_past_the_cap_together_are_both_served", held::two_pictures_past_the_cap_together_are_both_served),
+    ("writes_while_a_picture_waits_come_after_it_once", held::writes_while_a_picture_waits_come_after_it_once),
+    (
+        "batches_dropped_while_a_picture_waits_are_kept_for_it",
+        held::batches_dropped_while_a_picture_waits_are_kept_for_it,
+    ),
+    ("cut_row_waits_between_its_parts", held::cut_row_waits_between_its_parts),
+    ("writer_budget_stops_a_cut_row_between_its_parts", held::writer_budget_stops_a_cut_row_between_its_parts),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -750,7 +759,7 @@ fn drain(l: &mut Links) -> Vec<(LinkId, Vec<Msg>)> {
 }
 
 /// Each record's sequence a link got, by sub, over the messages.
-fn seqs_of(msgs: &[Msg], sub: u64) -> Vec<u64> {
+pub(super) fn seqs_of(msgs: &[Msg], sub: u64) -> Vec<u64> {
     msgs.iter()
         .filter_map(|m| match m {
             Msg::Delta { sub: s, runs, .. } if *s == sub => {
@@ -762,7 +771,8 @@ fn seqs_of(msgs: &[Msg], sub: u64) -> Vec<u64> {
         .collect()
 }
 
-fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
+/// Each `END` among the messages: its sub number and its code.
+pub(super) fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
     msgs.iter()
         .filter_map(|m| match m {
             Msg::End { sub, code, .. } => Some((*sub, *code)),
@@ -942,16 +952,14 @@ fn replaced_sub_leaves_nothing_waiting() -> Result<(), String> {
 /// A link past its cap closes only once every subscription's `END` has
 /// gone.
 fn close_waits_for_every_end() -> Result<(), String> {
-    let mut l = links_with(Dials { frame_budget: 4, queue_cap: 200, part_cap: 16, ..Dials::default() });
+    let mut l = links_with(Dials { frame_budget: 4, queue_cap: 200, part_cap: 1000, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     for s in 1..=3 {
         sub(&mut l, L1, s, &[(a, 0)]);
     }
     sub(&mut l, L1, 4, &[]);
-    let rows: Vec<(String, u64, i64)> = (0..40).map(|i| (format!("r{i}"), 0, i)).collect();
-    let rows: Vec<(&str, u64, i64)> = rows.iter().map(|(k, s, v)| (k.as_str(), *s, *v)).collect();
-    picture(&mut l, L1, 4, &rows)?;
+    too_big(&mut l, 4)?;
     let mut ends = Vec::new();
     for _ in 0..10 {
         let fx = seal(&mut l);
@@ -998,18 +1006,17 @@ fn picture_place_names_unwritten_slots() -> Result<(), String> {
 }
 
 /// `subscribe.31`: past the cap, every subscription of the link ends
-/// `backpressure`, whatever its group.
+/// `backpressure`, whatever its group: here a picture of one part larger
+/// than the cap, which no room can take.
 fn overflow_ends_every_sub_of_the_link() -> Result<(), String> {
-    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
+    let mut l = links_with(Dials { queue_cap: 100, part_cap: 1000, ..Dials::default() });
     let (a, b) = (slot("u1"), slot("u2"));
     load(&mut l, &[(a, 0)]);
     load_in(&mut l, G2, &[(b, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
     sub_in(&mut l, L1, G2, 2, &[(b, 0)]);
     sub(&mut l, L1, 3, &[]);
-    let rows: Vec<(String, u64, i64)> = (0..40).map(|i| (format!("r{i}"), 0, i)).collect();
-    let rows: Vec<(&str, u64, i64)> = rows.iter().map(|(k, s, v)| (k.as_str(), *s, *v)).collect();
-    picture(&mut l, L1, 3, &rows)?;
+    too_big(&mut l, 3)?;
     let fx = seal(&mut l);
     let got = decode(&frame_of(&fx, L1)?)?;
     same("ends", ends_in(&got), (1..=3).map(|s| (s, wire::flow::BACKPRESSURE)).collect())?;
@@ -1081,25 +1088,6 @@ fn picture_left_unended_ends_itself() -> Result<(), String> {
     hold(l.picture(L1, 1).is_none(), "no second picture")?;
     let got = sealed(&mut l, L1)?;
     hold(matches!(&got[..], [Msg::Snap { first: true, last: true, .. }]), "one whole picture")
-}
-
-/// `subscribe.31`: a picture whose parts take its link past its cap ends
-/// `backpressure`, and its rows say the walk can stop.
-fn picture_row_says_when_to_stop() -> Result<(), String> {
-    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
-    load(&mut l, &[(slot("u1"), 0)]);
-    sub(&mut l, L1, 1, &[]);
-    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
-    let mut taken = 0;
-    for i in 0..40 {
-        if !p.row(&key(&format!("r{i}")), Version::new(0, 1).unwrap(), &int(i)) {
-            break;
-        }
-        taken += 1;
-    }
-    p.end();
-    hold(taken < 40, "the walk stopped")?;
-    same("ends", ends_in(&sealed(&mut l, L1)?), vec![(1, wire::flow::BACKPRESSURE)])
 }
 
 /// With the kernel's mark a batch is opened, not read again, and the same
@@ -1251,6 +1239,16 @@ fn ended_sub_frees_its_queued_parts() -> Result<(), String> {
     hold(l.waiting(L1) > 0, "the parts wait")?;
     step(&mut l, Input::End { link: L1, sub: 1 });
     same("after the end", l.waiting(L1), 0)
+}
+
+/// A picture on `L1` of one row whose part is larger than the link's cap,
+/// under a larger part cap: the link holds nothing, so the row is taken,
+/// and its part takes the link past its cap.
+fn too_big(l: &mut Links, sub: u64) -> Result<(), String> {
+    let mut p = l.picture(L1, sub).ok_or("no picture waits")?;
+    same("the row", p.row(&key("big"), Version::new(0, 1).unwrap(), &bytes_value(250, 3)), Took::Row)?;
+    p.end();
+    Ok(())
 }
 
 /// Rows `r0`, `r1`, ... at sequence 0, each its number.
@@ -1410,12 +1408,12 @@ fn bad_batch_frees_what_waited() -> Result<(), String> {
 /// `SUB` that names one of its numbers leaves that number's `END
 /// backpressure` to go.
 fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
-    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
+    let mut l = links_with(Dials { queue_cap: 100, part_cap: 1000, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
     sub(&mut l, L1, 2, &[]);
-    picture(&mut l, L1, 2, &named_rows(40))?;
+    too_big(&mut l, 2)?;
     sub(&mut l, L1, 1, &[(a, 0)]);
     sub(&mut l, L1, 9, &[(a, 0)]);
     hold(!l.has(L1, 9), "no new subscription")?;

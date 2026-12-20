@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 pub mod cut;
+pub mod held;
 pub mod log;
 pub mod rows;
 
@@ -18,7 +19,7 @@ use std::sync::Mutex;
 
 use alloc::collections::BTreeMap;
 
-use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
+use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span, Took};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
 use wire::flow::{put_sub, LOG, ONE_READ, PARTITION, STATE, WHOLE};
@@ -504,12 +505,23 @@ pub fn int(v: i64) -> Vec<u8> {
     out
 }
 
-/// Walks rows into the picture of `sub` on `link`, then ends it.
+/// Walks rows into the picture of `sub` on `link`, then ends it: its link
+/// has room for every row.
 pub fn picture(l: &mut Links, link: LinkId, sub: u64, rows: &[(&str, u64, i64)]) -> Result<(), String> {
     let mut p = l.picture(link, sub).ok_or("no picture waits")?;
     for &(k, seq, v) in rows {
-        p.row(&key(k), Version::new(0, seq).unwrap(), &int(v));
+        if p.row(&key(k), Version::new(0, seq).unwrap(), &int(v)) == Took::Wait {
+            return Err(format!("row {k} waited for room"));
+        }
     }
     p.end();
     Ok(())
+}
+
+/// A value of `n` bytes, each `fill`: the bytes value, tag 10.
+pub fn bytes_value(n: u64, fill: u8) -> Vec<u8> {
+    let mut v = vec![0x0a];
+    put_varint(&mut v, n);
+    v.resize(v.len() + usize::try_from(n).unwrap(), fill);
+    v
 }

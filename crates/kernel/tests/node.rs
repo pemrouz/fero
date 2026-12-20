@@ -91,6 +91,8 @@
 #[allow(dead_code)]
 mod common;
 
+extern crate alloc;
+
 use common::inside::{self, Peers, Raft};
 
 use core::panic::AssertUnwindSafe;
@@ -219,12 +221,14 @@ fn framed(messages: &[u8], version: u8) -> Vec<u8> {
     f
 }
 
-/// A Node, its tape and its effects, and the harness's peers.
+/// A Node, its tape and its effects, and the harness's peers; and a link
+/// whose frames every step keeps, with them, for a row that watches one.
 struct T {
     node: Node,
     tape: Tape,
     out: NodeOut,
     peers: Peers,
+    watched: Option<(u32, Vec<Vec<u8>>)>,
 }
 
 impl Raft for T {
@@ -252,7 +256,7 @@ impl T {
         start();
         let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
         let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
-        T { node: Node::new(opts), tape, out: NodeOut::default(), peers }
+        T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None }
     }
 
     /// Steps on one input and gives the links it closed.
@@ -262,6 +266,9 @@ impl T {
         }
         self.node.step(i, &mut self.tape, &mut self.out);
         self.peers.saw(&self.out);
+        if let Some((link, kept)) = &mut self.watched {
+            kept.extend(self.out.frames.iter().filter(|(l, _)| l == link).map(|(_, f)| f.clone()));
+        }
         self.out.closed.clone()
     }
 
@@ -769,6 +776,8 @@ struct W {
     value: i32,
     /// The row key's second step, after the partition.
     row: &'static str,
+    /// A remove of the row, with no value.
+    remove: bool,
 }
 
 /// A write to `["<a partition of group g>", "r"]`, ask `ask` on its link,
@@ -796,6 +805,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         items: 0,
         value: 1,
         row: "r",
+        remove: false,
     }
 }
 
@@ -845,7 +855,9 @@ impl W {
                     G::Absent => Guard::Absent,
                 };
                 let rows = [Step::Text(&self.part), Step::Text(self.row)];
-                if self.marked {
+                if self.remove {
+                    put_ask_write(&mut out, Type::Remove, &rows, &path, None, None, guard);
+                } else if self.marked {
                     put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
                 } else {
                     put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
@@ -4914,4 +4926,291 @@ fn n_fresh_of_a_resource_not_open_panics_after_its_record() {
     assert!(r.is_err());
     let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
     assert!(matches!(events.last(), Some(tape::Event::Fresh { resource: 4 })));
+}
+
+// N-held: a picture built across steps (client/DESIGN.md 2.10, "A picture
+// across steps"; server/DESIGN.md 2.11, "Pictures").
+
+/// A step's walks of pictures visit at most this many places and write at
+/// most this many bytes of rows, and the row or piece that reaches it (the
+/// client page's 2.10, "A picture across steps", pick 6).
+const WALK_PLACES: u32 = 4096;
+const WALK_BYTES: u64 = 64 << 10;
+
+/// Rows by key: each one's version's sequence and value's bytes.
+type Rows = alloc::collections::BTreeMap<Vec<u8>, (u64, Vec<u8>)>;
+
+/// What a watcher made of its link's frames: the picture's rows and
+/// place, then the rows with each `DELTA` after it folded in; each
+/// `DELTA` record's slot and sequence, in order; the `END`s; and each
+/// step's picture rows and their bytes.
+#[derive(Default)]
+struct Watcher {
+    rows: Rows,
+    place: Option<Vec<(u16, u64)>>,
+    state: Rows,
+    seqs: Vec<(u16, u64)>,
+    ends: Vec<u8>,
+    steps: Vec<(u64, u64)>,
+}
+
+impl Watcher {
+    /// Whether the picture's last part came.
+    fn done(&self) -> bool {
+        self.place.is_some()
+    }
+
+    /// One frame, read strictly as a client reads it; a picture's rows
+    /// here are whole, and a `DELTA` comes only after the last part.
+    fn read(&mut self, f: &[u8], step: &mut (u64, u64)) {
+        let mut keys = Keys::new();
+        let read = frame::read(f, frame::CAP).unwrap();
+        for m in read.messages() {
+            match m.verb {
+                SNAP => {
+                    assert!(!self.done(), "a part after the last");
+                    let s = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                    assert!(s.piece.is_none() && !s.cut, "no row is cut here");
+                    for r in s.rows {
+                        let key = r.key.bytes().to_vec();
+                        step.0 += 1;
+                        step.1 += u64::try_from(key.len() + r.value.len()).unwrap() + 2;
+                        self.rows.insert(key, (r.version.seq(), r.value.to_vec()));
+                    }
+                    if let Some(place) = s.place {
+                        self.place = Some(place.map(|(slot, v)| (slot, v.seq())).collect());
+                        self.state = self.rows.clone();
+                    }
+                }
+                DELTA => {
+                    assert!(self.done(), "a DELTA before the picture's last part");
+                    let d = wire::flow::delta(m.body, &mut keys).unwrap();
+                    for run in d.runs {
+                        for rec in run.records() {
+                            let wire::record::Body::Change { change, .. } = rec.body else { continue };
+                            self.seqs.push((change.slot(4095), rec.seq));
+                            assert_eq!(change.path().left(), 0, "whole-row sets alone here");
+                            let key = change.rows().bytes().to_vec();
+                            match change.value() {
+                                Some(v) => self.state.insert(key, (rec.seq, v.to_vec())),
+                                None => self.state.remove(&key),
+                            };
+                        }
+                    }
+                }
+                END => self.ends.push(wire::flow::end(m.body).unwrap().code),
+                v => panic!("verb {v:#x} on a watched link"),
+            }
+        }
+    }
+}
+
+/// Row names `r<k>` for `k` in `range`.
+fn names(range: core::ops::Range<u64>) -> Vec<&'static str> {
+    range.map(|k| &*Box::leak(format!("r{k}").into_boxed_str())).collect()
+}
+
+impl T {
+    /// Group 0's rows as they stand.
+    fn rows0(&self) -> Rows {
+        let (g, c) = self.node.group(1, 0).unwrap();
+        let mut rows = Rows::new();
+        g.rows(c, &mut |key, v, value| {
+            rows.insert(key.to_vec(), (v.seq(), value.to_vec()));
+        });
+        rows
+    }
+
+    /// A whole-row set of each of `rows` of partition `p` in group 0, a
+    /// value of `pad` bytes, in frames of 500 on client link `link`, each
+    /// committed and applied; `n`, the stream's last number, counts them.
+    fn fill(&mut self, link: u32, p: &str, rows: &[&'static str], pad: usize, n: &mut u64) {
+        for chunk in rows.chunks(500) {
+            let asks: Vec<W> = chunk
+                .iter()
+                .map(|&row| {
+                    *n += 1;
+                    W { part: p.into(), row, bytes: true, pad, ..w(*n, 0, *n).plain() }
+                })
+                .collect();
+            self.send(link, &asks);
+            self.ack(T::key(0));
+        }
+    }
+
+    /// Link `link` a client's, its frames kept, and its whole resource's
+    /// `SUB` of group 0 sent on it.
+    fn watch(&mut self, link: u32) {
+        self.client(link);
+        self.watched = Some((link, Vec::new()));
+        assert_eq!(self.frame(link, &framed(&whole(1, 0), 1)), []);
+    }
+
+    /// Rounds until the watched link's picture has gone and nothing more
+    /// comes: each round reads the frames the link was handed, calls
+    /// `mid`, then the network takes those frames (`Sent`, a step). It
+    /// gives the rounds.
+    fn drive(&mut self, w: &mut Watcher, mid: &mut dyn FnMut(&mut T, u64)) -> u64 {
+        let link = self.watched.as_ref().unwrap().0;
+        for round in 1..=10_000 {
+            let frames = core::mem::take(&mut self.watched.as_mut().unwrap().1);
+            let mut step = (0, 0);
+            for f in &frames {
+                w.read(f, &mut step);
+            }
+            w.steps.push(step);
+            if (w.done() || !w.ends.is_empty()) && frames.is_empty() && round > 8 {
+                return round;
+            }
+            mid(self, round);
+            let count = frames.iter().map(|f| u64::try_from(f.len()).unwrap()).sum();
+            self.step(NodeIn::Sent { link, count });
+        }
+        panic!("the picture never went");
+    }
+}
+
+/// A whole resource's picture larger than its link's queue cap is served
+/// whole across steps: no `END`, the queue never past its cap, and the
+/// rows the group's.
+#[test]
+fn n_held_a_picture_past_the_queue_cap_is_served_whole() {
+    let cap = 16 << 10;
+    let mut t = T::dialed(Dials { queue_cap: cap, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    t.watch(4);
+    let mut w = Watcher::default();
+    t.drive(&mut w, &mut |_, _| {});
+    assert_eq!(w.ends, [], "no END");
+    assert!(w.done(), "the last part came");
+    assert!(w.steps.iter().filter(|s| s.0 > 0).count() > 2, "the picture went across steps: {:?}", w.steps);
+    assert_eq!(w.state, t.rows0(), "the picture holds the group's rows");
+    let c = t.node.flow().counts();
+    assert!(c.peak <= cap, "peak {} past the cap {cap}", c.peak);
+    assert_eq!(c.waited, 1, "one picture waited for room");
+    t.done();
+}
+
+/// Writes that land while a picture is part sent, a leader change among
+/// them, reach the subscriber once each: none in the picture, which holds
+/// the rows as they stood at its start, each as a `DELTA` record after
+/// its last part, and the rows the client folds are the group's.
+#[test]
+fn n_held_writes_while_a_picture_is_part_sent_reach_it_once() {
+    let mut t = T::dialed(Dials { queue_cap: 12 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    let start = t.rows0();
+    t.watch(4);
+    let mut w = Watcher::default();
+    let mut after = 0;
+    t.drive(&mut w, &mut |t, round| {
+        let rows = match round {
+            2 => names(0..10),
+            3 => names(290..300),
+            4 => {
+                t.lose(0);
+                t.gain(0, 3);
+                names(140..150)
+            }
+            5 => names(295..305),
+            _ => return,
+        };
+        assert!(t.node.pictures().0 == 1, "round {round}: the picture is part sent");
+        after += rows.len();
+        t.fill(3, &p, &rows, 50 + usize::try_from(round).unwrap(), &mut n);
+    });
+    assert_eq!(w.ends, [], "no END");
+    assert_eq!(w.rows, start, "the picture holds the rows as they stood at its start");
+    let place = w.place.clone().unwrap();
+    let at = place.iter().find(|s| s.0 == slot(&p)).unwrap().1;
+    assert!(w.seqs.iter().all(|&(s, q)| s == slot(&p) && q > at), "no DELTA record is in the picture");
+    let mut seqs = w.seqs.clone();
+    seqs.dedup();
+    assert_eq!((seqs.len(), w.seqs.len()), (after, after), "each write once");
+    assert_eq!(w.state, t.rows0(), "the client's rows are the group's");
+    assert_eq!(t.node.pictures(), (0, 0), "the hold and its copies went");
+    t.done();
+}
+
+/// A link closed while its picture is part sent lets its hold go, and a
+/// later picture on a new link is whole; a resource closed while its
+/// picture is part sent lets its hold go too.
+#[test]
+fn n_held_a_link_or_a_resource_closed_mid_picture_lets_its_hold_go() {
+    let mut t = T::dialed(Dials { queue_cap: 16 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    t.watch(4);
+    assert_eq!(t.node.pictures().0, 1, "the picture waits for room");
+    t.fill(3, &p, &names(250..300), 60, &mut n);
+    assert!(t.node.pictures().1 > 0, "rows not yet walked were saved");
+    t.step(NodeIn::LinkDown { link: 4 });
+    assert_eq!(t.node.pictures(), (0, 0), "the hold went with its link");
+    t.fill(3, &p, &names(0..10), 70, &mut n);
+    t.watch(5);
+    let mut w = Watcher::default();
+    t.drive(&mut w, &mut |_, _| {});
+    assert_eq!(w.ends, [], "no END");
+    assert_eq!(w.state, t.rows0(), "a new link's picture is whole");
+    t.client(6);
+    t.frame(6, &framed(&whole(1, 0), 1));
+    assert_eq!(t.node.pictures().0, 1, "the picture waits for room");
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(t.node.pictures(), (0, 0), "the hold went with its resource");
+    t.done();
+}
+
+/// No step's walk passes the bound: at most 4,096 places and 64 KiB of
+/// rows a step, and the row that reaches it, with the queue's cap far
+/// off: on a picture of large rows, on one of many small ones, and on one
+/// of places whose rows were removed, which the walk visits and writes
+/// nothing of. A step frames the parts its walk wrote and the part the
+/// step before left open.
+#[test]
+fn n_held_no_step_s_walk_passes_the_bound() {
+    let part_cap = 2 << 10;
+    let one = part_cap + 1100;
+    for (rows, pad, removed) in [(200, 1000, 0), (6000, 1, 0), (6000, 1, 5700)] {
+        let mut t = T::dialed(Dials { part_cap, ..DIALS });
+        t.gain(0, 1);
+        t.client(3);
+        let (p, mut n) = (part(0), 0);
+        t.fill(3, &p, &names(0..rows), pad, &mut n);
+        for chunk in names(0..removed).chunks(500) {
+            let asks: Vec<W> = chunk
+                .iter()
+                .map(|&row| {
+                    n += 1;
+                    W { part: p.clone(), row, remove: true, ..w(n, 0, n).plain() }
+                })
+                .collect();
+            t.send(3, &asks);
+            t.ack(T::key(0));
+        }
+        t.watch(4);
+        let mut walks = Vec::new();
+        let mut w = Watcher::default();
+        t.drive(&mut w, &mut |t, _| walks.push(t.node.walked()));
+        walks.push(t.node.walked());
+        assert_eq!(w.ends, [], "no END");
+        assert_eq!(w.state, t.rows0(), "the picture is whole");
+        assert_eq!(u64::try_from(w.rows.len()).unwrap(), rows - removed);
+        for &(places, bytes) in &w.steps {
+            assert!(places <= u64::from(WALK_PLACES) + one / 10, "{places} rows in a step: {:?}", w.steps);
+            assert!(bytes <= WALK_BYTES + 2 * one, "{bytes} bytes of rows in a step: {:?}", w.steps);
+        }
+        for &(places, bytes) in &walks {
+            assert!(places <= WALK_PLACES && bytes <= WALK_BYTES + 1100, "a walk of {places} places, {bytes} bytes");
+        }
+        assert!(walks.iter().filter(|w| w.0 > 0).count() > 1, "the walk went across steps: {walks:?}");
+        t.done();
+    }
 }
