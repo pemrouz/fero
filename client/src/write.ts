@@ -199,7 +199,8 @@ const textOf = (s: unknown): string => {
 /**
  * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
  * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
- * names is `invalid-key`; a field write whose path and value nest past 60 is `unencodable`.
+ * names is `invalid-key`, and so is a number step at or past 2^53 as the app gave it (V5-61); a field write
+ * whose path and value nest past 60 is `unencodable`.
  */
 export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
   const depth = depthOf(resource)
@@ -210,6 +211,11 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   const fault = rule('write-surface.3', () => {
     if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
     if (made.length < depth) return refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+    // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
+    // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
+    if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
+      return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
+    }
     for (const s of made) {
       if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
       if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })

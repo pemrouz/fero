@@ -170,12 +170,23 @@ test('the checks at issue refuse, send nothing and take no number (write-surface
   assert.equal((await fails(f.set([k, 'toString'], 1))).code, 'invalid-key')
   assert.equal((await fails(f.set([k, '__proto__'], 1))).code, 'invalid-key')
   assert.equal((await fails(f.set([k, true], 1))).code, 'invalid-key')
+  // A number step at or past 2^53 (V5-61), in the row key, the path and a remove; one below it, and its text, are taken.
+  for (const n of [2 ** 53, 2 ** 53 + 2, -(2 ** 53), Infinity]) {
+    assert.equal((await fails(f.set([n], 1))).code, 'invalid-key', String(n))
+    assert.equal((await fails(f.set([k, 'x', n], 1))).code, 'invalid-key', String(n))
+    assert.equal((await fails(f.remove([k, n]))).code, 'invalid-key', String(n))
+  }
   assert.equal((await fails(f.set([k, ...Array(10).fill('p')], deep(55)))).code, 'unencodable')
   const e = await fails(f.remove([k, '']))
   assert.deepEqual([e.code, e.outcome, e.resource], ['invalid-key', 'refused', 'orders'])
   assert.equal(s.kind('write').length, 0, 'nothing sent')
   await f.set([k], 1)
   assert.equal(s.last().ask.numbers.number, 1, 'no number taken by a refusal')
+  // Below the bound a number step is taken as its text, and so is a text of 2^53's own digits.
+  await f.set([k, 2 ** 53 - 1], 2)
+  assert.equal(s.last().ask.numbers.number, 2)
+  await f.set([k, String(2 ** 53)], 3)
+  assert.equal(s.last().ask.numbers.number, 3, 'a text step is no number step')
 })
 
 test('the root takes no write: bad-path', async () => {
