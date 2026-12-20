@@ -149,6 +149,7 @@ J. **The order of several answers of one step to one session** (found 2026-12-13
     - **Slices 6 and 7.** A call that keeps failing is parked, with an alarm; the edge runs as its own process, the only holder of outside keys, with one tenant's code per process kept off the network by the operating system, since judging stays in the app's own process (V5-6, V5-20); a revoke stops running handlers.
     - **To model or probe before relying on it:** a format raise with a copy down (slice 2); the once-names model owed since V5-30 (moved to slice 3's model track); replay of one method call from the recorder (slice 1).
     - The platform's headline, "try each change in a fork and replay last week", waits for forks and the tier, after slice 8.
+    - **Placed 2026-12-20** (V5-65, card 0021): the hosted version is slice 9 (the tier, restore, forks, sleep and wake, log replicas, `fero deploy`) and the agent platform slice 10, each after the first build, each carded at its start. A top-down track of small throwaway sketches runs beside the slices meanwhile; each sketch ends as asks of named slices.
 
 **V5-42's form: the open designs**
 
