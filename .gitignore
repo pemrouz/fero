@@ -1,3 +1,4 @@
 target/
 node_modules/
 examples/01/data/
+__pycache__/

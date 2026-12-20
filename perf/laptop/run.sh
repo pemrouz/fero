@@ -171,7 +171,7 @@ cleanup() {
   done
 }
 
-# Each start of a part records where it ran (5.5: CPU, Windows and WSL2 builds, Node.js, Rust, commit).
+# Each start of a part, and of a timed step alone, records where it ran (5.5: CPU, Windows and WSL2 builds, Node.js, Rust, commit).
 env_txt() {
   {
     echo "=== $(date -Is)"
@@ -197,7 +197,9 @@ env_txt() {
     echo "fio: $(fio --version)"
     echo "redis: $(redis-server --version)"
     echo "python: $(python3 --version)"
-    echo "SP: $SP on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
+    # Where the scratch folder sits, not its path: the sheet may be kept in the repo.
+    case $SP in "$HOME"/*) sp_at="under the Linux home" ;; *) sp_at="not under the Linux home" ;; esac
+    echo "SP: $sp_at, on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
     # The clock (5.5, the clock): its source, and whether the distribution's own time service runs.
     echo "clock: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2> /dev/null || echo unknown);" \
       "systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null || true)"
@@ -568,6 +570,8 @@ case "${1:-}" in
   env | floors | p4 | redis | nats | kafka | etcd | sheet)
     ready
     rm -f "$OUT/stopped"
+    # A timed step started alone records where it ran too, its commit among it.
+    case $1 in env | sheet) ;; *) step env ;; esac
     step "$1" ;;
   part2)
     ready
@@ -578,12 +582,14 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
+    step env
     step "$1" ;;
   no-lock)
     step "$1" ;;
   disk)
     ready
     rm -f "$OUT/stopped"
+    step env
     step disk ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
