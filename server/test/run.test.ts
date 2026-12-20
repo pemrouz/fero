@@ -616,3 +616,16 @@ test('a handler that lets a nested call\'s refusal through ends with the callee\
   assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): get() in a handler'])
   assert.deepEqual(bad.slice(1), [[7, 'fero: bad-arg (refused)'], [7, 'fero: bad-arg (refused)']], 'the code as itself; its words lost at the wire')
 })
+
+test('a handler that lets a nested call\'s rule, invalid or schema refusal through ends with that code and its reason (methods.10)', async () => {
+  // These codes are the run's own: the reason goes up as the error holds it, not as its message.
+  for (const code of [52, 19, 18]) {
+    const ends = (await nested(() => 'never run', (ask) => answer(ask, code, { reason: 'no good' }))).map(endOf)
+    assert.deepEqual(ends.slice(1), [[code, 'no good'], [code, 'no good']], `code ${code}`)
+  }
+})
+
+test('a handler that lets a nested call\'s empty reason through keeps it empty one level up (methods.10)', async () => {
+  const ends = (await nested(() => { throw new Error('') }, null)).map(endOf)
+  assert.deepEqual(ends, [[56, ''], [56, ''], [56, '']])
+})
