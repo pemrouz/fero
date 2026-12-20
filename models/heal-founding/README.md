@@ -114,21 +114,89 @@ The variants and probes run beside them: `aswritten-small`, `aswritten-big`, `as
 
 **Lines tagged.** `\* env` marks the world's guards and updates inside the regions: a machine up, a directory up, a group working, the churn counter, the ghost `made`, the `CountFrom` gate of `RecWrite`, and in HealFind the `cdirty` flag. `\* later: 3` marks `Open`'s four lines, `slot-move.22`'s switch: with `SlotRule` off no bound reaches them, which the tool checks.
 
-**The second reading** (written after the first mutant runs, before the second; stricter, never looser). The first run of HealFind ended `ok` with 16 rules, all caught, but 31 of its 57 sites survived their drop and so were not rules; HealFound's first run showed the same in its first sites and was stopped before its score. Most of those survivors drop a step's update or a guard so that the step does nothing, or loops: the client asks, checks and asks again without linking; a directory's host never takes over; a candidate is never written. The models never come to rest there, and `Rest` is read only at rest, so nothing failed. The first reading's frame was too weak for this. The second reading adds `Settles` (above) to `small`, `join`, `big`, `slot22-on-props`, `aswritten-small`, `aswritten-big`, `aswritten-grow`, `find-small`, `find-steal` and `find-big`, whose cfgs now name `SPECIFICATION FairSpec`. Not to `spread` and its variants: their constraint cuts runs short, which a liveness check would read as a stop. Not to `big2`: its 6,523,155 states were checked under the first reading, and a liveness check there would pass the hour. Everything else in the first reading stands: the bounds, the cap, the limits, the bar and the choices. Both models' mutants are run again under it; the first runs are kept in `results/first-reading/`.
+**The second reading** (written after the first mutant runs, before the second; stricter, never looser). The first run of HealFind ended `ok` with 16 rules, all caught, but 31 of its 57 sites survived their drop and so were not rules; HealFound's first run showed the same in its first sites and was stopped before its score. Most of those survivors drop a step's update or a guard so that the step does nothing, or loops: the client asks, checks and asks again without linking; a directory's host never takes over; a candidate is never written. The models never come to rest there, and `Rest` is read only at rest, so nothing failed. The first reading's frame was too weak for this. The second reading adds `Settles` (above) to `small`, `join`, `big`, `slot22-on-props`, `aswritten-small`, `aswritten-big`, `aswritten-grow`, `find-small`, `find-steal` and `find-big`, whose cfgs now name `SPECIFICATION FairSpec`. Not to `spread` and its variants: their constraint cuts runs short, which a liveness check would read as a stop. Not to `big2`: its 6,523,155 states were checked under the first reading, and a liveness check there would pass the hour *(reasoned)*. Everything else in the first reading stands: the bounds, the cap, the limits, the bar and the choices. Both models' mutants are run again under it; the first runs are kept in `results/first-reading/`.
 
 **What happened while the bounds were sized** (before this reading; nothing here was scored). The first world put founding, growth, the directory and the client in one module; at 2 machines it passed 300,000 states in a minute, so the client went to HealFind, as E-51 split its models. The first big bound, 2 groups with stale entries, a crash and a cut, passed 2,000,000 states in 7 minutes and kept growing; `big` has 1 group, and `big2` is the 2-group bound without stale entries and cut. Two frame errors showed as churn and were fixed in the world, not in the rules: a restarted leader counted itself gone, and a learner that had caught up stayed gone (now a learner that answers is reached and not gone, `link-pings.4`). In HealFind a cut client link left the client waiting for good beside a live copy: the cut now counts as a change. And one run failed on the design as written, `growth.2` against `growth.3` (`NoChurn`): it is the finding in "What the model found", and `GrowFix` was added for it.
 
 ## The runs
 
-*(To come.)*
+Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another model's runs and, for most of them, with this folder's own mutant runs, so the times are loose *(measured)*. `results/runs.txt` has one line a run; `results/runs/<name>.txt` has TLC's output, with each trace. `./run.sh` runs them all (about 75 minutes, `big2` the longest).
+
+**The bounds: every property holds** *(checked)*.
+
+| Run | Model | Distinct states | Time | Result |
+|---|---|---|---|---|
+| `small` | HealFound | 62,404 | 40 s | pass, `Settles` too |
+| `join` | HealFound | 70,480 | 71 s | pass, `Settles` too |
+| `spread` | HealFound | 172,600 | 77 s | pass (no `Settles`: the constraint) |
+| `big` | HealFound | 426,474 | 246 s | pass, `Settles` too |
+| `big2` | HealFound | 6,523,155 | 1,457 s | pass, under the first reading (no `Settles`) |
+| `slot22-on-props` | HealFound | 246,284 | 160 s | pass: with `slot-move.22` on, every property holds |
+| `find-small` | HealFind | 77,213 | 22 s | pass, `Settles` too |
+| `find-steal` | HealFind | 42,630 | 11 s | pass, `Settles` too |
+| `find-big` | HealFind | 1,348,648 | 472 s | pass, `Settles` too |
+| `find-move` | HealFind | 125,053 | 33 s | pass, `Settles` too (added after the runs, below) |
+
+**The reach checks: every goal is reached** *(checked)*. HealFound: `reach-done` (29 states in the trace), `reach-three` (20), `reach-joined` (12), `reach-spread` (36), `reach-relisted` (25), `reach-stepback` (19), `reach-dropped` (13), `reach-done-big` (22). HealFind: `find-reach-found` (5), `find-reach-refound` (6), `find-reach-conn` (7), `find-reach-foreign` (5), `find-reach-13` (12), `find-reach-big` (6), `find-reach-relearn` (7).
+
+**The design as written** *(checked)*.
+
+| Run | What is as written | Result |
+|---|---|---|
+| `aswritten-small` | all four constants | pass, 134,468 states: two groups on three machines never bite `Spread` |
+| `aswritten-pick` | the pick (`handback.6`) | `Spread` fails (in `Rest`), 37 states in the trace |
+| `aswritten-count` | the count from the home records | `Spread` fails (in `Rest`), 40 states; 2,796,828 states searched, 1,284 s |
+| `aswritten-spread` | all four, on `spread` | `Spread` fails (in `Rest`), 40 states |
+| `aswritten-grow` | `growth.2` | `NoChurn` fails, 30 states |
+| `aswritten-big` | all four, on `big` | `NoChurn` fails, 30 states |
+
+**`slot-move.22`** *(checked)*: `slot22-off` fails `NoLonelyWrites` in 9 states, `slot22-on` in 10.
+
+**The probe** *(checked)*: `find-first13` fails `RightId` in 3 states.
+
+**Changed after the runs** (each stricter, none looser). Three reach checks were wrong in the first reading. `NotSteppedBack` and `NotDropped` were reached by traces with no step back and no drop in them (a placed machine gone was enough), and `NotPast13` could never be violated (it asked for a refusal of 13 and a kept link at once, and a kept link clears the refusals). Each is now an action check on the step itself, and each is reached by a trace that holds the step. And no bound had the client learn the members again under a kept link (`Learn`'s update was equivalent on the mutant bounds), so `find-move` and `find-reach-relearn` were added: the copy beside the client's moves. The mutant runs were made before these edits; they touch only the properties and the cfgs outside the regions, and no mutant bound, so `mutants.json` names the models' text as it was when each run began.
 
 ## The mutants
 
-*(To come.)*
+The tool ran each model on its two mutant bounds under the second reading. Its notes and choices: it printed no note on either model (no text in a region that no site covers); every `later: 3` tag was accepted, each drop equivalent on both bounds; no run timed out or failed in TLC. The first reading's runs are in `results/first-reading/`.
+
+**HealFind** (`results/mutants-find/`; bounds `find-small`, `find-steal`; limit 300 s). The tool's last line:
+
+`ok mutants HealFind: rules 41, made 41, equivalent 0, frame-dead 0, caught 41 of 41 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)`
+
+57 sites (34 guards, 23 updates) and 14 `env` lines. 41 sites are rules: 25 caught first by `Settles`, 12 by `Rest`, 4 by `RightId`. The client's and the directory's rules hold no `<`, `<=`, `>` or `>=` and no ordered update, so the tool makes no flip or swap: the score is the 41 drops alone, which are caught by construction. Flips and swaps: 0 of 0, so the share of flips and swaps is 0 % of the mutants made. 16 sites are not rules:
+
+| Class | Sites | Why |
+|---|---|---|
+| survived | `Notice`'s `ero'` | an older link's owner mark left behind harms nothing: a later notice finds no entry of it |
+| survived | `Redial`'s `a \in cknown` | redialling any machine finds no more than the members; the check at the address guards the rest |
+| survived | `Ask`'s and `AskNone`'s `cknown \subseteq cfail` | asking the directory before every member failed costs load, not safety (E-51 found the same for rule 9's first half) |
+| survived | `Retry`'s `cwait` | a new round before the wait ends changes no answer |
+| survived | `Keep`'s `cid'` | the id is never taken, so 13 never appears (the world lists it only once an id is held): `.13`'s first half is guarded only by the probe |
+| survived | `Keep`'s `cknown'`, `cfail'` | `Learn` learns the members right after; a stale failed mark ends with the round |
+| survived | `Learn`'s `Good(clink)` | learning from a copy that no longer answers is undone when the client sees the loss |
+| equivalent | `Redial`'s `~cwait`, `Ask`'s and `AskNone`'s `clink = 0`, `Learn`'s `cknown'` | other guards cover them; on these bounds the members never change under a kept link (now covered by `find-move`, not a mutant bound) |
+| ill-formed | `Keep`'s, `Refuse`'s `cnext # 0`, `Learn`'s `clink # 0` | they keep `Answer` in its domain |
+
+**HealFound** (`results/mutants-found/`; bounds `small`, `join`; limit 600 s). *(To come.)*
 
 ## What the model found
 
-*(To come.)*
+Four findings against the design as written, one piece of evidence the task asked for, and one probe. No design page is changed here.
+
+**1. `growth.2` and `growth.3` undo each other while a gone machine is still listed** (HEAL 2.4; `growth.2`, `growth.3`) *(checked: `aswritten-grow` and `aswritten-big`, `NoChurn`, 30 states)*. Machine 1 founds; machine 2 adopts; only two machines are listed, so the home group's placement names 1 and 2. Machine 3 starts on box 2, joins through the directory and is dialled; it crashes and is gone to the leader before the placement is written again (a pick takes only a machine reached within `evict.after`, `healing-self.16`). Machine 2 is added and catches up. Now `growth.2` promotes it: from one voter, every other placed machine is caught up. At two voters `growth.3` sees fewer than three live candidates and three machines (the directory still lists machine 3 until 20 of its beats pass), so it makes machine 2 a learner again. `growth.2` promotes it again, and so on: a config entry each time, until the directory drops machine 3. Suggestion: in `growth.2`, from one voter promote to two only while the resource has two machines, counted as `growth.3` counts them; otherwise only two back to back, to three. That is the fixed variant (`GrowFix`), which holds on `big`, `big2`, `small` and `join` *(checked)*. Another way: `growth.3` counts only machines a placement could name now.
+
+**2. The first pick of the preferred member is the founder in every group** (HEAL 2.2 and 2.4; `handback.6`) *(checked: `aswritten-pick`, `Spread`, 37 states)*. At founding every group record names the founder as first voter (`growth.5`: it is the only machine listed), so every group starts with the founder as its one voter. When a group's placement first names three, the pick "takes the first voter the stored placement names": the founder, in every group. With three groups on three machines, machine 1 is preferred for all three, against `handback`'s spread bound of two. Suggestion: the first pick takes the first machine the placement names, which `growth.1` writes least preferred first; "the first voter" only for a later pick. That is `PickRule = "named"`.
+
+**3. Growth counts preferred members from home records that lag the picks** (HEAL 2.2 and 2.4; `growth.1`'s order, `growth.5`, `meta-directory.1`) *(checked: `aswritten-count`, `Spread`, 40 states)*. Even with finding 2's fix, each group orders its placement least preferred first by the group records it reads in the home log. A pick reaches those records only when the group's leader writes its record again (`meta-directory.1`). So groups that place close together read the same counts, write the same order and pick the same machine: in the trace all three pick machine 1 before any record shows a pick. Suggestion: a pick goes through the home log: the leader writes its group record with the new preferred member, and takes the pick only once that write commits, ordering by the records it read just before; then each pick counts every earlier one. That is `CountFrom = "live"` in the model, which makes the pick and its record one step *(reasoned: two leaders that read the same records and write at once still need the home log to refuse the second write, for instance a write on the condition that the records it read are unchanged; the model does not show that part)*.
+
+**4. With all four as written, `Spread` fails on `spread`** *(checked: `aswritten-spread`, 40 states)*, as findings 2 and 3 say. On `small` the design as written holds *(checked, 134,468 states)*: two groups on three machines cannot break a spread bound of two.
+
+**`slot-move.22`, the evidence asked for** (HEAL 7.3 item 5; `slot-move.22`, slice 3) *(checked)*. Off, as in slice 2: a group takes writes at one voter while three machines hold the id (`slot22-off`, 9 states: machine 1 founds and opens the home group's share in its first entry; machines 2 and 3 adopt). On: the same (`slot22-on`, 10 states). The founder opens at one voter because, at the open, the only machine it may place a copy on and the only one any placement names is itself: machine 2 already holds the id but is not yet listed. The rule speaks of the open only, so the slots stay open while machines come, and writes go to one voter until growth promotes both learners (`growth.1`: it "stays at one voter while they catch up"). With the switch on, every property holds on `small` (`slot22-on-props`, 246,284 states). So `slot-move.22` as worded does not keep a founding group from taking writes at one voter while three machines exist; to do that the open would have to wait for the copies setting, or for growth. This is evidence for the owner, not a change.
+
+**The probe: `soft-directory.13` binds a client to the first id it checks** *(checked: `find-first13`, `RightId`, 3 states)*. If a directory lists this name under another id before the client holds one, the client takes that id and refuses the real resource from then on. Inside this model only `OneId`'s breach could list such an entry, so this is not a finding against slice 2; it matters once a name can be deleted and founded again, or for E-33's carry-over across boxes.
+
+**Not findings, but worth knowing.** The first reading's frame was too weak: a step that loops or does nothing broke no property (see "The second reading"). Three frame errors in the world were fixed while sizing (see "The reading"). And `handback.5`'s guard is not a rule on the mutant bounds: re-picking at every placement write breaks nothing here, since the hand-back that a re-pick would undo is model 5's.
 
 ## What it leaves out
 

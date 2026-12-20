@@ -1,0 +1,28 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 15:36:16.
+Checking temporal properties for the current state space with 889 total distinct states at (2026-12-20 15:36:20)
+Finished checking temporal properties in 00s at 2026-12-20 15:36:20
+Progress(10) at 2026-12-20 15:36:20: 4,402 states generated (4,402 s/min), 1,416 distinct states found (1,416 ds/min), 527 states left on queue.
+Checking temporal properties for the current state space with 81015 total distinct states at (2026-12-20 15:37:20)
+Finished checking temporal properties in 00s at 2026-12-20 15:37:20
+Progress(20) at 2026-12-20 15:37:20: 457,069 states generated (452,667 s/min), 110,201 distinct states found (108,785 ds/min), 29,176 states left on queue.
+Checking temporal properties for the current state space with 178078 total distinct states at (2026-12-20 15:38:20)
+Finished checking temporal properties in 00s at 2026-12-20 15:38:21
+Progress(23) at 2026-12-20 15:38:21: 985,970 states generated (528,901 s/min), 222,339 distinct states found (112,138 ds/min), 44,260 states left on queue.
+Checking temporal properties for the current state space with 296332 total distinct states at (2026-12-20 15:39:21)
+Finished checking temporal properties in 01s at 2026-12-20 15:39:23
+Progress(26) at 2026-12-20 15:39:23: 1,600,148 states generated (614,178 s/min), 336,070 distinct states found (113,731 ds/min), 39,726 states left on queue.
+Progress(36) at 2026-12-20 15:40:17: 2,194,228 states generated, 426,474 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 426474 total distinct states at (2026-12-20 15:40:17)
+Finished checking temporal properties in 03s at 2026-12-20 15:40:20
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.1E-8
+  based on the actual fingerprints:  val = 9.3E-9
+2194228 states generated, 426474 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 36.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 04min 05s at (2026-12-20 15:40:21)

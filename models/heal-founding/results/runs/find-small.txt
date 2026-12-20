@@ -1,0 +1,19 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 16:23:23.
+Checking temporal properties for the current state space with 7588 total distinct states at (2026-12-20 16:23:26)
+Finished checking temporal properties in 00s at 2026-12-20 16:23:26
+Progress(10) at 2026-12-20 16:23:26: 45,592 states generated (45,592 s/min), 12,256 distinct states found (12,256 ds/min), 4,668 states left on queue.
+Progress(25) at 2026-12-20 16:23:43: 366,046 states generated, 77,213 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 77213 total distinct states at (2026-12-20 16:23:43)
+Finished checking temporal properties in 00s at 2026-12-20 16:23:43
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.2E-9
+  based on the actual fingerprints:  val = 1.5E-9
+366046 states generated, 77213 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 25.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 12 and the 95th percentile is 3).
+Finished in 21s at (2026-12-20 16:23:43)

@@ -1,0 +1,332 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 15:43:22.
+Error: Invariant NotJoined is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 0 @@ 1 :> 0)
+/\ lead = (0 :> 0 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<0, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "none", v |-> 0], [k |-> "none", v |-> 0], [k |-> "none", v |-> 0]>>
+/\ dl = <<FALSE, FALSE, FALSE>>
+/\ en = {}
+/\ rec = (0 :> [fv |-> 0, p |-> 0] @@ 1 :> [fv |-> 0, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> FALSE @@ 1 :> FALSE)
+/\ table = FALSE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<>> @@ 1 :> <<>>)
+
+State 2: <Cand(1) line 170, col 3 to line 174, col 166 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 0 @@ 1 :> 0)
+/\ lead = (0 :> 0 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<0, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "cand", v |-> 1], [k |-> "none", v |-> 0], [k |-> "none", v |-> 0]>>
+/\ dl = <<FALSE, FALSE, FALSE>>
+/\ en = {}
+/\ rec = (0 :> [fv |-> 0, p |-> 0] @@ 1 :> [fv |-> 0, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> FALSE @@ 1 :> FALSE)
+/\ table = FALSE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<>> @@ 1 :> <<>>)
+
+State 3: <Put(1) line 178, col 3 to line 182, col 165 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 0 @@ 1 :> 0)
+/\ lead = (0 :> 0 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "cand", v |-> 1], [k |-> "none", v |-> 0], [k |-> "none", v |-> 0]>>
+/\ dl = <<FALSE, FALSE, FALSE>>
+/\ en = {}
+/\ rec = (0 :> [fv |-> 0, p |-> 0] @@ 1 :> [fv |-> 0, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> FALSE @@ 1 :> FALSE)
+/\ table = FALSE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<>> @@ 1 :> <<>>)
+
+State 4: <Found(1) line 190, col 3 to line 202, col 112 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "none", v |-> 0]>>
+/\ dl = <<FALSE, FALSE, FALSE>>
+/\ en = {}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1>> @@ 1 :> <<>>)
+
+State 5: <Link(1) line 372, col 3 to line 379, col 159 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "none", v |-> 0]>>
+/\ dl = <<TRUE, FALSE, FALSE>>
+/\ en = {1}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1>> @@ 1 :> <<>>)
+
+State 6: <Join(3,1) line 218, col 3 to line 226, col 166 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, FALSE>>
+/\ en = {1}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1>> @@ 1 :> <<>>)
+
+State 7: <Link(3) line 372, col 3 to line 379, col 159 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1>> @@ 1 :> <<>>)
+
+State 8: <Dial(3) line 287, col 3 to line 293, col 161 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 0 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {3}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1>> @@ 1 :> <<>>)
+
+State 9: <PlacePick(0,<<1, 3>>) line 273, col 3 to line 276, col 159 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 0
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 1 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {3}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1, 3>> @@ 1 :> <<>>)
+
+State 10: <AddLearner(0,3) line 297, col 3 to line 304, col 157 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {3} @@ 1 :> {})
+/\ chg = 1
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 1 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {3}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {}>>
+/\ caught = (0 :> {} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1, 3>> @@ 1 :> <<>>)
+
+State 11: <CatchUp(0,3) line 399, col 3 to line 404, col 146 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {3} @@ 1 :> {})
+/\ chg = 1
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 1 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {3}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {0}>>
+/\ caught = (0 :> {3} @@ 1 :> {})
+/\ voters = (0 :> {1} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1, 3>> @@ 1 :> <<>>)
+
+State 12: <Promote(0,3) line 310, col 3 to line 320, col 149 of module HealFound>
+/\ xs = {11, 12}
+/\ learners = (0 :> {} @@ 1 :> {})
+/\ chg = 2
+/\ made = (0 :> 1 @@ 1 :> 0)
+/\ lead = (0 :> 1 @@ 1 :> 0)
+/\ pref = (0 :> 1 @@ 1 :> 0)
+/\ store = <<1, 0>>
+/\ rch = {3}
+/\ gone = {}
+/\ disk = <<[k |-> "id", v |-> 1], [k |-> "none", v |-> 0], [k |-> "id", v |-> 1]>>
+/\ dl = <<TRUE, FALSE, TRUE>>
+/\ en = {1, 3}
+/\ rec = (0 :> [fv |-> 1, p |-> 0] @@ 1 :> [fv |-> 1, p |-> 0])
+/\ old = {}
+/\ opened = (0 :> TRUE @@ 1 :> FALSE)
+/\ table = TRUE
+/\ st = <<"up", "up", "up">>
+/\ eno = {}
+/\ holds = <<{0}, {}, {0}>>
+/\ caught = (0 :> {3} @@ 1 :> {})
+/\ voters = (0 :> {1, 3} @@ 1 :> {})
+/\ crashes = 0
+/\ dhost = 1
+/\ cuts = 0
+/\ place = (0 :> <<1, 3>> @@ 1 :> <<>>)
+
+3128 states generated, 905 distinct states found, 262 states left on queue.
+The depth of the complete state graph search is 12.
+Finished in 02s at (2026-12-20 15:43:24)

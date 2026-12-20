@@ -1,0 +1,183 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 16:31:51.
+Error: Invariant NotConn is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ xs = <<{11, 12}>>
+/\ clink = 0
+/\ cid = 0
+/\ moves = 0
+/\ cknown = {}
+/\ cwait = FALSE
+/\ dl = <<{}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = FALSE
+/\ crashes = 0
+/\ ccuts = 0
+/\ dhost = <<1>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 2: <Link(1,1) line 131, col 3 to line 135, col 156 of module HealFind>
+/\ xs = <<{11, 12}>>
+/\ clink = 0
+/\ cid = 0
+/\ moves = 0
+/\ cknown = {}
+/\ cwait = FALSE
+/\ dl = <<{1}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = FALSE
+/\ crashes = 0
+/\ ccuts = 0
+/\ dhost = <<1>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 3: <Announce(1,1) line 140, col 3 to line 148, col 138 of module HealFind>
+/\ xs = <<{11, 12}>>
+/\ clink = 0
+/\ cid = 0
+/\ moves = 0
+/\ cknown = {}
+/\ cwait = FALSE
+/\ dl = <<{1}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{1}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{1}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = TRUE
+/\ crashes = 0
+/\ ccuts = 0
+/\ dhost = <<1>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 4: <Ask(1,1) line 186, col 3 to line 194, col 153 of module HealFind>
+/\ xs = <<{11, 12}>>
+/\ clink = 0
+/\ cid = 0
+/\ moves = 0
+/\ cknown = {}
+/\ cwait = FALSE
+/\ dl = <<{1}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{1}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 1
+/\ ann = <<{1}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = TRUE
+/\ crashes = 0
+/\ ccuts = 0
+/\ dhost = <<1>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 5: <Keep line 220, col 3 to line 229, col 126 of module HealFind>
+/\ xs = <<{11, 12}>>
+/\ clink = 1
+/\ cid = 1
+/\ moves = 0
+/\ cknown = {1}
+/\ cwait = FALSE
+/\ dl = <<{1}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{1}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{1}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = TRUE
+/\ crashes = 0
+/\ ccuts = 0
+/\ dhost = <<1>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 6: <Crash(1) line 279, col 3 to line 292, col 105 of module HealFind>
+/\ xs = <<{}>>
+/\ clink = 1
+/\ cid = 1
+/\ moves = 0
+/\ cknown = {1}
+/\ cwait = FALSE
+/\ dl = <<{}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{}, {}, {}>>
+/\ steals = 0
+/\ st = <<"down", "up", "up">>
+/\ cdirty = TRUE
+/\ crashes = 1
+/\ ccuts = 0
+/\ dhost = <<0>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+State 7: <Restart(1) line 295, col 3 to line 298, col 148 of module HealFind>
+/\ xs = <<{}>>
+/\ clink = 1
+/\ cid = 1
+/\ moves = 0
+/\ cknown = {1}
+/\ cwait = FALSE
+/\ dl = <<{}, {}, {}>>
+/\ copy = {1}
+/\ stolen = {}
+/\ er = <<{}>>
+/\ a13 = FALSE
+/\ old = <<{}>>
+/\ cnext = 0
+/\ ann = <<{}, {}, {}>>
+/\ steals = 0
+/\ st = <<"up", "up", "up">>
+/\ cdirty = TRUE
+/\ crashes = 1
+/\ ccuts = 0
+/\ dhost = <<0>>
+/\ cuts = 0
+/\ ero = <<{}>>
+/\ cfail = {}
+
+6648 states generated, 2171 distinct states found, 1252 states left on queue.
+The depth of the complete state graph search is 7.
+Finished in 01s at (2026-12-20 16:31:51)

@@ -1,0 +1,14 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 15:34:59.
+Progress(14) at 2026-12-20 15:35:02: 11,296 states generated (11,296 s/min), 2,453 distinct states found (2,453 ds/min), 578 states left on queue.
+Progress(31) at 2026-12-20 15:36:02: 845,331 states generated (834,035 s/min), 140,403 distinct states found (137,950 ds/min), 8,279 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 7.7E-9
+  based on the actual fingerprints:  val = 2.6E-9
+990569 states generated, 172600 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 40.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 01min 17s at (2026-12-20 15:36:15)

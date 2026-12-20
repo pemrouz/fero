@@ -1,0 +1,34 @@
+HealFound big2: pass; 34399233 generated, 6523155 distinct; 1457 s
+HealFound small: pass; 255545 generated, 62404 distinct; 40 s
+HealFound join: pass; 342561 generated, 70480 distinct; 71 s
+HealFound spread: pass; 990569 generated, 172600 distinct; 77 s
+HealFound big: pass; 2194228 generated, 426474 distinct; 246 s
+HealFound slot22-on-props: pass; 1032159 generated, 246284 distinct; 160 s
+HealFound reach-done: violated (NotDone, 29 states in the trace); 245344 generated, 60577 distinct; 14 s
+HealFound reach-three: violated (NotThree, 20 states in the trace); 39971 generated, 11805 distinct; 6 s
+HealFound reach-joined: violated (NotJoined, 12 states in the trace); 3128 generated, 905 distinct; 3 s
+HealFound reach-spread: violated (NotSpread, 36 states in the trace); 958047 generated, 165461 distinct; 60 s
+HealFound reach-relisted: violated (NotRelisted, 25 states in the trace); 1390322 generated, 298322 distinct; 40 s
+HealFound reach-stepback: violated (NotSteppedBack, 19 states in the trace); 281674 generated, 69371 distinct; 10 s
+HealFound reach-dropped: violated (NotDropped, 13 states in the trace); 22242 generated, 6533 distinct; 3 s
+HealFound reach-done-big: violated (NotDone, 22 states in the trace); 684445 generated, 160588 distinct; 25 s
+HealFound aswritten-small: pass; 659857 generated, 134468 distinct; 100 s
+HealFound aswritten-spread: violated (Rest, 40 states in the trace); 2002615 generated, 270596 distinct; 132 s
+HealFound aswritten-pick: violated (Rest, 37 states in the trace); 127932 generated, 20516 distinct; 14 s
+HealFound aswritten-count: violated (Rest, 40 states in the trace); 18412511 generated, 2796828 distinct; 1284 s
+HealFound aswritten-grow: violated (NoChurn, 30 states in the trace); 2303055 generated, 455706 distinct; 259 s
+HealFound aswritten-big: violated (NoChurn, 30 states in the trace); 4248448 generated, 781518 distinct; 468 s
+HealFound slot22-off: violated (NoLonelyWrites, 9 states in the trace); 634 generated, 261 distinct; 1 s
+HealFound slot22-on: violated (NoLonelyWrites, 10 states in the trace); 2023 generated, 691 distinct; 2 s
+HealFind find-small: pass; 366046 generated, 77213 distinct; 22 s
+HealFind find-steal: pass; 193095 generated, 42630 distinct; 11 s
+HealFind find-big: pass; 9288057 generated, 1348648 distinct; 472 s
+HealFind find-reach-found: violated (NotFound, 5 states in the trace); 700 generated, 313 distinct; 1 s
+HealFind find-reach-refound: violated (NotRefound, 6 states in the trace); 4393 generated, 1480 distinct; 1 s
+HealFind find-reach-conn: violated (NotConn, 7 states in the trace); 6648 generated, 2171 distinct; 1 s
+HealFind find-reach-foreign: violated (NotPastForeign, 5 states in the trace); 700 generated, 313 distinct; 1 s
+HealFind find-reach-big: violated (NotRefound, 6 states in the trace); 11384 generated, 3242 distinct; 1 s
+HealFind find-first13: violated (RightId, 3 states in the trace); 16 generated, 13 distinct; 1 s
+HealFind find-reach-13: violated (NotPast13, 12 states in the trace); 34602 generated, 10447 distinct; 3 s
+HealFind find-move: pass; 622015 generated, 125053 distinct; 33 s
+HealFind find-reach-relearn: violated (NotRelearned, 7 states in the trace); 7595 generated, 2511 distinct; 2 s
