@@ -1,0 +1,98 @@
+# The debugger, its recordings half: the picks, before its code
+
+OPS-04 asks for a debugger that "opens captures and live clusters, with log positions, and replays any run". V5-65 met it in two halves. This page is the first half, slice 4's: a tool that opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run or any one call. It is built early, beside slice 2's pages, from parts slice 1 built: the recorder's tapes ([RECORDER.md](RECORDER.md) 2.6), the replay of a tape (2.7) and of one call (2.8), and the viewer (2.10, and on real dirs [SHELL.md](SHELL.md) 2.9). The live half, an attach to a running cluster, is slice 7's.
+
+It adds no rule, no byte shape, no budget and no product code. It reads tapes and journals, as the viewer does, and changes nothing in them. Each line below is a builder's pick (V5-40), fixed before the first run; what the first runs change is marked *(changed in the build)*, and a check may only get stricter after a run. It also takes the first sketch's asks 2, 4 and 5 ([SKETCHES.md](SKETCHES.md) 1).
+
+## 1. What it opens
+
+`node world/debug.ts <folder> [<command>]` opens one run:
+- **a world's kept trace**: a folder the runner's `--keep` writes (`run.txt`, tapes, journals, history). Each life is replayed by the WASM build, as the viewer does.
+- **a real run's trace**: a folder `io`'s example `trace` writes (`s<k>/<E>.tape`, `.sent`, `.lines`, `.gap`).
+- **a real run's dirs**, with `--dirs <dir>... [--out <folder>]`: it runs `io`'s example `trace` on the dirs first, into `--out` or a fresh folder of the system's temporary folder, then opens that. This needs the Rust toolchain; the other two need only Node.
+
+The tool lives in `world/`, beside the viewer, until slice 7 gives the product its command line (OPS-14). The command's name there, and any words a user sees in it, are settled then, with the owner.
+
+## 2. The log: every write by its log position
+
+`list [<word>...]` prints the log of each group, one line a record, from the batches some copy applied. Order: resources by name, then group, then index, then the record's place in its batch. Each line:
+
+```
+#<n>  <resource>/<group> <index>.<k>  <slot>:<seq>  v<version>  <what> <key>  <who>  <outcome>
+```
+
+- `#<n>` numbers the lines from 1, so a line can be named again.
+- `<version>` is the version a user reads (`versionText` of the record's epoch and sequence; every epoch is 0 in slice 1). It is per partition, so many lines share it (sketch ask 5).
+- `<what>` is `write` for a change record, `mark` for a deriver's bare mark, `refused <code>` for an outcome record, `skipped` for a record the reader steps over.
+- `<key>` is the resource's name and the row's key, then its field path, as `orders/o12` or `totals/p4.sum`.
+- `<who>` is who asked: in a world, `client <c>` (the history ties its stream to its endpoint) or `server <k>` for an own write; in a real run, `server <k> life <E> link <n>` (the link its first copy came on) or `server <k>`. A deriver's marked write reads `deriver on server <k>`.
+- `<outcome>` is the answer to the write's latest copy: `done`, another code by name, `no answer`, or `answer lost with a tape's end` (section 4).
+
+After the log, a second part, **not in the log**: each write whose copies arrived but that no copy applied, with its latest answer. So every write the trace holds is listed once, in the log or after it.
+
+**Search.** Each word given to `list` keeps a line when the word is part of its key, or is its version (`v11` or `11`), its position (`<slot>:<seq>`), its attempt (`<slot>/<number>`), or its log place (`<resource>/<group>:<index>`). Several words must all match.
+
+## 3. One write, hop by hop
+
+`show <ref>` prints one write's hops. `<ref>` is a line's `#<n>`, a log place `<resource>/<group>:<index>[.<k>]` (with no `.<k>`, the place's first write), or a position `<slot>:<seq>`, written `<resource>@<slot>:<seq>` when two resources share it.
+
+The hops are the viewer's (RECORDER 2.10), in a new order (sketch ask 4): **by identity and cause, never by time across servers**.
+1. Each direct copy of the ask (on a client's link, or a hand-in), by copy number; after each, its forwards. Within one server life, by input number.
+2. The batch sealed, on the sealing life.
+3. The leader's own entry (its disk).
+4. Each copy's commit and fold: the sealing server first, then the others by server number; a later life's apply again is counted, not printed.
+5. The answer to each forward, then the answer to the latest copy, then the history's line (a world's).
+6. Each other client's `DELTA` or picture and its callback; the deriver's hops (a world's).
+
+Each hop shows its time on its own server's clock, as its tape last told it. Where a hop's time reads earlier than its cause's on another server, the line says so: `(this clock reads <d> ms before its cause's on server <k>)`. A hop's cause, for this note: a forward's is the direct copy it forwards (same copy number); a copy's commit and fold on a server but the sealing one, the seal; the answer to a copy that was forwarded, the leader's answer to that forward. In a world every server reads one clock, a tick at a time, so the note should not show there *(reasoned)*; on a real run each process reads its own.
+
+## 4. Hops lost with a tape's end
+
+A server killed by `SIGKILL` loses its tape's last buffer, under 64 KiB, by design (SHELL 2.9, "A hard kill"). So a write the killed leader sealed last can have no seal, no disk entry and no answer on any tape, though the other copies hold its commit and apply (sketch ask 2). The viewer's check is red on such a write; the debugger goes on.
+
+When no tape holds a write's seal but some copy applied its record, the seal's line reads `lost with the end of server <k> life <l>'s tape`, naming the **candidate life**, found by identity:
+1. **The term's leader.** The applied batch's head names its group and term. Raft has one leader a term, and only a leader seals, so a life whose tape holds a seal of another batch of that group in that term led it. Its tape ends before this seal.
+2. Else, **the lives that took a copy and never answered it**: each server life that took a copy of the write (direct or forwarded) and whose tape ends with no answer to that copy.
+
+The leader's disk line reads the same, and so does the answer when none is found (`answer lost with a tape's end` in the log). Everything the other copies saw is shown as usual. When no life is a candidate, the line reads `none on any tape`, as the viewer's does. The debugger cannot tell a kill from a clean stop by the tape alone (no event marks a clean stop), so it names the evidence, not the cause: `(it led group <g> in term <t>; a hard kill loses a tape's last buffer)`.
+
+## 5. Stepping
+
+`step [<ref>]` reads commands from its input, one a line, so a person or a pipe drives it the same way. It starts at `<ref>`, or at the log's first line, and prints that write's hops. Then:
+- `n` and `p`: the next or previous line of the log, and its hops;
+- `/<word>...`: the next line that matches, searching on from where it is, then from the top;
+- `#<n>` or any `<ref>`: go there;
+- `l [<word>...]`: the log, as `list`;
+- `r`: the replay of the run (section 6);
+- `q`, or the input's end: stop.
+
+## 6. Replay
+
+- `replay`: each server's lives replayed, one line a life, `server <k> life <l>: same (<n> inputs)`, or where it differs or faults, in the replay's own words. A world's trace is replayed by the WASM build (RECORDER 2.7). A real run's lives were replayed by `io`'s example when the folder was made; the line reads its result, `same` or the life's gap. It ends `ok debug replay: <l> lives same`, or `FAIL debug replay: <d> of <l> lives differ`.
+- `calls`: each method call on a world's trace, one a line, `<server>/<life>/<link>:<ask>  <method> on <path>`.
+- `call <server>/<life>/<link>:<ask>`: that call's handler run again alone, fed by the replayed kernel (RECORDER 2.8, as built at R9). The life's calls are replayed side by side, as R9 does, since a call's own asks are told apart from its neighbours'; the line names this one's result: `same (<h> hand-ins, <a> own asks)` or its first difference.
+- On a real run, `calls` and `call` say why not: a real life's main thread steps in turns no tape shows (a deriver's pause, a reader's due), and a call's `ctx` ids are not built (server/DESIGN.md J12, `world.5`). Both come with slice 4's API.
+
+## 7. The page
+
+`list --html <file>` also writes one page: the log as a table, a search box that hides the lines that do not match (a small script inside the page), and each write's hops folded under its line. One file, its style, script and data inside it, no network, every text escaped, as the dashboard's page (RECORDER 2.11, picks 9 and 11). The same run gives the same bytes.
+
+## 8. Tests, fixed before the first run
+
+`world/test/debug.test.ts`, in process, on `base` seeds 1, 2 and 3 (TEST-08's seeds) and `methods` seed 1:
+1. **Every write once.** Each write the viewer counts `done` on a seed is in the log exactly once, with outcome `done`, at the position the viewer found; each other write the trace holds is listed once, in the log or after it. Every log line's batch is one some copy applied.
+2. **The order.** For each write `done` on seed 1, its hops come in section 3's order: no hop of a later step before one of an earlier step, and within a step on one server life, by input number.
+3. **A tape's end, planted.** On `base` seed 1, one leader life's tape is cut after a digest (a hard kill's loss): the life that sealed the most batches, cut after the digest that comes before its tenth-last seal. That life must still replay `same`. The cut trace must list the same log as the whole trace, line for line but the outcomes; at least one write must read `lost with the end of server <k> life <l>'s tape`, naming the cut life as its term's leader; none may read `none on any tape`. The whole trace has no `lost` line.
+4. **Search.** A key, a version, a position, an attempt and a log place each find the line they name, and a word that matches nothing finds none.
+5. **Stepping.** `n`, `n`, `p`, `/<key>` and `q` on a pipe print the log's lines 1, 2, 3, 2 and the key's first line after line 2, in that order.
+6. **Replay.** `replay` on seed 1 ends ok, every life `same`; on the cut trace too.
+7. **Calls.** On `methods` seed 1, `calls` lists at least one call, and `call` on the first is `same`. A row: on a real run's folder, `calls` says why not.
+8. **The page.** It holds no `http` and no `src=`, and the same trace gives the same bytes twice.
+
+In `world/test/real.test.ts`, one more row on its real run: the log lists each write the check followed `done` once, outcome `done`.
+
+**The first example, by hand** (not a test): its check run with the dirs kept, the dirs opened with `--dirs`, and the write the sketch found lost read with `show`. The reading goes here, under "First runs".
+
+## 9. Size
+
+About 600 lines for `debug.ts` and its test *(a guess)*, and a few lines in `world/calls.ts` so one call's result can be read.
