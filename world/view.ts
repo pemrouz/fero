@@ -247,6 +247,8 @@ export class Trace {
   readonly #inputs = new Map<string, { e: number, t: number, u: number }[]>()
   /** Each link's role from its `HELLO`, by `<server>/<life>/<link>`. */
   readonly roles = new Map<string, string>()
+  /** Each member link's peer, its `HELLO`'s member id (hex), by `<server>/<life>/<link>`. */
+  readonly members = new Map<string, string>()
   /** The wall clock's milliseconds that time 0 stands for: the world's start, or a real run's earliest Tick. */
   readonly #base: number
 
@@ -313,8 +315,10 @@ export class Trace {
       try {
         if (ev.kind === LINK_UP) {
           const link = r.u32()
-          roles.set(link, readHello(ev.body.subarray(4)).role)
-          this.roles.set(`${s}/${l}/${link}`, roles.get(link) as string)
+          const h = readHello(ev.body.subarray(4))
+          roles.set(link, h.role)
+          this.roles.set(`${s}/${l}/${link}`, h.role)
+          if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
         } else if (ev.kind === FRAME) {
           const { link, frame, pointed } = frameEvent(ev.body)
           const via = roles.get(link) === 'client' ? 'client' : 'member'

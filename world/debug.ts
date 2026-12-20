@@ -152,6 +152,65 @@ export const lostOf = (tr: Trace, path: Path): Lost | null => {
 }
 
 /** A lost hop's words: the candidate lives, or none. */
+/**
+ * Each member id's server (section 3, step 1): server k's id is the one every other server's
+ * `HELLO`s name and k's never do. An id that rule does not settle names no server.
+ */
+const peerIds = new WeakMap<Trace, Map<string, number>>()
+const serversOf = (tr: Trace): Map<string, number> => {
+  let out = peerIds.get(tr)
+  if (out !== undefined) return out
+  const seen = new Map<string, Set<number>>()
+  for (const [k, id] of tr.members) {
+    const s = Number(k.split('/')[0])
+    const set = seen.get(id) ?? new Set<number>()
+    set.add(s)
+    seen.set(id, set)
+  }
+  out = new Map()
+  for (const [id, by] of seen) {
+    const not = [...Array(tr.servers).keys()].filter((s) => !by.has(s))
+    if (not.length === 1 && by.size === tr.servers - 1) out.set(id, not[0] as number)
+  }
+  peerIds.set(tr, out)
+  return out
+}
+
+/** Each server life's first time any hop of the trace shows, to place a forward in its sender's life. */
+const starts = new WeakMap<Trace, Map<string, number>>()
+const startsOf = (tr: Trace): Map<string, number> => {
+  let out = starts.get(tr)
+  if (out !== undefined) return out
+  out = new Map()
+  const see = (a: At): void => {
+    const k = `${a.s}/${a.l}`
+    const t = out?.get(k)
+    if (t === undefined || a.t < t) out?.set(k, a.t)
+  }
+  for (const as of tr.arrivals.values()) for (const a of as) see(a)
+  for (const x of tr.answers) see(x)
+  for (const bs of tr.seals.values()) for (const b of bs) see(b)
+  for (const bs of tr.applies.values()) for (const b of bs) see(b)
+  starts.set(tr, out)
+  return out
+}
+
+/**
+ * The direct copy a forward forwards (section 3, step 1): the copy of its number on the server at
+ * the other end of its link, in the life of that server that ran at the forward's time; null when
+ * none is found.
+ */
+export const senderOf = (tr: Trace, path: Path, f: Arrival): Arrival | null => {
+  const id = tr.members.get(`${f.s}/${f.l}/${f.link}`)
+  const s = id === undefined ? undefined : serversOf(tr).get(id)
+  if (s === undefined) return null
+  const mine = path.arrivals.filter((a) => a.via !== 'member' && a.s === s && a.copy === f.copy)
+  if (mine.length <= 1) return mine[0] ?? null
+  const begun = startsOf(tr)
+  const ran = (l: number): boolean => (begun.get(`${s}/${l}`) ?? Infinity) <= f.t && !((begun.get(`${s}/${l + 1}`) ?? Infinity) <= f.t)
+  return mine.find((a) => ran(a.l)) ?? null
+}
+
 const lostWords = (lost: Lost): string => (lost.lives.length === 0 ? 'none on any tape' : `lost with the end of ${lost.lives.map((x) => `server ${x.s} life ${x.l}`).join(' or ')}'s tape (${lost.why})`)
 
 /** A write the trace names no `Write` for (a deriver's marked write, a copy with no history): made from its first arrival. */
@@ -319,7 +378,7 @@ export const steps = (tr: Trace, path: Path): Step[] => {
   for (const d of direct) {
     out.push(arrived(d))
     for (const f of forwards) {
-      if (used.has(f) || f.copy !== d.copy) continue
+      if (used.has(f) || senderOf(tr, path, f) !== d) continue
       used.add(f)
       out.push(arrived(f, d))
     }
@@ -353,7 +412,7 @@ export const steps = (tr: Trace, path: Path): Step[] => {
   const fa = path.forwards.flatMap((f) => f.answers).sort(byPlace)
   for (const x of fa) out.push(hop(5, x, `the leader answers the forward on link ${x.link}: ${codeText(x.code)}`, pos(x.version === null ? null : { slot: w.slot, seq: x.version.seq })))
   const latest = path.latest
-  const forwarded = fa.find((x) => latest !== null && x.s !== latest.s && forwardsOf(path, latest).some((f) => joins(x, f)))
+  const forwarded = fa.find((x) => latest !== null && x.s !== latest.s && forwardsOf(tr, path, latest).some((f) => joins(x, f)))
   for (const x of path.answers) out.push(hop(5, x, `the answer: ${x.link >= LOCAL ? `a kind 9 item on local link ${x.link - LOCAL}` : `an ANSWER on link ${x.link}`} to ask ${x.ask}, ${codeText(x.code)}`, pos(x.version === null ? null : { slot: w.slot, seq: x.version.seq }), forwarded === undefined ? undefined : { s: forwarded.s, t: forwarded.t }))
   if (path.answers.length === 0) out.push(none(5, `the answer: ${lost !== null && lost.lives.length > 0 ? lostWords(lost) : 'none'}`))
   if (w.process !== null) out.push(w.told === null ? { step: 5, at: null, t: null, who: w.who, what: tr.lines === null ? 'no history in the trace' : 'told: none', pos: '-' } : { step: 5, at: null, t: w.told.at, who: w.who, what: `told ${w.told.type} (its history line)`, pos: '-' })
@@ -369,8 +428,8 @@ export const steps = (tr: Trace, path: Path): Step[] => {
   return out
 }
 
-/** The forwards of one direct copy: member arrivals of its copy number. */
-const forwardsOf = (path: Path, a: Arrival): Arrival[] => path.arrivals.filter((f) => f.via === 'member' && f.copy === a.copy)
+/** The forwards of one direct copy: member arrivals whose sender it is. */
+const forwardsOf = (tr: Trace, path: Path, a: Arrival): Arrival[] => path.arrivals.filter((f) => f.via === 'member' && senderOf(tr, path, f) === a)
 
 const codeText = (code: number): string => (code === 0 ? 'done' : `${codeName(code) ?? 'code'} (${code})`)
 

@@ -31,7 +31,7 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 
 /** The seeds' traces, run once for every test in this file. */
 const runs = new Map<string, { trace: SeedTrace, line: string }>()
-const seedTrace = async (config: 'base' | 'methods', seed: number): Promise<{ trace: SeedTrace, line: string }> => {
+const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number): Promise<{ trace: SeedTrace, line: string }> => {
   const k = `${config}-${seed}`
   const had = runs.get(k)
   if (had !== undefined) return had
@@ -50,7 +50,7 @@ const seedTrace = async (config: 'base' | 'methods', seed: number): Promise<{ tr
   }
 }
 
-const opened = async (config: 'base' | 'methods', seed: number): Promise<Opened> => fromTrace(`${config}-${seed}`, new Sim(module), (await seedTrace(config, seed)).trace)
+const opened = async (config: 'base' | 'methods' | 'two', seed: number): Promise<Opened> => fromTrace(`${config}-${seed}`, new Sim(module), (await seedTrace(config, seed)).trace)
 
 /** The log's lines that name a write's id. */
 const linesOf = (log: Log, id: string): Entry[] => log.entries.filter((e) => e.id === id)
@@ -307,3 +307,32 @@ test('the clock note: a hop whose clock reads before its cause\'s on another ser
   assert.equal(noteOf(h(926, 925)), '')
   assert.equal(noteOf({ step: 4, at: null, t: 1, who: '-', what: '-', pos: '-' }), '')
 })
+
+test('a forward\'s cause is the copy on its link\'s other end, when several writers share one identity', async () => {
+  // `two` runs a second deriver under the same name, so each record's write has a copy on two
+  // servers with the same copy number (spec/DEBUGGER.md 3, step 1). Seeds 1 and 3 were picked
+  // because pairing by copy number alone puts some forwards under the other server's copy.
+  let forwards = 0
+  for (const seed of [1, 3]) {
+    const o = await opened('two', seed)
+    const log = logOf(o.tr)
+    for (const e of log.entries) {
+      if (e.id === null) continue
+      const w = log.writes.get(e.id)
+      if (w === undefined) continue
+      const hs = steps(o.tr, follow(o.tr, w))
+      for (const [i, h] of hs.entries()) {
+        assert.equal(noteOf(h), '', `two ${seed} #${e.n}: one clock, no note: ${h.what}`)
+        if (!h.what.startsWith('the ask is forwarded')) continue
+        forwards++
+        assert.ok(h.cause !== undefined, `two ${seed} #${e.n}: a forward with no sender: ${h.what}`)
+        assert.notEqual(h.cause.s, h.at?.s, `two ${seed} #${e.n}: a forward's sender is another server`)
+        // Listed after its sender's direct copy, with nothing but direct copies and forwards before it.
+        const before = hs.slice(0, i)
+        assert.ok(before.some((x) => x.at?.s === h.cause?.s && x.t === h.cause?.t && !x.what.startsWith('the ask is forwarded')), `two ${seed} #${e.n}: after its sender's copy`)
+      }
+    }
+  }
+  assert.ok(forwards > 100, `two: ${forwards} forwards`)
+})
+
