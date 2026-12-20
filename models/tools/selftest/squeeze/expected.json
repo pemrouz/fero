@@ -1,0 +1,18 @@
+{
+  "about": "What mutants.py's ablation must find on Squeeze.tla, run on one.cfg with --limit 12 and HEAVY set to ../squeeze.py, which makes TLC fail in the run folders 'squeeze' names. Written before the tool first ran on it. A drop that ends tlc-failed or timeout broke no property, but no property was checked either, so the site may still be a rule: the ablation is unfinished, and the last line must start FAIL and name each such line.",
+  "model": "Squeeze.tla",
+  "bounds": ["one.cfg"],
+  "limit": 12,
+  "squeeze": {"s01.drop": "start", "s02.drop": "oom", "s03.drop": "slow"},
+  "sites": [
+    {"line": 19, "kind": "guard", "text": "n < 2", "result": "tlc-failed",
+     "why": "the JVM cannot start: Java prints 'Error: Could not create the Java Virtual Machine.' That is no property and no error in the model"},
+    {"line": 20, "kind": "guard", "text": "n < 3", "result": "tlc-failed",
+     "why": "TLC runs out of memory with 3 MB of heap: 'Java ran out of memory'"},
+    {"line": 21, "kind": "guard", "text": "n < 4", "result": "timeout",
+     "why": "the run waits past the 12 s limit"},
+    {"line": 22, "kind": "update", "text": "n' = n + 1", "result": "survived",
+     "why": "n stays 0: one state, not three, and nothing breaks"}
+  ],
+  "final_line": "FAIL ablate Squeeze: sites 4, rules 0 (guards 0, updates 0); not rules: equivalent 0, survived 1, ill-formed 0, unbounded 0, timeout 1, tlc-failed 2; env 0, later 0; ablation unfinished: line 19 (tlc-failed), line 20 (tlc-failed), line 21 (timeout); run them again with more time or memory"
+}

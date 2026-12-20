@@ -13,7 +13,7 @@ VARIABLES f, s, x, y
 Upd(old, new) == new
 
 Init == f = [i \in 1..2 |-> 0] /\ s = <<>> /\ x = 0 /\ y = 0
-
+Send(v) == x' = v /\ UNCHANGED <<f, s, y>>
 \* MUTATE-BEGIN
 
 Small(v) == v < 3
@@ -53,7 +53,31 @@ Turn ==
   /\ \E v \in {0, 1} : y' = v
   /\ UNCHANGED <<f, s>>
 
+OneLine == /\ x' = x + 1 /\ UNCHANGED <<f, s, y>>
+
+NoBullets == y = 0 /\ x' = 5 /\ UNCHANGED <<f, s, y>>
+
+Out ==
+  /\ x > 2
+  /\ Send(1)
+
+Cond ==
+  /\ IF x = 0 THEN y' = 1 ELSE y' = 2
+  /\ UNCHANGED <<f, s, x>>
+
+Pick ==
+  /\ CASE y > 0 -> x' = 0
+       [] OTHER -> x' = 1
+  /\ UNCHANGED <<f, s, y>>
+
+Nest ==
+  /\ /\ x > 1
+     /\ y > 1
+  /\ f' = [f EXCEPT ![1] = Upd(@, 0), ![2] = Upd(@, 1)]
+  /\ UNCHANGED <<s, x, y>>
+
 \* MUTATE-END
 
-Next == (\E i \in 1..2 : Bump(i)) \/ Push \/ Pull \/ Turn
+Next == (\E i \in 1..2 : Bump(i)) \/ Push \/ Pull \/ Turn \/ OneLine \/ NoBullets
+        \/ Out \/ Cond \/ Pick \/ Nest
 =============================================================================

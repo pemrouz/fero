@@ -1,5 +1,5 @@
 {
-  "about": "How mutants.py must read Marks.tla's marks, written before the tool first read it. 'mutants' is every mutant the tool would make if each site were a rule (env sites make none). Each must parse in TLC.",
+  "about": "How mutants.py must read Marks.tla's marks, written before the tool first read it. 'mutants' is every mutant the tool would make if each site were a rule (env sites make none). Each must parse in TLC. 'notes' is each place in a region where the tool makes nothing and says so, as [line, kind]. 'refuse' is a tag the tool must refuse when it is put at the end of that line. The forms from line 56 on, the notes and 'refuse' were added after a review of the tool, before the fixed tool read them.",
   "model": "Marks.tla",
   "sites": [
     {"line": 24, "kind": "guard", "text": "i \\in DOMAIN f", "tag": "live",
@@ -25,17 +25,33 @@
     {"line": 44, "kind": "update", "text": "x' = Head(s)", "tag": "live"},
     {"line": 49, "kind": "guard", "text": "x > 0", "tag": "live",
      "why": "a bullet after IF; the item stops before THEN"},
-    {"line": 50, "kind": "guard", "text": "y > 0", "tag": "live"}
+    {"line": 50, "kind": "guard", "text": "y > 0", "tag": "live"},
+    {"line": 61, "kind": "guard", "text": "x > 2", "tag": "live"},
+    {"line": 74, "kind": "guard", "text": "x > 1", "tag": "live",
+     "why": "a bullet nested in a bullet: the inner bullets are the sites; the outer one holds two conjuncts, so its drop is no one-rule mutant and it is no site"},
+    {"line": 75, "kind": "guard", "text": "y > 1", "tag": "live"},
+    {"line": 76, "kind": "update", "text": "Upd(@, 0)", "tag": "live"},
+    {"line": 76, "kind": "update", "text": "Upd(@, 1)", "tag": "live",
+     "why": "an EXCEPT with two Upd marks: each is a site"}
   ],
   "not_sites": {
-    "23": "a LET action's body is not a bullet",
+    "23": "a LET action's body is not a bullet: x' is in no site, and the LET's definitions hold no site, so each gets a note",
     "30": "a block comment",
     "32": "Go(1) calls a LET action: a step, with no note",
     "45": "y' = y changes nothing",
     "46": "f' = f changes nothing",
-    "49": "the outer IF bullet holds primes: a step, with sites inside it, so no note"
+    "49": "the outer IF bullet holds primes, so it is no site; its condition's bullets are sites, so the IF gets no note; the x' after THEN and after ELSE (lines 51 and 52) are in no site, so each gets a note",
+    "53": "y' inside \\E is in no site: a note",
+    "56": "x' = x + 1 /\\ UNCHANGED on one line: the bullet holds UNCHANGED, so it is no site, and x' gets a note",
+    "58": "a one-line action with no bullet: no site, and x' gets a note",
+    "62": "Send(1) calls an action defined outside the marked regions (line 16): nothing in it is mutated, so the call gets a note",
+    "65": "an IF whose condition holds no site, in no site: a note; y' (twice) in no site: a note",
+    "69": "a CASE in no site: a note; y > 0 is a comparison in no site: a note; x' in no site on lines 69 and 70: a note each",
+    "74": "the outer bullet of a nested list is no site: its inner bullets are"
   },
-  "notes": [19, 20, 53],
+  "notes": [[19, "comparison"], [20, "tag"], [23, "let"], [23, "primed"], [51, "primed"], [52, "primed"],
+            [53, "primed"], [56, "primed"], [58, "primed"], [62, "call"], [65, "if"], [65, "primed"],
+            [69, "case"], [69, "comparison"], [69, "primed"], [70, "primed"]],
   "mutants": [
     {"line": 24, "kind": "drop-guard", "text": "i \\in DOMAIN f"},
     {"line": 25, "kind": "drop-guard", "text": "f[i] =< N"},
@@ -63,6 +79,20 @@
     {"line": 49, "kind": "drop-guard", "text": "x > 0"},
     {"line": 49, "kind": "flip", "change": "> to >=", "text": "x > 0"},
     {"line": 50, "kind": "drop-guard", "text": "y > 0"},
-    {"line": 50, "kind": "flip", "change": "> to >=", "text": "y > 0"}
+    {"line": 50, "kind": "flip", "change": "> to >=", "text": "y > 0"},
+    {"line": 61, "kind": "drop-guard", "text": "x > 2"},
+    {"line": 61, "kind": "flip", "change": "> to >=", "text": "x > 2"},
+    {"line": 74, "kind": "drop-guard", "text": "x > 1"},
+    {"line": 74, "kind": "flip", "change": "> to >=", "text": "x > 1"},
+    {"line": 75, "kind": "drop-guard", "text": "y > 1"},
+    {"line": 75, "kind": "flip", "change": "> to >=", "text": "y > 1"},
+    {"line": 76, "kind": "drop-update", "text": "Upd(@, 0)"},
+    {"line": 76, "kind": "drop-update", "text": "Upd(@, 1)"},
+    {"line": 76, "kind": "swap", "change": "parts 1 and 2", "text": "Upd(@, 0)",
+     "why": "one swap for the update list, listed once with its first mark's text; in a run it is made when either mark is a rule"}
+  ],
+  "refuse": [
+    {"line": 28, "tag": "\\* env", "why": "line 28 goes on with the guard that starts on line 26, and no site starts on it"},
+    {"line": 28, "tag": "\\* later: slice 9", "why": "the same line, with the other tag"}
   ]
 }

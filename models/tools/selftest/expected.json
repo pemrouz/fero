@@ -1,8 +1,9 @@
 {
-  "about": "What mutants.py must find on Toy.tla, run on small.cfg then big.cfg. Written from the model's text before the tool first ran on it. A site's result is 'rule' when its drop is caught, else the class of its drop. 'by' is the first bound that catches it and the property that breaks there; 'at' is the first bound that gives a class other than caught.",
+  "about": "What mutants.py must find on Toy.tla, run on small.cfg then big.cfg. Written from the model's text before the tool first ran on it. A site's result is 'rule' when its drop is caught, else the class of its drop. 'by' is the first bound that catches it and the property that breaks there; 'at' is the first bound that gives a class other than caught. A later site is ablated too: 'ablation' is the class of its drop, and 'tag' is accepted only when that class is equivalent. 'final_line' is the tool's last line. The later site's ablation, 'notes' and 'final_line' were added after a review of the tool, before the fixed tool ran on them.",
   "model": "Toy.tla",
   "bounds": ["small.cfg", "big.cfg"],
   "env": [36],
+  "notes": [],
   "sites": [
     {"line": 34, "kind": "guard", "text": "pc[p] = \"idle\"", "result": "equivalent",
      "why": "held < 1 already means no process holds the lock, so p is idle"},
@@ -37,7 +38,8 @@
     {"line": 62, "kind": "guard", "text": "n > 1", "result": "rule", "by": "small: Stock",
      "why": "after one unit of work Take runs on an empty stock: n = -1"},
     {"line": 63, "kind": "guard", "text": "done >= 1", "result": "frame-dead", "slice": "slice 3",
-     "why": "tagged later: not run now"},
+     "ablation": "survived", "tag": "refused",
+     "why": "tagged later, so its mutants are frame-dead; but its drop lets Take run before any work, from stock 2 to 1: new steps between states the model reaches (Fill reaches each stock level with done 0), so the graph check finds it survived. The frame does reach it, so the tag is refused and the run ends FAIL"},
     {"line": 64, "kind": "update", "text": "n' = n - 1", "result": "survived",
      "why": "Take does nothing: the same states (Fill reaches every stock level), but the steps from 2 to 1 are gone"}
   ],
@@ -66,5 +68,6 @@
     {"line": 63, "kind": "drop-guard", "result": "frame-dead"},
     {"line": 63, "kind": "flip", "change": ">= to >", "result": "frame-dead"}
   ],
-  "final": {"rules": 11, "made": 18, "equivalent": 1, "frame_dead": 2, "caught": 13, "of": 15}
+  "final": {"rules": 11, "made": 18, "equivalent": 1, "frame_dead": 2, "caught": 13, "of": 15},
+  "final_line": "FAIL mutants Toy: rules 11, made 18, equivalent 1, frame-dead 2, caught 13 of 15 (86.7 %), bar 85 %; flips and swaps 2 of 4 (50.0 %); later tag refused: line 63 (drop: survived)"
 }
