@@ -109,6 +109,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.abspath(__file__)   # its text is part of a run's inputs
 BAR = 85
 WRAP = 'MutantsMC'          # the wrapper module TLC is run on
 
@@ -1081,67 +1082,207 @@ def write_md(out, data, model, sc):
 # The self test
 # ---------------------------------------------------------------------------
 
-def selftest(args):
-    st = os.path.join(HERE, 'selftest')
-    want = json.load(open(os.path.join(st, 'expected.json')))
-    tmp = os.path.join(HERE, 'target', 'selftest')
-    shutil.rmtree(tmp, ignore_errors=True)
-    a = argparse.Namespace(model=os.path.join(st, want['model']),
-                           cfg=[os.path.join(st, b) for b in want['bounds']],
-                           out=os.path.join(tmp, 'out'), work=os.path.join(tmp, 'work'),
-                           limit=args.limit, workers=1, cap=10.0, resume=False, name=None)
-    data, line, _ = go(a, True)
-    bad = []
+def norm(s):
+    return ' '.join(s.split())
 
-    def norm(s):
-        return ' '.join(s.split())
-    # the sites
+
+def note_key(n):
+    """A note as (line, kind)."""
+    if isinstance(n, dict):
+        return (n['line'], n['kind'])
+    return (int(re.match(r'line (\d+)', n).group(1)), '?')
+
+
+class Counter:
+    """Counts the TLC runs a block makes."""
+
+    def __enter__(self):
+        self.n, self.orig = 0, Tlc.run
+        counter = self
+
+        def run(tlc, *a, **k):
+            counter.n += 1
+            return counter.orig(tlc, *a, **k)
+        Tlc.run = run
+        return self
+
+    def __exit__(self, *exc):
+        Tlc.run = self.orig
+
+
+def stopped(fn, *a):
+    """fn's result, or the text it stopped with."""
+    try:
+        return fn(*a), None
+    except SystemExit as e:
+        return None, str(e.code)
+
+
+def run_args(model, cfgs, root, limit, **kw):
+    a = argparse.Namespace(model=model, cfg=cfgs, out=os.path.join(root, 'out'),
+                           work=os.path.join(root, 'work'), limit=limit, workers=1, cap=10.0,
+                           resume=False, name=None)
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def check_run(want, folder, root, limit, bad, full=True):
+    """Run the tool on a model of the self test and hold what it found to
+    the model's expected.json. Returns the run's arguments and its data."""
+    name = want['model'][:-4]
+    a = run_args(os.path.join(folder, want['model']), [os.path.join(folder, b) for b in want['bounds']],
+                 root, want.get('limit', limit))
+    res, err = stopped(go, a, full)
+    if err:
+        bad.append(f'{name}: the run stopped: {err}')
+        return a, None
+    data, line, _ = res
     got_sites = {(s['line'], norm(s['text'])): s for s in data['sites']}
     for w in want['sites']:
         s = got_sites.pop((w['line'], norm(w['text'])), None)
         if s is None:
-            bad.append(f"no site at line {w['line']}: {w['text']}")
+            bad.append(f"{name}: no site at line {w['line']}: {w['text']}")
             continue
         if s['kind'] != w['kind']:
-            bad.append(f"line {w['line']}: kind {s['kind']}, want {w['kind']}")
+            bad.append(f"{name}: line {w['line']}: kind {s['kind']}, want {w['kind']}")
+        abl = s.get('ablation') or {}
         if s['tag'] == 'later':
             res = 'frame-dead'
             if s['slice'] != w.get('slice'):
-                bad.append(f"line {w['line']}: slice {s['slice']}, want {w.get('slice')}")
+                bad.append(f"{name}: line {w['line']}: slice {s['slice']}, want {w.get('slice')}")
+            if abl.get('cls') != w.get('ablation'):
+                bad.append(f"{name}: line {w['line']}: its later drop {abl.get('cls')}, want {w.get('ablation')}")
+            tag = {True: 'accepted', False: 'refused'}.get(s.get('tag_ok'))
+            if tag != w.get('tag'):
+                bad.append(f"{name}: line {w['line']}: its later tag {tag}, want {w.get('tag')}")
         else:
-            res = 'rule' if s.get('rule') else s['ablation']['cls']
+            res = 'rule' if s.get('rule') else abl.get('cls')
         if res != w['result']:
-            bad.append(f"line {w['line']} ({w['text']}): {res}, want {w['result']}")
-        elif res == 'rule' and s['ablation']['by'] != w['by']:
-            bad.append(f"line {w['line']}: caught by {s['ablation']['by']}, want {w['by']}")
-        elif 'at' in w and s['ablation'].get('at') != w['at']:
-            bad.append(f"line {w['line']}: {res} at {s['ablation'].get('at')}, want {w['at']}")
+            bad.append(f"{name}: line {w['line']} ({w['text']}): {res}, want {w['result']}")
+        elif res == 'rule' and abl.get('by') != w['by']:
+            bad.append(f"{name}: line {w['line']}: caught by {abl.get('by')}, want {w['by']}")
+        elif 'at' in w and abl.get('at') != w['at']:
+            bad.append(f"{name}: line {w['line']}: {res} at {abl.get('at')}, want {w['at']}")
     for (ln, t), s in got_sites.items():
         if s['tag'] != 'env':
-            bad.append(f'a site not in expected.json: line {ln}: {t}')
-    env = sorted(s['line'] for s in data['sites'] if s['tag'] == 'env')
-    if env != want['env']:
-        bad.append(f"env lines {env}, want {want['env']}")
-    # the mutants
-    got = {(m['line'], m['kind'], m['change']): m for m in data['mutants']}
-    for w in want['mutants']:
-        m = got.pop((w['line'], w['kind'], w.get('change', '')), None)
-        if m is None:
-            bad.append(f"no {w['kind']} mutant at line {w['line']} {w.get('change', '')}")
-            continue
-        if m['cls'] != w['result']:
-            bad.append(f"{m['id']} ({m['desc']}): {m['cls']}, want {w['result']}")
-        elif 'by' in w and m.get('by') != w['by']:
-            bad.append(f"{m['id']}: caught by {m.get('by')}, want {w['by']}")
-        elif 'at' in w and m.get('at') != w['at']:
-            bad.append(f"{m['id']}: {m['cls']} at {m.get('at')}, want {w['at']}")
-    for k, m in got.items():
-        bad.append(f"a mutant not in expected.json: {m['id']} {m['desc']}")
-    sc = data['score']
-    for k, v in want['final'].items():
-        if sc[k] != v:
-            bad.append(f'{k} {sc[k]}, want {v}')
-    # the score's own sums, on a fixed list where each class appears
+            bad.append(f'{name}: a site not in expected.json: line {ln}: {t}')
+    if 'env' in want:
+        env = sorted(s['line'] for s in data['sites'] if s['tag'] == 'env')
+        if env != want['env']:
+            bad.append(f"{name}: env lines {env}, want {want['env']}")
+    if 'notes' in want:
+        notes = sorted(note_key(n) for n in data.get('notes', []))
+        if notes != sorted(tuple(n) for n in want['notes']):
+            bad.append(f"{name}: notes {notes}, want {want['notes']}")
+    if full:
+        got = {(m['line'], m['kind'], m['change']): m for m in data['mutants']}
+        for w in want['mutants']:
+            m = got.pop((w['line'], w['kind'], w.get('change', '')), None)
+            if m is None:
+                bad.append(f"{name}: no {w['kind']} mutant at line {w['line']} {w.get('change', '')}")
+                continue
+            if m['cls'] != w['result']:
+                bad.append(f"{name}: {m['id']} ({m['desc']}): {m['cls']}, want {w['result']}")
+            elif 'by' in w and m.get('by') != w['by']:
+                bad.append(f"{name}: {m['id']}: caught by {m.get('by')}, want {w['by']}")
+            elif 'at' in w and m.get('at') != w['at']:
+                bad.append(f"{name}: {m['id']}: {m['cls']} at {m.get('at')}, want {w['at']}")
+        for k, m in got.items():
+            bad.append(f"{name}: a mutant not in expected.json: {m['id']} {m['desc']}")
+        sc = data['score']
+        for k, v in want['final'].items():
+            if sc[k] != v:
+                bad.append(f'{name}: {k} {sc[k]}, want {v}')
+    if line != want['final_line']:
+        bad.append(f"{name}: the last line is\n  {line}\nwant\n  {want['final_line']}")
+    return a, data
+
+
+def check_resume(want, final_line, folder, a, bad):
+    """--resume on the run just made: nothing changed runs no TLC; each
+    change of an input is refused, and the refusal names it."""
+    a.resume = True
+    with Counter() as c:
+        res, err = stopped(go, a, True)
+    if err:
+        bad.append(f'resume with nothing changed stopped: {err}')
+    else:
+        if c.n != want['same_runs']:
+            bad.append(f"resume with nothing changed ran TLC {c.n} times, want {want['same_runs']}")
+        if res[1] != final_line:
+            bad.append(f'resume with nothing changed ended\n  {res[1]}\nwant\n  {final_line}')
+    jar = os.environ['TLA_JAR']
+    scratch = os.path.join(os.path.dirname(a.out), 'changed')
+    os.makedirs(scratch, exist_ok=True)
+    for w in want['changes']:
+        undo = []
+        ch = w['change']
+        if ch in ('cfg', 'model'):
+            p = os.path.join(folder, 'small.cfg' if ch == 'cfg' else 'Props.tla')
+            old = open(p).read()
+            open(p, 'a').write('\n\\* a change\n')
+            undo.append(lambda p=p, old=old: open(p, 'w').write(old))
+        elif ch == 'file':
+            p = os.path.join(folder, 'Extra.tla')
+            open(p, 'w').write('---- MODULE Extra ----\n====\n')
+            undo.append(lambda p=p: os.remove(p))
+        elif ch in ('limit', 'cap', 'workers'):
+            key = ch
+            old = getattr(a, key)
+            setattr(a, key, {'limit': old + 1, 'cap': 11.0, 'workers': 2}[key])
+            undo.append(lambda key=key, old=old: setattr(a, key, old))
+        elif ch == 'java':
+            old = os.environ.get('JAVA_MEM')
+            os.environ['JAVA_MEM'] = '-Xmx1g'
+            undo.append(lambda old=old: os.environ.pop('JAVA_MEM') if old is None
+                        else os.environ.__setitem__('JAVA_MEM', old))
+        elif ch == 'jar':
+            p = os.path.join(scratch, 'tla2tools.jar')
+            shutil.copy(jar, p)
+            open(p, 'ab').write(b'\0')
+            os.environ['TLA_JAR'] = p
+            undo.append(lambda: os.environ.__setitem__('TLA_JAR', jar))
+        elif ch == 'tool':
+            p = os.path.join(scratch, 'mutants.py')
+            open(p, 'w').write(open(TOOL).read() + '\n# a change\n')
+            old = TOOL
+            globals()['TOOL'] = p
+            undo.append(lambda old=old: globals().__setitem__('TOOL', old))
+        try:
+            with Counter() as c:
+                res, err = stopped(go, a, True)
+        finally:
+            for u in undo:
+                u()
+        if err is None:
+            bad.append(f"resume after a change of {ch} ({w['how']}) was not refused; it ran TLC {c.n} times")
+        elif w['names'] not in err:
+            bad.append(f"resume after a change of {ch} was refused, but its words do not name {w['names']}: {err}")
+    a.resume = False
+
+
+def check_tlc(st, bad):
+    """classify on TLC's own lines, against tlc.json."""
+    want = json.load(open(os.path.join(st, 'tlc.json')))
+    for w in want['cases']:
+        out = '\n'.join(w['out']) + '\n'
+        try:
+            r = classify(out, w.get('cap'), w['code'])
+            verdict = r['verdict']
+        except SystemExit:
+            r, verdict = {}, 'stop'
+        except Exception as e:
+            r, verdict = {}, f'an error ({type(e).__name__}: {e})'
+        if verdict != w['verdict']:
+            bad.append(f"tlc.json, {w['why']}: {verdict}, want {w['verdict']}")
+        elif 'prop' in w and r.get('prop') != w['prop']:
+            bad.append(f"tlc.json, {w['why']}: property {r.get('prop')!r}, want {w['prop']!r}")
+    say(f"tlc: {len(want['cases'])} of TLC's outputs read")
+
+
+def check_score(bad):
+    """The score's own sums, on a fixed list where each class appears."""
     t = score([('caught', 'drop-guard'), ('caught', 'flip'), ('ill-formed', 'flip'),
                ('unbounded', 'flip'), ('timeout', 'swap'), ('tlc-failed', 'flip'),
                ('survived', 'flip'), ('equivalent', 'flip'), ('frame-dead', 'drop-update')])
@@ -1152,11 +1293,50 @@ def selftest(args):
     t = score([('caught', 'drop-guard')] * 17 + [('ill-formed', 'flip')] * 3)
     if not (t['pct'] == 85.0 and t['ok']):
         bad.append(f"17 of 20 is {t['pct']} %, ok {t['ok']}: want 85.0 %, ok")
+
+
+def check_squeeze(st, tmp, limit, bad):
+    """The ablation under squeeze.py: a JVM that cannot start, TLC out of
+    memory and a run past the limit leave the ablation unfinished."""
+    folder = os.path.join(st, 'squeeze')
+    want = json.load(open(os.path.join(folder, 'expected.json')))
+    old = {k: os.environ.get(k) for k in ('HEAVY', 'SQUEEZE')}
+    os.environ['HEAVY'] = f"{sys.executable} -I {os.path.join(st, 'squeeze.py')}"
+    os.environ['SQUEEZE'] = ' '.join(f'{k}={v}' for k, v in want['squeeze'].items())
+    try:
+        check_run(want, folder, os.path.join(tmp, 'squeeze'), limit, bad, full=False)
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def selftest(args):
+    st = os.path.join(HERE, 'selftest')
+    tmp = os.path.join(HERE, 'target', 'selftest')
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    bad = []
+    check_tlc(st, bad)
+    check_score(bad)
     check_marks(st, tmp, bad)
+    # the toy, from its own folder
+    want = json.load(open(os.path.join(st, 'expected.json')))
+    check_run(want, st, os.path.join(tmp, 'toy'), args.limit, bad)
+    # the second toy, from a copy, so that the resume check may change it
+    src = os.path.join(tmp, 'props', 'src')
+    shutil.copytree(os.path.join(st, 'props'), src)
+    want = json.load(open(os.path.join(src, 'expected.json')))
+    a, data = check_run(want, src, os.path.join(tmp, 'props'), args.limit, bad)
+    if data:
+        check_resume(want['resume'], want['final_line'], src, a, bad)
+    check_squeeze(st, tmp, args.limit, bad)
     for b in bad:
         say('FAIL ' + b)
     if bad:
-        say(f'FAIL mutants selftest: {len(bad)} difference{"" if len(bad) == 1 else "s"} from expected.json and marks.json')
+        say(f'FAIL mutants selftest: {len(bad)} difference{"" if len(bad) == 1 else "s"} from the answers')
         return 1
     say('ok mutants selftest')
     return 0
@@ -1178,12 +1358,13 @@ def parses(d, module, text):
 
 def check_marks(st, tmp, bad):
     """The reading check: Marks.tla's sites, notes and would-be mutants
-    against marks.json, and every one of those mutants must parse."""
+    against marks.json, every one of those mutants must parse, and each
+    tag put where marks.json says must be refused."""
     want = json.load(open(os.path.join(st, 'marks.json')))
-    m = Model(os.path.join(st, want['model']))
-
-    def norm(x):
-        return ' '.join(x.split())
+    m, err = stopped(Model, os.path.join(st, want['model']))
+    if err:
+        bad.append(f'Marks.tla: the reading stopped: {err}')
+        return
     got = sorted((s['line'], s['kind'], norm(s['text']), s['tag'], s['slice']) for s in m.sites)
     exp = sorted((w['line'], w['kind'], norm(w['text']), w['tag'], w.get('slice'))
                  for w in want['sites'])
@@ -1193,11 +1374,19 @@ def check_marks(st, tmp, bad):
     for x in got:
         if x not in exp:
             bad.append(f'Marks.tla: a site not in marks.json: {x}')
-    notes = sorted(int(re.match(r'line (\d+)', n).group(1)) for n in m.notes)
-    if notes != want['notes']:
-        bad.append(f"Marks.tla: notes on lines {notes}, want {want['notes']}")
-    muts = [(x, s) for s in m.sites if s['tag'] != 'env' for x in m.mutants_of(s)]
-    got = sorted((x['line'], x['kind'], x['change'], norm(s['text']), x['later']) for x, s in muts)
+    notes = sorted(note_key(n) for n in m.notes)
+    exp_notes = sorted(tuple(n) for n in want['notes'])
+    for x in exp_notes:
+        if x not in notes:
+            bad.append(f'Marks.tla: no note {x}')
+    for x in notes:
+        if x not in exp_notes:
+            bad.append(f'Marks.tla: a note not in marks.json: {x}')
+    if hasattr(m, 'all_mutants'):
+        muts = m.all_mutants()
+    else:
+        muts = [(x, s['text']) for s in m.sites if s['tag'] != 'env' for x in m.mutants_of(s)]
+    got = sorted((x['line'], x['kind'], x['change'], norm(t), x['later']) for x, t in muts)
     exp = sorted((w['line'], w['kind'], w.get('change', ''), norm(w['text']), w.get('later'))
                  for w in want['mutants'])
     for x in exp:
@@ -1206,12 +1395,25 @@ def check_marks(st, tmp, bad):
     for x in got:
         if x not in exp:
             bad.append(f'Marks.tla: a mutant not in marks.json: {x}')
+    lines = m.text.split('\n')
+    for w in want['refuse']:
+        p = os.path.join(tmp, 'refuse', want['model'])
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        t = list(lines)
+        t[w['line'] - 1] += '   ' + w['tag']
+        open(p, 'w').write('\n'.join(t))
+        _, err = stopped(Model, p)
+        if err is None:
+            bad.append(f"Marks.tla: the tag {w['tag']} on line {w['line']} was not refused")
+        elif f":{w['line']}:" not in err:
+            bad.append(f"Marks.tla: the tag {w['tag']} on line {w['line']} was refused, "
+                       f"but its words do not name the line: {err}")
     d = os.path.join(tmp, 'parse')
     os.makedirs(d, exist_ok=True)
     if not parses(d, m.module, m.text):
         bad.append('Marks.tla itself does not parse')
         return
-    for x, s in muts:
+    for x, _ in muts:
         if not parses(d, m.module, m.apply(x['edits'])):
             bad.append(f"Marks.tla: mutant {x['id']} does not parse: {x['desc']}")
     say(f'marks: {len(m.sites)} sites, {len(muts)} mutants read and parsed')
