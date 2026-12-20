@@ -134,13 +134,28 @@ So the pieces come in order with nothing between them, and the last part
 never ends inside a row. A one-time read keeps its partition's rows only
 and ends `END end` after its picture.
 
+**A picture goes across steps** (client DESIGN 2.10, "A picture across
+steps"). Its place and its place in the ring are taken at `NeedPicture`,
+and Node gives each row as it stood then, so every batch applied since
+goes as a `DELTA` run after the last part. A row is taken only while the
+link has room for it (`subscribe.31`): the link's held bytes, the part's
+rows so far, the row, two parts' heads and the place within the queue
+cap, or the link holds nothing at all. Else `Picture::row` answers
+`Took::Wait`, Node pauses the writer and gives the row again at a later
+step; the last part waits the same way and goes at a later seal. A batch
+the ring drops while a picture waits is kept for it, counted in the
+link's queue, and goes after the last part. `Picture::limit` stops a cut
+row between its pieces once Node's bound a step is spent, and
+`Counts::waited` counts each picture that waited for room.
+
 **No message passes 2 MiB** (`MESSAGE_CAP`), half the frame cap, so a
 frame stays under the cap with Node's own messages beside flow's.
 `Links::new` lowers a frame budget above it to it, and a part cap above it
 less 64 KiB (`HEAD_ROOM`, a head's room) to that. A run is one batch and is
 not cut, so an `Applied` batch whose records pass 2 MiB less 64 KiB faults
-its group. A row larger than the queue cap still ends its subscription
-`backpressure`: the picture passes the cap (client DESIGN 7.2 item 7).
+its group. A picture larger than the queue cap goes across steps (above);
+a part larger than it, a part cap above the queue cap, still ends its
+subscription `backpressure`.
 
 **The queue** of each remote link counts its subscriptions' waiting
 messages and what was framed and not yet taken, under a byte cap
