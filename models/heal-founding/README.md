@@ -15,6 +15,7 @@ Does slice 2's founding, as HEAL.md writes it, keep one id for each resource nam
 
 - **One id, adopt, home first, growth to three, the directory's table and finding hold** on every bound of the fixed variant: 11 bounds, up to 6,523,155 states (`big2`, 1,274 s), every one under the hour *(checked, measured)*. Every reach goal is reached (15 checks) *(checked)*.
 - **The design as written fails twice.** `growth.2` and `growth.3` undo each other while a gone machine is still listed: a config entry each time (`NoChurn`, 30 states). And the preferred member's first pick lands on the same machine in every group, twice over: `handback.6` takes the founder, the only voter when a placement first names three, and growth orders placements by home records that lag the picks (`Spread`, 37 and 40 states) *(checked)*. Each has a suggested fix, which the fixed variant runs.
+- **The pick through the home group, as HEAL 2.2 now writes it, holds** (the fourth reading): the home apply orders the placement and picks, and the group's leader takes the record into its log in a second step, with a crash allowed between them and a lead hint through the same record. Every property holds on its 8 bounds run so far, up to 712,536 states, and its 9 reach checks are reached *(checked)*; `home-big2` and the mutant run are to come. Four points of the page's wording are not exact enough to build from ("What the model found", 5).
 - **`slot-move.22`, on or off, does not keep a founding group from taking writes at one voter while three machines hold the id** (9 and 10 states) *(checked)*: evidence for the owner.
 - **Mutants:** HealFind 41 of 41 (100 %), HealFound 67 of 68 (98.5 %), bar 85 % *(checked)*. The reading got stricter twice after a run, as V5-62 allows: `Settles` (a step that loops or does nothing broke no property), then a `B2B` that also checks the promoted learner and a mutant bound with a crash. Every reading is committed before its run; every run is kept.
 
@@ -192,6 +193,22 @@ Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another 
 
 **The probe** *(checked)*: `find-first13` fails `RightId` in 3 states.
 
+**The home form (the fourth reading): every property holds, every goal is reached** *(checked)*. Each run on one worker, `-Xmx2g`, beside two other models' runs on the box *(measured)*.
+
+| Run | Distinct states | Time | Result |
+|---|---|---|---|
+| `home-small` | 73,344 | 56 s | pass, `Settles` too |
+| `home-join` | 85,728 | 97 s | pass, `Settles` too |
+| `home-crash` | 50,213 | 21 s | pass, `Settles` too |
+| `home-spread` | 206,912 | 128 s | pass (no `Settles`: the constraint) |
+| `home-big` | 550,828 | 388 s | pass, `Settles` too |
+| `home-big2` | | | to come, after the mutant run |
+| `home-picks` | 188,988 | 141 s | pass (safety only: `PickOnly`) |
+| `home-hint` | 712,536 | 693 s | pass, `Settles` too |
+| `home-hint1` | 6,276 | 5 s | pass, `Settles` too |
+
+The reach checks of the home form, each violated as it must be: `reach-home-done` (31 states in the trace), `reach-home-done-big` (23), `reach-home-spread` (39), `reach-home-picked` (20), `reach-home-window` (10: machine 1 founds, machine 3 joins from box 2 and is dialled, the home apply writes the home group's placement `<<1, 3>>` and picks machine 1, and machine 1, the group's only voter, crashes before its log takes it), `reach-home-retaken` (23: the founder crashes in the window, comes back, takes the record and the group ends done), `reach-home-hint` (32), `reach-home-kept` (10: a hint names the founder before the pick; the home apply orders `<<2, 1>>`, the hinted machine last since it counts, and keeps the hint's pick) and `reach-home-after` (12: the placement taken, then a hint, then its pick taken).
+
 **Changed after the runs** (each stricter, none looser). Three reach checks were wrong in the first reading. `NotSteppedBack` and `NotDropped` were reached by traces with no step back and no drop in them (a placed machine gone was enough), and `NotPast13` could never be violated (it asked for a refusal of 13 and a kept link at once, and a kept link clears the refusals). Each is now an action check on the step itself, and each is reached by a trace that holds the step. And no bound had the client learn the members again under a kept link (`Learn`'s update was equivalent on the mutant bounds), so `find-move` and `find-reach-relearn` were added: the copy beside the client's moves. The mutant runs of the second reading were made before these edits; they touch only the properties and the cfgs outside the regions, and no mutant bound, so `mutants.json` names the models' text as it was when each run began. After the third reading every bound and variant that checks `B2B` was run again, with the same state counts and results; the times above are from those runs.
 
 ## The mutants
@@ -246,7 +263,7 @@ The same 84 sites. The four `later: 3` tags accepted again, now on three bounds.
 
 ## What the model found
 
-Four findings against the design as written, one piece of evidence the task asked for, and one probe. No design page is changed here.
+Four findings against the design as first written, a fifth on the pick as HEAL 2.2 now writes it (it holds, with four points of wording), one piece of evidence the task asked for, and one probe. No design page is changed here.
 
 **1. `growth.2` and `growth.3` undo each other while a gone machine is still listed** (HEAL 2.4; `growth.2`, `growth.3`) *(checked: `aswritten-grow` and `aswritten-big`, `NoChurn`, 30 states)*. Machine 1 founds; machine 2 adopts; only two machines are listed, so the home group's placement names 1 and 2. Machine 3 starts on box 2, joins through the directory and is dialled; it crashes and is gone to the leader before the placement is written again (a pick takes only a machine reached within `evict.after`, `healing-self.16`). Machine 2 is added and catches up. Now `growth.2` promotes it: from one voter, every other placed machine is caught up. At two voters `growth.3` sees fewer than three live candidates and three machines (the directory still lists machine 3 until 20 of its beats pass), so it makes machine 2 a learner again. `growth.2` promotes it again, and so on: a config entry each time, until the directory drops machine 3. Suggestion: in `growth.2`, from one voter promote to two only while the resource has two machines, counted as `growth.3` counts them; otherwise only two back to back, to three. That is the fixed variant (`GrowFix`), which holds on `big`, `big2`, `small` and `join` *(checked)*. Another way: `growth.3` counts only machines a placement could name now.
 
@@ -256,6 +273,17 @@ Four findings against the design as written, one piece of evidence the task aske
 
 **4. With all four as written, `Spread` fails on `spread`** *(checked: `aswritten-spread`, 40 states)*, as findings 2 and 3 say. On `small` the design as written holds *(checked, 134,468 states)*: two groups on three machines cannot break a spread bound of two.
 
+**5. The pick through the home group, as HEAL 2.2 now writes it, holds** (the fourth reading; HEAL 2.2, "The home group orders the placement and makes the pick"; `handback.5`, `.6`, `growth.1`, `healing-self.15`, `planner-hints.3`) *(checked: every home bound passes, up to 712,536 states; every reach check is reached)*. The home apply is the one place where picks are made, one entry at a time, and it counts every earlier pick, one whose take is still to come and a lead hint's included. So the picks spread in every state, not only at rest (`SpreadHome` on `home-picks` and `home-spread`), and at rest (`Spread`). The take writes exactly the record's placement, in its order (`NoSplit`). A group whose leader crashes between the apply and the take takes the record once it comes back (`reach-home-window`, `reach-home-retaken`; `TakenAt` with `Settles` on `home-crash` and `home-big`). This settles finding 3's reasoned part: no two leaders read the same counts, since no leader reads them at all.  Its mutant run is under way.
+
+Four points where the page's words are not exact enough to build from; each is a line the model had to choose, and the page could say it:
+
+- **"Ahead" has no measure** (`line:home-ahead`, `healing-self.15`). A leader that takes over "finds the home record's placement ahead of its own log's", but the page's last fix took the index out, and the record's placement is written once, at the first pick: later placements, as machines come (`growth.1`) and in healing (2.5), go to the group's log alone, and `meta-directory.1` compares only the config. So after growth the record's placement is behind the log's for good, and after a heal it can differ at the same length. Read as "differs", a new leader would write a stale placement back over a newer one. The model reads "ahead" as "names more machines", which is exact in growth, where a placement only grows. Suggestion: "a leader whose log's placement still names only the group's first voter, while its group record holds a placement, writes the record's placement": exact, with no index.
+- **A second proposal** (`line:home-first`). The proposal is an own ask that can be lost and asked again, and a new life of the leader may ask again. The page says nothing is refused or tried again, but not what the apply does with a second proposal for a group whose record already holds a placement. The model's apply takes a group's first placement only while its record holds none; a later one changes nothing.
+- **"Picks the first" must keep a hint's pick** (`handback.5`, `planner-hints.3`; `HintKept`). A lead hint may set the record's preferred member before the group's placement first reaches three (`reach-home-kept`, 10 states: the hint names the founder, and the apply orders `<<2, 1>>`, the hinted machine last). Read as written, the apply then picks machine 2 and undoes the hint, against `handback.5`'s "a lead hint is never undone". The model's apply keeps a preferred member the placement names (`HomeKeep`). Suggestion: "and picks the first, unless the record already names a preferred member the placement names".
+- **How a hint's pick reaches the group** (`planner-hints.3`, `home-records.1`). The page says a hint sets the preferred member "through the same record", not how the group learns it. Taking "the committed record's placement" for it would write the stale placement of the first point. The model has the group take only the preferred member, from the home table each copy keeps (`TakePref`; `reach-home-after`).
+
+In growth a group's first pick comes while it has one voter, its first voter, so the leader change the page allows between the two steps is that machine's own restart: no other machine can lead the group then *(reasoned; the window's traces show it)*.
+
 **`slot-move.22`, the evidence asked for** (HEAL 7.3 item 5; `slot-move.22`, slice 3) *(checked)*. Off, as in slice 2: a group takes writes at one voter while three machines hold the id (`slot22-off`, 9 states: machine 1 founds and opens the home group's share in its first entry; machines 2 and 3 adopt). On: the same (`slot22-on`, 10 states). The founder opens at one voter because, at the open, the only machine it may place a copy on and the only one any placement names is itself: machine 2 already holds the id but is not yet listed. The rule speaks of the open only, so the slots stay open while machines come, and writes go to one voter until growth promotes both learners (`growth.1`: it "stays at one voter while they catch up"). With the switch on, every property holds on `small` (`slot22-on-props`, 246,284 states). So `slot-move.22` as worded does not keep a founding group from taking writes at one voter while three machines exist; to do that the open would have to wait for the copies setting, or for growth. This is evidence for the owner, not a change.
 
 **The probe: `soft-directory.13` binds a client to the first id it checks** *(checked: `find-first13`, `RightId`, 3 states)*. If a directory lists this name under another id before the client holds one, the client takes that id and refuses the real resource from then on. Inside this model only `OneId`'s breach could list such an entry, so this is not a finding against slice 2; it matters once a name can be deleted and founded again, or for E-33's carry-over across boxes.
@@ -264,7 +292,7 @@ Four findings against the design as written, one piece of evidence the task aske
 
 ## What it leaves out
 
-- The hand-back itself (`handback.1` to `.4`), the lead hints and healing past three voters: HEAL 5.2's other models.
+- The hand-back itself (`handback.1` to `.4`), the lead hints' transfer in full and healing past three voters: HEAL 5.2's other models.
 - Raft: a group's config changes and record writes are single steps; no entry is lost in flight (E-51's REC covers a lost record write).
 - Time: `evict.after`, the 20 beats, the growing delay and `settle.ms` are world steps with no clock. `soft-directory.12` needs beats.
 - Disks are never lost (F-12); the store's create never fails; every opener reaches its store.
@@ -273,4 +301,8 @@ Four findings against the design as written, one piece of evidence the task aske
 - `big` grows one group; two groups grow side by side on `small`, `join` and `big2`. `big2` and `spread` have no `Settles`.
 - No bound has a resource of two machines for good, or a fourth machine: the one surviving flip and `healing-self.15`'s survivor show it.
 - `.13`'s first half (the client takes the id of its first check) is guarded only by the probe, since the world lists address 13 only once the client holds an id.
-- The race of two picks at the home log (finding 3's fix) is reasoned, not modelled.
+- The race of two picks at the home log (finding 3's fix) is reasoned, not modelled. The home form (finding 5) needs no such race: its apply makes every pick, one entry at a time.
+- The home form's proposal is one step with its apply: a proposal lost or asked twice is the apply not yet made, or a second one that changes nothing (`line:home-first`). The home group's own leader change between a proposal and its apply is not modelled.
+- A lead hint is modelled once per bound, on `home-hint`, `home-hint1` and `home-picks`; a re-pick, once a preferred member left the placement, never happens in growth on three machines, so the home apply's re-pick is not reached.
+- That the home apply counts a lead hint's pick is not tested by any property here: on three machines, an even share plus one tolerates one miscount, so a pick that ignored the hint would still pass `Spread` and `SpreadHome`. A tighter bound, or a fourth machine, would test it.
+- The group record's placement after growth and healing (finding 5's first point): the model keeps it as the apply wrote it, and reads nothing from it but at the take.
