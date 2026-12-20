@@ -41,6 +41,7 @@ use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Halt, Kit, Loop, Posted, Stats, Wake};
 use crate::lease::{self, Error as LeaseError, OnLost};
 use crate::links::{self, Links, Ups};
+use crate::meter::Meter;
 use crate::names::Cluster;
 use crate::port::{Bell, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
@@ -106,6 +107,10 @@ pub struct Opts {
     /// "`tls-timing`: the picks"): every link under TLS. `None` in the
     /// product, and always without the feature.
     pub tls: Option<sock::Keys>,
+    /// The meter (spec/SHELL.md 5.5, "PERF-09's look"), a test's switch:
+    /// the kernel thread and the journal thread count where their time
+    /// goes. `None` in the product.
+    pub meter: Option<Arc<Meter>>,
 }
 
 impl std::fmt::Debug for Opts {
@@ -253,6 +258,9 @@ impl Server {
         let bell = Bell::new();
         let mut journal = Journal::start(life.files(), life.look()?, booted.start.clone(), o.journal)?;
         journal.tell(bell.clone());
+        if let Some(m) = &o.meter {
+            journal.meter(Arc::clone(m));
+        }
         let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
         let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
         let reader = JournalReader::new(retired, &booted, life.files(), o.journal.piece);
@@ -337,6 +345,7 @@ impl Server {
             halt: o.halt,
             early: o.early,
             split: steps.clone(),
+            meter: o.meter,
         };
         let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
