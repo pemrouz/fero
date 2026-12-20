@@ -1,6 +1,6 @@
 # Question 3. Before slice 2: five things only the owner decides
 
-**Questions 1 and 5 answered, option A on each (2026-12-20; [V5-62](../../docs/DECISIONS.md)). Questions 2 to 4 open, due as each says below; slice 2's pages and models go on meanwhile, on the recommended options.** First written at slice 1's review (2026-11-29) with questions 1 to 3. *Refreshed 2026-12-20, before slice 2's pages start:* the counts are today's ledger and budget (card 0018's line), `journal.9` joins question 1 (spec/SHELL.md 7.3, item 4), and two points due by slice 2 join as questions 4 and 5: projects per machine (spec/NOTES.md D) and how DEV-03 counts for later models (V5-45 item 6). The recommendations of questions 1 to 3 are unchanged. Each question is yours under V5-40: questions 1 and 2 move slice budgets you set, and questions 2 to 5 restate parts of bars or how a bar is read. Silence is never a yes.
+**Answered 2026-12-20: option A on each question. Questions 1 and 5 are [V5-62](../../docs/DECISIONS.md), questions 2 to 4 are V5-64.** First written at slice 1's review (2026-11-29) with questions 1 to 3. *Refreshed 2026-12-20, before slice 2's pages start:* the counts are today's ledger and budget (card 0018's line), `journal.9` joins question 1 (spec/SHELL.md 7.3, item 4), and two points due by slice 2 join as questions 4 and 5: projects per machine (spec/NOTES.md D) and how DEV-03 counts for later models (V5-45 item 6). The recommendations of questions 1 to 3 are unchanged. Each question is yours under V5-40: questions 1 and 2 move slice budgets you set, and questions 2 to 5 restate parts of bars or how a bar is read. Silence is never a yes.
 
 1. **Five slice-1 rules with no code in slice 1.** Move them, and their budget, to slice 2?
 2. **Two clauses of SC-13 (many resources) that cannot be met as written.** Restate them, and write `fero.drop`?
@@ -32,10 +32,10 @@ Today *(counted, 2026-12-20)*: slice 1 holds 283 records against 270, its cap wi
 Budget line if A is taken:
 
 ```
-budget 0003: layers L0 86 L1 218 L2 115 L3 146 L4 107 L5 110 D 56 | slices S0 0 S1 265 S2 137 S3 58 S4 141 S5 78 S6 84 S7 22 S8 54 | whole 838 | headroom 5 %
+budget 0003: layers L0 86 L1 218 L2 115 L3 146 L4 107 L5 110 D 56 | slices S0 0 S1 265 S2 137 S3 58 S4 144 S5 78 S6 84 S7 22 S8 54 | whole 838 | headroom 5 %
 ```
 
-If question 2 is answered A as well, S4 reads 144 in this line, and the layer the three records land in rises by as many as pass its cap (below).
+Question 2 was answered A as well, so S4 reads 144 in this line (V5-64); the layer `fero.drop`'s three records land in rises by as many as pass its cap, when they are written.
 
 ## Question 2. Two clauses of SC-13
 

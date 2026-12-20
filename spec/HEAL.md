@@ -93,7 +93,7 @@ No new outside crate. One new crate, `directory`. Each other change lands in a c
 
 ### 1.3 Processes and files
 
-A server is still one process with one dir (card 0003's question 4, option A: one project per process in the first build). Slice 2 adds to the dir:
+A server is still one process with one dir, and serves one project (V5-64: one project per process in the first build). Slice 2 adds to the dir:
 
 ```
 <dir>/
@@ -123,7 +123,7 @@ A call that needs a later slice ends with a code, never a fake that says yes (BU
 - **Slot moves and growth past the founding groups** (slice 3): the slot table stays as founding wrote it; `growth.5` makes only the groups the size hint names at founding.
 - **The object store** (after the first build, V5-26): old segments and snapshot layers stay on local disks; `tier`'s uploads are not built. The store's stand-in decides ids on one box only (`genesis-conditional-create.7`); an `object` setting that names a store across machines is refused `config`, so founding across machines waits for the store. A machine on another box may still join a resource a box founded, by finding it through the directory (`genesis-conditional-create.7`; 2.3, "Across boxes").
 - **TLS and the door** (slice 7): member links stay on loopback unless the test setting opens them, as in slice 1.
-- **Dormant groups and many projects in one process** (after the first build; card 0003's question 4).
+- **Dormant groups and many projects in one process** (after the first build; V5-64).
 - **Served views, the lens's read verbs, app rules and the hold** (slices 4 and 5).
 
 ## 2. How it works
@@ -464,7 +464,7 @@ Every frame below is written before its first run, on this page at its step, and
 - **Recorded, no bar id**: the time from a death to a healed group; restart time; the hand-back's pace and a group's idle memory, measured again in Rust (E-53 and E-36 measured them in the design's prototypes); many elections at once after a crash of a machine that leads a third of the groups (LAYERS' owed runs); the watchdog in a real group, its gap against E-63's 0.52 to 0.55 s.
 - **A roll at 1,000 and at 10,000 resources a process** (LAYERS' owed runs): three copies, the time to roll and the client's pause, recorded beside DEP-01's run.
 - **DEP-01**: three copies roll onto new code in 10 s or less, with no failed call, no lost or doubled write, and a client paused for at most one hand-over (J's four-roll test).
-- **SC-11, as far as slice 2 reaches**: a quiet group sends nothing, and idle groups cost under 1 % of a core (PERF-12). Its project clauses wait on card 0003's question 4.
+- **SC-11, as far as slice 2 reaches**: a quiet group sends nothing, and idle groups cost under 1 % of a core (PERF-12). Its project clauses are after the first build (V5-64: one project a process).
 - **SC-13, as far as slice 2 reaches**: a resource created within C + 10 ms, a cold one opened within 5 ms, an idle one at 2 KB or less on each member that holds it, sending no frames of its own. Its drop and limit clauses wait on card 0003's question 2.
 - **The byte rate's run** (LAYERS 1.6, owed): a 4 MB catch-up beside live writes, with and without the cap; it sets the cap's default.
 
@@ -478,7 +478,7 @@ The twelve gates of the project's instructions run as before, on every change. S
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
-| G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | card 0003's questions 2 and 4 |
+| G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | |
 | GM | The mutant script and its self test; the models of 5.2, each with its reading written first | each model's reading | models | TLC on the box |
 | G1 | The world's frame: machines as a changing set; the new configurations and monitors written, each red on its plant | the monitors' plants red; every slice-1 configuration still green | 1,500 | G0; the laptop |
 | G2 | Snapshots, group segments and the trim (2.10), local only: the cut, the file, the load at boot, the install row, the trim, the journal's cut, the hard links forward with the paused holder's rows | the snapshot and segment tables under the power-cut sweep; `trim`'s local half; `snapshot-equal`, `trim-safe`, `boot-same` | 2,500 | G1 |
@@ -524,7 +524,7 @@ About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3
 ### 7.3 Owner points
 
 Each goes to the owner at the step that needs it, in plain words, not before:
-1. **Card 0003's questions 2 to 4** (asked; questions 1 and 5 are answered, V5-62). Already open from slice 1 too: SHELL 7.3 item 14, the paused holder, whose list this page extends to the store's create (2.3).
+1. **Card 0003** is answered (V5-62, V5-64). Still open from slice 1: SHELL 7.3 item 14, the paused holder, whose list this page extends to the store's create (2.3).
 2. **The recover command's surface** (2.15): `server.recover(name, group, { list })` in slice 2, and what its listing says. Users read it. Before G14.
 3. **The hint call** (2.6): `server.hint(...)`, its name and its shape. Users, and the platform, call it. Before G8.
 4. **What a code hash covers** (2.14): which files make the bundle a roll compares. Users meet it when a roll is refused. Before G10.
