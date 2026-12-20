@@ -95,8 +95,8 @@
    "F-12 (the recover command, V5-26)",
    "time from a death to a healed group; restart time (no bar id yet)",
    "DEP-01: three copies roll onto new code in 10 s or less, with no failed call, no lost or doubled write, and a client paused for at most one handover (J's four-roll test)",
-   "SC-11 as far as slice 2 reaches: a quiet group sends nothing (quiet-groups) and idle groups cost under 1 % of a core (PERF-12); its 1,000 sleeping projects in one process, no traffic per project and its quota clause wait on the owner's NOTES D, due by this slice",
-   "SC-13 as far as slice 2 reaches: a resource created within C + 10 ms, a cold one opened within 5 ms, an idle one at 2 KB or less on each member that holds it, sending no frames of its own (E-36); its drop clause and its limit clause wait on the owner (slice 1's review, 2026-11-29)"
+   "SC-11 as far as slice 2 reaches: a quiet group sends nothing (quiet-groups) and idle groups cost under 1 % of a core (PERF-12); its three project clauses (1,000 sleeping projects in one process, no traffic per project, a project at its quota and another's p99) are after the first build, with one project a process there (V5-64)",
+   "SC-13 as far as slice 2 reaches: a resource created within C + 10 ms, a cold one opened within 5 ms, an idle one at 2 KB or less on each member that holds it, sending no frames of its own (E-36); its drop clause is restated for the first build as freeing a dropped resource's groups and journal space within settle.ms, a re-created name showing no old rows and old cursors refused bad-cursor, the store's bytes coming with the tier, and fero.drop's rules are written in slice 4; its limit clause follows V5-2, with no resource limit and SC-09's 80 % warning (V5-64)"
   ],
   "data5": [],
   "owner_sees": "A server dies, a spare is promoted, the dead one returns and leadership is handed back, each step named in plain words; then the same in terminals with a fourth server joining.",
@@ -217,7 +217,7 @@
    "lock acquire within one commit (no bar id yet)",
    "queue take and ack rates (no bar id yet)",
    "an empty take writes nothing (no bar id yet)",
-   "TEST-07: 100 reruns of recorded inputs within 1 s, each on the state just before it, read with past() from local history (past-reader, tapes.1); a state cut across groups waits on the owner's NOTES G. This is slice 6's P-18 without forks: P-18 and TEST-06 stay after the first build (V5-26)"
+   "TEST-07: 100 reruns of recorded inputs within 1 s, each on the state just before it, read with past() from local history (past-reader, tapes.1); restated for the first build as the state of each group the input touched, at its position in each; the exact moment across groups comes with NOTES G and forks (V5-64). This is slice 6's P-18 without forks: P-18 and TEST-06 stay after the first build (V5-26)"
   ],
   "data5": [],
   "owner_sees": "The 22 patterns end to end, each a short example that runs.",
@@ -244,7 +244,7 @@
    "every earlier pin again with TLS on",
    "OPS-06 and OPS-10 (a reading: BUILD names the door and the hostile-client tests, not the ids)",
    "OPS-11(a) to (c): metrics per resource and group in Prometheus and OpenTelemetry form, with the commit split into queue wait, fsync, round trip and apply and refusals counted by reason, and per tenant where a process holds several projects (NOTES D); the attempt id and a W3C trace context on every ask, shown in the debugger (an ask field, SHAPES 7.5); a slow-op log. Read as interfaces, as health is (NOTES 24)",
-   "OPS-14: a read of another project's data through every API and the wire is refused, with the hostile-client tests (links.2, dir-lease.19); keys at rest and a disk and fsync budget per project apply only where a process holds several projects, which waits on the owner's NOTES D"
+   "OPS-14: a read of another project's data through every API and the wire is refused, with the hostile-client tests (links.2, dir-lease.19); keys at rest and a disk and fsync budget per project apply only where a process holds several projects, which is after the first build, with one project a process there (V5-64)"
   ],
   "data5": [],
   "owner_sees": "One table: fero beside each rival, on the same machine, by the rival's own tool.",

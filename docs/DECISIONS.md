@@ -677,3 +677,20 @@ Consequences:
 - Slice 2 starts one record under its cap: a rule its page finds it needs from a later slice, or a new one, is a card (spec/HEAL.md 7.3).
 - The mutant script, with a self test, is built once before the first slice-2 model's result; each model's page carries its reading before its run. V5-45 item 6 is answered.
 - Questions 2 to 4 of card 0003 are recorded when the owner answers them.
+
+## V5-64 — Before slice 2: SC-13's two clauses restated with `fero.drop` written, TEST-07 per group, one project per process (2026-12-20; card 0003, questions 2 to 4; the owner's answer, option A on each)
+
+Context: the rest of card 0003 (V5-62 took questions 1 and 5). Question 2: SC-13's drop clause names the object store's upload, which comes after the first build, and no page states `fero.drop`'s rules; its limit clause names a `too-many-resources` error V5-2 removed. Question 3: TEST-07 reruns a recorded input on the exact state before it, but an input whose reads span several groups needs a cut across them (NOTES G), which comes with forks. Question 4: how many projects one process holds (NOTES D), on which SC-11's project clauses and OPS-14's per-project keys and budgets rest. The owner took the recommended option on each.
+
+Decision:
+1. **SC-13's two clauses are restated, and the builder writes `fero.drop`** (question 2, A). For the first build the drop clause reads "dropping a resource frees its groups and journal space within `settle.ms`; a re-created name never shows old rows, and old cursors are refused `bad-cursor`"; the store's bytes come with the tier. The limit clause follows V5-2: there is no resource limit, and SC-09's 80 % disk warning stands. `fero.drop`'s rules, about three records, are written by the builder in slice 4, where the API surface is built, using refusal codes that exist; a new name goes back to the owner. Slice 4's budget goes from 141 to 144; a layer those records would pass rises by that many, at most 3, when they are written.
+2. **TEST-07 is restated for the first build** (question 3, A): a recorded input reruns on the state of each group it touched, at its position in each. The exact moment across groups comes with NOTES G and forks, beside P-18 and TEST-06 (V5-26).
+3. **One project per process in the first build** (question 4, A; NOTES D). SC-11's three project clauses (1,000 sleeping projects in one process, no traffic per project, one project at its quota raising another's p99 by at most 10 %) and OPS-14's keys at rest and disk and flush budgets per project are restated as after the first build, decided with the hosted platform. OPS-14's refusal of another project's peer and dir stays (`links.2`, `dir-lease.19`). The code keeps the journal and the recorder as objects, so pooling stays open.
+
+REJECTED: question 2, B (the whole drop clause after the first build, beside OPS-13's erase); question 3, B (bring NOTES G forward to slice 6); question 4, B (many projects in one process from slice 2).
+
+Consequences:
+- budget.json: slice 4 144. The whole does not move (838).
+- slices.json's bar texts for SC-11, SC-13 (slice 2), TEST-07 (slice 6) and OPS-14 (slice 7) are restated; NOTES D is answered and NOTES 19 points here.
+- `fero.drop`'s rules are owed by slice 4's page, with their records then.
+- Slice 2 builds healing for one project a process (spec/HEAL.md 1.3, card 0003's option A, as drafted).
