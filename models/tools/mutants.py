@@ -72,17 +72,24 @@ happen at once), so swapping them is no mutant.
 How one mutant runs: on each bound, in the order the --cfg flags give,
 with a state cap of --cap times the model's distinct states on that bound.
 The first bound whose run breaks a property catches it, and the rest are
-not run. A broken invariant, action property or temporal property, an
-Assert that fails, and a deadlock (when the cfg checks for it) all count
-as caught. A temporal property broken in a run that reached the cap is not
-trusted (the cap cut the graph), so that run is unbounded.
+not run. Every report TLC gives of a broken property counts as caught: an
+invariant, an action property, a temporal property, a property broken by
+a first state, an Assert, an ASSUME or a POSTCONDITION that is false, and
+a deadlock (when the cfg checks for it), whether TLC names the property
+or gives its place (as it does for each part of a PROPERTY that is a
+conjunction). A temporal property or a POSTCONDITION broken in a run that
+reached the cap is not trusted (the cap cut the graph), so that run is
+unbounded. If TLC's exit code says a property broke and no line says so
+in a form read here, the tool stops: it must learn the form.
 
 The classes, one for each mutant:
   caught      a property failed on some bound; the bound and property are kept
-  ill-formed  TLC could not evaluate it (an error that is no property)
+  ill-formed  TLC could not evaluate it (an error that is no property,
+              with TLC's exit code for that: 75 to 77, or 255)
   unbounded   it passed the state cap with nothing broken
   timeout     a run passed --limit
-  tlc-failed  TLC stopped for its own reason (out of memory, say)
+  tlc-failed  Java or TLC stopped for its own reason: the JVM did not
+              start, memory or stack ran out, a signal, another exit code
   survived    it held on every bound and its graph is not the model's
   equivalent  it held on every bound and its graph is the model's on each
   frame-dead  its line is tagged later; not run
@@ -90,7 +97,10 @@ When no bound catches it, the class is the first of ill-formed, unbounded,
 timeout, tlc-failed that some bound gave. Only a mutant that held on every
 bound gets the graph check. When its distinct state count differs from
 the model's, it survived and no graph is needed. A mutant that does not
-parse stops the tool: the marks were read wrong.
+parse stops the tool: the marks were read wrong. A site whose drop ends
+tlc-failed or timeout is unfinished, not "not a rule": while one is left,
+the last line is FAIL and names it, to be run again with more time or
+memory.
 
 It ends with one line:
   ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %
@@ -178,6 +188,7 @@ LEAD_WORD = re.compile(r'(?:^|\W)(IF|THEN|ELSE|IN)$')
 DEF_ANY = re.compile(r'^(\s*(?:LET\s+)?)([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*==(?!=)')
 UPDATE = re.compile(r"([A-Za-z_]\w*)\s*'\s*(?:=|\\in\b)")
 SIMPLE = re.compile(r'^(?:@|[A-Za-z_]\w*|\d+|"[^"]*")$')
+PLACE = re.compile(r'^line (\d+), col \d+ to line \d+, col \d+ of module (\w+)$')
 ENV_TAG = re.compile(r'^\\\*\s*env\b')
 LATER_TAG = re.compile(r'^\\\*\s*later:\s*(.*\S)')
 
@@ -302,6 +313,18 @@ class Model:
 
     def line_of(self, pos):
         return bisect.bisect_right(self.starts, pos) - 1
+
+    def name_place(self, prop):
+        """A property TLC names by its place in this module, as the
+        definition that holds that place: 'Both (line 9, col 9 to ...)'."""
+        m = PLACE.match(prop)
+        if not m or m.group(2) != self.module:
+            return prop
+        for i in range(min(int(m.group(1)), len(self.ml)) - 1, -1, -1):
+            d = re.match(r'([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*==', self.ml[i])
+            if d:
+                return f'{d.group(1)} ({prop[:prop.index(" of module ")]})'
+        return prop
 
     def read_regions(self):
         out, on = set(), False
@@ -572,43 +595,79 @@ class Model:
 # ---------------------------------------------------------------------------
 
 TIMEOUT = 'MUTANTS-TIMEOUT:'      # put after TLC's output when the limit kills it
-VIOL = re.compile(r'Error: (?:Invariant|Action property) (\S+) is violated')
 DIST = re.compile(r'([\d,]+) states generated, ([\d,]+) distinct states found')
 NOPARSE = re.compile(r'\*\*\*Parse Error\*\*\*|Semantic errors|Fatal errors while parsing|'
                      r'Lexical error|could not be parsed|Parsing or semantic analysis failed')
+# Every line TLC prints when a property breaks (its message table), with the
+# name the tool keeps. A property is named by its name, or by its place:
+# "line 9, col 9 to line 9, col 18 of module M" (a part of a PROPERTY that
+# is a conjunction, or an ASSUME with no name). WHOLE marks the reports that
+# need the whole state graph, which a run that reached its cap did not see.
+BROKE = [
+    (re.compile(r'^Error: Invariant (.+?) is violated(?: by the initial state:|\.)', re.M), '{}', False),
+    (re.compile(r'^Error: Action property (.+?) is violated\.', re.M), '{}', False),
+    (re.compile(r'^Error: Property (.+?) is violated by the initial state:', re.M), '{}', False),
+    (re.compile(r'^Error: Temporal property (.+?) was violated\.', re.M), '{}', True),
+    (re.compile(r'^Error: Temporal properties (.+?) were violated\.', re.M), '{}', True),
+    (re.compile(r'^Error: Temporal properties were violated\.', re.M), 'temporal', True),
+    (re.compile(r'^Error: Deadlock reached\.', re.M), 'deadlock', False),
+    (re.compile(r'^Error: Assumption (.+?) is false\.', re.M), 'ASSUME {}', False),
+    (re.compile(r'^Error: Postcondition (.+?) at .+ is false\.', re.M), 'POSTCONDITION {}', True),
+    (re.compile(r'^Error: The first argument of Assert evaluated to FALSE[^\n]*\n?([^\n]*)', re.M),
+     'Assert {}', False),
+]
+# TLC's exit codes (EC.ExitStatus): a broken property, TLC unable to
+# evaluate the spec, and the spec or cfg not parsed.
+EXIT_BROKE = (10, 11, 12, 13, 14)
+EXIT_EVAL = (75, 76, 77, 255)       # 255: TLC could not evaluate a temporal property, too
+EXIT_PARSE = (150, 151)
+# Java or TLC stopped for its own reasons: the JVM did not start, memory or
+# stack ran out. More memory, more stack or more time may let the run end.
+JVM = re.compile(r'Could not create the Java Virtual Machine|Error occurred during initialization of VM|'
+                 r'Could not reserve enough space|insufficient memory for the Java Runtime|'
+                 r'OutOfMemoryError|Java ran out of memory|Out Of Memory|StackOverflowError')
 
 
-def classify(out, cap=None):
+def classify(out, cap=None, code=None):
     """One TLC run's verdict: caught (with the property), ill-formed,
-    unbounded, holds, timeout, no-parse or tlc-failed; and the TLC line."""
+    unbounded, holds, timeout, no-parse or tlc-failed; and the TLC line.
+    code is TLC's exit code (negative for a signal), None if not known."""
     d = DIST.findall(out)
     distinct = int(d[-1][1].replace(',', '')) if d else None
     steps = len(re.findall(r'^State \d+:', out, re.M))
     lines = [l for l in out.splitlines() if l.strip()]
+    capped = bool(cap) and distinct is not None and distinct >= cap
     if TIMEOUT in out:
         return dict(verdict='timeout', distinct=distinct, line=lines[-1][len(TIMEOUT):].strip())
-    if NOPARSE.search(out):
+    if NOPARSE.search(out) or code in EXIT_PARSE:
         err = [l for l in lines if re.search(r'rror|line \d+', l)][:3]
         return dict(verdict='no-parse', line=' / '.join(err))
-    m = VIOL.search(out)
-    if m:
-        return dict(verdict='caught', prop=m.group(1), depth=steps, line=m.group(0))
-    if 'Error: Deadlock reached' in out:
-        return dict(verdict='caught', prop='deadlock', depth=steps, line='Error: Deadlock reached.')
-    m = re.search(r'Error: Temporal propert(?:y (\S+) was|ies were) violated\.?', out)
-    if m:
-        if cap and distinct is not None and distinct >= cap:
+    hits = [(m.start(), m, name, whole) for rx, name, whole in BROKE for m in [rx.search(out)] if m]
+    if hits:
+        _, m, name, whole = min(hits, key=lambda h: h[0])
+        prop = name.format(*(g.strip() for g in m.groups()))
+        line = one_line(m.group(0), 200)
+        if whole and capped:
             # the cap cut the graph, and a cut can make a false liveness failure
             return dict(verdict='unbounded', distinct=distinct,
-                        line=f'{m.group(0)} (not trusted: the search reached the cap)')
-        return dict(verdict='caught', prop=m.group(1) or 'temporal', depth=steps, line=m.group(0))
-    m = re.search(r'The first argument of Assert evaluated to FALSE[^\n]*\n?([^\n]*)', out)
+                        line=f'{line} (not trusted: the search reached the cap)')
+        return dict(verdict='caught', prop=prop, depth=steps, line=line)
+    if code in EXIT_BROKE:
+        raise SystemExit(f"TLC's exit code {code} says a property broke, but no line of its output "
+                         'says so in a form this tool reads. The tool must learn the form. '
+                         'Its last lines: ' + one_line(' / '.join(lines[-6:]), 400))
+    m = JVM.search(out)
     if m:
-        return dict(verdict='caught', prop='Assert ' + m.group(1).strip(), depth=steps,
-                    line='Assert: ' + m.group(1).strip())
-    if 'OutOfMemoryError' in out:
-        return dict(verdict='tlc-failed', line='java.lang.OutOfMemoryError')
-    if 'Error:' in out:
+        k = next(i for i, l in enumerate(lines) if JVM.search(l))
+        return dict(verdict='tlc-failed', line=one_line(' '.join(lines[k:k + 2]), 200))
+    if code is not None and code < 0:
+        return dict(verdict='tlc-failed', line=f'TLC was stopped by signal {-code}')
+    if 'No error has been found' in out and code in (0, None):
+        line = next((l.strip() for l in lines if DIST.search(l)), '')
+        if capped:
+            return dict(verdict='unbounded', distinct=distinct, line=line)
+        return dict(verdict='holds', distinct=distinct, line=line)
+    if 'Error:' in out and (code is None or code in EXIT_EVAL):
         k = next(i for i, l in enumerate(lines) if 'Error:' in l)
         j = next((i for i in range(k + 1, len(lines))
                   if lines[i].startswith(('Error:', 'State 1'))), len(lines))
@@ -617,12 +676,7 @@ def classify(out, cap=None):
         if e is not None:
             msg = [msg[e][len('The exception was a'):]] + msg[e + 1:]
         return dict(verdict='ill-formed', depth=steps, line=one_line(' '.join(msg), 200))
-    if 'No error has been found' in out:
-        line = next((l.strip() for l in lines if DIST.search(l)), '')
-        if cap and distinct is not None and distinct >= cap:
-            return dict(verdict='unbounded', distinct=distinct, line=line)
-        return dict(verdict='holds', distinct=distinct, line=line)
-    return dict(verdict='tlc-failed', line=one_line(' '.join(lines[-3:]), 200))
+    return dict(verdict='tlc-failed', line=f'exit {code}: ' + one_line(' '.join(lines[-3:]), 200))
 
 
 def blake(data):
@@ -715,7 +769,9 @@ class Tlc:
         if self.version is None:
             m = re.search(r'TLC2 Version (\S+)', out)
             self.version = m.group(1) if m else None
-        r = classify(out, cap)
+        r = classify(out, cap, p.returncode)
+        if r['verdict'] == 'caught':
+            r['prop'] = self.model.name_place(r['prop'])
         r['secs'] = secs
         if dump:
             r['graph'] = read_graph(dot) if r['verdict'] == 'holds' else None
@@ -921,19 +977,32 @@ def go(args, full):
             + (f"rule ({a['by']})" if rec['rule'] else f"not a rule: {a['cls']}") + f" -- {s['text']}")
     save(jpath, data)
     rules = [s for s in sites if s.get('rule')]
+    live = [s for s in sites if s['tag'] == 'live']
+    # A drop that ended tlc-failed or timeout broke no property, but no
+    # property was checked either: the site may still be a rule. Such an
+    # ablation is unfinished, and no ok line is given until it is run again.
+    problems = []
+    unfinished = [s for s in live if s['ablation']['cls'] in ('tlc-failed', 'timeout')]
+    if unfinished:
+        problems.append('ablation unfinished: '
+                        + ', '.join(f"line {s['line']} ({s['ablation']['cls']})" for s in unfinished)
+                        + '; run them again with more time or memory')
+    data['problems'] = problems
     if not full:
         write_md(out, data, model, None)
-        tal = {c: sum(1 for s in sites if s.get('ablation', {}).get('cls') == c and not s['rule'])
+        tal = {c: sum(1 for s in live if s['ablation']['cls'] == c and not s['rule'])
                for c in ('equivalent', 'survived', 'ill-formed', 'unbounded', 'timeout', 'tlc-failed')}
-        live = [s for s in sites if s['tag'] == 'live']
-        line = (f"ok ablate {name}: sites {len(live)}, rules {len(rules)} "
+        line = (f"{'FAIL' if problems else 'ok'} ablate {name}: sites {len(live)}, rules {len(rules)} "
                 f"(guards {sum(1 for s in rules if s['kind'] == 'guard')}, "
                 f"updates {sum(1 for s in rules if s['kind'] == 'update')}); not rules: "
                 + ', '.join(f'{k} {v}' for k, v in tal.items())
                 + f"; env {sum(1 for s in sites if s['tag'] == 'env')}, "
-                f"later {sum(1 for s in sites if s['tag'] == 'later')}")
+                f"later {sum(1 for s in sites if s['tag'] == 'later')}"
+                + ''.join(f'; {x}' for x in problems))
+        data['line'] = line
+        save(jpath, data)
         say(line)
-        return data, line, True
+        return data, line, not problems
     # 3. the mutants of the rules, and the frame-dead lines' mutants
     done_muts = {m['id']: m for m in old.get('mutants', [])}
     muts = []
@@ -963,17 +1032,20 @@ def go(args, full):
     sc = score([(m['cls'], m['kind']) for m in muts])
     sc['rules'] = len(rules)
     data['score'] = sc
-    save(jpath, data)
     write_md(out, data, model, sc)
     d, o = sc['drops'], sc['others']
     say(f"drops: made {d['made']}, frame-dead {d['frame_dead']}, caught {d['caught']} of {d['of']} "
         f"({pct(d['pct'])}); flips and swaps: made {o['made']}, equivalent {o['equivalent']}, "
         f"frame-dead {o['frame_dead']}, caught {o['caught']} of {o['of']} ({pct(o['pct'])})")
-    line = (f"{'ok' if sc['ok'] else 'FAIL'} mutants {name}: rules {sc['rules']}, made {sc['made']}, "
+    ok = sc['ok'] and not problems
+    line = (f"{'ok' if ok else 'FAIL'} mutants {name}: rules {sc['rules']}, made {sc['made']}, "
             f"equivalent {sc['equivalent']}, frame-dead {sc['frame_dead']}, caught {sc['caught']} "
-            f"of {sc['of']} ({pct(sc['pct'])}), bar {BAR} %")
+            f"of {sc['of']} ({pct(sc['pct'])}), bar {BAR} %"
+            + ''.join(f'; {x}' for x in problems))
+    data['line'] = line
+    save(jpath, data)
     say(line)
-    return data, line, sc['ok']
+    return data, line, ok
 
 # ---------------------------------------------------------------------------
 # The table a person reads
@@ -1022,6 +1094,9 @@ def write_md(out, data, model, sc):
              f"broken, is unbounded. Limit: {st['limit']} s a run. TLC workers: {st['workers']}. "
              f"TLC {st.get('tlc')}.")
     L.append('')
+    for x in data.get('problems', []):
+        L.append(f'**FAIL: {cell(x)}.**')
+        L.append('')
     if sc:
         L.append(f"**{'ok' if sc['ok'] else 'FAIL'}: caught {sc['caught']} of {sc['of']} "
                  f"({pct(sc['pct'])}), bar {BAR} %.** Rules {sc['rules']}, made {sc['made']}, "

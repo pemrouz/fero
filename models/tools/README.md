@@ -99,8 +99,18 @@ nothing.
 - It runs on each bound, in the order the `--cfg` flags give.
 - The first bound where a property breaks **catches** it. The later
   bounds are not run. The bound and the property are kept.
-- A broken invariant, action property or temporal property counts. So
-  does an `Assert` that fails, and a deadlock when the cfg checks for one.
+- Every line TLC prints for a broken property counts: an invariant, an
+  action property, a temporal property (one, or several at once), a
+  property broken by a first state, an `Assert` that fails, an `ASSUME`
+  or a `POSTCONDITION` that is false, and a deadlock when the cfg checks
+  for one. TLC names a property by its name, or by its place in the file
+  (`line 62, col 9 to line 62, col 18 of module M`), as it does for each
+  part of a PROPERTY that is a conjunction. The tool keeps a place in the
+  model as the definition that holds it: `Both (line 62, col 9 to line
+  62, col 18)`.
+- TLC's exit code is read too. If it says a property broke but no line
+  says so in a form the tool reads, the tool stops with an error: it must
+  learn the form, and a guess could make a rule "not a rule".
 - Each run has a **state cap**: `--cap` times the model's own distinct
   states on that bound (10 by default). A run that passes it with nothing
   broken is **unbounded**. A temporal property broken in a run that hit
@@ -115,10 +125,10 @@ nothing.
 | class | what it means | in the score |
 |---|---|---|
 | caught | a property broke on some bound | caught |
-| ill-formed | TLC could not evaluate it (an error that is no property, such as an index out of range) | counted, not caught |
+| ill-formed | TLC could not evaluate it: an error that is no property, such as an index out of range, with TLC's exit code for that (75 to 77, or 255) | counted, not caught |
 | unbounded | it passed the state cap with nothing broken | counted, not caught |
 | timeout | a run passed the time limit | counted, not caught |
-| tlc-failed | TLC stopped for its own reason (out of memory, say) | counted, not caught |
+| tlc-failed | Java or TLC stopped for its own reason: the JVM did not start, memory or stack ran out, a signal stopped it, or another exit code | counted, not caught |
 | survived | it held on every bound, and its graph is not the model's | counted, not caught |
 | equivalent | it held on every bound, and its graph is the model's on each | left out |
 | frame-dead | its line is tagged `later`; not run | left out, counted at its slice |
@@ -280,26 +290,40 @@ test showed the mistake.
 
 Each model's reading must repeat these, or say where it differs.
 
-1. A site whose drop is ill-formed, unbounded or times out is **not a
-   rule**: no property failed (DEV-10 (c)). So a guard that only keeps an
-   index in range gets no mutants.
-2. A flip or swap of a rule that is ill-formed, unbounded, times out or
+1. A site whose drop is ill-formed or unbounded is **not a rule**: no
+   property failed (DEV-10 (c)). So a guard that only keeps an index in
+   range gets no mutants.
+2. A site whose drop ended **tlc-failed or timeout is unfinished**, not
+   "not a rule": TLC checked no property, so the site may still be one.
+   While any live site's ablation ends that way, the tool prints no `ok`
+   line. The line starts `FAIL` and names each such line, so the run is
+   made again with more time (`--limit`) or memory (`JAVA_MEM`).
+3. Java's and TLC's own failures are **tlc-failed, never ill-formed**:
+   the JVM not starting, memory or stack running out, a signal, an exit
+   code TLC does not give for a spec it cannot evaluate. A stack overflow
+   is one of them, though an endless recursion in the model makes one
+   too: more stack may let a deep recursion end, and the tool cannot tell
+   the two apart.
+4. A flip or swap of a rule that is ill-formed, unbounded, times out or
    makes TLC fail stays in the denominator, not caught.
-3. Lines tagged `later` are not ablated now. Every mutant they would
+5. Lines tagged `later` are not ablated now. Every mutant they would
    have (drop, flips, swaps) is listed as frame-dead and counts in made
    and in frame-dead. "Rules" counts this slice's rules only.
-4. A mutant runs on each bound until one catches it. An ill-formed,
+6. A mutant runs on each bound until one catches it. An ill-formed,
    unbounded or timeout run on one bound does not stop the later bounds.
-5. Equivalence compares the first states, the states and the steps on
+7. Equivalence compares the first states, the states and the steps on
    every bound. Stuttering steps are left out. Action names are not
    compared. Different distinct counts mean survived, with no graph.
-6. Swaps are made only inside one update's ordered list (a sequence's
+8. Swaps are made only inside one update's ordered list (a sequence's
    appended entries, an EXCEPT's parts). Bullets are never swapped.
-7. A failed `Assert`, a deadlock (when the cfg checks it), an action
-   property and a temporal property all count as caught. A temporal
-   failure in a run that hit the cap counts as unbounded.
-8. A tag covers the sites that start on its line and the comparisons on
+9. A failed `Assert`, a deadlock (when the cfg checks it), an invariant,
+   an action property, a temporal property, a property broken by a first
+   state, a false `ASSUME` and a false `POSTCONDITION` all count as
+   caught, whether TLC names the property or gives its place. A temporal
+   failure or a false `POSTCONDITION` in a run that hit the cap counts as
+   unbounded: both read the whole graph, which the cap cut.
+10. A tag covers the sites that start on its line and the comparisons on
    it. Comparisons outside any site, and `IF` conditions not written as
    bullets, are not mutated; they are listed as notes.
-9. The cap is per bound: the factor times the model's own distinct
+11. The cap is per bound: the factor times the model's own distinct
    states there, with one worker so the cut is fixed.
