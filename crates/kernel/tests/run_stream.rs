@@ -1105,6 +1105,7 @@ mod cp11 {
             within("row 3 oldest, names moved", n, oldest.names_moved, 1, n);
             within("row 3 oldest, moved", n, oldest.moved, 1, n);
             assert!(oldest.names_moved >= n, "row 3 at {n}: the names moved are counted");
+            assert!(oldest.moved >= n, "row 3 oldest at {n}: the runs moved down are counted");
         }
     }
 }
