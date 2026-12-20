@@ -11,7 +11,7 @@ import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.t
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk } from './script.ts'
+import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -281,6 +281,49 @@ test('off the line, a new leader of the copy\'s group ends its wait at once: a c
     s.tick(1)
     assert.deepEqual(went(), [[slotOfAsk(b!.ask), 1, 'c'], [slotOfAsk(a!.ask), 1, 'c']])
   }
+})
+
+test('off the line, a waiting copy of group 1 goes at once when group 1\'s leader changes, and not when group 0\'s does (2.4)', async () => {
+  const { s, f } = await manual()
+  f.set([keyIn(1)], 1)
+  f.set([keyIn(0)], 2)
+  await settle()
+  const writes = s.kind('write')
+  const one = writes.find((g) => groupOfSlot(slotOfAsk(g.ask)) === 1)
+  const zero = writes.find((g) => groupOfSlot(slotOfAsk(g.ask)) === 0)
+  const slotOne = slotOfAsk(one!.ask)
+  await answer(s, one!, { code: 142, retryAfter: 0 })
+  const n = s.got.length
+  // A moved of group 0 names c: the copy of group 1 does not go, the moved copy does.
+  await answer(s, zero!, { code: 141, where: 'c', retryAfter: 0 })
+  assert.deepEqual(s.got.slice(n).map((g) => slotOfAsk(g.ask)), [slotOfAsk(zero!.ask)], 'only group 0\'s copy went')
+  // A moved of group 1 names c: the waiting copy goes at once, to c.
+  f.set([keyIn(1, 1)], 3)
+  await settle()
+  const third = s.last()
+  const m = s.got.length
+  await answer(s, third, { code: 141, where: 'c', retryAfter: 0 })
+  const went = s.got.slice(m).map((g) => [slotOfAsk(g.ask), g.ask.copy, g.address])
+  assert.ok(went.some((x) => x[0] === slotOne && x[1] === 1 && x[2] === 'c'), 'the waiting copy of group 1 went at once, to c')
+})
+
+test('off the line, a new leader of one resource does not end the wait of another\'s copy (2.4)', async () => {
+  const { s, f } = await manual()
+  const other = await opened(s, 'other')
+  s.auto.writes = false
+  f.set([keyIn(0)], 1)
+  other.set([keyIn(0)], 1)
+  await settle()
+  const writes = s.kind('write')
+  const mine = writes.find((g) => g.ask.resource[0] === 0x5e)
+  const theirs = writes.find((g) => g.ask.resource[0] !== 0x5e)
+  await answer(s, mine!, { code: 142, retryAfter: 0 })
+  const n = s.got.length
+  await answer(s, theirs!, { code: 141, where: 'c', retryAfter: 0 })
+  const went = s.got.slice(n).map((g) => [g.ask.resource[0], g.ask.copy, g.address])
+  assert.deepEqual(went, [[theirs!.ask.resource[0], 1, 'c']], 'the other resource\'s moved copy went; this one\'s waits')
+  s.tick(NOT_NOW_MS)
+  assert.ok(s.got.slice(n).some((g) => g.ask.resource[0] === 0x5e && g.ask.copy === 1), 'and goes at 50 ms')
 })
 
 test('off the line, a root call refused no-leader with a retry after of 0 waits 50 ms (2.4)', async () => {

@@ -1962,3 +1962,35 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   await settle()
   assert.deepEqual(p.value, { n: 3 }, 'it follows the whole')
 })
+
+// ---- waits(): what holds a live process (SHELL 2.12, "A client started before its servers") ----
+
+test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
+  {
+    const { s, f } = await start()
+    assert.equal(s.client.waits(), false, 'idle: nothing waits')
+    s.auto.subs = false
+    const g = f.data[K].get()
+    await settle()
+    assert.equal(s.client.waits(), true, 'a get() with no answer holds')
+    s.answer(subOf(s, ONE_READ, K))
+    await go(s)
+    assert.equal(await g, undefined, 'no row')
+    assert.equal(s.client.waits(), false, 'answered: it lets go')
+  }
+  {
+    const { s, f } = await start()
+    const h = f.data.connect()
+    await h.ready
+    s.auto.deltas = false
+    const w = f.set([K], { n: 1 })
+    await settle()
+    assert.ok(s.kind('write').at(-1)!.answered, 'its done came')
+    assert.equal(await settled(w), false, 'it waits for the selection')
+    assert.equal(s.client.waits(), true, 'a done parked for a selection holds')
+    s.deltaOf(whole(s, 0), [s.book().batches.at(-1)!])
+    await go(s)
+    await w
+    assert.equal(s.client.waits(), false, 'resolved: it lets go')
+  }
+})

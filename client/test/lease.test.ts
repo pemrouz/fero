@@ -298,3 +298,17 @@ test('the lease is off on the line and when asked (2.19 picks 8, 13): no write t
   s.tick(5_000)
   assert.equal(leaseAsks(s).length, 0)
 })
+
+test('waits(): an idle client with a lease renew in flight holds nothing (SHELL 2.12, "A client started before its servers")', async () => {
+  const s = new Script({ lease: true, sessionMs: 3_000 })
+  assert.equal(s.client.waits(), false, 'no resource, no wait')
+  const f = await opened(s)
+  assert.equal(s.client.waits(), false, 'open and registered: idle')
+  s.auto.writes = false
+  s.tick(1_000)
+  const renew = leaseAsks(s).at(-1) as Got
+  assert.equal(leaseAsks(s).length, 2, 'a renew went')
+  assert.equal(renew.answered, false, 'and is in flight')
+  assert.equal(s.client.waits(), false, 'an idle client with a renew in flight holds nothing')
+  void f
+})
