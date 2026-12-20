@@ -482,6 +482,9 @@ Rough == \E m \in M : Crash(m) \/ Restart(m) \/ StartLate(m) \/ Cut(m)
 
 Next == Calm \/ Rough
 Spec == Init /\ [][Next]_vars
+\* For the settle check: a calm step that can run, and changes something,
+\* is taken in the end.  Faults and moves are not fair: they may never come.
+FairSpec == Spec /\ WF_vars(Calm)
 
 ----------------------------------------------------------------------------
 (* Properties *)
@@ -554,6 +557,11 @@ TableAt == DirUp => /\ en = {m \in M : Up(m) /\ disk[m].k = "id"}
 \* NoStuck: with every machine up, a state at rest is done.
 NoStuckAt == AllUp => Done
 Rest == Quiet => GrowThreeAt /\ SpreadAt /\ TableAt /\ NoStuckAt
+
+\* Settles: every fair run comes to rest and stays there.  It fails when
+\* calm steps loop, or when a calm step stays able to run but changes
+\* nothing, so that the rest properties above would never be read.
+Settles == <>[]Quiet
 
 \* The churn bound: few config changes with no outside event.
 NoChurn == chg <= MaxChg

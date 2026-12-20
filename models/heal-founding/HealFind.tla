@@ -355,6 +355,9 @@ Rough ==
 
 Next == Calm \/ Rough
 Spec == Init /\ [][Next]_vars
+\* For the settle check: a calm step that can run, and changes something,
+\* is taken in the end.  Faults and moves are not fair: they may never come.
+FairSpec == Spec /\ WF_vars(Calm)
 
 ----------------------------------------------------------------------------
 (* Properties *)
@@ -390,6 +393,11 @@ TableAt == \A d \in Dirs : DirUp(d) => /\ er[d] = LiveCopies
 \* copy and knows the members.
 NoStuckAt == (AllUp /\ LiveCopies # {}) => (clink # 0 /\ Live(clink) /\ cknown = Members)
 Rest == Quiet => FindsAt /\ TableAt /\ NoStuckAt
+
+\* Settles: every fair run comes to rest and stays there.  It fails when
+\* calm steps loop, or when a calm step stays able to run but changes
+\* nothing, so that the rest properties above would never be read.
+Settles == <>[]Quiet
 
 \* Reach checks: each says a goal is never reached; TLC must find it violated.
 NotFound == ~(clink # 0 /\ Live(clink))
