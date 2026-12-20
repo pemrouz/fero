@@ -636,3 +636,28 @@ REJECTED: keeping the test package's names, and the other naming styles offered 
 
 Consequences:
 - server/index.ts, the first example, `tools/pack.mjs`'s list of names an install must give, the tests that start a live process, and the pages that name them (SHELL 2.12, 7.3 item 18; CLAUDE.md; STATUS) change to the new names. No byte, rule, budget or bar changes. The other rows of card 0019 stay open.
+
+## V5-61 — Slice 1's end: names, rule texts, what stays, bars not met, two promises (2026-12-20; card 0019; the owner's answer, the recommended option on each question)
+
+Context: card 0019 put five groups of points that are the owner's under V5-40 and due before slice 1 ends. One row, the names a live process starts by, was answered first as V5-60 and is built; the owner then took the recommended answers on the card. V5-60 stands for its row.
+
+Decision:
+1. **Words users meet** (question 1, A):
+   - A start that fails on the system (a dir that does not exist) is refused `config` (SHELL 7.3 item 17).
+   - A hand-in's reason with no `ANSWER` field stays as built: a text, else an empty text (server/DESIGN 7.2).
+   - `LEFT_OUT` keeps the strict reading (kernel 7.3 item 6; V5-50 and V5-51's revisit at slice 1's end is closed by it): `slot-table.3` stays unmet for a resend's and a deriver-stream ask's refusal.
+   - `write-surface.3`'s text says the bound on a number step, 2^53, refused where a write is issued (kernel 7.3 item 13).
+   - The client's `sessionMs` option is no user's: it leaves the client's options (SHELL 7.2).
+   - A server that stops on a named refusal exits with status 1, and its name and number go on the error stream (SHELL 7.3 item 19).
+   - `__proto__` where a write is issued stays as built: the client refuses it `invalid-key` with the other inherited names; the kernel's `bad-key` is what a client that does not check meets (kernel 7.2).
+2. **Rule texts follow the code** (question 2, A): `links.8` says the route reads each kept ask's fields once and the tape reads each `APPEND` frame again to name its rows (SHELL 7.3 item 13); `dir-lease.16` and `.17` take the page's proposed text (item 9); `subscribe.14` and `.16` are restated for a whole link, with a partition's reading beside them (client 7.3 item 7); `fold-all.6` allows identity within one fold and a field link's last value (client 7.3 item 8); the paused holder is taken as it is, a known gap of up to one touch period (SHELL 7.3 item 14); the map prints the scan's counts and a ledger record may hold its sites (SHELL 6, "The map"; spec/README).
+3. **What stays past slice 1** (question 3, A): the kernel's wait past the set number of notices is the one allowed stand-in, kept as a page line, not a ledger record, until `row-store.8` in slice 2; `#sessions` opened by the shell's start is allowed until the founding slice (`system-resources.1`); the stream table's `start` is keyed, as the key index already is (kernel 7.2; SHAPES question 5).
+4. **Bars not met** (question 4, A): the client sites' bar stays 39, closed by a seeded catch inside its frame, and T4's gate waits for it; RC1's third bar becomes a bar on the bytes that grow with values, with the ratio recorded (RECORDER 7.3 item 2, option B).
+5. **Two promises** (question 5): NOTES J is no promise: the client page says a client reads nothing into the order of several answers to one session in one step. Calls at once: no bound; option D now (read a partition's name only when the ask's stream runs a call) and option B (a counted pin on what the running calls' list costs) (kernel 7.3 item 17).
+
+REJECTED: question 1, B (row by row); question 2, B (keep every text and change the code); question 3, B (close all three before slice 1 ends); question 4, B (accept the first as a known miss, RC1's option A); question 5, a promise of answer order, and options A (a bound on calls), C (find running calls by their stream) and E (leave it).
+
+Consequences:
+- Rule texts change in the ledger for `links.8`, `dir-lease.16`, `dir-lease.17`, `subscribe.14`, `subscribe.16`, `fold-all.6` and `write-surface.3`, each written on its page first. No budget moves: no record is added.
+- Code: `config` for a start that fails on the system; exit status 1 for named stops; `sessionMs` out of the client; the stream table's start keyed (PK1 and PK2 read again); the call list's cut and its counted pin; the map's counts.
+- Bars: the client sites' 39 stays and is owed; RC1's third bar's text changes, no number loosens.
