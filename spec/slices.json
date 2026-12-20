@@ -153,7 +153,8 @@
    "PERF-09's 2 million writes a second per writer",
    "fan-out over WebSocket at least 0.7 times TCP's (no bar id yet)",
    "the browser client's size (no bar id yet)",
-   "OPS-08: writes a second, waiting writes, lag, memory and clients per copy read as numbers from f.cluster.value (an API test); fero ls reads the same numbers in slice 7"
+   "OPS-08: writes a second, waiting writes, lag, memory and clients per copy read as numbers from f.cluster.value (an API test); fero ls reads the same numbers in slice 7",
+   "OPS-04, its recordings half (V5-65, question 1): a tool that opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run or any one call, built from the recorder, the replay and the viewer; it reads tapes and journals and adds no rule"
   ],
   "data5": [
    "data-contract",
@@ -244,7 +245,8 @@
    "every earlier pin again with TLS on",
    "OPS-06 and OPS-10 (a reading: BUILD names the door and the hostile-client tests, not the ids)",
    "OPS-11(a) to (c): metrics per resource and group in Prometheus and OpenTelemetry form, with the commit split into queue wait, fsync, round trip and apply and refusals counted by reason, and per tenant where a process holds several projects (NOTES D); the attempt id and a W3C trace context on every ask, shown in the debugger (an ask field, SHAPES 7.5); a slow-op log. Read as interfaces, as health is (NOTES 24)",
-   "OPS-14: a read of another project's data through every API and the wire is refused, with the hostile-client tests (links.2, dir-lease.19); keys at rest and a disk and fsync budget per project apply only where a process holds several projects, which waits on the owner's NOTES D"
+   "OPS-14: a read of another project's data through every API and the wire is refused, with the hostile-client tests (links.2, dir-lease.19); keys at rest and a disk and fsync budget per project apply only where a process holds several projects, which waits on the owner's NOTES D",
+   "OPS-04, its live half (V5-65, question 1): a read-only attach to a live cluster through the door, with a token and OPS-11(b)'s trace context; its rules (who may attach, what it reads, that it changes nothing, a bound on its cost) are written at this slice's page, about 4 to 8, with slice 7's budget raised to at most 30 then"
   ],
   "data5": [],
   "owner_sees": "One table: fero beside each rival, on the same machine, by the rival's own tool.",
