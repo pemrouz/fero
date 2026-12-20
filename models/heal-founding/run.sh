@@ -43,8 +43,8 @@ fi
 if [ "${1:-}" = "mutants-home" ]; then
   export TLA_JAR JAVA_MEM="${JAVA_MEM:--Xmx2g}"
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFound.tla" --name HealFound-home \
-    --cfg "$HERE/home-picks.cfg" --cfg "$HERE/home-hint1.cfg" --cfg "$HERE/home-crash.cfg" \
-    --cfg "$HERE/home-small.cfg" --cfg "$HERE/home-join.cfg" \
+    --cfg "$HERE/home-hint1.cfg" --cfg "$HERE/home-crash.cfg" --cfg "$HERE/home-small.cfg" \
+    --cfg "$HERE/home-join.cfg" --cfg "$HERE/home-picks.cfg" \
     --out "$HERE/results/fourth-reading/mutants-home" --limit 1800 ${RESUME:+--resume}
   exit $?
 fi
