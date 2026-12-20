@@ -1,0 +1,745 @@
+[
+ {
+  "at": "steady",
+  "t": 21414,
+  "client": {
+   "state": "writing",
+   "pid": 3283,
+   "made": 389,
+   "done": 389,
+   "calls": 78,
+   "callsOk": 78,
+   "allTo": 389,
+   "total": "1940 from 389",
+   "refused": {},
+   "callRefused": {},
+   "worst": {
+    "k": 100,
+    "ms": 28,
+    "at": 6802
+   },
+   "wP50": 2,
+   "wP99": 17,
+   "cP50": 3,
+   "cP99": 42
+  }
+ },
+ {
+  "at": "killed",
+  "victim": 2,
+  "killedAt": 21419,
+  "t": 25603,
+  "client": {
+   "state": "writing",
+   "pid": 3283,
+   "made": 474,
+   "done": 473,
+   "calls": 95,
+   "callsOk": 95,
+   "allTo": 473,
+   "total": "2360 from 473",
+   "refused": {},
+   "callRefused": {},
+   "worst": {
+    "k": 395,
+    "ms": 417,
+    "at": 21980
+   },
+   "wP50": 2,
+   "wP99": 207,
+   "cP50": 3,
+   "cP99": 210
+  },
+  "timeline": [
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "totals/1: led by server 1 (term 2)"
+   },
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "totals/0: led by server 3 (term 2)"
+   },
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "orders/0: led by server 1 (term 2)"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "totals/1: no leader"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "totals/0: no leader"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "orders/0: no leader"
+   },
+   {
+    "t": 21417,
+    "kind": "bad",
+    "text": "server 2 killed with SIGKILL, as a crash"
+   },
+   {
+    "t": 1759,
+    "kind": "good",
+    "text": "client 1 linked and writing: an order every 50 ms, a call every 250 ms"
+   },
+   {
+    "t": 1503,
+    "kind": "info",
+    "text": "orders/1: led by server 1 (term 1)"
+   },
+   {
+    "t": 1253,
+    "kind": "info",
+    "text": "totals/1: led by server 2 (term 1)"
+   },
+   {
+    "t": 1253,
+    "kind": "info",
+    "text": "totals/0: led by server 2 (term 1)"
+   },
+   {
+    "t": 1252,
+    "kind": "info",
+    "text": "orders/0: led by server 2 (term 1)"
+   },
+   {
+    "t": 345,
+    "kind": "good",
+    "text": "server 3 up in 0.0 s"
+   },
+   {
+    "t": 338,
+    "kind": "good",
+    "text": "server 1 up in 0.0 s"
+   },
+   {
+    "t": 338,
+    "kind": "good",
+    "text": "server 2 up in 0.0 s"
+   },
+   {
+    "t": 20,
+    "kind": "info",
+    "text": "server 3 started"
+   },
+   {
+    "t": 15,
+    "kind": "info",
+    "text": "server 2 started"
+   },
+   {
+    "t": 10,
+    "kind": "info",
+    "text": "server 1 started"
+   }
+  ]
+ },
+ {
+  "at": "recovered",
+  "startedAt": 31611,
+  "series": [
+   {
+    "t": 1,
+    "w": 4,
+    "c": 0,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 2,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 8
+   },
+   {
+    "t": 3,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 4,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 5,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 2
+   },
+   {
+    "t": 6,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 28
+   },
+   {
+    "t": 7,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 8,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 2
+   },
+   {
+    "t": 9,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 2
+   },
+   {
+    "t": 10,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 11,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 12,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 13,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 2
+   },
+   {
+    "t": 14,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 15,
+    "w": 19,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 16,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 17,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 2
+   },
+   {
+    "t": 18,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 19,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 20,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 21,
+    "w": 17,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 417
+   },
+   {
+    "t": 22,
+    "w": 23,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 408
+   },
+   {
+    "t": 23,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 24,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 6
+   },
+   {
+    "t": 25,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 26,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 27,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 28,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 29,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 30,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 31,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 8
+   },
+   {
+    "t": 32,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 5
+   },
+   {
+    "t": 33,
+    "w": 19,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   },
+   {
+    "t": 34,
+    "w": 20,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 4
+   },
+   {
+    "t": 35,
+    "w": 17,
+    "c": 4,
+    "wr": 0,
+    "cr": 0,
+    "wMax": 3
+   }
+  ],
+  "t": 35807,
+  "client": {
+   "state": "writing",
+   "pid": 3283,
+   "made": 678,
+   "done": 678,
+   "calls": 136,
+   "callsOk": 136,
+   "allTo": 678,
+   "total": "3384 from 678",
+   "refused": {},
+   "callRefused": {},
+   "worst": {
+    "k": 395,
+    "ms": 417,
+    "at": 21980
+   },
+   "wP50": 2,
+   "wP99": 207,
+   "cP50": 3,
+   "cP99": 42
+  },
+  "servers": [
+   {
+    "n": 1,
+    "state": "up",
+    "upMs": 7,
+    "total": "3375 from 675",
+    "disk": 139296768,
+    "cpu": 27.1,
+    "rss": 146837504
+   },
+   {
+    "n": 2,
+    "state": "up",
+    "upMs": 147,
+    "total": "3380 from 677",
+    "disk": 270495744,
+    "cpu": 24,
+    "rss": 131534848
+   },
+   {
+    "n": 3,
+    "state": "up",
+    "upMs": 5,
+    "total": "3375 from 675",
+    "disk": 138117120,
+    "cpu": 24.5,
+    "rss": 138338304
+   }
+  ],
+  "timeline": [
+   {
+    "t": 32530,
+    "kind": "good",
+    "text": "server 2 caught up, 0.9 s after it was started again; total 3060 from 612"
+   },
+   {
+    "t": 31993,
+    "kind": "good",
+    "text": "server 2 up in 0.1 s"
+   },
+   {
+    "t": 31609,
+    "kind": "info",
+    "text": "server 2 started again on its dir"
+   },
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "totals/1: led by server 1 (term 2)"
+   },
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "totals/0: led by server 3 (term 2)"
+   },
+   {
+    "t": 22271,
+    "kind": "info",
+    "text": "orders/0: led by server 1 (term 2)"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "totals/1: no leader"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "totals/0: no leader"
+   },
+   {
+    "t": 21520,
+    "kind": "bad",
+    "text": "orders/0: no leader"
+   },
+   {
+    "t": 21417,
+    "kind": "bad",
+    "text": "server 2 killed with SIGKILL, as a crash"
+   },
+   {
+    "t": 1759,
+    "kind": "good",
+    "text": "client 1 linked and writing: an order every 50 ms, a call every 250 ms"
+   },
+   {
+    "t": 1503,
+    "kind": "info",
+    "text": "orders/1: led by server 1 (term 1)"
+   },
+   {
+    "t": 1253,
+    "kind": "info",
+    "text": "totals/1: led by server 2 (term 1)"
+   },
+   {
+    "t": 1253,
+    "kind": "info",
+    "text": "totals/0: led by server 2 (term 1)"
+   },
+   {
+    "t": 1252,
+    "kind": "info",
+    "text": "orders/0: led by server 2 (term 1)"
+   },
+   {
+    "t": 345,
+    "kind": "good",
+    "text": "server 3 up in 0.0 s"
+   },
+   {
+    "t": 338,
+    "kind": "good",
+    "text": "server 1 up in 0.0 s"
+   },
+   {
+    "t": 338,
+    "kind": "good",
+    "text": "server 2 up in 0.0 s"
+   },
+   {
+    "t": 20,
+    "kind": "info",
+    "text": "server 3 started"
+   },
+   {
+    "t": 15,
+    "kind": "info",
+    "text": "server 2 started"
+   },
+   {
+    "t": 10,
+    "kind": "info",
+    "text": "server 1 started"
+   }
+  ]
+ },
+ {
+  "at": "recordings",
+  "replay": {
+   "state": "ready",
+   "at": 39348,
+   "copyAt": 35862,
+   "took": 3486,
+   "said": "ok trace: 3 servers, 4 lives, 0 gaps",
+   "lives": [
+    {
+     "s": 1,
+     "l": 1,
+     "tape": 5261473,
+     "gap": null,
+     "first": 24,
+     "last": 35272,
+     "ran": {
+      "life": 1,
+      "startedAt": 10,
+      "upAt": 338,
+      "endedAt": null,
+      "end": null
+     }
+    },
+    {
+     "s": 2,
+     "l": 1,
+     "tape": 1837767,
+     "gap": null,
+     "first": 21,
+     "last": 21044,
+     "ran": {
+      "life": 1,
+      "startedAt": 15,
+      "upAt": 338,
+      "endedAt": 21425,
+      "end": "SIGKILL"
+     }
+    },
+    {
+     "s": 2,
+     "l": 2,
+     "tape": 328586,
+     "gap": null,
+     "first": 31710,
+     "last": 35572,
+     "ran": {
+      "life": 2,
+      "startedAt": 31609,
+      "upAt": 31993,
+      "endedAt": null,
+      "end": null
+     }
+    },
+    {
+     "s": 3,
+     "l": 1,
+     "tape": 4083891,
+     "gap": null,
+     "first": 27,
+     "last": 35545,
+     "ran": {
+      "life": 1,
+      "startedAt": 20,
+      "upAt": 345,
+      "endedAt": null,
+      "end": null
+     }
+    }
+   ],
+   "gaps": [],
+   "count": 4359
+  },
+  "writes": 4359
+ },
+ {
+  "at": "followed",
+  "write": {
+   "i": 544,
+   "who": "server 1 life 1 link 3",
+   "label": "server 1 life 1 link 3's write 208, to orders",
+   "key": "30bbd61631422377/1628/1",
+   "slot": 1628,
+   "number": "1",
+   "t": 20930
+  },
+  "hops": [
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "the ask arrives on link 3 (a client's): ask 247, copy 0, input 30956",
+    "pos": "-"
+   },
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "judged and sealed in a batch of group 0, committed at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "on the leader's disk: appended at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 0 life 1",
+    "what": "committed: a commit fact at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 0 life 1",
+    "what": "folded: applied at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "committed: a commit fact at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "folded: applied at index 283 (and 1 more times in later lives)",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 2 life 1",
+    "what": "committed: a commit fact at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 2 life 1",
+    "what": "folded: applied at index 283",
+    "pos": "1628:1"
+   },
+   {
+    "t": 20930,
+    "who": "server 1 life 1",
+    "what": "the answer: an ANSWER on link 3 to ask 247, code 0",
+    "pos": "1628:1"
+   },
+   {
+    "t": null,
+    "who": "-",
+    "what": "the second client: no client link but the writer's has a SUB of the resource on the slot",
+    "pos": "-"
+   }
+  ]
+ }
+]
