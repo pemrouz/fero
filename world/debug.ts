@@ -386,10 +386,12 @@ export const show = (o: Opened, log: Log, e: Entry): string[] => {
   for (const g of tr.gaps) head.push(`gap: ${g}`)
   return [...head, ...steps(tr, path).map((h) => {
     const t = h.t === null ? '     -' : String(h.t).padStart(6)
-    const note = h.cause !== undefined && h.t !== null && h.t < h.cause.t ? `  (this clock reads ${h.cause.t - h.t} ms before its cause's on server ${h.cause.s})` : ''
-    return `${t} ms  ${h.who.padEnd(18)}  ${h.what}  ${h.pos}${note}`
+    return `${t} ms  ${h.who.padEnd(18)}  ${h.what}  ${h.pos}${noteOf(h)}`
   })]
 }
+
+/** Section 3's clock note: where a hop's own clock reads earlier than its cause's on another server. */
+export const noteOf = (h: Step): string => (h.cause !== undefined && h.t !== null && h.t < h.cause.t ? `  (this clock reads ${h.cause.t - h.t} ms before its cause's on server ${h.cause.s})` : '')
 
 /** Each server life replayed (spec/DEBUGGER.md 6): a line a life, and the counts. */
 export const replayRun = (o: Opened): { lines: string[], lives: number, same: number } => {

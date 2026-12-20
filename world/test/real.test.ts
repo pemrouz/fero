@@ -112,7 +112,7 @@ test('TEST-08 on a real run: every write answered done is found once and in time
     if (!isDone(tr, follow(tr, w))) continue
     const at = log.entries.filter((e) => e.id === w.id)
     assert.equal(at.length, 1, `${w.label}: listed once`)
-    assert.match((at[0] as Entry).outcome, /^done/, `${w.label}'s outcome`)
+    assert.equal((at[0] as Entry).outcome, 'done', `${w.label}'s outcome`)
   }
 
   // The lines: no call, no history line, no callback, no deriver; the DELTA leaving.

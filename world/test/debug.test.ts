@@ -6,13 +6,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
-import { type Trace, follow, isDone } from '../view.ts'
-import { type Entry, type Log, type Opened, Stepper, find, fromTrace, logOf, lostOf, noCalls, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
+import { type Trace, ZERO, follow, isDone } from '../view.ts'
+import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
+import { versionText } from '../../client/src/codec/version.ts'
 import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
@@ -62,6 +63,18 @@ test('every write the viewer counts done is in the log once, at its position, wi
     for (const e of log.entries.slice(0, log.logged)) assert.ok(o.tr.applies.has(`${e.resource}:${e.group}/${e.index}`), `base ${seed}: ${e.n} is applied`)
     const ids = log.entries.filter((e) => e.id !== null).map((e) => e.id)
     assert.equal(new Set(ids).size, ids.length, `base ${seed}: no write twice`)
+    // Every write the trace holds is listed: each one the viewer names, and each id a copy arrived with.
+    const listed = new Set(ids)
+    for (const id of o.tr.arrivals.keys()) if (id.split('/')[0] !== ZERO) assert.ok(listed.has(id), `base ${seed}: ${id} listed`)
+    // Section 2's order: resources by name, then group, index and place in the batch.
+    const order = (e: Entry): [string, string, number, number, number] => [e.name, e.resource, e.group ?? 0, e.index ?? 0, e.k ?? 0]
+    for (let k = 1; k < log.logged; k++) {
+      const a = order(log.entries[k - 1] as Entry), b = order(log.entries[k] as Entry)
+      const c = a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] - b[2] || a[3] - b[3] || a[4] - b[4]
+      assert.ok(c < 0, `base ${seed}: line ${k} before line ${k + 1}`)
+    }
+    // A world reads one clock: no clock note shows (section 3, reasoned).
+    for (const e of log.entries) assert.ok(!show(o, log, e).some((x) => x.includes('before its cause')), `base ${seed}: ${e.n}'s clock note`)
     for (const w of o.tr.writes()) {
       const path = follow(o.tr, w)
       const at = linesOf(log, w.id)
@@ -73,7 +86,11 @@ test('every write the viewer counts done is in the log once, at its position, wi
       const p = path.placed[0]
       assert.ok(p !== undefined && e.n <= log.logged, `base ${seed}: ${w.label} in the log`)
       assert.equal(`${e.resource}:${e.group}/${e.index} ${e.slot}:${e.seq}`, `${p.group}/${p.index} ${p.slot}:${p.seq}`, `base ${seed}: ${w.label}'s place`)
-      assert.match(e.outcome, /^done/, `base ${seed}: ${w.label}'s outcome`)
+      assert.equal(e.outcome, 'done', `base ${seed}: ${w.label}'s outcome`)
+      // The version a user reads: the placed record's, and the answer's.
+      const v = path.answers[0]?.version
+      assert.equal(e.version, versionText(0, p.seq), `base ${seed}: ${w.label}'s version`)
+      assert.equal(v === null || v === undefined ? null : versionText(v.epoch, v.seq), e.version, `base ${seed}: ${w.label}'s answer's version`)
     }
   }
   // What it must show, so it cannot pass by reading nothing: client writes and own writes done.
@@ -87,6 +104,18 @@ test('a write\'s hops come by identity and cause: steps in order, and one life\'
     const path = follow(o.tr, w)
     if (!isDone(o.tr, path)) continue
     const hs = steps(o.tr, path)
+    // Step 1: each forward after the direct copy of its copy number. Step 4: the sealing server's
+    // commit and fold first, then the other servers' by number.
+    for (const [k, h] of hs.entries()) {
+      const f = path.arrivals.find((x) => h.step === 1 && h.at !== null && x.via === 'member' && x.s === h.at.s && x.l === h.at.l && x.n === h.at.n)
+      if (f === undefined) continue
+      const d = hs.findIndex((x) => x.step === 1 && x.at !== null && path.arrivals.some((y) => y.via !== 'member' && y.copy === f.copy && y.s === x.at?.s && y.l === x.at.l && y.n === x.at.n))
+      if (d >= 0) assert.ok(d < k, `${w.label}: a forward before its copy`)
+    }
+    const p = path.placed[0]
+    const seal = p === undefined ? undefined : path.seals.find((b) => b.key === p.key)
+    const servers = [...new Set(hs.filter((h) => h.step === 4 && h.at !== null).map((h) => h.at?.s))]
+    if (seal !== undefined) assert.deepEqual(servers, [seal.s, ...servers.filter((x) => x !== seal.s).sort((x, y) => (x ?? 0) - (y ?? 0))], `${w.label}: the copies' order`)
     for (let k = 1; k < hs.length; k++) {
       const a = hs[k - 1], b = hs[k]
       assert.ok(a !== undefined && b !== undefined && a.step <= b.step, `${w.label}: step ${a?.step} before ${b?.step}`)
@@ -172,6 +201,12 @@ test('search, and the refs that name a line', async () => {
   assert.ok(e !== undefined)
   for (const word of [e.key, `v${e.version}`, `${e.slot}:${e.seq}`, e.attempt, `${e.name}/${e.group}:${e.index}`]) assert.ok(search(log, [word]).includes(e), word)
   assert.deepEqual(search(log, ['no-such-key-anywhere']), [])
+  // Each form names only its own lines: no key on this seed holds a colon or a version's text.
+  assert.ok(!log.entries.some((x) => x.key.includes(':')))
+  assert.deepEqual(search(log, [`${e.slot}:${e.seq}`]), log.entries.filter((x) => x.slot === e.slot && x.seq === e.seq))
+  assert.deepEqual(search(log, [`v${e.version}`]), log.entries.filter((x) => x.version === e.version))
+  assert.deepEqual(search(log, [e.attempt]), log.entries.filter((x) => x.attempt === e.attempt || x.key.includes(e.attempt)))
+  assert.deepEqual(search(log, [e.key, `v${e.version}`]), log.entries.filter((x) => x.key.includes(e.key) && x.version === e.version))
   assert.equal(find(log, `#${e.n}`), e)
   assert.equal(find(log, `${e.name}/${e.group}:${e.index}.${e.k}`), e)
   assert.equal(find(log, `${e.name}@${e.slot}:${e.seq}`), e)
@@ -190,6 +225,10 @@ test('stepping: n, n, p, /<key> and q, from a pipe as from a person', async (t) 
   const key = (log.entries[4] as Entry).key
   const want = log.entries.slice(2).find((x) => x.key.toLowerCase().includes(key.toLowerCase())) as Entry
   assert.equal(head(st.command(`/${key}`)), `#${want.n}`)
+  // From the last line, a search wraps to the top.
+  st.at = log.entries.length - 1
+  const top = (log.entries[0] as Entry).key
+  assert.equal(head(st.command(`/${top}`)), `#${(log.entries.find((x) => x.key.toLowerCase().includes(top.toLowerCase())) as Entry).n}`)
   assert.equal(st.command('q'), null)
   // The command on a kept trace, its commands on its input.
   const { trace, line } = await seedTrace('base', 1)
@@ -201,11 +240,30 @@ test('stepping: n, n, p, /<key> and q, from a pipe as from a person', async (t) 
   assert.deepEqual(heads, ['#1', '#2', '#3', '#2'])
 })
 
-test('replay: each life of seed 1 the same', async () => {
+test('replay: each life of seed 1 the same; a digest changed on one tape differs there, and the command fails', async (t) => {
   const r = replayRun(await opened('base', 1))
   assert.ok(r.lives >= 3)
   assert.equal(r.same, r.lives, r.lines.join('\n'))
   for (const l of r.lines) assert.match(l, /^server \d+ life \d+: same \(\d+ inputs\)$/)
+  // One byte of server 0 life 1's last digest changed: that life differs by its effects, the rest are the same.
+  const { trace, line } = await seedTrace('base', 1)
+  const bad = trace.map((x) => ({ ...x, tapes: [...x.tapes] })) as SeedTrace
+  bad.run = trace.run
+  bad.history = trace.history
+  const tape = (trace[0] as SeedTrace[number]).tapes[0] as Uint8Array
+  const last = events(tape).filter((ev) => ev.kind === DIGEST).pop()
+  assert.ok(last !== undefined)
+  const copy = tape.slice()
+  const at = last.bytes.byteOffset - tape.byteOffset + last.bytes.length - 1
+  copy[at] = (copy[at] as number) ^ 1
+  ;(bad[0] as SeedTrace[number]).tapes[0] = copy
+  const q = replayRun(fromTrace('base-1-bad', new Sim(module), bad))
+  assert.equal(q.same, q.lives - 1, q.lines.join('\n'))
+  assert.match(q.lines[0] as string, /^server 0 life 1: life 1: differs at input \d+ .*its effects$/)
+  const folder = writeTrace(scratch(t), 'base', 1, line, bad)
+  const c = spawnSync(process.execPath, ['--experimental-strip-types', path.join(ROOT, 'world', 'debug.ts'), folder, 'replay'], { encoding: 'utf8' })
+  assert.equal(c.status, 1, c.stdout + c.stderr)
+  assert.match(c.stdout, new RegExp(`^FAIL debug replay: 1 of ${q.lives} lives differ$`, 'm'))
 })
 
 test('calls: each method call of methods seed 1 replays alone the same; a real run says why not', async () => {
@@ -215,6 +273,16 @@ test('calls: each method call of methods seed 1 replays alone the same; a real r
   assert.ok(calls.length >= 1)
   for (const c of calls) assert.equal(c.differs, null, `${c.server}/${c.life}/${c.link}:${c.ask}`)
   assert.match(noCalls({ ...o, world: null }) ?? '', /^a real run's calls are not replayed yet/)
+  // The command on a real run's folder says so and ends 2.
+  const real = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-real-'))
+  try {
+    mkdirSync(path.join(real, 's0'))
+    const c = spawnSync(process.execPath, ['--experimental-strip-types', path.join(ROOT, 'world', 'debug.ts'), real, 'calls'], { encoding: 'utf8' })
+    assert.equal(c.status, 2, c.stdout + c.stderr)
+    assert.match(c.stdout, /^debug: a real run's calls are not replayed yet/m)
+  } finally {
+    rmSync(real, { recursive: true, force: true })
+  }
   assert.match(noCalls(await opened('base', 1)) ?? '', /methods traces alone/)
 })
 
@@ -224,4 +292,15 @@ test('the page: nothing from outside, and the same bytes twice', async () => {
   assert.equal(a, b)
   assert.ok(!a.includes('http') && !a.includes('src='))
   assert.match(a, /<input id="q"/)
+  // Every text is escaped: a folder's name with markup in it reads as text.
+  const c = pageOf({ ...o, folder: '<x y="1">&' }, logOf(o.tr))
+  assert.ok(c.includes('&lt;x y=&quot;1&quot;&gt;&amp;') && !c.includes('<x y='))
+})
+
+test('the clock note: a hop whose clock reads before its cause\'s on another server says so, by how much', () => {
+  const h = (t: number, cause: number): Step => ({ step: 4, at: null, t, who: 'server 0 life 1', what: 'folded', pos: '-', cause: { s: 2, t: cause } })
+  assert.equal(noteOf(h(922, 925)), '  (this clock reads 3 ms before its cause\'s on server 2)')
+  assert.equal(noteOf(h(925, 925)), '')
+  assert.equal(noteOf(h(926, 925)), '')
+  assert.equal(noteOf({ step: 4, at: null, t: 1, who: '-', what: '-', pos: '-' }), '')
 })
