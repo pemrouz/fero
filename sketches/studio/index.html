@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fero studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e0f11);--bg2:light-dark(#f6f6f7,#151619);--hl:light-dark(#f0f1f2,#1c1d21);
+--ink:light-dark(#111214,#e9eaec);--ink2:light-dark(#474b52,#b6bac1);--ink3:light-dark(#6b7079,#8d929a);
+--rule:light-dark(#e7e8ea,#25272b);--rule2:light-dark(#cfd2d6,#3a3d43);
+--dot:light-dark(rgba(17,18,20,.38),rgba(233,234,236,.42));--bar:light-dark(#d9dbdf,#34373d);--bar2:light-dark(#eceef0,#202226);
+--red:light-dark(#cf2a1d,#ff6153);--redwash:light-dark(rgba(207,42,29,.075),rgba(255,97,83,.11));
+--mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 var(--sans);font-variant-numeric:tabular-nums;overflow-x:clip;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+a{color:inherit}
+.m{font-family:var(--mono);font-size:12.5px;letter-spacing:-.01em}
+.d2{color:var(--ink2)}.d3{color:var(--ink3)}.red{color:var(--red)}
+kbd{font:500 12px var(--mono);border:1px solid var(--rule2);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--ink3)}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:18px;min-height:48px;padding:6px max(16px,1.2vw);border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.brand{font-weight:600;font-size:14px;letter-spacing:-.01em;white-space:nowrap}
+.brand span{font-weight:400;color:var(--ink3)}
+.proj{display:flex;gap:10px;align-items:baseline;white-space:nowrap}
+.proj b{font-weight:500}
+.pj{background:none;border:0;padding:4px 6px;margin:0 -6px;border-radius:6px;cursor:pointer;min-height:32px}
+.pj:hover{background:var(--hl)}
+.tabs{display:flex;gap:2px}
+.tabs a{text-decoration:none;padding:6px 10px;border-radius:6px;color:var(--ink2);min-height:32px;display:inline-flex;align-items:center}
+.tabs a:hover{background:var(--hl)}
+.tabs a[aria-current=page]{color:var(--ink);background:var(--hl);font-weight:500}
+.find{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid var(--rule2);border-radius:7px;padding:0 8px;height:34px;width:min(340px,100%)}
+.find input{border:0;outline:0;background:none;flex:1;font-size:13px;height:32px}
+.find:focus-within{border-color:var(--ink)}
+.meta{color:var(--ink3);white-space:nowrap}
+.meta b{color:var(--ink);font-weight:500}
+
+/* main grid */
+.app{display:grid;grid-template-columns:minmax(0,1fr) 452px;height:calc(100% - 49px)}
+.main{display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--rule)}
+.insp{overflow:auto;padding:18px 20px 40px}
+section[hidden]{display:none!important}
+
+/* run headline */
+.head{padding:14px max(16px,1.2vw) 4px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+.head p{margin:0;font-size:16px;letter-spacing:-.005em}
+.head p a{text-decoration:none;border-bottom:1px solid var(--rule2)}
+.head p a:hover{border-color:var(--ink)}
+.bar{display:flex;align-items:center;gap:6px;padding:6px max(16px,1.2vw) 0;flex-wrap:wrap}
+.chip{border:1px solid var(--rule2);background:none;border-radius:6px;padding:0 10px;height:30px;cursor:pointer;color:var(--ink2);white-space:nowrap}
+.chip:hover{border-color:var(--ink);color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.red{color:var(--red)}
+.chip.red[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.legend{margin-left:auto;color:var(--ink3);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.legend i{display:inline-block;vertical-align:middle;margin-right:5px}
+.lg-d{width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.lg-c{width:6px;height:6px;background:var(--ink);transform:rotate(45deg)}
+.lg-h{width:14px;height:8px;background:repeating-linear-gradient(135deg,var(--red) 0 1.5px,transparent 1.5px 4px)}
+
+/* the scope */
+.scope{position:relative;padding:4px max(16px,1.2vw) 0}
+#sv{display:block;width:100%;height:458px;user-select:none;-webkit-user-select:none;touch-action:pan-y;cursor:crosshair}
+#sv text{font-family:var(--sans);font-size:13px;fill:var(--ink2)}
+#sv .mono{font-family:var(--mono);font-size:12px}
+#sv .ax{fill:var(--ink3);font-family:var(--mono);font-size:12px}
+#sv .grid{stroke:var(--rule);stroke-width:1}
+#sv .d{fill:var(--dot)}
+#sv .d.slow{fill:var(--ink)}
+#sv .d.bad{fill:var(--red)}
+#sv .d.dim{opacity:.18}
+#sv .lane-lab{fill:var(--ink);cursor:pointer}
+#sv .lane-lab:hover{text-decoration:underline}
+#sv .up{fill:var(--bar)}
+#sv .seg{fill:var(--bar2);stroke:var(--rule2);stroke-width:1}
+#sv .seg-t{fill:var(--ink2)}
+#sv .hatch{fill:url(#h-red)}
+#sv .wash{fill:var(--redwash)}
+#sv .kill{stroke:var(--red);stroke-width:2}
+#sv .redt{fill:var(--red)}
+#sv .dots{stroke:var(--ink3);stroke-dasharray:1 3;stroke-width:1}
+#sv .cur{stroke:var(--ink);stroke-width:1}
+#sv .hov{stroke:var(--ink3);stroke-width:1;stroke-dasharray:2 2}
+#sv .ring{fill:none;stroke:var(--ink);stroke-width:1.5}
+#sv .brush{fill:var(--ink);opacity:.06;stroke:var(--ink);stroke-opacity:.5}
+#sv .selrange{fill:var(--ink);opacity:.04}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 8px;border-radius:5px;white-space:nowrap;font-size:12.5px;transform:translate(-50%,-100%);margin-top:-10px;display:none;z-index:3}
+
+/* table */
+.listbar{display:flex;align-items:center;gap:12px;padding:10px max(16px,1.2vw) 8px;border-top:1px solid var(--rule);flex-wrap:wrap}
+.listbar h2{margin:0;font-size:13px;font-weight:600}
+.seg2{display:inline-flex;border:1px solid var(--rule2);border-radius:6px;overflow:hidden}
+.seg2 button{border:0;background:none;padding:0 10px;height:28px;cursor:pointer;color:var(--ink2)}
+.seg2 button[aria-pressed=true]{background:var(--hl);color:var(--ink);font-weight:500}
+.tw{overflow:auto;flex:1;min-height:120px}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--bg);text-align:left;font-weight:500;color:var(--ink3);padding:6px 10px;border-bottom:1px solid var(--rule);white-space:nowrap;z-index:1}
+td{padding:0 10px;height:28px;border-bottom:1px solid var(--rule);white-space:nowrap}
+th:first-child,td:first-child{padding-left:max(16px,1.2vw)}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--hl)}
+tbody tr[aria-selected=true]{background:var(--hl);box-shadow:inset 2px 0 var(--ink)}
+td.num,th.num{text-align:right}
+.took{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;width:100%}
+.took i{display:inline-block;height:4px;background:var(--ink);border-radius:1px;opacity:.75}
+
+/* inspector */
+.insp h1{font:500 21px/1.2 var(--mono);letter-spacing:-.02em;margin:2px 0 6px;overflow-wrap:anywhere}
+.insp h1.sans{font-family:var(--sans);font-size:20px;letter-spacing:-.01em}
+.insp h3{font-size:13px;font-weight:600;margin:22px 0 8px}
+.kind{color:var(--ink3);display:flex;gap:8px;align-items:center}
+.kind button{margin-left:auto}
+.lede{font-size:15px;line-height:1.5;margin:10px 0 4px}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:12px 0 0}
+.facts dt{color:var(--ink3)}
+.facts dd{margin:0}
+.rows{border-top:1px solid var(--rule)}
+.rows>div{display:flex;gap:12px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--rule)}
+.rows>div>span:first-child{flex:none;width:104px;color:var(--ink3);white-space:nowrap}
+.rows button.link,.lk{background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-decoration-color:var(--rule2);text-underline-offset:3px}
+.rows button.link:hover,.lk:hover{text-decoration-color:var(--ink)}
+.note{color:var(--ink3);margin:10px 0 0}
+.x{background:none;border:1px solid var(--rule2);border-radius:6px;height:28px;padding:0 9px;cursor:pointer;color:var(--ink2)}
+.x:hover{border-color:var(--ink);color:var(--ink)}
+#seq{display:block;width:100%}
+#seq text{font-size:13px;fill:var(--ink)}
+#seq .t{font-family:var(--mono);font-size:12px;fill:var(--ink3)}
+#seq .lh{fill:var(--ink3);font-size:12.5px}
+#seq .ll{stroke:var(--rule2);stroke-width:1}
+#seq .ar{stroke:var(--ink);stroke-width:1.2;fill:none}
+#seq .ar.red{stroke:var(--red)}
+#seq .mk{fill:var(--ink)}
+#seq .mk.o{fill:var(--bg);stroke:var(--ink);stroke-width:1.3}
+#seq .mk.red{fill:var(--red)}
+#seq .brk{stroke:var(--rule2);stroke-dasharray:2 3}
+#seq .lb{fill:var(--ink2)}
+#seq .lb.red{fill:var(--red)}
+.spark{display:block;width:100%;height:44px}
+.spark path{fill:none;stroke:var(--ink);stroke-width:1.2}
+.spark .k{stroke:var(--red);stroke-width:1.5}
+
+/* log + changes */
+.pad{padding:14px max(16px,1.2vw) 8px}
+.pad h2{margin:0 0 2px;font-size:16px;font-weight:500}
+.chg{display:grid;grid-template-columns:320px minmax(0,1fr);height:100%;overflow:hidden}
+.chg nav{border-right:1px solid var(--rule);overflow:auto}
+.chg nav button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--rule);padding:14px 18px;cursor:pointer}
+.chg nav button:hover{background:var(--hl)}
+.chg nav button[aria-current=true]{background:var(--hl);box-shadow:inset 2px 0 var(--ink)}
+.chg nav b{display:block;font-weight:500;font-size:14px;margin-bottom:2px}
+.cd{overflow:auto;padding:20px 28px 48px}
+.cd h1{font-size:22px;font-weight:500;letter-spacing:-.015em;margin:0 0 4px;line-height:1.2}
+.verdict{display:flex;align-items:baseline;gap:14px;margin:18px 0 10px;flex-wrap:wrap}
+.verdict b{font-size:40px;font-weight:500;letter-spacing:-.03em;line-height:1}
+.split{display:flex;height:10px;border-radius:2px;overflow:hidden;margin:6px 0 4px;max-width:640px;background:var(--bar2)}
+.split i{display:block;height:100%}
+.split .s{background:var(--bar)}
+.split .r{background:var(--red)}
+pre.diff{font:12.5px/1.6 var(--mono);border:1px solid var(--rule);border-radius:8px;padding:10px 0;margin:8px 0 0;overflow:auto;max-width:720px}
+pre.diff span{display:block;padding:0 14px;white-space:pre}
+pre.diff .a{background:var(--redwash)}
+pre.diff .p{background:var(--hl);box-shadow:inset 2px 0 var(--ink)}
+.cd table td{height:30px}
+
+@media (max-width:1100px){
+ .app{grid-template-columns:minmax(0,1fr);height:auto}
+ .main{overflow:visible;border-right:0}
+ .tw{max-height:420px}
+ .insp{border-top:1px solid var(--rule)}
+ .chg{grid-template-columns:minmax(0,1fr);height:auto}
+ .chg nav{border-right:0;border-bottom:1px solid var(--rule)}
+ html,body{height:auto}
+}
+@media (max-width:600px){
+ .find{order:5;width:100%}
+ .legend{margin-left:0}
+ .cd{padding:16px}
+ .verdict b{font-size:32px}
+ .hide-s{display:none}
+ th,td{padding-left:6px;padding-right:6px}
+ .took i{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">fero <span>studio</span></div>
+  <div class="proj"><button class="pj" id="b-proj"><b>sketch-dashboard</b></button><span class="d3 hide-s">examples/01 · 3 servers on one box</span></div>
+  <nav class="tabs" aria-label="Views">
+    <a href="#run" id="t-run">Run</a>
+    <a href="#log" id="t-log">Log</a>
+    <a href="#changes" id="t-changes">Changes</a>
+  </nav>
+  <label class="find" for="q"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.5 9.5 13 13" stroke="currentColor" stroke-width="1.4"/></svg><input id="q" type="search" placeholder="Find a write: key, version or place" autocomplete="off" aria-label="Find a write by key, version or log place"><kbd>/</kbd></label>
+  <div class="meta hide-s" id="meta">Loading the recording…</div>
+</header>
+
+<div class="app" id="app">
+  <div class="main">
+    <section id="v-run" style="display:flex;flex-direction:column;min-height:0;flex:1">
+      <div class="head"><p id="headline">Loading the recording…</p></div>
+      <div class="bar">
+        <button class="chip" id="b-all" aria-pressed="true">Whole run</button>
+        <button class="chip red" id="b-inc" aria-pressed="false">The kill</button>
+        <span class="d3 m" id="range"></span>
+        <span class="legend"><span><i class="lg-d"></i>order</span><span><i class="lg-c"></i>stamp call</span><span><i class="lg-h"></i>no leader</span><span class="hide-s">drag to zoom</span></span>
+      </div>
+      <div class="scope" id="scope">
+        <svg id="sv" role="img" aria-label="Every write and call by when it was sent and how long it took, with each server's lives and each group's leader over time"></svg>
+        <div class="tip" id="tip"></div>
+      </div>
+      <div class="listbar">
+        <h2 id="list-h">Writes and calls</h2>
+        <span class="d3" id="list-n"></span>
+        <span class="seg2" role="group" aria-label="Sort"><button id="s-time" aria-pressed="true">By time</button><button id="s-slow" aria-pressed="false">Slowest first</button></span>
+      </div>
+      <div class="tw"><table id="wt"><thead><tr><th>Sent</th><th>Write</th><th class="hide-s">First reached</th><th class="hide-s">Log place</th><th class="num">Took</th><th>Answer</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="v-log" hidden style="flex-direction:column;min-height:0;flex:1">
+      <div class="pad"><h2>The log</h2><div class="d3" id="log-sub"></div></div>
+      <div class="bar" style="padding-bottom:10px">
+        <span class="seg2" role="group" aria-label="Resource"><button data-r="" aria-pressed="true">All</button><button data-r="orders" aria-pressed="false">orders</button><button data-r="totals" aria-pressed="false">totals</button></span>
+        <span class="seg2" role="group" aria-label="Outcome"><button data-o="" aria-pressed="true">Any outcome</button><button data-o="lost" aria-pressed="false">Lost with a tape's end</button></span>
+        <span class="d3" id="log-n"></span>
+      </div>
+      <div class="tw"><table id="lt"><thead><tr><th>#</th><th>Place</th><th class="hide-s">Position</th><th class="hide-s">Version</th><th>Record</th><th class="hide-s">Who asked</th><th>Outcome</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="v-changes" hidden style="flex:1;min-height:0">
+      <div class="chg"><nav id="chg-list" aria-label="Changes"></nav><div class="cd" id="chg-d"></div></div>
+    </section>
+  </div>
+  <aside class="insp" id="insp" aria-live="polite"><p class="d3">Loading…</p></aside>
+</div>
+
+<script>
+{
+const $ = (s) => document.querySelector(s)
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const sec = (t, d = 3) => `${(t / 1000).toFixed(d)} s`
+const dur = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`)
+const mb = (b) => `${(b / 1048576).toFixed(1)} MB`
+const nf = (n) => n.toLocaleString('en-US')
+
+let D = null
+const S = { tab: 'run', v0: 0, v1: 1, sel: { kind: 'incident' }, sort: 'time', q: '', hover: null, cursor: null, lr: '', lo: '', chg: 'stamp-cap' }
+let END = 1
+let INC = null
+const byN = new Map()
+const wByKey = new Map()
+const cByKey = new Map()
+
+// ---------- loading, with real progress ----------
+const load = async () => {
+  const r = await fetch('data.json')
+  const total = Number(r.headers.get('content-length')) || 0
+  const reader = r.body.getReader()
+  const parts = []
+  let got = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+    got += value.length
+    $('#headline').textContent = `Loading the recording… ${(got / 1e6).toFixed(1)}${total ? ` of ${(total / 1e6).toFixed(1)}` : ''} MB`
+  }
+  const buf = new Uint8Array(got)
+  let at = 0
+  for (const p of parts) { buf.set(p, at); at += p.length }
+  return JSON.parse(new TextDecoder().decode(buf))
+}
+
+// ---------- derived facts ----------
+const groupsOf = ['orders/0', 'orders/1', 'totals/0', 'totals/1']
+const leaderAt = (g, t) => {
+  for (const [a, b, s, term] of D.leaders[g]) if (t >= a && t <= b) return { s, term }
+  return null
+}
+const gaps = (g) => {
+  const segs = D.leaders[g]
+  const out = []
+  for (let k = 1; k < segs.length; k++) if (segs[k][0] > segs[k - 1][1]) out.push([segs[k - 1][1], segs[k][0], segs[k - 1][2], segs[k][2], segs[k][3]])
+  return out
+}
+const clientOf = (e) => {
+  if (e.r !== 'orders') return null
+  return wByKey.get(e.key) ?? cByKey.get(e.key) ?? null
+}
+const firstIn = (n) => (D.hops[n] ?? []).find((h) => h[0] === 'in' || h[0] === 'hand')
+const sealOf = (n) => (D.hops[n] ?? []).find((h) => h[0] === 'seal')
+const placeOf = (e) => (e.g === null ? '—' : `${e.r}/${e.g} #${e.i}`)
+const callJ = (e) => (e.r === 'orders' && /^call-\d+$/.test(e.key) ? Number(e.key.slice(5)) : null)
+const whoOf = (e) => {
+  const j = callJ(e)
+  if (j !== null) return e.what === 'write' ? `stamp(${j}), run by the leader` : 'a client\'s call'
+  return e.who === '-' ? 'no tape names its ask' : e.who
+}
+const outOf = (e) => {
+  const j = callJ(e)
+  if (j !== null && !e.out.includes('lost')) {
+    const c = cByKey.get(e.key)
+    return e.what === 'write' ? 'written by the call' : `answered ${c ? c.answer : '?'}`
+  }
+  return e.out
+}
+
+const incident = () => {
+  const k = D.kill
+  const lostGroups = groupsOf.map((g) => ({ g, gap: gaps(g).find((x) => x[0] <= k.t + 50 && x[1] > k.t) })).filter((x) => x.gap)
+  const back = Math.max(...lostGroups.map((x) => x.gap[1]))
+  const items = [...D.writes.map((w) => ({ ...w, kind: 'order' })), ...D.calls.map((c) => ({ ...c, kind: 'call', code: c.answer === 'b1' ? 'done' : c.answer }))]
+  const hit = items.filter((x) => x.sent + x.ms >= k.t && x.sent <= back && x.ms >= 50).sort((a, b) => b.ms - a.ms)
+  const refused = items.filter((x) => x.sent >= k.t - 1000 && x.sent <= back + 1000 && x.code !== 'done').length
+  const lost = D.log.filter((e) => e.out.includes('lost'))
+  const life2 = D.lives.find((l) => l.s === k.s && l.l === 2)
+  const life1 = D.lives.find((l) => l.s === k.s && l.l === 1)
+  const kept = D.groupsLed = groupsOf.filter((g) => !lostGroups.some((x) => x.g === g))
+  return { k, lostGroups, back, hit, refused, lost, life1, life2, kept }
+}
+
+// ---------- the scope (one svg: field, lanes, axis) ----------
+const sv = $('#sv')
+const tip = $('#tip')
+const G = 92
+const FT = 22
+const FH = 176
+const Y0 = Math.log10(0.6)
+const Y1 = Math.log10(1500)
+let geo = null
+let pts = []
+const draw = () => {
+  if (D === null) return
+  const W = sv.clientWidth
+  const H = sv.clientHeight
+  const R = 10
+  const x = (t) => G + ((t - S.v0) / (S.v1 - S.v0)) * (W - G - R)
+  const y = (ms) => FT + FH - ((Math.log10(Math.max(ms, 0.6)) - Y0) / (Y1 - Y0)) * FH
+  const inV = (t) => t >= S.v0 && t <= S.v1
+  const sTop = FT + FH + 30
+  const LH = 26
+  const gTop = sTop + LH * 3 + 30
+  const GH = 24
+  const axY = gTop + GH * 4 + 8
+  if (H !== axY + 18) { sv.style.height = `${axY + 18}px`; return }
+  geo = { x, y, W, sTop, LH, gTop, GH, axY, R }
+  const o = []
+  o.push('<defs><pattern id="h-red" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--redwash)"/><line x1="0" y1="0" x2="0" y2="5" stroke="var(--red)" stroke-width="1.6"/></pattern><pattern id="h-ink" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4" stroke="var(--ink3)" stroke-width="1.2"/></pattern><clipPath id="cl"><rect x="' + G + '" y="0" width="' + (W - G - R) + '" height="' + H + '"/></clipPath></defs>')
+  // time grid
+  const span = S.v1 - S.v0
+  const steps = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
+  const step = steps.find((s) => span / s <= Math.max(4, (W - G) / 110)) ?? 10000
+  const dec = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3
+  for (let t = Math.ceil(S.v0 / step) * step; t <= S.v1; t += step) {
+    const X = x(t)
+    o.push(`<line class="grid" x1="${X}" x2="${X}" y1="${FT}" y2="${axY - 6}"/><text class="ax" x="${X}" y="${axY + 10}" text-anchor="middle">${(t / 1000).toFixed(dec)} s</text>`)
+  }
+  // field: latency gridlines
+  for (const [ms, lab] of [[1, '1 ms'], [10, '10 ms'], [100, '100 ms'], [1000, '1 s']]) {
+    const Y = y(ms)
+    o.push(`<line class="grid" x1="${G}" x2="${W - R}" y1="${Y}" y2="${Y}"/><text class="ax" x="${G - 10}" y="${Y + 4}" text-anchor="end">${lab}</text>`)
+  }
+  o.push(`<text x="0" y="${FT - 8}" style="fill:var(--ink)">Took</text>`)
+  o.push('<g clip-path="url(#cl)">')
+  // the kill's window: no leader
+  if (INC !== null) {
+    const a = x(INC.k.t)
+    const b = x(INC.back)
+    o.push(`<rect class="wash" x="${a}" y="${FT}" width="${Math.max(1.5, b - a)}" height="${FH}"/>`)
+    o.push(`<line class="kill" x1="${a}" x2="${a}" y1="${FT - 6}" y2="${FT + FH}"/>`)
+  }
+  if (S.cursor !== null && inV(S.cursor)) o.push(`<line class="cur" x1="${x(S.cursor)}" x2="${x(S.cursor)}" y1="${FT - 10}" y2="${axY - 4}"/>`)
+  // dots
+  pts = []
+  const selKey = selectedKey()
+  const q = S.q.toLowerCase()
+  for (const w of D.writes) {
+    if (!inV(w.sent)) continue
+    const X = x(w.sent), Y = y(w.ms)
+    const cls = w.code !== 'done' ? 'd bad' : w.ms >= 100 ? 'd slow' : 'd'
+    const dim = q !== '' && !w.key.includes(q) ? ' dim' : ''
+    o.push(`<circle class="${cls}${dim}" cx="${X.toFixed(1)}" cy="${Y.toFixed(1)}" r="${w.ms >= 100 ? 2.8 : 2.2}"/>`)
+    pts.push({ X, Y, w, kind: 'order' })
+  }
+  for (const c of D.calls) {
+    if (!inV(c.sent)) continue
+    const X = x(c.sent), Y = y(c.ms)
+    const cls = c.answer !== 'b1' ? 'd bad' : c.ms >= 100 ? 'd slow' : 'd'
+    const dim = q !== '' && !c.key.includes(q) ? ' dim' : ''
+    const r = c.ms >= 100 ? 3.4 : 2.8
+    o.push(`<rect class="${cls}${dim}" x="${(X - r).toFixed(1)}" y="${(Y - r).toFixed(1)}" width="${2 * r}" height="${2 * r}" transform="rotate(45 ${X.toFixed(1)} ${Y.toFixed(1)})"/>`)
+    pts.push({ X, Y, w: c, kind: 'call' })
+  }
+  const sp = selKey === null ? null : pts.find((p) => p.w.key === selKey)
+  if (sp) {
+    o.push(`<circle class="ring" cx="${sp.X}" cy="${sp.Y}" r="7"/>`)
+    const right = sp.X < W - 200
+    o.push(`<text class="mono" x="${sp.X + (right ? 12 : -12)}" y="${sp.Y + 4}" text-anchor="${right ? 'start' : 'end'}" style="fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round">${esc(sp.w.key)} · ${dur(sp.w.ms)}</text>`)
+  }
+  o.push('</g>')
+  if (INC !== null && inV(INC.k.t)) o.push(`<text class="redt" x="${x(INC.k.t) + 6}" y="${FT - 8}">server ${INC.k.s} killed</text>`)
+
+  // server lanes
+  o.push(`<text x="0" y="${sTop - 12}" style="fill:var(--ink)">Servers</text>`)
+  o.push('<g clip-path="url(#cl)">')
+  const by = new Map()
+  for (const l of D.lives) by.set(l.s, [...(by.get(l.s) ?? []), l])
+  for (const s of [1, 2, 3]) {
+    const cy = sTop + (s - 1) * LH + LH / 2
+    for (const l of by.get(s)) {
+      const a = x(l.start), u = x(l.up ?? l.start), e = x(l.end)
+      o.push(`<rect fill="url(#h-ink)" x="${a}" y="${cy - 4}" width="${Math.max(0, u - a)}" height="8"/>`)
+      if (l.caught) {
+        const c = x(l.caught)
+        o.push(`<rect fill="url(#h-ink)" x="${u}" y="${cy - 4}" width="${Math.max(0, c - u)}" height="8" opacity=".55"/><rect class="up" x="${c}" y="${cy - 4}" width="${Math.max(0, e - c)}" height="8"/>`)
+      } else o.push(`<rect class="up" x="${u}" y="${cy - 4}" width="${Math.max(0, e - u)}" height="8"/>`)
+      if (l.how === 'SIGKILL') {
+        const kx = x(l.end)
+        o.push(`<path class="kill" d="M${kx - 4} ${cy - 5}l8 10M${kx + 4} ${cy - 5}l-8 10"/>`)
+        const next = by.get(s).find((z) => z.l === l.l + 1)
+        if (next) {
+          const nx = x(next.start)
+          o.push(`<line class="dots" x1="${kx + 6}" x2="${nx - 2}" y1="${cy}" y2="${cy}"/>`)
+          const mid = (kx + nx) / 2
+          if (nx - kx > 150) o.push(`<rect x="${mid - 62}" y="${cy - 9}" width="124" height="18" fill="var(--bg)"/><text x="${mid}" y="${cy + 4.5}" text-anchor="middle" class="redt">down ${((next.start - l.end) / 1000).toFixed(1)} s</text>`)
+          if (x(D.lives.at(-1).end) - nx > 160) o.push(`<text x="${nx + 2}" y="${cy - 8}" style="font-size:13px;fill:var(--ink3)" dy="-1"> </text>`)
+        }
+      }
+    }
+  }
+  o.push('</g>')
+  for (const s of [1, 2, 3]) {
+    const cy = sTop + (s - 1) * LH + LH / 2
+    o.push(`<text class="lane-lab" data-s="${s}" x="0" y="${cy + 4.5}">server ${s}</text>`)
+  }
+  // leader lanes
+  o.push(`<text x="0" y="${gTop - 12}" style="fill:var(--ink)">Leaders</text>`)
+  o.push('<g clip-path="url(#cl)">')
+  groupsOf.forEach((g, k) => {
+    const top = gTop + k * GH + 3
+    const h = GH - 6
+    for (const [a, b, s, term] of D.leaders[g]) {
+      const A = Math.max(x(a), G - 2), B = Math.min(x(b), W)
+      if (B <= A) continue
+      o.push(`<rect class="seg" x="${A}" y="${top}" width="${B - A}" height="${h}" rx="2"/>`)
+      const lab = B - A > 150 ? `server ${s} · term ${term}` : B - A > 34 ? `s${s}` : ''
+      if (lab) o.push(`<text class="seg-t" x="${A + 8}" y="${top + h / 2 + 4.5}">${lab}</text>`)
+    }
+    for (const [a, b] of gaps(g)) {
+      const A = x(a), B = x(b)
+      o.push(`<rect class="hatch" x="${A}" y="${top}" width="${Math.max(2, B - A)}" height="${h}"/>`)
+      if (B - A > 130) o.push(`<rect x="${(A + B) / 2 - 58}" y="${top + 2}" width="116" height="${h - 4}" fill="var(--bg)" rx="2"/><text class="redt" x="${(A + B) / 2}" y="${top + h / 2 + 4.5}" text-anchor="middle">no leader ${dur(b - a)}</text>`)
+    }
+  })
+  o.push('</g>')
+  groupsOf.forEach((g, k) => {
+    o.push(`<text class="lane-lab mono" data-g="${g}" x="0" y="${gTop + k * GH + GH / 2 + 4}">${g}</text>`)
+  })
+  if (S.hover !== null && S.hover.t !== undefined) o.push(`<line class="hov" x1="${x(S.hover.t)}" x2="${x(S.hover.t)}" y1="${FT}" y2="${axY - 4}"/>`)
+  if (S.brush) {
+    const a = Math.min(S.brush[0], S.brush[1]), b = Math.max(S.brush[0], S.brush[1])
+    o.push(`<rect class="brush" x="${a}" y="${FT}" width="${b - a}" height="${axY - FT - 4}"/>`)
+  }
+  sv.innerHTML = o.join('')
+  $('#range').textContent = S.v0 <= 0 && S.v1 >= END ? `0 – ${sec(END, 1)}` : `${sec(S.v0, 2)} – ${sec(S.v1, 2)}`
+  $('#b-all').setAttribute('aria-pressed', String(S.v0 <= 0 && S.v1 >= END))
+  $('#b-inc').setAttribute('aria-pressed', String(INC !== null && Math.abs(S.v0 - (INC.k.t - 700)) < 2))
+}
+const ro = new ResizeObserver(draw)
+ro.observe(sv)
+
+const tFromX = (X) => S.v0 + ((X - G) / (geo.W - G - geo.R)) * (S.v1 - S.v0)
+const local = (ev) => {
+  const r = sv.getBoundingClientRect()
+  return { X: ev.clientX - r.left, Y: ev.clientY - r.top }
+}
+const nearest = (X, Y) => {
+  let best = null, bd = 100
+  for (const p of pts) {
+    const d = (p.X - X) ** 2 + (p.Y - Y) ** 2
+    if (d < bd) { bd = d; best = p }
+  }
+  return best
+}
+let down = null
+sv.addEventListener('pointerdown', (ev) => {
+  const { X } = local(ev)
+  if (X < G) return
+  down = { X, id: ev.pointerId }
+})
+sv.addEventListener('pointermove', (ev) => {
+  const { X, Y } = local(ev)
+  if (down !== null && Math.abs(X - down.X) > 4) {
+    S.brush = [Math.max(G, down.X), Math.min(Math.max(G, X), geo.W - geo.R)]
+    tip.style.display = 'none'
+    draw()
+    return
+  }
+  if (X < G) { tip.style.display = 'none'; return }
+  const p = nearest(X, Y)
+  const t = tFromX(X)
+  S.hover = { t }
+  if (p) {
+    tip.style.display = 'block'
+    tip.style.left = `${p.X + 16}px`
+    tip.style.top = `${p.Y + 4}px`
+    tip.textContent = `${p.w.key} · ${dur(p.w.ms)} · ${p.kind === 'call' ? (p.w.answer === 'b1' ? 'answered b1' : p.w.answer) : p.w.code} · sent ${sec(p.w.sent)}`
+    sv.style.cursor = 'pointer'
+  } else {
+    tip.style.display = 'none'
+    sv.style.cursor = 'crosshair'
+  }
+  draw()
+})
+sv.addEventListener('pointerleave', () => { S.hover = null; tip.style.display = 'none'; if (!down) draw() })
+window.addEventListener('pointerup', (ev) => {
+  if (down === null) return
+  const { X, Y } = local(ev)
+  const was = down
+  down = null
+  if (S.brush) {
+    const a = tFromX(Math.min(...S.brush)), b = tFromX(Math.max(...S.brush))
+    S.brush = null
+    if (b - a > 20) zoom(a, b)
+    else draw()
+    return
+  }
+  if (Math.abs(X - was.X) > 4) return
+  const p = nearest(X, Y)
+  if (p) select({ kind: 'entry', n: p.w.n, key: p.w.key })
+  else if (Y < geo.axY) { S.cursor = tFromX(X); select({ kind: 'moment', t: S.cursor }) }
+})
+sv.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-s],[data-g]')
+  if (!el) return
+  if (el.dataset.s) select({ kind: 'server', s: Number(el.dataset.s) })
+  else select({ kind: 'group', g: el.dataset.g })
+})
+sv.addEventListener('dblclick', () => zoom(0, END))
+const zoom = (a, b) => {
+  S.v0 = Math.max(0, a)
+  S.v1 = Math.min(END, b)
+  draw()
+  table()
+}
+$('#b-all').addEventListener('click', () => zoom(0, END))
+$('#b-proj').addEventListener('click', () => select({ kind: 'project' }))
+$('#b-inc').addEventListener('click', () => { zoom(INC.k.t - 700, INC.back + 900); select({ kind: 'incident' }) })
+
+// ---------- the writes table ----------
+const selectedKey = () => {
+  if (S.sel.kind !== 'entry') return null
+  const e = byN.get(S.sel.n)
+  if (e === undefined) return S.sel.key ?? null
+  const c = clientOf(e)
+  if (c) return c.key
+  const m = /^[os]:(order-\d+)$/.exec(e.key)
+  return m ? m[1] : null
+}
+let rowsNow = []
+const table = () => {
+  if (D === null) return
+  const q = S.q.toLowerCase()
+  const items = []
+  for (const w of D.writes) if (w.sent >= S.v0 && w.sent <= S.v1 && (q === '' || w.key.includes(q))) items.push({ ...w, kind: 'order' })
+  for (const c of D.calls) if (c.sent >= S.v0 && c.sent <= S.v1 && (q === '' || c.key.includes(q))) items.push({ ...c, kind: 'call', code: c.answer === 'b1' ? 'done' : c.answer })
+  if (S.sort === 'slow') items.sort((a, b) => b.ms - a.ms || a.sent - b.sent)
+  else items.sort((a, b) => a.sent - b.sent)
+  rowsNow = items
+  const sk = selectedKey()
+  const maxLog = Math.log10(1000)
+  $('#list-n').textContent = `${nf(items.length)} in view${q ? ` matching “${S.q}”` : ''}`
+  $('#wt tbody').innerHTML = items.map((w) => {
+    const e = w.n === null ? null : byN.get(w.n)
+    const f = w.n === null ? null : firstIn(w.n)
+    const reach = f ? `server ${f[1]}` : '<span class="d3">—</span>'
+    const bw = Math.max(2, (Math.log10(Math.max(1, w.ms)) / maxLog) * 64)
+    const what = w.kind === 'call' ? `stamp(${w.j}) <span class="d3">on</span> <span class="hide-s">orders/</span>${esc(w.key)}` : `<span class="hide-s">orders/</span>${esc(w.key)} <span class="d3">= ${(w.k % 9) + 1}</span>`
+    const ans = w.code === 'done' ? (w.kind === 'call' ? 'b1' : 'done') : `<span class="red">${esc(w.code)}</span>`
+    return `<tr data-k="${esc(w.key)}" data-n="${w.n ?? ''}" aria-selected="${w.key === sk}"><td class="m d3">${sec(w.sent)}</td><td class="m">${what}</td><td class="hide-s">${reach}</td><td class="m hide-s">${e ? placeOf(e) : '—'}</td><td class="num"><span class="took"><span class="m${w.ms >= 100 ? '' : ' d2'}">${dur(w.ms)}</span><i style="width:${bw.toFixed(0)}px;${w.ms >= 100 ? '' : 'opacity:.25'}"></i></span></td><td>${ans}</td></tr>`
+  }).join('')
+  const selRow = $('#wt tbody tr[aria-selected=true]')
+  if (selRow) selRow.scrollIntoView({ block: 'nearest' })
+}
+$('#wt tbody').addEventListener('click', (ev) => {
+  const tr = ev.target.closest('tr')
+  if (!tr) return
+  select({ kind: 'entry', n: Number(tr.dataset.n), key: tr.dataset.k })
+})
+for (const [id, v] of [['#s-time', 'time'], ['#s-slow', 'slow']]) $(id).addEventListener('click', () => {
+  S.sort = v
+  $('#s-time').setAttribute('aria-pressed', String(v === 'time'))
+  $('#s-slow').setAttribute('aria-pressed', String(v === 'slow'))
+  table()
+})
+
+// ---------- the log ----------
+const matchesLog = (e, w) => {
+  if (w === '') return true
+  const k = `${e.r}/${e.key}`
+  if (k.includes(w) || e.out.includes(w)) return true
+  if (w === `v${e.v}` || w === e.v) return true
+  if (w === `${e.slot}:${e.seq}`) return true
+  if (e.g !== null && (w === `${e.r}/${e.g}:${e.i}` || w === `${e.r}/${e.g} #${e.i}` || w === `#${e.i}`)) return true
+  return false
+}
+const logTable = () => {
+  const q = S.q.toLowerCase().trim()
+  const rows = D.log.filter((e) => (S.lr === '' || e.r === S.lr) && (S.lo === '' || e.out.includes(S.lo)) && q.split(/\s+/).every((w) => matchesLog(e, w)))
+  $('#log-n').textContent = `${nf(rows.length)} of ${nf(D.log.length)} records`
+  const sn = S.sel.kind === 'entry' ? S.sel.n : null
+  $('#lt tbody').innerHTML = rows.map((e) => {
+    const o = outOf(e)
+    const out = o === 'done' ? 'done' : o.includes('lost') ? `<span class="red">${esc(o)}</span>` : `<span class="d2">${esc(o)}</span>`
+    return `<tr data-n="${e.n}" aria-selected="${e.n === sn}"><td class="m d3">${e.n}</td><td class="m">${esc(placeOf(e))}.${e.k}</td><td class="m d3 hide-s">${e.slot}:${e.seq}</td><td class="m hide-s">v${esc(e.v)}</td><td class="m">${e.what === 'write' ? '' : '<span class="d3">call </span>'}${esc(e.r)}/${esc(e.key)}</td><td class="d2 hide-s">${esc(whoOf(e))}</td><td>${out}</td></tr>`
+  }).join('')
+}
+$('#lt tbody').addEventListener('click', (ev) => {
+  const tr = ev.target.closest('tr')
+  if (tr) select({ kind: 'entry', n: Number(tr.dataset.n) })
+})
+for (const b of document.querySelectorAll('[data-r]')) b.addEventListener('click', () => {
+  S.lr = b.dataset.r
+  for (const x of document.querySelectorAll('[data-r]')) x.setAttribute('aria-pressed', String(x === b))
+  logTable()
+})
+for (const b of document.querySelectorAll('[data-o]')) b.addEventListener('click', () => {
+  S.lo = b.dataset.o
+  for (const x of document.querySelectorAll('[data-o]')) x.setAttribute('aria-pressed', String(x === b))
+  logTable()
+})
+
+// ---------- the inspector ----------
+const insp = $('#insp')
+const select = (sel) => {
+  if (sel.kind === 'entry') {
+    const e = byN.get(sel.n)
+    if (e && e.what === 'call taken' && cByKey.has(e.key)) sel = { kind: 'entry', n: cByKey.get(e.key).n, key: e.key }
+  }
+  S.sel = sel
+  if (sel.kind === 'entry' && S.tab === 'changes') go('run')
+  if (sel.kind === 'entry') {
+    const k = selectedKey()
+    const p = [...D.writes, ...D.calls].find((w) => w.key === k)
+    if (p && (p.sent < S.v0 || p.sent > S.v1)) { S.v0 = 0; S.v1 = END }
+  }
+  render()
+  insp.scrollTop = 0
+}
+const render = () => {
+  const s = S.sel
+  if (s.kind === 'incident') insp.innerHTML = insIncident()
+  else if (s.kind === 'entry') insp.innerHTML = insEntry(byN.get(s.n))
+  else if (s.kind === 'moment') insp.innerHTML = insMoment(s.t)
+  else if (s.kind === 'server') insp.innerHTML = insServer(s.s)
+  else if (s.kind === 'group') insp.innerHTML = insGroup(s.g)
+  else if (s.kind === 'project') insp.innerHTML = insProject()
+  if (s.kind === 'entry') drawSeq()
+  draw()
+  if (S.tab === 'run') table()
+  if (S.tab === 'log') logTable()
+}
+insp.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-go]')
+  if (!b) return
+  const [k, v] = b.dataset.go.split(':')
+  if (k === 'n') select({ kind: 'entry', n: Number(v) })
+  else if (k === 's') select({ kind: 'server', s: Number(v) })
+  else if (k === 'g') select({ kind: 'group', g: v + (b.dataset.go.split(':')[2] ? '' : '') })
+  else if (k === 'inc') select({ kind: 'incident' })
+  else if (k === 'zoom') { $('#b-inc').click() }
+  else if (k === 't') { S.cursor = Number(v); select({ kind: 'moment', t: S.cursor }) }
+})
+const back = '<button class="x" data-go="inc:">The kill</button>'
+const lk = (n, text) => `<button class="lk m" data-go="n:${n}">${esc(text)}</button>`
+
+const insIncident = () => {
+  const I = INC
+  const lostG = I.lostGroups.map((x) => `<div><span>${esc(x.g)}</span><span>no leader for <b>${dur(x.gap[1] - x.gap[0])}</b>, then server ${x.gap[3]} (term ${x.gap[4]})</span></div>`).join('')
+  const kept = I.kept.map((g) => esc(g)).join(' and ')
+  const top = I.hit.slice(0, 8)
+  const caughtIn = I.life2.caught - I.life2.start
+  return `<div class="kind"><span>Incident</span><span class="m">${sec(I.k.t)}</span><button class="x" data-go="zoom:">Zoom to it</button></div>
+  <h1 class="sans">Server ${I.k.s} was killed. Nothing was refused or lost.</h1>
+  <p class="lede">It led <span class="m">orders/0</span> and <span class="m">orders/1</span>. Both had a new leader within ${dur(I.back - I.k.t)}. ${I.hit.length} writes and calls waited for one, the longest ${dur(I.hit[0].ms)}. Server ${I.k.s} came back 10 s later and caught up in ${dur(caughtIn)}.</p>
+  <h3>Leaders</h3><div class="rows">${lostG}<div><span>${I.kept.length === 2 ? 'totals' : ''}</span><span class="d2">${kept}: led by server ${leaderAt(I.kept[0], I.k.t).s} throughout</span></div></div>
+  <h3>What waited</h3><div class="rows">${top.map((w) => `<div><span class="m">${dur(w.ms)}</span><span>${lk(w.n, `${w.kind === 'call' ? 'stamp on ' : ''}orders/${w.key}`)}</span></div>`).join('')}${I.hit.length > top.length ? `<div><span></span><span class="d3">and ${I.hit.length - top.length} more, all answered</span></div>` : ''}</div>
+  <p class="note">Refused around the kill: ${I.refused}. Every write the client made was answered <span class="m">done</span>, and its total counted all ${nf(D.writes.length)} orders.</p>
+  <h3>Lost with the tape's end</h3>
+  <p style="margin:0 0 8px">A hard kill loses the last buffer of the dying server's recording. Here it held the answers to ${I.lost.length} writes. Each one is still committed on every copy; only the record of answering it is gone.</p>
+  <div class="rows">${I.lost.map((e) => `<div><span class="m">${esc(placeOf(e))}</span><span>${lk(e.n, `${e.r}/${e.key}`)}</span></div>`).join('')}</div>
+  <h3>Back</h3><div class="rows">
+   <div><span class="m">${sec(I.life2.start, 2)}</span><span>Started again on its dir (life 2)</span></div>
+   <div><span class="m">+${dur(I.life2.up - I.life2.start)}</span><span>Up and linked</span></div>
+   <div><span class="m">+${dur(I.life2.caught - I.life2.start)}</span><span>Caught up: applied the ${nf(I.life2.behind)} records it missed</span></div></div>
+  <h3>The recording</h3>
+  <p style="margin:0">All ${D.lives.length} lives replay the same, input for input (${nf(D.lives.reduce((a, l) => a + l.inputs, 0))} inputs), the killed one too. So everything on this page can be opened down to the hop.</p>
+  <p class="note">Recorded on the cloud box; timings are this machine's.</p>`
+}
+
+// A write's hops, made into rows of a sequence: lanes client, s1, s2, s3.
+const rowsOf = (e) => {
+  const hs = D.hops[e.n] ?? []
+  const c = clientOf(e)
+  const rows = []
+  const fwdFrom = new Map()
+  for (const h of hs) if (h[0] === 'fwd') fwdFrom.set(`${h[1]}/${h[4]}`, h[7])
+  if (c) rows.push({ t: c.sent, a: 'c', text: c.j ? `the client calls stamp(${c.j})` : 'the client sends it', mk: 'o' })
+  for (let i = 0; i < hs.length; i++) {
+    const h = hs[i]
+    const [k, s, l, t] = h
+    const life = l > 1 ? ` (life ${l})` : ''
+    if (k === 'in') rows.push({ t, a: 'c', b: s, text: `copy ${h[6]} reaches s${s}${life}`, arrow: 1 })
+    else if (k === 'hand') rows.push({ t, a: s, text: `s${s}'s deriver hands it in`, mk: 'o' })
+    else if (k === 'fwd') rows.push({ t, a: h[7] ?? s, b: s, text: `s${h[7]} forwards copy ${h[6]} to s${s}`, arrow: 1 })
+    else if (k === 'seal') {
+      const nx = hs[i + 1]
+      const disk = nx && nx[0] === 'disk' && nx[1] === s
+      if (disk) i++
+      rows.push({ t, a: s, text: `s${s}${life} seals it at #${h[5]}${disk ? ', on disk' : ''}`, mk: 'f', strong: 1 })
+    } else if (k === 'disk') rows.push({ t, a: s, text: `on s${s}'s disk at #${h[4]}`, mk: 'f' })
+    else if (k === 'commit' || k === 'fold') {
+      const nx = hs[i + 1]
+      if (k === 'commit' && nx && nx[0] === 'fold' && nx[1] === s && nx[2] === l) {
+        i++
+        rows.push({ t: nx[3], a: s, text: l > 1 ? `s${s} applies it, catching up (life ${l})` : `s${s} commits and applies it`, mk: 'o', later: l > 1 })
+      } else rows.push({ t, a: s, text: `s${s}${life} ${k === 'commit' ? 'commits' : 'applies'} it`, mk: 'o', later: l > 1 })
+    } else if (k === 'fans') rows.push({ t, a: s, b: fwdFrom.get(`${s}/${h[4]}`) ?? null, text: `s${s} answers s${fwdFrom.get(`${s}/${h[4]}`) ?? '?'}: ${h[5]}`, arrow: 1 })
+    else if (k === 'ans') rows.push({ t, a: s, b: 'c', text: `s${s} answers the client: ${h[5]}`, arrow: 1, ans: 1 })
+    else if (k === 'ans-local') rows.push({ t, a: s, text: `s${s} answers its deriver: ${h[5]}`, mk: 'o' })
+    else if (k === 'delta' || k === 'picture') rows.push({ t, a: s, text: `s${s} sends it to a subscriber`, mk: 'o' })
+    else if (k === 'lost') rows.push({ t: null, a: h[5], text: `${h[4] === 'judged and sealed' ? 'its seal' : h[4] === "on the leader's disk" ? 'its disk entry' : h[4] === 'the answer' ? 'its answer' : 'its ask'}: lost with s${h[5]}'s tape end`, mk: 'red', red: 1, ans: h[4] === 'the answer' ? 1 : 0 })
+    else if (k === 'none') rows.push({ t: null, a: null, text: `${h[4] === 'the ask arrives' ? 'its ask: on no tape' : `${h[4]}: on no tape`}`, dim: 1 })
+  }
+  // Order: the debugger's, by cause; the client told right after the answer; a later life's catch-up last.
+  let now = rows.filter((r) => !r.later)
+  const later = rows.filter((r) => r.later)
+  if (c && c.j) {
+    const none = now.filter((r) => r.dim)
+    now = now.filter((r) => !r.dim)
+    if (none.length) now.splice(1, 0, { t: null, a: null, text: 'its ask and answer: not traced yet', dim: 1 })
+  }
+  if (c) {
+    const told = { t: c.sent + c.ms, a: 'c', text: `the client is told ${c.j ? (c.answer === 'b1' ? 'b1' : c.answer) : c.code}`, mk: 'f', client: 1 }
+    let at = -1
+    now.forEach((r, k) => { if (r.ans) at = k })
+    if (at < 0) now.push(told)
+    else now.splice(at + 1, 0, told)
+  }
+  return [...now, ...later]
+}
+let seqRows = []
+const why = (e) => {
+  const c = clientOf(e)
+  const hs = D.hops[e.n] ?? []
+  const seal = sealOf(e.n)
+  const g = `${e.r}/${e.g}`
+  if (e.out.includes('lost')) {
+    const L = e.lost?.lives?.[0]
+    const commits = hs.filter((h) => h[0] === 'commit' && h[2] === 1)
+    const first = commits.length ? Math.min(...commits.map((h) => h[3])) : null
+    return `Server ${L?.s ?? '?'} sealed it ${first !== null ? `just before it was killed; the other copies committed it at ${sec(first)}` : 'just before it was killed'}. Its ask, seal and answer were in the last buffer of server ${L?.s}'s recording, which the kill lost. ${c ? `The client was told ${c.code ?? c.answer} in ${dur(c.ms)}.` : ''}`
+  }
+  if (!c) {
+    if (!seal) return 'No tape holds its seal.'
+    const hand = hs.filter((h) => h[0] === 'hand')
+    return `Written by the deriver${hand.length > 1 ? `s on servers ${hand.map((h) => h[1]).join(' and ')} (one record: the second copy is the same write)` : ` on server ${hand[0]?.[1]}`}, sealed by server ${seal[1]} at ${g} #${seal[5]}.`
+  }
+  const ins = hs.filter((h) => h[0] === 'in')
+  const fwd = hs.find((h) => h[0] === 'fwd')
+  const firstT = ins.length ? ins[0][3] : null
+  const lead = seal ? seal[1] : null
+  const gap = gaps(g).find((x) => x[0] < c.sent + c.ms && x[1] > c.sent - 50)
+  if (c.ms >= 50 && gap) {
+    const parts = []
+    if (c.j) {
+      parts.push(`${g} had no leader from ${sec(gap[0])} to ${sec(gap[1])}: server ${gap[2]}, its leader, was killed ${gap[0] <= c.sent ? `${dur(c.sent - gap[0])} before this call was sent` : 'while it was on its way'}.`)
+      if (seal) parts.push(`Server ${seal[1]} ran it once it led; its write was sealed at #${seal[5]} ${dur(Math.max(0, seal[3] - gap[1]))} after that, and the client had its answer ${dur(Math.max(0, c.sent + c.ms - seal[3]))} later.`)
+      return parts.join(' ')
+    }
+    parts.push(`${g} had no leader from ${sec(gap[0])} to ${sec(gap[1])}: server ${gap[2]}, its leader, was killed ${gap[0] <= c.sent ? `${dur(c.sent - gap[0])} before this ${c.j ? 'call' : 'write'} was sent` : 'while it was on its way'}.`)
+    if (firstT !== null && firstT - c.sent > 50) parts.push(`No live server took it for ${dur(firstT - c.sent)}.`)
+    if (ins.length > 1) parts.push(`The client sent it ${ins.length} times, ${dur((ins[1][3] - ins[0][3]))} apart, to server ${ins[0][1]}.`)
+    if (fwd) parts.push(`The last copy went on to server ${fwd[1]}, the new leader, which sealed and answered it in ${dur(Math.max(1, (hs.find((h) => h[0] === 'ans')?.[3] ?? fwd[3]) - fwd[3]))}.`)
+    else if (seal) parts.push(`Server ${lead} sealed it once it led.`)
+    return parts.join(' ')
+  }
+  if (c.ms >= 50) return `It took ${dur(c.ms)}; no group it touched was without a leader then.`
+  if (c.j) return `Run by server ${seal ? seal[1] : '?'}, the leader of ${g}, which sealed its write at #${e.i}: ${dur(c.ms)} from call to answer. A real run's call is not traced hop by hop yet; its replay is exact.`
+  return `Reached server ${firstT !== null ? ins[0][1] : '?'}${fwd ? `, went on to server ${fwd[1]}, the leader,` : ', the leader,'} and was sealed at ${g} #${seal?.[5] ?? e.i}: ${dur(c.ms)} from send to answer.`
+}
+const insEntry = (e) => {
+  if (e === undefined) return '<p class="d3">Not in the log.</p>'
+  const c = clientOf(e)
+  seqRows = rowsOf(e)
+  const derived = c && c.o ? [byN.get(c.o), byN.get(c.sv)].filter(Boolean) : []
+  const parent = /^[os]:(order-\d+)$/.exec(e.key)
+  const pw = parent ? wByKey.get(parent[1]) : null
+  const calls = c && c.j ? D.log.filter((x) => x.key === e.key && x.r === 'orders') : []
+  const head = c ? `${c.j ? 'Call' : 'Write'} · sent ${sec(c.sent)}` : `${e.what === 'write' ? 'Write' : e.what} · ${esc(whoOf(e))}`
+  const status = c ? `${c.j ? (c.answer === 'b1' ? 'answered b1' : c.answer) : c.code} in <b>${dur(c.ms)}</b>` : esc(e.out)
+  const ver = `v${e.v}`
+  const sib = c ? (S.tab === 'run' ? rowsNow : []) : []
+  const i = sib.findIndex((x) => x.key === c?.key)
+  return `<div class="kind"><span>${head}</span>${back}</div>
+  <h1>${esc(e.r)}/${esc(e.key)}${c && c.j ? `<span class="d3"> · stamp(${c.j})</span>` : ''}</h1>
+  <div class="d2" style="font-size:14px">${status} <span class="d3">·</span> <span class="m">${esc(placeOf(e))}</span> <span class="d3">·</span> <span class="m">${ver}</span></div>
+  <p class="lede">${esc(why(e))}</p>
+  <h3>Hop by hop</h3>
+  <svg id="seq" aria-label="The write's hops across the client and the three servers"></svg>
+  <p class="note">Ordered by cause, not by clock. Times are ms from when it was sent, each read on its own server's clock; those agree within a few ms here, so a time is never shown before its cause's.</p>
+  ${derived.length ? `<h3>What it caused</h3><div class="rows">${derived.map((d) => `<div><span class="m">${esc(placeOf(d))}</span><span>${lk(d.n, `${d.r}/${d.key}`)} <span class="d3">by the deriver</span></span></div>`).join('')}</div>` : ''}
+  ${pw ? `<h3>Caused by</h3><div class="rows"><div><span class="m">${esc(placeOf(byN.get(pw.n)))}</span><span>${lk(pw.n, `orders/${pw.key}`)} <span class="d3">· ${dur(pw.ms)}</span></span></div></div>` : ''}
+  ${calls.length > 1 ? `<h3>In the log</h3><div class="rows">${calls.map((x) => `<div><span class="m">#${x.i}.${x.k}</span><span>${x.what === 'write' ? `its write: <span class="m">${esc(x.key)} = ${c.j}</span>` : 'the call, taken'} <span class="d3">· ${esc(outOf(x))}</span></span></div>`).join('')}</div>` : ''}
+  <h3>Where it sits</h3>
+  <dl class="facts"><dt>Group</dt><dd class="m">${esc(e.r)}/${e.g}, index ${e.i}, record ${e.k}</dd><dt>Position</dt><dd class="m">slot ${e.slot} · seq ${e.seq}</dd><dt>Version</dt><dd class="m">${ver}</dd><dt>Asked by</dt><dd>${esc(whoOf(e))}</dd><dt>Replay</dt><dd>every life that holds it replays the same</dd></dl>
+  ${sib.length ? `<p class="note">${i > 0 ? `<kbd>k</kbd> previous ` : ''}${i < sib.length - 1 ? `<kbd>j</kbd> next ` : ''}in the list · <kbd>Esc</kbd> back</p>` : ''}`
+}
+const drawSeq = () => {
+  const svg = $('#seq')
+  if (!svg) return
+  const e = byN.get(S.sel.n)
+  const c = clientOf(e)
+  const rows = seqRows
+  const W = svg.clientWidth || 410
+  const TW = 58
+  const lanes = ['c', 1, 2, 3]
+  const LW = 34
+  const lx = (a) => TW + lanes.indexOf(a) * LW + 12
+  const textX = TW + lanes.length * LW + 10
+  const t0 = c ? c.sent : (rows.find((r) => r.t !== null)?.t ?? 0)
+  const RH = 24
+  const o = []
+  let y = 34
+  const ys = []
+  let prevT = null
+  let shown = t0
+  for (const r of rows) {
+    if (r.t !== null && prevT !== null && r.t - prevT > 1500) { ys.push({ brk: y, gap: r.t - prevT }); y += 22 }
+    if (r.t !== null) { shown = r.later ? r.t : Math.max(shown, r.t); r.shown = shown }
+    ys.push({ y, r })
+    if (r.t !== null) prevT = r.t
+    y += RH
+  }
+  const H = y + 4
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`)
+  svg.style.height = `${H}px`
+  lanes.forEach((a) => {
+    o.push(`<text class="lh" x="${lx(a)}" y="14" text-anchor="middle">${a === 'c' ? 'client' : `s${a}`}</text><line class="ll" x1="${lx(a)}" x2="${lx(a)}" y1="22" y2="${H - 4}"/>`)
+  })
+  for (const z of ys) {
+    if (z.brk !== undefined) {
+      o.push(`<line class="brk" x1="0" x2="${W}" y1="${z.brk + 6}" y2="${z.brk + 6}"/><text class="t" x="${textX}" y="${z.brk + 10}" style="fill:var(--ink3)">${(z.gap / 1000).toFixed(1)} s later</text>`)
+      continue
+    }
+    const { r } = z
+    const cy = z.y
+    const rel = r.t === null ? '' : `${Math.round(r.shown - t0)}`
+    o.push(`<text class="t" x="${TW - 8}" y="${cy + 4}" text-anchor="end">${rel}</text>`)
+    if (r.arrow && r.b !== undefined && r.b !== null && r.a !== null) {
+      const x1 = lx(r.a), x2 = lx(r.b)
+      const dir = x2 > x1 ? 1 : -1
+      o.push(`<line class="ar${r.red ? ' red' : ''}" x1="${x1}" x2="${x2 - dir * 4}" y1="${cy}" y2="${cy}"/><path class="mk" d="M${x2} ${cy}l${-dir * 6} -3.5v7z"/><circle class="mk" cx="${x1}" cy="${cy}" r="2.5"/>`)
+    } else if (r.a !== null && r.a !== undefined) {
+      const X = lx(r.a)
+      if (r.mk === 'f') o.push(`<rect class="mk" x="${X - 4}" y="${cy - 4}" width="8" height="8" rx="1"/>`)
+      else if (r.mk === 'red') o.push(`<path class="mk red" d="M${X - 4} ${cy - 4}l8 8M${X + 4} ${cy - 4}l-8 8" style="stroke:var(--red);stroke-width:2"/>`)
+      else o.push(`<circle class="mk o" cx="${X}" cy="${cy}" r="3.5"/>`)
+    }
+    o.push(`<text class="lb${r.red ? ' red' : ''}" x="${textX}" y="${cy + 4.5}" style="${r.strong || r.client ? 'fill:var(--ink)' : ''}${r.dim ? ';fill:var(--ink3)' : ''}">${esc(r.text)}</text>`)
+  }
+  svg.innerHTML = o.join('')
+}
+const healthAt = (s, t) => {
+  let best = null
+  for (const h of D.health) if (h.s === s && h.t <= t && (best === null || h.t > best.t)) best = h
+  const life = D.lives.find((l) => l.s === s && t >= l.start && t <= l.end)
+  if (!life || best === null || t - best.t > 600) return null
+  return best
+}
+const insMoment = (t) => {
+  const inflight = [...D.writes.map((w) => ({ ...w, kind: 'order' })), ...D.calls.map((c) => ({ ...c, kind: 'call' }))].filter((w) => w.sent <= t && w.sent + w.ms >= t)
+  const hs = [1, 2, 3].map((s) => healthAt(s, t))
+  const rows = groupsOf.map((g) => {
+    const L = leaderAt(g, t)
+    const cells = hs.map((h) => (h === null ? '<td class="d3">down</td>' : `<td class="m">${h.g[g]?.applied ?? '—'}</td>`)).join('')
+    return `<tr><td class="m">${g}</td><td>${L ? `server ${L.s} <span class="d3">· ${L.term}</span>` : '<span class="red">none</span>'}</td>${cells}</tr>`
+  }).join('')
+  return `<div class="kind"><span>Moment</span>${back}</div>
+  <h1>${sec(t)}</h1>
+  <h3>Groups</h3>
+  <div style="overflow-x:auto"><table class="mt"><thead><tr><th style="padding-left:0">Group</th><th>Leader · term</th><th class="num">s1</th><th class="num">s2</th><th class="num">s3</th></tr></thead><tbody>${rows.replace(/<td class="m">(\d+)<\/td>/g, '<td class="m num">$1</td>').replace(/<tr><td/g, '<tr><td style="padding-left:0"')}</tbody></table></div>
+  <p class="note">The applied index on each copy, as each server last read its health before this moment (it reads it every 250 ms).</p>
+  <h3>In flight at this moment</h3>
+  <div class="rows">${inflight.length ? inflight.map((w) => `<div><span class="m">${dur(w.ms)}</span><span>${lk(w.n, `${w.kind === 'call' ? 'stamp on ' : ''}orders/${w.key}`)} <span class="d3">sent ${sec(w.sent)}</span></span></div>`).join('') : '<div><span></span><span class="d3">Nothing: every write sent before it had its answer.</span></div>'}</div>`
+}
+const spark = (pts, k, vmax, fmt) => {
+  if (pts.length < 2) return ''
+  const W = 400, H = 44
+  const x = (t) => (t / END) * W
+  const y = (v) => H - 3 - (v / vmax) * (H - 8)
+  let d = ''
+  let prev = null
+  for (const p of pts) {
+    d += `${prev === null || p.t - prev > 1500 ? 'M' : 'L'}${x(p.t).toFixed(1)} ${y(p[k]).toFixed(1)}`
+    prev = p.t
+  }
+  const kx = x(D.kill.t)
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" vector-effect="non-scaling-stroke"/><line class="k" x1="${kx}" x2="${kx}" y1="0" y2="${H}" vector-effect="non-scaling-stroke" opacity=".5"/></svg>`
+}
+const insServer = (s) => {
+  const lives = D.lives.filter((l) => l.s === s)
+  const hs = D.health.filter((h) => h.s === s)
+  const led = groupsOf.map((g) => ({ g, segs: D.leaders[g].filter((x) => x[2] === s) })).filter((x) => x.segs.length)
+  const cpu = hs.map((h) => h.cpu)
+  const mem = hs.map((h) => h.mb)
+  return `<div class="kind"><span>Server</span><span class="m">${esc(D.servers[s - 1].addr)}</span>${back}</div>
+  <h1 class="sans">Server ${s}</h1>
+  <div class="d2" style="font-size:14px">${lives.length} ${lives.length > 1 ? 'lives' : 'life'} · ${lives.some((l) => l.how === 'SIGKILL') ? '<span class="red">killed once</span>' : 'never stopped until the end'}</div>
+  <h3>Lives</h3>
+  <div class="rows">${lives.map((l) => `<div><span class="m">life ${l.l}</span><span>${sec(l.start, 2)} to ${sec(l.end, 2)}, ${l.how === 'SIGKILL' ? '<span class="red">killed (SIGKILL)</span>' : 'stopped'}.<br><span class="d3">Up in ${dur(l.up - l.start)}${l.caught ? `, caught up in ${dur(l.caught - l.start)}` : ''}. Recording ${mb(l.tape)}, ${nf(l.inputs)} inputs, replays the same.</span></span></div>`).join('')}</div>
+  <h3>Led</h3>
+  <div class="rows">${led.length ? led.map((x) => x.segs.map((z) => `<div><span class="m">${esc(x.g)}</span><span>term ${z[3]}, ${sec(z[0], 2)} to ${z[1] >= END - 5 ? 'the end' : sec(z[1], 2)}</span></div>`).join('')).join('') : '<div><span></span><span class="d3">No user group.</span></div>'}</div>
+  <h3>CPU <span class="d3" style="font-weight:400">· up to ${Math.max(...cpu).toFixed(0)} %</span></h3>${spark(hs, 'cpu', Math.max(...cpu, 1))}
+  <h3>Memory <span class="d3" style="font-weight:400">· up to ${Math.max(...mem)} MB</span></h3>${spark(hs, 'mb', Math.max(...mem, 1))}
+  <p class="note">Read from the server's own health, every 250 ms. The red line is the kill.</p>`
+}
+const insProject = () => {
+  const rec = (r) => D.log.filter((e) => e.r === r).length
+  const reached = [...new Set(D.writes.map((w) => firstIn(w.n)?.[1]).filter(Boolean))].sort()
+  const hands = [...new Set(D.log.filter((e) => e.r === 'totals').flatMap((e) => (D.hops[e.n] ?? []).filter((h) => h[0] === 'hand').map((h) => h[1])))].sort()
+  const sys = Object.entries(D.system).map(([k, n]) => `${esc(k)} ${nf(n)}`).join(', ')
+  return `<div class="kind"><span>Project</span>${back}</div>
+  <h1 class="sans">sketch-dashboard</h1>
+  <div class="d2" style="font-size:14px">The first example's app on three servers, one box · recorded ${sec(END, 1)}</div>
+  <h3>What it holds</h3>
+  <div class="rows">
+   <div><span class="m">orders</span><span>2 groups, ${nf(rec('orders'))} records: ${nf(D.writes.length)} orders, and ${nf(D.calls.length)} <span class="m">stamp</span> calls with their writes</span></div>
+   <div><span class="m">totals</span><span>2 groups, ${nf(rec('totals'))} records, all written by the deriver from <span class="m">orders</span></span></div>
+   <div><span class="d3">system</span><span class="d3">${sys}: kept out of the log unless asked</span></div>
+  </div>
+  <h3>Who writes</h3>
+  <div class="rows">
+   <div><span>a client</span><span>an order every ${D.client.pace} ms and a <span class="m">stamp</span> every ${D.client.callPace} ms; its asks reached ${reached.map((x) => `server ${x}`).join(' and ')}</span></div>
+   <div><span>a deriver</span><span><span class="m">orders → totals</span>, two rows an order. It runs on ${hands.map((x) => `server ${x}`).join(', ')} under one name, so each record is handed in more than once and written once.</span></div>
+  </div>
+  <h3>Methods</h3>
+  <div class="rows"><div><span class="m">stamp(v)</span><span>on a row of <span class="m">orders</span>: writes v, answers <span class="m">b1</span>. ${nf(D.calls.length)} calls. <a href="#changes" class="lk">${D.changes.length - 1} changes tried</a></span></div></div>
+  <h3>Servers</h3>
+  <div class="rows">${D.servers.map((x) => { const ls = D.lives.filter((l) => l.s === x.s); return `<div><span><button class="lk" data-go="s:${x.s}">server ${x.s}</button></span><span><span class="m d2">${esc(x.addr)}</span> · ${ls.length} ${ls.length > 1 ? 'lives' : 'life'}${ls.some((l) => l.how === 'SIGKILL') ? ', <span class="red">killed once</span>' : ''}</span></div>` }).join('')}</div>`
+}
+const insGroup = (g) => {
+  const segs = D.leaders[g]
+  const gp = gaps(g)
+  const [r, k] = g.split('/')
+  const n = D.log.filter((e) => e.r === r && e.g === Number(k)).length
+  return `<div class="kind"><span>Group</span>${back}</div>
+  <h1>${esc(g)}</h1>
+  <div class="d2" style="font-size:14px">${nf(n)} records in its log · half of <span class="m">${esc(r)}</span>'s slots</div>
+  <h3>Leaders</h3>
+  <div class="rows">${segs.map((z, i) => `<div><span class="m">term ${z[3]}</span><span>server ${z[2]}, ${sec(z[0], 2)} to ${z[1] >= END - 5 ? 'the end' : sec(z[1], 2)}</span></div>${gp.find((x) => x[0] === z[1]) ? `<div><span></span><span class="red">no leader for ${dur(gp.find((x) => x[0] === z[1])[1] - z[1])}</span></div>` : ''}`).join('')}</div>
+  <p class="note">A leader's term starts here at its first seal, exactly, from the recording.</p>`
+}
+
+// ---------- changes ----------
+const chgList = () => {
+  const recorded = D.changes.find((c) => c.id === 'recorded')
+  const rest = D.changes.filter((c) => c.id !== 'recorded')
+  const item = (c) => {
+    const diff = c.rows.filter((x) => x.differs !== null).length
+    return `<button data-c="${esc(c.id)}" aria-current="${S.chg === c.id}"><b>${esc(c.title)}</b><span class="${diff ? 'red' : 'd3'}">${diff ? `${diff} of ${c.calls} calls answer differently` : `all ${c.calls} calls the same`}</span></button>`
+  }
+  $('#chg-list').innerHTML = `<div class="pad" style="padding-bottom:10px"><h2>Changes</h2><div class="d3">Code tried against this recording</div></div>${rest.map(item).join('')}<div class="pad note">The code that ran replays all ${recorded.calls} recorded calls the same, byte for byte, in ${dur(recorded.ms)}. That is the check every change is held to.</div>`
+}
+$('#chg-list').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-c]')
+  if (!b) return
+  S.chg = b.dataset.c
+  chgList()
+  chgDetail()
+})
+const diffLines = (was, now) => {
+  const a = was.split('\n'), b = now.split('\n')
+  const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+  const out = []
+  let i = 0, j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { out.push(`<span>  ${esc(a[i])}</span>`); i++; j++ }
+    else if (i < a.length && (j >= b.length || L[i + 1][j] >= L[i][j + 1])) { out.push(`<span class="a">− ${esc(a[i])}</span>`); i++ }
+    else { out.push(`<span class="p">+ ${esc(b[j])}</span>`); j++ }
+  }
+  return out.join('')
+}
+const chgDetail = () => {
+  const c = D.changes.find((x) => x.id === S.chg)
+  const diff = c.rows.filter((x) => x.differs !== null)
+  const same = c.calls - diff.length
+  const kinds = new Map()
+  for (const x of diff) kinds.set(x.moved, (kinds.get(x.moved) ?? 0) + 1)
+  const sorted = [...diff].sort((a, b) => a.arg - b.arg)
+  const say = (m) => m.replace('its answer (returned to refused)', 'now refused').replace("its answer's value", 'answers another value').replace(/its writes \((\d+) to (\d+)\)/, (_, a, b) => `${a === '1' && b === '0' ? 'its write is not made' : `writes ${a} → ${b}`}`)
+  $('#chg-d').innerHTML = `<div class="kind"><span>Change to <span class="m">stamp</span> on <span class="m">orders</span></span></div>
+  <h1>${esc(c.title)}</h1>
+  <div class="d2">Every recorded <span class="m">stamp</span> call, ${c.calls} of them, run again with the inputs it had in the run, against the new code. ${dur(c.ms)}.</div>
+  <div class="verdict"><b class="${diff.length ? 'red' : ''}">${diff.length ? `${diff.length} answer differently` : 'No call changes'}</b><span class="d3">${same} of ${c.calls} the same, byte for byte</span></div>
+  <div class="split" aria-hidden="true"><i class="s" style="width:${(same / c.calls) * 100}%"></i><i class="r" style="width:${(diff.length / c.calls) * 100}%"></i></div>
+  ${kinds.size ? `<div class="rows" style="max-width:640px;margin-top:14px">${[...kinds].map(([m, n]) => `<div><span class="m">${n}</span><span>${esc(say(m))}</span></div>`).join('')}</div>` : '<p class="note">A safe change: nothing a caller sees, and nothing written, moves.</p>'}
+  <h3 style="margin-top:26px">The change</h3>
+  <pre class="diff">${diffLines(c.code.was, c.code.now)}</pre>
+  ${diff.length ? `<h3 style="margin-top:26px">The calls that differ</h3>
+  <div style="overflow-x:auto;max-width:980px"><table><thead><tr><th style="padding-left:0">Call</th><th class="hide-s">Ran on</th><th>Was</th><th>Now</th><th class="hide-s">Writes now</th></tr></thead><tbody>${sorted.map((x) => {
+    const call = D.calls.find((y) => `call-${y.j}` === x.key)
+    return `<tr data-n="${call?.n ?? ''}"><td class="m" style="padding-left:0">stamp(${esc(x.arg)}) <span class="d3">on ${esc(x.key)}</span></td><td class="d3 hide-s">server ${x.s}</td><td class="m d2">${esc(x.was.end.replace(/^returned /, ''))}</td><td class="m red">${esc(x.now.end.replace(/^returned /, '').replace(/^refused threw /, 'threw '))}</td><td class="m hide-s">${x.now.writes.length ? esc(x.now.writes.join(', ')) : '<span class="red">none</span>'}<span class="d3">${x.was.writes.join(',') !== x.now.writes.join(',') ? ` · was ${esc(x.was.writes.join(', '))}` : ''}</span></td></tr>`
+  }).join('')}</tbody></table></div><p class="note">Open a call to see it hop by hop in the run.</p>` : ''}
+  <p class="note" style="margin-top:22px;max-width:640px">A change that writes something new would need a judge for that write (a fork of the rows as they were); none of these do. The three changes are examples written for this prototype; the replays are real.</p>`
+}
+$('#chg-d').addEventListener('click', (ev) => {
+  const tr = ev.target.closest('tr[data-n]')
+  if (tr && tr.dataset.n) select({ kind: 'entry', n: Number(tr.dataset.n) })
+})
+
+// ---------- tabs, find, keys ----------
+const go = (tab) => {
+  S.tab = tab
+  for (const t of ['run', 'log', 'changes']) {
+    $(`#v-${t}`).hidden = t !== tab
+    $(`#v-${t}`).style.display = t === tab ? (t === 'changes' ? 'block' : 'flex') : ''
+    if (t === tab) $(`#t-${t}`).setAttribute('aria-current', 'page')
+    else $(`#t-${t}`).removeAttribute('aria-current')
+  }
+  insp.hidden = tab === 'changes'
+  $('#app').style.gridTemplateColumns = tab === 'changes' ? 'minmax(0,1fr)' : ''
+  if (tab === 'run') { draw(); table() }
+  if (tab === 'log') logTable()
+  if (tab === 'changes') { chgList(); chgDetail() }
+}
+const route = () => {
+  const h = location.hash.slice(1)
+  go(['run', 'log', 'changes'].includes(h) ? h : 'run')
+}
+addEventListener('hashchange', route)
+$('#q').addEventListener('input', () => {
+  S.q = $('#q').value.trim()
+  if (S.tab === 'run') { table(); draw() } else if (S.tab === 'log') logTable()
+})
+$('#q').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter') return
+  const q = S.q.toLowerCase()
+  if (q === '') return
+  const e = D.log.find((x) => matchesLog(x, q) && (x.key === q || `${x.r}/${x.key}` === q)) ?? D.log.find((x) => matchesLog(x, q))
+  if (e) select({ kind: 'entry', n: e.n })
+})
+addEventListener('keydown', (ev) => {
+  const typing = ev.target.matches('input')
+  if (ev.key === '/' && !typing) { ev.preventDefault(); $('#q').focus(); return }
+  if (ev.key === 'Escape') {
+    if (typing) {
+      ev.preventDefault()
+      if ($('#q').value !== '') { $('#q').value = ''; $('#q').dispatchEvent(new Event('input')) } else $('#q').blur()
+      return
+    }
+    select({ kind: 'incident' })
+    return
+  }
+  if (typing || S.tab !== 'run') return
+  if (ev.key === 'j' || ev.key === 'k') {
+    const k = selectedKey()
+    let i = rowsNow.findIndex((w) => w.key === k)
+    i = ev.key === 'j' ? Math.min(rowsNow.length - 1, i + 1) : Math.max(0, i - 1)
+    const w = rowsNow[i]
+    if (w) select({ kind: 'entry', n: w.n, key: w.key })
+  }
+})
+
+// ---------- start ----------
+load().then((data) => {
+  D = data
+  END = Math.max(...D.lives.map((l) => l.end))
+  S.v1 = END
+  for (const e of D.log) byN.set(e.n, e)
+  for (const w of D.writes) wByKey.set(w.key, w)
+  for (const c of D.calls) cByKey.set(c.key, c)
+  INC = incident()
+  const refused = D.writes.filter((w) => w.code !== 'done').length + D.calls.filter((c) => c.answer !== 'b1').length
+  $('#headline').innerHTML = `${nf(D.writes.length)} orders and ${nf(D.calls.length)} <span class="m">stamp</span> calls in ${sec(END, 1)}. ${refused === 0 ? 'None refused, none lost.' : `${refused} refused.`} <a href="#run" id="h-inc" class="red" style="border-color:var(--red)">Server ${INC.k.s} was killed at ${sec(INC.k.t, 1)}</a> and came back.`
+  $('#meta').innerHTML = `<b>${D.lives.length} lives</b> recorded · all replay the same`
+  $('#log-sub').textContent = `Every record the servers applied, by its place: ${nf(D.log.length)} in orders and totals. ${nf(Object.values(D.system).reduce((a, b) => a + b, 0))} more in the system's own groups and the deriver's marks are left out.`
+  $('#h-inc').addEventListener('click', (ev) => { ev.preventDefault(); $('#b-inc').click() })
+  route()
+  S.sel = { kind: 'incident' }
+  render()
+}).catch((err) => {
+  $('#headline').textContent = `The recording did not load: ${err.message}`
+})
+}
+</script>
+</body>
+</html>
