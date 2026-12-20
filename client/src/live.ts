@@ -7,11 +7,14 @@
 // open with no client of its own runs on it. After each wake it is drained once, in a microtask;
 // each link it asks for is dialed, each socket's bytes are cut into frames by the length in
 // their header, and it is ticked every 10 ms on the steady clock (its lease's renews and its
-// deadlines). `stopClient()` closes every link and stops the tick.
+// deadlines). The tick holds nothing; while app code waits on the client (an open, a write, a
+// call, a held `done`, a `get()`), the client holds the process with `hold()`, read after each
+// drain and each tick, and lets go once nothing waits (spec/SHELL.md 2.12, "A client started
+// before its servers"). `stopClient()` closes every link, stops the tick and lets go.
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
-import { dial, type Dialed } from './node.ts'
+import { dial, hold, type Dialed } from './node.ts'
 import { every, mono } from './world.ts'
 
 /** How often the live client is ticked, in milliseconds. */
@@ -149,6 +152,12 @@ export const startClient = (project: string): Client => {
   }
   const client = new Client({ project, wake, now: mono() })
   const links = new Links(client)
+  // What lets the process go, while the client holds it.
+  let release: (() => void) | null = null
+  const sync = (): void => {
+    if (client.waits()) release ??= hold()
+    else if (release !== null) { release(); release = null }
+  }
   function drive (): void {
     queued = false
     if (live === null || live.client !== client) return
@@ -156,21 +165,26 @@ export const startClient = (project: string): Client => {
     for (const x of d.dial) links.open(x.link, x.address)
     for (const f of d.frames) links.write(f.link, f.bytes)
     for (const x of d.close) links.close(x.link)
+    sync()
   }
-  const untick = every(TICK_MS, () => client.tick(mono()))
+  const untick = every(TICK_MS, () => {
+    client.tick(mono())
+    if (live !== null && live.client === client) sync()
+  })
   live = {
     client,
     links,
     stop: () => {
       untick()
       links.closeAll()
+      if (release !== null) { release(); release = null }
     },
   }
   useClient(client)
   return client
 }
 
-/** Closes the live client's links and stops its tick; the process's client is named no more. */
+/** Closes the live client's links, stops its tick and lets the process go; the process's client is named no more. */
 export const stopClient = (): void => {
   const l = live
   if (l === null) return

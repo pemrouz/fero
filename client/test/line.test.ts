@@ -113,6 +113,32 @@ test('on the line a copy refused no-leader or retry waits the line wait, or goes
   assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
 })
 
+test('due() of a client with only not-now waits is the earliest of them, and none once they have gone (SHELL 2.8, H8 pick 13)', () => {
+  const writes = (c: Client): { link: number, ask: Ask }[] => drained(c).asks.filter((a) => a.ask.kind === 'write')
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
+  const holder = c.hold(c.resource('orders', ['line']))
+  c.write(holder, [keyIn(0)], 'update', 1, undefined)
+  c.write(holder, [keyIn(0, 1)], 'update', 2, undefined)
+  const first = drained(c)
+  const link = (first.asks[0] as { link: number }).link
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  const [w1, w2] = writes(c)
+  assert.ok(w1 !== undefined && w2 !== undefined)
+  assert.equal(c.due(), null, 'nothing waits yet')
+  // The first copy is refused at 0 ms, the second at 10 ms: they are due at 50 and at 60.
+  c.deliver(link, frameOf(answerBytes({ ...answer(w1.ask, NO_LEADER), retryAfter: 5 })))
+  c.tick(10)
+  c.deliver(link, frameOf(answerBytes({ ...answer(w2.ask, RETRY), retryAfter: 5 })))
+  c.tick(10)
+  assert.equal(c.due(), 50, 'the earlier one, not the later')
+  c.tick(50)
+  assert.equal(writes(c).length, 1, 'the first copy went')
+  assert.equal(c.due(), 60, 'the second is next')
+  c.tick(60)
+  assert.equal(writes(c).length, 1, 'the second copy went')
+  assert.equal(c.due(), null, 'none is left')
+})
+
 test('with the option off, a write answered unknown waits its span, and a HELLO is sent', async () => {
   const s = new Script()
   const f = await opened(s)

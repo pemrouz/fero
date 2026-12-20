@@ -711,3 +711,35 @@ Consequences:
 - `slices.json`: OPS-04's two halves are pins of slices 4 and 7. No record is added and no budget moves now: slice 7's rises when its rules are written.
 - spec/SYSTEM.md names slices 9 and 10 after the first build; spec/HOSTED.md is the host's checklist; NOTES 40 says where the platform now sits.
 - Slices 9 and 10 join `slices.json` with their budget cards. The first build is still slices 0 to 8.
+
+## V5-66 — Slice 4's steps that need only slice 1 may run beside slice 2 (2026-12-20; spec/SURFACE.md 7.3 item 1; the owner's answer, the recommended option)
+
+Context: slice 4's page, written early ([spec/SURFACE.md](../spec/SURFACE.md) 1.3), found that about three quarters of its steps read only slice 1's code. The plan's order puts slice 4 after slices 2 and 3, and BUILD 3.7 says a slice does not start until its `data` items are released. The page asked whether the steps that need only slice 1 may run beside slice 2.
+
+Decision:
+1. **Once the laptop's reading is green** (PERF-08 and PERF-09's per-process half, BUILD 3.4), slice 4's steps that need only slice 1 (spec/SURFACE.md 1.3 and 6) may be built beside slice 2. A step that needs slice 2 or slice 3 still waits for it.
+2. **Before `data` 5's pre-release**, a step that needs none of its items may start. A step that needs one (A7 and A13, and the diff entry's half of AV) still waits for it. BUILD 3.7's wait is set aside for the other steps only.
+3. The steps that touch the kernel least go first, as the page leaned: AD, AV, A1, A5 and A12, then A2.
+
+REJECTED: B, the plan's order kept (slice 4's code after slices 2 and 3).
+
+Consequences:
+- Two streams of work touch the kernel at once, slice 2's Node and consensus and slice 4's judge; each lane names its tip before a merge into `v5`, and merges are written by hand.
+- Slice 4 still closes at its last step, A17, after slices 2 and 3, with every earlier pin run again. No rule, budget, bar or byte shape moves.
+- BUILD 3.4's kill line still holds: a laptop miss of PERF-08 or PERF-09 per process stops both.
+
+## V5-63 — Slice 1's speed, read on the laptop: the kill line's way on, the other misses owed, a picture across steps (2026-12-20; card 0020; the owner's answer, the recommended option on each question)
+
+Context: the laptop's second sitting ([perf/laptop/results/2026-12-20](../perf/laptop/results/2026-12-20/README.md)) judged slice 1's speed bars with its clock right. PERF-08 passes (p99 2.822 ms against 9.471 ms) and no lock and no wait holds, but PERF-09's per-process half reads 269,992 writes a second against 500,000, which BUILD 3.4 made slice 1's kill line: no later slice starts until the owner chooses a way on. Six other bars miss, a picture larger than a link's queue cap is never served, and six small points were owed at slice 1's end. [Card 0020](../spec/cards/0020-laptop-speed.md) asked four questions.
+
+Decision:
+1. **PERF-09 first** (question 1, A). Where server 1's time goes under PERF-09 is measured, each thread's share of a core and a profile of the busiest, with the frame written before the run; then one round of cuts at that cause, each kept only by the kept rule (crates/kernel/DESIGN.md 5.6); then PERF-09 is read again on the laptop. If it still misses, the cause, the design change it needs and its cost go to the owner as a card. Slice 2's code and slice 4's slice-1 steps (V5-66) wait until then; their pages go on.
+2. **The other misses are owed, in order** (question 2, A): PERF-11, then P4's batch line in the real server (the hop), each a cut round after question 1's look; PK1 and PK2, and PK3 and PK6, owed by the first release with question 1's cuts; E-62 a small cut round now, the version's 16-bit epoch split kept; TEST-01 owed, a cut round on the test world when its time slows the build. Slice 1 closes with each listed as owed.
+3. **A picture is built across steps** (question 3, A): Node keeps its place in a group's rows and walks the next part only when the link has room, so a resource of any size can be watched whole and no step holds the kernel thread long. No byte changes.
+4. **The six small points** (question 4, the table's answers): RT1 has no bar of its own (PERF-08 is judged with the recorder on; RT1 stays recorded); the version's text split stays 16 bits of epoch and 47 of sequence; the keyed hash's guard stays, its cost read again in question 1's look; CP1's batch half keeps its bar and its scan, each heap call listed with its reason; `batch-checksum.1`'s text stays unless question 1's look finds the checksum on the kernel thread is the cause; an open `connect()` holds its process until `close()`.
+
+REJECTED: question 1, B (slices 2 and 4 start code now with PERF-09 owed) and C (PERF-09's per-process half read as a target with no stop); question 2, B (slice 1 open until each row is met) and C (a bar moved or dropped); question 3, B (a larger cap) and C (left to slice 4's `CREDIT`).
+
+Consequences:
+- BUILD 3.4's kill line stands until PERF-09 is read again on the laptop after the cut round. No bar, budget or byte shape moves.
+- The open bug on a picture larger than a link's queue cap closes with its build and rows; the client's hold (spec/SHELL.md 2.12) widens to an open `connect()`.

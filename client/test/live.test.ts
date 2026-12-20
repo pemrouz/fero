@@ -1,14 +1,26 @@
 // A client process's live link on Node (spec/SHELL.md 2.12, "As built at H9", pick 3): the cut
-// of a socket's bytes into frames, world.ts's dial, timer and child process, and their refusals
+// of a socket's bytes into frames, world.ts's dial, timer and child process, the hold on the
+// process while app code waits ("A client started before its servers"), and their refusals
 // under a world. The live client against a real server is the server's test (server/test/
 // live.test.ts), since only the server's tests may start one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
 import { open } from '../src/index.ts'
-import { CAP, HEAD } from '../src/codec/frame.ts'
-import { child, dial, type Dialed, type Ends } from '../src/node.ts'
+import { ASK, CAP, HEAD, HELLO, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { Writer } from '../src/codec/num.ts'
+import { putHello } from '../src/codec/link.ts'
+import { readAsk } from '../src/codec/ask.ts'
+import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
+import { slotOfStep } from '../src/codec/slot.ts'
+import { DONE, NO_LEADER, RETRY } from '../src/error.ts'
+import { child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 
 /** A frame's bytes as the cutter reads them: a header whose bytes 4 to 8 hold `len`, then `len` bytes of `fill`. */
@@ -104,12 +116,13 @@ test('later runs once; what it gives back stops it', async () => {
   assert.equal(n, 1)
 })
 
-test('under a world no socket is dialed, no timer set, no child started, and no live client made', () => {
+test('under a world no socket is dialed, no timer set, no child started, no process held, and no live client made', () => {
   install({ now: () => 0, fill: seeded(1n), binds: () => true })
   try {
     assert.throws(() => dial('127.0.0.1:1', { up() {}, data() {}, down() {} }), /no socket is dialed under a world/)
     assert.throws(() => later(1, () => {}), /no timer is set under a world/)
     assert.throws(() => child('x.ts', [], 'ignore'), /no child process is started under a world/)
+    assert.throws(() => hold(), /no process is held under a world/)
     assert.throws(() => startClient('p'), /no timer is set under a world/)
   } finally {
     uninstall()
@@ -260,4 +273,303 @@ test('under a world connect rejects, as startClient threw', async () => {
 
 test('the tick is fine enough for the lease\'s renews and a call\'s deadline: 1 to 50 ms', () => {
   assert.ok(Number.isInteger(TICK_MS) && TICK_MS >= 1 && TICK_MS <= 50, `TICK_MS is ${TICK_MS}`)
+})
+
+/** The row's window and its bound, written on the page before the code (client DESIGN 2.4, "The wait after not now"). */
+const NOT_NOW_WINDOW_MS = 500
+const NOT_NOW_BOUND = NOT_NOW_WINDOW_MS / 50 + 1
+
+/**
+ * A server on loopback, written here, that knows no leader for a while: it answers the client's
+ * HELLO, each hint `done` with a check of one member, itself, naming no leader, and each copy of
+ * a write `code` with a retry after of 0, as the kernel does, for `NOT_NOW_WINDOW_MS` from the
+ * first copy of that write it gets; then `done`. It counts each write's copies in its window.
+ */
+const notNowServer = async (code: number): Promise<{ address: string, copies: Map<string, number>, close: () => void }> => {
+  const copies = new Map<string, number>()
+  const first = new Map<string, number>()
+  const sockets: net.Socket[] = []
+  let address = ''
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    s.on('error', () => {})
+    const cut = new Cutter()
+    s.on('data', (bytes: Uint8Array) => {
+      for (const f of cut.push(bytes)) {
+        const out = new Writer(64)
+        beginFrame(out)
+        for (const m of readFrame(f).messages) {
+          if (m.verb === HELLO) {
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            continue
+          }
+          if (m.verb !== ASK) continue
+          const a = readAsk(m.flags, m.body)
+          const check: CheckAnswer | null = a.check === null ? null : {
+            resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,
+            layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
+            groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: NO_LEADER_HINT })),
+          }
+          const base = { ask: a.ask, stage: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check }
+          if (a.kind !== 'write' || a.item === null || a.item.kind !== 'write') {
+            putAnswer(out, { ...base, code: DONE })
+            continue
+          }
+          const key = `${a.numbers.stream}/${slotOfStep(a.item.write.change.rows[0] as string)}/${a.numbers.number}`
+          const now = performance.now()
+          const t0 = first.get(key) ?? now
+          first.set(key, t0)
+          if (now - t0 < NOT_NOW_WINDOW_MS) {
+            copies.set(key, (copies.get(key) ?? 0) + 1)
+            putAnswer(out, { ...base, code, retryAfter: 0 })
+          } else {
+            putAnswer(out, { ...base, code: DONE, version: { epoch: 0, seq: 1 } })
+          }
+        }
+        sealFrame(out)
+        s.write(out.copy())
+      }
+    })
+  })
+  await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok) })
+  address = `127.0.0.1:${(server.address() as net.AddressInfo).port}`
+  return { address, copies, close: () => { for (const s of sockets) s.destroy(); server.close() } }
+}
+
+test('a copy refused no-leader or retry with a retry after of 0 waits before it goes again: over a real link, at most one copy a 50 ms and one more (client DESIGN 2.4)', async () => {
+  for (const code of [NO_LEADER, RETRY]) {
+    const srv = await notNowServer(code)
+    startClient('p')
+    try {
+      const f = await open('orders', { hosts: srv.address })
+      const done = await Promise.race([
+        Promise.resolve(f.set(['k'], 1)).then(() => 'done'),
+        new Promise<string>((ok) => { setTimeout(() => { ok('no answer') }, 5000).unref() }),
+      ])
+      assert.equal(done, 'done', `code ${code}: the write ends done once the server knows a leader`)
+      // The lease's register and the order: each sent again while refused, never more often than the bound.
+      assert.equal(srv.copies.size, 2, `code ${code}: two writes refused, ${[...srv.copies.keys()].join(', ')}`)
+      for (const [key, n] of srv.copies) {
+        assert.ok(n >= 2, `code ${code}, write ${key}: ${n} copy, so it never went again`)
+        assert.ok(n <= NOT_NOW_BOUND, `code ${code}, write ${key}: ${n} copies in ${NOT_NOW_WINDOW_MS} ms, past ${NOT_NOW_BOUND}`)
+      }
+    } finally {
+      stopClient()
+      srv.close()
+    }
+  }
+})
+
+/**
+ * A server on loopback, written here, at `port`: it answers the client's HELLO, and each ask
+ * `done`, a check with a layout of one member, itself, as leader of both groups, a write with a
+ * version. `close` ends its sockets and stops it listening.
+ */
+const doneServer = async (port: number): Promise<{ close: () => void }> => {
+  const address = `127.0.0.1:${port}`
+  const sockets: net.Socket[] = []
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    s.on('error', () => {})
+    const cut = new Cutter()
+    s.on('data', (bytes: Uint8Array) => {
+      for (const f of cut.push(bytes)) {
+        const out = new Writer(64)
+        beginFrame(out)
+        for (const m of readFrame(f).messages) {
+          if (m.verb === HELLO) {
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            continue
+          }
+          if (m.verb !== ASK) continue
+          const a = readAsk(m.flags, m.body)
+          const check: CheckAnswer | null = a.check === null ? null : {
+            resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,
+            layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
+            groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),
+          }
+          const write = a.kind === 'write'
+          putAnswer(out, { ask: a.ask, stage: 0, code: DONE, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })
+        }
+        sealFrame(out)
+        s.write(out.copy())
+      }
+    })
+  })
+  await new Promise<void>((ok) => { server.listen(port, '127.0.0.1', ok) })
+  return { close: () => { for (const s of sockets) s.destroy(); server.close() } }
+}
+
+/** A port on loopback that nothing listens on now. */
+const freePort = async (): Promise<number> => {
+  const s = net.createServer()
+  await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok) })
+  const port = (s.address() as net.AddressInfo).port
+  await new Promise<void>((ok) => { s.close(() => { ok() }) })
+  return port
+}
+
+/**
+ * A child Node process that starts the live client, opens `orders` on `address`, prints `opened`
+ * once the open resolves, and, with `close`, then closes its link. Gives its output, its exit code
+ * and how long it ran, or `null` for the code if it had not exited within `ms`.
+ */
+const client = (address: string, close: boolean, ms: number): { exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
+  const file = path.join(dir, 'client.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { open } from ${src('index.ts')}`,
+    'startClient(\'p\')',
+    `await open('orders', { hosts: ${JSON.stringify(address)} })`,
+    'console.log(\'opened\')',
+    close ? 'stopClient()' : '',
+  ].join('\n'))
+  const t0 = performance.now()
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  c.stdout.on('data', (b: Buffer) => { out += b.toString() })
+  c.stderr.on('data', (b: Buffer) => { out += b.toString() })
+  const exited = new Promise<{ code: number | null, out: string, ms: number }>((ok) => {
+    const timer = setTimeout(() => { ok({ code: null, out, ms: performance.now() - t0 }) }, ms)
+    c.on('close', (code) => { clearTimeout(timer); ok({ code, out, ms: performance.now() - t0 }) })
+  }).finally(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+  return { exited, kill: () => { c.kill('SIGKILL') } }
+}
+
+test('a client started with no server up waits, dialing, and its open settles once a server starts 1 s later; then it exits by itself (2.12, "A client started before its servers")', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const c = client(`127.0.0.1:${port}`, true, 10_000)
+  let srv: { close: () => void } | null = null
+  try {
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    srv = await doneServer(port)
+    const r = await c.exited
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.match(r.out, /^opened$/m, 'the open resolved')
+    assert.ok(r.ms >= 1000, `the child waited for the server: ${Math.round(r.ms)} ms`)
+  } finally {
+    c.kill()
+    srv?.close()
+  }
+})
+
+test('an idle client holds no process: its open resolved and nothing waiting, it exits by itself once its server is gone', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const srv = await doneServer(port)
+  const c = client(`127.0.0.1:${port}`, false, 10_000)
+  try {
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    srv.close()
+    const r = await c.exited
+    assert.equal(r.code, 0, `the child exits 0 by itself once its link is gone: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.match(r.out, /^opened$/m, 'the open resolved')
+    assert.ok(r.ms < 6000, `within 5 s of the server's close: ${Math.round(r.ms)} ms`)
+  } finally {
+    c.kill()
+    srv.close()
+  }
+})
+
+/**
+ * A server in a child process, at `port`, written here: it answers the client's HELLO and each
+ * ask `done`, as `doneServer` does. With `killOnWrite` it ends itself with SIGKILL at the first
+ * write it reads, before any answer: a leader killed with a write in flight. Resolves once it
+ * listens, with the child.
+ */
+const serverProc = async (port: number, killOnWrite: boolean): Promise<ChildProcess> => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-server-'))
+  const file = path.join(dir, 'server.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    'import net from \'node:net\'',
+    `import { Cutter } from ${src('live.ts')}`,
+    `import { ASK, HELLO, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
+    `import { Writer } from ${src('codec/num.ts')}`,
+    `import { putHello } from ${src('codec/link.ts')}`,
+    `import { readAsk } from ${src('codec/ask.ts')}`,
+    `import { putAnswer } from ${src('codec/answer.ts')}`,
+    `const address = '127.0.0.1:${port}'`,
+    'const server = net.createServer((s) => {',
+    '  s.on(\'error\', () => {})',
+    '  const cut = new Cutter()',
+    '  s.on(\'data\', (bytes) => {',
+    '    for (const f of cut.push(bytes)) {',
+    '      const out = new Writer(64)',
+    '      beginFrame(out)',
+    '      for (const m of readFrame(f).messages) {',
+    '        if (m.verb === HELLO) {',
+    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })',
+    '          continue',
+    '        }',
+    '        if (m.verb !== ASK) continue',
+    '        const a = readAsk(m.flags, m.body)',
+    `        if (a.kind === 'write' && ${JSON.stringify(killOnWrite)}) process.kill(process.pid, 'SIGKILL')`,
+    '        const check = a.check === null ? null : {',
+    '          resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,',
+    '          layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],',
+    '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),',
+    '        }',
+    '        const write = a.kind === \'write\'',
+    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })',
+    '      }',
+    '      sealFrame(out)',
+    '      s.write(out.copy())',
+    '    }',
+    '  })',
+    '})',
+    `server.listen(${port}, '127.0.0.1', () => { console.log('listening') })`,
+  ].join('\n'))
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  c.on('close', () => { fs.rmSync(dir, { recursive: true, force: true }) })
+  await new Promise<void>((ok, no) => {
+    c.stdout.on('data', (b: Buffer) => { if (b.toString().includes('listening')) ok() })
+    c.on('close', () => { no(new Error('the server child ended before it listened')) })
+  })
+  return c
+}
+
+test('a client awaiting a write while its one server is killed by SIGKILL and started again 1 s later: the write settles and the child exits 0 (2.12, "A client started before its servers"; app-test finding 1)', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const first = await serverProc(port, true)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
+  const file = path.join(dir, 'client.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { open } from ${src('index.ts')}`,
+    'startClient(\'p\')',
+    `const orders = await open('orders', { hosts: ${JSON.stringify(`127.0.0.1:${port}`)} })`,
+    'console.log(\'opened\')',
+    // The one thing the script does: await a write. Nothing else holds the process.
+    'await orders.set([\'k\'], 1)',
+    'console.log(\'wrote\')',
+    'stopClient()',
+  ].join('\n'))
+  const t0 = performance.now()
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  c.stdout.on('data', (b: Buffer) => { out += b.toString() })
+  c.stderr.on('data', (b: Buffer) => { out += b.toString() })
+  const exited = new Promise<{ code: number | null }>((ok) => {
+    const timer = setTimeout(() => { ok({ code: null }) }, 15_000)
+    c.on('close', (code) => { clearTimeout(timer); ok({ code }) })
+  })
+  let second: ChildProcess | null = null
+  try {
+    // The first server ends itself at the write. A second one listens 1 s later.
+    await new Promise<void>((ok) => { first.on('close', () => { ok() }) })
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    second = await serverProc(port, false)
+    const r = await exited
+    const ms = Math.round(performance.now() - t0)
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${ms} ms, its output: ${out}`)
+    assert.match(out, /^wrote$/m, `the write settled: ${out}`)
+  } finally {
+    c.kill('SIGKILL')
+    first.kill('SIGKILL')
+    second?.kill('SIGKILL')
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

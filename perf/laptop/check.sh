@@ -270,8 +270,35 @@ done
 sed '1a before the recorder: recorded, never judged' "$fake/pins/perf08-1.txt" > "$fake/x" && mv "$fake/x" "$fake/pins/perf08-1.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
 grep -qF 'over. Not judged: before the recorder (H7).' "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet judged a run before the recorder"; exit 1; }
+# The dials: the judge reads each run of its plan, and the sheet prints its verdict; one value
+# above the code's in every run moves it, and a run with a block voids the reading.
+mkdir -p "$fake/dials"
+python3 -I "$ROOT/perf/dials/judge.py" plan ready > "$fake/plan"
+while read -r r v p; do
+  case $v in code) t=65536 rate=2001$r ;; 16384) t=$v rate=2000$r ;; *) t=$v rate=3000$r ;; esac
+  {
+    echo "pin $p"
+    for i in 0 1 2; do
+      echo "server $i: dials threads 2 ready $t"
+      echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
+    done
+    echo "$p: answered 9 over seconds 3 to 13, $rate a second, from 64 of 64 sessions"
+    echo "held: none; each session reached 256 in flight each second"
+    echo "sessions ended: 64"
+    echo "ended 2026-12-20T19:00:00Z, load 1.00 1.00 1.00"
+  } > "$fake/dials/ready-$v-$p-$r.txt"
+done < "$fake/plan"
+python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" > "$fake/dials/ready.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '## The dials, in turn (after part 2)' '  65536 (the code'"'"'s): 20011 20012 20013; median 20012' \
+  'ready=16384 does not pass' 'verdict: ready moves from 65536 to 1048576'; do
+  grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's dials lack: $want"; exit 1; }
+done
+sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "$fake/dials/ready-1048576-perf09-2.txt"
+python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
+  { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
 rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon and TLS both ways"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways and the dials"

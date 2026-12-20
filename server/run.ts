@@ -11,9 +11,11 @@
 // settled, its end. A value ends in outcome 1; a FeroError of a code SHAPES 11.7 names but
 // `threw` or `unknown`, or a value the codec cannot encode, in outcome 2 with no change, its
 // writes waiting in an entry before it; any other throw, an `unknown` let through among them
-// (V5-55), in outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). Each write's handle ends at its kind 9 item. A loss of the run's group
-// ends the run: its writes waiting end `unknown` as never sent. A close of its resource also
-// ends those handed in `unknown`, since no answer comes for them.
+// (V5-55), in outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). A FeroError
+// let through ends with the reason it carries, when it carries one, so a nested call's `threw`
+// keeps its callee's reason one level up; else with its message. Each write's handle ends at its
+// kind 9 item. A loss of the run's group ends the run: its writes waiting end `unknown` as never
+// sent. A close of its resource also ends those handed in `unknown`, since no answer comes for them.
 //
 // Since S7b (2.9, as built at S7b) a run also makes own asks: a write to a row of the other
 // group, every write of a root call's run, which has no group, and a method call through
@@ -102,8 +104,13 @@ const encode = (v: unknown): Uint8Array | string => {
 /** A text's bytes, as SHAPES 4 holds it. */
 const text = (s: string): Uint8Array => encode(s) as Uint8Array
 
-/** A throw's reason: an Error's message, else the value as text. */
+/**
+ * A throw's reason: the reason a FeroError carries, a nested call's callee's words as its answer
+ * brought them (2.9, "A nested call's reason, kept one level up"); else an Error's message; else
+ * the value as text.
+ */
 const reasonOf = (e: unknown): string => {
+  if (e instanceof FeroError && typeof e.reason === 'string') return e.reason
   if (e instanceof Error) return e.message
   try {
     return String(e)
@@ -275,7 +282,7 @@ export class Run {
         // An `unknown` let through, a write's or a nested call's, is no code of the call's own:
         // the call ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
         const own = code > 0 && code !== THREW && rule('methods.10', () => code !== UNKNOWN, true)
-        if (own) return this.#refuse(code, e instanceof Error ? e.message : '')
+        if (own) return this.#refuse(code, reasonOf(e))
         // Any other throw: `threw`, with the writes made before it, which stay (`methods.10`).
         // Off, they are dropped, and their handles never end (J2).
         const keep = rule('methods.10', () => true, false)

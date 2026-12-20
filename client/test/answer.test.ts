@@ -4,14 +4,14 @@
 // session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AGAIN_MS, GAP_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { AGAIN_MS, GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk } from './script.ts'
+import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,6 +29,16 @@ const manual = async (): Promise<{ s: Script, f: Awaited<ReturnType<typeof opene
 const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
   s.reply(g, r)
   s.flush()
+  await settle()
+}
+
+/**
+ * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
+ * lets the client's wait pass, so the next copy has gone (2.4, "The wait after not now").
+ */
+const notNow = async (s: Script, g: Got, code: number): Promise<void> => {
+  await answer(s, g, { code, retryAfter: 0 })
+  s.tick(NOT_NOW_MS)
   await settle()
 }
 
@@ -173,12 +183,177 @@ test('no-leader: again after retry-after, to the group\'s next member (route-sma
   const h = f.set([keyIn(0)], 1)
   await settle()
   const n = s.got.length
-  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  await notNow(s, s.last(), 140)
   assert.deepEqual(sent(s, n), [[1, 1, 'b']])
-  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  await notNow(s, s.last(), 140)
   assert.deepEqual(sent(s, n), [[1, 1, 'b'], [1, 2, 'c']])
   await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
   assert.equal((await h).version, versionText(0, 1))
+})
+
+test('off the line, retry or no-leader with a retry after of 0 waits 50 ms, not 49; a retry after above 0 is waited as it is (2.4, "The wait after not now")', async () => {
+  for (const code of [140, 142]) {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    await settle()
+    const n = s.got.length
+    await answer(s, s.last(), { code, retryAfter: 0 })
+    assert.deepEqual(sent(s, n), [], `${code}: not at once`)
+    s.tick(NOT_NOW_MS - 1)
+    assert.deepEqual(sent(s, n), [], `${code}: not at 49 ms`)
+    s.tick(1)
+    assert.deepEqual(sent(s, n).map((x) => x[1]), [1], `${code}: at 50 ms`)
+    // A retry after the server names is taken as it is, shorter or longer than 50 ms.
+    await answer(s, s.last(), { code, retryAfter: 70 })
+    s.tick(69)
+    assert.deepEqual(sent(s, n).map((x) => x[1]), [1], `${code}: not before its 70 ms`)
+    s.tick(1)
+    assert.deepEqual(sent(s, n).map((x) => x[1]), [1, 2], `${code}: at its 70 ms`)
+    await answer(s, s.last(), { code, retryAfter: 5 })
+    s.tick(5)
+    assert.deepEqual(sent(s, n).map((x) => x[1]), [1, 2, 3], `${code}: at its 5 ms`)
+  }
+})
+
+test('off the line, a new leader of the copy\'s group ends its wait at once: a check\'s answer or a moved; the leader it held, or another group\'s, does not (2.4)', async () => {
+  // A check's answer names group 0's leader, c, where the client knew none.
+  {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    await settle()
+    await answer(s, s.last(), { code: 140, retryAfter: 0 })
+    s.tick(10)
+    // Group 0 has no leader known: the next write goes to its next member, b, on a new link, with the check.
+    s.check = layout(2, 1)
+    f.set([keyIn(0, 1)], 2)
+    await settle()
+    const b = s.last()
+    assert.deepEqual([b.address, b.ask.check !== null], ['b', true])
+    const n = s.got.length
+    await answer(s, b, { version: { epoch: 0, seq: 1 } })
+    assert.deepEqual(sent(s, n), [[1, 1, 'c']], 'the waiting copy went at once, to the leader learned')
+  }
+  // A moved names group 0's leader, c.
+  {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    f.set([keyIn(0, 1)], 2)
+    await settle()
+    const [a, b] = s.kind('write')
+    await answer(s, a!, { code: 140, retryAfter: 0 })
+    s.tick(10)
+    const n = s.got.length
+    await answer(s, b!, { code: 141, where: 'c', retryAfter: 0 })
+    const went = s.got.slice(n).map((g) => [slotOfAsk(g.ask), g.ask.copy, g.address])
+    assert.deepEqual(went.sort(), [[slotOfAsk(a!.ask), 1, 'c'], [slotOfAsk(b!.ask), 1, 'c']].sort(), 'the moved copy and the waiting one, both at once')
+  }
+  // retry from the leader it holds; then a check's answer that names that leader again, and a new leader of group 1.
+  {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    await settle()
+    const n = s.got.length
+    await answer(s, s.last(), { code: 142, retryAfter: 0 })
+    s.check = layout(0, 2)
+    f.set([keyIn(1)], 2)
+    await settle()
+    const b = s.last()
+    assert.deepEqual([b.address, b.ask.check !== null], ['b', true])
+    await answer(s, b, { version: { epoch: 0, seq: 1 } })
+    assert.deepEqual(sent(s, n).filter((x) => x[0] === 1 && x[1] === 1), [], 'no new leader of its group: it waits')
+    s.tick(NOT_NOW_MS)
+    assert.deepEqual(sent(s, n).filter((x) => x[0] === 1 && x[1] === 1), [[1, 1, 'a']], 'then goes at 50 ms, to the leader it held')
+  }
+  // A retry after above 0 has no early end.
+  {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    f.set([keyIn(0, 1)], 2)
+    await settle()
+    const [a, b] = s.kind('write')
+    await answer(s, a!, { code: 142, retryAfter: 70 })
+    const n = s.got.length
+    await answer(s, b!, { code: 141, where: 'c', retryAfter: 0 })
+    const went = (): unknown[] => s.got.slice(n).map((g) => [slotOfAsk(g.ask), g.ask.copy, g.address])
+    assert.deepEqual(went(), [[slotOfAsk(b!.ask), 1, 'c']], 'only the moved copy')
+    s.tick(69)
+    assert.deepEqual(went(), [[slotOfAsk(b!.ask), 1, 'c']])
+    s.tick(1)
+    assert.deepEqual(went(), [[slotOfAsk(b!.ask), 1, 'c'], [slotOfAsk(a!.ask), 1, 'c']])
+  }
+})
+
+test('off the line, a copy refused not now with a check that names a new leader of its group goes at once (2.4)', async () => {
+  const { s, f } = await manual()
+  f.set([keyIn(0)], 1)
+  await settle()
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  s.tick(10)
+  // Group 0 has no leader known: the next write goes to b on a new link, with the check, and is refused no-leader there.
+  s.check = layout(2, 1)
+  f.set([keyIn(0, 1)], 2)
+  await settle()
+  const b = s.last()
+  assert.deepEqual([b.address, b.ask.check !== null], ['b', true])
+  const n = s.got.length
+  await answer(s, b, { code: 140, retryAfter: 0 })
+  const again = s.got.slice(n).filter((g) => slotOfAsk(g.ask) === slotOfAsk(b.ask))
+  assert.deepEqual(again.map((g) => [g.ask.copy, g.address]), [[1, 'c']], 'the refused copy went at once, to the leader its check named')
+})
+
+test('off the line, a waiting copy of group 1 goes at once when group 1\'s leader changes, and not when group 0\'s does (2.4)', async () => {
+  const { s, f } = await manual()
+  f.set([keyIn(1)], 1)
+  f.set([keyIn(0)], 2)
+  await settle()
+  const writes = s.kind('write')
+  const one = writes.find((g) => groupOfSlot(slotOfAsk(g.ask)) === 1)
+  const zero = writes.find((g) => groupOfSlot(slotOfAsk(g.ask)) === 0)
+  const slotOne = slotOfAsk(one!.ask)
+  await answer(s, one!, { code: 142, retryAfter: 0 })
+  const n = s.got.length
+  // A moved of group 0 names c: the copy of group 1 does not go, the moved copy does.
+  await answer(s, zero!, { code: 141, where: 'c', retryAfter: 0 })
+  assert.deepEqual(s.got.slice(n).map((g) => slotOfAsk(g.ask)), [slotOfAsk(zero!.ask)], 'only group 0\'s copy went')
+  // A moved of group 1 names c: the waiting copy goes at once, to c.
+  f.set([keyIn(1, 1)], 3)
+  await settle()
+  const third = s.last()
+  const m = s.got.length
+  await answer(s, third, { code: 141, where: 'c', retryAfter: 0 })
+  const went = s.got.slice(m).map((g) => [slotOfAsk(g.ask), g.ask.copy, g.address])
+  assert.ok(went.some((x) => x[0] === slotOne && x[1] === 1 && x[2] === 'c'), 'the waiting copy of group 1 went at once, to c')
+})
+
+test('off the line, a new leader of one resource does not end the wait of another\'s copy (2.4)', async () => {
+  const { s, f } = await manual()
+  const other = await opened(s, 'other')
+  s.auto.writes = false
+  f.set([keyIn(0)], 1)
+  other.set([keyIn(0)], 1)
+  await settle()
+  const writes = s.kind('write')
+  const mine = writes.find((g) => g.ask.resource[0] === 0x5e)
+  const theirs = writes.find((g) => g.ask.resource[0] !== 0x5e)
+  await answer(s, mine!, { code: 142, retryAfter: 0 })
+  const n = s.got.length
+  await answer(s, theirs!, { code: 141, where: 'c', retryAfter: 0 })
+  const went = s.got.slice(n).map((g) => [g.ask.resource[0], g.ask.copy, g.address])
+  assert.deepEqual(went, [[theirs!.ask.resource[0], 1, 'c']], 'the other resource\'s moved copy went; this one\'s waits')
+  s.tick(NOT_NOW_MS)
+  assert.ok(s.got.slice(n).some((g) => g.ask.resource[0] === 0x5e && g.ask.copy === 1), 'and goes at 50 ms')
+})
+
+test('off the line, a root call refused no-leader with a retry after of 0 waits 50 ms (2.4)', async () => {
+  const { s, f } = await manual()
+  ;(f.data as Any).ping(1)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  s.tick(NOT_NOW_MS - 1)
+  assert.deepEqual(sent(s, n), [])
+  s.tick(1)
+  assert.deepEqual(sent(s, n).map((x) => [x[0], x[1]]), [[0, 1]])
 })
 
 test('a block-140 code never reaches app code: no-leader and retry are never final (route-smart.2)', async () => {
@@ -252,7 +427,7 @@ test('a refusal on a later copy is logged: no hole', async () => {
   const k = keyIn(0)
   const h = f.set([k], 1)
   await settle()
-  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await notNow(s, s.last(), 142)
   await answer(s, s.last(), { code: 50, current: { epoch: 0, seq: 4 } })
   const e = await rejection(h) as FeroError
   assert.deepEqual([e.code, e.current], ['conflict', versionText(0, 4)], 'current is a version\'s text')
@@ -274,7 +449,7 @@ test('wrong-cluster on any copy: final, and a hole', async () => {
   const k = keyIn(1)
   const h = f.set([k], 1)
   await settle()
-  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await notNow(s, s.last(), 142)
   await answer(s, s.last(), { code: 124 })
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'refused'])
   f.set([k], 2)
@@ -364,7 +539,7 @@ test('bad-shape on a later copy, every earlier copy answered not taken: refused,
   const k = keyIn(0)
   const h = f.set([k, 'b', 'x'], 1)
   await settle()
-  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await notNow(s, s.last(), 142)
   assert.equal(s.last().ask.copy, 1)
   await answer(s, s.last(), { code: 5 })
   assert.deepEqual(await codeOf(h), ['bad-shape', 'refused'])
@@ -656,7 +831,7 @@ test('a copy answered not taken clears only itself: after it, a lost copy and a 
   const { s, res } = await manual()
   const h = s.client.write(res, [keyIn(0)], 'update', 1, undefined) as Handle<Ack>
   await settle()
-  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await notNow(s, s.last(), 142)
   const g1 = s.last()
   assert.equal(g1.ask.copy, 1)
   s.drop(g1.link)
@@ -958,9 +1133,7 @@ test('a call past its deadline names the last of its answers as its cause, not t
   const k = keyIn(0)
   const c = (f.data as Any)[k].ping(1) as Handle<unknown>
   await settle()
-  await answer(s, s.last(), { code: 142, retryAfter: 0 })
-  s.tick(1)
-  await settle()
+  await notNow(s, s.last(), 142)
   const again = s.last()
   assert.equal(again.ask.copy, 1, 'the call went again')
   await answer(s, again, { code: 140, retryAfter: 60_000 })

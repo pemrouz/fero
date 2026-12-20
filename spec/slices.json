@@ -134,9 +134,9 @@
   "name": "read surface",
   "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules), whose write goes up with its row and holds it (app-judging.1 to .4). The hold serves these rules only: a method is an awaited handler and holds nothing, so slice 4 adds nothing for methods (V5-43 item 3).",
   "rules": {
-   "records": 148,
-   "low": 147,
-   "high": 198
+   "records": 151,
+   "low": 150,
+   "high": 203
   },
   "models": [
    "E-55 and E-56's claims as checks on real code",
@@ -154,7 +154,8 @@
    "fan-out over WebSocket at least 0.7 times TCP's (no bar id yet)",
    "the browser client's size (no bar id yet)",
    "OPS-08: writes a second, waiting writes, lag, memory and clients per copy read as numbers from f.cluster.value (an API test); fero ls reads the same numbers in slice 7",
-   "OPS-04, its recordings half (V5-65, question 1): a tool that opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run or any one call, built from the recorder, the replay and the viewer; it reads tapes and journals and adds no rule"
+   "OPS-04, its recordings half (V5-65, question 1): a tool that opens a run's folders, simulated or real, lists every write by its log position, steps through it, and replays any run or any one call, built from the recorder, the replay and the viewer; it reads tapes and journals and adds no rule",
+   "SC-13's drop clause, restated by V5-64: a dropped resource's groups and journal space freed within settle.ms, a name opened again showing no old row, and an old cursor refused bad-cursor, timed with fero.drop's three records (spec/SURFACE.md 2.13)"
   ],
   "data5": [
    "data-contract",

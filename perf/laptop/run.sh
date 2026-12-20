@@ -14,6 +14,10 @@
 #   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
 #                                   perf09-writer rt1 perf11 p4-real kernel-step line reads tls
 #                                   (no-lock is read from the server pins' runs)
+#   sh perf/laptop/run.sh disk      a recorded look, alone, after part 2: the floors' three-writer
+#                                   flush ten times back to back, ten minutes' rest, once more
+#   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
+#                                   most bytes a Ready hands out, each value in turn, three rounds
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -169,7 +173,7 @@ cleanup() {
   done
 }
 
-# Each start of a part records where it ran (5.5: CPU, Windows and WSL2 builds, Node.js, Rust, commit).
+# Each start of a part, and of a timed step alone, records where it ran (5.5: CPU, Windows and WSL2 builds, Node.js, Rust, commit).
 env_txt() {
   {
     echo "=== $(date -Is)"
@@ -195,7 +199,9 @@ env_txt() {
     echo "fio: $(fio --version)"
     echo "redis: $(redis-server --version)"
     echo "python: $(python3 --version)"
-    echo "SP: $SP on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
+    # Where the scratch folder sits, not its path: the sheet may be kept in the repo.
+    case $SP in "$HOME"/*) sp_at="under the Linux home" ;; *) sp_at="not under the Linux home" ;; esac
+    echo "SP: $sp_at, on $(findmnt -no SOURCE,FSTYPE --target "$SP")"
     # The clock (5.5, the clock): its source, and whether the distribution's own time service runs.
     echo "clock: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2> /dev/null || echo unknown);" \
       "systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null || true)"
@@ -244,6 +250,64 @@ for _ in range(100):
   python3 -I "$LAP/floors/floors.py" c "$d" >&2
   rm -rf "$SP/floors-work"
   mark floors
+}
+
+# A disk under steady flushing (5.5, "Part 1 as built"): recorded, never a bar; C stays the floors'.
+# The floors' fsync-3w-4k ten times back to back with no check between, ten minutes with nothing run,
+# then once more after the full check. Each run's line goes to disk/fio.jsonl, numbered in order.
+disk() {
+  marked disk && return 0
+  d=$OUT/disk
+  rm -rf "$d" "$SP/disk-work"
+  mkdir -p "$d/raw" "$SP/disk-work"
+  idle disk
+  stopped
+  log_start disk
+  for i in 1 2 3 4 5 6 7 8 9 10 11; do
+    if [ $i = 11 ]; then
+      say "disk: ten minutes with nothing run"
+      sleep 600
+      idle disk
+    fi
+    load=$(cat /proc/loadavg)
+    say "disk run $i of 11: fsync-3w-4k, 60 s"
+    fio --name=fsync-3w-4k --directory="$SP/disk-work" --rw=write --ioengine=sync --size=4G --time_based \
+      --output-format=json --percentile_list=50:90:99:99.9:99.99 --runtime=60 --bs=4k --fdatasync=1 \
+      --numjobs=3 --group_reporting > "$d/raw/fio-$i.json"
+    rm -f "$SP/disk-work"/fsync-3w-4k.*
+    python3 -I "$LAP/floors/floors.py" fio fsync-3w-4k "$i" "$d/raw/fio-$i.json" "$load" >> "$d/fio.jsonl"
+  done
+  log_stop disk
+  rm -rf "$SP/disk-work"
+  mark disk
+}
+
+# The dials' runs (5.5, "The dials: the picks"): perf/dials/judge.py's plan, each run a server pin
+# with its dial's value after the full idle check, then the judge's readings and verdict a dial.
+dials() {
+  d=$OUT/dials
+  mkdir -p "$d"
+  say "the dials: io's binaries built first, untimed"
+  cargo build -q --release -p io --bins
+  for dial in threads ready; do
+    # shellcheck disable=SC2046
+    set -- $(python3 -I "$ROOT/perf/dials/judge.py" plan "$dial")
+    while [ $# -ge 3 ]; do
+      round=$1 value=$2 pin=$3
+      shift 3
+      run=$dial-$value-$pin-$round
+      marked "dials.$run" && continue
+      if [ "$value" = code ]; then v=; else v="$dial=$value"; fi
+      rm -rf "$SP/pins-work"
+      timed "dials-$run" "$d/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$v" sh "$ROOT/perf/pins/run.sh" "$pin"
+      rm -rf "$SP/pins-work"
+      tail -n 1 "$d/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $d/$run.txt.part"
+      mv "$d/$run.txt.part" "$d/$run.txt"
+      mark "dials.$run"
+    done
+    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$d" > "$d/$dial.txt"
+    tail -n 1 "$d/$dial.txt" >&2
+  done
 }
 
 # P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
@@ -522,6 +586,8 @@ step() {
     no-lock) say "no lock, no wait is read from the server pins' runs (perf08, perf08-load, perf09, perf09-writer): no run of its own" ;;
     rt1) pins rt1 1 ;;
     tls) pins tls ;;
+    disk) disk ;;
+    dials) dials ;;
     *) die "no step $1" ;;
   esac
 }
@@ -535,6 +601,8 @@ case "${1:-}" in
   env | floors | p4 | redis | nats | kafka | etcd | sheet)
     ready
     rm -f "$OUT/stopped"
+    # A timed step started alone records where it ran too, its commit among it.
+    case $1 in env | sheet) ;; *) step env ;; esac
     step "$1" ;;
   part2)
     ready
@@ -545,10 +613,16 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
+    step env
     step "$1" ;;
   no-lock)
     step "$1" ;;
+  disk | dials)
+    ready
+    rm -f "$OUT/stopped"
+    step env
+    step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,24p' "$0"; exit 2 ;;
 esac

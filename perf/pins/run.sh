@@ -58,7 +58,9 @@
 # folder), PINS_PORT the first of three loopback ports (47411), and
 # PINS_SHORT=1 makes a short check of the runner, not a reading: a tenth of
 # the rows, 8 sessions, 10 s timed; for perf11, 8 links, 2,000 writes a
-# second, read over seconds 2 to 6 of 7.
+# second, read over seconds 2 to 6 of 7. PINS_DIALS, if set, goes to each
+# server as FERO_BARE_DIALS (spec/SHELL.md 5.5, "The dials: the picks"),
+# so `perf/dials/run.sh` can read a dial's values in turn.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -110,6 +112,8 @@ hosts="$h0,$h1,$h2"
 to1="$h1,$h0,$h2"
 echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "servers: three bare on $hosts, dirs under $base, leaders on server 1"
+dials=${PINS_DIALS:-}
+[ -n "$dials" ] && echo "dials: $dials"
 
 # Waits up to $3 s for a line of file $1 that starts with $2; $4 names who,
 # and $5, if given, is its process, which must stay alive meanwhile.
@@ -145,7 +149,7 @@ start() {
     rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
@@ -165,6 +169,7 @@ stop() {
   blocks=0
   lost=0
   for i in 0 1 2; do
+    echo "server $i: $(grep '^dials ' "$work/out$i" || echo "dials ?")"
     line=$(grep '^stopped ' "$work/out$i" || echo "stopped ? blocks ? pauses ? tape-lost ?")
     echo "server $i: $line"
     b=$(echo "$line" | sed -n 's/^stopped [a-z?]* blocks \([0-9]*\) .*/\1/p')

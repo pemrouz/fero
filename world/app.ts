@@ -26,7 +26,9 @@
 // on the root with the partition its value names, v mod 6. A `spread` told done gives
 // `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
 // the three is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan` whose
-// nested call's `unknown` it let through, with that error's message as its reason (V5-55). Since the client's C8 (its page's
+// nested call's `unknown` it let through, with that error's message as its reason (V5-55), a
+// `chain` also through its `relay`'s `threw`, whose reason it keeps (2.9, "A nested call's
+// reason, kept one level up"). Since the client's C8 (its page's
 // 2.17) each call is in the history too, with its attempt's stream, number and call id, and its end.
 // On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream of its own: at each
 // write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
@@ -328,11 +330,10 @@ export class App {
       // A handler that awaits a nested call or a write and lets its `unknown` through ends its
       // call `threw`, that error's message the reason (V5-55): `fan` awaits a nested `stamp`,
       // `twice` its first write, and `chain` a nested `relay`, which awaits a nested `stamp`, so
-      // `chain` may also let through the `threw` its `relay` ended with. `stamp` and `spread`
-      // await nothing.
+      // `chain` may also let through the `threw` its `relay` ended with, which keeps `relay`'s
+      // reason (2.9, "A nested call's reason, kept one level up"). `stamp` and `spread` await nothing.
       const why = typeof fe.reason === 'string' ? fe.reason : ''
-      const passed = ((method === 'fan' || method === 'twice' || method === 'chain') && why.startsWith('fero: unknown (unknown)')) ||
-        (method === 'chain' && why.startsWith('fero: threw (refused)'))
+      const passed = (method === 'fan' || method === 'twice' || method === 'chain') && why.startsWith('fero: unknown (unknown)')
       if (method === 'boom') {
         if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
       } else if (!passed) this.fault ??= `${where} told threw: ${fe.reason ?? ''}`

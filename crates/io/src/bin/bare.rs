@@ -7,8 +7,10 @@
 //! the empty object until H8). The main thread opens the resource and,
 //! after each wake, takes until a take ends without kind 13 and hands in
 //! one write for each call taken; it never turns without a wake (SHELL
-//! 2.2, "H6's review fixes"). It prints, a line each:
-//! `up <first chain>` once open; `lead <group> <term>` and `follow <group>
+//! 2.2, "H6's review fixes"). It prints, a line each: `dials threads <n>
+//! ready <bytes>` first, the link threads and the most bytes of committed
+//! entries a Raft `Ready` hands out that it runs with; `up <first chain>`
+//! once open; `lead <group> <term>` and `follow <group>
 //! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
 //! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
 //! cleanly when its standard input ends, and prints `flow <batches>
@@ -62,7 +64,11 @@
 //! `FERO_BARE_TLS=<dir>`, only in a build with the test feature
 //! `tls-timing` (spec/SHELL.md 2.11, "`tls-timing`: the picks"): every
 //! link under TLS, with the folder's `ca.pem`, `server.pem` and
-//! `server.key`; a build without the feature stops with status 2.
+//! `server.key`; a build without the feature stops with status 2;
+//! `FERO_BARE_DIALS=<name>=<value>,...`, the dials' runs (spec/SHELL.md
+//! 5.5, "The dials: the picks"): `threads=<n>`, the link threads, 1, 2
+//! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
+//! `Ready` hands out; any other name or value stops it with status 2.
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -129,6 +135,39 @@ mod linux {
         std::env::var(name).ok().filter(|v| !v.is_empty())
     }
 
+    /// The dials' switch (spec/SHELL.md 5.5, "The dials: the picks"):
+    /// `threads=<n>` and `ready=<bytes>`, commas between, each at most
+    /// once, read over the given dials; anything else is a refusal's text.
+    fn dials(v: &str, links: &mut links::Dials, raft: &mut kernel::Dials) -> Result<(), String> {
+        let (mut threads, mut ready) = (false, false);
+        for part in v.split(',') {
+            let Some((name, value)) = part.split_once('=') else {
+                return Err(format!("`{part}` is not <name>=<value>"));
+            };
+            match name {
+                "threads" if !threads => {
+                    threads = true;
+                    links.threads = match value {
+                        "1" => 1,
+                        "2" => 2,
+                        "4" => 4,
+                        _ => return Err(format!("threads is 1, 2 or 4, not `{value}`")),
+                    };
+                }
+                "ready" if !ready => {
+                    ready = true;
+                    raft.committed_per_ready = match value.parse::<u64>() {
+                        Ok(n) if n > 0 => n,
+                        _ => return Err(format!("ready is a count of bytes above 0, not `{value}`")),
+                    };
+                }
+                "threads" | "ready" => return Err(format!("{name} is named twice")),
+                _ => return Err(format!("no dial `{name}`: threads or ready")),
+            }
+        }
+        Ok(())
+    }
+
     /// Writes one line and flushes it; a line the parent no longer reads is
     /// lost.
     fn say(line: &str) {
@@ -180,6 +219,22 @@ mod linux {
                 std::process::exit(2)
             }
         });
+        let mut link_dials = links::Dials::default();
+        let mut raft = kernel::Dials {
+            transfer: switch("FERO_BARE_LEAD")
+                .and_then(|v| v.parse::<u32>().ok())
+                .map(|k| (kernel::Dials::EVERY_GROUP, k)),
+            ..kernel::Dials::default()
+        };
+        if let Some(v) = switch("FERO_BARE_DIALS") {
+            if let Err(e) = dials(&v, &mut link_dials, &mut raft) {
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_DIALS: {e}");
+                std::process::exit(2)
+            }
+        }
+        // What the dials' runs read back (spec/SHELL.md 5.5, "The dials:
+        // the picks"): the values this server runs with, switch or none.
+        say(&format!("dials threads {} ready {}", link_dials.threads, raft.committed_per_ready));
         let opts = Opts {
             project,
             hosts,
@@ -191,13 +246,8 @@ mod linux {
                 lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 }
             }),
             journal: journal::Dials::SHELL,
-            links: links::Dials::default(),
-            raft: kernel::Dials {
-                transfer: switch("FERO_BARE_LEAD")
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .map(|k| (kernel::Dials::EVERY_GROUP, k)),
-                ..kernel::Dials::default()
-            },
+            links: link_dials,
+            raft,
             flow: kernel::flow::Dials::default(),
             run: Loop {
                 after_wake_ns: switch("FERO_BARE_WAKE_US")
@@ -358,5 +408,31 @@ mod linux {
             pauses.join("/"),
             tape.lost.load(Ordering::Acquire)
         ));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{dials, links};
+
+        fn read(v: &str) -> Result<(u32, u64), String> {
+            let (mut l, mut r) = (links::Dials::default(), kernel::Dials::default());
+            dials(v, &mut l, &mut r).map(|()| (l.threads, r.committed_per_ready))
+        }
+
+        #[test]
+        fn the_dials_switch_sets_only_what_it_names() {
+            let first = (links::Dials::default().threads, kernel::Dials::default().committed_per_ready);
+            assert_eq!(read("threads=4"), Ok((4, first.1)));
+            assert_eq!(read("ready=16384"), Ok((first.0, 16384)));
+            assert_eq!(read("threads=1,ready=1048576"), Ok((1, 1 << 20)));
+        }
+
+        #[test]
+        fn the_dials_switch_refuses_what_it_does_not_know() {
+            for bad in ["threads=3", "threads=0", "ready=0", "ready=x", "spin=5", "threads", "threads=2,threads=4", ""]
+            {
+                assert!(read(bad).is_err(), "{bad} was taken");
+            }
+        }
     }
 }

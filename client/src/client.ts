@@ -53,6 +53,12 @@ export const AGAIN_MS = 200
  * turn the answer came (pick 8), so a server that answers `gap` at once meets one copy a tick.
  */
 export const GAP_MS = 1
+/**
+ * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's,
+ * goes again this long after, or at once when the client learns a new leader of its group: the
+ * line's wait (client DESIGN 2.4, "The wait after not now"; spec/SHELL.md 2.8, H8 pick 13).
+ */
+export const NOT_NOW_MS = 50
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -207,9 +213,10 @@ export class Client {
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
   readonly #line: Link | null
-  /** On the line, a copy refused `retry` or `no-leader` waits this long (pick 13), and the copies that wait. */
+  /** On the line, a copy refused `retry` or `no-leader` waits this long (pick 13). */
   readonly #lineWait: number
-  readonly #lineWaits = new Set<Attempt>()
+  /** The copies waiting out a not-now wait: the line wait on the line, else `NOT_NOW_MS` (2.4). */
+  readonly #notNowWaits = new Set<Attempt>()
   /** The session's lease (2.7, 2.19); null on the line, which has none until S5b (pick 8). */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
@@ -339,7 +346,49 @@ export class Client {
       // An attempt made before its resource's routes waits for them, new: the lease's register,
       // made beside `#sessions`' hint (2.19 pick 3), is the one so far. It goes at the next drain.
       if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#poke()
-    } else res.routes.learn(check)
+    } else {
+      const was = this.#leaders(res)
+      res.routes.learn(check)
+      this.#newLeader(res, was)
+    }
+  }
+
+  /** The leader of `a`'s group as `res`'s routes hold it now, or null. */
+  #heldLeader(res: Resource | undefined, a: Attempt): string | null {
+    const routes = res?.routes
+    return routes === undefined || routes === null || a.slot === null ? null : routes.leader(routes.groupOf(a.slot))
+  }
+
+  /** Off the line, while a copy waits out `NOT_NOW_MS`: each group's leader as `res`'s routes hold it. */
+  #leaders(res: Resource): Map<number, string | null> | null {
+    const routes = res.routes
+    if (this.#line !== null || routes === null || this.#notNowWaits.size === 0) return null
+    return new Map(routes.groups().map((g) => [g, routes.leader(g)]))
+  }
+
+  /**
+   * Off the line, each copy of `res` that waits out `NOT_NOW_MS` goes at once when its routes
+   * now know a leader of its group other than the one they held in `was` (2.4, "The wait after
+   * not now"): the client's sign of a leader change, as a kind 3 item is the line's.
+   */
+  #newLeader(res: Resource, was: Map<number, string | null> | null): void {
+    const routes = res.routes
+    if (was === null || routes === null) return
+    let any = false
+    for (const a of this.#notNowWaits) {
+      if (a.state !== 'again') {
+        this.#notNowWaits.delete(a)
+        continue
+      }
+      if (a.resource !== res.name || a.slot === null) continue
+      const group = routes.groupOf(a.slot)
+      const leader = routes.leader(group)
+      if (leader === null || leader === was.get(group)) continue
+      this.#notNowWaits.delete(a)
+      a.at = this.#now
+      any = true
+    }
+    if (any) this.#poke()
   }
 
   // ---- Issue (2.3, 2.6) ----
@@ -759,14 +808,27 @@ export class Client {
   }
 
   /**
+   * Whether app code waits on this client: an open neither resolved nor refused, a write or a
+   * call not ended, a write's `done` held for a selection, or a `get()` with no answer. The
+   * lease's own writes in `#sessions` and a `connect()` are no wait. A live shell holds its
+   * process while it is true (spec/SHELL.md 2.12, "A client started before its servers"). It
+   * changes nothing.
+   */
+  waits(): boolean {
+    for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
+    for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
+    return this.#parked.length > 0 || this.reads.waiting()
+  }
+
+  /**
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
    * client only on a wake ticks it then too (the server page's 2.12, S5b's pick 11).
    */
   due(): number | null {
     let at = this.#lease?.due ?? null
-    // On the line, the earliest copy waiting out its line wait (pick 13).
-    for (const a of this.#lineWaits) {
-      if (a.state !== 'again') this.#lineWaits.delete(a)
+    // The earliest copy waiting out a not-now wait (pick 13; 2.4).
+    for (const a of this.#notNowWaits) {
+      if (a.state !== 'again') this.#notNowWaits.delete(a)
       else if (at === null || a.at < at) at = a.at
     }
     return at
@@ -778,12 +840,12 @@ export class Client {
    */
   resend(): void {
     let any = false
-    for (const a of this.#lineWaits) {
+    for (const a of this.#notNowWaits) {
       if (a.state !== 'again') continue
       a.at = this.#now
       any = true
     }
-    this.#lineWaits.clear()
+    this.#notNowWaits.clear()
     if (any) this.#poke()
   }
 
@@ -1019,6 +1081,9 @@ export class Client {
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     link.asks.delete(ans.ask)
     const res = this.#resources.get(a.resource)
+    // The leader this copy's group had before the answer's check is learned: a copy refused not
+    // now with a check that names another goes at once (2.4), as the copies already waiting do.
+    const held = this.#heldLeader(res, a)
     if (ans.check !== null && res !== undefined) {
       this.#learn(res, ans.check)
       link.known.add(res.name)
@@ -1056,12 +1121,18 @@ export class Client {
       case RETRY: case NO_LEADER:
         if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
           a.clear = true
-          this.#again(a, ans.retryAfter ?? 0, true)
+          const now = group === null || res?.routes == null ? null : res.routes.leader(group)
+          const learned = ans.check !== null && this.#line === null && now !== null && now !== held
+          this.#again(a, ans.retryAfter ?? 0, !learned)
           return
         }
         break
       case MOVED:
-        if (group !== null && ans.where !== null) res?.routes?.moved(group, ans.where)
+        if (group !== null && ans.where !== null && res !== undefined) {
+          const was = this.#leaders(res)
+          res.routes?.moved(group, ans.where)
+          this.#newLeader(res, was)
+        }
         a.clear = true
         this.#again(a, ans.retryAfter ?? 0)
         return
@@ -1145,14 +1216,18 @@ export class Client {
 
   /**
    * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
-   * refused `retry` or `no-leader` (`notNow`), which waits the line wait (pick 13).
+   * refused `retry` or `no-leader` (`notNow`), which waits the line wait (pick 13). Off the line
+   * such a copy told a retry after of 0 waits `NOT_NOW_MS`, or less at a new leader (2.4).
    */
   #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
-    this.#lineWaits.delete(a)
+    this.#notNowWaits.delete(a)
     if (this.#line !== null) {
       ms = notNow ? this.#lineWait : 0
-      if (ms > 0) this.#lineWaits.add(a)
+      if (ms > 0) this.#notNowWaits.add(a)
+    } else if (notNow && ms === 0) {
+      ms = NOT_NOW_MS
+      this.#notNowWaits.add(a)
     }
     a.state = 'again'
     a.at = this.#now + ms

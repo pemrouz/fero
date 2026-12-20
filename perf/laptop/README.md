@@ -33,7 +33,7 @@ sh ~/fero/perf/laptop/run.sh part2
 
 If `part1` or `part2` stops, run the same line again: it goes on from the step that stopped. `sh ~/fero/perf/laptop/run.sh status` lists the steps done. To run a step again from the start, remove its mark first, for example `rm ~/fero-laptop/sheet/done/floors`.
 
-If a step stops with "the clock is off", WSL2's clock is running fast or being stepped, and nothing that step timed can be read. The script reads its steady and wall clocks against the raw counter no time service adjusts, over each quiet-minute check and over each step. A step stops when either clock is more than 0.1 % (or 0.1 s) off. On the first sitting the clock ran up to 10 % fast. The likely cause was the Ubuntu's own time service pulling one way while WSL pulled the other. See `systemctl is-active systemd-timesyncd`, and `env.txt`'s `clock:` line. Put the clock right before you start the part again.
+If a step stops with "the clock is off", WSL2's clock is running fast or being stepped, and nothing that step timed can be read. The script reads its steady and wall clocks against the raw counter no time service adjusts, over each quiet-minute check and over each step. A step stops when either clock is more than 0.1 % (or 0.1 s) off. On the first sitting the clock ran up to 10 % fast, because Ubuntu's own time service pulled one way while WSL pulled the other. Turning it off put that right (`sudo systemctl disable --now systemd-timesyncd` inside the distribution; `enable --now` undoes it), and the second sitting ran with the clock 0.0 s off. See `systemctl is-active systemd-timesyncd`, and `env.txt`'s `clock:` line. Windows's own time service also steps the clock back a few seconds about every nine hours; the check stops a step that spans one, and starting the part again runs that step again.
 
 ## Sending the sheet back
 
@@ -70,6 +70,8 @@ SHEET_TO=/mnt/c/Users/<your Windows name>/Desktop sh ~/fero/perf/laptop/run.sh s
 | `line` | Part 2. The line between the core and the main thread, counted: wakes, takes and notices. Three runs | about 9 minutes |
 | `reads` | Part 2. Reads in the server's process: a row by key, by number, and through `data`. One run | about 2 minutes |
 | `tls` | Part 2. TLS both ways: PERF-08 and PERF-11 on the plain build, then on a test build with every link under TLS, with a test key that `openssl` makes for the run. Recorded, never judged. Three runs | about 20 minutes |
+| `disk` | In neither part: run it alone once part 2 has ended (`sh ~/fero/perf/laptop/run.sh disk`). The floors' three-writer flush ten times back to back, then ten minutes' rest, then once more, to see whether the disk slows under steady flushing. Recorded beside C, never a bar | about 25 minutes |
+| `dials` | In neither part: run it alone once part 2 has ended (`sh ~/fero/perf/laptop/run.sh dials`). Two of the server's tuning values, each tried in turn on the server pins: the link threads (2, 1, 4) on PERF-09 and PERF-11, and the most bytes of committed entries one Raft `Ready` hands out (64 KiB, 16 KiB, 1 MiB) on PERF-09, three rounds, each run after the full idle check. A value replaces the code's only by the rule on the page (spec/SHELL.md 5.5, "The dials: the picks"); the sheet prints each run and the verdict | about an hour and a half |
 
 The times are guesses. "No lock, no wait" is read from the server runs' own counts, so `no-lock` runs nothing. Each rival runs alone: the script stops if another server is already running.
 

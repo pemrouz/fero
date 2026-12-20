@@ -612,6 +612,12 @@ export class Selections {
     })
   }
 
+  /** Whether a one-time read waits for its answer: a `get()` of a row, or of the root. */
+  waiting(): boolean {
+    for (const reads of this.#reads.values()) if (reads.onetime.size > 0 || reads.waiting.length > 0) return true
+    return false
+  }
+
   // ---- Sending (pick 6) ----
 
   /** Whether a subscription is due to go. */

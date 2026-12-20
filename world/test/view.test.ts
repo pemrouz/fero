@@ -40,7 +40,7 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk'
 test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {
   const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
   const sim = new Sim(module)
-  const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0 }
+  const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0 }
   try {
     await r.load()
     for (const seed of SEEDS) {
@@ -61,6 +61,8 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
   }
   // What the seeds must show (R7's picks), each at 1 or more.
   assert.ok(sum.done - sum.own > 0, `client writes done: ${JSON.stringify(sum)}`)
+  // A world's check never passes a write by a lost tape end (spec/DEBUGGER.md 4).
+  assert.equal(sum.lost, 0)
   assert.ok(sum.own - sum.lease > 0, 'own writes done')
   assert.ok(sum.lease > 0, 'a lease\'s write done (S5b)')
   assert.ok(sum.forwards > 0, 'a forward')

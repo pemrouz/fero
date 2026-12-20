@@ -207,7 +207,8 @@ fill() {
 
 # The timed part on server 1: `time`, the loads ($1 calls of each 100), then
 # `report`. With $2 = pictures, `load --watch 1` on server 1, one after
-# another, meanwhile.
+# another, meanwhile: a watcher whose picture an `END` cuts says `cut` and
+# ends, and the next starts; the last is stopped when the writers end.
 timed() {
   calls=$1
   side=${2:-}
@@ -231,6 +232,9 @@ timed() {
   for p in $lps; do wait "$p" || bad=$((bad + 1)); done
   if [ "$side" = pictures ]; then
     touch "$work/done"
+    # The last watcher may wait for a `DELTA` that no write will bring now:
+    # stop it (a few times, in case the loop started one just before).
+    for _ in 1 2 3 4 5; do pkill -P "$pp" 2>/dev/null || true; sleep 0.2; done
     wait "$pp" || true
   fi
   echo report >&4
@@ -296,7 +300,7 @@ run() {
   say "$row $case_ run $k: $ln"
   say "$row $case_ run $k: $wa (kernel); $(grep '^flow ' "$work/err1" || echo 'flow none')"
   if [ "$case_" = pass ]; then say "$row $case_ run $k: $(grep '^pass ' "$work/out1" || echo 'pass none')"; fi
-  if [ "$case_" = pictures ]; then say "$row $case_ run $k: pictures whole $(grep -c '^pictured' "$work/pics" 2>/dev/null || true)"; fi
+  if [ "$case_" = pictures ]; then say "$row $case_ run $k: pictures whole $(grep -c '^pictured' "$work/pics" 2>/dev/null || true), cut $(grep -c '^cut' "$work/pics" 2>/dev/null || true)"; fi
   if [ "$case_" = sum ] || [ "$case_" = plain ]; then
     set -- $ln
     say "$(awk -v t="${13}" -v a="$answered" -v c="$case_" -v r="$row" -v k="$k" 'BEGIN { if (a > 0 && t ~ /^[0-9]+$/) printf "%s %s run %d: the window a changed row %.0f ns", r, c, k, t / a; else printf "%s %s run %d: the window a changed row not read", r, c, k }')"

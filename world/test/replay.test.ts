@@ -88,12 +88,14 @@ test('the fault seed made again: one server faults at its last input with the ru
 
 // Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: the first batch a restore on
 // server 1 applies, of a row no earlier input of its handed Node, goes bad, so the faulting
-// replay's last input is a boot piece (kind 6). Seed 3 is the first from 1 with such a restore
-// since a member link's lost message goes again (spec/SHELL.md 5.1, "Finishing H4c"); before,
-// seed 4 was, since R12's pointers: a row a frame in its pointer form names was handed to Node by
-// that frame, and seed 2's was one.
+// replay's last input is a boot piece (kind 6). Seed 2 is the first from 1 with such a restore
+// since a client's copy refused `retry` or `no-leader` waits 50 ms (client DESIGN 2.4, "The wait
+// after not now"), which moved the world's lines; before, seed 3 was, since a member link's lost
+// message goes again (spec/SHELL.md 5.1, "Finishing H4c"), and before that seed 4, since R12's
+// pointers: a row a frame in its pointer form names was handed to Node by that frame, and seed
+// 2's was one.
 test('the fault seed under Inside: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
-  const c = await faultSeed(module, null, { config: 'disk', seed: 3, server: 1 })
+  const c = await faultSeed(module, null, { config: 'disk', seed: 2, server: 1 })
   assert.equal(c.red, null, c.red ?? '')
   assert.match(c.text, /^batch-checksum\.1: /)
   assert.match(c.line, /server 1 fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: /)
