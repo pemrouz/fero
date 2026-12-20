@@ -15,6 +15,15 @@
    promotions back to back.  Its preferred member is none until the
    placement first names three (or every known machine), then picked.
 
+   In the home form (PickRule = "home", HEAL 2.2) the pick goes through the
+   home group: a group's leader whose placement first reaches three (or
+   every listed machine) proposes it as its group record, with no order and
+   no pick; the home group's apply orders it by its own table at that entry,
+   least preferred first, and picks the first; then the group's leader writes
+   the committed record's placement into its group's log, before any add.  A
+   leader may change between the two steps.  A lead hint sets a preferred
+   member through the same record.
+
    The leaders learn machines from the directory's listing and the members
    record, and dial a listed machine before they place or add it (LAYERS 8.2
    step 9 with the directory and the dials).  A server links to the
@@ -38,16 +47,24 @@ CONSTANTS N,          \* machines 1..N; a peer id's order is the number's
           MaxCrash,   \* the world: machine crashes
           MaxCut,     \* the world: live links to the directory that are cut
           PickRule,   \* the preferred member's pick: "voter" (handback.6 as
-                      \*   written: the first voter the placement names) or
-                      \*   "named" (the first machine the placement names)
+                      \*   written: the first voter the placement names),
+                      \*   "named" (the first machine the placement names) or
+                      \*   "home" (HEAL 2.2 now: the home group's apply orders
+                      \*   the placement and picks its first machine)
           CountFrom,  \* where growth counts preferred members: "records" (the
-                      \*   home table) or "live" (the groups' own state)
+                      \*   home table, written again by meta-directory.1),
+                      \*   "live" (the groups' own state) or "home" (the home
+                      \*   table, which the home apply writes as it picks)
           SlotRule,   \* slot-move.22 (slice 3 today): no slot opens in a group
                       \*   with too few voters; a switch, off or on
           GrowFix,    \* FALSE: growth.2 as written; TRUE: the fixed variant,
                       \*   which promotes from one voter to two only while the
                       \*   resource has two machines (see the README)
-          MaxChg      \* the churn bound: config changes with no outside event
+          MaxChg,     \* the churn bound: config changes with no outside event
+          MaxHint     \* the world: groups that get a lead hint (home form only)
+
+ASSUME (PickRule = "home") <=> (CountFrom = "home")
+ASSUME MaxHint > 0 => PickRule = "home"
 
 M      == 1..N
 Groups == 0..(G - 1)
@@ -73,6 +90,8 @@ VARIABLES
   pref, lead,
   rec,       \* rec[g]: the home log's group record: its first voter and its
              \* preferred member (the config's part is left out: Members is the truth)
+  hpl,       \* hpl[g]: the group record's placement, as the home apply ordered
+             \* it (home form; <<>>: none)
   table,     \* the slot table is in the home log
   opened,    \* opened[g]: g's log opened its share of the slots
   dhost,     \* the server hosting box 1's directory (0: none)
@@ -85,11 +104,14 @@ VARIABLES
   gone,      \* machines gone to the leaders (silent past evict.after)
   made,      \* ghost: how often each group's log was made
   chg,       \* ghost: config changes since the last outside event
-  crashes, cuts
+  crashes, cuts,
+  hint,      \* the world: hint[g], the machine a lead hint named for g (0: none)
+  win        \* ghost: groups whose leader went down while their home record
+             \* was ahead of their log (the window between the two steps)
 
 vars == <<st, disk, store, holds, voters, learners, caught, place, pref, lead,
-          rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone,
-          made, chg, crashes, cuts>>
+          rec, hpl, table, opened, dhost, dl, old, en, eno, xs, rch, gone,
+          made, chg, crashes, cuts, hint, win>>
 
 Up(m) == st[m] = "up"
 NoRec == [fv |-> 0, p |-> 0]
@@ -113,10 +135,11 @@ Reached(g) == rch \cup {lead[g]}
 \* A leader is never gone to itself.
 LiveCand(g) == {m \in Known(g) : m \notin gone \/ m = lead[g]}
 
-\* How many groups prefer m, as growth counts them.
-PC(m) == IF CountFrom = "records"
-         THEN Cardinality({h \in Groups : rec[h].p = m})
-         ELSE Cardinality({h \in Groups : pref[h] = m})
+\* How many groups prefer m, as growth counts them: from the home table
+\* ("records", "home") or from the groups' own state ("live").
+PC(m) == IF CountFrom = "live"
+         THEN Cardinality({h \in Groups : pref[h] = m})
+         ELSE Cardinality({h \in Groups : rec[h].p = m})
 Key(m) == PC(m) * 100 + m
 \* Least preferred first, ties broken by peer id.
 Ordered(P) == \A i, j \in 1..Len(P) : i < j => Key(P[i]) < Key(P[j])
@@ -150,6 +173,7 @@ Init == /\ st = [m \in M |-> IF m \in Late THEN "off" ELSE "up"]
         /\ pref = [g \in Groups |-> 0]
         /\ lead = [g \in Groups |-> 0]
         /\ rec = [g \in Groups |-> NoRec]
+        /\ hpl = [g \in Groups |-> <<>>]
         /\ table = FALSE
         /\ opened = [g \in Groups |-> FALSE]
         /\ dhost = 1
@@ -160,6 +184,8 @@ Init == /\ st = [m \in M |-> IF m \in Late THEN "off" ELSE "up"]
         /\ made = [g \in Groups |-> 0]
         /\ chg = 0
         /\ crashes = 0 /\ cuts = 0
+        /\ hint = [g \in Groups |-> 0]
+        /\ win = {}
 
 ----------------------------------------------------------------------------
 \* MUTATE-BEGIN
@@ -171,7 +197,7 @@ Cand(m) ==
   /\ OneBox(m)                                                    \* @rule genesis-conditional-create.7
   /\ disk[m].k = "none"                                           \* @rule genesis-conditional-create.2
   /\ disk' = [disk EXCEPT ![m] = [k |-> "cand", v |-> m]]         \* @rule genesis-conditional-create.2 candidate
-  /\ UNCHANGED <<st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Step 3: the store's conditional create, one exclusive file create on the box.
 Put(m) ==
@@ -179,7 +205,7 @@ Put(m) ==
   /\ disk[m].k = "cand"                                           \* @rule line:ask-after-candidate
   /\ store[Box(m)] = 0                                            \* @rule genesis-conditional-create.1
   /\ store' = [store EXCEPT ![Box(m)] = disk[m].v]                \* @rule store-calls.1
-  /\ UNCHANGED <<st, disk, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Steps 4 and 5: on the answer or after a restart it reads the stored id; it
 \* is the candidate, so it founds: the home group with itself as the only
@@ -199,7 +225,7 @@ Found(m) ==
   /\ opened' = [opened EXCEPT ![0] = ~SlotRule]                   \* @rule genesis-conditional-create.8 home
   /\ rec' = [g \in Groups |-> [fv |-> m, p |-> 0]]                \* @rule growth.5
   /\ made' = [made EXCEPT ![0] = @ + 1]                           \* env
-  /\ UNCHANGED <<st, store, learners, caught, pref, dhost, dl, old, en, eno, xs, rch, gone, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, store, learners, caught, pref, dhost, dl, old, en, eno, xs, rch, gone, chg, crashes, cuts>>
 
 \* Step 4, the other way: another id is stored, so it drops its candidate,
 \* adopts the stored id and keeps it in its dir.
@@ -209,7 +235,7 @@ Drop(m) ==
   /\ store[Box(m)] # 0                                            \* @rule line:adopt-stored
   /\ store[Box(m)] # disk[m].v                                    \* @rule genesis-conditional-create.3 other
   /\ disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> store[Box(m)]]]   \* @rule genesis-conditional-create.5
-  /\ UNCHANGED <<st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Across boxes: an opener whose settings name another box finds the name
 \* through the directory and adopts the id a resource check names; while no
@@ -223,7 +249,7 @@ Join(m, a) ==
   /\ Answer(a).p = 1                                              \* @rule soft-directory.8 project
   /\ Answer(a).n = 1                                              \* @rule soft-directory.8 resource
   /\ disk' = [disk EXCEPT ![m] = [k |-> "id", v |-> Answer(a).id]]    \* @rule genesis-conditional-create.6 keeps
-  /\ UNCHANGED <<st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Only the machine a group record names makes the group, and only once.
 Make(g, m) ==
@@ -237,7 +263,7 @@ Make(g, m) ==
   /\ place' = [place EXCEPT ![g] = <<m>>]                         \* @rule growth.5 placement
   /\ opened' = [opened EXCEPT ![g] = ~SlotRule]                   \* @rule genesis-conditional-create.8
   /\ made' = [made EXCEPT ![g] = @ + 1]                           \* env
-  /\ UNCHANGED <<st, disk, store, learners, caught, pref, rec, table, dhost, dl, old, en, eno, xs, rch, gone, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, learners, caught, pref, rec, table, dhost, dl, old, en, eno, xs, rch, gone, chg, crashes, cuts>>
 
 \* A group opens its own share of the slot table by an entry in its own log,
 \* which applies the seed rows of those slots, before its first write: its
@@ -250,7 +276,7 @@ Open(g) ==
   /\ ~opened[g]                                                   \* later: 3
   /\ Cardinality(voters[g]) >= Need(g)                            \* later: 3
   /\ opened' = [opened EXCEPT ![g] = TRUE]                        \* later: 3
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 ----------------------------------------------------------------------------
 (* Growth from one voter (HEAL 2.4) and the preferred member (HEAL 2.2) *)
@@ -271,15 +297,16 @@ PlaceOk(g, P) ==
 \* one picked left the placement.
 PlacePick(g, P) ==
   /\ PlaceOk(g, P)
+  /\ PickRule # "home"                                            \* env
   /\ pref[g] = 0 \/ pref[g] \notin Set(P)                         \* @rule handback.5
   /\ pref' = [pref EXCEPT ![g] = Choose(g, P)]                    \* @rule handback.6
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 PlaceKeep(g, P) ==
   /\ PlaceOk(g, P)
   /\ pref[g] # 0                                                  \* @rule handback.5 picked
   /\ pref[g] \in Set(P)                                           \* @rule handback.5 kept
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* To use a machine, a leader first dials one the directory lists or the
 \* members record names.
@@ -290,7 +317,7 @@ Dial(m) ==
   /\ Up(m)                                                        \* env
   /\ rch' = rch \cup {m}                                          \* @rule healing-self.17 reached
   /\ gone' = gone \ {m}                                           \* @rule link-pings.4
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
 
 \* Learners first: a placed machine is added as a learner.
 AddLearner(g, m) ==
@@ -301,7 +328,7 @@ AddLearner(g, m) ==
   /\ chg <= MaxChg                                                \* env
   /\ learners' = [learners EXCEPT ![g] = @ \cup {m}]              \* @rule healing-self.2
   /\ chg' = chg + 1                                               \* env
-  /\ UNCHANGED <<st, disk, store, holds, voters, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* Promotion: only a caught-up learner the placement names; from one voter
 \* only when every other placed machine is caught up too, so both go back
@@ -317,7 +344,7 @@ Promote(g, m) ==
   /\ voters' = [voters EXCEPT ![g] = @ \cup {m}]                  \* @rule healing-self.5
   /\ learners' = [learners EXCEPT ![g] = @ \ {m}]                 \* @rule healing-self.5 learner
   /\ chg' = chg + 1                                               \* env
-  /\ UNCHANGED <<st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* A group left at two voters with fewer than three live candidates steps
 \* back to one, unless the resource has only two machines.
@@ -332,7 +359,7 @@ StepBack(g, m) ==
   /\ voters' = [voters EXCEPT ![g] = @ \ {m}]                     \* @rule growth.3 voter
   /\ learners' = [learners EXCEPT ![g] = @ \cup {m}]              \* @rule growth.3 learner
   /\ chg' = chg + 1                                               \* env
-  /\ UNCHANGED <<st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* A learner that is gone to the leader is dropped from the config.
 DropLearner(g, m) ==
@@ -343,7 +370,7 @@ DropLearner(g, m) ==
   /\ learners' = [learners EXCEPT ![g] = @ \ {m}]                 \* @rule growth.4 dropped
   /\ caught' = [caught EXCEPT ![g] = @ \ {m}]                     \* @rule line:drop-caught
   /\ chg' = chg + 1                                               \* env
-  /\ UNCHANGED <<st, disk, store, holds, voters, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* A group record is written again whenever it differs from the group.
 RecWrite(g) ==
@@ -352,7 +379,84 @@ RecWrite(g) ==
   /\ CountFrom = "records"                                        \* env
   /\ RecOf(g) # rec[g]                                            \* @rule meta-directory.1
   /\ rec' = [rec EXCEPT ![g] = RecOf(g)]                          \* @rule meta-directory.1 written
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+----------------------------------------------------------------------------
+(* The home form of the pick (HEAL 2.2, "The home group orders the placement
+   and makes the pick"): two steps, the home apply and the group's take. *)
+
+\* Step 1, the home apply.  A group's leader whose placement first reaches
+\* three machines, or every listed machine while fewer are listed, proposes
+\* it to the home group as its group record, with no order and no pick; the
+\* home group's apply, one entry at a time, orders it by its own table as it
+\* stands at that entry, least preferred first.  The proposal is an own ask
+\* that can be lost and asked again; the model takes the apply as one step.
+HomeOk(g, P) ==
+  /\ Works(g)                                                     \* env
+  /\ Works(0)                                                     \* env
+  /\ PickRule = "home"                                            \* env
+  /\ hpl[g] = <<>>                                                \* @rule line:home-first
+  /\ Len(P) = Target(g)                                           \* @rule growth.1 home three or every listed
+  /\ voters[g] \subseteq Set(P)                                   \* @rule growth.1 home keeping its voters
+  /\ Set(P) \subseteq Reached(g)                                  \* @rule healing-self.16 home
+  /\ Ordered(P)                                                   \* @rule line:home-order
+  /\ hpl' = [hpl EXCEPT ![g] = P]                                 \* @rule line:home-record
+
+\* ... and picks the first, while the record names no preferred member (or
+\* one the placement left out).
+HomePick(g, P) ==
+  /\ HomeOk(g, P)
+  /\ rec[g].p = 0 \/ rec[g].p \notin Set(P)                       \* @rule handback.5 home
+  /\ rec' = [rec EXCEPT ![g].p = P[1]]                            \* @rule handback.6 home
+  /\ UNCHANGED <<hint, win, st, disk, store, holds, voters, learners, caught, place, pref, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+\* A record that already names a preferred member the placement names (a
+\* lead hint came first) keeps it: a pick that happened is not made again.
+HomeKeep(g, P) ==
+  /\ HomeOk(g, P)
+  /\ rec[g].p # 0                                                 \* @rule handback.5 home picked
+  /\ rec[g].p \in Set(P)                                          \* @rule handback.5 home kept
+  /\ UNCHANGED <<hint, win, rec, st, disk, store, holds, voters, learners, caught, place, pref, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+\* Step 2, the take.  The group's leader then writes the committed record's
+\* placement into its group's log, before any add; a leader that takes over
+\* before that finds the home record's placement ahead of its own log's and
+\* writes it.  "Ahead" is read as naming more machines: in growth a
+\* placement only grows, and later writes as machines come go to the
+\* group's own log alone (growth.1), so the record is then behind.
+TakePlace(g) ==
+  /\ Works(g)                                                     \* env
+  /\ PickRule = "home"                                            \* env
+  /\ Len(hpl[g]) > Len(place[g])                                  \* @rule line:home-ahead
+  /\ place' = [place EXCEPT ![g] = hpl[g]]                        \* @rule healing-self.15 home
+  /\ pref' = [pref EXCEPT ![g] = rec[g].p]                        \* @rule line:take-pick
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, rec, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+\* A preferred member a lead hint set in the record after the placement was
+\* taken reaches the group's state, as each copy keeps the home records.
+TakePref(g) ==
+  /\ Works(g)                                                     \* env
+  /\ PickRule = "home"                                            \* env
+  /\ hpl[g] # <<>>                                                \* @rule line:pref-after-place
+  /\ Len(hpl[g]) <= Len(place[g])                                 \* @rule line:pref-place-taken
+  /\ rec[g].p # pref[g]                                           \* @rule home-records.1
+  /\ pref' = [pref EXCEPT ![g] = rec[g].p]                        \* @rule planner-hints.3 taken
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, rec, lead, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+
+\* A lead hint (HEAL 2.6), the world's: it moves leadership to the machine
+\* it names at once, by a transfer, and sets the group's preferred member
+\* through the same group record, by the home group's apply.
+Hint(g, m) ==
+  /\ Works(0)                                                     \* env
+  /\ Works(g)                                                     \* env
+  /\ Up(m)                                                        \* env
+  /\ hint[g] = 0                                                  \* env
+  /\ Cardinality({h \in Groups : hint[h] # 0}) < MaxHint          \* env
+  /\ m \in voters[g]                                              \* @rule line:hint-voter
+  /\ lead' = [lead EXCEPT ![g] = m]                               \* @rule planner-hints.4
+  /\ rec' = [rec EXCEPT ![g].p = m]                               \* @rule planner-hints.3
+  /\ hint' = [hint EXCEPT ![g] = m]                               \* env
+  /\ UNCHANGED <<win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 ----------------------------------------------------------------------------
 (* The soft directory's machine listing (HEAL 2.13) *)
@@ -363,7 +467,7 @@ Host(m) ==
   /\ Box(m) = 1                                                   \* env
   /\ dhost = 0                                                    \* @rule soft-directory.6
   /\ dhost' = m                                                   \* @rule soft-directory.6 hosts
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* Once it holds the id, a server links to the seed directory and announces
 \* itself as a machine for the name, again on every new link; the new
@@ -376,7 +480,7 @@ Link(m) ==
   /\ dl' = [dl EXCEPT ![m] = TRUE]                                \* @rule soft-directory.7 linked
   /\ en' = en \cup {m}                                            \* @rule soft-directory.3
   /\ eno' = eno \ {m}                                             \* @rule soft-directory.11
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, old, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, old, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* An older link silent for 20 of the host's beats drops only the entries it
 \* made: a later announcement owns an entry it took over.
@@ -386,7 +490,7 @@ Notice(m) ==
   /\ old' = old \ {m}                                             \* @rule soft-directory.4 closed
   /\ en' = en \ (eno \cap {m})                                    \* @rule soft-directory.4 entries
   /\ eno' = eno \ {m}                                             \* @rule line:notice-owned
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, xs, rch, gone, made, chg, crashes, cuts>>
 \* MUTATE-END
 
 ----------------------------------------------------------------------------
@@ -401,7 +505,7 @@ CatchUp(g, m) ==
   /\ holds' = [holds EXCEPT ![m] = @ \cup {g}]
   /\ rch' = rch \cup {m}
   /\ gone' = gone \ {m}
-  /\ UNCHANGED <<st, disk, store, voters, learners, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, voters, learners, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
 
 \* Raft elects a voter that is up while a majority is up.
 Elect(g, m) ==
@@ -409,20 +513,20 @@ Elect(g, m) ==
   /\ m \in voters[g] /\ Up(m)
   /\ 2 * Cardinality({v \in voters[g] : Up(v)}) > Cardinality(voters[g])
   /\ lead' = [lead EXCEPT ![g] = m]
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, chg, crashes, cuts>>
 
 \* evict.after passes: a reached machine that is down is gone to the leaders.
 Gone(m) ==
   /\ m \in rch /\ ~Up(m)
   /\ rch' = rch \ {m}
   /\ gone' = gone \cup {m}
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, made, chg, crashes, cuts>>
 
 \* The stale foreign entries' links go silent too.
 NoticeX(a) ==
   /\ DirUp /\ a \in xs
   /\ xs' = xs \ {a}
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, rch, gone, made, chg, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, rch, gone, made, chg, crashes, cuts>>
 
 \* A machine crashes.  Its links die; the directory thinks its link alive
 \* until it notices.  If it hosted the directory, the table is lost.
@@ -430,6 +534,7 @@ Crash(m) ==
   /\ Up(m) /\ crashes < MaxCrash
   /\ st' = [st EXCEPT ![m] = "down"]
   /\ crashes' = crashes + 1
+  /\ win' = win \cup {g \in Groups : lead[g] = m /\ Len(hpl[g]) > Len(place[g])}
   /\ caught' = [g \in Groups |-> caught[g] \ {m}]
   /\ chg' = 0
   /\ IF m = dhost
@@ -439,19 +544,19 @@ Crash(m) ==
           /\ old' = IF dl[m] THEN old \cup {m} ELSE old
           /\ eno' = IF dl[m] THEN eno \cup (en \cap {m}) ELSE eno
           /\ UNCHANGED <<dhost, en, xs>>
-  /\ UNCHANGED <<disk, store, holds, voters, learners, place, pref, lead, rec, table, opened, rch, gone, made, cuts>>
+  /\ UNCHANGED <<hint, hpl, disk, store, holds, voters, learners, place, pref, lead, rec, table, opened, rch, gone, made, cuts>>
 
 Restart(m) ==
   /\ st[m] = "down"
   /\ st' = [st EXCEPT ![m] = "up"]
   /\ chg' = 0
-  /\ UNCHANGED <<disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 StartLate(m) ==
   /\ st[m] = "off"
   /\ st' = [st EXCEPT ![m] = "up"]
   /\ chg' = 0
-  /\ UNCHANGED <<disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
+  /\ UNCHANGED <<hint, win, hpl, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, dl, old, en, eno, xs, rch, gone, made, crashes, cuts>>
 
 \* A live link to the directory is cut; the directory thinks it alive until
 \* it notices, and the server links again.
@@ -462,7 +567,7 @@ Cut(m) ==
   /\ dl' = [dl EXCEPT ![m] = FALSE]
   /\ old' = old \cup {m}
   /\ eno' = eno \cup (en \cap {m})
-  /\ UNCHANGED <<st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, en, xs, rch, gone, made, crashes>>
+  /\ UNCHANGED <<hint, win, hpl, st, disk, store, holds, voters, learners, caught, place, pref, lead, rec, table, opened, dhost, en, xs, rch, gone, made, crashes>>
 
 ----------------------------------------------------------------------------
 
@@ -471,14 +576,16 @@ Calm ==
   \/ \E m \in M : \/ Cand(m) \/ Put(m) \/ Found(m) \/ Drop(m) \/ Dial(m)
                   \/ Host(m) \/ Link(m) \/ Notice(m) \/ Gone(m)
   \/ \E m \in Box2, a \in M \cup X : Join(m, a)
-  \/ \E g \in Groups : Open(g) \/ RecWrite(g)
+  \/ \E g \in Groups : Open(g) \/ RecWrite(g) \/ TakePlace(g) \/ TakePref(g)
   \/ \E g \in Groups, m \in M : \/ Make(g, m) \/ AddLearner(g, m) \/ Promote(g, m)
                                 \/ StepBack(g, m) \/ DropLearner(g, m)
                                 \/ CatchUp(g, m) \/ Elect(g, m)
   \/ \E g \in Groups, P \in Seqs : PlacePick(g, P) \/ PlaceKeep(g, P)
+                                    \/ HomePick(g, P) \/ HomeKeep(g, P)
   \/ \E a \in X : NoticeX(a)
 
-Rough == \E m \in M : Crash(m) \/ Restart(m) \/ StartLate(m) \/ Cut(m)
+Rough == \/ \E m \in M : Crash(m) \/ Restart(m) \/ StartLate(m) \/ Cut(m)
+         \/ \E g \in Groups, m \in M : Hint(g, m)
 
 Next == Calm \/ Rough
 Spec == Init /\ [][Next]_vars
@@ -558,7 +665,15 @@ TableAt == DirUp => /\ en = {m \in M : Up(m) /\ disk[m].k = "id"}
                     /\ xs = {}
 \* NoStuck: with every machine up, a state at rest is done.
 NoStuckAt == AllUp => Done
-Rest == Quiet => GrowThreeAt /\ SpreadAt /\ TableAt /\ NoStuckAt
+\* Taken (the home form): at rest, every group that works has taken its
+\* committed home record: its log's placement is not behind the record's,
+\* and once the record holds a placement the group's preferred member is the
+\* record's.  With Settles, no group stays for ever with a committed home
+\* placement its log never takes while its leader and a majority are up.
+TakenAt == PickRule = "home" =>
+             \A g \in Groups : Works(g) => /\ Len(place[g]) >= Len(hpl[g])
+                                           /\ hpl[g] # <<>> => pref[g] = rec[g].p
+Rest == Quiet => GrowThreeAt /\ SpreadAt /\ TableAt /\ NoStuckAt /\ TakenAt
 
 \* Settles: every fair run comes to rest and stays there.  It fails when
 \* calm steps loop, or when a calm step stays able to run but changes
@@ -583,6 +698,33 @@ SpreadSchedule ==
   /\ (\E g \in Groups : learners[g] # {} \/ Cardinality(voters[g]) > 1) => \A g \in Groups : pref[g] # 0
   /\ Cardinality({g \in Groups : ~Grown(g) /\ (learners[g] # {} \/ Cardinality(voters[g]) > 1)}) <= 1
 
+\* NoSplit (the home form): a group's log names more than its first voter
+\* only once its group record holds a placement; the log's placement is
+\* never shorter than the record's; and at the record's length it is the
+\* record's, in the record's order.  So the log never takes a placement the
+\* home group did not order, and never one of its own in its place.
+NoSplit == PickRule = "home" =>
+             \A g \in Groups : Len(place[g]) > 1 =>
+                /\ hpl[g] # <<>>
+                /\ Len(place[g]) >= Len(hpl[g])
+                /\ Len(place[g]) = Len(hpl[g]) => place[g] = hpl[g]
+
+\* Spread at the home table (the home form): in every state, not only at
+\* rest, no machine is the records' preferred member for more groups than an
+\* even share, rounded up, plus one, plus one a lead hint given.
+SpreadHome == CountFrom = "home" =>
+                \A m \in M : Cardinality({g \in Groups : rec[g].p = m})
+                               <= (G + N - 1) \div N + 1 + Cardinality({g \in Groups : hint[g] # 0})
+
+\* A lead hint is never undone (handback.5, planner-hints.3): the group
+\* record keeps the machine the hint named as its preferred member.
+HintKept == \A g \in Groups : hint[g] # 0 => rec[g].p = hint[g]
+
+\* The picks' bound (a CONSTRAINT, the world's, on that bound only): no
+\* group adds a learner, so the bound holds founding, the directory, three
+\* groups' picks and takes, and a lead hint, and no growth past them.
+PickOnly == \A g \in Groups : learners[g] = {}
+
 \* Reach checks: each says a goal is never reached; TLC must find it violated.
 NotDone == ~(AllUp /\ Done)
 NotThree == ~(\E g \in Groups : Cardinality(voters[g]) = 3 /\ Works(g))
@@ -594,4 +736,14 @@ NotRelisted == ~(AllUp /\ Done /\ cuts > 0 /\ crashes > 0)
 NotSteppedBack == [][~(\E g \in Groups : Cardinality(voters[g]) = 2 /\ Cardinality(voters'[g]) = 1)]_vars
 \* A learner left the config without being promoted (growth.4's drop).
 NotDropped == [][~(\E g \in Groups : \E m \in learners[g] : m \notin learners'[g] \cup voters'[g])]_vars
+\* The home form's goals.  The window between the two steps with the group's
+\* leader down; done after it; every group taken with three different picks;
+\* a hint's pick taken and done; a home apply that kept a hint's pick; and a
+\* hint's pick taken after the placement (a log's pick that changes).
+NotWindowDown == ~(\E g \in Groups : Len(hpl[g]) > Len(place[g]) /\ lead[g] # 0 /\ ~Up(lead[g]))
+NotRetaken == ~(AllUp /\ Done /\ win # {})
+NotPicked == ~(\A g, h \in Groups : pref[g] # 0 /\ (g # h => pref[g] # pref[h]))
+NotHintTaken == ~(AllUp /\ Done /\ \E g \in Groups : hint[g] # 0 /\ pref[g] = hint[g])
+NotHomeKept == [][~(\E g \in Groups : rec[g].p # 0 /\ hpl[g] = <<>> /\ hpl'[g] # <<>>)]_vars
+NotHintAfter == [][~(\E g \in Groups : pref[g] # 0 /\ pref'[g] # pref[g])]_vars
 =============================================================================

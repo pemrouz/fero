@@ -13,6 +13,7 @@
 #   ./run.sh              every bound, variant, probe and reach check
 #   ./run.sh NAME...      only the named ones, for example: small find-small
 #   ./run.sh mutants      the mutant tool on both models (see README, "The mutants")
+#   ./run.sh mutants-home the mutant tool on the home form (the fourth reading)
 #
 # Each name has the answer it must give: "pass" (every property holds),
 # "violated" (a reach check, which says a goal is never reached, so a
@@ -39,6 +40,15 @@ if [ "${1:-}" = "mutants" ]; then
   exit ${bad:-0}
 fi
 
+if [ "${1:-}" = "mutants-home" ]; then
+  export TLA_JAR JAVA_MEM="${JAVA_MEM:--Xmx2g}"
+  python3 "$HERE/../tools/mutants.py" run "$HERE/HealFound.tla" --name HealFound-home \
+    --cfg "$HERE/home-picks.cfg" --cfg "$HERE/home-hint1.cfg" --cfg "$HERE/home-crash.cfg" \
+    --cfg "$HERE/home-small.cfg" --cfg "$HERE/home-join.cfg" \
+    --out "$HERE/results/fourth-reading/mutants-home" --limit 1800 ${RESUME:+--resume}
+  exit $?
+fi
+
 # name:module:want
 LIST="small:F:pass join:F:pass grow-crash:F:pass spread:F:pass big:F:pass big2:F:pass
 slot22-on-props:F:pass
@@ -48,6 +58,11 @@ reach-dropped:F:violated reach-done-big:F:violated
 aswritten-small:F:any aswritten-spread:F:any aswritten-pick:F:any
 aswritten-count:F:any aswritten-grow:F:any aswritten-big:F:any
 slot22-off:F:any slot22-on:F:any
+home-picks:F:any home-hint1:F:any home-crash:F:any home-small:F:any home-join:F:any
+home-hint:F:any home-spread:F:any home-big:F:any home-big2:F:any
+reach-home-done:F:violated reach-home-done-big:F:violated reach-home-spread:F:violated
+reach-home-picked:F:violated reach-home-window:F:violated reach-home-retaken:F:violated
+reach-home-hint:F:violated reach-home-kept:F:violated reach-home-after:F:violated
 find-small:D:pass find-steal:D:pass find-big:D:pass find-move:D:pass
 find-reach-found:D:violated find-reach-refound:D:violated find-reach-conn:D:violated
 find-reach-foreign:D:violated find-reach-13:D:violated find-reach-big:D:violated
