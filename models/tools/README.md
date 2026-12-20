@@ -38,7 +38,9 @@ The model's author puts these in the model. The tool reads nothing else.
   the lines between them are read. There may be several such regions.
   Keep `Init`, the properties and the world's own steps outside them.
 - A `/\` bullet with no primed variable is one **guard**. Put one
-  condition on each bullet line: `a /\ b` on one line is one site.
+  condition on each bullet line: `a /\ b` on one line is one site. A
+  bullet whose item is itself a list of bullets (`/\ /\ a`, with `/\ b`
+  under it) is not a site; its inner bullets are.
 - A `/\ v' = e` bullet (or `/\ v' \in e`) is one **update** of `v`. Its
   drop is `v' = v`.
 - `Upd(old, new)` marks a finer update inside a value, such as one field
@@ -55,12 +57,27 @@ The model's author puts these in the model. The tool reads nothing else.
   dropped and run like the others, and the tag is accepted only if that
   drop is equivalent on every bound. Otherwise the frame does reach the
   site, and the last line starts `FAIL` and names the line.
+- A tag goes on the line where its site starts. A tag on a line that
+  goes on with a site begun on an earlier line (the second line of a
+  long guard) stops the tool with an error, since it would cover nothing.
+  A tag on a line with no site at all is listed as a note.
 
 These are not sites: `v' = v` (it changes nothing), `UNCHANGED`, and a
 call of an action such as `/\ Go(1)` (the sites inside `Go` are its own).
-A comparison outside any site is not flipped; the tool lists it as a
-note, so the author can see it and decide. So is the condition of an
-`IF`, unless it is written as `/\` bullets.
+
+The tool lists, as a **note**, each thing in a region that no site
+covers, so that nothing is left out unseen. The author reads the notes
+and decides: rewrite the text as bullets, or leave it.
+
+- a comparison outside any site: it is not flipped;
+- a primed variable outside any site: no update of it is made there.
+  This is so for `/\ x' = 1 /\ UNCHANGED y` on one line, an action with
+  no bullets, the arms of an `IF` or a `CASE`, and a `LET`'s
+  definitions. `v' = v` gets no note: it changes nothing;
+- an `IF` whose condition holds no site, a `CASE`, and a `LET` whose
+  definitions hold no site;
+- a call of an action defined outside the regions, such as `/\ Send(1)`:
+  nothing in it is mutated.
 
 An example, from the self test's toy:
 
@@ -95,7 +112,10 @@ them. It swaps only:
   later part wins when `i = j`.
 
 Two entries with the same text are not swapped: the swap would change
-nothing.
+nothing. A swap belongs to the update's whole list, not to one entry.
+When the parts are `Upd` marks (`![1] = Upd(@, a), ![2] = Upd(@, b)`),
+each mark is its own site, and the swap is made when any of them is a
+rule. It is frame-dead when all of them are `later`.
 
 ## How one mutant runs
 
@@ -272,9 +292,14 @@ passes.
 It holds the forms the toy lacks: a guard on an action's first line,
 `LET` actions, a guard over three lines, strings and comments that hold
 `/\` or `<`, `=<` and `\leq`, an EXCEPT with two parts, a sequence with
-three entries, tags on lines with no site. `selftest/marks.json` lists the
-sites, notes and mutants the tool must read from it. Each of those
-mutants must also parse in TLC.
+three entries, tags on lines with no site. It also holds the forms that
+give notes: two updates on one bullet line, an action with no bullets,
+a call of an action defined outside the regions, an `IF` and a `CASE`
+that hold updates, and a nested bullet list, with an EXCEPT of two `Upd`
+marks under it. `selftest/marks.json` lists the sites, notes (by line and
+kind) and mutants the tool must read from it. Each of those mutants must
+also parse in TLC. It also lists two tags put on the second line of a
+guard (`\* env`, `\* later: slice 9`): the tool must refuse each.
 
 ### Seen red
 
@@ -326,15 +351,21 @@ Each model's reading must repeat these, or say where it differs.
    every bound. Stuttering steps are left out. Action names are not
    compared. Different distinct counts mean survived, with no graph.
 8. Swaps are made only inside one update's ordered list (a sequence's
-   appended entries, an EXCEPT's parts). Bullets are never swapped.
+   appended entries, an EXCEPT's parts). Bullets are never swapped. A
+   swap belongs to the list: it is made when the list's update, or any
+   `Upd` mark in it, is a rule.
 9. A failed `Assert`, a deadlock (when the cfg checks it), an invariant,
    an action property, a temporal property, a property broken by a first
    state, a false `ASSUME` and a false `POSTCONDITION` all count as
    caught, whether TLC names the property or gives its place. A temporal
    failure or a false `POSTCONDITION` in a run that hit the cap counts as
    unbounded: both read the whole graph, which the cap cut.
-10. A tag covers the sites that start on its line and the comparisons on
-   it. Comparisons outside any site, and `IF` conditions not written as
-   bullets, are not mutated; they are listed as notes.
+10. A tag covers the sites that start on its line and the comparisons
+    on it; a tag on a line that goes on with an earlier site is refused.
+    Text in a region that no site covers is not mutated, and is listed
+    as a note: comparisons, primed variables (save `v' = v`), `IF`
+    conditions, `CASE`, `LET` definitions, and calls of actions defined
+    outside the regions. A bullet whose item is a list of bullets is not
+    a site; its inner bullets are.
 11. The cap is per bound: the factor times the model's own distinct
-   states there, with one worker so the cut is fixed.
+    states there, with one worker so the cut is fixed.

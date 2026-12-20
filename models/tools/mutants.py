@@ -47,6 +47,8 @@ The marks (README.md says the same, with an example):
       Each `/\\` bullet that holds no primed variable, no UNCHANGED and no
       call of an action is one guard conjunct. Its drop makes it TRUE.
       Put one conjunct on each bullet line: `a /\\ b` on one line is one site.
+      A bullet whose item is itself a list of bullets (`/\\ /\\ a`) is not
+      a site; the inner bullets are.
   /\\ v' = e   (or v' \\in e)
       An update of v. Its drop makes it v' = v.
   Upd(old, new)
@@ -63,14 +65,23 @@ The marks (README.md says the same, with an example):
       at <slice>. Each such site is still dropped and run, and the tag is
       accepted only if that drop is equivalent on every bound (the frame
       never reaches it); else the last line is FAIL and names the line.
+  A tag goes on the line where its site starts. A tag on a line that goes
+  on with a site begun on an earlier line stops the tool with an error.
   Not sites: `v' = v` (it changes nothing), UNCHANGED, and a call of an
   action (`/\\ Go(1)`); the sites inside the action it calls are its own.
+Notes: the tool lists, as a note, each thing in a region that no site
+covers, so nothing is left out unseen: a comparison (not flipped), a
+primed variable (no update is made of it there; `v' = v` excepted), an IF
+whose condition holds no site, a CASE, a LET whose definitions hold no
+site, and a call of an action defined outside the regions.
 Comparisons are flipped only inside a site's text. Swaps are made only
 inside an update, where an order exists: the entries a step appends to a
 sequence (`s \\o <<a, b>>`) and the parts of one EXCEPT
 (`[f EXCEPT ![i] = a, ![j] = b]`, where the later part wins when i = j).
-The order of an action's `v' = ...` bullets has no meaning in TLA+ (they
-happen at once), so swapping them is no mutant.
+A swap belongs to the update's whole list: when its parts are Upd marks,
+it is made when any of them is a rule. The order of an action's
+`v' = ...` bullets has no meaning in TLA+ (they happen at once), so
+swapping them is no mutant.
 
 How one mutant runs: on each bound, in the order the --cfg flags give,
 with a state cap of --cap times the model's distinct states on that bound.
@@ -278,6 +289,27 @@ def cut_item(masked, a, b):
     return trim(masked, a, b)
 
 
+def match_kw(masked, pos, open_kw, close_kw):
+    """The offset of the close_kw (THEN or IN) that closes the open_kw (IF
+    or LET) at pos, past nested ones and brackets; the text's end if none."""
+    depth, nest = 0, 0
+    for m in re.finditer(r'<<|>>|[()\[\]{}]|\b(?:%s|%s)\b' % (open_kw, close_kw), masked[pos:]):
+        t = m.group(0)
+        if t == open_kw:
+            if depth == 0:
+                nest += 1
+        elif t == close_kw:
+            if depth == 0:
+                nest -= 1
+                if nest == 0:
+                    return pos + m.start()
+        elif t in OPEN:
+            depth += 1
+        else:
+            depth -= 1
+    return len(masked)
+
+
 def one_line(s, width=90):
     s = ' '.join(s.split())
     return s if len(s) <= width else s[:width - 3] + '...'
@@ -309,10 +341,18 @@ class Model:
         self.region = self.read_regions()
         self.actions = self.read_actions()
         self.notes = []
+        self.covered = set()                # primes that no site holds but that change nothing
         self.sites = self.read_sites()
         self.flips = self.read_flips()
         self.swaps = self.read_swaps()
         self.check_tags()
+        self.note_primes()
+        self.note_keywords()
+        self.notes.sort(key=lambda n: (n['line'], n['kind']))
+
+    def note(self, i, kind, text):
+        """A place in a region where the tool makes nothing, and says so."""
+        self.notes.append(dict(line=i + 1, kind=kind, text=f'line {i + 1}: {text}'))
 
     def line_of(self, pos):
         return bisect.bisect_right(self.starts, pos) - 1
@@ -357,6 +397,9 @@ class Model:
         heads = [(i, DEF_ANY.match(l)) for i, l in enumerate(self.ml) if DEF_ANY.match(l)]
         top = [i for i, m in heads if m.start(2) == 0]
         body = {}
+        self.defs = {}
+        for i, m in heads:
+            self.defs.setdefault(m.group(2), []).append(i)
         for i, m in heads:
             k = m.start(2)                      # the name's column
             if k == 0:
@@ -425,17 +468,21 @@ class Model:
 
     def read_sites(self):
         sites = []
-        steps = []
-        for i, c in self.bullets():
+        bullets = self.bullets()
+        heads = {self.starts[i] + c for i, c in bullets}
+        for i, c in bullets:
             a, b = self.item(i, c)
             it = self.masked[a:b]
             if not it.strip():
                 continue
+            if a in heads:
+                continue                        # a list of bullets: they are the sites, not it
             um = UPDATE.match(it)
             if re.search(r'\bUNCHANGED\b', it):
-                continue
+                continue                        # its primes, if any, are noted below
             if um and "'" not in it[um.end():]:
                 if re.search(r'\bUpd\s*\(', it):
+                    self.covered.add(a + it.index("'"))
                     continue                    # its Upd marks are the sites
                 var = um.group(1)
                 if re.fullmatch(r"%s\s*'\s*=\s*%s" % (var, var), it.strip()):
@@ -444,11 +491,17 @@ class Model:
                                   drop=f"{var}' = {var}"))
                 continue
             if "'" in it:
-                steps.append((a, b))            # noted below if no site is inside
+                continue                        # a step: its primes in no site are noted below
+            called = [] if re.search(r'\bENABLED\b', it) else \
+                [x for x in sorted(self.actions) if re.search(r'\b%s\b' % re.escape(x), it)]
+            if called:
+                # a call of an action: its own text has the sites, if it is in a region
+                out = [x for x in called if not any(d in self.region for d in self.defs.get(x, []))]
+                if out:
+                    self.note(i, 'call', f"{', '.join(out)} {'is an action' if len(out) == 1 else 'are actions'}"
+                              ' defined outside the marked regions, so nothing in '
+                              f"{'it' if len(out) == 1 else 'them'} is mutated: {self.code(i)}")
                 continue
-            if (not re.search(r'\bENABLED\b', it) and
-                    any(re.search(r'\b%s\b' % re.escape(x), it) for x in self.actions)):
-                continue                        # a call of an action: its own text has the sites
             sites.append(dict(kind='guard', form='bullet', start=a, end=b, drop='TRUE'))
         for i in sorted(self.region):
             for m in re.finditer(r'\bUpd\s*\(', self.ml[i]):
@@ -468,13 +521,55 @@ class Model:
         for k, s in enumerate(sites, 1):
             s['id'] = f's{k:0{width}d}'
             s['line'] = self.line_of(s['start']) + 1
+            s['last'] = self.line_of(s['end'] - 1) + 1
             s['tag'], s['slice'] = self.tag_of(s['line'] - 1)
             s['text'] = one_line(self.text[s['start']:s['end']])
-        for a, b in steps:
-            if not any(a <= s['start'] and s['end'] <= b for s in sites):
-                self.notes.append(f"line {self.line_of(a) + 1}: a step the tool does not read as "
-                                  f"one update, so it is not mutated: {one_line(self.text[a:b], 60)}")
         return sites
+
+    def in_site(self, pos):
+        return any(s['start'] <= pos < s['end'] for s in self.sites)
+
+    def note_primes(self):
+        """Every primed variable in a region that no site holds gets a
+        note, one a line: no update of it is made there. v' = v is left
+        out: it changes nothing, so there is nothing to drop."""
+        names = {}
+        for i in sorted(self.region):
+            for m in re.finditer("'", self.ml[i]):
+                pos = self.starts[i] + m.start()
+                if pos in self.covered or self.in_site(pos):
+                    continue
+                v = re.search(r'([A-Za-z_]\w*)\s*$', self.ml[i][:m.start()])
+                if v:
+                    same = re.match(r"\s*=\s*%s\b(.*)" % re.escape(v.group(1)), self.ml[i][m.end():])
+                    if same and re.match(r'\s*($|/\\|\\/|\)|\]|\}|>>|,|\bIN\b|\bTHEN\b|\bELSE\b)',
+                                         same.group(1)):
+                        continue                # v' = v
+                name = (v.group(1) if v else 'a value') + "'"
+                if name not in names.setdefault(i, []):
+                    names[i].append(name)
+        for i, ns in sorted(names.items()):
+            self.note(i, 'primed', f"{', '.join(ns)} {'is' if len(ns) == 1 else 'are'} in no site, "
+                      f'so no update of {"it" if len(ns) == 1 else "them"} is made here: {self.code(i)}')
+
+    def note_keywords(self):
+        """An IF, CASE or LET in a region that no site holds or covers gets
+        a note: an IF whose condition holds no site, a LET whose
+        definitions hold none, a CASE in no site."""
+        for i in sorted(self.region):
+            for m in re.finditer(r'\b(IF|CASE|LET)\b', self.ml[i]):
+                pos = self.starts[i] + m.start()
+                if self.in_site(pos):
+                    continue
+                kw = m.group(1)
+                if kw in ('IF', 'LET'):
+                    end = match_kw(self.masked, pos, kw, 'THEN' if kw == 'IF' else 'IN')
+                    if any(pos < s['start'] < end for s in self.sites):
+                        continue
+                what = {'IF': 'an IF in no site, whose condition holds no site, so its condition is',
+                        'LET': 'a LET in no site, whose definitions hold no site, so they are',
+                        'CASE': 'a CASE in no site, so its arms are'}[kw]
+                self.note(i, kw.lower(), f'{what} not mutated: {self.code(i)}')
 
     def owner(self, a, b):
         """The smallest site whose text holds offsets a to b."""
@@ -497,8 +592,8 @@ class Model:
                 a = self.starts[i] + m.start()
                 s = self.owner(a, a + len(t))
                 if s is None:
-                    self.notes.append(f'line {i + 1}: a comparison in no site, so it is not '
-                                      f'flipped: {self.code(i)}')
+                    self.note(i, 'comparison', f'a comparison in no site, so it is not '
+                              f'flipped: {self.code(i)}')
                     continue
                 out.append(dict(site=s['id'], pos=a, end=a + len(t), old=t, new=FLIP[t],
                                 line=i + 1, later=self.later_lines.get(i)))
@@ -519,15 +614,17 @@ class Model:
                 parts = [p for p in parts if self.masked[p[0]:p[0] + 1] == '!']
                 if parts:
                     groups.append(('parts', parts[0][0], parts[-1][1], parts, i))
-        out = []
+        out, count = [], {}
         for what, a, b, ent, i in groups:
             if len(ent) < 2 or i in self.env_lines:
                 continue
+            # The swap belongs to the update list: the update site that holds
+            # it, or else every Upd mark inside it. It is made when any of
+            # them is a rule.
             s = self.owner(a, b)
-            if s is None:
-                inner = [x for x in self.sites if a <= x['start'] and x['end'] <= b]
-                s = inner[0] if inner else None
-            if s is None or s['kind'] != 'update':
+            own = [s] if s is not None else [x for x in self.sites if a <= x['start'] and x['end'] <= b]
+            own = [x for x in own if x['kind'] == 'update']
+            if not own:
                 continue
             for x in range(len(ent)):
                 for y in range(x + 1, len(ent)):
@@ -535,21 +632,29 @@ class Model:
                     ty = self.text[ent[y][0]:ent[y][1]]
                     if ' '.join(tx.split()) == ' '.join(ty.split()):
                         continue                # the same text: no change
-                    out.append(dict(site=s['id'], what=what, x=x + 1, y=y + 1,
+                    k = count[own[0]['id']] = count.get(own[0]['id'], 0) + 1
+                    out.append(dict(id=f"{own[0]['id']}.swap{k}", sites=[o['id'] for o in own],
+                                    text=own[0]['text'], what=what, x=x + 1, y=y + 1,
                                     edits=[(ent[x][0], ent[x][1], ty), (ent[y][0], ent[y][1], tx)],
                                     line=i + 1, later=self.later_lines.get(i)))
         return out
 
     def check_tags(self):
-        """A tag on a line where no site starts and no comparison sits does nothing."""
+        """A tag on a line that goes on with a site begun above is refused:
+        it would change what that site's flips are, but not the site. A tag
+        on a line where no site starts and no comparison sits does nothing,
+        and gets a note."""
         used = {s['line'] - 1 for s in self.sites}
         for i in sorted(self.env_lines | set(self.later_lines)):
             if i not in self.region or i in used:
                 continue
+            on = [s for s in self.sites if s['line'] - 1 < i < s['last']]
+            if on:
+                raise SystemExit(f"{self.path}:{i + 1}: a tag on a line that goes on with the site begun "
+                                 f"on line {on[0]['line']}; put the tag on the line where the site starts")
             if any(m.group(0) in FLIP for m in OPS.finditer(self.ml[i])):
                 continue
-            self.notes.append(f'line {i + 1}: a tag on a line that starts no site: '
-                              f'{self.code(i)}')
+            self.note(i, 'tag', f'a tag on a line that starts no site: {self.code(i)}')
 
     def code(self, i):
         """Line i as written, without its comment, on one line."""
@@ -583,14 +688,22 @@ class Model:
                                 desc=f"{f['old']} to {f['new']} in: {self.code(f['line'] - 1)}",
                                 edits=[(f['pos'], f['end'], f['new'])],
                                 later=f['later'] or s['slice']))
-        k = 0
-        for w in self.swaps:
-            if w['site'] == s['id']:
-                k += 1
-                out.append(dict(id=f"{s['id']}.swap{k}", site=s['id'], kind='swap', line=w['line'],
-                                change=f"{w['what']} {w['x']} and {w['y']}",
-                                desc=f"swap {w['what']} {w['x']} and {w['y']} in: {s['text']}",
-                                edits=w['edits'], later=w['later'] or s['slice']))
+        return out
+
+    def swap_mutant(self, w):
+        """The mutant of one swap of an update list."""
+        first = next(s for s in self.sites if s['id'] == w['sites'][0])
+        return dict(id=w['id'], site=w['sites'][0], sites=w['sites'], kind='swap', line=w['line'],
+                    change=f"{w['what']} {w['x']} and {w['y']}",
+                    desc=f"swap {w['what']} {w['x']} and {w['y']} in: {w['text']}",
+                    edits=w['edits'], later=w['later'] or first['slice'])
+
+    def all_mutants(self):
+        """Every mutant the tool would make if each site were a rule, with
+        the text of the site it is listed under (env sites make none)."""
+        out = [(m, s['text']) for s in self.sites if s['tag'] != 'env' for m in self.mutants_of(s)]
+        env = {s['id'] for s in self.sites if s['tag'] == 'env'}
+        out += [(self.swap_mutant(w), w['text']) for w in self.swaps if not set(w['sites']) <= env]
         return out
 
 # ---------------------------------------------------------------------------
@@ -1025,19 +1138,36 @@ def go(args, full):
     done_muts = {m['id']: m for m in old.get('mutants', [])}
     muts = []
     data['mutants'] = muts
+    recs = {x['id']: x for x in sites}
+
+    def mine(s):
+        """The mutants listed under site s: its drop and flips if it is a
+        rule or later, and each swap of an update list it heads, made when
+        any site of that list is a rule (or frame-dead when all are later)."""
+        out = []
+        if s['tag'] == 'later' or (s['tag'] == 'live' and recs[s['id']].get('rule')):
+            out += [(m, s['tag'] == 'later') for m in model.mutants_of(s)]
+        for w in model.swaps:
+            if w['sites'][0] != s['id']:
+                continue
+            own = [recs[x] for x in w['sites']]
+            if all(o['tag'] == 'later' for o in own):
+                out.append((model.swap_mutant(w), True))
+            elif any(o['tag'] == 'live' and o.get('rule') for o in own):
+                out.append((model.swap_mutant(w), False))
+        return out
     for s in model.sites:
-        rec = next(x for x in sites if x['id'] == s['id'])
-        if s['tag'] == 'env' or (s['tag'] == 'live' and not rec.get('rule')):
+        if s['tag'] == 'env':
             continue
-        for m in model.mutants_of(s):
+        for m, dead in mine(s):
             row = {k: m[k] for k in ('id', 'site', 'kind', 'line', 'change', 'desc')}
             muts.append(row)
-            if s['tag'] == 'later' or m['later']:
+            if dead or m['later']:
                 row.update(cls='frame-dead', slice=m['later'] or s['slice'])
                 continue
             prev = done_muts.get(m['id'])
             if m['kind'] in DROPS:
-                res = rec['ablation']
+                res = recs[s['id']]['ablation']
             elif prev and prev['desc'] == m['desc'] and 'cls' in prev:
                 res = {k: prev[k] for k in ('cls', 'by', 'at', 'runs', 'check') if k in prev}
             else:
@@ -1167,7 +1297,7 @@ def write_md(out, data, model, sc):
         L.append('## Text the tool did not read as a site')
         L.append('')
         for n in data['notes']:
-            L.append(f'- {cell(n)}')
+            L.append(f"- {cell(n['text'])}")
         L.append('')
     with open(os.path.join(out, 'mutants.md'), 'w') as f:
         f.write('\n'.join(L))
@@ -1182,9 +1312,7 @@ def norm(s):
 
 def note_key(n):
     """A note as (line, kind)."""
-    if isinstance(n, dict):
-        return (n['line'], n['kind'])
-    return (int(re.match(r'line (\d+)', n).group(1)), '?')
+    return (n['line'], n['kind'])
 
 
 class Counter:
@@ -1476,10 +1604,7 @@ def check_marks(st, tmp, bad):
     for x in notes:
         if x not in exp_notes:
             bad.append(f'Marks.tla: a note not in marks.json: {x}')
-    if hasattr(m, 'all_mutants'):
-        muts = m.all_mutants()
-    else:
-        muts = [(x, s['text']) for s in m.sites if s['tag'] != 'env' for x in m.mutants_of(s)]
+    muts = m.all_mutants()
     got = sorted((x['line'], x['kind'], x['change'], norm(t), x['later']) for x, t in muts)
     exp = sorted((w['line'], w['kind'], w.get('change', ''), norm(w['text']), w.get('later'))
                  for w in want['mutants'])
@@ -1518,14 +1643,17 @@ def sites_cmd(args):
     model = Model(args.model)
     for s in model.sites:
         tag = {'live': '', 'env': '  [env: not mutated]', 'later': f"  [later: {s['slice']}]"}[s['tag']]
-        n = len(model.mutants_of(s)) if s['tag'] != 'env' else 0
+        n = (len(model.mutants_of(s)) + sum(1 for w in model.swaps if s['id'] in w['sites'])
+             if s['tag'] != 'env' else 0)
         say(f"{s['id']} {s['kind']:6} line {s['line']:4}: {s['text']}{tag}"
             + (f'  ({n - 1} more mutants if a rule)' if n > 1 else ''))
     for n in model.notes:
-        say('note: ' + n)
+        say('note: ' + n['text'])
     live = [s for s in model.sites if s['tag'] == 'live']
     later = [s for s in model.sites if s['tag'] == 'later']
-    fd = sum(len(model.mutants_of(s)) for s in later)
+    lat = {s['id'] for s in later}
+    fd = (sum(len(model.mutants_of(s)) for s in later)
+          + sum(1 for w in model.swaps if set(w['sites']) <= lat))
     say(f"ok sites {args.name or model.module}: {len(live)} sites to ablate "
         f"({sum(1 for s in live if s['kind'] == 'guard')} guards, "
         f"{sum(1 for s in live if s['kind'] == 'update')} updates), "
