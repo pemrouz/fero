@@ -20,6 +20,7 @@ import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import type { Ack } from '../../client/src/write.ts'
 import { layout } from '../../client/test/script.ts'
+import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -535,4 +536,83 @@ test('a root call runs with no group: each write an own ask, one stream a run, n
     assert.deepEqual(next.map(rowOfOwn), [P0, P1])
     assert.notEqual((next[0] as Own).ask.numbers.stream, stream, 'each run its own stream')
   })
+})
+
+/**
+ * Node's answer to the caller of a run that ended as `h` did (2.9, as built at S7, "In Node", item
+ * 7, kept by V5-61): the end's value, or its code with its reason as field 9 only where the code
+ * has that field (`rule`, `invalid`, `schema`, `threw`), a text else an empty text.
+ */
+const answerOf = (ask: number, h: Hand): Answer => {
+  const o = h.outcome
+  if (o.kind === 'ended') return answer(ask, DONE, { result: { value: o.value } })
+  if (o.kind !== 'refused') throw new Error('answerOf: a hand-in that does not end its run')
+  return answer(ask, o.code, hasReason(o.code) ? { reason: typeof o.reason === 'string' ? o.reason : '' } : {})
+}
+
+/**
+ * `chain` awaits a nested `relay`, which awaits a nested `stamp`, each a run on this one line: the
+ * test plays Node between them, taking each own call up as a kind 2 and answering it from its
+ * callee's end as `answerOf` does. `stampAnswer` answers `relay`'s call of `stamp` in place of
+ * `stamp`'s own end, when given. Gives each run's end, `stamp`'s (or null), `relay`'s, `chain`'s.
+ */
+const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((ask: number) => Answer) | null): Promise<(Hand | null)[]> => {
+  let ends: (Hand | null)[] = []
+  await withMain(async (line, m) => {
+    type At = { relay(v: unknown): PromiseLike<unknown>, stamp(v: unknown): PromiseLike<unknown> }
+    await open(line, m, {
+      chain: async (v: unknown, ctx: Ctx) => await (ctx.at as At).relay(v),
+      relay: async (v: unknown, ctx: Ctx) => await (ctx.at as At).stamp(v),
+      stamp,
+    })
+    const one = (s: { hands: Hand[] }): Hand => {
+      assert.equal(s.hands.length, 1, 'one end in the step')
+      return s.hands[0] as Hand
+    }
+    const callOf = (s: { own: Own[] }, method: string): Own => {
+      const o = s.own.find((x) => x.ask.kind === 'call')
+      assert.equal(o?.ask.call?.method, method, `an own call of ${method}`)
+      return o as Own
+    }
+    await call(line, m, 0, 'chain', 5)
+    await answerOwn(line, m, step(line, m).own)
+    const relayCall = callOf(step(line, m), 'relay')
+    await call(line, m, 1, 'relay', 5)
+    const stampCall = callOf(step(line, m), 'stamp')
+    let stampEnd: Hand | null = null
+    let toRelay: Answer
+    if (stampAnswer === null) {
+      await call(line, m, 2, 'stamp', 5)
+      stampEnd = one(step(line, m))
+      toRelay = answerOf(stampCall.ask.ask, stampEnd)
+    } else toRelay = stampAnswer(stampCall.ask.ask)
+    line.takes.push(take([ANSWERS, answerItem(0, toRelay)]))
+    m.turn()
+    await settle()
+    const relayEnd = one(step(line, m))
+    line.takes.push(take([ANSWERS, answerItem(0, answerOf(relayCall.ask.ask, relayEnd))]))
+    m.turn()
+    await settle()
+    ends = [stampEnd, relayEnd, one(step(line, m))]
+  })
+  return ends
+}
+
+/** A run's end, short: its outcome's code and reason. */
+const endOf = (h: Hand | null): unknown => (h === null ? null : h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : h.outcome)
+
+test('a handler that lets a nested call\'s refusal through ends with the callee\'s reason, two levels up; a code with no reason on the wire carries none (methods.10)', async () => {
+  // `stamp` throws `odd`: `threw` carries its reason on the wire, so `relay` and `chain` end with it.
+  assert.deepEqual((await nested(() => { throw new Error('odd') }, null)).map(endOf), [[56, 'odd'], [56, 'odd'], [56, 'odd']])
+  // `relay`'s `stamp` answered `unknown`, which carries no reason: `relay` ends `threw` with that
+  // error's message (V5-55), and `chain` with `relay`'s reason, which `threw` carries.
+  const lost = (await nested(() => 'never run', (ask) => answer(ask, UNKNOWN))).map(endOf)
+  assert.equal(lost[0], null)
+  assert.match(String((lost[1] as unknown[])[1]), /^fero: unknown \(unknown\)/)
+  assert.deepEqual(lost[2], lost[1], 'chain ends with relay\'s reason')
+  // `stamp` lets its `get()`'s `bad-arg` through: the code reaches each caller as itself, but its
+  // reason has no field on the wire, so no caller learns it (an open point: server/DESIGN.md 7.2).
+  const bad = (await nested(async (_v: unknown, ctx: Ctx) => await (ctx.at as { get(): PromiseLike<unknown> }).get(), null)).map(endOf)
+  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): get() in a handler'])
+  assert.deepEqual(bad.slice(1), [[7, 'fero: bad-arg (refused)'], [7, 'fero: bad-arg (refused)']], 'the code as itself; its words lost at the wire')
 })
