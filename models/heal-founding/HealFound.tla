@@ -527,10 +527,12 @@ PlacedHold == \A g \in Groups : \A m \in Set(place[g]) \cup voters[g] \cup learn
                  disk[m].k = "id"
 
 \* Back to back: a promotion from one voter to two, while the placement names
-\* three, happens only when the other placed machine is caught up too.
-B2B == [][\A g \in Groups : (Cardinality(voters[g]) = 1 /\ Cardinality(voters'[g]) = 2
-                             /\ Len(place[g]) = 3)
-                            => Set(place[g]) \ voters'[g] \subseteq caught[g]]_vars
+\* three, happens only when the other placed machine is caught up too; and
+\* (third reading) a learner becomes a voter only once it is caught up.
+B2B == [][\A g \in Groups : /\ (Cardinality(voters[g]) = 1 /\ Cardinality(voters'[g]) = 2
+                                /\ Len(place[g]) = 3)
+                               => Set(place[g]) \ voters'[g] \subseteq caught[g]
+                            /\ \A m \in (voters'[g] \ voters[g]) \cap learners[g] : m \in caught[g]]_vars
 
 \* Done: founding, growth and the hand-back finished, the records agree and
 \* the directory lists every machine.

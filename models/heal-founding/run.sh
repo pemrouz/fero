@@ -31,7 +31,7 @@ MEM=${JAVA_MEM:--Xmx3g}
 if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM="$MEM"
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFound.tla" \
-    --cfg "$HERE/small.cfg" --cfg "$HERE/join.cfg" \
+    --cfg "$HERE/small.cfg" --cfg "$HERE/join.cfg" --cfg "$HERE/grow-crash.cfg" \
     --out "$HERE/results/mutants-found" --limit 600 || bad=1
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFind.tla" \
     --cfg "$HERE/find-small.cfg" --cfg "$HERE/find-steal.cfg" \
@@ -40,7 +40,7 @@ if [ "${1:-}" = "mutants" ]; then
 fi
 
 # name:module:want
-LIST="small:F:pass join:F:pass spread:F:pass big:F:pass big2:F:pass
+LIST="small:F:pass join:F:pass grow-crash:F:pass spread:F:pass big:F:pass big2:F:pass
 slot22-on-props:F:pass
 reach-done:F:violated reach-three:F:violated reach-joined:F:violated
 reach-spread:F:violated reach-relisted:F:violated reach-stepback:F:violated
