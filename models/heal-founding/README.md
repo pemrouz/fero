@@ -13,7 +13,10 @@ Does slice 2's founding, as HEAL.md writes it, keep one id for each resource nam
 
 ## In short
 
-*(Filled in after the runs; see "The runs", "The mutants" and "What the model found".)*
+- **One id, adopt, home first, growth to three, the directory's table and finding hold** on every bound of the fixed variant: 11 bounds, up to 6,523,155 states (`big2`, 1,274 s), every one under the hour *(checked, measured)*. Every reach goal is reached (15 checks) *(checked)*.
+- **The design as written fails twice.** `growth.2` and `growth.3` undo each other while a gone machine is still listed: a config entry each time (`NoChurn`, 30 states). And the preferred member's first pick lands on the same machine in every group, twice over: `handback.6` takes the founder, the only voter when a placement first names three, and growth orders placements by home records that lag the picks (`Spread`, 37 and 40 states) *(checked)*. Each has a suggested fix, which the fixed variant runs.
+- **`slot-move.22`, on or off, does not keep a founding group from taking writes at one voter while three machines hold the id** (9 and 10 states) *(checked)*: evidence for the owner.
+- **Mutants:** HealFind 41 of 41 (100 %), HealFound 67 of 68 (98.5 %), bar 85 % *(checked)*. The reading got stricter twice after a run, as V5-62 allows: `Settles` (a step that loops or does nothing broke no property), then a `B2B` that also checks the promoted learner and a mutant bound with a crash. Every reading is committed before its run; every run is kept.
 
 ## The world
 
@@ -122,18 +125,18 @@ The variants and probes run beside them: `aswritten-small`, `aswritten-big`, `as
 
 ## The runs
 
-Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another model's runs and, for most of them, with this folder's own mutant runs, so the times are loose *(measured)*. `results/runs.txt` has one line a run; `results/runs/<name>.txt` has TLC's output, with each trace. `./run.sh` runs them all (about 75 minutes, `big2` the longest).
+Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another model's runs and, for most of them, with this folder's own mutant runs, so the times are loose *(measured)*. `results/runs.txt` has one line a run; `results/runs/<name>.txt` has TLC's output, with each trace. `./run.sh` runs them all (about 75 minutes, `big2` and `aswritten-count` the longest).
 
 **The bounds: every property holds** *(checked)*.
 
 | Run | Model | Distinct states | Time | Result |
 |---|---|---|---|---|
-| `small` | HealFound | 62,404 | 40 s | pass, `Settles` too |
-| `join` | HealFound | 70,480 | 71 s | pass, `Settles` too |
-| `spread` | HealFound | 172,600 | 77 s | pass (no `Settles`: the constraint) |
-| `big` | HealFound | 426,474 | 246 s | pass, `Settles` too |
-| `big2` | HealFound | 6,523,155 | 1,457 s | pass, under the first reading (no `Settles`) |
-| `slot22-on-props` | HealFound | 246,284 | 160 s | pass: with `slot-move.22` on, every property holds |
+| `small` | HealFound | 62,404 | 37 s | pass, `Settles` too |
+| `join` | HealFound | 70,480 | 60 s | pass, `Settles` too |
+| `spread` | HealFound | 172,600 | 71 s | pass (no `Settles`: the constraint) |
+| `big` | HealFound | 426,474 | 191 s | pass, `Settles` too |
+| `big2` | HealFound | 6,523,155 | 1,274 s | pass, under the first reading (no `Settles`) |
+| `slot22-on-props` | HealFound | 246,284 | 131 s | pass: with `slot-move.22` on, every property holds |
 | `find-small` | HealFind | 77,213 | 22 s | pass, `Settles` too |
 | `find-steal` | HealFind | 42,630 | 11 s | pass, `Settles` too |
 | `find-big` | HealFind | 1,348,648 | 472 s | pass, `Settles` too |
@@ -148,7 +151,7 @@ Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another 
 |---|---|---|
 | `aswritten-small` | all four constants | pass, 134,468 states: two groups on three machines never bite `Spread` |
 | `aswritten-pick` | the pick (`handback.6`) | `Spread` fails (in `Rest`), 37 states in the trace |
-| `aswritten-count` | the count from the home records | `Spread` fails (in `Rest`), 40 states; 2,796,828 states searched, 1,284 s |
+| `aswritten-count` | the count from the home records | `Spread` fails (in `Rest`), 40 states; 2,796,828 states searched, 1,033 s |
 | `aswritten-spread` | all four, on `spread` | `Spread` fails (in `Rest`), 40 states |
 | `aswritten-grow` | `growth.2` | `NoChurn` fails, 30 states |
 | `aswritten-big` | all four, on `big` | `NoChurn` fails, 30 states |
@@ -157,11 +160,11 @@ Every run below is on one worker, `-Xmx3g`, on a 4-core box shared with another 
 
 **The probe** *(checked)*: `find-first13` fails `RightId` in 3 states.
 
-**Changed after the runs** (each stricter, none looser). Three reach checks were wrong in the first reading. `NotSteppedBack` and `NotDropped` were reached by traces with no step back and no drop in them (a placed machine gone was enough), and `NotPast13` could never be violated (it asked for a refusal of 13 and a kept link at once, and a kept link clears the refusals). Each is now an action check on the step itself, and each is reached by a trace that holds the step. And no bound had the client learn the members again under a kept link (`Learn`'s update was equivalent on the mutant bounds), so `find-move` and `find-reach-relearn` were added: the copy beside the client's moves. The mutant runs were made before these edits; they touch only the properties and the cfgs outside the regions, and no mutant bound, so `mutants.json` names the models' text as it was when each run began.
+**Changed after the runs** (each stricter, none looser). Three reach checks were wrong in the first reading. `NotSteppedBack` and `NotDropped` were reached by traces with no step back and no drop in them (a placed machine gone was enough), and `NotPast13` could never be violated (it asked for a refusal of 13 and a kept link at once, and a kept link clears the refusals). Each is now an action check on the step itself, and each is reached by a trace that holds the step. And no bound had the client learn the members again under a kept link (`Learn`'s update was equivalent on the mutant bounds), so `find-move` and `find-reach-relearn` were added: the copy beside the client's moves. The mutant runs of the second reading were made before these edits; they touch only the properties and the cfgs outside the regions, and no mutant bound, so `mutants.json` names the models' text as it was when each run began. After the third reading every bound and variant that checks `B2B` was run again, with the same state counts and results; the times above are from those runs.
 
 ## The mutants
 
-The tool ran each model on its two mutant bounds under the second reading. Its notes and choices: it printed no note on either model (no text in a region that no site covers); every `later: 3` tag was accepted, each drop equivalent on both bounds; no run timed out or failed in TLC. The first reading's runs are in `results/first-reading/`.
+The tool ran HealFind under the second reading and HealFound under the second and the third. Its notes and choices: it printed no note on either model (no text in a region that no site covers); every `later: 3` tag was accepted, each drop equivalent on every bound; no run timed out or failed in TLC; the one unbounded drop (`Ordered(P)`) is not a rule, by choice 1. The first reading's runs are in `results/first-reading/`.
 
 **HealFind** (`results/mutants-find/`; bounds `find-small`, `find-steal`; limit 300 s). The tool's last line:
 
@@ -181,7 +184,33 @@ The tool ran each model on its two mutant bounds under the second reading. Its n
 | equivalent | `Redial`'s `~cwait`, `Ask`'s and `AskNone`'s `clink = 0`, `Learn`'s `cknown'` | other guards cover them; on these bounds the members never change under a kept link (now covered by `find-move`, not a mutant bound) |
 | ill-formed | `Keep`'s, `Refuse`'s `cnext # 0`, `Learn`'s `clink # 0` | they keep `Answer` in its domain |
 
-**HealFound** (`results/mutants-found/`; bounds `small`, `join`; limit 600 s). *(To come.)*
+**HealFound, second reading** (`results/mutants-found/`; bounds `small`, `join`; limit 600 s). The tool's last line:
+
+`ok mutants HealFound: rules 50, made 58, equivalent 0, frame-dead 5, caught 53 of 53 (100.0 %), bar 85 %; flips and swaps 3 of 3 (100.0 %)`
+
+84 sites (48 guards, 36 updates), 33 `env` lines, and the four `later: 3` lines of `slot-move.22`'s switch, each tag accepted (its drop equivalent on both bounds; their five mutants are frame-dead, counted at slice 3). 50 rules, caught first by `Settles` (12), `NoChurn` (8), `OneId` (7), `PlacedHold` (6), `Rest` (6), `HomeFirst` (4), `OneLog` (3), `LeadVoter` (2), `PrefPlaced` (1) and `B2B` (1). Four flips were made: three caught (`Len(P) > Len(place[g])` by `Settles`; `Cardinality(LiveCand(g)) < 3` and `Cardinality(Known(g)) > 2` by `NoChurn`), one frame-dead. 34 sites are not rules: 24 equivalent, 9 survived, 1 unbounded (`Ordered(P)`'s drop passes the cap: placements in every order). Most of the equivalent ones are lines no fault-free bound reaches: the step back, the drop of a gone learner, the gone marks, the directory's notice and its host's take-over. And `learners.3`'s guard (`m \in caught[g]`) survived: no property said the promoted learner itself is caught up. These two gaps are the third reading's reason.
+
+**HealFound, third reading** (`results/third-reading/mutants-found/`; bounds `small`, `join`, `grow-crash`; limit 600 s). The bar is read on this run. The tool's last line:
+
+`ok mutants HealFound: rules 64, made 73, equivalent 0, frame-dead 5, caught 67 of 68 (98.5 %), bar 85 %; flips and swaps 3 of 4 (75.0 %)`
+
+The same 84 sites. The four `later: 3` tags accepted again, now on three bounds. 64 rules, caught first by `NoChurn` (16), `Settles` (14), `Rest` (8), `OneId` (7), `PlacedHold` (6), `HomeFirst` (4), `OneLog` (3), `LeadVoter` (3), `B2B` (2) and `PrefPlaced` (1). `grow-crash` turned the step back, the drop of a gone learner, the gone marks and the directory's notice and take-over into rules, and `learners.3`'s guard is now caught by `B2B`. Five flips were made: three caught, one frame-dead, and one survived, the one mutant not caught: `GrowFix`'s `Cardinality(Known(g)) <= 2` made `< 2`. It changes the state space (42,772 states against 62,404) but breaks nothing, because no mutant bound has a resource of only two machines for good, where a group must rest at two voters; the fixed variant's own line is the one that bound would test. 20 sites are not rules:
+
+| Class | Sites | Why |
+|---|---|---|
+| survived | `Found`'s `holds'` | the founder holds the other groups too once it makes them, so the resource check still answers |
+| survived | `Drop`'s `disk[m].k = "cand"` | an opener that finds an id already stored may adopt it without a candidate first: `OneId` holds; the candidate matters only before the store holds one |
+| survived | `Join`'s `a \in Listing` | the resource check at the address is what guards a join |
+| survived | `Make`'s `place'` | the first placement write fills it |
+| survived | `PlaceOk`'s `Len(P) = Target(g)` and `voters[g] \subseteq Set(P)` | with three machines every placement grows to the same three |
+| survived | `PlacePick`'s `pref[g] = 0 \/ pref[g] \notin Set(P)` (`handback.5`) | a re-pick breaks nothing here: the hand-back it would undo is model 5's |
+| survived | `AddLearner`'s `m \in Set(place[g])` (`healing-self.15`) | with three machines every machine is placed in the end; a fourth machine would test it |
+| survived | `StepBack`'s `learners'` | a stepped-back voter left out of the config is added again as a placed learner |
+| survived | `Notice`'s `eno'` | an owner mark left behind harms nothing |
+| equivalent | `Join`'s `~OneBox(m)`, `Make`'s `g # 0`, `PlaceOk`'s `Len(place[g]) < 3`, `PlaceKeep`'s two guards, `Promote`'s `m \in Set(place[g])`, `DropLearner`'s `caught'`, `RecWrite`'s guard and update | covered by other guards, or (`RecWrite`) gated off by `CountFrom = "live"` |
+| unbounded | `PlaceOk`'s `Ordered(P)` | placements in every order pass the cap |
+
+**The score.** HealFind 41 of 41 (100 %), HealFound 67 of 68 (98.5 %): both above the 85 % bar, read strictly. Both scores rest mostly on drops, which are caught by construction: the flips and swaps alone are 0 of 0 for HealFind and 3 of 4 for HealFound.
 
 ## What the model found
 
@@ -209,4 +238,7 @@ Four findings against the design as written, one piece of evidence the task aske
 - Disks are never lost (F-12); the store's create never fails; every opener reaches its store.
 - One project and one resource name; no delete, so no second id for a name, except the probe's address 13.
 - The client's rounds: a retry in a world that has not changed is not taken (it meets the same answers). A livelock of retries is not checked; `Finds` is checked at rest.
-- `big` grows one group; two groups grow side by side on `small`, `join` and `big2`.
+- `big` grows one group; two groups grow side by side on `small`, `join` and `big2`. `big2` and `spread` have no `Settles`.
+- No bound has a resource of two machines for good, or a fourth machine: the one surviving flip and `healing-self.15`'s survivor show it.
+- `.13`'s first half (the client takes the id of its first check) is guarded only by the probe, since the world lists address 13 only once the client holds an id.
+- The race of two picks at the home log (finding 3's fix) is reasoned, not modelled.

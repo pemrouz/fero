@@ -1,0 +1,5976 @@
+{
+ "model": "HealFound",
+ "file": "models/heal-founding/HealFound.tla",
+ "inputs": {
+  "files": {
+   "HealFind.tla": "9e42e5c9cc844f142912fa598741effa4f0435ecaa555af635e285f35e2aedb6",
+   "HealFound.tla": "ac6578b398bf6da7639b6bc80f81f4f1179e98ac127a4bd1905aa6b642d60dcb"
+  },
+  "cfgs": [
+   [
+    "small.cfg",
+    "10a3d49d0d5c33d5279026e327650837f377fde753209d648e88fd8d161dcdb6"
+   ],
+   [
+    "join.cfg",
+    "562e5b066e2fe62606d053703ccbf64e5315b4f360c3a6b5d2f7cb2deff86a45"
+   ],
+   [
+    "grow-crash.cfg",
+    "534ac4e27c56ace30b408698b6079649b6948a32ca62a775438da7210797f6bc"
+   ]
+  ],
+  "--limit": 600,
+  "--cap": 10.0,
+  "--workers": 1,
+  "JAVA_MEM": "-Xmx3g",
+  "TLA_JAR": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+  "mutants.py": "7eb74af5b9373b7005e45b7ba16a1991570ef48d6606f53351bdd1f69d5c7dc8"
+ },
+ "bounds": [
+  {
+   "name": "small",
+   "cfg": "models/heal-founding/small.cfg"
+  },
+  {
+   "name": "join",
+   "cfg": "models/heal-founding/join.cfg"
+  },
+  {
+   "name": "grow-crash",
+   "cfg": "models/heal-founding/grow-crash.cfg"
+  }
+ ],
+ "settings": {
+  "cap": 10.0,
+  "limit": 600,
+  "workers": 1,
+  "java": "-Xmx3g",
+  "tlc": "2026.12.16.022133"
+ },
+ "notes": [],
+ "original": {
+  "small": {
+   "distinct": 62404,
+   "secs": 48.0,
+   "line": "Progress(32) at 2026-12-20 17:41:40: 255,545 states generated, 62,404 distinct states found, 0 states left on queue."
+  },
+  "join": {
+   "distinct": 70480,
+   "secs": 62.7,
+   "line": "Progress(32) at 2026-12-20 17:42:43: 342,561 states generated, 70,480 distinct states found, 0 states left on queue."
+  },
+  "grow-crash": {
+   "distinct": 41165,
+   "secs": 13.3,
+   "line": "Progress(32) at 2026-12-20 17:42:56: 139,100 states generated, 41,165 distinct states found, 0 states left on queue."
+  }
+ },
+ "sites": [
+  {
+   "id": "s001",
+   "kind": "guard",
+   "line": 170,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s002",
+   "kind": "guard",
+   "line": 171,
+   "text": "OneBox(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 17:43:38: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 41.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 2,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s003",
+   "kind": "guard",
+   "line": 172,
+   "text": "disk[m].k = \"none\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 5,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 1.0,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s004",
+   "kind": "update",
+   "line": 173,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"cand\", v |-> m]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 3,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 0.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s005",
+   "kind": "guard",
+   "line": 178,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s006",
+   "kind": "guard",
+   "line": 179,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 17:44:25: 255,561 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 44.6,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 7,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 1.1,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s007",
+   "kind": "guard",
+   "line": 180,
+   "text": "store[Box(m)] = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 6,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 1.0,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s008",
+   "kind": "update",
+   "line": 181,
+   "text": "store' = [store EXCEPT ![Box(m)] = disk[m].v]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 0.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s009",
+   "kind": "guard",
+   "line": 190,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s010",
+   "kind": "guard",
+   "line": 191,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneLog",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneLog",
+      "depth": 3,
+      "line": "Error: Invariant OneLog is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s011",
+   "kind": "guard",
+   "line": 192,
+   "text": "store[Box(m)] = disk[m].v",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 3,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s012",
+   "kind": "update",
+   "line": 193,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> disk[m].v]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 4,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s013",
+   "kind": "update",
+   "line": 194,
+   "text": "voters' = [voters EXCEPT ![0] = {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: LeadVoter",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "LeadVoter",
+      "depth": 4,
+      "line": "Error: Invariant LeadVoter is violated.",
+      "secs": 0.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s014",
+   "kind": "update",
+   "line": 195,
+   "text": "lead' = [lead EXCEPT ![0] = m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s015",
+   "kind": "update",
+   "line": 196,
+   "text": "place' = [place EXCEPT ![0] = <<m>>]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s016",
+   "kind": "update",
+   "line": 197,
+   "text": "holds' = [holds EXCEPT ![m] = {0}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 17:45:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 48.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 69408,
+      "line": "Progress(32) at 2026-12-20 17:46:38: 337,929 states generated, 69,408 distinct states found, 0 states left on queue.",
+      "secs": 76.1,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 13467,
+      "line": "Progress(32) at 2026-12-20 17:46:45: 43,989 states generated, 13,467 distinct states found, 0 states left on queue.",
+      "secs": 7.2,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 62336,
+       "steps": 220904
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 62336,
+       "steps": 220904
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s017",
+   "kind": "update",
+   "line": 198,
+   "text": "table' = TRUE",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s018",
+   "kind": "update",
+   "line": 199,
+   "text": "opened' = [opened EXCEPT ![0] = ~SlotRule]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 30,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 40.0,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s019",
+   "kind": "update",
+   "line": 200,
+   "text": "rec' = [g \\in Groups |-> [fv |-> m, p |-> 0]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s020",
+   "kind": "update",
+   "line": 201,
+   "text": "made' = [made EXCEPT ![0] = @ + 1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s021",
+   "kind": "guard",
+   "line": 207,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s022",
+   "kind": "guard",
+   "line": 208,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(30) at 2026-12-20 17:49:59: 257,491 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(31) at 2026-12-20 17:51:03: 343,433 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.9,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(31) at 2026-12-20 17:51:18: 140,324 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.7,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       222972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 1946
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s023",
+   "kind": "guard",
+   "line": 209,
+   "text": "store[Box(m)] # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 5,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s024",
+   "kind": "guard",
+   "line": 210,
+   "text": "store[Box(m)] # disk[m].v",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 1.2,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s025",
+   "kind": "update",
+   "line": 211,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> store[Box(m)]]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 11,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 0.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s026",
+   "kind": "guard",
+   "line": 218,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s027",
+   "kind": "guard",
+   "line": 219,
+   "text": "~OneBox(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 17:52:56: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 41.7,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 17:54:03: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 66.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 17:54:20: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 17.3,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s028",
+   "kind": "guard",
+   "line": 220,
+   "text": "disk[m].k = \"none\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: Settles",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 17:59:31: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.6,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 32,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 77.2,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s029",
+   "kind": "guard",
+   "line": 221,
+   "text": "DirUp",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s030",
+   "kind": "guard",
+   "line": 222,
+   "text": "a \\in Listing",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:01:29: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.7,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 105840,
+      "line": "Progress(32) at 2026-12-20 18:03:04: 548,361 states generated, 105,840 distinct states found, 0 states left on queue.",
+      "secs": 95.2,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 50121,
+      "line": "Progress(32) at 2026-12-20 18:03:23: 179,855 states generated, 50,121 distinct states found, 0 states left on queue.",
+      "secs": 18.5,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       105840
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s031",
+   "kind": "guard",
+   "line": 223,
+   "text": "Answer(a).p = 1",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:04:57: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 43.8,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 2,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s032",
+   "kind": "guard",
+   "line": 224,
+   "text": "Answer(a).n = 1",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:05:37: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.7,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 2,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.6,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s033",
+   "kind": "update",
+   "line": 225,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> Answer(a).id]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "join: Settles",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:06:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 43.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 22,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 2.7,
+      "bound": "join"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s034",
+   "kind": "guard",
+   "line": 230,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s035",
+   "kind": "guard",
+   "line": 231,
+   "text": "g # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:07:01: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 37.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:08:05: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:08:19: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 14.0,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s036",
+   "kind": "guard",
+   "line": 232,
+   "text": "rec[g].fv = m",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 2,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 0.6,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s037",
+   "kind": "guard",
+   "line": 233,
+   "text": "g \\notin holds[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneLog",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneLog",
+      "depth": 6,
+      "line": "Error: Invariant OneLog is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s038",
+   "kind": "update",
+   "line": 234,
+   "text": "holds' = [holds EXCEPT ![m] = @ \\cup {g}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: OneLog",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneLog",
+      "depth": 6,
+      "line": "Error: Invariant OneLog is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s039",
+   "kind": "update",
+   "line": 235,
+   "text": "voters' = [voters EXCEPT ![g] = {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: LeadVoter",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "LeadVoter",
+      "depth": 5,
+      "line": "Error: Invariant LeadVoter is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s040",
+   "kind": "update",
+   "line": 236,
+   "text": "lead' = [lead EXCEPT ![g] = m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 23,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 2.3,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s041",
+   "kind": "update",
+   "line": 237,
+   "text": "place' = [place EXCEPT ![g] = <<m>>]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:11:34: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.4,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:12:40: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 66.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:12:55: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 14.5,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 1564,
+       "steps": 6720
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 1564,
+       "steps": 6720
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s042",
+   "kind": "update",
+   "line": 238,
+   "text": "opened' = [opened EXCEPT ![g] = ~SlotRule]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 30,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 35.3,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s043",
+   "kind": "update",
+   "line": 239,
+   "text": "made' = [made EXCEPT ![g] = @ + 1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s044",
+   "kind": "guard",
+   "line": 248,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s045",
+   "kind": "guard",
+   "line": 249,
+   "text": "SlotRule",
+   "tag": "later",
+   "slice": "3",
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:15:00: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:16:05: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 65.6,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:16:20: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.0,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false,
+   "tag_ok": true
+  },
+  {
+   "id": "s046",
+   "kind": "guard",
+   "line": 250,
+   "text": "~opened[g]",
+   "tag": "later",
+   "slice": "3",
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:19:28: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.1,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:20:30: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 62.0,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:20:45: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 14.9,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false,
+   "tag_ok": true
+  },
+  {
+   "id": "s047",
+   "kind": "guard",
+   "line": 251,
+   "text": "Cardinality(voters[g]) >= Need(g)",
+   "tag": "later",
+   "slice": "3",
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:23:57: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:25:06: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 68.9,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:25:24: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 17.1,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false,
+   "tag_ok": true
+  },
+  {
+   "id": "s048",
+   "kind": "update",
+   "line": 252,
+   "text": "opened' = [opened EXCEPT ![g] = TRUE]",
+   "tag": "later",
+   "slice": "3",
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:28:37: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:29:40: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.1,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:29:57: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 17.1,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false,
+   "tag_ok": true
+  },
+  {
+   "id": "s049",
+   "kind": "guard",
+   "line": 261,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s050",
+   "kind": "guard",
+   "line": 262,
+   "text": "Len(place[g]) < 3",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:33:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.6,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:34:29: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 68.8,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 18:34:45: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.7,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s051",
+   "kind": "guard",
+   "line": 263,
+   "text": "Len(P) = Target(g)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 99076,
+      "line": "Progress(32) at 2026-12-20 18:38:23: 414,233 states generated, 99,076 distinct states found, 0 states left on queue.",
+      "secs": 57.1,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 111616,
+      "line": "Progress(32) at 2026-12-20 18:40:05: 550,369 states generated, 111,616 distinct states found, 0 states left on queue.",
+      "secs": 102.4,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41737,
+      "line": "Progress(32) at 2026-12-20 18:40:22: 143,248 states generated, 41,737 distinct states found, 0 states left on queue.",
+      "secs": 16.1,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       99076
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s052",
+   "kind": "guard",
+   "line": 264,
+   "text": "Len(P) > Len(place[g])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 21,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 64.1,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s053",
+   "kind": "guard",
+   "line": 265,
+   "text": "voters[g] \\subseteq Set(P)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 18:42:08: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 18:43:13: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 65.2,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 43027,
+      "line": "Progress(32) at 2026-12-20 18:43:28: 145,389 states generated, 43,027 distinct states found, 0 states left on queue.",
+      "secs": 15.3,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       43027
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s054",
+   "kind": "guard",
+   "line": 266,
+   "text": "Set(P) \\subseteq Reached(g)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 8,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 1.0,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s055",
+   "kind": "guard",
+   "line": 267,
+   "text": "Ordered(P)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "unbounded",
+    "at": "small",
+    "runs": [
+     {
+      "verdict": "unbounded",
+      "distinct": 624040,
+      "line": "Progress(24) at 2026-12-20 18:52:46: 3,508,689 states generated, 624,040 distinct states found, 0 states left on queue.",
+      "secs": 431.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "timeout",
+      "distinct": null,
+      "line": "no end within 600 s",
+      "secs": 600.1,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 241299,
+      "line": "Progress(32) at 2026-12-20 19:04:12: 834,683 states generated, 241,299 distinct states found, 0 states left on queue.",
+      "secs": 83.6,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s056",
+   "kind": "update",
+   "line": 268,
+   "text": "place' = [place EXCEPT ![g] = P]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PrefPlaced",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PrefPlaced",
+      "depth": 9,
+      "line": "Error: Invariant PrefPlaced is violated.",
+      "secs": 1.4,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s057",
+   "kind": "guard",
+   "line": 274,
+   "text": "pref[g] = 0 \\/ pref[g] \\notin Set(P)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 183308,
+      "line": "Progress(32) at 2026-12-20 19:06:16: 760,141 states generated, 183,308 distinct states found, 0 states left on queue.",
+      "secs": 122.1,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 204016,
+      "line": "Progress(32) at 2026-12-20 19:09:04: 1,011,233 states generated, 204,016 distinct states found, 0 states left on queue.",
+      "secs": 168.6,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 59567,
+      "line": "Progress(32) at 2026-12-20 19:09:27: 202,979 states generated, 59,567 distinct states found, 0 states left on queue.",
+      "secs": 21.4,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       183308
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s058",
+   "kind": "update",
+   "line": 275,
+   "text": "pref' = [pref EXCEPT ![g] = Choose(g, P)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 30,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 11.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s059",
+   "kind": "guard",
+   "line": 280,
+   "text": "pref[g] # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:10:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:11:25: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.8,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 19:11:40: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.0,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s060",
+   "kind": "guard",
+   "line": 281,
+   "text": "pref[g] \\in Set(P)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:14:53: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 41.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:15:56: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.1,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 19:16:11: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.0,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s061",
+   "kind": "guard",
+   "line": 287,
+   "text": "\\E g \\in Groups : Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s062",
+   "kind": "guard",
+   "line": 288,
+   "text": "m \\in en \\cup Members",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 10,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 1.2,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s063",
+   "kind": "guard",
+   "line": 289,
+   "text": "m \\notin rch",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 32,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 42.4,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s064",
+   "kind": "guard",
+   "line": 290,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s065",
+   "kind": "update",
+   "line": 291,
+   "text": "rch' = rch \\cup {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 14,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 1.1,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s066",
+   "kind": "update",
+   "line": 292,
+   "text": "gone' = gone \\ {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:20:05: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:21:08: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.5,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 26,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 19.3,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s067",
+   "kind": "guard",
+   "line": 297,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s068",
+   "kind": "guard",
+   "line": 298,
+   "text": "m \\in Set(place[g])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 133084,
+      "line": "Progress(32) at 2026-12-20 19:23:14: 656,545 states generated, 133,084 distinct states found, 0 states left on queue.",
+      "secs": 106.4,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 145328,
+      "line": "Progress(32) at 2026-12-20 19:26:01: 835,017 states generated, 145,328 distinct states found, 0 states left on queue.",
+      "secs": 167.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 69975,
+      "line": "Progress(32) at 2026-12-20 19:26:36: 266,022 states generated, 69,975 distinct states found, 0 states left on queue.",
+      "secs": 34.5,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       133084
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s069",
+   "kind": "guard",
+   "line": 299,
+   "text": "m \\notin voters[g] \\cup learners[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 18,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 22.4,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s070",
+   "kind": "guard",
+   "line": 300,
+   "text": "m \\in rch",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:27:38: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.6,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:28:38: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 60.6,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 24,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 16.5,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s071",
+   "kind": "guard",
+   "line": 301,
+   "text": "chg <= MaxChg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s072",
+   "kind": "update",
+   "line": 302,
+   "text": "learners' = [learners EXCEPT ![g] = @ \\cup {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 22,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 5.0,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s073",
+   "kind": "update",
+   "line": 303,
+   "text": "chg' = chg + 1",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s074",
+   "kind": "guard",
+   "line": 310,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s075",
+   "kind": "guard",
+   "line": 311,
+   "text": "m \\in learners[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 23,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 19.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s076",
+   "kind": "guard",
+   "line": 312,
+   "text": "m \\in caught[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: B2B",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "B2B",
+      "depth": 20,
+      "line": "Error: Action property B2B is violated.",
+      "secs": 6.6,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s077",
+   "kind": "guard",
+   "line": 313,
+   "text": "m \\in Set(place[g])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:30:05: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:31:05: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 59.9,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 19:31:21: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 15.3,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s078",
+   "kind": "guard",
+   "line": 314,
+   "text": "Cardinality(voters[g]) = 1 => Set(place[g]) \\ voters[g] \\subseteq caught[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: B2B",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "B2B",
+      "depth": 17,
+      "line": "Error: Action property B2B is violated.",
+      "secs": 2.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s079",
+   "kind": "guard",
+   "line": 315,
+   "text": "GrowFix /\\ Cardinality(voters[g]) = 1 => Len(place[g]) = 3 \\/ Cardinality(Known(g)) <= 2",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:34:31: 260,057 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:35:33: 348,225 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 61.2,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 29,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 15.2,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s080",
+   "kind": "guard",
+   "line": 316,
+   "text": "chg <= MaxChg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s081",
+   "kind": "update",
+   "line": 317,
+   "text": "voters' = [voters EXCEPT ![g] = @ \\cup {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 23,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 21.3,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s082",
+   "kind": "update",
+   "line": 318,
+   "text": "learners' = [learners EXCEPT ![g] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 23,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 20.5,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s083",
+   "kind": "update",
+   "line": 319,
+   "text": "chg' = chg + 1",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s084",
+   "kind": "guard",
+   "line": 325,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s085",
+   "kind": "guard",
+   "line": 326,
+   "text": "Cardinality(voters[g]) = 2",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:37:10: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.8,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:38:15: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 64.2,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 33,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 21.4,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s086",
+   "kind": "guard",
+   "line": 327,
+   "text": "Cardinality(LiveCand(g)) < 3",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 29,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 56.6,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s087",
+   "kind": "guard",
+   "line": 328,
+   "text": "Cardinality(Known(g)) > 2",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 23,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 20.4,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s088",
+   "kind": "guard",
+   "line": 329,
+   "text": "m \\in voters[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:40:36: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.8,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:41:43: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 67.4,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 30,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 25.8,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s089",
+   "kind": "guard",
+   "line": 330,
+   "text": "m # lead[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: LeadVoter",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:42:48: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:43:49: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 61.4,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "LeadVoter",
+      "depth": 18,
+      "line": "Error: Invariant LeadVoter is violated.",
+      "secs": 4.3,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s090",
+   "kind": "guard",
+   "line": 331,
+   "text": "chg <= MaxChg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s091",
+   "kind": "update",
+   "line": 332,
+   "text": "voters' = [voters EXCEPT ![g] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:44:33: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.1,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:45:35: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 62.0,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 30,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 26.0,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s092",
+   "kind": "update",
+   "line": 333,
+   "text": "learners' = [learners EXCEPT ![g] = @ \\cup {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:46:40: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.7,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:47:45: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 64.5,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 46305,
+      "line": "Progress(34) at 2026-12-20 19:48:02: 157,678 states generated, 46,305 distinct states found, 0 states left on queue.",
+      "secs": 16.5,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       46305
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s093",
+   "kind": "update",
+   "line": 334,
+   "text": "chg' = chg + 1",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s094",
+   "kind": "guard",
+   "line": 339,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s095",
+   "kind": "guard",
+   "line": 340,
+   "text": "m \\in learners[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:50:55: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 41.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:52:12: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 77.5,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 21,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 11.2,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s096",
+   "kind": "guard",
+   "line": 341,
+   "text": "m \\in gone",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: NoChurn",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 22,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 33.3,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s097",
+   "kind": "guard",
+   "line": 342,
+   "text": "chg <= MaxChg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s098",
+   "kind": "update",
+   "line": 343,
+   "text": "learners' = [learners EXCEPT ![g] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: NoChurn",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:53:39: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.4,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:54:48: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 68.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoChurn",
+      "depth": 24,
+      "line": "Error: Invariant NoChurn is violated.",
+      "secs": 14.9,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s099",
+   "kind": "update",
+   "line": 344,
+   "text": "caught' = [caught EXCEPT ![g] = @ \\ {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 19:55:43: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 41.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 19:56:51: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 67.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 19:57:07: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 16.6,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s100",
+   "kind": "update",
+   "line": 345,
+   "text": "chg' = chg + 1",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s101",
+   "kind": "guard",
+   "line": 350,
+   "text": "Works(g)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s102",
+   "kind": "guard",
+   "line": 351,
+   "text": "Works(0)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s103",
+   "kind": "guard",
+   "line": 352,
+   "text": "CountFrom = \"records\"",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s104",
+   "kind": "guard",
+   "line": 353,
+   "text": "RecOf(g) # rec[g]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:00:22: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:01:25: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.0,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 20:01:40: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 14.6,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s105",
+   "kind": "update",
+   "line": 354,
+   "text": "rec' = [rec EXCEPT ![g] = RecOf(g)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:04:48: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 36.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:05:51: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.3,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 41165,
+      "line": "Progress(32) at 2026-12-20 20:06:07: 139,100 states generated, 41,165 distinct states found, 0 states left on queue.",
+      "secs": 14.8,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       41165
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       138392,
+       138392
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s106",
+   "kind": "guard",
+   "line": 362,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s107",
+   "kind": "guard",
+   "line": 363,
+   "text": "Box(m) = 1",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s108",
+   "kind": "guard",
+   "line": 364,
+   "text": "dhost = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 16,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.6,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s109",
+   "kind": "update",
+   "line": 365,
+   "text": "dhost' = m",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: Settles",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:09:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 42.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:10:26: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 64.4,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 10,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.6,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s110",
+   "kind": "guard",
+   "line": 372,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s111",
+   "kind": "guard",
+   "line": 373,
+   "text": "DirUp",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s112",
+   "kind": "guard",
+   "line": 374,
+   "text": "disk[m].k = \"id\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 7,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 0.7,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s113",
+   "kind": "guard",
+   "line": 375,
+   "text": "~dl[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 31,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 40.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s114",
+   "kind": "update",
+   "line": 376,
+   "text": "dl' = [dl EXCEPT ![m] = TRUE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 33,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 41.2,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s115",
+   "kind": "update",
+   "line": 377,
+   "text": "en' = en \\cup {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 10,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 0.9,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s116",
+   "kind": "update",
+   "line": 378,
+   "text": "eno' = eno \\ {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: Rest",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:12:31: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 38.2,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:13:34: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.0,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 19,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 4.9,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s117",
+   "kind": "guard",
+   "line": 384,
+   "text": "DirUp",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s118",
+   "kind": "guard",
+   "line": 385,
+   "text": "m \\in old",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 32,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 42.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s119",
+   "kind": "update",
+   "line": 386,
+   "text": "old' = old \\ {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: Settles",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:15:03: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.9,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:16:06: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.5,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 11,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 3.6,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s120",
+   "kind": "update",
+   "line": 387,
+   "text": "en' = en \\ (eno \\cap {m})",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "grow-crash: Rest",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:16:49: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 39.2,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:17:51: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 62.0,
+      "bound": "join"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 10,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 0.9,
+      "bound": "grow-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s121",
+   "kind": "update",
+   "line": 388,
+   "text": "eno' = eno \\ {m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 62404,
+      "line": "Progress(32) at 2026-12-20 20:18:33: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+      "secs": 40.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70480,
+      "line": "Progress(32) at 2026-12-20 20:19:36: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+      "secs": 63.8,
+      "bound": "join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 42924,
+      "line": "Progress(32) at 2026-12-20 20:19:52: 144,014 states generated, 42,924 distinct states found, 0 states left on queue.",
+      "secs": 15.2,
+      "bound": "grow-crash"
+     }
+    ],
+    "check": [
+     {
+      "bound": "small",
+      "states": [
+       62404,
+       62404
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       221026,
+       221026
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "join",
+      "states": [
+       70480,
+       70480
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       303048,
+       303048
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "grow-crash",
+      "states": [
+       41165,
+       42924
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  }
+ ],
+ "problems": [],
+ "mutants": [
+  {
+   "id": "s002.drop",
+   "site": "s002",
+   "kind": "drop-guard",
+   "line": 171,
+   "change": "",
+   "desc": "drop: OneBox(m)",
+   "cls": "caught",
+   "by": "join: OneId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 17:43:38: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 41.9,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 2,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 0.8,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s003.drop",
+   "site": "s003",
+   "kind": "drop-guard",
+   "line": 172,
+   "change": "",
+   "desc": "drop: disk[m].k = \"none\"",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 5,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 1.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s004.drop",
+   "site": "s004",
+   "kind": "drop-update",
+   "line": 173,
+   "change": "",
+   "desc": "drop: disk' = [disk EXCEPT ![m] = [k |-> \"cand\", v |-> m]]",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 3,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 0.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s006.drop",
+   "site": "s006",
+   "kind": "drop-guard",
+   "line": 179,
+   "change": "",
+   "desc": "drop: disk[m].k = \"cand\"",
+   "cls": "caught",
+   "by": "join: OneId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 17:44:25: 255,561 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 44.6,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 7,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 1.1,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s007.drop",
+   "site": "s007",
+   "kind": "drop-guard",
+   "line": 180,
+   "change": "",
+   "desc": "drop: store[Box(m)] = 0",
+   "cls": "caught",
+   "by": "small: OneId",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 6,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 1.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s008.drop",
+   "site": "s008",
+   "kind": "drop-update",
+   "line": 181,
+   "change": "",
+   "desc": "drop: store' = [store EXCEPT ![Box(m)] = disk[m].v]",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 6,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 0.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s010.drop",
+   "site": "s010",
+   "kind": "drop-guard",
+   "line": 191,
+   "change": "",
+   "desc": "drop: disk[m].k = \"cand\"",
+   "cls": "caught",
+   "by": "small: OneLog",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneLog",
+     "depth": 3,
+     "line": "Error: Invariant OneLog is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s011.drop",
+   "site": "s011",
+   "kind": "drop-guard",
+   "line": 192,
+   "change": "",
+   "desc": "drop: store[Box(m)] = disk[m].v",
+   "cls": "caught",
+   "by": "small: OneId",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 3,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 0.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s012.drop",
+   "site": "s012",
+   "kind": "drop-update",
+   "line": 193,
+   "change": "",
+   "desc": "drop: disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> disk[m].v]]",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 4,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s013.drop",
+   "site": "s013",
+   "kind": "drop-update",
+   "line": 194,
+   "change": "",
+   "desc": "drop: voters' = [voters EXCEPT ![0] = {m}]",
+   "cls": "caught",
+   "by": "small: LeadVoter",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "LeadVoter",
+     "depth": 4,
+     "line": "Error: Invariant LeadVoter is violated.",
+     "secs": 0.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s014.drop",
+   "site": "s014",
+   "kind": "drop-update",
+   "line": 195,
+   "change": "",
+   "desc": "drop: lead' = [lead EXCEPT ![0] = m]",
+   "cls": "caught",
+   "by": "small: HomeFirst",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "HomeFirst",
+     "depth": 4,
+     "line": "Error: Action property HomeFirst is violated.",
+     "secs": 0.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s015.drop",
+   "site": "s015",
+   "kind": "drop-update",
+   "line": 196,
+   "change": "",
+   "desc": "drop: place' = [place EXCEPT ![0] = <<m>>]",
+   "cls": "caught",
+   "by": "small: HomeFirst",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "HomeFirst",
+     "depth": 4,
+     "line": "Error: Action property HomeFirst is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s017.drop",
+   "site": "s017",
+   "kind": "drop-update",
+   "line": 198,
+   "change": "",
+   "desc": "drop: table' = TRUE",
+   "cls": "caught",
+   "by": "small: HomeFirst",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "HomeFirst",
+     "depth": 4,
+     "line": "Error: Action property HomeFirst is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s018.drop",
+   "site": "s018",
+   "kind": "drop-update",
+   "line": 199,
+   "change": "",
+   "desc": "drop: opened' = [opened EXCEPT ![0] = ~SlotRule]",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 30,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 40.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s019.drop",
+   "site": "s019",
+   "kind": "drop-update",
+   "line": 200,
+   "change": "",
+   "desc": "drop: rec' = [g \\in Groups |-> [fv |-> m, p |-> 0]]",
+   "cls": "caught",
+   "by": "small: HomeFirst",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "HomeFirst",
+     "depth": 4,
+     "line": "Error: Action property HomeFirst is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s023.drop",
+   "site": "s023",
+   "kind": "drop-guard",
+   "line": 209,
+   "change": "",
+   "desc": "drop: store[Box(m)] # 0",
+   "cls": "caught",
+   "by": "small: OneId",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 5,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s024.drop",
+   "site": "s024",
+   "kind": "drop-guard",
+   "line": 210,
+   "change": "",
+   "desc": "drop: store[Box(m)] # disk[m].v",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 12,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 1.2,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s025.drop",
+   "site": "s025",
+   "kind": "drop-update",
+   "line": 211,
+   "change": "",
+   "desc": "drop: disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> store[Box(m)]]]",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 11,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 0.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s028.drop",
+   "site": "s028",
+   "kind": "drop-guard",
+   "line": 220,
+   "change": "",
+   "desc": "drop: disk[m].k = \"none\"",
+   "cls": "caught",
+   "by": "join: Settles",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 17:59:31: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 39.6,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 32,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 77.2,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s031.drop",
+   "site": "s031",
+   "kind": "drop-guard",
+   "line": 223,
+   "change": "",
+   "desc": "drop: Answer(a).p = 1",
+   "cls": "caught",
+   "by": "join: OneId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 18:04:57: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 43.8,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 2,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 0.8,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s032.drop",
+   "site": "s032",
+   "kind": "drop-guard",
+   "line": 224,
+   "change": "",
+   "desc": "drop: Answer(a).n = 1",
+   "cls": "caught",
+   "by": "join: OneId",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 18:05:37: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 38.7,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneId",
+     "depth": 2,
+     "line": "Error: Invariant OneId is violated.",
+     "secs": 0.6,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s033.drop",
+   "site": "s033",
+   "kind": "drop-update",
+   "line": 225,
+   "change": "",
+   "desc": "drop: disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> Answer(a).id]]",
+   "cls": "caught",
+   "by": "join: Settles",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 18:06:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 43.5,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 22,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 2.7,
+     "bound": "join"
+    }
+   ]
+  },
+  {
+   "id": "s036.drop",
+   "site": "s036",
+   "kind": "drop-guard",
+   "line": 232,
+   "change": "",
+   "desc": "drop: rec[g].fv = m",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 2,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 0.6,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s037.drop",
+   "site": "s037",
+   "kind": "drop-guard",
+   "line": 233,
+   "change": "",
+   "desc": "drop: g \\notin holds[m]",
+   "cls": "caught",
+   "by": "small: OneLog",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneLog",
+     "depth": 6,
+     "line": "Error: Invariant OneLog is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s038.drop",
+   "site": "s038",
+   "kind": "drop-update",
+   "line": 234,
+   "change": "",
+   "desc": "drop: holds' = [holds EXCEPT ![m] = @ \\cup {g}]",
+   "cls": "caught",
+   "by": "small: OneLog",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "OneLog",
+     "depth": 6,
+     "line": "Error: Invariant OneLog is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s039.drop",
+   "site": "s039",
+   "kind": "drop-update",
+   "line": 235,
+   "change": "",
+   "desc": "drop: voters' = [voters EXCEPT ![g] = {m}]",
+   "cls": "caught",
+   "by": "small: LeadVoter",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "LeadVoter",
+     "depth": 5,
+     "line": "Error: Invariant LeadVoter is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s040.drop",
+   "site": "s040",
+   "kind": "drop-update",
+   "line": 236,
+   "change": "",
+   "desc": "drop: lead' = [lead EXCEPT ![g] = m]",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 23,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 2.3,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s042.drop",
+   "site": "s042",
+   "kind": "drop-update",
+   "line": 238,
+   "change": "",
+   "desc": "drop: opened' = [opened EXCEPT ![g] = ~SlotRule]",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 30,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 35.3,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s045.drop",
+   "site": "s045",
+   "kind": "drop-guard",
+   "line": 249,
+   "change": "",
+   "desc": "drop: SlotRule",
+   "cls": "frame-dead",
+   "slice": "3"
+  },
+  {
+   "id": "s046.drop",
+   "site": "s046",
+   "kind": "drop-guard",
+   "line": 250,
+   "change": "",
+   "desc": "drop: ~opened[g]",
+   "cls": "frame-dead",
+   "slice": "3"
+  },
+  {
+   "id": "s047.drop",
+   "site": "s047",
+   "kind": "drop-guard",
+   "line": 251,
+   "change": "",
+   "desc": "drop: Cardinality(voters[g]) >= Need(g)",
+   "cls": "frame-dead",
+   "slice": "3"
+  },
+  {
+   "id": "s047.flip1",
+   "site": "s047",
+   "kind": "flip",
+   "line": 251,
+   "change": ">= to >",
+   "desc": ">= to > in: /\\ Cardinality(voters[g]) >= Need(g)",
+   "cls": "frame-dead",
+   "slice": "3"
+  },
+  {
+   "id": "s048.drop",
+   "site": "s048",
+   "kind": "drop-update",
+   "line": 252,
+   "change": "",
+   "desc": "drop: opened' = [opened EXCEPT ![g] = TRUE]",
+   "cls": "frame-dead",
+   "slice": "3"
+  },
+  {
+   "id": "s052.drop",
+   "site": "s052",
+   "kind": "drop-guard",
+   "line": 264,
+   "change": "",
+   "desc": "drop: Len(P) > Len(place[g])",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 21,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 64.1,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s052.flip1",
+   "site": "s052",
+   "kind": "flip",
+   "line": 264,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ Len(P) > Len(place[g])",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 21,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 64.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s054.drop",
+   "site": "s054",
+   "kind": "drop-guard",
+   "line": 266,
+   "change": "",
+   "desc": "drop: Set(P) \\subseteq Reached(g)",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 8,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 1.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s056.drop",
+   "site": "s056",
+   "kind": "drop-update",
+   "line": 268,
+   "change": "",
+   "desc": "drop: place' = [place EXCEPT ![g] = P]",
+   "cls": "caught",
+   "by": "small: PrefPlaced",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PrefPlaced",
+     "depth": 9,
+     "line": "Error: Invariant PrefPlaced is violated.",
+     "secs": 1.4,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s058.drop",
+   "site": "s058",
+   "kind": "drop-update",
+   "line": 275,
+   "change": "",
+   "desc": "drop: pref' = [pref EXCEPT ![g] = Choose(g, P)]",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 30,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 11.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s062.drop",
+   "site": "s062",
+   "kind": "drop-guard",
+   "line": 288,
+   "change": "",
+   "desc": "drop: m \\in en \\cup Members",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 10,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 1.2,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s063.drop",
+   "site": "s063",
+   "kind": "drop-guard",
+   "line": 289,
+   "change": "",
+   "desc": "drop: m \\notin rch",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 32,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 42.4,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s065.drop",
+   "site": "s065",
+   "kind": "drop-update",
+   "line": 291,
+   "change": "",
+   "desc": "drop: rch' = rch \\cup {m}",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 14,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 1.1,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s066.drop",
+   "site": "s066",
+   "kind": "drop-update",
+   "line": 292,
+   "change": "",
+   "desc": "drop: gone' = gone \\ {m}",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:20:05: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 38.0,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:21:08: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 63.5,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 26,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 19.3,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s069.drop",
+   "site": "s069",
+   "kind": "drop-guard",
+   "line": 299,
+   "change": "",
+   "desc": "drop: m \\notin voters[g] \\cup learners[g]",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 18,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 22.4,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s070.drop",
+   "site": "s070",
+   "kind": "drop-guard",
+   "line": 300,
+   "change": "",
+   "desc": "drop: m \\in rch",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:27:38: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 39.6,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:28:38: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 60.6,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 24,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 16.5,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s072.drop",
+   "site": "s072",
+   "kind": "drop-update",
+   "line": 302,
+   "change": "",
+   "desc": "drop: learners' = [learners EXCEPT ![g] = @ \\cup {m}]",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 22,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 5.0,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s075.drop",
+   "site": "s075",
+   "kind": "drop-guard",
+   "line": 311,
+   "change": "",
+   "desc": "drop: m \\in learners[g]",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 23,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 19.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s076.drop",
+   "site": "s076",
+   "kind": "drop-guard",
+   "line": 312,
+   "change": "",
+   "desc": "drop: m \\in caught[g]",
+   "cls": "caught",
+   "by": "small: B2B",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "B2B",
+     "depth": 20,
+     "line": "Error: Action property B2B is violated.",
+     "secs": 6.6,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s078.drop",
+   "site": "s078",
+   "kind": "drop-guard",
+   "line": 314,
+   "change": "",
+   "desc": "drop: Cardinality(voters[g]) = 1 => Set(place[g]) \\ voters[g] \\subseteq caught[g]",
+   "cls": "caught",
+   "by": "small: B2B",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "B2B",
+     "depth": 17,
+     "line": "Error: Action property B2B is violated.",
+     "secs": 2.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s079.drop",
+   "site": "s079",
+   "kind": "drop-guard",
+   "line": 315,
+   "change": "",
+   "desc": "drop: GrowFix /\\ Cardinality(voters[g]) = 1 => Len(place[g]) = 3 \\/ Cardinality(Known(g)) <= 2",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:34:31: 260,057 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 38.3,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:35:33: 348,225 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 61.2,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 29,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 15.2,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s079.flip1",
+   "site": "s079",
+   "kind": "flip",
+   "line": 315,
+   "change": "<= to <",
+   "desc": "<= to < in: /\\ GrowFix /\\ Cardinality(voters[g]) = 1 => Len(place[g]) = 3 \\/ Ca...",
+   "cls": "survived",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 42772,
+     "line": "Progress(32) at 2026-12-20 20:23:42: 180,281 states generated, 42,772 distinct states found, 0 states left on queue.",
+     "secs": 29.4,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 52064,
+     "line": "Progress(32) at 2026-12-20 20:24:33: 255,001 states generated, 52,064 distinct states found, 0 states left on queue.",
+     "secs": 50.3,
+     "bound": "join"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 33787,
+     "line": "Progress(31) at 2026-12-20 20:24:46: 115,003 states generated, 33,787 distinct states found, 0 states left on queue.",
+     "secs": 13.5,
+     "bound": "grow-crash"
+    }
+   ],
+   "check": [
+    {
+     "bound": "small",
+     "states": [
+      62404,
+      42772
+     ],
+     "same": false,
+     "graph": "not needed: the state counts differ"
+    }
+   ]
+  },
+  {
+   "id": "s081.drop",
+   "site": "s081",
+   "kind": "drop-update",
+   "line": 317,
+   "change": "",
+   "desc": "drop: voters' = [voters EXCEPT ![g] = @ \\cup {m}]",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 23,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 21.3,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s082.drop",
+   "site": "s082",
+   "kind": "drop-update",
+   "line": 318,
+   "change": "",
+   "desc": "drop: learners' = [learners EXCEPT ![g] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 23,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 20.5,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s085.drop",
+   "site": "s085",
+   "kind": "drop-guard",
+   "line": 326,
+   "change": "",
+   "desc": "drop: Cardinality(voters[g]) = 2",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:37:10: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 40.8,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:38:15: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 64.2,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 33,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 21.4,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s086.drop",
+   "site": "s086",
+   "kind": "drop-guard",
+   "line": 327,
+   "change": "",
+   "desc": "drop: Cardinality(LiveCand(g)) < 3",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 29,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 56.6,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s086.flip1",
+   "site": "s086",
+   "kind": "flip",
+   "line": 327,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ Cardinality(LiveCand(g)) < 3",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 29,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 61.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s087.drop",
+   "site": "s087",
+   "kind": "drop-guard",
+   "line": 328,
+   "change": "",
+   "desc": "drop: Cardinality(Known(g)) > 2",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 23,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 20.4,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s087.flip1",
+   "site": "s087",
+   "kind": "flip",
+   "line": 328,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ Cardinality(Known(g)) > 2",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 23,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 24.1,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s088.drop",
+   "site": "s088",
+   "kind": "drop-guard",
+   "line": 329,
+   "change": "",
+   "desc": "drop: m \\in voters[g]",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:40:36: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 42.8,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:41:43: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 67.4,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 30,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 25.8,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s089.drop",
+   "site": "s089",
+   "kind": "drop-guard",
+   "line": 330,
+   "change": "",
+   "desc": "drop: m # lead[g]",
+   "cls": "caught",
+   "by": "grow-crash: LeadVoter",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:42:48: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 38.9,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:43:49: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 61.4,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "LeadVoter",
+     "depth": 18,
+     "line": "Error: Invariant LeadVoter is violated.",
+     "secs": 4.3,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s091.drop",
+   "site": "s091",
+   "kind": "drop-update",
+   "line": 332,
+   "change": "",
+   "desc": "drop: voters' = [voters EXCEPT ![g] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:44:33: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 39.1,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:45:35: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 62.0,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 30,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 26.0,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s095.drop",
+   "site": "s095",
+   "kind": "drop-guard",
+   "line": 340,
+   "change": "",
+   "desc": "drop: m \\in learners[g]",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:50:55: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 41.3,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:52:12: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 77.5,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 21,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 11.2,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s096.drop",
+   "site": "s096",
+   "kind": "drop-guard",
+   "line": 341,
+   "change": "",
+   "desc": "drop: m \\in gone",
+   "cls": "caught",
+   "by": "small: NoChurn",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 22,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 33.3,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s098.drop",
+   "site": "s098",
+   "kind": "drop-update",
+   "line": 343,
+   "change": "",
+   "desc": "drop: learners' = [learners EXCEPT ![g] = @ \\ {m}]",
+   "cls": "caught",
+   "by": "grow-crash: NoChurn",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 19:53:39: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 42.4,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 19:54:48: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 68.3,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoChurn",
+     "depth": 24,
+     "line": "Error: Invariant NoChurn is violated.",
+     "secs": 14.9,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s108.drop",
+   "site": "s108",
+   "kind": "drop-guard",
+   "line": 364,
+   "change": "",
+   "desc": "drop: dhost = 0",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 16,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.6,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s109.drop",
+   "site": "s109",
+   "kind": "drop-update",
+   "line": 365,
+   "change": "",
+   "desc": "drop: dhost' = m",
+   "cls": "caught",
+   "by": "grow-crash: Settles",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 20:09:21: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 42.3,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 20:10:26: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 64.4,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 10,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.6,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s112.drop",
+   "site": "s112",
+   "kind": "drop-guard",
+   "line": 374,
+   "change": "",
+   "desc": "drop: disk[m].k = \"id\"",
+   "cls": "caught",
+   "by": "small: PlacedHold",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "PlacedHold",
+     "depth": 7,
+     "line": "Error: Invariant PlacedHold is violated.",
+     "secs": 0.7,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s113.drop",
+   "site": "s113",
+   "kind": "drop-guard",
+   "line": 375,
+   "change": "",
+   "desc": "drop: ~dl[m]",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 31,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 40.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s114.drop",
+   "site": "s114",
+   "kind": "drop-update",
+   "line": 376,
+   "change": "",
+   "desc": "drop: dl' = [dl EXCEPT ![m] = TRUE]",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 33,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 41.2,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s115.drop",
+   "site": "s115",
+   "kind": "drop-update",
+   "line": 377,
+   "change": "",
+   "desc": "drop: en' = en \\cup {m}",
+   "cls": "caught",
+   "by": "small: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 0.9,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s116.drop",
+   "site": "s116",
+   "kind": "drop-update",
+   "line": 378,
+   "change": "",
+   "desc": "drop: eno' = eno \\ {m}",
+   "cls": "caught",
+   "by": "grow-crash: Rest",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 20:12:31: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 38.2,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 20:13:34: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 63.0,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 19,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 4.9,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s118.drop",
+   "site": "s118",
+   "kind": "drop-guard",
+   "line": 385,
+   "change": "",
+   "desc": "drop: m \\in old",
+   "cls": "caught",
+   "by": "small: Settles",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 32,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 42.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s119.drop",
+   "site": "s119",
+   "kind": "drop-update",
+   "line": 386,
+   "change": "",
+   "desc": "drop: old' = old \\ {m}",
+   "cls": "caught",
+   "by": "grow-crash: Settles",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 20:15:03: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 40.9,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 20:16:06: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 63.5,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Settles",
+     "depth": 11,
+     "line": "Error: Temporal property Settles was violated.",
+     "secs": 3.6,
+     "bound": "grow-crash"
+    }
+   ]
+  },
+  {
+   "id": "s120.drop",
+   "site": "s120",
+   "kind": "drop-update",
+   "line": 387,
+   "change": "",
+   "desc": "drop: en' = en \\ (eno \\cap {m})",
+   "cls": "caught",
+   "by": "grow-crash: Rest",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 62404,
+     "line": "Progress(32) at 2026-12-20 20:16:49: 255,545 states generated, 62,404 distinct states found, 0 states left on queue.",
+     "secs": 39.2,
+     "bound": "small"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70480,
+     "line": "Progress(32) at 2026-12-20 20:17:51: 342,561 states generated, 70,480 distinct states found, 0 states left on queue.",
+     "secs": 62.0,
+     "bound": "join"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 0.9,
+     "bound": "grow-crash"
+    }
+   ]
+  }
+ ],
+ "score": {
+  "made": 73,
+  "equivalent": 0,
+  "frame_dead": 5,
+  "caught": 67,
+  "of": 68,
+  "pct": 98.5,
+  "classes": {
+   "caught": 67,
+   "ill-formed": 0,
+   "unbounded": 0,
+   "timeout": 0,
+   "tlc-failed": 0,
+   "survived": 1,
+   "equivalent": 0,
+   "frame-dead": 5
+  },
+  "drops": {
+   "made": 68,
+   "equivalent": 0,
+   "frame_dead": 4,
+   "caught": 64,
+   "of": 64,
+   "pct": 100.0,
+   "classes": {
+    "caught": 64,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 4
+   }
+  },
+  "others": {
+   "made": 5,
+   "equivalent": 0,
+   "frame_dead": 1,
+   "caught": 3,
+   "of": 4,
+   "pct": 75.0,
+   "classes": {
+    "caught": 3,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 1,
+    "equivalent": 0,
+    "frame-dead": 1
+   }
+  },
+  "ok": true,
+  "rules": 64
+ },
+ "line": "ok mutants HealFound: rules 64, made 73, equivalent 0, frame-dead 5, caught 67 of 68 (98.5 %), bar 85 %; flips and swaps 3 of 4 (75.0 %)"
+}
