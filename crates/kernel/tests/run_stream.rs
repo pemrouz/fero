@@ -1064,6 +1064,20 @@ mod cp11 {
         assert!(got <= per * most, "{what} at {n} running calls: {got}, more than {per} times {most}");
     }
 
+    /// D's cut (DESIGN 2.5, "The running calls at once"): an ask reads its
+    /// partition's name only when a run of its own stream is live. With 8
+    /// calls of stream 7 running, 64 asks from other writers read no name,
+    /// and 64 from stream 7 read one each; the answers are the same.
+    #[test]
+    fn an_ask_reads_its_partitions_name_only_when_its_own_stream_runs_a_call() {
+        let (mut t, _) = running(8);
+        let asks: Vec<A> = (0..ASKS).map(|k| write(100 + k % 8, k / 8 + 1, part(format!("p{k}")))).collect();
+        assert_eq!(judged(&mut t, &asks).names, 0, "another stream's asks read no name");
+        let (mut t, _) = running(8);
+        let asks: Vec<A> = (0..ASKS).map(|k| write(RUNS, 9 + k, part(format!("p{k}")))).collect();
+        assert_eq!(judged(&mut t, &asks).names, ASKS, "the running calls' own stream's asks read theirs");
+    }
+
     #[test]
     fn what_the_running_calls_list_costs_stays_within_its_bounds() {
         for n in [1u64, 8, 64, 256] {

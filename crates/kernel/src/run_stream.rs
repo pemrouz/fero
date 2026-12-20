@@ -97,9 +97,11 @@ impl Group {
     /// ask is refused `retry`: it is answered and judged, and the caller
     /// judges it no further.
     ///
-    /// `rows` is a closure, called only past the test that no call runs:
-    /// a row key's steps handed in ready were copied before that test, on
-    /// every write (DESIGN 2.5, point 3).
+    /// `rows` is a closure, called only once a run of the ask's own stream
+    /// is live: a row key's steps handed in ready were copied before that
+    /// test, on every write (DESIGN 2.5, point 3), and an ask from any
+    /// other stream reads no partition name (D's cut; DESIGN 2.5, "The
+    /// running calls at once").
     #[inline]
     pub(crate) fn behind<'a>(
         &self,
@@ -114,7 +116,7 @@ impl Group {
         if self.calls.none() {
             return false;
         }
-        !own && self.refuse_behind(&rows(), s, mark, fx)
+        !own && self.calls.runs_of(s.stream) && self.refuse_behind(&rows(), s, mark, fx)
     }
 
     /// The walk of the running calls, and the refusal.
