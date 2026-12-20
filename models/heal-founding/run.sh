@@ -32,7 +32,7 @@ if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM="$MEM"
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFound.tla" \
     --cfg "$HERE/small.cfg" --cfg "$HERE/join.cfg" --cfg "$HERE/grow-crash.cfg" \
-    --out "$HERE/results/mutants-found" --limit 600 || bad=1
+    --out "$HERE/results/third-reading/mutants-found" --limit 600 || bad=1
   python3 "$HERE/../tools/mutants.py" run "$HERE/HealFind.tla" \
     --cfg "$HERE/find-small.cfg" --cfg "$HERE/find-steal.cfg" \
     --out "$HERE/results/mutants-find" --limit 300 || bad=1
