@@ -202,18 +202,6 @@ impl Calls {
         })
     }
 
-    /// Whether a run of a call of `stream` is live, its handler not ended:
-    /// the pass before the walk that reads an ask's partition name, so an
-    /// ask from any other stream reads none (D's cut; DESIGN 2.5, "The
-    /// running calls at once"). Each run's stream is compared, then its
-    /// end, and no name.
-    pub(crate) fn runs_of(&self, stream: u64) -> bool {
-        self.runs.iter().any(|r| {
-            listed!(self, walked, 1);
-            r.stream == stream && r.end.is_none()
-        })
-    }
-
     /// Keeps the name of the partition of `rows`, the row key of a call
     /// taken, after the names kept: where it sits.
     fn name(&mut self, rows: &Steps<'_>) -> (u32, u32) {
