@@ -43,10 +43,10 @@ sweep cut-one: seeds 1..1000, 1000 green, 0 red, 0 not run; 904.9 ms a seed (pro
   client reach: a 122, b 122, c 0, d 0, e 0; at 0: c, d, e
   lapse: removed 6349, ended 60, told lapsed 18
   lease: lapsed 27, stopped 0, renewed late 0, answered late 27, renews told conflict 11; at 0: stopped, renewed late
-sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 420.4 ms a seed (provisional)
-  client reach: a 128, b 128, c 392, d 487, e 0; at 0: e
-  lapse: removed 3972, ended 18, told lapsed 6
-  lease: lapsed 11, stopped 0, renewed late 0, answered late 11, renews told conflict 5; at 0: stopped, renewed late
+sweep churn: seeds 1..1000, 1000 green, 0 red, 0 not run; 362.8 ms a seed (provisional)
+  client reach: a 127, b 127, c 393, d 491, e 0; at 0: e
+  lapse: removed 3783, ended 14, told lapsed 5
+  lease: lapsed 10, stopped 0, renewed late 0, answered late 10, renews told conflict 6; at 0: stopped, renewed late
 sweep disk: seeds 1..1000, 1000 green, 0 red, 0 not run; 414.7 ms a seed (provisional)
   client reach: a 143, b 143, c 0, d 0, e 0; at 0: c, d, e
   lapse: removed 5703, ended 20, told lapsed 10

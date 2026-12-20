@@ -54,12 +54,12 @@ server route-forward.3: caught, by a seed; rust: table node.rs n3_route_forward_
 server slot-table.3: caught, by a seed; rust: table node.rs n5_slot_table_3_off_bites, seed base: base seed 1, monitor: node-asks: asks with no answer after 4300 calm ticks: [(2, 19, 1), (
 server stream-numbers.15: caught, by a seed; ts: table server/test/bite.ts, seed methods: methods seed 1, monitor: turn: server 2: Error: own ask 77 answered retry: it waited behin
 server world.1: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: world: server 0 opened nowhere, a name the world does not bind
-server world.2: caught, by a seed; ts: table server/test/bite.ts, seed base: base seed 1, monitor: same-bytes: the seed gave two lines: base 1 29389 e165ebc2559f6d38 h
+server world.2: caught, by a seed; ts: table server/test/bite.ts, seed base: base seed 1, monitor: same-bytes: the seed gave two lines: base 1 25482 8af9867d34d38a52 h
 server world.5: NOT caught; J12: ctx.now() and ctx.id() are not built (7.2)
 server writer-time.6: caught, by a seed; rust: table sessions.rs n16_writer_time_6_off_bites, seed lapse: lapse seed 1, monitor: lapse-writer: client 0's session 5bdd9937dd60b2ba, stopped past its
 client client-sessions.1: caught, by a seed; ts: table client/test/bite.ts, seed churn: churn seed 3, monitor: taken: client 3: a write to orders row p4 was told done at 213, an 
 client client-sessions.2: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: frames: server 0 sent on member link 7 a copy it forwarded before (f
-client commit-object.1: caught, by a seed; ts: table client/test/bite.ts, seed churn: churn seed 1, monitor: CL3: client 3 made 14 commit objects for 7 runs handed to links
+client commit-object.1: caught, by a seed; ts: table client/test/bite.ts, seed churn: churn seed 1, monitor: CL3: client 3 made 12 commit objects for 6 runs handed to links
 client commit-object.2: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: F-04: client 4: an entry for orders (the link on row p3) row p3 whos
 client connect.2: caught; ts: table client/test/bite.ts, seed -
 client connect.3: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: F-04: client 4: an entry for orders (the link on row p3) row p3 at v
@@ -95,7 +95,7 @@ client subscribe.5: caught; rust: table flow plants.rs, seed -
 client subscribe.6: caught, by a seed; rust: table node.rs n18_subscribe_6_node_s_half_off_bites, seed base: base seed 1, monitor: finish: not settled after 4300 calm ticks: client 4: a write to orde
 client subscribe.7: caught, by a seed; rust: table flow plants.rs, seed base: base seed 18, monitor: finish: not settled after 4300 calm ticks: client 4: a read of tota
 client subscribe.10: caught; ts: table client/test/bite.ts, seed -
-client subscribe.11: caught; ts: table client/test/bite.ts, seed -
+client subscribe.11: caught, by a seed; ts: table client/test/bite.ts, seed churn: churn seed 1, monitor: M-rows: client 3: orders (the link on row p3), after the heal, hold
 client subscribe.13: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, client 4: app code threw (connect callback): Refused: refused: BadCursor
 client subscribe.14: caught; ts: table client/test/bite.ts, seed -
 client subscribe.15: caught, by a seed; ts: table client/test/bite.ts, seed base: base seed 1, monitor: CL3: client 3 made 90 lane() calls for 45 runs
@@ -133,12 +133,13 @@ deriver srchi-marks.14: caught; rust: table kernel-events, seed -
 recorder input-recorder.1: caught; rust: table tape.rs rp1_input_recorder_1_off_bites, seed -
 recorder input-recorder.2: caught, by a seed; rust: table tape.rs rp2_input_recorder_2_off_bites, seed base: base seed 1, monitor: tape-read: server 0 life 1: the tape does not read at byte 1962: Not
 recorder input-recorder.3: caught; rust: table tape.rs rp3_input_recorder_3_off_bites, seed -
+recorder input-recorder.5: NOT caught; rust: table -, seed -
 recorder input-recorder.6: caught, by a seed; rust: table tape.rs rp4_input_recorder_6_off_bites, seed base: base seed 1, monitor: tape-calls: server 0 life 1: 191 calls made and 0 on the tape: call 
 page kernel: 33 of 33 caught, bar 29: met; 32 by seeds alone
 page server: 25 of 26 caught, bar 23: met; 21 by seeds alone; not caught: world.5 (J12: ctx.now() and ctx.id() are not built (7.2))
-page client: 56 of 56 caught, bar 48: met; 34 by seeds alone
+page client: 56 of 56 caught, bar 48: met; 35 by seeds alone
 page deriver: 17 of 17 caught, bar 15: met; 7 by seeds alone
-page recorder: 4 of 4 caught, bar 4: met; 2 by seeds alone
-client sites: 38 of 62 caught by a seed, bar 39: NOT met
-kernel lead-plants: T4: 33 of 33 switchable ids caught, 31 of them by a monitor in every part; the bar is 29: met
-ok tally: 135 of 136 caught, bar 116; 96 by seeds alone (136 switched ids counted)
+page recorder: 4 of 4 caught, bar 4: met; 2 by seeds alone; not caught: input-recorder.5 (rust: table -, seed -)
+client sites: 39 of 62 caught by a seed, bar 39: met
+kernel lead-plants: T4: 34 of 34 switchable ids caught, 32 of them by a monitor in every part; the bar is 29: met
+ok tally: 135 of 136 caught, bar 116; 97 by seeds alone (136 switched ids counted)
