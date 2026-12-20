@@ -4,14 +4,15 @@
 //
 //   node sketches/studio/capture.ts [<out.json>]
 //
-// 1. Starts the dashboard sketch's three servers and its client (sketches/dashboard/), reads
+// 1. Starts this folder's three servers and its client (the dashboard sketch's, with a method
+//    that throws below 0 and a client that makes two kinds of mistake now and then), and reads
 //    what they print on one clock: each server's health four times a second, each write's and
 //    call's answer and how long it took.
 // 2. About 20 s in, kills the leader of orders/0 with SIGKILL; 10 s later starts it again on its
 //    dir; lets the run go on, then stops the client (it settles) and the servers.
 // 3. Runs `io`'s example `trace` on the three dirs, opens the folder with the debugger
 //    (world/debug.ts): the log, each write's hops, each life's replay.
-// 4. Replays every recorded `stamp` call against three changed versions of the method
+// 4. Replays every recorded `stamp` call against four changed versions of the method
 //    (the change sketch's compare.ts), and keeps both sides of each call.
 //
 // Needs the addon, `io`'s example `trace` and `data` linked, as the dashboard sketch does.
@@ -28,7 +29,7 @@ import type { Handler } from '../../server/run.ts'
 
 const HERE = import.meta.dirname
 const TOP = path.resolve(HERE, '..', '..')
-const DASH = path.join(TOP, 'sketches', 'dashboard')
+const DASH = path.join(TOP, 'sketches', 'studio')
 const TRACE_BIN = path.join(TOP, 'target', 'release', 'examples', 'trace')
 const BASE = 47411
 const OUT = process.argv[2] ?? path.join(HERE, 'data.json')
@@ -42,6 +43,7 @@ interface H { durable: number | null, groups: G[], links: number[], rss: number,
 const events: { t: number, kind: string, s?: number, text: string }[] = []
 const health: { t: number, s: number, cpu: number, rss: number, durable: number | null, links: number[], groups: [string, number, string, number, number, number, number][] }[] = []
 const writes: { k: number, t: number, ms: number, code: string }[] = []
+const notes: { k: number, t: number, ms: number, code: string }[] = []
 const calls: { j: number, t: number, ms: number, answer: string }[] = []
 const say = (kind: string, text: string, s?: number): void => {
   events.push({ t: now(), kind, ...(s === undefined ? {} : { s }), text })
@@ -84,6 +86,7 @@ const startClient = (): void => {
     let m: RegExpExecArray | null
     if (l === 'opened') say('client', 'client linked: an order every 50 ms, a stamp call every 250 ms')
     else if ((m = /^w (\d+) (\S+) (\d+)$/.exec(l)) !== null) writes.push({ k: Number(m[1]), t: now(), ms: Number(m[3]), code: m[2] as string })
+    else if ((m = /^f (\d+) (\S+) (\d+)$/.exec(l)) !== null) notes.push({ k: Number(m[1]), t: now(), ms: Number(m[3]), code: m[2] as string })
     else if ((m = /^c (\d+) (\S+) (\d+)$/.exec(l)) !== null) calls.push({ j: Number(m[1]), t: now(), ms: Number(m[3]), answer: m[2] as string })
     else if (l.startsWith('settled')) {
       settled = true
@@ -156,7 +159,7 @@ for (const d of fs.readdirSync(traceDir)) {
   }
 }
 
-// ---- 4: three changes to `stamp`, every recorded call replayed against each ----
+// ---- 4: four changes to `stamp`, every recorded call replayed against each ----
 interface Lens { set(v: unknown): PromiseLike<unknown> }
 const stampOf = (body: (v: number) => { write: unknown, answer: unknown } | Error): Handler => (async (v: unknown, ctx: { at: unknown }) => {
   const x = body(v as number)
@@ -164,21 +167,28 @@ const stampOf = (body: (v: number) => { write: unknown, answer: unknown } | Erro
   await (ctx.at as Lens).set(x.write)
   return x.answer
 }) as unknown as Handler
+const refuse = (v: number): Error | null => (v < 0 ? new Error(`stamp needs a value of 0 or more, got ${v}`) : null)
+const WAS = 'stamp: async (v, ctx) => {\n  if (v < 0) throw new Error(`stamp needs a value of 0 or more, got ${v}`)\n  await ctx.at.set(v)\n  return \'b1\'\n}'
 const changes: { id: string, title: string, code: { was: string, now: string }, handler: Handler }[] = [
   {
-    id: 'stamp-tidy', title: 'Tidy stamp: name the value, one return',
-    code: { was: 'stamp: async (v, ctx) => {\n  await ctx.at.set(v)\n  return \'b1\'\n}', now: 'stamp: async (value, { at }) => {\n  await at.set(value)\n  return \'b1\'\n}' },
-    handler: stampOf((v) => ({ write: v, answer: 'b1' })),
+    id: 'stamp-tidy', title: 'Tidy stamp: name the value',
+    code: { was: WAS, now: 'stamp: async (value, { at }) => {\n  if (value < 0) throw new Error(`stamp needs a value of 0 or more, got ${value}`)\n  await at.set(value)\n  return \'b1\'\n}' },
+    handler: stampOf((v) => refuse(v) ?? { write: v, answer: 'b1' }),
   },
   {
     id: 'stamp-cap', title: 'Refuse a stamp above 150',
-    code: { was: 'stamp: async (v, ctx) => {\n  await ctx.at.set(v)\n  return \'b1\'\n}', now: 'stamp: async (v, ctx) => {\n  if (v > 150) throw new Error(`stamp ${v} is past 150`)\n  await ctx.at.set(v)\n  return \'b1\'\n}' },
-    handler: stampOf((v) => (v > 150 ? new Error(`stamp ${v} is past 150`) : { write: v, answer: 'b1' })),
+    code: { was: WAS, now: 'stamp: async (v, ctx) => {\n  if (v < 0) throw new Error(`stamp needs a value of 0 or more, got ${v}`)\n  if (v > 150) throw new Error(`stamp ${v} is past 150`)\n  await ctx.at.set(v)\n  return \'b1\'\n}' },
+    handler: stampOf((v) => refuse(v) ?? (v > 150 ? new Error(`stamp ${v} is past 150`) : { write: v, answer: 'b1' })),
+  },
+  {
+    id: 'stamp-clamp', title: 'Clamp a stamp below 0 to 0',
+    code: { was: WAS, now: 'stamp: async (v, ctx) => {\n  await ctx.at.set(Math.max(0, v))\n  return \'b1\'\n}' },
+    handler: stampOf((v) => ({ write: Math.max(0, v), answer: 'b1' })),
   },
   {
     id: 'stamp-echo', title: 'Answer with the stamped row',
-    code: { was: 'stamp: async (v, ctx) => {\n  await ctx.at.set(v)\n  return \'b1\'\n}', now: 'stamp: async (v, ctx) => {\n  await ctx.at.set(v)\n  return { batch: \'b1\', stamped: v }\n}' },
-    handler: stampOf((v) => ({ write: v, answer: { batch: 'b1', stamped: v } })),
+    code: { was: WAS, now: 'stamp: async (v, ctx) => {\n  if (v < 0) throw new Error(`stamp needs a value of 0 or more, got ${v}`)\n  await ctx.at.set(v)\n  return { batch: \'b1\', stamped: v }\n}' },
+    handler: stampOf((v) => refuse(v) ?? { write: v, answer: { batch: 'b1', stamped: v } }),
   },
 ]
 const lives: { l: number, tape: Uint8Array, views: () => string | { sent: Uint8Array, lines: Uint8Array } }[][] = []
@@ -197,7 +207,7 @@ const feedOf = (h: Handler): Feed => ({
   tables: ((name: string) => (name === 'orders' ? { stamp: h } : null)) as Feed['tables'],
 })
 const tried: unknown[] = []
-for (const c of [{ id: 'recorded', title: 'the code that ran', code: null, handler: stampOf((v) => ({ write: v, answer: 'b1' })) }, ...changes]) {
+for (const c of [{ id: 'recorded', title: 'the code that ran', code: null, handler: stampOf((v) => refuse(v) ?? { write: v, answer: 'b1' }) }, ...changes]) {
   const t0 = performance.now()
   const res = await replayReal(feedOf(c.handler), Array.from(lives, (x) => x ?? []))
   const ms = Math.round(performance.now() - t0)
@@ -213,7 +223,7 @@ for (const c of [{ id: 'recorded', title: 'the code that ran', code: null, handl
 fs.mkdirSync(path.dirname(OUT), { recursive: true })
 fs.writeFileSync(OUT, JSON.stringify({
   project: 'sketch-dashboard', took: now(), base: BASE, servers: [1, 2, 3].map((s) => ({ s, addr: `127.0.0.1:${BASE + s - 1}` })),
-  events, health, writes, calls, trace: { said: traceSaid.slice(-3), ms: traceMs, tapes }, log: entries, logged: log.logged, replay: rep, changes: tried,
+  events, health, writes, notes, calls, trace: { said: traceSaid.slice(-3), ms: traceMs, tapes }, log: entries, logged: log.logged, replay: rep, changes: tried,
 }))
 console.log(`wrote ${OUT}: ${(fs.statSync(OUT).size / 1e6).toFixed(1)} MB; dirs in ${root}`)
 process.exit(0)

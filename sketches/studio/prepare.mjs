@@ -188,10 +188,16 @@ second.behind = behind
 console.log('caught up at', caught, 'entries replayed in', behind)
 
 // ---- Client writes and calls ----
-const nOf = new Map(log.map((e) => [`${e.r}/${e.key}`, e.n]))
+const nOf = new Map(log.filter((e) => e.what === 'write').map((e) => [`${e.r}/${e.key}`, e.n]))
+const refusedRec = new Map(log.filter((e) => e.what.startsWith('refused')).map((e) => [`${e.r}/${e.key}`, e.n]))
 const writes = d.writes.map((w) => ({ k: w.k, key: `order-${w.k}`, sent: w.t - w.ms, ms: w.ms, code: w.code, n: nOf.get(`orders/order-${w.k}`) ?? null, o: nOf.get(`totals/o:order-${w.k}`) ?? null, sv: nOf.get(`totals/s:order-${w.k}`) ?? null })).sort((a, b) => a.sent - b.sent)
+// A field write on an order's row, refused: the row's value and its write, from the log.
+const amount = (k) => 1 + (k % 9)
+const refused = (d.notes ?? []).map((f) => ({ k: f.k, key: `order-${f.k}.note`, row: `order-${f.k}`, field: 'note', value: 'gift', rowValue: amount(f.k), rowN: nOf.get(`orders/order-${f.k}`) ?? null, sent: f.t - f.ms, ms: f.ms, code: f.code, n: refusedRec.get(`orders/order-${f.k}`) ?? null })).sort((a, b) => a.sent - b.sent)
+// Each call's recorded end, from the replay of the code that ran: a refusal's reason is there.
+const recordedEnd = new Map((d.changes.find((c) => c.id === 'recorded')?.rows ?? []).map((x) => [x.path.join('.'), x.was.end]))
 const callRec = new Map(log.filter((e) => e.r === 'orders' && e.what === 'call taken').map((e) => [e.key, e.n]))
-const calls = d.calls.map((c) => ({ j: c.j, key: `call-${c.j}`, sent: c.t - c.ms, ms: c.ms, answer: c.answer, n: nOf.get(`orders/call-${c.j}`) ?? null, taken: callRec.get(`call-${c.j}`) ?? null })).sort((a, b) => a.sent - b.sent)
+const calls = d.calls.map((c) => ({ j: c.j, key: `call-${c.j}`, sent: c.t - c.ms, ms: c.ms, answer: c.answer, end: recordedEnd.get(`call-${c.j}`) ?? null, n: nOf.get(`orders/call-${c.j}`) ?? null, taken: callRec.get(`call-${c.j}`) ?? null })).sort((a, b) => a.sent - b.sent)
 
 // ---- Changes ----
 const changes = d.changes.map((c) => ({
@@ -202,9 +208,9 @@ const changes = d.changes.map((c) => ({
 const data = {
   project: d.project, took: d.took, servers: d.servers, kill: { s: kill.s, t: kill.t }, restart: restart.t,
   client: { started: d.events.find((e) => e.kind === 'client').t, stopped: d.events.filter((e) => e.kind === 'client')[1].t, pace: 50, callPace: 250 },
-  events: d.events, lives, leaders, health, writes, calls, log, hops: Object.fromEntries(Object.entries(hops).map(([n, hs]) => [n, hs.map(pack)])), system, changes,
+  events: d.events, lives, leaders, health, writes, refused, calls, log, hops: Object.fromEntries(Object.entries(hops).map(([n, hs]) => [n, hs.map(pack)])), system, changes,
   trace: { ms: d.trace.ms, said: d.trace.said },
 }
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(out, JSON.stringify(data))
-console.log(`wrote ${out}: ${(fs.statSync(out).size / 1e6).toFixed(2)} MB; log ${log.length}, writes ${writes.length}, calls ${calls.length}`)
+console.log(`wrote ${out}: ${(fs.statSync(out).size / 1e6).toFixed(2)} MB; log ${log.length}, writes ${writes.length}, refused ${refused.length}, calls ${calls.length}`)
