@@ -1,0 +1,305 @@
+# models/tools
+
+`mutants.py` scores a TLA+ model's one-rule mutants. It counts them the
+way decision V5-62 asks for slice 2's models, by REQUIREMENTS DEV-10 (c)
+and (d). DEV-03's bar is 85 %. It needs Python 3 and nothing else
+installed, plus Java and TLC's jar (`TLA_JAR`).
+
+A **mutant** is the model with one small change. A good model catches it:
+TLC finds a broken property. The score is the share of mutants caught.
+
+## What it does
+
+1. **It finds the sites.** It reads the marks (below) in the model's text.
+   A site is one guard (a condition an action needs) or one update (a new
+   value an action gives a variable).
+2. **It finds the rules, by ablation.** It drops each site alone and runs
+   TLC on each bound. A dropped guard becomes `TRUE`. A dropped update
+   keeps the old value. A site is a **rule** only if a property then
+   fails. A site whose drop breaks nothing is not a rule, and gets no
+   mutants.
+3. **It makes the mutants of the rules**, from the text, with no hand
+   list:
+   - **drop**: the rule's own drop (from step 2);
+   - **flip**: each comparison inside the rule, `<` and `<=`, `>` and `>=`;
+   - **swap**: two entries of one update whose order has a meaning.
+4. **It runs each mutant** and puts it in one class (below).
+5. **It scores**: caught / (made - equivalent - frame-dead), against 85 %.
+
+The drops of rules are caught by their own definition. So the output
+gives the drops and the other kinds (flips and swaps) apart, and then
+together. The bar is read on the whole.
+
+## The marks
+
+The model's author puts these in the model. The tool reads nothing else.
+
+- `\* MUTATE-BEGIN` and `\* MUTATE-END`, each on a line of its own. Only
+  the lines between them are read. There may be several such regions.
+  Keep `Init`, the properties and the world's own steps outside them.
+- A `/\` bullet with no primed variable is one **guard**. Put one
+  condition on each bullet line: `a /\ b` on one line is one site.
+- A `/\ v' = e` bullet (or `/\ v' \in e`) is one **update** of `v`. Its
+  drop is `v' = v`.
+- `Upd(old, new)` marks a finer update inside a value, such as one field
+  of an EXCEPT: `pc' = [pc EXCEPT ![p] = Upd(@, "cs")]`. The model defines
+  `Upd(old, new) == new` outside the regions. The drop keeps `old`. A
+  bullet that holds `Upd` marks is not a site itself.
+- `\* env` at the end of a line: the sites that start on that line, and
+  the comparisons on it, belong to the world (its bounds, its own steps).
+  They are never mutated and never counted.
+- `\* later: <slice>` at the end of a line: the sites that start on that
+  line, and the comparisons on it, are **frame-dead**. This slice's frame
+  never reaches them. Their mutants are listed but not run, and they
+  count at `<slice>`.
+
+These are not sites: `v' = v` (it changes nothing), `UNCHANGED`, and a
+call of an action such as `/\ Go(1)` (the sites inside `Go` are its own).
+A comparison outside any site is not flipped; the tool lists it as a
+note, so the author can see it and decide. So is the condition of an
+`IF`, unless it is written as `/\` bullets.
+
+An example, from the self test's toy:
+
+```tla
+\* MUTATE-BEGIN
+Acquire(p) ==
+  /\ pc[p] = "idle"                      \* a guard
+  /\ held < 1                            \* a guard, with one flip
+  /\ done < Max                          \* env
+  /\ held' = held + 1                    \* an update
+  /\ pc' = [pc EXCEPT ![p] = "cs"]       \* an update
+  /\ UNCHANGED <<done, log, bin, n>>     \* not a site
+...
+Take ==
+  /\ n > 1
+  /\ done >= 1                           \* later: slice 3
+  ...
+\* MUTATE-END
+```
+
+(The comments `\* a guard`, `\* an update` and so on are for this page
+only. At a line's end, the tool reads only `\* env` and `\* later:`.)
+
+## Swaps
+
+A swap needs an order. In TLA+, the `v' = ...` bullets of one action
+happen at once, so their order means nothing, and the tool does not swap
+them. It swaps only:
+
+- two entries a step appends to a sequence: `s \o <<a, b>>`;
+- two parts of one EXCEPT: `[f EXCEPT ![i] = a, ![j] = b]`, where the
+  later part wins when `i = j`.
+
+Two entries with the same text are not swapped: the swap would change
+nothing.
+
+## How one mutant runs
+
+- It runs on each bound, in the order the `--cfg` flags give.
+- The first bound where a property breaks **catches** it. The later
+  bounds are not run. The bound and the property are kept.
+- A broken invariant, action property or temporal property counts. So
+  does an `Assert` that fails, and a deadlock when the cfg checks for one.
+- Each run has a **state cap**: `--cap` times the model's own distinct
+  states on that bound (10 by default). A run that passes it with nothing
+  broken is **unbounded**. A temporal property broken in a run that hit
+  the cap is not trusted, since the cap cut the graph: that run is
+  unbounded too.
+- Each run has a time limit, `--limit` seconds.
+- TLC runs with `--workers` workers, 1 by default. With one worker the
+  search order is fixed, so the cap cuts in the same place each time.
+
+## The classes
+
+| class | what it means | in the score |
+|---|---|---|
+| caught | a property broke on some bound | caught |
+| ill-formed | TLC could not evaluate it (an error that is no property, such as an index out of range) | counted, not caught |
+| unbounded | it passed the state cap with nothing broken | counted, not caught |
+| timeout | a run passed the time limit | counted, not caught |
+| tlc-failed | TLC stopped for its own reason (out of memory, say) | counted, not caught |
+| survived | it held on every bound, and its graph is not the model's | counted, not caught |
+| equivalent | it held on every bound, and its graph is the model's on each | left out |
+| frame-dead | its line is tagged `later`; not run | left out, counted at its slice |
+
+When no bound catches a mutant, its class is the first of ill-formed,
+unbounded, timeout, tlc-failed that some bound gave. A mutant that does
+not parse stops the tool with an error: the marks were read wrong, and
+that is the tool's fault, not the model's.
+
+The score is strict. Ill-formed and unbounded mutants stay in the
+denominator and are not caught. `mutants.md` also shows, as a separate
+line that is not the score, what the count would be with them counted as
+caught.
+
+## The equivalence check
+
+A mutant is equivalent only when a mechanical check says so. The tool
+never judges it by hand, and never by counts alone.
+
+- Only a mutant that held on every bound is checked.
+- On each bound, if its distinct state count differs from the model's,
+  it survived. No graph is needed.
+- If the counts are equal, TLC writes both state graphs (`-dump dot`).
+  The tool reads each as three sets: the first states, the states, and
+  the steps (pairs of states). A state is its printed value. A step from
+  a state to itself is stuttering, which every TLA+ spec allows, so it is
+  left out. Action names are not compared.
+- It is equivalent only if all three sets are equal on every bound. The
+  check, with its numbers, is written next to the mutant in
+  `mutants.json` and `mutants.md`.
+
+## Commands
+
+TLC's jar must be named by `TLA_JAR`. Java must be on the path.
+
+```sh
+export TLA_JAR=/path/to/tla2tools.jar
+
+# the sites the marks give, with no TLC run
+python3 models/tools/mutants.py sites Model.tla
+
+# the ablation only: which sites are rules
+python3 models/tools/mutants.py ablate Model.tla --cfg small.cfg --cfg big.cfg
+
+# the whole run: ablation, mutants, checks and the score
+python3 models/tools/mutants.py run Model.tla --cfg small.cfg --cfg big.cfg --out results/mutants
+
+# the self test
+python3 models/tools/mutants.py --selftest
+```
+
+Options:
+
+- `--cfg FILE`, once for each bound, in the order to run them.
+- `--out DIR`: where `mutants.json` and `mutants.md` go. By default
+  `models/tools/target/<name>/out`.
+- `--work DIR`: TLC's scratch files. By default
+  `models/tools/target/<name>/work`. `target/` is never committed.
+- `--limit S`: seconds one TLC run may take (default 3600).
+- `--workers N`: TLC workers (default 1).
+- `--cap F`: the state cap factor (default 10).
+- `--resume`: keep the results already in `--out`'s `mutants.json`. It
+  is refused if the model, a cfg, the cap or the workers changed.
+- `--name NAME`: the name on the last line (default the module's name).
+
+Environment: `JAVA_MEM` sets the JVM's memory flags (default `-Xmx2g`).
+`HEAVY` names a wrapper command to run TLC under, such as a CPU lock.
+
+`run` ends with one line:
+
+```
+ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %
+```
+
+or the same line starting `FAIL` when P is under 85. `ablate` ends with
+`ok ablate <name>: ...`, which counts the rules and the other sites by
+class. The exit code is 0 for `ok`, 1 for `FAIL`.
+
+`mutants.json` holds every site and every mutant: its class, the bound
+and property that caught it, each run's TLC line and time, and the
+equivalence check. `mutants.md` is the same as tables, with the tallies
+by kind and by class.
+
+## Write the reading first
+
+V5-62 asks for this. Each model's page writes its **reading** before its
+mutants run:
+
+- the model file and the bounds (the cfgs), in the order they run;
+- the cap and the time limit;
+- the workers;
+- the rules the ablation found, and the sites that are not rules, with
+  their class;
+- the `env` and `later` lines, and why each is there.
+
+Then the mutants run, and the page adds the score under its reading. Do
+not change the marks, the bounds, the cap or the limit after the mutants
+have run, to raise the score. If they must change, write a new reading
+and run again.
+
+## The self test
+
+`--selftest` checks the tool against answers written by hand, before the
+tool ever ran on them. It ends with `ok mutants selftest` only when every
+answer matches. Otherwise it prints each difference and ends
+`FAIL mutants selftest: ...`.
+
+It has two parts.
+
+**The toy** (`selftest/Toy.tla`, run on `small.cfg` then `big.cfg`).
+`selftest/expected.json` gives, for each site and each mutant, the class
+the tool must find, and why. The toy has each case the tool must get
+right:
+
+- guard rules whose drop is caught (`held < 1`, line 35);
+- update rules whose drop is caught (`held' = held + 1`, line 37), and
+  one caught only on the second bound (`bin' = ...`, line 52);
+- guards that are not needed, whose drop the graph check finds
+  equivalent (lines 34 and 50);
+- a flip that is equivalent (line 43) and a flip that survives (line 62);
+- a guard whose drop is ill-formed (line 49: `log[-1]` of an empty log);
+- a guard whose drop is unbounded (line 57);
+- updates whose drop survives (lines 58 and 64; line 64's mutant has the
+  model's state count, so only the graph check tells it apart);
+- a swap that is caught (line 44);
+- a flip that is ill-formed (line 52, on the second bound);
+- an `env` line (36) and a `later:` line (63).
+
+The expected score is: rules 11, made 18, equivalent 1, frame-dead 2,
+caught 13 of 15 (86.7 %). The self test also checks the score's sums on
+a fixed list where every class appears, and that 17 of 20 is 85.0 % and
+passes.
+
+**The reading** (`selftest/Marks.tla`, read only, never model-checked).
+It holds the forms the toy lacks: a guard on an action's first line,
+`LET` actions, a guard over three lines, strings and comments that hold
+`/\` or `<`, `=<` and `\leq`, an EXCEPT with two parts, a sequence with
+three entries, tags on lines with no site. `selftest/marks.json` lists the
+sites, notes and mutants the tool must read from it. Each of those
+mutants must also parse in TLC.
+
+### Seen red
+
+Each planted mistake was put into a copy of `mutants.py`, and the self
+test was run on that copy. It went red each time:
+
+| planted mistake | what the self test said |
+|---|---|
+| equal state counts taken as equivalent, with no graph check | red, 4 differences: line 64's drop and line 62's flip are `equivalent, want survived`; equivalent 2, want 1; of 14, want 15 |
+| an ill-formed run taken as caught, where a run is judged | red, 7 differences: line 49 `rule, want ill-formed`; line 52's flip `caught, want ill-formed`; an extra mutant at line 49; rules 12, made 19, caught 15, of 16 |
+| ill-formed counted as caught, where the score is summed | red, 3 differences: caught 14, want 13; the fixed list's sums; 17 of 20 gave 100 % |
+| unbounded counted as caught, where the score is summed | red, 1 difference: the fixed list's sums |
+
+In every row the planted tool's own score line for the toy still began
+with `ok`, and in the first three it gave a higher score. Only the self
+test showed the mistake.
+
+## Choices where V5-62 says nothing
+
+Each model's reading must repeat these, or say where it differs.
+
+1. A site whose drop is ill-formed, unbounded or times out is **not a
+   rule**: no property failed (DEV-10 (c)). So a guard that only keeps an
+   index in range gets no mutants.
+2. A flip or swap of a rule that is ill-formed, unbounded, times out or
+   makes TLC fail stays in the denominator, not caught.
+3. Lines tagged `later` are not ablated now. Every mutant they would
+   have (drop, flips, swaps) is listed as frame-dead and counts in made
+   and in frame-dead. "Rules" counts this slice's rules only.
+4. A mutant runs on each bound until one catches it. An ill-formed,
+   unbounded or timeout run on one bound does not stop the later bounds.
+5. Equivalence compares the first states, the states and the steps on
+   every bound. Stuttering steps are left out. Action names are not
+   compared. Different distinct counts mean survived, with no graph.
+6. Swaps are made only inside one update's ordered list (a sequence's
+   appended entries, an EXCEPT's parts). Bullets are never swapped.
+7. A failed `Assert`, a deadlock (when the cfg checks it), an action
+   property and a temporal property all count as caught. A temporal
+   failure in a run that hit the cap counts as unbounded.
+8. A tag covers the sites that start on its line and the comparisons on
+   it. Comparisons outside any site, and `IF` conditions not written as
+   bullets, are not mutated; they are listed as notes.
+9. The cap is per bound: the factor times the model's own distinct
+   states there, with one worker so the cut is fixed.

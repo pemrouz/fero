@@ -1,0 +1,1266 @@
+#!/usr/bin/env python3
+"""mutants.py: score a TLA+ model's one-rule mutants, as decision V5-62 asks.
+
+REQUIREMENTS DEV-03 asks a model to catch at least 85 % of its one-rule
+mutants. V5-62 fixes how they are counted for slice 2's models, by DEV-10
+(c) and (d):
+
+ 1. Ablation finds the rules. Each guard conjunct is dropped alone (it
+    becomes TRUE) and each state update is dropped alone (the variable keeps
+    its old value). A site is a rule only if a property then fails.
+ 2. The mutants of those rules are made here, from the text: drop each
+    guard, flip each comparison (< and <=, > and >=), drop each update,
+    swap each pair of updates whose order has a meaning.
+ 3. A mutant is set aside as equivalent only when its state graph (the
+    states, the first states and the steps) equals the model's on every
+    bound. The graphs come from TLC's `-dump dot`.
+ 4. A line tagged `\\* later: <slice>` holds a rule this slice's frame never
+    reaches: its mutants are listed apart and counted at that slice.
+ 5. The score: caught / (made - equivalent - frame-dead), against 85 %.
+    A mutant TLC cannot evaluate, one that passes the state cap, and one
+    that runs past the time limit stay in the denominator, not caught.
+
+Commands:
+  mutants.py sites  Model.tla                      the sites the marks give (no TLC)
+  mutants.py ablate Model.tla --cfg a.cfg [...]    the ablation: which sites are rules
+  mutants.py run    Model.tla --cfg a.cfg [...]    ablation, mutants, checks and the score
+  mutants.py --selftest                            the toy in selftest/ against expected.json
+Options: --out DIR (mutants.json and mutants.md; default target/<name>/out
+here), --work DIR (TLC's scratch; default target/<name>/work here), --limit S
+(seconds one TLC run may take, default 3600), --workers N (TLC workers,
+default 1, so the search order and the cap's cut are fixed), --cap F (a run
+that passes F times the model's distinct states on that bound with nothing
+broken is unbounded; default 10), --resume (keep the results already in
+--out's mutants.json; refused if the model, a cfg, the cap or the workers
+changed), --name NAME (for the last line; default the module's name).
+Environment: TLA_JAR (the tla2tools jar, required), JAVA_MEM (the JVM's
+memory flags, default -Xmx2g), HEAVY (an optional wrapper command, such as
+a CPU lock).
+
+The marks (README.md says the same, with an example):
+  \\* MUTATE-BEGIN ... \\* MUTATE-END
+      Only lines between these two comment lines are read. A model may
+      have several such regions. Keep Init, the properties and the world's
+      own steps outside them, or tag those lines env.
+  /\\ guard
+      Each `/\\` bullet that holds no primed variable, no UNCHANGED and no
+      call of an action is one guard conjunct. Its drop makes it TRUE.
+      Put one conjunct on each bullet line: `a /\\ b` on one line is one site.
+  /\\ v' = e   (or v' \\in e)
+      An update of v. Its drop makes it v' = v.
+  Upd(old, new)
+      A finer update inside a value, for example one field of an EXCEPT:
+      `pc' = [pc EXCEPT ![p] = Upd(@, "cs")]`. The model defines
+      `Upd(old, new) == new` outside the regions. Its drop keeps old. A
+      `v' = e` bullet that holds Upd marks is not a site itself.
+  \\* env
+      At the end of a line: the sites that start on that line, and the
+      comparisons on it, are the world's own steps or bounds. Never mutated.
+  \\* later: <slice>
+      At the end of a line: the sites that start on it, and the comparisons
+      on it, are frame-dead. Their mutants are listed, not run, and counted
+      at <slice>.
+  Not sites: `v' = v` (it changes nothing), UNCHANGED, and a call of an
+  action (`/\\ Go(1)`); the sites inside the action it calls are its own.
+Comparisons are flipped only inside a site's text. Swaps are made only
+inside an update, where an order exists: the entries a step appends to a
+sequence (`s \\o <<a, b>>`) and the parts of one EXCEPT
+(`[f EXCEPT ![i] = a, ![j] = b]`, where the later part wins when i = j).
+The order of an action's `v' = ...` bullets has no meaning in TLA+ (they
+happen at once), so swapping them is no mutant.
+
+How one mutant runs: on each bound, in the order the --cfg flags give,
+with a state cap of --cap times the model's distinct states on that bound.
+The first bound whose run breaks a property catches it, and the rest are
+not run. A broken invariant, action property or temporal property, an
+Assert that fails, and a deadlock (when the cfg checks for it) all count
+as caught. A temporal property broken in a run that reached the cap is not
+trusted (the cap cut the graph), so that run is unbounded.
+
+The classes, one for each mutant:
+  caught      a property failed on some bound; the bound and property are kept
+  ill-formed  TLC could not evaluate it (an error that is no property)
+  unbounded   it passed the state cap with nothing broken
+  timeout     a run passed --limit
+  tlc-failed  TLC stopped for its own reason (out of memory, say)
+  survived    it held on every bound and its graph is not the model's
+  equivalent  it held on every bound and its graph is the model's on each
+  frame-dead  its line is tagged later; not run
+When no bound catches it, the class is the first of ill-formed, unbounded,
+timeout, tlc-failed that some bound gave. Only a mutant that held on every
+bound gets the graph check. When its distinct state count differs from
+the model's, it survived and no graph is needed. A mutant that does not
+parse stops the tool: the marks were read wrong.
+
+It ends with one line:
+  ok mutants <name>: rules R, made M, equivalent E, frame-dead F, caught C of N (P %), bar 85 %
+or the same line starting FAIL.
+"""
+import argparse
+import bisect
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BAR = 85
+WRAP = 'MutantsMC'          # the wrapper module TLC is run on
+
+# ---------------------------------------------------------------------------
+# Reading the model's text
+# ---------------------------------------------------------------------------
+
+def mask(text):
+    """The text with comments blanked and each string's inside turned to
+    underscores (newlines and offsets kept), so the scans below never read
+    inside them. Also each line comment `\\* ...`
+    with its line index, for the tags."""
+    out = list(text)
+    notes = {}
+    i, n, depth, line = 0, len(text), 0, 0
+    while i < n:
+        ch = text[i]
+        if ch == '\n':
+            line += 1
+            i += 1
+            continue
+        if depth:
+            if text.startswith('(*', i):
+                depth += 1
+                out[i] = out[i + 1] = ' '
+                i += 2
+            elif text.startswith('*)', i):
+                depth -= 1
+                out[i] = out[i + 1] = ' '
+                i += 2
+            else:
+                out[i] = ' '
+                i += 1
+            continue
+        if text.startswith('(*', i):
+            depth = 1
+            out[i] = out[i + 1] = ' '
+            i += 2
+        elif text.startswith('\\*', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            notes[line] = text[i:j]
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"' and text[j] != '\n':
+                j += 2 if text[j] == '\\' else 1
+            for k in range(i + 1, min(j, n)):
+                out[k] = '_'            # the quotes stay, so trimming keeps a string
+            i = j + 1
+        else:
+            i += 1
+    return ''.join(out), notes
+
+
+OPEN = ('(', '[', '{', '<<')
+BRACKETS = re.compile(r'<<|>>|[()\[\]{}]')
+CUT = re.compile(r'<<|>>|[()\[\]{}]|\b(?:IF|THEN|ELSE|LET|IN)\b')
+# Every operator a comparison could be mistaken for comes first.
+OPS = re.compile(r'<=>|-\+->|\|->|==|/=|<<|>>|<=|>=|=<|=>|->|<-|~>|<>|:>|<:|\\leq\b|\\geq\b|<|>')
+FLIP = {'<': '<=', '<=': '<', '=<': '<', '\\leq': '<', '>': '>=', '>=': '>', '\\geq': '>'}
+LEAD_SYM = ('==', ':', '(', '\\/', '/\\')
+LEAD_WORD = re.compile(r'(?:^|\W)(IF|THEN|ELSE|IN)$')
+DEF_ANY = re.compile(r'^(\s*(?:LET\s+)?)([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*==(?!=)')
+UPDATE = re.compile(r"([A-Za-z_]\w*)\s*'\s*(?:=|\\in\b)")
+SIMPLE = re.compile(r'^(?:@|[A-Za-z_]\w*|\d+|"[^"]*")$')
+ENV_TAG = re.compile(r'^\\\*\s*env\b')
+LATER_TAG = re.compile(r'^\\\*\s*later:\s*(.*\S)')
+
+
+def close_of(masked, i):
+    """The index of the bracket that closes the one opened at i."""
+    depth = 0
+    for m in BRACKETS.finditer(masked, i):
+        if m.group(0) in OPEN:
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                return m.start()
+    raise ValueError(f'no closing bracket for the one at offset {i}')
+
+
+def top_split(masked, a, b):
+    """Split masked[a:b] at its top-level commas: [(start, end)], trimmed.
+    Stops at the first bracket that closes one opened before a."""
+    out, depth, start = [], 0, a
+    for m in re.finditer(r'<<|>>|[()\[\]{},]', masked[:b]):
+        if m.start() < a:
+            continue
+        t = m.group(0)
+        if t == ',':
+            if depth == 0:
+                out.append((start, m.start()))
+                start = m.end()
+        elif t in OPEN:
+            depth += 1
+        else:
+            depth -= 1
+            if depth < 0:
+                b = m.start()
+                break
+    out.append((start, b))
+    return [trim(masked, x, y) for x, y in out]
+
+
+def trim(masked, a, b):
+    while a < b and masked[a].isspace():
+        a += 1
+    while b > a and masked[b - 1].isspace():
+        b -= 1
+    return a, b
+
+
+def cut_item(masked, a, b):
+    """A bullet's item ends at the first bracket it did not open, or at a
+    THEN, ELSE or IN that belongs to an IF or LET outside it."""
+    depth, ifs, lets = 0, 0, 0
+    for m in CUT.finditer(masked, a, b):
+        t = m.group(0)
+        if t in ('IF', 'LET'):
+            if depth == 0:
+                if t == 'IF':
+                    ifs += 1
+                else:
+                    lets += 1
+        elif t == 'THEN':
+            if depth == 0 and ifs == 0:
+                b = m.start()
+                break
+        elif t == 'ELSE':
+            if depth == 0:
+                if ifs == 0:
+                    b = m.start()
+                    break
+                ifs -= 1
+        elif t == 'IN':
+            if depth == 0:
+                if lets == 0:
+                    b = m.start()
+                    break
+                lets -= 1
+        elif t in OPEN:
+            depth += 1
+        else:
+            depth -= 1
+            if depth < 0:
+                b = m.start()
+                break
+    return trim(masked, a, b)
+
+
+def one_line(s, width=90):
+    s = ' '.join(s.split())
+    return s if len(s) <= width else s[:width - 3] + '...'
+
+
+class Model:
+    """A model's text read by the marks: its sites, the flips and swaps
+    each would get, the env and later lines, and notes on what was not read."""
+
+    def __init__(self, path):
+        self.path = path
+        self.text = open(path).read()
+        self.module = os.path.splitext(os.path.basename(path))[0]
+        self.masked, self.comments = mask(self.text)
+        self.lines = self.text.split('\n')
+        self.ml = self.masked.split('\n')
+        self.starts = []
+        pos = 0
+        for line in self.lines:
+            self.starts.append(pos)
+            pos += len(line) + 1
+        self.env_lines, self.later_lines = set(), {}
+        for i, c in self.comments.items():
+            if ENV_TAG.match(c):
+                self.env_lines.add(i)
+            m = LATER_TAG.match(c)
+            if m:
+                self.later_lines[i] = m.group(1)
+        self.region = self.read_regions()
+        self.actions = self.read_actions()
+        self.notes = []
+        self.sites = self.read_sites()
+        self.flips = self.read_flips()
+        self.swaps = self.read_swaps()
+        self.check_tags()
+
+    def line_of(self, pos):
+        return bisect.bisect_right(self.starts, pos) - 1
+
+    def read_regions(self):
+        out, on = set(), False
+        for i, line in enumerate(self.lines):
+            s = line.strip()
+            if s.startswith('\\* MUTATE-BEGIN'):
+                if on:
+                    raise SystemExit(f'{self.path}:{i + 1}: MUTATE-BEGIN inside a region')
+                on = True
+            elif s.startswith('\\* MUTATE-END'):
+                if not on:
+                    raise SystemExit(f'{self.path}:{i + 1}: MUTATE-END with no MUTATE-BEGIN')
+                on = False
+            elif on:
+                out.add(i)
+        if on:
+            raise SystemExit(f'{self.path}: a MUTATE-BEGIN has no MUTATE-END')
+        if not out:
+            raise SystemExit(f'{self.path}: no MUTATE-BEGIN ... MUTATE-END region')
+        return out
+
+    def read_actions(self):
+        """Names of the definitions that are actions: a primed variable or
+        UNCHANGED in the body, or a call of another action. A definition at
+        column 0 runs to the next one there; one inside a LET runs while its
+        lines are indented past its name."""
+        heads = [(i, DEF_ANY.match(l)) for i, l in enumerate(self.ml) if DEF_ANY.match(l)]
+        top = [i for i, m in heads if m.start(2) == 0]
+        body = {}
+        for i, m in heads:
+            k = m.start(2)                      # the name's column
+            if k == 0:
+                j = next((t for t in top if t > i), len(self.ml))
+            else:
+                j = i + 1
+                while j < len(self.ml) and (not self.ml[j].strip() or
+                                            len(self.ml[j]) - len(self.ml[j].lstrip()) > k):
+                    j += 1
+            text = '\n'.join(self.ml[i:j])
+            body[m.group(2)] = body.get(m.group(2), '') + text[text.index('==') + 2:]
+        acts = {n for n, b in body.items() if "'" in b or re.search(r'\bUNCHANGED\b', b)}
+        grew = True
+        while grew:
+            grew = False
+            for n, b in body.items():
+                if n not in acts and any(re.search(r'\b%s\b' % re.escape(a), b) for a in acts):
+                    acts.add(n)
+                    grew = True
+        acts.discard('Upd')
+        return acts
+
+    def tag_of(self, line):
+        if line in self.env_lines:
+            return 'env', None
+        if line in self.later_lines:
+            return 'later', self.later_lines[line]
+        return 'live', None
+
+    def bullets(self):
+        rl = sorted(self.region)
+        out = []
+        for idx, i in enumerate(rl):
+            for m in re.finditer(r'/\\', self.ml[i]):
+                c = m.start()
+                prefix = self.ml[i][:c]
+                if prefix.strip() == '':
+                    out.append((i, c))
+                    continue
+                p = prefix.rstrip()
+                if not (p.endswith(LEAD_SYM) or LEAD_WORD.search(p)):
+                    continue
+                if p.endswith('=='):
+                    out.append((i, c))
+                    continue
+                # a sibling: the first later line not indented past this bullet
+                nxt = next((j for j in rl[idx + 1:] if self.ml[j].strip() and
+                            len(self.ml[j]) - len(self.ml[j].lstrip()) <= c), None)
+                if (nxt is not None and self.ml[nxt][:c].strip() == ''
+                        and self.ml[nxt][c:c + 2] == '/\\'):
+                    out.append((i, c))
+        return out
+
+    def item(self, i, c):
+        last, j = i, i + 1
+        while j in self.region:
+            s = self.ml[j]
+            if s.strip():
+                if len(s) - len(s.lstrip()) <= c:
+                    break
+                last = j
+            j += 1
+        a = self.starts[i] + c + 2
+        b = self.starts[last] + len(self.ml[last].rstrip())
+        return cut_item(self.masked, a, b)
+
+    def read_sites(self):
+        sites = []
+        steps = []
+        for i, c in self.bullets():
+            a, b = self.item(i, c)
+            it = self.masked[a:b]
+            if not it.strip():
+                continue
+            um = UPDATE.match(it)
+            if re.search(r'\bUNCHANGED\b', it):
+                continue
+            if um and "'" not in it[um.end():]:
+                if re.search(r'\bUpd\s*\(', it):
+                    continue                    # its Upd marks are the sites
+                var = um.group(1)
+                if re.fullmatch(r"%s\s*'\s*=\s*%s" % (var, var), it.strip()):
+                    continue                    # v' = v changes nothing: no update
+                sites.append(dict(kind='update', form='bullet', start=a, end=b, var=var,
+                                  drop=f"{var}' = {var}"))
+                continue
+            if "'" in it:
+                steps.append((a, b))            # noted below if no site is inside
+                continue
+            if (not re.search(r'\bENABLED\b', it) and
+                    any(re.search(r'\b%s\b' % re.escape(x), it) for x in self.actions)):
+                continue                        # a call of an action: its own text has the sites
+            sites.append(dict(kind='guard', form='bullet', start=a, end=b, drop='TRUE'))
+        for i in sorted(self.region):
+            for m in re.finditer(r'\bUpd\s*\(', self.ml[i]):
+                o = self.starts[i] + m.end() - 1
+                c = close_of(self.masked, o)
+                if re.match(r'\s*==', self.masked[c + 1:c + 20]):
+                    continue                    # the definition of Upd
+                args = top_split(self.masked, o + 1, c)
+                if len(args) != 2:
+                    raise SystemExit(f'{self.path}:{i + 1}: Upd needs two arguments, old and new')
+                old = self.text[args[0][0]:args[0][1]].strip()
+                sites.append(dict(kind='update', form='upd', start=self.starts[i] + m.start(),
+                                  end=c + 1, new=args[1],
+                                  drop=old if SIMPLE.match(old) else f'({old})'))
+        sites.sort(key=lambda s: (s['start'], -s['end']))
+        width = max(2, len(str(len(sites))))
+        for k, s in enumerate(sites, 1):
+            s['id'] = f's{k:0{width}d}'
+            s['line'] = self.line_of(s['start']) + 1
+            s['tag'], s['slice'] = self.tag_of(s['line'] - 1)
+            s['text'] = one_line(self.text[s['start']:s['end']])
+        for a, b in steps:
+            if not any(a <= s['start'] and s['end'] <= b for s in sites):
+                self.notes.append(f"line {self.line_of(a) + 1}: a step the tool does not read as "
+                                  f"one update, so it is not mutated: {one_line(self.text[a:b], 60)}")
+        return sites
+
+    def owner(self, a, b):
+        """The smallest site whose text holds offsets a to b."""
+        best = None
+        for s in self.sites:
+            if s['start'] <= a and b <= s['end']:
+                if best is None or s['end'] - s['start'] < best['end'] - best['start']:
+                    best = s
+        return best
+
+    def read_flips(self):
+        out = []
+        for i in sorted(self.region):
+            for m in OPS.finditer(self.ml[i]):
+                t = m.group(0)
+                if t not in FLIP:
+                    continue
+                if i in self.env_lines:
+                    continue
+                a = self.starts[i] + m.start()
+                s = self.owner(a, a + len(t))
+                if s is None:
+                    self.notes.append(f'line {i + 1}: a comparison in no site, so it is not '
+                                      f'flipped: {self.code(i)}')
+                    continue
+                out.append(dict(site=s['id'], pos=a, end=a + len(t), old=t, new=FLIP[t],
+                                line=i + 1, later=self.later_lines.get(i)))
+        return out
+
+    def read_swaps(self):
+        """Pairs of entries whose order has a meaning, inside an update."""
+        groups = []
+        for i in sorted(self.region):
+            for m in re.finditer(r'\\o\s*(<<)', self.ml[i]):
+                o = self.starts[i] + m.start(1)
+                c = close_of(self.masked, o)
+                ent = [e for e in top_split(self.masked, o + 2, c) if e[0] < e[1]]
+                groups.append(('entries', o, c + 2, ent, i))
+            for m in re.finditer(r'\bEXCEPT\b', self.ml[i]):
+                a = self.starts[i] + m.end()
+                parts = top_split(self.masked, a, len(self.masked))
+                parts = [p for p in parts if self.masked[p[0]:p[0] + 1] == '!']
+                if parts:
+                    groups.append(('parts', parts[0][0], parts[-1][1], parts, i))
+        out = []
+        for what, a, b, ent, i in groups:
+            if len(ent) < 2 or i in self.env_lines:
+                continue
+            s = self.owner(a, b)
+            if s is None:
+                inner = [x for x in self.sites if a <= x['start'] and x['end'] <= b]
+                s = inner[0] if inner else None
+            if s is None or s['kind'] != 'update':
+                continue
+            for x in range(len(ent)):
+                for y in range(x + 1, len(ent)):
+                    tx = self.text[ent[x][0]:ent[x][1]]
+                    ty = self.text[ent[y][0]:ent[y][1]]
+                    if ' '.join(tx.split()) == ' '.join(ty.split()):
+                        continue                # the same text: no change
+                    out.append(dict(site=s['id'], what=what, x=x + 1, y=y + 1,
+                                    edits=[(ent[x][0], ent[x][1], ty), (ent[y][0], ent[y][1], tx)],
+                                    line=i + 1, later=self.later_lines.get(i)))
+        return out
+
+    def check_tags(self):
+        """A tag on a line where no site starts and no comparison sits does nothing."""
+        used = {s['line'] - 1 for s in self.sites}
+        for i in sorted(self.env_lines | set(self.later_lines)):
+            if i not in self.region or i in used:
+                continue
+            if any(m.group(0) in FLIP for m in OPS.finditer(self.ml[i])):
+                continue
+            self.notes.append(f'line {i + 1}: a tag on a line that starts no site: '
+                              f'{self.code(i)}')
+
+    def code(self, i):
+        """Line i as written, without its comment, on one line."""
+        c = self.comments.get(i)
+        line = self.lines[i][:len(self.lines[i]) - len(c)] if c else self.lines[i]
+        return one_line(line, 70)
+
+    def apply(self, edits):
+        """The text with the edits made. Each replaced span keeps its line
+        breaks and the indent after each, so TLC's line numbers in a mutant
+        are the model's."""
+        text = self.text
+        for a, b, new in sorted(edits, reverse=True):
+            old = text[a:b]
+            if '\n' in old and '\n' not in new:
+                new += ''.join('\n' + re.match(r'[ \t]*', l).group(0) for l in old.split('\n')[1:])
+            text = text[:a] + new + text[b:]
+        return text
+
+    def mutants_of(self, s):
+        """Every mutant that site s owns: its drop, its flips, its swaps."""
+        out = [dict(id=f"{s['id']}.drop", site=s['id'], kind='drop-' + s['kind'], line=s['line'],
+                    change='', desc=f"drop: {s['text']}",
+                    edits=[(s['start'], s['end'], s['drop'])], later=s['slice'])]
+        k = 0
+        for f in self.flips:
+            if f['site'] == s['id']:
+                k += 1
+                out.append(dict(id=f"{s['id']}.flip{k}", site=s['id'], kind='flip', line=f['line'],
+                                change=f"{f['old']} to {f['new']}",
+                                desc=f"{f['old']} to {f['new']} in: {self.code(f['line'] - 1)}",
+                                edits=[(f['pos'], f['end'], f['new'])],
+                                later=f['later'] or s['slice']))
+        k = 0
+        for w in self.swaps:
+            if w['site'] == s['id']:
+                k += 1
+                out.append(dict(id=f"{s['id']}.swap{k}", site=s['id'], kind='swap', line=w['line'],
+                                change=f"{w['what']} {w['x']} and {w['y']}",
+                                desc=f"swap {w['what']} {w['x']} and {w['y']} in: {s['text']}",
+                                edits=w['edits'], later=w['later'] or s['slice']))
+        return out
+
+# ---------------------------------------------------------------------------
+# Running TLC
+# ---------------------------------------------------------------------------
+
+TIMEOUT = 'MUTANTS-TIMEOUT:'      # put after TLC's output when the limit kills it
+VIOL = re.compile(r'Error: (?:Invariant|Action property) (\S+) is violated')
+DIST = re.compile(r'([\d,]+) states generated, ([\d,]+) distinct states found')
+NOPARSE = re.compile(r'\*\*\*Parse Error\*\*\*|Semantic errors|Fatal errors while parsing|'
+                     r'Lexical error|could not be parsed|Parsing or semantic analysis failed')
+
+
+def classify(out, cap=None):
+    """One TLC run's verdict: caught (with the property), ill-formed,
+    unbounded, holds, timeout, no-parse or tlc-failed; and the TLC line."""
+    d = DIST.findall(out)
+    distinct = int(d[-1][1].replace(',', '')) if d else None
+    steps = len(re.findall(r'^State \d+:', out, re.M))
+    lines = [l for l in out.splitlines() if l.strip()]
+    if TIMEOUT in out:
+        return dict(verdict='timeout', distinct=distinct, line=lines[-1][len(TIMEOUT):].strip())
+    if NOPARSE.search(out):
+        err = [l for l in lines if re.search(r'rror|line \d+', l)][:3]
+        return dict(verdict='no-parse', line=' / '.join(err))
+    m = VIOL.search(out)
+    if m:
+        return dict(verdict='caught', prop=m.group(1), depth=steps, line=m.group(0))
+    if 'Error: Deadlock reached' in out:
+        return dict(verdict='caught', prop='deadlock', depth=steps, line='Error: Deadlock reached.')
+    m = re.search(r'Error: Temporal propert(?:y (\S+) was|ies were) violated\.?', out)
+    if m:
+        if cap and distinct is not None and distinct >= cap:
+            # the cap cut the graph, and a cut can make a false liveness failure
+            return dict(verdict='unbounded', distinct=distinct,
+                        line=f'{m.group(0)} (not trusted: the search reached the cap)')
+        return dict(verdict='caught', prop=m.group(1) or 'temporal', depth=steps, line=m.group(0))
+    m = re.search(r'The first argument of Assert evaluated to FALSE[^\n]*\n?([^\n]*)', out)
+    if m:
+        return dict(verdict='caught', prop='Assert ' + m.group(1).strip(), depth=steps,
+                    line='Assert: ' + m.group(1).strip())
+    if 'OutOfMemoryError' in out:
+        return dict(verdict='tlc-failed', line='java.lang.OutOfMemoryError')
+    if 'Error:' in out:
+        k = next(i for i, l in enumerate(lines) if 'Error:' in l)
+        j = next((i for i in range(k + 1, len(lines))
+                  if lines[i].startswith(('Error:', 'State 1'))), len(lines))
+        msg = lines[k:j]
+        e = next((i for i, l in enumerate(msg) if l.startswith('The exception was a')), None)
+        if e is not None:
+            msg = [msg[e][len('The exception was a'):]] + msg[e + 1:]
+        return dict(verdict='ill-formed', depth=steps, line=one_line(' '.join(msg), 200))
+    if 'No error has been found' in out:
+        line = next((l.strip() for l in lines if DIST.search(l)), '')
+        if cap and distinct is not None and distinct >= cap:
+            return dict(verdict='unbounded', distinct=distinct, line=line)
+        return dict(verdict='holds', distinct=distinct, line=line)
+    return dict(verdict='tlc-failed', line=one_line(' '.join(lines[-3:]), 200))
+
+
+def blake(data):
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
+NODE = re.compile(r'^(-?\d+) \[label="((?:[^"\\]|\\.)*)"(,style = filled)?')
+EDGE = re.compile(r'^(-?\d+) -> (-?\d+)')
+
+
+def read_graph(path):
+    """TLC's dot file as sets: the first states, the states, the steps.
+    A state is its printed value; a step from a state to itself is a
+    stuttering step, which every TLA+ spec allows, so it is left out."""
+    ids, init, raw = {}, set(), []
+    with open(path, errors='replace') as f:
+        for line in f:
+            m = EDGE.match(line)
+            if m:
+                if m.group(1) != m.group(2):
+                    raw.append((m.group(1), m.group(2)))
+                continue
+            m = NODE.match(line)
+            if m:
+                h = blake(m.group(2).encode())
+                ids[m.group(1)] = h
+                if m.group(3):
+                    init.add(h)
+    edges = {blake(ids[a] + ids[b]) for a, b in raw if a in ids and b in ids}
+    return dict(init=init, states=set(ids.values()), steps=edges)
+
+
+class Tlc:
+    def __init__(self, model, cfgs, work, limit, workers, cap):
+        self.model, self.cfgs, self.work = model, cfgs, work
+        self.limit, self.workers, self.cap = limit, workers, cap
+        self.jar = os.environ.get('TLA_JAR')
+        if not self.jar or not os.path.exists(self.jar):
+            raise SystemExit('set TLA_JAR to the path of tla2tools.jar')
+        self.mem = os.environ.get('JAVA_MEM', '-Xmx2g').split()
+        self.heavy = os.environ.get('HEAVY', '').split()
+        self.version = None
+        self.graphs = {}
+
+    def prepare(self, name, text):
+        d = os.path.join(self.work, name)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        src = os.path.dirname(os.path.abspath(self.model.path))
+        for f in os.listdir(src):
+            if f.endswith('.tla') and f != self.model.module + '.tla':
+                shutil.copy(os.path.join(src, f), d)
+        with open(os.path.join(d, self.model.module + '.tla'), 'w') as f:
+            f.write(text)
+        with open(os.path.join(d, WRAP + '.tla'), 'w') as f:
+            f.write(f'---- MODULE {WRAP} ----\nEXTENDS {self.model.module}, TLC\n'
+                    f'CONSTANT MutantsCapN\n'
+                    f'MutantsCap == TLCGet("distinct") < MutantsCapN\n====\n')
+        return d
+
+    def run(self, d, bound, cap=None, dump=False):
+        cfg_text = self.cfgs[bound][1].rstrip('\n') + '\n'
+        cfg_text += f'CONSTANTS MutantsCapN = {int(cap or 0)}\n'
+        if cap:
+            cfg_text += 'CONSTRAINT MutantsCap\n'
+        cfg = os.path.join(d, f'{bound}.cfg')
+        with open(cfg, 'w') as f:
+            f.write(cfg_text)
+        meta = os.path.join(d, f'meta-{bound}')
+        dot = os.path.join(d, f'{bound}.dot')
+        cmd = (self.heavy + ['java'] + self.mem +
+               ['-XX:+UseParallelGC', '-cp', self.jar, 'tlc2.TLC', '-workers', str(self.workers),
+                '-noGenerateSpecTE', '-metadir', meta])
+        if dump:
+            cmd += ['-dump', 'dot', dot]
+        cmd += ['-config', cfg, WRAP + '.tla']
+        t0 = time.time()
+        p = subprocess.Popen(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, start_new_session=True)
+        try:
+            out, _ = p.communicate(timeout=self.limit)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            out, _ = p.communicate()
+            out += f'\n{TIMEOUT} no end within {self.limit} s\n'
+        secs = round(time.time() - t0, 1)
+        with open(os.path.join(d, f'{bound}{".dump" if dump else ""}.out'), 'w') as f:
+            f.write(out)
+        shutil.rmtree(meta, ignore_errors=True)
+        if self.version is None:
+            m = re.search(r'TLC2 Version (\S+)', out)
+            self.version = m.group(1) if m else None
+        r = classify(out, cap)
+        r['secs'] = secs
+        if dump:
+            r['graph'] = read_graph(dot) if r['verdict'] == 'holds' else None
+            if os.path.exists(dot):
+                os.remove(dot)
+        return r
+
+    def original_graph(self, bound):
+        if bound not in self.graphs:
+            d = self.prepare('model', self.model.text)
+            r = self.run(d, bound, dump=True)
+            if r['verdict'] != 'holds':
+                raise SystemExit(f'the model gave {r["verdict"]} on {bound} when its graph was dumped')
+            self.graphs[bound] = r['graph']
+        return self.graphs[bound]
+
+# ---------------------------------------------------------------------------
+# Judging one mutant
+# ---------------------------------------------------------------------------
+
+LATER_ORDER = ('ill-formed', 'unbounded', 'timeout', 'tlc-failed')
+
+
+def judge(tlc, model, base, m):
+    """Run mutant m on each bound in order, stopping at the first that
+    catches it; then, if every bound held, the equivalence check."""
+    d = tlc.prepare(m['id'], model.apply(m['edits']))
+    runs = []
+    for bound in tlc.cfgs:
+        cap = tlc.cap * base[bound]['distinct']
+        r = tlc.run(d, bound, cap=cap)
+        r['bound'] = bound
+        runs.append(r)
+        if r['verdict'] == 'no-parse':
+            raise SystemExit(f"mutant {m['id']} ({m['desc']}) does not parse: {r['line']}\n"
+                             f'the marks were read wrong near line {m["line"]}; see {d}')
+        if r['verdict'] == 'caught':
+            return dict(cls='caught', by=f"{bound}: {r['prop']}", runs=runs)
+    for v in LATER_ORDER:
+        hit = [r for r in runs if r['verdict'] == v]
+        if hit:
+            return dict(cls=v, at=hit[0]['bound'], runs=runs)
+    check = []
+    same = True
+    for r in runs:
+        bound = r['bound']
+        o = base[bound]['distinct']
+        row = dict(bound=bound, states=[o, r['distinct']])
+        if r['distinct'] != o:
+            row['same'] = False
+            row['graph'] = 'not needed: the state counts differ'
+            check.append(row)
+            same = False
+            break
+        g0 = tlc.original_graph(bound)
+        g1 = tlc.run(d, bound, cap=tlc.cap * o, dump=True)['graph']
+        if g1 is None:
+            raise SystemExit(f"mutant {m['id']} did not hold again on {bound} when dumped")
+        row.update(init=[len(g0['init']), len(g1['init'])], steps=[len(g0['steps']), len(g1['steps'])],
+                   only_model=dict(init=len(g0['init'] - g1['init']),
+                                   states=len(g0['states'] - g1['states']),
+                                   steps=len(g0['steps'] - g1['steps'])),
+                   only_mutant=dict(init=len(g1['init'] - g0['init']),
+                                    states=len(g1['states'] - g0['states']),
+                                    steps=len(g1['steps'] - g0['steps'])))
+        row['same'] = (g0['init'] == g1['init'] and g0['states'] == g1['states']
+                       and g0['steps'] == g1['steps'])
+        check.append(row)
+        if not row['same']:
+            same = False
+            break
+    return dict(cls='equivalent' if same else 'survived', runs=runs, check=check)
+
+
+def strip_runs(res):
+    for r in res['runs']:
+        r.pop('graph', None)
+    return res
+
+# ---------------------------------------------------------------------------
+# The score
+# ---------------------------------------------------------------------------
+
+DROPS = ('drop-guard', 'drop-update')
+CLASSES = ('caught', 'ill-formed', 'unbounded', 'timeout', 'tlc-failed', 'survived',
+           'equivalent', 'frame-dead')
+
+
+def score(muts):
+    """caught / (made - equivalent - frame-dead), from (class, kind) pairs."""
+    def part(sel):
+        sel = list(sel)
+        made = len(sel)
+        eq = sum(1 for c, k in sel if c == 'equivalent')
+        fd = sum(1 for c, k in sel if c == 'frame-dead')
+        caught = sum(1 for c, k in sel if c == 'caught')
+        n = made - eq - fd
+        by = {c: sum(1 for x, k in sel if x == c) for c in CLASSES}
+        return dict(made=made, equivalent=eq, frame_dead=fd, caught=caught, of=n,
+                    pct=round(100.0 * caught / n, 1) if n else None, classes=by)
+    out = part(muts)
+    out['drops'] = part((c, k) for c, k in muts if k in DROPS)
+    out['others'] = part((c, k) for c, k in muts if k not in DROPS)
+    out['ok'] = out['of'] > 0 and 100 * out['caught'] >= BAR * out['of']
+    return out
+
+
+def pct(p):
+    return '-' if p is None else f'{p:.1f} %'
+
+# ---------------------------------------------------------------------------
+# The steps
+# ---------------------------------------------------------------------------
+
+def fingerprint(model, cfgs, args):
+    h = hashlib.sha256(model.text.encode())
+    for name, (path, text) in cfgs.items():
+        h.update(f'\0{name}\0{text}'.encode())
+    h.update(f'\0cap {args.cap}\0workers {args.workers}'.encode())
+    return h.hexdigest()
+
+
+def save(path, data):
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def load_cfgs(paths):
+    cfgs = {}
+    for p in paths:
+        name = os.path.splitext(os.path.basename(p))[0]
+        if name in cfgs:
+            raise SystemExit(f'two cfgs named {name}')
+        cfgs[name] = (p, open(p).read())
+    return cfgs
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def go(args, full):
+    model = Model(args.model)
+    name = args.name or model.module
+    if not args.cfg:
+        raise SystemExit('give each bound with --cfg, in the order to run them')
+    cfgs = load_cfgs(args.cfg)
+    out = os.path.abspath(args.out or os.path.join(HERE, 'target', name, 'out'))
+    work = os.path.abspath(args.work or os.path.join(HERE, 'target', name, 'work'))
+    os.makedirs(out, exist_ok=True)
+    os.makedirs(work, exist_ok=True)
+    jpath = os.path.join(out, 'mutants.json')
+    fp = fingerprint(model, cfgs, args)
+    old = {}
+    if args.resume and os.path.exists(jpath):
+        old = json.load(open(jpath))
+        if old.get('fingerprint') != fp:
+            raise SystemExit(f'{jpath} was made from another model text, cfg, cap or worker count; '
+                             'run without --resume to start again')
+    tlc = Tlc(model, {k: v for k, v in cfgs.items()}, work, args.limit, args.workers, args.cap)
+    data = dict(model=name, file=os.path.relpath(os.path.abspath(args.model), os.getcwd()),
+                fingerprint=fp,
+                bounds=[dict(name=k, cfg=os.path.relpath(os.path.abspath(v[0]), os.getcwd()))
+                        for k, v in cfgs.items()],
+                settings=dict(cap=args.cap, limit=args.limit, workers=args.workers,
+                              java=' '.join(tlc.mem)),
+                notes=model.notes)
+    # 1. the model itself, on each bound
+    base = old.get('original') or {}
+    for bound in cfgs:
+        if bound in base:
+            continue
+        d = tlc.prepare('model', model.text)
+        r = tlc.run(d, bound)
+        if r['verdict'] != 'holds':
+            raise SystemExit(f'the model itself gives {r["verdict"]} on {bound}: {r["line"]}\n'
+                             'the mutants need a model whose properties hold on every bound')
+        base[bound] = dict(distinct=r['distinct'], secs=r['secs'], line=r['line'])
+        say(f'model {bound}: holds, {r["distinct"]} states ({r["secs"]} s)')
+    data['original'] = base
+    data['settings']['tlc'] = tlc.version or old.get('settings', {}).get('tlc')
+    # 2. the ablation
+    done_sites = {s['id']: s for s in old.get('sites', []) if 'ablation' in s}
+    sites = []
+    data['sites'] = sites
+    for s in model.sites:
+        rec = {k: s[k] for k in ('id', 'kind', 'line', 'text', 'tag', 'slice')}
+        sites.append(rec)
+        if s['tag'] != 'live':
+            continue
+        prev = done_sites.get(s['id'])
+        if prev and prev['text'] == s['text']:
+            rec['ablation'] = prev['ablation']
+        else:
+            m = model.mutants_of(s)[0]
+            rec['ablation'] = strip_runs(judge(tlc, model, base, m))
+            save(jpath, data)
+        a = rec['ablation']
+        rec['rule'] = a['cls'] == 'caught'
+        say(f"{s['id']} {s['kind']} line {s['line']}: "
+            + (f"rule ({a['by']})" if rec['rule'] else f"not a rule: {a['cls']}") + f" -- {s['text']}")
+    save(jpath, data)
+    rules = [s for s in sites if s.get('rule')]
+    if not full:
+        write_md(out, data, model, None)
+        tal = {c: sum(1 for s in sites if s.get('ablation', {}).get('cls') == c and not s['rule'])
+               for c in ('equivalent', 'survived', 'ill-formed', 'unbounded', 'timeout', 'tlc-failed')}
+        live = [s for s in sites if s['tag'] == 'live']
+        line = (f"ok ablate {name}: sites {len(live)}, rules {len(rules)} "
+                f"(guards {sum(1 for s in rules if s['kind'] == 'guard')}, "
+                f"updates {sum(1 for s in rules if s['kind'] == 'update')}); not rules: "
+                + ', '.join(f'{k} {v}' for k, v in tal.items())
+                + f"; env {sum(1 for s in sites if s['tag'] == 'env')}, "
+                f"later {sum(1 for s in sites if s['tag'] == 'later')}")
+        say(line)
+        return data, line, True
+    # 3. the mutants of the rules, and the frame-dead lines' mutants
+    done_muts = {m['id']: m for m in old.get('mutants', [])}
+    muts = []
+    data['mutants'] = muts
+    for s in model.sites:
+        rec = next(x for x in sites if x['id'] == s['id'])
+        if s['tag'] == 'env' or (s['tag'] == 'live' and not rec.get('rule')):
+            continue
+        for m in model.mutants_of(s):
+            row = {k: m[k] for k in ('id', 'site', 'kind', 'line', 'change', 'desc')}
+            muts.append(row)
+            if s['tag'] == 'later' or m['later']:
+                row.update(cls='frame-dead', slice=m['later'] or s['slice'])
+                continue
+            prev = done_muts.get(m['id'])
+            if m['kind'] in DROPS:
+                res = rec['ablation']
+            elif prev and prev['desc'] == m['desc'] and 'cls' in prev:
+                res = {k: prev[k] for k in ('cls', 'by', 'at', 'runs', 'check') if k in prev}
+            else:
+                res = strip_runs(judge(tlc, model, base, m))
+            row.update(res)
+            save(jpath, data)
+            say(f"{m['id']} {m['kind']} line {m['line']}: {res['cls']}"
+                + (f" ({res['by']})" if res.get('by') else f" (at {res['at']})" if res.get('at') else '')
+                + f" -- {m['desc']}")
+    sc = score([(m['cls'], m['kind']) for m in muts])
+    sc['rules'] = len(rules)
+    data['score'] = sc
+    save(jpath, data)
+    write_md(out, data, model, sc)
+    d, o = sc['drops'], sc['others']
+    say(f"drops: made {d['made']}, frame-dead {d['frame_dead']}, caught {d['caught']} of {d['of']} "
+        f"({pct(d['pct'])}); flips and swaps: made {o['made']}, equivalent {o['equivalent']}, "
+        f"frame-dead {o['frame_dead']}, caught {o['caught']} of {o['of']} ({pct(o['pct'])})")
+    line = (f"{'ok' if sc['ok'] else 'FAIL'} mutants {name}: rules {sc['rules']}, made {sc['made']}, "
+            f"equivalent {sc['equivalent']}, frame-dead {sc['frame_dead']}, caught {sc['caught']} "
+            f"of {sc['of']} ({pct(sc['pct'])}), bar {BAR} %")
+    say(line)
+    return data, line, sc['ok']
+
+# ---------------------------------------------------------------------------
+# The table a person reads
+# ---------------------------------------------------------------------------
+
+def cell(s):
+    return str(s).replace('|', '\\|')
+
+
+def how(r):
+    if r.get('by'):
+        return r['by']
+    if r.get('cls') == 'frame-dead':
+        return f"counted at {r.get('slice')}"
+    if r.get('check'):
+        parts = []
+        for c in r['check']:
+            if 'graph' in c:
+                parts.append(f"{c['bound']}: {c['states'][0]} states, mutant {c['states'][1]}")
+            elif 'steps' not in c:
+                parts.append(f"{c['bound']}: {c['states'][0]} states each, no graph compared")
+            elif c['same']:
+                parts.append(f"{c['bound']}: same graph ({c['states'][0]} states, "
+                             f"{c['steps'][0]} steps)")
+            else:
+                om, ou = c['only_model'], c['only_mutant']
+                parts.append(f"{c['bound']}: {c['states'][0]} states each; only in the model "
+                             f"{om['states']} states, {om['steps']} steps; only in the mutant "
+                             f"{ou['states']} states, {ou['steps']} steps")
+        return '; '.join(parts)
+    if r.get('at'):
+        run = next(x for x in r['runs'] if x['bound'] == r['at'])
+        return f"{r['at']}: {run.get('line', '')}"
+    return ''
+
+
+def write_md(out, data, model, sc):
+    L = [f"# Mutants of {data['model']}", '',
+         'Made by `models/tools/mutants.py` (decision V5-62; REQUIREMENTS DEV-03, counted by DEV-10 '
+         '(c) and (d)). `mutants.json` beside this file holds every run, with its TLC line.', '']
+    st = data['settings']
+    L.append(f"- Model: `{data['file']}`")
+    L.append('- Bounds, in the order run: ' + ', '.join(
+        f"`{b['name']}` ({data['original'][b['name']]['distinct']} states)" for b in data['bounds']))
+    L.append(f"- A run that passes {st['cap']:g} times the model's states on its bound, with nothing "
+             f"broken, is unbounded. Limit: {st['limit']} s a run. TLC workers: {st['workers']}. "
+             f"TLC {st.get('tlc')}.")
+    L.append('')
+    if sc:
+        L.append(f"**{'ok' if sc['ok'] else 'FAIL'}: caught {sc['caught']} of {sc['of']} "
+                 f"({pct(sc['pct'])}), bar {BAR} %.** Rules {sc['rules']}, made {sc['made']}, "
+                 f"equivalent {sc['equivalent']}, frame-dead {sc['frame_dead']}. A rule's own drop is "
+                 'caught by construction, so the drops and the other kinds are also given apart.')
+        L.append('')
+        L.append('| kind | made | frame-dead | equivalent | scored | caught | ill-formed | unbounded '
+                 '| timeout | tlc-failed | survived | caught of scored |')
+        L.append('|---|---|---|---|---|---|---|---|---|---|---|---|')
+        for label, p in (('drops (guards and updates)', sc['drops']),
+                         ('flips and swaps', sc['others']), ('**all**', sc)):
+            c = p['classes']
+            L.append(f"| {label} | {p['made']} | {p['frame_dead']} | {p['equivalent']} | {p['of']} | "
+                     f"{p['caught']} | {c['ill-formed']} | {c['unbounded']} | {c['timeout']} | "
+                     f"{c['tlc-failed']} | {c['survived']} | {pct(p['pct'])} |")
+        L.append('')
+        lax = sc['caught'] + sc['classes']['ill-formed'] + sc['classes']['unbounded']
+        L.append(f"Not the score: with ill-formed and unbounded counted as caught, {lax} of "
+                 f"{sc['of']}.")
+        L.append('')
+    L.append('## The sites and the ablation')
+    L.append('')
+    L.append('Each guard and update dropped alone. A site is a rule only if a property then fails.')
+    L.append('')
+    L.append('| site | line | kind | text | tag | drop | caught by, or the check |')
+    L.append('|---|---|---|---|---|---|---|')
+    for s in data['sites']:
+        if s['tag'] == 'env':
+            res, h = 'env: not mutated', ''
+        elif s['tag'] == 'later':
+            res, h = f"later: {s['slice']}", 'not run now'
+        else:
+            a = s['ablation']
+            res = '**rule**' if s.get('rule') else a['cls']
+            h = how(a)
+        L.append(f"| {s['id']} | {s['line']} | {s['kind']} | `{cell(s['text'])}` | {s['tag']} | "
+                 f"{res} | {cell(h)} |")
+    L.append('')
+    if sc:
+        L.append('## The mutants of the rules')
+        L.append('')
+        L.append('| mutant | kind | line | change | class | caught by, or the check |')
+        L.append('|---|---|---|---|---|---|')
+        for m in data['mutants']:
+            L.append(f"| {m['id']} | {m['kind']} | {m['line']} | {cell(m['desc'])} | {m['cls']} | "
+                     f"{cell(how(m))} |")
+        L.append('')
+    if data.get('notes'):
+        L.append('## Text the tool did not read as a site')
+        L.append('')
+        for n in data['notes']:
+            L.append(f'- {cell(n)}')
+        L.append('')
+    with open(os.path.join(out, 'mutants.md'), 'w') as f:
+        f.write('\n'.join(L))
+
+# ---------------------------------------------------------------------------
+# The self test
+# ---------------------------------------------------------------------------
+
+def selftest(args):
+    st = os.path.join(HERE, 'selftest')
+    want = json.load(open(os.path.join(st, 'expected.json')))
+    tmp = os.path.join(HERE, 'target', 'selftest')
+    shutil.rmtree(tmp, ignore_errors=True)
+    a = argparse.Namespace(model=os.path.join(st, want['model']),
+                           cfg=[os.path.join(st, b) for b in want['bounds']],
+                           out=os.path.join(tmp, 'out'), work=os.path.join(tmp, 'work'),
+                           limit=args.limit, workers=1, cap=10.0, resume=False, name=None)
+    data, line, _ = go(a, True)
+    bad = []
+
+    def norm(s):
+        return ' '.join(s.split())
+    # the sites
+    got_sites = {(s['line'], norm(s['text'])): s for s in data['sites']}
+    for w in want['sites']:
+        s = got_sites.pop((w['line'], norm(w['text'])), None)
+        if s is None:
+            bad.append(f"no site at line {w['line']}: {w['text']}")
+            continue
+        if s['kind'] != w['kind']:
+            bad.append(f"line {w['line']}: kind {s['kind']}, want {w['kind']}")
+        if s['tag'] == 'later':
+            res = 'frame-dead'
+            if s['slice'] != w.get('slice'):
+                bad.append(f"line {w['line']}: slice {s['slice']}, want {w.get('slice')}")
+        else:
+            res = 'rule' if s.get('rule') else s['ablation']['cls']
+        if res != w['result']:
+            bad.append(f"line {w['line']} ({w['text']}): {res}, want {w['result']}")
+        elif res == 'rule' and s['ablation']['by'] != w['by']:
+            bad.append(f"line {w['line']}: caught by {s['ablation']['by']}, want {w['by']}")
+        elif 'at' in w and s['ablation'].get('at') != w['at']:
+            bad.append(f"line {w['line']}: {res} at {s['ablation'].get('at')}, want {w['at']}")
+    for (ln, t), s in got_sites.items():
+        if s['tag'] != 'env':
+            bad.append(f'a site not in expected.json: line {ln}: {t}')
+    env = sorted(s['line'] for s in data['sites'] if s['tag'] == 'env')
+    if env != want['env']:
+        bad.append(f"env lines {env}, want {want['env']}")
+    # the mutants
+    got = {(m['line'], m['kind'], m['change']): m for m in data['mutants']}
+    for w in want['mutants']:
+        m = got.pop((w['line'], w['kind'], w.get('change', '')), None)
+        if m is None:
+            bad.append(f"no {w['kind']} mutant at line {w['line']} {w.get('change', '')}")
+            continue
+        if m['cls'] != w['result']:
+            bad.append(f"{m['id']} ({m['desc']}): {m['cls']}, want {w['result']}")
+        elif 'by' in w and m.get('by') != w['by']:
+            bad.append(f"{m['id']}: caught by {m.get('by')}, want {w['by']}")
+        elif 'at' in w and m.get('at') != w['at']:
+            bad.append(f"{m['id']}: {m['cls']} at {m.get('at')}, want {w['at']}")
+    for k, m in got.items():
+        bad.append(f"a mutant not in expected.json: {m['id']} {m['desc']}")
+    sc = data['score']
+    for k, v in want['final'].items():
+        if sc[k] != v:
+            bad.append(f'{k} {sc[k]}, want {v}')
+    # the score's own sums, on a fixed list where each class appears
+    t = score([('caught', 'drop-guard'), ('caught', 'flip'), ('ill-formed', 'flip'),
+               ('unbounded', 'flip'), ('timeout', 'swap'), ('tlc-failed', 'flip'),
+               ('survived', 'flip'), ('equivalent', 'flip'), ('frame-dead', 'drop-update')])
+    got_t = (t['made'], t['equivalent'], t['frame_dead'], t['caught'], t['of'], t['ok'])
+    if got_t != (9, 1, 1, 2, 7, False):
+        bad.append(f'score on the fixed list: made, equivalent, frame-dead, caught, of, ok = {got_t}, '
+                   'want (9, 1, 1, 2, 7, False)')
+    t = score([('caught', 'drop-guard')] * 17 + [('ill-formed', 'flip')] * 3)
+    if not (t['pct'] == 85.0 and t['ok']):
+        bad.append(f"17 of 20 is {t['pct']} %, ok {t['ok']}: want 85.0 %, ok")
+    check_marks(st, tmp, bad)
+    for b in bad:
+        say('FAIL ' + b)
+    if bad:
+        say(f'FAIL mutants selftest: {len(bad)} difference{"" if len(bad) == 1 else "s"} from expected.json and marks.json')
+        return 1
+    say('ok mutants selftest')
+    return 0
+
+
+def parses(d, module, text):
+    """TLC reads the text up to the constants: no parse or semantic error."""
+    with open(os.path.join(d, module + '.tla'), 'w') as f:
+        f.write(text)
+    with open(os.path.join(d, module + '.cfg'), 'w') as f:
+        f.write('INIT Init\nNEXT Next\n')
+    out = subprocess.run(['java'] + os.environ.get('JAVA_MEM', '-Xmx2g').split() +
+                         ['-XX:+UseParallelGC', '-cp', os.environ['TLA_JAR'], 'tlc2.TLC',
+                          '-workers', '1', '-metadir', os.path.join(d, 'meta'), module + '.tla'],
+                         cwd=d, capture_output=True, text=True).stdout
+    shutil.rmtree(os.path.join(d, 'meta'), ignore_errors=True)
+    return 'is not assigned a value' in out
+
+
+def check_marks(st, tmp, bad):
+    """The reading check: Marks.tla's sites, notes and would-be mutants
+    against marks.json, and every one of those mutants must parse."""
+    want = json.load(open(os.path.join(st, 'marks.json')))
+    m = Model(os.path.join(st, want['model']))
+
+    def norm(x):
+        return ' '.join(x.split())
+    got = sorted((s['line'], s['kind'], norm(s['text']), s['tag'], s['slice']) for s in m.sites)
+    exp = sorted((w['line'], w['kind'], norm(w['text']), w['tag'], w.get('slice'))
+                 for w in want['sites'])
+    for x in exp:
+        if x not in got:
+            bad.append(f'Marks.tla: no site {x}')
+    for x in got:
+        if x not in exp:
+            bad.append(f'Marks.tla: a site not in marks.json: {x}')
+    notes = sorted(int(re.match(r'line (\d+)', n).group(1)) for n in m.notes)
+    if notes != want['notes']:
+        bad.append(f"Marks.tla: notes on lines {notes}, want {want['notes']}")
+    muts = [(x, s) for s in m.sites if s['tag'] != 'env' for x in m.mutants_of(s)]
+    got = sorted((x['line'], x['kind'], x['change'], norm(s['text']), x['later']) for x, s in muts)
+    exp = sorted((w['line'], w['kind'], w.get('change', ''), norm(w['text']), w.get('later'))
+                 for w in want['mutants'])
+    for x in exp:
+        if x not in got:
+            bad.append(f'Marks.tla: no mutant {x}')
+    for x in got:
+        if x not in exp:
+            bad.append(f'Marks.tla: a mutant not in marks.json: {x}')
+    d = os.path.join(tmp, 'parse')
+    os.makedirs(d, exist_ok=True)
+    if not parses(d, m.module, m.text):
+        bad.append('Marks.tla itself does not parse')
+        return
+    for x, s in muts:
+        if not parses(d, m.module, m.apply(x['edits'])):
+            bad.append(f"Marks.tla: mutant {x['id']} does not parse: {x['desc']}")
+    say(f'marks: {len(m.sites)} sites, {len(muts)} mutants read and parsed')
+
+# ---------------------------------------------------------------------------
+
+def sites_cmd(args):
+    model = Model(args.model)
+    for s in model.sites:
+        tag = {'live': '', 'env': '  [env: not mutated]', 'later': f"  [later: {s['slice']}]"}[s['tag']]
+        n = len(model.mutants_of(s)) if s['tag'] != 'env' else 0
+        say(f"{s['id']} {s['kind']:6} line {s['line']:4}: {s['text']}{tag}"
+            + (f'  ({n - 1} more mutants if a rule)' if n > 1 else ''))
+    for n in model.notes:
+        say('note: ' + n)
+    live = [s for s in model.sites if s['tag'] == 'live']
+    later = [s for s in model.sites if s['tag'] == 'later']
+    fd = sum(len(model.mutants_of(s)) for s in later)
+    say(f"ok sites {args.name or model.module}: {len(live)} sites to ablate "
+        f"({sum(1 for s in live if s['kind'] == 'guard')} guards, "
+        f"{sum(1 for s in live if s['kind'] == 'update')} updates), "
+        f"{sum(1 for s in model.sites if s['tag'] == 'env')} env, {len(later)} later "
+        f"({fd} frame-dead mutants), {len(model.notes)} notes")
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Score a TLA+ model\'s one-rule mutants (V5-62).')
+    ap.add_argument('command', nargs='?', choices=['sites', 'ablate', 'run'])
+    ap.add_argument('model', nargs='?')
+    ap.add_argument('--cfg', action='append', default=[])
+    ap.add_argument('--out')
+    ap.add_argument('--work')
+    ap.add_argument('--limit', type=int, default=3600)
+    ap.add_argument('--workers', type=int, default=1)
+    ap.add_argument('--cap', type=float, default=10.0)
+    ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--name')
+    ap.add_argument('--selftest', action='store_true')
+    args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest(args))
+    if not args.command or not args.model:
+        ap.error('give a command and a model, or --selftest')
+    if args.command == 'sites':
+        sites_cmd(args)
+        return
+    _, _, ok = go(args, args.command == 'run')
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == '__main__':
+    main()
