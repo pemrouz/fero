@@ -1,6 +1,6 @@
 # Question 20. Slice 1's speed, read on the laptop
 
-**Open from 2026-12-20.** Four questions, yours under V5-40 (speed bars, and what users can do). The numbers are the laptop's second sitting ([perf/laptop/results/2026-12-20](../../perf/laptop/results/2026-12-20/README.md)), with the clock right at every reading. No cloud number is judged here. [Card 0019](0019-slice1-end.md) asked slice 1's other questions and is answered (V5-60, V5-61).
+**Answered 2026-12-20 (see the end); open from 2026-12-20.** Four questions, yours under V5-40 (speed bars, and what users can do). The numbers are the laptop's second sitting ([perf/laptop/results/2026-12-20](../../perf/laptop/results/2026-12-20/README.md)), with the clock right at every reading. No cloud number is judged here. [Card 0019](0019-slice1-end.md) asked slice 1's other questions and is answered (V5-60, V5-61).
 
 1. **The kill line.** PERF-09, writes a second in one server process, reads about half its bar. BUILD 3.4 made that a stop: no later slice starts until you decide.
 2. **The other bars the laptop missed.** Six more rows.
@@ -110,3 +110,7 @@ The disk's two speeds need no answer. Under steady flushing the laptop's disk sl
 ## How to answer
 
 "Yes to all" takes A on questions 1 to 3 and the table's answers on question 4. Or answer any question in words.
+
+## Answer
+
+2026-12-20: the recommended option on each question, recorded as V5-63 (docs/DECISIONS.md).
