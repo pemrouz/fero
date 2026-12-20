@@ -11,6 +11,8 @@ export const SLICES = [0, 1, 2, 3, 4, 5, 6, 7, 8]
 export const FIELDS = ['id', 'layer', 'text', 'known', 'evidence', 'touches', 'decision', 'slice', 'low', 'high', 'sites', 'tests', 'proof']
 export const KNOWN = ['model', 'seeds', 'spec', 'code', 'measured', 'reasoned']
 export const MAX_HEADROOM = 10
+// A site as `rule-scan --fill` writes it: a path from the repo root, a colon and a line number.
+export const SITE = /^[A-Za-z0-9_.\/-]+:[1-9][0-9]*$/
 
 export const exists = f => fs.existsSync(f)
 export const readJson = f => JSON.parse(fs.readFileSync(f, 'utf8'))
@@ -75,8 +77,12 @@ export function checkRecord(r, i, file, later) {
   if (later ? r.slice !== null : !SLICES.includes(r.slice)) fail(`${at}: slice must be ${later ? 'null in later.json' : '0 to 8'}`)
   if (!isInt(r.low) || !isInt(r.high) || r.low < 0 || r.high < r.low || r.high < 1) fail(`${at}: need 0 <= low <= high and high >= 1`)
   if (!Array.isArray(r.sites) || !Array.isArray(r.tests)) fail(`${at}: sites and tests must be lists`)
-  // Nothing is built, and the scan that fills sites and tests does not exist yet. So no record can have earned a proof.
-  else if (r.sites.length || r.tests.length) fail(`${at}: sites and tests are filled by a scan that does not exist yet; they must be empty`)
+  // `sites` may hold the record's marker sites, which `rule-scan --fill` writes (V5-61): only their form is checked, since a line moves at every edit.
+  // The nightly run that fills `tests` does not exist yet, so no record can have earned a proof.
+  else {
+    if (r.sites.some(s => !isStr(s) || !SITE.test(s))) fail(`${at}: sites must be path:line text, as rule-scan --fill writes them`)
+    if (r.tests.length) fail(`${at}: tests are filled by a nightly run that does not exist yet; they must be empty`)
+  }
   if (!isStr(r.proof) || !/^none-yet\(.+\)$/.test(r.proof)) fail(`${at}: proof must be none-yet(reason) until the scan and the nightly run exist`)
   // A "known" needs its evidence.
   if (KNOWN.includes(r.known) && r.known !== 'reasoned' && r.evidence === null) fail(`${at}: known "${r.known}" with no evidence`)

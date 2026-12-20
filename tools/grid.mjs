@@ -4,8 +4,10 @@
 // Everything printed is computed from spec/ledger.json, spec/slices.json and spec/budget.json. Absent data shows as absent.
 // It ends 1, with "gate: FAILED" as its last line, when the ledger's form is wrong: a broken ledger is never shown as sound.
 import { spec, LAYERS, SLICES, exists, readJson, tally, checkLedger, isPartial, isRaft, inPort } from './ledger-lib.mjs'
+import { counts } from './rule-scan.mjs'
 
-export function renderGrid(ledger, slices, budget, later) {
+// `scanned` is the scan's counts (rule-scan's `counts`), or absent: then the map prints no line about the code. The card's picture is made without them.
+export function renderGrid(ledger, slices, budget, later, scanned) {
   const t = tally(ledger)
   const NAMES = { L5: 'L5 libraries', L4: 'L4 the surface', L3: 'L3 flow', L2: 'L2 fold and ops', L1: 'L1 the log', L0: 'L0 storage and I/O', D: 'data 5 (sibling)' }
   const W0 = 20, W = 7
@@ -46,7 +48,10 @@ export function renderGrid(ledger, slices, budget, later) {
   out.push(`unsure grain: ${ledger.filter(r => r.low === 0).length} records may fold into a named other record (low 0); ${ledger.filter(r => r.high > 1).length} may hide more than one rule (high over 1).`)
   out.push(`S0 builds no rule: it proves the Raft port, which carries ${raft.filter(inPort).length} of the ${raft.length} Raft records; S1 turns those on.`)
   out.push(`proven: ${ledger.filter(r => !String(r.proof).startsWith('none-yet')).length} of ${ledger.length}.   kept for after the first build: ${later.length} records (spec/later.json).`)
-  out.push(`bars: none judged yet; nothing is built.`)
+  if (scanned) {
+    out.push(`built: rule-scan finds ${scanned.sites} marker sites (${scanned.rust} in Rust, ${scanned.ts} in TypeScript); ${scanned.ids} of ${scanned.of} ledger ids have a site. A site is a marker in the code, not a proof.`)
+    out.push(`bars: judged by each step's own gates and pins and by the owner's cards (STATUS), not by this map.`)
+  } else out.push(`bars: none judged yet; nothing is built.`)
   return out.join('\n')
 }
 
@@ -54,6 +59,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const c = checkLedger()
   const slices = exists(spec('slices.json')) ? readJson(spec('slices.json')) : null
   const budget = exists(spec('budget.json')) ? readJson(spec('budget.json')) : null
-  console.log(renderGrid(c.ledger, slices, budget, c.later))
+  console.log(renderGrid(c.ledger, slices, budget, c.later, c.errors.length ? undefined : counts(c.ledger)))
   if (c.errors.length) { console.log(`gate: FAILED. The ledger has ${c.errors.length} problem${c.errors.length === 1 ? '' : 's'} of form, so these counts are not to be trusted. Run node tools/ledger-gate.mjs`); process.exit(1) }
 }

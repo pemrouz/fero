@@ -22,6 +22,8 @@ const breaks = [
   ['a null record', d => json(d, 'ledger.json', v => { v[3] = null })],
   ['a text of three sentences', d => json(d, 'ledger.json', v => { v[0].text = 'One rule. And a second rule. And a third.' })],
   ['a proof claimed with typed sites and tests', d => json(d, 'ledger.json', v => { v[0].proof = 'switch'; v[0].sites = ['x']; v[0].tests = ['y'] })],
+  ['a site that is no path and line', d => json(d, 'ledger.json', v => { v[0].sites = ['crates/kernel/src/lib.rs'] })],
+  ['a test filled by hand', d => json(d, 'ledger.json', v => { v[0].tests = ['crates/kernel/tests/judge.rs:1'] })],
   ['known by model with no experiment named', d => json(d, 'ledger.json', v => { const r = v.find(r => r.known === 'model'); r.evidence = 'trust me' })],
   ['low 0 that names no record', d => json(d, 'ledger.json', v => { v[0].low = 0 })],
   ['low 0 that names a record that does not exist', d => json(d, 'ledger.json', v => { v[0].low = 0; v[0].evidence = 'may fold into no-such.1' })],
@@ -62,6 +64,11 @@ try {
     const r = run('ledger-gate.mjs', dir)
     if (r.status !== 1 || !/FAILED: \d+ problem/.test(r.stdout)) missed.push(`${name} (the gate ended ${r.status})`)
   })
+  // A record may hold its sites (V5-61), and the map prints the scan's counts.
+  const filled = path.join(tmp, 'filled'); fs.cpSync(src, filled, { recursive: true }); json(filled, 'ledger.json', v => { v[0].sites = ['crates/kernel/src/lib.rs:12', 'server/main.ts:3'] })
+  if (run('ledger-gate.mjs', filled).status !== 0) missed.push('a record that holds its sites does not pass the gate')
+  const shown = run('grid.mjs', clean).stdout
+  if (!/built: rule-scan finds \d+ marker sites \(\d+ in Rust, \d+ in TypeScript\); \d+ of \d+ ledger ids have a site/.test(shown)) missed.push('the map prints no counts of the scan')
   // The grid never shows a broken ledger as sound.
   const dir = path.join(tmp, 'grid'); fs.cpSync(src, dir, { recursive: true }); json(dir, 'ledger.json', v => { v[3] = null })
   const g = run('grid.mjs', dir)

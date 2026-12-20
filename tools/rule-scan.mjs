@@ -9,6 +9,8 @@
 //                                            marked copy that lives outside the repo)
 //   --list     print one line per site: file:line id
 //   --json     print the sites as JSON and nothing else
+//   --fill     write each ledger record's `sites` (path:line, sorted) from the scan of the repo; the
+//              map and the gate never read the field, so a stale one costs nothing (spec/README.md)
 //
 // It fails (exit 1) on an id the ledger does not hold, and when two ledger ids share a marker
 // hash (the Rust marker compares 64-bit FNV-1a hashes of ids). Ids that start with `test.` are
@@ -168,6 +170,17 @@ export function scan(paths) {
   return sites
 }
 
+// The scan's counts for the map (tools/grid.mjs): the sites of the repo (no `test.*` id), those in Rust and in
+// TypeScript, and how many of the ledger's ids have one. A site of an id the ledger does not hold counts as a
+// site but not as an id with a site; rule-scan itself fails on it.
+export function counts(ledger) {
+  const ids = new Set(ledger.map(r => r.id))
+  const sites = scan([root]).filter(s => !s.id.startsWith('test.'))
+  const rust = sites.filter(s => s.lang === 'rust').length
+  const withSite = new Set(sites.filter(s => ids.has(s.id)).map(s => s.id))
+  return { sites: sites.length, rust, ts: sites.length - rust, ids: withSite.size, of: ids.size }
+}
+
 // 64-bit FNV-1a of an id, as crates/rule hashes it.
 export function hash(id) {
   let h = 0xcbf29ce484222325n
@@ -201,6 +214,19 @@ function main() {
   const by = new Map()
   for (const s of sites) { if (!by.has(s.id)) by.set(s.id, []); by.get(s.id).push(s) }
   if (flags.has('--list')) for (const s of sites) console.log(`${show(s.file)}:${s.line} ${s.id}`)
+  if (flags.has('--fill')) {
+    if (given.length) { console.log('FAILED rule-scan: --fill reads the whole repo, so it takes no path'); process.exit(1) }
+    if (errors.length) { console.log('FAILED rule-scan: --fill writes nothing while the scan fails'); process.exit(1) }
+    const file = spec('ledger.json')
+    const recs = readJson(file)
+    const mine = new Map()
+    for (const s of sites) { const at = `${show(s.file)}:${s.line}`; if (!mine.has(s.id)) mine.set(s.id, []); mine.get(s.id).push(at) }
+    let n = 0
+    for (const r of recs) { r.sites = (mine.get(r.id) ?? []).sort(); if (r.sites.length) n++ }
+    fs.writeFileSync(file, '[\n' + recs.map(r => JSON.stringify(r)).join(',\n') + '\n]\n')
+    console.log(`ok rule-scan --fill: ${sites.length} sites written to ${n} records of ${file}`)
+    return
+  }
   const smeared = [...by].filter(([, v]) => v.length > 3).map(([id, v]) => `${id} (${v.length})`)
   const layers = {}
   for (const id of by.keys()) { const l = ids.get(id)?.layer ?? '?'; layers[l] = (layers[l] ?? 0) + 1 }
