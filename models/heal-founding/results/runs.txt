@@ -33,3 +33,20 @@ HealFind find-reach-13: violated (NotPast13, 12 states in the trace); 34602 gene
 HealFind find-move: pass; 622015 generated, 125053 distinct; 33 s
 HealFind find-reach-relearn: violated (NotRelearned, 7 states in the trace); 7595 generated, 2511 distinct; 2 s
 HealFound grow-crash: pass; 139100 generated, 41165 distinct; 14 s
+HealFound home-picks: pass; 1388665 generated, 188988 distinct; 141 s
+HealFound home-hint1: pass; 18517 generated, 6276 distinct; 5 s
+HealFound home-crash: pass; 168814 generated, 50213 distinct; 21 s
+HealFound home-small: pass; 299661 generated, 73344 distinct; 56 s
+HealFound home-join: pass; 413529 generated, 85728 distinct; 97 s
+HealFound home-hint: pass; 3211027 generated, 712536 distinct; 693 s
+HealFound home-spread: pass; 1192177 generated, 206912 distinct; 128 s
+HealFound home-big: pass; 2800212 generated, 550828 distinct; 388 s
+HealFound reach-home-done: violated (NotDone, 31 states in the trace); 289132 generated, 71469 distinct; 24 s
+HealFound reach-home-done-big: violated (NotDone, 23 states in the trace); 878829 generated, 207079 distinct; 31 s
+HealFound reach-home-spread: violated (NotSpread, 39 states in the trace); 1155839 generated, 199089 distinct; 94 s
+HealFound reach-home-picked: violated (NotPicked, 20 states in the trace); 83510 generated, 15957 distinct; 9 s
+HealFound reach-home-window: violated (NotWindowDown, 10 states in the trace); 1135 generated, 502 distinct; 1 s
+HealFound reach-home-retaken: violated (NotRetaken, 23 states in the trace); 109180 generated, 35776 distinct; 6 s
+HealFound reach-home-hint: violated (NotHintTaken, 32 states in the trace); 2957294 generated, 667453 distinct; 200 s
+HealFound reach-home-kept: violated (NotHomeKept, 10 states in the trace); 1874 generated, 646 distinct; 1 s
+HealFound reach-home-after: violated (NotHintAfter, 12 states in the trace); 4954 generated, 1499 distinct; 2 s
