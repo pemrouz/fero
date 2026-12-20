@@ -1,0 +1,30 @@
+# ./run.sh big at commit 4357e616, 2026-12-20: one TLC worker, -Xmx3g, on a 4-core box shared
+# with another model's runs and this model's mutant run, so the times are long.
+ok w: pass (want pass); 21786 generated, 7327 distinct; depth 33; 5 s
+ok cut: pass (want pass); 57756 generated, 17283 distinct; depth 42; 10 s
+ok crash: pass (want pass); 104142 generated, 27144 distinct; depth 38; 10 s
+ok iso: pass (want pass); 699274 generated, 172616 distinct; depth 40; 43 s
+ok asis-cut: violated (want violated); 9028 generated, 3585 distinct; depth 23; 4 s; fails: Invariant NoStuck
+ok asis-crash: violated (want violated); 103926 generated, 26380 distinct; depth 24; 9 s; fails: Invariant NoStuck
+ok asis-iso: violated (want violated); 143511 generated, 34783 distinct; depth 15; 12 s; fails: Invariant NoDeafLeader
+ok no-votewake: violated (want violated); 5825 generated, 2530 distinct; depth 23; 7 s; fails: Invariant NoStuck
+ok no-wakeholds: violated (want violated); 68653 generated, 21284 distinct; depth 29; 10 s; fails: Invariant NoStuck
+ok no-leaderwake: violated (want violated); 199752 generated, 45408 distinct; depth 15; 16 s; fails: Invariant NoDeafLeader
+ok no-quietzero: violated (want violated); 359933 generated, 89034 distinct; depth 21; 23 s; fails: Action property NoFalseElection
+ok tight-stand: violated (want violated); 8183 generated, 3393 distinct; depth 17; 4 s; fails: Action property NoFalseElection
+ok tight-calm: violated (want violated); 93346 generated, 24213 distinct; depth 30; 9 s; fails: Invariant NoStuck
+ok tight-deaf: violated (want violated); 142090 generated, 35185 distinct; depth 15; 11 s; fails: Invariant NoDeafLeader
+ok tight-head: violated (want violated); 74691 generated, 19504 distinct; depth 24; 9 s; fails: Invariant Elects
+ok plant: violated (want violated); 121423 generated, 30159 distinct; depth 14; 9 s; fails: Invariant NoDeafLeader
+ok reach-quiet: violated (want violated); 1849 generated, 696 distinct; depth 10; 3 s; fails: Invariant NotAllQuiet
+ok reach-wrote: violated (want violated); 4842 generated, 1681 distinct; depth 13; 4 s; fails: Invariant NotWroteAfterQuiet
+ok reach-detect: violated (want violated); 2701 generated, 1008 distinct; depth 9; 3 s; fails: Invariant NotDetected
+ok reach-catchup: violated (want violated); 39727 generated, 13581 distinct; depth 12; 7 s; fails: Invariant NotCaughtUp
+ok reach-asked: violated (want violated); 25009 generated, 8930 distinct; depth 11; 7 s; fails: Invariant NotAsked
+ok big-cutw: pass (want pass); 1450652 generated, 373643 distinct; depth 54; 79 s
+ok big-crashw: pass (want pass); 2500523 generated, 587737 distinct; depth 46; 140 s
+ok big-late: pass (want pass); 3984066 generated, 999150 distinct; depth 55; 233 s
+ok big-two: pass (want pass); 28082956 generated, 5381884 distinct; depth 60; 1298 s
+ok big-isow: pass (want pass); 21434681 generated, 4509933 distinct; depth 53; 1035 s
+ok no-sendwakes: violated (want violated); 1720236 generated, 401927 distinct; depth 25; 86 s; fails: Action property NoFalseElection
+ok quiet

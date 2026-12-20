@@ -159,7 +159,41 @@ No line is tagged `later`: no rule of the quiet groups waits for a later slice.
 
 ## The runs
 
-*(To come, after this reading's commit.)*
+`./run.sh big` at the reading's commit, 2026-12-20, every line `ok`, ending `ok quiet` (`results/runs.txt`). One TLC worker each, on a box of four cores shared with another model's runs and this model's mutant run, so the times are long *(measured)*. Each pass is *(checked)* on every reachable state of its bound.
+
+| Check | Must end | Ended | Distinct states | Depth | Time |
+|---|---|---|---|---|---|
+| `w` | pass | pass | 7,327 | 33 | 5 s |
+| `cut` | pass | pass | 17,283 | 42 | 10 s |
+| `crash` | pass | pass | 27,144 | 38 | 10 s |
+| `iso` | pass | pass | 172,616 | 40 | 43 s |
+| `big-cutw` | pass | pass | 373,643 | 54 | 79 s |
+| `big-crashw` | pass | pass | 587,737 | 46 | 140 s |
+| `big-late` | pass | pass | 999,150 | 55 | 233 s |
+| `big-two` | pass | pass | 5,381,884 | 60 | 1,298 s |
+| `big-isow` | pass | pass | 4,509,933 | 53 | 1,035 s |
+| `asis-cut` | violated | `NoStuck` | 3,585 | 23 | 4 s |
+| `asis-crash` | violated | `NoStuck` | 26,380 | 24 | 9 s |
+| `asis-iso` | violated | `NoDeafLeader` | 34,783 | 15 | 12 s |
+| `no-votewake` | violated | `NoStuck` | 2,530 | 23 | 7 s |
+| `no-wakeholds` | violated | `NoStuck` | 21,284 | 29 | 10 s |
+| `no-leaderwake` | violated | `NoDeafLeader` | 45,408 | 15 | 16 s |
+| `no-quietzero` | violated | `NoFalseElection` | 89,034 | 21 | 23 s |
+| `no-sendwakes` | violated | `NoFalseElection` | 401,927 | 25 | 86 s |
+| `tight-stand` | violated | `NoFalseElection` | 3,393 | 17 | 6 s |
+| `tight-calm` | violated | `NoStuck` | 24,213 | 30 | 9 s |
+| `tight-deaf` | violated | `NoDeafLeader` | 35,185 | 15 | 10 s |
+| `tight-head` | violated | `Elects` | 19,504 | 24 | 6 s |
+| `plant` | violated | `NoDeafLeader` | 30,159 | 14 | 8 s |
+| `reach-quiet` | violated | goal reached | 696 | 10 | 2 s |
+| `reach-wrote` | violated | goal reached | 1,681 | 13 | 3 s |
+| `reach-detect` | violated | goal reached | 1,008 | 9 | 1 s |
+| `reach-catchup` | violated | goal reached | 13,581 | 12 | 4 s |
+| `reach-asked` | violated | goal reached | 8,930 | 11 | 7 s |
+
+A violated run's distinct states are those found before TLC stopped. Every failing run's trace is in `results/traces/`.
+
+So: the fixed variant holds every property on all nine bounds, the largest over 5,381,884 states *(checked)*; the design as written fails on the three small fault bounds, and each fix is needed on some bound *(checked)*; each timing bound is tight *(checked)*; the plant goes red; every goal is reached *(checked)*.
 
 ## The mutants
 
@@ -167,11 +201,41 @@ No line is tagged `later`: no rule of the quiet groups waits for a later slice.
 
 ## What the model found
 
-*(To come with the runs: each finding below the reading's frame, with its trace.)*
+**The design as HEAL 2.9 writes it does not hold** *(checked)*. With no fix, one cut link, one crash or one machine cut off is enough to break it: `asis-cut` and `asis-crash` break `NoStuck`, `asis-iso` breaks `NoDeafLeader` (traces in `results/traces/`). Five findings, each with the fix the model carries and the run that shows it is needed (each `no-*` run has every other fix on). Every line of HEAL named below is in 2.9.
+
+**Finding 1: a copy that misses `QUIET` never settles** (`quiet-groups.3`, `.4`, `.7`; `raft-prevote-checkquorum.3`). Trace `asis-cut`: the leader goes quiet while the link to machine 3 is cut. Machine 3 still counts as live (its pings stopped less than `election.ms` ago) and holds the index, so `.2` allows it; but the `QUIET` frame to it is lost on the cut. The link comes back; `.7`'s log ends show machine 3 is not behind, so nothing wakes. Machine 3 is awake, gets no heartbeat, and stands every `2E` ticks. Each time, the two quiet copies refuse it: they heard their leader less than `election.ms` before they went quiet, and their counts no longer move, so they stay in Raft's lease for ever. The group never settles, with every machine and link up. `asis-crash` is the same through a restart: machine 3 crashes as the group goes quiet and boots awake (the quiet mark is not on disk), its log whole. *Fix (`votewake`, `no-votewake` red)*: a quiet copy that is asked for a pre-vote or a vote wakes (and a quiet leader so woken steps its made-up answers). CockroachDB's quiet ranges wake on any message (MECHANISMS). Suggested line for 2.9: "A quiet copy asked for a vote wakes the group before it answers."
+
+**Finding 2: a woken leader goes quiet again at once** (`quiet-groups.1`). Trace `no-wakeholds`: with fix 1 alone, the stand wakes the leader, but the leader's "no write for two ticks" is still true, so it goes quiet again in the same instant, before any heartbeat. Its new `QUIET` finds machine 3 a pre-candidate with no leader, which drops it (a `QUIET` counts only from the leader it follows). So machine 3 stands again, for ever. *Fix (`wakeholds`)*: any wake starts the two idle ticks again, so a woken leader sends at least two heartbeats first. Suggested words for `.1`: "none came for two ticks since the group last woke".
+
+**Finding 3: a leader cut off from everyone can go quiet and lead for ever** (`quiet-groups.2`; `raft-prevote-checkquorum.6`, `.7`). Trace `asis-iso`: machine 1, the leader, is cut off. Its first quorum check still passes on the answers it had before the cut. The other two elect machine 2. Machine 1's pings have now been silent for `election.ms`, so it hears no voter, and `.2` ("every live voter holds the index") is true of an empty set: it goes quiet. A quiet copy is not ticked, so its quorum check never runs again, and it leads at its old term for as long as the cut lasts. *Fix (`leaderwake`, `no-leaderwake` red)*: a leader goes quiet only while a majority's pings answer, and a quiet leader whose pings from a majority have been silent for `election.ms` wakes, so Raft's own check runs. With it, a cut-off leader steps down within `3E − 1` ticks, 5 at `E` = 2 (`tight-deaf`: 4 fails). A ticking leader takes at most `2E − 1` *(reasoned)*; the extra `E` is the wait for the pings to go silent. HEAL's premise that "during the quiet nothing was sent", so the heard marks are empty, is half right: the marks from before the quiet still count at the first check after a wake.
+
+**Finding 4: a follower can stand at once on waking** (2.9, "A follower must not stand at once"). Trace `no-quietzero`: HEAL reasons that a quiet follower's count does not move, so it cannot stand at once. But the count does not start at 0: it is wherever it was when the follower went quiet. A follower that missed heartbeats just before the quiet (a short cut, while its pings still counted it live) goes quiet with its count near its timeout. Woken by anything but the leader's frame (a write, a vote ask under fix 1), it reaches its timeout at the next tick, before the leader's first heartbeat reaches it, and stands with the leader up and every link up. *Fix (`quietzero`)*: a follower that takes `QUIET` starts its count again from 0. With the port's own calls: Node steps into the follower's Raft an empty heartbeat from the leader, at its term, with commit 0. Raft sets the count to 0 for any message from its leader, and commit 0 commits nothing *(reasoned; the port's `step` for a heartbeat sets `election_elapsed` to 0 and commits up to the message's commit only)*.
+
+**Finding 5: entries sent from a quiet group wake only the follower** (2.9, "Raft marks that voter active and, if it is behind, sends it entries"; `quiet-groups.3`). Trace `no-sendwakes` (on `big-crashw`'s world): a machine restarts while the group is quiet, its log whole. Raft's progress for it says it holds nothing, so the next made-up answer makes Raft send it entries. The follower takes them and wakes (any frame from its leader wakes it); but the leader stays quiet and sends nothing more, so the follower stands `2E` ticks later, with the leader and every link up. *Fix (`sendwakes`)*: a quiet group whose Raft sends entries wakes. Suggested words: "A quiet leader whose Raft has entries to send wakes the group."
+
+**With the five fixes, every property holds on every bound** (the runs above). The timings the fixed variant gives, at `E` = 2, each the least that holds and each one less failing *(checked)*: a stand comes at most `2E` = 4 ticks after the last fault (`StandCalm`; it is the stand that mends a missed `QUIET`, finding 1); two linked machines have a leader within 7 ticks (`HeadBound`); the group is settled 9 ticks after the last fault or write (`CalmCap`); a cut-off leader steps down within 5 (`DeafBound`).
+
+**The plant** (HEAL 7.1 item 3): Node stepping made-up answers from every voter, live or dead, turns `NoDeafLeader` red on `iso`'s world (trace `plant`): the cut-off leader passes every quorum check on answers no voter gave, and leads for ever. So the property bites on the very mistake 7.1 names.
+
+**Smaller points, for the page** *(reasoned)*:
+
+- **`.7` compares log ends by index only.** A follower whose log has a tail of the same length from an older term is not "behind" by it. The model cannot show this (a follower takes the leader's whole log), but a heard follower that diverged would be caught by Raft's own append, and one that is not heard is not sent to. Comparing the last entry's term too would close it.
+- **A quiet follower's commit index may lag the leader's** for as long as the group stays quiet: `QUIET` carries the index, but `.4` only checks that the follower holds an entry at it, not that the entry is the leader's, so committing up to it is not safe. Reads through the leader are not touched; a follower read would wake the group (`.5`). The model's settled state allows the lag.
+- **"Wakes the group" in `.6`** is read as: the follower wakes itself and sends the leader a wake. If the leader is gone, the follower's stand (with fix 1) wakes the others.
+- **A deposed leader's heartbeats.** An earlier draft of the model let a heartbeat sent by a leader that had since stepped down be taken at the new term; the big bound with a cut-off leader and a write showed it as a loop of forwards that never ends. That was the model's mistake, not the design's (a real heartbeat carries its term), and it was fixed before the reading.
 
 ## What it leaves out
 
-*(To come.)*
+*(reasoned)*
+
+- One group: HEAL's many groups share each pair's pings, and the model's pings are per pair already; groups do not otherwise touch in 2.9.
+- Three voters only; no learners, no membership change and no leadership transfer, so LAYERS' rule that a group with a transfer in flight does not go quiet is not checked.
+- Raft's exchanges as single steps, the whole log in each append, and no split votes (the list in "What is cut from Raft").
+- Read index: a read wakes a quiet group as a write does (`.5`), and the made-up answer carries no read context; neither is modelled beyond that.
+- `small-project-timers.1` (a smaller `election.ms`) and the 1.5 s bar: the model's time is in ticks with `E` = 2.
+- Disk timing: a crash keeps all of term, vote, log and commit; the journal's flush points are SHELL's.
+- Liveness under fairness: `NoStuck`, `Elects` and `NoDeafLeader` are bounded safety properties (a counter of ticks), not temporal ones.
+- The fixes are the model's; HEAL 2.9 must take them (or others) before G11's code.
 
 ## Running it
 

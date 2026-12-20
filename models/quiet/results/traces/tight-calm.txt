@@ -1,0 +1,1119 @@
+Error: Invariant NoStuck is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 0
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 2: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<1, 1, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 2>>, <<1, 3>>}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 1
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 1
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 3: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<1, 0, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 3>>}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 1
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 1
+/\ calm = 1
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 4: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<1, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 1
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 2
+/\ calm = 1
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 5: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 1, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 2>>, <<1, 3>>}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 2
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 6: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 3>>}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 2
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 1
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 7: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 2
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 2
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 8: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<TRUE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = { [s |-> 1, k |-> "quiet", d |-> 2, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 1, k |-> "quiet", d |-> 3, n |-> 1, t |-> 1, age |-> 0] }
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 2
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 3
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 0, 0>>
+/\ head = 0
+
+State 9: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<TRUE, TRUE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {[s |-> 1, k |-> "quiet", d |-> 3, n |-> 1, t |-> 1, age |-> 0]}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 2
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 4
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 0>>
+/\ head = 0
+
+State 10: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<1, 1, 1>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<TRUE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 0
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 5
+/\ calm = 8
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 11: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<FALSE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 6
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 12: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = { [s |-> 1, k |-> "ends", d |-> 2, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 1, k |-> "ends", d |-> 3, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 2, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 3, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0] }
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 7
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 13: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = { [s |-> 1, k |-> "ends", d |-> 3, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 2, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 3, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0] }
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 8
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 14: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = { [s |-> 2, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0],
+  [s |-> 3, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0] }
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 9
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 15: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {[s |-> 3, k |-> "ends", d |-> 1, n |-> 1, t |-> 1, age |-> 0]}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 10
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 16: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 11
+/\ calm = 0
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 17: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<1, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 1
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 1
+
+State 18: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<2, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 2
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 2
+
+State 19: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, TRUE, TRUE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<3, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"F", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 3
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 3
+
+State 20: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"P", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 1
+/\ calm = 3
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 3
+
+State 21: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<1, 1, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"P", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 4
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 4
+
+State 22: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<2, 2, 2>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"P", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 5
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 5
+
+State 23: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<0, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<0, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<3, 3, 3>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<1, 1, 1>>
+/\ cuts = 0
+/\ role = <<"P", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 6
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 6
+
+State 24: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<2, 0, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 0, 0>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<1, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 1
+/\ calm = 6
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 25: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<2, 2, 0>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 0>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 1, 1>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 2
+/\ calm = 6
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 26: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<2, 2, 2>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<0, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1, 2>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 1, 2>>
+/\ elapsed = <<0, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 3
+/\ calm = 6
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 27: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<2, 2, 2>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1, 2>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 1, 2>>
+/\ elapsed = <<1, 1, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 2>>, <<1, 3>>}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 7
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 28: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<2, 2, 2>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1, 2>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 2, 2>>
+/\ elapsed = <<1, 0, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 3>>}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 1
+/\ calm = 7
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 29: <Next line 620, col 6 to line 620, col 22 of module Quiet>
+/\ match = <<<<2, 2, 2>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{2, 3}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<1, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1, 2>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 2, 2>>
+/\ elapsed = <<1, 0, 0>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 2
+/\ calm = 7
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
+State 30: <Next line 619, col 6 to line 619, col 22 of module Quiet>
+/\ match = <<<<2, 2, 2>>, <<0, 0, 0>>, <<0, 0, 0>>>>
+/\ active = <<{}, {}, {}>>
+/\ isos = 0
+/\ lead = <<1, 1, 1>>
+/\ idle = <<2, 0, 0>>
+/\ link = ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE)
+/\ log = <<<<1, 2>>, <<1, 2>>, <<1, 2>>>>
+/\ writes = 0
+/\ pend = <<0, 0, 0>>
+/\ ping = ({1, 2} :> 0 @@ {1, 3} :> 0 @@ {2, 3} :> 0)
+/\ quiet = <<FALSE, FALSE, FALSE>>
+/\ commit = <<2, 2, 2>>
+/\ elapsed = <<0, 1, 1>>
+/\ msgs = {}
+/\ vote = <<1, 1, 1>>
+/\ hb = {<<1, 2>>, <<1, 3>>}
+/\ crashes = 1
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ still = 8
+/\ term = <<2, 2, 2>>
+/\ cuts = 0
+/\ role = <<"L", "F", "F">>
+/\ deaf = <<0, 0, 0>>
+/\ burst = 0
+/\ calm = 8
+/\ seen = [ allq |-> FALSE,
+  wrote |-> FALSE,
+  qcrash |-> FALSE,
+  detect |-> FALSE,
+  lagf |-> 0,
+  lagi |-> 0,
+  caught |-> FALSE,
+  asked |-> FALSE ]
+/\ qlead = <<0, 1, 1>>
+/\ head = 0
+
