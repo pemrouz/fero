@@ -264,12 +264,20 @@ impl FullConfig {
     /// parts and no row is cut, and its frame budget at 4 KiB, so each
     /// whole picture, its place 8 KB, goes in a frame of its own; and a
     /// 1 KB ring, about two batches, so a client away for longer takes a
-    /// picture again on its resume. It keeps
-    /// `flow`'s own queue cap: one just above two pictures held a whole for
-    /// ever (the page's 7.2 item 22). Its TypeScript clients churn; the Rust
-    /// driver's clients run here as on `base`.
-    pub const CHURN: FullConfig =
-        FullConfig { name: "churn", ring_cap: 1 << 10, part_cap: 24, frame_budget: 4 << 10, ..FullConfig::BASE };
+    /// picture again on its resume. Its queue cap is 12 KiB, above one
+    /// whole group's picture and below two, so a whole's second picture
+    /// waits for the first to be taken (the page's 2.10, "A picture across
+    /// steps", pick 9; before, a cap below two pictures held a whole for
+    /// ever, 7.2 item 22). Its TypeScript clients churn; the Rust driver's
+    /// clients run here as on `base`.
+    pub const CHURN: FullConfig = FullConfig {
+        name: "churn",
+        ring_cap: 1 << 10,
+        part_cap: 24,
+        queue_cap: 12 << 10,
+        frame_budget: 4 << 10,
+        ..FullConfig::BASE
+    };
 
     /// `still` (the recorder page 5.4, as built at R6): `base`'s three servers, one client, `orders`
     /// alone and no chaos at all, for the recorder's counted pins.
@@ -527,6 +535,10 @@ pub struct Counters {
     /// The most bytes any link's queue held in `flow`, over the lives
     /// that ended (CL5; the client's page 2.21, C9c's pick 9).
     pub flow_peak: u64,
+    /// The pictures that waited for their link's room at least once in
+    /// `flow`, over the lives that ended (the client's page 2.10, "A
+    /// picture across steps", pick 9).
+    pub flow_waited: u64,
     /// Under `Inside`, the disk's work (spec/SHELL.md 5.1, as built at
     /// H4c): flushes started, rows a crash lost, restores and read-backs
     /// answered.
@@ -672,6 +684,15 @@ impl FullWorld {
     pub fn flow_peak(&self) -> u64 {
         let up = self.servers.iter().filter_map(|s| s.node.as_ref()).map(|n| n.flow().counts().peak);
         up.fold(self.counters.flow_peak, u64::max)
+    }
+
+    /// The pictures that waited for their link's room at least once this
+    /// seed, over every life of every server, the lives still up among
+    /// them (the client's page 2.10, "A picture across steps", pick 9).
+    #[must_use]
+    pub fn flow_waited(&self) -> u64 {
+        let up = self.servers.iter().filter_map(|s| s.node.as_ref()).map(|n| n.flow().counts().waited);
+        up.fold(self.counters.flow_waited, u64::saturating_add)
     }
 
     /// `flow`'s ring cap in bytes, for the lives to come: a small one has
@@ -2553,6 +2574,7 @@ impl World for FullWorld {
         let s = &mut self.servers[ix(server)];
         if let Some(node) = &s.node {
             self.counters.flow_peak = self.counters.flow_peak.max(node.flow().counts().peak);
+            self.counters.flow_waited = self.counters.flow_waited.saturating_add(node.flow().counts().waited);
         }
         s.up = false;
         s.node = None;
