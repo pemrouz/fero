@@ -16,6 +16,8 @@
 #                                   (no-lock is read from the server pins' runs)
 #   sh perf/laptop/run.sh disk      a recorded look, alone, after part 2: the floors' three-writer
 #                                   flush ten times back to back, ten minutes' rest, once more
+#   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
+#                                   most bytes a Ready hands out, each value in turn, three rounds
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -278,6 +280,34 @@ disk() {
   log_stop disk
   rm -rf "$SP/disk-work"
   mark disk
+}
+
+# The dials' runs (5.5, "The dials: the picks"): perf/dials/judge.py's plan, each run a server pin
+# with its dial's value after the full idle check, then the judge's readings and verdict a dial.
+dials() {
+  d=$OUT/dials
+  mkdir -p "$d"
+  say "the dials: io's binaries built first, untimed"
+  cargo build -q --release -p io --bins
+  for dial in threads ready; do
+    # shellcheck disable=SC2046
+    set -- $(python3 -I "$ROOT/perf/dials/judge.py" plan "$dial")
+    while [ $# -ge 3 ]; do
+      round=$1 value=$2 pin=$3
+      shift 3
+      run=$dial-$value-$pin-$round
+      marked "dials.$run" && continue
+      if [ "$value" = code ]; then v=; else v="$dial=$value"; fi
+      rm -rf "$SP/pins-work"
+      timed "dials-$run" "$d/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$v" sh "$ROOT/perf/pins/run.sh" "$pin"
+      rm -rf "$SP/pins-work"
+      tail -n 1 "$d/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $d/$run.txt.part"
+      mv "$d/$run.txt.part" "$d/$run.txt"
+      mark "dials.$run"
+    done
+    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$d" > "$d/$dial.txt"
+    tail -n 1 "$d/$dial.txt" >&2
+  done
 }
 
 # P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
@@ -557,6 +587,7 @@ step() {
     rt1) pins rt1 1 ;;
     tls) pins tls ;;
     disk) disk ;;
+    dials) dials ;;
     *) die "no step $1" ;;
   esac
 }
@@ -586,12 +617,12 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk)
+  disk | dials)
     ready
     rm -f "$OUT/stopped"
     step env
-    step disk ;;
+    step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,22p' "$0"; exit 2 ;;
+  *) sed -n '2,24p' "$0"; exit 2 ;;
 esac
