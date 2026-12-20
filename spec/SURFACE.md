@@ -75,7 +75,7 @@ In the plan's order slice 4 starts after slice 3 ends. But most of it reads only
 |---|---|---|
 | the judge in full; credits; the log over a link (but a start by time, whose search wants group segments); reads (but `open.5`); writes; methods; config; the test world; the WebSocket listener and the browser; the debugger | app rules and the hold (the fold version's entry in every group's log, `fold-version.1`, and the watchdog's wait that sets the hold's clock); `open.5`'s stored key (the settings record); `past` (a kept snapshot, `past-reader.1`); `fero.drop` (the home log, the alter's way and the store); the memory guard's last step (the write gate, `meta-catalog.4`); `log-reader.4`'s search over segments | `subscribe.35`'s slot epochs; positions across a moved slot |
 
-So about three quarters of slice 4's steps could run beside slice 2, once the laptop's reading is green *(a guess, by step size)*. BUILD 3.7 also says a slice does not start until its `data` items are released: A7 and A13 wait on AD, but A1 to A6 would start before it. Both are the owner's (7.3 item 1).
+So about three quarters of slice 4's steps could run beside slice 2, once the laptop's reading is green *(a guess, by step size)*. BUILD 3.7 also says a slice does not start until its `data` items are released: A7 and A13 wait on AD, but A1 to A6 would start before it. *Answered 2026-12-20 (V5-66, 7.3 item 1): yes to both.*
 
 ### 1.4 What slice 4 leaves out, by name
 
@@ -278,7 +278,7 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 
 ## 6. Order of work
 
-**When code may start.** Pages, bytes on paper and the hold's model may start now. Code waits for the laptop's reading of PERF-08 and PERF-09's per-process half (BUILD 3.4). Then, in the plan's order, slice 4 follows slices 2 and 3; section 1.3 marks the steps that could run beside slice 2, if the owner says so (7.3 item 1).
+**When code may start.** Pages, bytes on paper and the hold's model may start now. Code waits for the laptop's reading of PERF-08 and PERF-09's per-process half (BUILD 3.4). Then, by the owner's answer (V5-66, 7.3 item 1), the steps that need only slice 1 (1.3) run beside slice 2, those that touch the kernel least first: AD, AV, A1, A5 and A12, then A2. A step that needs slice 2, slice 3 or one of `data` 5's items still waits for it.
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
@@ -332,7 +332,7 @@ About 29,000 lines in all *(a guess; BUILD 3.5 guessed 5 to 9 weeks)*. AV goes f
 
 ### 7.3 Owner points
 
-1. **Asked now: run parts of slice 4 beside slice 2.** About three quarters of slice 4 reads only slice 1's code (1.3). Once the laptop's reading is green, those steps could run beside the healing stage. Cost: two streams of work touch the kernel at once (the judge here, Node and the consensus there), so merges are more work; and A1 to A6 would start before `data` 5's pre-release, which BUILD 3.7 says a slice waits for. The total work is the same, sooner. The builder's lean: yes, starting with the steps that touch the kernel least (AD, A1, A5, A12, then A2). The plan's order (2, 3, then 4) is the owner's, so the owner chooses.
+1. **Run parts of slice 4 beside slice 2.** *Answered 2026-12-20 (V5-66): yes, as leaned below, AV joining the first steps.* About three quarters of slice 4 reads only slice 1's code (1.3). Once the laptop's reading is green, those steps could run beside the healing stage. Cost: two streams of work touch the kernel at once (the judge here, Node and the consensus there), so merges are more work; and A1 to A6 would start before `data` 5's pre-release, which BUILD 3.7 says a slice waits for. The total work is the same, sooner. The builder's lean: yes, starting with the steps that touch the kernel least (AD, A1, A5, A12, then A2). The plan's order (2, 3, then 4) is the owner's, so the owner chooses.
 2. **`fero.drop`'s words**: a handle of a dropped resource ends with codes that exist, `destroyed` and `ended`, with a hint that names the drop (2.13), as V5-64 asked. They are also the codes of a handle's own `destroy()`, so an app tells the two apart only by the hint. A name of its own, such as `dropped`, would be a new code users read. Told to the owner with this page; before A14.
 3. **The room's size rule's words** (2.1): "one batch", 1 MiB, refused `room-too-large`. Before A3.
 4. **What a test world does with a handler that reads the clock** (2.10): stand-ins for the whole process that count and name (the lean, which also gives a user's own test code the world's clock), refusing such a read, or no stand-ins and the debugger's repeat check alone. Users' tests meet each. Before A11.

@@ -711,3 +711,19 @@ Consequences:
 - `slices.json`: OPS-04's two halves are pins of slices 4 and 7. No record is added and no budget moves now: slice 7's rises when its rules are written.
 - spec/SYSTEM.md names slices 9 and 10 after the first build; spec/HOSTED.md is the host's checklist; NOTES 40 says where the platform now sits.
 - Slices 9 and 10 join `slices.json` with their budget cards. The first build is still slices 0 to 8.
+
+## V5-66 — Slice 4's steps that need only slice 1 may run beside slice 2 (2026-12-20; spec/SURFACE.md 7.3 item 1; the owner's answer, the recommended option)
+
+Context: slice 4's page, written early ([spec/SURFACE.md](../spec/SURFACE.md) 1.3), found that about three quarters of its steps read only slice 1's code. The plan's order puts slice 4 after slices 2 and 3, and BUILD 3.7 says a slice does not start until its `data` items are released. The page asked whether the steps that need only slice 1 may run beside slice 2.
+
+Decision:
+1. **Once the laptop's reading is green** (PERF-08 and PERF-09's per-process half, BUILD 3.4), slice 4's steps that need only slice 1 (spec/SURFACE.md 1.3 and 6) may be built beside slice 2. A step that needs slice 2 or slice 3 still waits for it.
+2. **Before `data` 5's pre-release**, a step that needs none of its items may start. A step that needs one (A7 and A13, and the diff entry's half of AV) still waits for it. BUILD 3.7's wait is set aside for the other steps only.
+3. The steps that touch the kernel least go first, as the page leaned: AD, AV, A1, A5 and A12, then A2.
+
+REJECTED: B, the plan's order kept (slice 4's code after slices 2 and 3).
+
+Consequences:
+- Two streams of work touch the kernel at once, slice 2's Node and consensus and slice 4's judge; each lane names its tip before a merge into `v5`, and merges are written by hand.
+- Slice 4 still closes at its last step, A17, after slices 2 and 3, with every earlier pin run again. No rule, budget, bar or byte shape moves.
+- BUILD 3.4's kill line still holds: a laptop miss of PERF-08 or PERF-09 per process stops both.
