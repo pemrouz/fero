@@ -29,9 +29,9 @@
   "name": "one write",
   "adds": "One write through every layer: a resource founded with two groups on three servers, a commit on disk at a majority, a fold on every copy, a live link over both groups, and a deriver that writes exactly once per record. On servers it is V5-42's form: the rows held as bytes in the kernel's row store, the built-in checks judged in Rust as each write arrives, one method run in JavaScript, each write its handler makes going down as an ordinary write judged in Rust with only the guard it carries and its answer sent once those writes commit (the method's whole form, V5-43 item 3), and the main thread woken once a take, telling data only what a listener needs.",
   "rules": {
-   "records": 283,
-   "low": 279,
-   "high": 323
+   "records": 278,
+   "low": 275,
+   "high": 317
   },
   "models": [
    "P1's proof on every change",
@@ -74,9 +74,9 @@
   "name": "groups that heal",
   "adds": "Membership changes, learners, snapshots and leader transfer in use (their Raft rules are on from slice 1, with the port), healing, the hand-back, growth from one voter, a clean stop, the watchdog, the soft directory, founding with a candidate id, local snapshots and log trimming, repair from a peer, the operator's recover command, health in full, and the read-again item that bounds a stalled main thread's notices (row-store.8).",
   "rules": {
-   "records": 137,
-   "low": 135,
-   "high": 182
+   "records": 142,
+   "low": 139,
+   "high": 188
   },
   "models": [
    "E-51",

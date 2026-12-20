@@ -51,7 +51,7 @@ Slice 2 is "groups that look after themselves" (BUILD 3.5; [slices.json](slices.
 
 ### 1.1 What slice 2 adds, by mechanism
 
-The ledger holds 137 slice-2 records; card 0003's question 1 would bring five more from slice 1 *(counted, 2026-12-20)*. By mechanism, with the section that designs each:
+The ledger holds 142 slice-2 records, five of them moved from slice 1 by V5-62 (card 0003's question 1) *(counted, 2026-12-20)*. By mechanism, with the section that designs each:
 
 | Mechanism | Records | Layer | Section |
 |---|---|---|---|
@@ -63,7 +63,7 @@ The ledger holds 137 slice-2 records; card 0003's question 1 would bring five mo
 | A clean stop, a drain and a leave | `clean-stop.1` to `.7`; `open.7` | L1, L4 | 2.7 |
 | The watchdog | `watchdog.1` to `.4`; `error-shape.4` | L1, L4 | 2.8 |
 | Quiet groups and idle cost | `quiet-groups.1` to `.7`; `raft-prevote-checkquorum.7`; `small-project-timers.1` | L1 | 2.9 |
-| Snapshots, group segments and the trim | `row-store.5`; `judging-state.1`; `journal.10`; `tier.8`, `.10`; `input-recorder.4`; `healing-self.18`; `bulk-rate-cap.1`; `subscribe.8`, `.9`, `.21`, `.22`; and by card 0003, `raft-snapshot.1`, `.4`, `.5`, `.8`, `journal.9` | L0 to L3 | 2.10 |
+| Snapshots, group segments and the trim | `row-store.5`; `judging-state.1`; `journal.10`; `tier.8`, `.10`; `input-recorder.4`; `healing-self.18`; `bulk-rate-cap.1`; `subscribe.8`, `.9`, `.21`, `.22`; and by V5-62, `raft-snapshot.1`, `.4`, `.5`, `.8`, `journal.9` | L0 to L3 | 2.10 |
 | The disk's reserve and a full disk | `journal.13` to `.15`, `.19` | L0 | 2.11 |
 | A bad batch, and repair from a peer | `disk-incarnation.1`; `par-repair.1` to `.6` | L0 | 2.12 |
 | The soft directory, and finding a resource | `soft-directory.1` to `.13` | L1 | 2.13 |
@@ -73,7 +73,7 @@ The ledger holds 137 slice-2 records; card 0003's question 1 would bring five mo
 
 Health in full (OPS-02) has no record of its own: every mechanism above says what health shows for it (2.17).
 
-Of the 137, 84 are known by a model, 51 are reasoned, one is measured and one is v4's code *(counted: the ledger's `known`)*. Slice 2's budget is 132, 138 with headroom; with card 0003's A it is 137, 143 with headroom, and it would hold 142. So slice 2 starts one record under its cap. This page finds one rule it needs from a later slice, `slot-move.22`, which would take that place (7.3 item 5); any other is a card too.
+Of the 137 that were slice 2's before V5-62, 84 are known by a model, 51 are reasoned, one is measured and one is v4's code; of the five V5-62 moved, four are known by the Raft paper's text and one is reasoned *(counted: the ledger's `known`)*. Slice 2's budget was 132, 138 with headroom; since V5-62 it is 137, 143 with headroom, and it holds 142. So slice 2 starts one record under its cap. This page finds one rule it needs from a later slice, `slot-move.22`, which would take that place (7.3 item 5); any other is a card too.
 
 ### 1.2 Crates and files
 
@@ -267,7 +267,7 @@ If either needs a change in the port after all, it is an owner point, since the 
 
 **Why now.** Slice 1 keeps every row of the journal for ever (SHAPES question 3), and a copy that restarts replays all of it. Slice 2 adds a new copy that must catch up from far behind (2.5), so it needs snapshots, and the journal must stop growing.
 
-**Group segments** (`journal.9`, by card 0003). `io`'s group segment writer copies each group's own journal rows, out of rows a flush has covered, into that group's own files, with an index by entry, and flushes them (`groupseg.rs`). It copies every row of the group as it is: its entries, its cut rows (the log from an index on is replaced) and its hard state rows (term, vote and commit) *(checked: crates/kernel/src/consensus/mod.rs, `RowBody`)*. Each new group segment starts with the group's newest hard state as of its first row, as etcd's log writes its state at the head of each new file, so a segment never needs an older one for its term and vote. Replaying a group's segments in order is then the same as replaying its rows in the journal. The journal is cut short only once the group segments that cover the cut part are flushed (`journal.10`), and only past the recorder's window (`input-recorder.4`). So the journal holds only the recent rows of every group, a quiet group never holds the journal back, no row a group needs at boot goes with the journal's cut, and a reader below the ring reads a group's segments, as Node's read-backs do now from the journal (SHELL 2.6).
+**Group segments** (`journal.9`, slice 2's since V5-62). `io`'s group segment writer copies each group's own journal rows, out of rows a flush has covered, into that group's own files, with an index by entry, and flushes them (`groupseg.rs`). It copies every row of the group as it is: its entries, its cut rows (the log from an index on is replaced) and its hard state rows (term, vote and commit) *(checked: crates/kernel/src/consensus/mod.rs, `RowBody`)*. Each new group segment starts with the group's newest hard state as of its first row, as etcd's log writes its state at the head of each new file, so a segment never needs an older one for its term and vote. Replaying a group's segments in order is then the same as replaying its rows in the journal. The journal is cut short only once the group segments that cover the cut part are flushed (`journal.10`), and only past the recorder's window (`input-recorder.4`). So the journal holds only the recent rows of every group, a quiet group never holds the journal back, no row a group needs at boot goes with the journal's cut, and a reader below the ring reads a group's segments, as Node's read-backs do now from the journal (SHELL 2.6).
 
 **A snapshot is cut** at an index the copy has applied (`raft-snapshot.1`), from the kernel's row store, as key, version and bytes under a format id, never through `data` (`row-store.5`), with the group's judging state beside the rows: slot sequences, the stream tables (high marks, kept answers and floors), the fence table, caller keys and the last writer time (`judging-state.1`). The kernel walks the rows as of a cut at that index (ROWSTORE part 3), a bounded number of rows a step, and hands each piece out as an effect, the judging state cut at the same step as the rows; each piece goes into the tape's digest as an effect does. `io`'s snapshot thread writes the pieces to a `part-` file, flushes it, renames it, flushes the folder, and tells the kernel, an input on the tape. ROWSTORE part 3 has the journal thread read the cut; this page keeps every read of the row store on the kernel thread (pick 8), an edit to ROWSTORE (7.4). **When.** A copy cuts a snapshot when its group's log since the last one passes a size (a dial, 64 MiB *(a guess)*), or when its group holds the journal back past a size, or when a learner needs one.
 
@@ -438,7 +438,7 @@ The full-stack world (slice 1's `sim` and `world/`) is where slice 2 is checked 
 
 ### 5.2 Models
 
-Before any slice-2 model's result, card 0003's question 5 says how DEV-03 counts. Each model's reading (bounds, mutants, the count) is written before its run. Owed by slices.json and BUILD 3.5:
+DEV-03 counts the design record's way for slice 2's models (V5-62, card 0003's question 5): each guard and update dropped alone to find which are rules, those rules' mutants made by a script, an equivalent set aside only by a mechanical check, and a rule the slice's frame never reaches counted later; each model's reading, with those lists, is written before its mutants run. The script, with a self test, is built once before the first model's result. Owed by slices.json and BUILD 3.5:
 1. **E-51, E-52 and E-59 as monitors on real code**: the world's `directory`, `voters`, `promote-now` and `record` monitors carry their properties (5.1).
 2. **GROUPS 4.2 models 1 to 3**: models/founding already holds them at 90 % of its planted mistakes (slice 0) *(checked: slices.json, slice 2's models)*; slice 2 runs it again on the design as this page builds it, with the store's create and the candidate.
 3. **Founding with the directory**: E-51 took founding as one atomic step and modelled no dials or hints; this model takes LAYERS 8.2 step 9 with the directory, the dials and the hints.
@@ -478,8 +478,8 @@ The twelve gates of the project's instructions run as before, on every change. S
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
-| G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | card 0003 |
-| GM | The models of 5.2, each with its reading written first | each model's reading | models | card 0003 q5; TLC on the box |
+| G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | card 0003's questions 2 and 4 |
+| GM | The mutant script and its self test; the models of 5.2, each with its reading written first | each model's reading | models | TLC on the box |
 | G1 | The world's frame: machines as a changing set; the new configurations and monitors written, each red on its plant | the monitors' plants red; every slice-1 configuration still green | 1,500 | G0; the laptop |
 | G2 | Snapshots, group segments and the trim (2.10), local only: the cut, the file, the load at boot, the install row, the trim, the journal's cut, the hard links forward with the paused holder's rows | the snapshot and segment tables under the power-cut sweep; `trim`'s local half; `snapshot-equal`, `trim-safe`, `boot-same` | 2,500 | G1 |
 | G3 | The reserve and a full disk (2.11) | the reserve's table | 500 | G2 |
@@ -508,7 +508,7 @@ About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3
 2. **A snapshot cut could stall the kernel thread.** It is cut in bounded pieces a step (pick 8), with a counted pin on rows a step; the kernel's step at the 99th percentile while a snapshot is cut is recorded beside slice 1's (PERF-08's split).
 3. **Heartbeat answers that Node makes** for quiet groups (2.9) use the port as it is, but they are answers no follower sent. The `quiet` configuration plants a leader that keeps a dead voter active this way, and model 8 checks failure detection with them, before G11's code. If they are not enough, a change in the port goes to the owner first (7.3 item 6).
 4. **Ids move.** Founding through the store gives each resource a random id, so every trace hash and seed line moves once, at G5. Slice 1's dirs (no user holds one) are refused `dir-version` by a slice-2 build *(reasoned; no release has shipped)*.
-5. **Budget.** With card 0003's first answer, slice 2 holds 142 of its cap of 143 (1.1), and 7.3 item 5 would take the last place. A further rule this page finds it needs is a card.
+5. **Budget.** Since V5-62, slice 2 holds 142 of its cap of 143 (1.1), and 7.3 item 5 would take the last place. A further rule this page finds it needs is a card.
 6. **Byte fields after slice 1 fixes SHAPES.** The incarnation in every Raft verb (3.3) and the member change's place (3.3) touch fields marked fixed. G0 checks each against SHAPES 0's open list; any that is fixed is a card before G0 ends.
 
 ### 7.2 Open points (the builder's; each says when it closes)
@@ -524,7 +524,7 @@ About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3
 ### 7.3 Owner points
 
 Each goes to the owner at the step that needs it, in plain words, not before:
-1. **Card 0003's five questions** (asked; before slice 2's code). Already open from slice 1 too: SHELL 7.3 item 14, the paused holder, whose list this page extends to the store's create (2.3).
+1. **Card 0003's questions 2 to 4** (asked; questions 1 and 5 are answered, V5-62). Already open from slice 1 too: SHELL 7.3 item 14, the paused holder, whose list this page extends to the store's create (2.3).
 2. **The recover command's surface** (2.15): `server.recover(name, group, { list })` in slice 2, and what its listing says. Users read it. Before G14.
 3. **The hint call** (2.6): `server.hint(...)`, its name and its shape. Users, and the platform, call it. Before G8.
 4. **What a code hash covers** (2.14): which files make the bundle a roll compares. Users meet it when a roll is refused. Before G10.

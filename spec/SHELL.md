@@ -282,7 +282,7 @@ Found while building, each the builder's:
 
 **Reads go to a reader thread of their own**, the journal reader, never to the journal thread, so a read never holds up a flush round. It reads only rows below the durable mark, through its own read handles, so it never meets a torn row. It serves `flow`'s log reads for a reader below its ring (tape kind 21, as in 1a), Raft's read-backs for a voter below the memory floor (pick 11, kind 21's new form 4, 2.6 and 3.3), and boot (2.5). For each segment it keeps each group's first and last index: built at boot for the segments read then, and handed to it by the journal thread for each segment it closes, so a read opens one segment and scans it *(reasoned: a map of every entry would grow by about 16 bytes an entry)*.
 
-**`journal.9`** (group segments and their indexes) has no code in slice 1: slice 1 writes no group segments. It stays a slice-1 rule with no site until slice 2 (7.3).
+**`journal.9`** (group segments and their indexes) has no code in slice 1: slice 1 writes no group segments. Since V5-62 it is a slice-2 rule (7.3 item 4).
 
 ### 2.4 The dir and its lock
 
@@ -1401,7 +1401,7 @@ Card 0017's four questions, before code (2026-12-16), *answered 2026-12-17: A on
 1. **A hand-in's reason with no `ANSWER` field** (server/DESIGN.md 7.2): a shape a user reads, settled before SHAPES is fixed at slice 1's end. **Answered 2026-12-20 (V5-61, question 1, A): kept as built, a text, else an empty text.**
 2. **RT1's bar** (RECORDER 7.3): A, no bar of its own (the recorder's lean), or B.
 3. **PK1 and PK2**, accepted for 1a and owed by 1b's end (V5-47, V5-48). Step HK makes their cuts; a miss at H12 goes to the owner.
-4. **`journal.9` and `raft-snapshot.1`, `.4`, `.5`, `.8`** are slice-1 rules with no code in slice 1 (no group segments, no snapshots). Card 0003's question on moving the snapshot ids is due before slice 2; `journal.9` joins it.
+4. **`journal.9` and `raft-snapshot.1`, `.4`, `.5`, `.8`** are slice-1 rules with no code in slice 1 (no group segments, no snapshots). Card 0003's question on moving the snapshot ids is due before slice 2; `journal.9` joins it. *Answered 2026-12-20* (V5-62, card 0003's question 1, A): all five moved to slice 2 with 5 of slice 1's budget; slice 2's page, [HEAL.md](HEAL.md) 2.10, builds them.
 5. **The kernel pauses past the set size of notices** **Answered 2026-12-20 (V5-61, question 3, A): the one allowed stand-in, kept as a page line (2.8, "The notices' wait"; ROWSTORE part 5), not a ledger record, until `row-store.8` in slice 2.** until `row-store.8` (slice 2): it holds the group's applies and pauses the ask inbox, with no block (2.8), a stand-in by NOTES 55. BUILD 3.2 wants none at a slice's end, and NOTES's open question 2 asks whether such a stand-in is a ledger record.
 6. **The bound on calls at once** (crates/kernel/DESIGN.md 7.3 item 17), asked with 1b's round of cuts, at step HK.
 7. **P7 on three separate disks** stays owed before release (V5-47); NOTES 48's "closes by 1b" (the wake's dial and PERF-08's split) moves with it.

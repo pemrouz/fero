@@ -661,3 +661,19 @@ Consequences:
 - Rule texts change in the ledger for `links.8`, `dir-lease.16`, `dir-lease.17`, `subscribe.14`, `subscribe.16`, `fold-all.6` and `write-surface.3`, each written on its page first. No budget moves: no record is added.
 - Code: `config` for a start that fails on the system; exit status 1 for named stops; `sessionMs` out of the client; the stream table's start keyed (PK1 and PK2 read again); the call list's cut and its counted pin; the map's counts.
 - Bars: the client sites' 39 stays and is owed; RC1's third bar's text changes, no number loosens.
+
+## V5-62 — Before slice 2: five rules move to slice 2 with their budget, and DEV-03 counts the design record's way (2026-12-20; card 0003, questions 1 and 5; the owner's answer, option A on each)
+
+Context: card 0003 was refreshed on 2026-12-20 with five questions due before slice 2. Question 1: four snapshot rules (`raft-snapshot.1`, `.4`, `.5`, `.8`) and `journal.9` are counted in slice 1, have no code there, and are first used by slice 2's local snapshots and log trimming. Question 5: how DEV-03's 85 % counts for slice 2's models, which V5-45 item 6 sent to its own card before the next model's result. The owner answered these two; questions 2 to 4 (SC-13's two clauses, TEST-07 across groups, projects per machine) stay open on the card.
+
+Decision:
+1. **The five rules move to slice 2, and 5 of slice 1's budget with them** (question 1, A). Slice 1's budget goes from 270 to 265 and slice 2's from 132 to 137. The layers and the whole do not move (838). Slice 1 holds 278 of its cap of 278, and slice 2 142 of its cap of 143.
+2. **DEV-03 counts the design record's way for slice 2's models, fixed before each run** (question 5, A). For each model: each guard and update is dropped alone, and it is a rule only if the checker then finds a counterexample (DEV-10 (c)); the mutants of those rules are made by a script from the model's text (DEV-10 (d)); a mutant is set aside only when a mechanical check shows it equivalent, the same reachable states and steps as the model's at the run's bounds, and is listed with its check; a rule the slice's frame never reaches is counted at the slice that makes it live, and listed. A reading with these lists is written before the mutants run. The models before slice 2 keep their record.
+
+REJECTED: question 1, B (build a minimal local snapshot, the trim and group segments before slice 1 closes); question 5, B (the hand list, as the models before) and C (DEV-10 (d)'s letter on the whole model, every line mutated and every mutant counted).
+
+Consequences:
+- budget.json: slice 1 265, slice 2 137, accepted by card 0003. The five ledger records move to slice 2, their decision V5-62; slices.json's counts follow (slice 1 278, slice 2 142).
+- Slice 2 starts one record under its cap: a rule its page finds it needs from a later slice, or a new one, is a card (spec/HEAL.md 7.3).
+- The mutant script, with a self test, is built once before the first slice-2 model's result; each model's page carries its reading before its run. V5-45 item 6 is answered.
+- Questions 2 to 4 of card 0003 are recorded when the owner answers them.
