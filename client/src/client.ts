@@ -353,6 +353,12 @@ export class Client {
     }
   }
 
+  /** The leader of `a`'s group as `res`'s routes hold it now, or null. */
+  #heldLeader(res: Resource | undefined, a: Attempt): string | null {
+    const routes = res?.routes
+    return routes === undefined || routes === null || a.slot === null ? null : routes.leader(routes.groupOf(a.slot))
+  }
+
   /** Off the line, while a copy waits out `NOT_NOW_MS`: each group's leader as `res`'s routes hold it. */
   #leaders(res: Resource): Map<number, string | null> | null {
     const routes = res.routes
@@ -1075,6 +1081,9 @@ export class Client {
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     link.asks.delete(ans.ask)
     const res = this.#resources.get(a.resource)
+    // The leader this copy's group had before the answer's check is learned: a copy refused not
+    // now with a check that names another goes at once (2.4), as the copies already waiting do.
+    const held = this.#heldLeader(res, a)
     if (ans.check !== null && res !== undefined) {
       this.#learn(res, ans.check)
       link.known.add(res.name)
@@ -1112,7 +1121,9 @@ export class Client {
       case RETRY: case NO_LEADER:
         if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
           a.clear = true
-          this.#again(a, ans.retryAfter ?? 0, true)
+          const now = group === null || res?.routes == null ? null : res.routes.leader(group)
+          const learned = ans.check !== null && this.#line === null && now !== null && now !== held
+          this.#again(a, ans.retryAfter ?? 0, !learned)
           return
         }
         break

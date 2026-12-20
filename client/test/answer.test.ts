@@ -283,6 +283,24 @@ test('off the line, a new leader of the copy\'s group ends its wait at once: a c
   }
 })
 
+test('off the line, a copy refused not now with a check that names a new leader of its group goes at once (2.4)', async () => {
+  const { s, f } = await manual()
+  f.set([keyIn(0)], 1)
+  await settle()
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  s.tick(10)
+  // Group 0 has no leader known: the next write goes to b on a new link, with the check, and is refused no-leader there.
+  s.check = layout(2, 1)
+  f.set([keyIn(0, 1)], 2)
+  await settle()
+  const b = s.last()
+  assert.deepEqual([b.address, b.ask.check !== null], ['b', true])
+  const n = s.got.length
+  await answer(s, b, { code: 140, retryAfter: 0 })
+  const again = s.got.slice(n).filter((g) => slotOfAsk(g.ask) === slotOfAsk(b.ask))
+  assert.deepEqual(again.map((g) => [g.ask.copy, g.address]), [[1, 'c']], 'the refused copy went at once, to the leader its check named')
+})
+
 test('off the line, a waiting copy of group 1 goes at once when group 1\'s leader changes, and not when group 0\'s does (2.4)', async () => {
   const { s, f } = await manual()
   f.set([keyIn(1)], 1)
