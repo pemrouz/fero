@@ -23,7 +23,8 @@
 //       A client write is held to the trace's own count (each `ok` line of its history must be
 //       followed); an own write has no such count in a kept trace, so it is held to the runner's
 //       count only by the test, in process (RECORDER 2.10, "Changed after review").
-//       Ends `ok view: <n> traces, <w> writes`, else `FAIL view <trace>: <text>`.
+//       Ends `ok view: <n> traces, <w> writes`, with `, <k> sealed on a lost tape end` when a real
+//       run's write passed by spec/DEBUGGER.md 4's rule 1, else `FAIL view <trace>: <text>`.
 //   node world/view.ts --real <folder> [--write <k>/<E>/<link>:<n> | --write s<k>:<n>] [--html <file>]
 //   node world/view.ts --check --real <folder>...
 //       The same on a real run's dirs (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs"), made
@@ -781,8 +782,66 @@ export const page = (lines: readonly string[]): string => {
   return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(lines[0] ?? 'view')}</title>\n<style>body{font:14px monospace;margin:2em}pre{white-space:pre}</style></head>\n<body><pre>\n${lines.map(esc).join('\n')}\n</pre></body></html>\n`
 }
 
+/** A batch's term, from its bytes as the trace keys them. */
+export const termOf = (key: string): number => Number(readBatch(new Uint8Array(Buffer.from(key, 'base64'))).head.term)
+
+/** For each group and term, the lives that sealed a batch of it (spec/DEBUGGER.md 4, rule 1). */
+const sealers = new WeakMap<Trace, Map<string, Set<string>>>()
+export const sealersOf = (tr: Trace): Map<string, Set<string>> => {
+  let m = sealers.get(tr)
+  if (m !== undefined) return m
+  m = new Map()
+  for (const bs of tr.seals.values()) {
+    for (const b of bs) {
+      const gt = `${b.group}/${termOf(b.key)}`
+      if (!m.has(gt)) m.set(gt, new Set())
+      m.get(gt)?.add(`${b.s}/${b.l}`)
+    }
+  }
+  sealers.set(tr, m)
+  return m
+}
+
+/** For each life and group, the highest index at which a batch it sealed was committed. */
+const tops = new WeakMap<Trace, Map<string, number>>()
+const topsOf = (tr: Trace): Map<string, number> => {
+  let m = tops.get(tr)
+  if (m !== undefined) return m
+  const at = new Map<string, number>()
+  for (const bs of tr.applies.values()) for (const b of bs) at.set(`${b.group}|${b.key}`, Math.max(b.index, at.get(`${b.group}|${b.key}`) ?? -1))
+  m = new Map()
+  for (const bs of tr.seals.values()) {
+    for (const b of bs) {
+      const i = at.get(`${b.group}|${b.key}`)
+      const k = `${b.s}/${b.l}/${b.group}`
+      if (i !== undefined && i > (m.get(k) ?? -1)) m.set(k, i)
+    }
+  }
+  tops.set(tr, m)
+  return m
+}
+
+/** A committed write's seal lost with the end of its term's leader's tape (spec/DEBUGGER.md 4, rule 1). */
+export interface SealLost { readonly s: number, readonly l: number, readonly group: string, readonly term: number }
+
+/**
+ * Rule 1: no tape holds the committed batch's seal; one life sealed another batch of its group in
+ * its term, so led it; and that life's tape holds no seal of the group committed at a later index,
+ * since a leader seals in index order. Else null.
+ */
+export const sealLost = (tr: Trace, path: Path): SealLost | null => {
+  const p = path.placed[0]
+  if (p === undefined || path.seals.some((b) => b.key === p.key)) return null
+  const term = termOf(p.key)
+  const led = [...(sealersOf(tr).get(`${p.group}/${term}`) ?? [])]
+  if (led.length !== 1) return null
+  const [s, l] = (led[0] as string).split('/').map(Number) as [number, number]
+  if ((topsOf(tr).get(`${s}/${l}/${p.group}`) ?? -1) > p.index) return null
+  return { s, l, group: p.group, term }
+}
+
 /** What TEST-08's check counts over a trace, so it cannot pass by reading nothing. */
-export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number }
+export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number, lost: number }
 
 /**
  * TEST-08's check on one write answered `done` (2.10, as built at R7): its input, its sealed
@@ -797,10 +856,14 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (latest === null) return red('its input: no copy arrived')
   const latestCopies = path.arrivals.filter((a) => a.via !== 'member' && a.copy === latest.copy)
   if (latestCopies.length !== 1) return red(`its input: its latest copy, ${latest.copy}, arrived ${latestCopies.length} times`)
-  if (path.seals.length === 0) return red('its ask: no batch proposed holds it')
+  // On a real run, a seal a hard kill's lost buffer held passes by rule 1 alone (spec/DEBUGGER.md 4).
+  const lost = tr.real ? sealLost(tr, path) : null
+  if (path.seals.length === 0 && lost === null) return red('its ask: no batch proposed holds it')
   if (p === undefined) return red('its record: none committed')
   const committed = path.seals.filter((b) => b.key === p.key)
-  if (committed.length !== 1) return red(`its ask: ${committed.length} of its sealed batches are the one committed`)
+  if (lost === null && committed.length !== 1) return red(`its ask: ${committed.length} of its sealed batches are the one committed`)
+  if (lost !== null && path.appended !== null) return red(`on the leader's disk: an appended fact on server ${path.appended.s} life ${path.appended.l}, but no seal on any tape`)
+  if (lost !== null && path.applies.some((x) => x.s === lost.s && x.l === lost.l)) return red(`its record: applied on server ${lost.s} life ${lost.l}, whose tape lost its seal`)
   if (path.placed.length !== 1) return red(`its record: ${path.placed.length} committed, at ${path.placed.map(pos).join(', ')}`)
   if (path.applies.some((b) => b.key !== p.key)) return red(`its record: index ${p.index} of group ${p.group} holds other bytes on another copy`)
   const off = path.carried.find((c) => c.seq !== p.seq || c.epoch !== p.epoch)
@@ -815,16 +878,17 @@ export const check = (tr: Trace, path: Path): string | null => {
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))
   const firstArrival = path.arrivals[0] as Arrival
-  const seal = committed[0] as Batch
+  // With its seal lost, the hops that follow the seal on the lost tape are not checked against it.
+  const seal = committed[0]
   const firstApplies = new Map<number, Batch>()
   for (const x of path.applies) if (!firstApplies.has(x.s)) firstApplies.set(x.s, x)
   const checks: (string | null)[] = [
     tr.real ? null : order('the call before its first arrival', w.invoked, firstArrival.t),
-    path.arrivals.some((a) => a.s === seal.s && a.l === seal.l && a.n <= seal.n) ? null : red(`out of time order: no copy arrived on server ${seal.s} life ${seal.l} before its seal`),
-    path.appended === null ? red('on the leader\'s disk: no appended fact for its index on the sealing server') : before('its seal before the leader\'s appended', seal, path.appended),
-    ...[...firstApplies.values()].map((x) => before(`its seal before server ${x.s}'s apply`, seal, x)),
+    seal === undefined ? null : path.arrivals.some((a) => a.s === seal.s && a.l === seal.l && a.n <= seal.n) ? null : red(`out of time order: no copy arrived on server ${seal.s} life ${seal.l} before its seal`),
+    seal === undefined ? null : path.appended === null ? red('on the leader\'s disk: no appended fact for its index on the sealing server') : before('its seal before the leader\'s appended', seal, path.appended),
+    ...(seal === undefined ? [] : [...firstApplies.values()].map((x) => before(`its seal before server ${x.s}'s apply`, seal, x))),
     before('its latest copy before its answer', latest, answer),
-    before('its seal before its answer', seal, answer),
+    seal === undefined ? null : before('its seal before its answer', seal, answer),
     w.told === null ? null : order('its answer before its history line', answer.t, w.told.at),
     ...path.carried.map((c) => (path.applies.some((x) => x.s === c.s && x.l === c.l && x.n <= c.n) ? null : red(`out of time order: a DELTA on server ${c.s} life ${c.l} before that life applied it`))),
     ...path.second.map((x) => (x.hit === null || x.callback === null ? null : order(`${x.who}'s ${x.picture ? 'picture' : 'DELTA'} before its callback`, x.hit.t, x.callback.at))),
@@ -837,7 +901,7 @@ export const isDone = (tr: Trace, path: Path): boolean => (path.w.process === nu
 
 /** TEST-08's check over one trace: the first red, and the counts. */
 export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } => {
-  const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0 }
+  const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0 }
   if (!tr.real && tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
   if (tr.gaps.length > 0) return { red: `view ${tr.folder}: ${tr.gaps[0]}`, counts }
   // A DELTA or picture whose SUB is not found is red, not passed over with resource 0.
@@ -855,6 +919,7 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     if (path.second.some((x) => x.hit !== null && !x.picture)) counts.delta++
     const red = check(tr, path)
     if (red !== null) return { red: `view ${tr.folder}: ${red}`, counts }
+    if (tr.real && sealLost(tr, path) !== null) counts.lost++
   }
   // The trace's own count: each client write its history shows answered `ok` is one followed. A
   // real run has no history: its test holds the count to the writers' own (pick 6).
@@ -956,17 +1021,18 @@ export const main = (argv: readonly string[]): number => {
       console.log('world/view.ts: --check names trace folders')
       return 2
     }
-    let writes = 0
+    let writes = 0, lost = 0
     for (const f of folders) {
       const r = checkTrace(read(f))
       if (r.red !== null) {
         console.log(`FAIL ${r.red}`)
         return 1
       }
-      console.log(`view ${f}: ${r.counts.done} writes done (${r.counts.own} own), each found once and in time order; ${r.counts.forwards} forwarded, ${r.counts.shared} with an ask number another link carried, ${r.counts.delta} in another client's DELTA`)
+      console.log(`view ${f}: ${r.counts.done} writes done (${r.counts.own} own), each found once and in time order; ${r.counts.forwards} forwarded, ${r.counts.shared} with an ask number another link carried, ${r.counts.delta} in another client's DELTA${r.counts.lost === 0 ? '' : `; ${r.counts.lost} sealed on a lost tape end`}`)
       writes += r.counts.done
+      lost += r.counts.lost
     }
-    console.log(`ok view: ${folders.length} traces, ${writes} writes`)
+    console.log(`ok view: ${folders.length} traces, ${writes} writes${lost === 0 ? '' : `, ${lost} sealed on a lost tape end`}`)
     return 0
   }
   let folder: string | null = null, which: string | null = null, html: string | null = null

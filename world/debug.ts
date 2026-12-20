@@ -28,7 +28,7 @@ import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/error.ts'
-import { type Arrival, type At, type Path, type Write, LOCAL, Trace, ZERO, follow, hex, idOf, joins, pos, readReal, worldSource } from './view.ts'
+import { type Arrival, type At, type Path, type Write, LOCAL, Trace, ZERO, follow, hex, idOf, joins, pos, readReal, sealLost, worldSource } from './view.ts'
 import { type SeedTrace, events, faultText, layout, panicText, readTrace } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
 import { type CallOne, type Draws, replayEachCall, worldTables } from './calls.ts'
@@ -106,30 +106,6 @@ export interface Log {
 /** A step's text: a key part's or path part's, as the user wrote it. */
 const stepText = (x: unknown): string => String(x)
 
-/** The term of a batch, from its bytes as the trace keys them. */
-const termOf = (key: string): number => Number(readBatch(new Uint8Array(Buffer.from(key, 'base64'))).head.term)
-
-/** For each group and term, the lives that sealed a batch of it: one leader a term (spec/DEBUGGER.md 4). */
-const leaders = new WeakMap<Trace, Map<string, Set<string>>>()
-const sealersOf = (tr: Trace): Map<string, Set<string>> => {
-  let m = leaders.get(tr)
-  if (m !== undefined) return m
-  m = new Map()
-  const seen = new Set<string>()
-  for (const bs of tr.seals.values()) {
-    for (const b of bs) {
-      const k = `${b.s}/${b.l}/${b.key}`
-      if (seen.has(k)) continue
-      seen.add(k)
-      const gt = `${b.group}/${termOf(b.key)}`
-      if (!m.has(gt)) m.set(gt, new Set())
-      m.get(gt)?.add(`${b.s}/${b.l}`)
-    }
-  }
-  leaders.set(tr, m)
-  return m
-}
-
 /** Why a write's seal is on no tape, when some copy applied its record: the candidate life and its evidence, or null when it is sealed. */
 export interface Lost { readonly lives: readonly { s: number, l: number }[], readonly why: string }
 
@@ -137,10 +113,9 @@ export interface Lost { readonly lives: readonly { s: number, l: number }[], rea
 export const lostOf = (tr: Trace, path: Path): Lost | null => {
   const p = path.placed[0]
   if (p === undefined || path.seals.some((b) => b.key === p.key)) return null
-  const term = termOf(p.key)
-  const group = p.group.split(':')[1]
-  const led = [...(sealersOf(tr).get(`${p.group}/${term}`) ?? [])].map((x) => x.split('/').map(Number) as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
-  if (led.length > 0) return { lives: led.map(([s, l]) => ({ s, l })), why: `it led group ${group} in term ${term}; a hard kill loses a tape's last buffer` }
+  // Rule 1, the one the viewer's check takes.
+  const led = sealLost(tr, path)
+  if (led !== null) return { lives: [{ s: led.s, l: led.l }], why: `it led group ${led.group.split(':')[1]} in term ${led.term}; a hard kill loses a tape's last buffer` }
   const quiet = new Map<string, { s: number, l: number }>()
   for (const a of path.arrivals) {
     if (tr.answers.some((x) => joins(x, a))) continue

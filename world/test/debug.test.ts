@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
-import { type Trace, ZERO, follow, isDone } from '../view.ts'
+import { type Trace, ZERO, check, checkTrace, follow, isDone, sealLost } from '../view.ts'
 import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { worldOn } from '../../client/src/world.ts'
@@ -189,6 +189,12 @@ test('a tape cut after a digest, as a hard kill cuts it: the writes it sealed la
   assert.ok(lost >= 1, `writes lost with server ${s} life ${l}'s tape: ${lost}`)
   // And `list` finds them by their outcome.
   assert.ok(search(b, ['lost']).length >= 1)
+  // A world's tapes lose nothing, so the viewer's check takes no lost end there: a write the cut
+  // lost the seal of, but answered on another tape, is red by its seal (spec/DEBUGGER.md 4).
+  const answered = [...b.writes.values()].map((w) => follow(o.tr, w)).filter((p) => isDone(o.tr, p) && p.answers.length === 1 && sealLost(o.tr, p) !== null)
+  assert.ok(answered.length >= 1, 'a write whose seal the cut lost, answered on another tape')
+  for (const p of answered) assert.match(check(o.tr, p) ?? 'green', /: its ask: no batch proposed holds it$/)
+  assert.notEqual(checkTrace(o.tr).red, null)
   for (const e of b.entries) {
     const w = e.id === null ? undefined : b.writes.get(e.id)
     if (w !== undefined) assert.equal(lostOf(whole.tr, follow(whole.tr, w)), null)
