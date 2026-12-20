@@ -213,12 +213,16 @@ Options:
 - `--limit S`: seconds one TLC run may take (default 3600).
 - `--workers N`: TLC workers (default 1).
 - `--cap F`: the state cap factor (default 10).
-- `--resume`: keep the results already in `--out`'s `mutants.json`. It
-  is refused if the model, a cfg, the cap or the workers changed.
+- `--resume`: keep the results already in `--out`'s `mutants.json`.
+  `mutants.json` keeps a hash or value of each input: every `.tla` file in
+  the model's folder (all are copied in for TLC), each cfg and their
+  order, `--limit`, `--cap`, `--workers`, `JAVA_MEM`, the TLC jar's bytes
+  and `mutants.py`'s own text. If any of them changed, `--resume` is
+  refused, and the tool names each change. Run again without it.
 - `--name NAME`: the name on the last line (default the module's name).
 
 Environment: `JAVA_MEM` sets the JVM's memory flags (default `-Xmx2g`).
-`HEAVY` names a wrapper command to run TLC under, such as a CPU lock.
+`HEAVY` names a command to run TLC under.
 
 `run` ends with one line:
 

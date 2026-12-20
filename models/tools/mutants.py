@@ -32,11 +32,13 @@ here), --work DIR (TLC's scratch; default target/<name>/work here), --limit S
 default 1, so the search order and the cap's cut are fixed), --cap F (a run
 that passes F times the model's distinct states on that bound with nothing
 broken is unbounded; default 10), --resume (keep the results already in
---out's mutants.json; refused if the model, a cfg, the cap or the workers
-changed), --name NAME (for the last line; default the module's name).
+--out's mutants.json; refused, with each change named, if any input
+changed: a .tla file in the model's folder, a cfg or their order, --limit,
+--cap, --workers, JAVA_MEM, the TLC jar's bytes, or this tool's text),
+--name NAME (for the last line; default the module's name).
 Environment: TLA_JAR (the tla2tools jar, required), JAVA_MEM (the JVM's
-memory flags, default -Xmx2g), HEAVY (an optional wrapper command, such as
-a CPU lock).
+memory flags, default -Xmx2g), HEAVY (an optional command to run TLC
+under).
 
 The marks (README.md says the same, with an example):
   \\* MUTATE-BEGIN ... \\* MUTATE-END
@@ -1002,12 +1004,56 @@ def pct(p):
 # The steps
 # ---------------------------------------------------------------------------
 
-def fingerprint(model, cfgs, args):
-    h = hashlib.sha256(model.text.encode())
-    for name, (path, text) in cfgs.items():
-        h.update(f'\0{name}\0{text}'.encode())
-    h.update(f'\0cap {args.cap}\0workers {args.workers}'.encode())
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
     return h.hexdigest()
+
+
+def inputs(model, cfgs, args, jar):
+    """All that a run's results depend on: each .tla file in the model's
+    folder (they are all copied in for TLC), the cfgs in their order,
+    --limit, --cap, --workers, JAVA_MEM, the TLC jar's bytes and this
+    tool's own text. --resume keeps old results only when all are the same."""
+    src = os.path.dirname(os.path.abspath(model.path))
+    return {
+        'files': {f: sha(os.path.join(src, f)) for f in sorted(os.listdir(src)) if f.endswith('.tla')},
+        'cfgs': [[os.path.basename(p), hashlib.sha256(text.encode()).hexdigest()]
+                 for p, text in cfgs.values()],
+        '--limit': args.limit, '--cap': args.cap, '--workers': args.workers,
+        'JAVA_MEM': os.environ.get('JAVA_MEM', '-Xmx2g'),
+        'TLA_JAR': sha(jar),
+        'mutants.py': sha(TOOL),
+    }
+
+
+def changed_inputs(old, new):
+    """Words that name each input in which old and new differ."""
+    out = []
+    of, nf = old.get('files', {}), new['files']
+    for f in sorted(set(of) | set(nf)):
+        if f not in of:
+            out.append(f"{f} is new in the model's folder")
+        elif f not in nf:
+            out.append(f"{f} is gone from the model's folder")
+        elif of[f] != nf[f]:
+            out.append(f'{f} changed')
+    oc, nc = old.get('cfgs', []), new['cfgs']
+    if [c[0] for c in oc] != [c[0] for c in nc]:
+        out.append('the cfgs were ' + ', '.join(c[0] for c in oc) + ', now '
+                   + ', '.join(c[0] for c in nc))
+    else:
+        out += [f'{c[0]} changed' for c, d in zip(oc, nc) if c[1] != d[1]]
+    for k in ('--limit', '--cap', '--workers', 'JAVA_MEM'):
+        if old.get(k) != new[k]:
+            out.append(f'{k} was {old.get(k)}, now {new[k]}')
+    if old.get('TLA_JAR') != new['TLA_JAR']:
+        out.append("the TLC jar (TLA_JAR) is not the same file")
+    if old.get('mutants.py') != new['mutants.py']:
+        out.append('mutants.py, this tool, changed')
+    return out
 
 
 def save(path, data):
@@ -1042,16 +1088,20 @@ def go(args, full):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
     jpath = os.path.join(out, 'mutants.json')
-    fp = fingerprint(model, cfgs, args)
+    tlc = Tlc(model, {k: v for k, v in cfgs.items()}, work, args.limit, args.workers, args.cap)
+    inp = inputs(model, cfgs, args, tlc.jar)
     old = {}
     if args.resume and os.path.exists(jpath):
         old = json.load(open(jpath))
-        if old.get('fingerprint') != fp:
-            raise SystemExit(f'{jpath} was made from another model text, cfg, cap or worker count; '
-                             'run without --resume to start again')
-    tlc = Tlc(model, {k: v for k, v in cfgs.items()}, work, args.limit, args.workers, args.cap)
+        if 'inputs' not in old:
+            raise SystemExit(f'{jpath} was made by an older mutants.py, which kept no record of '
+                             'its inputs; run without --resume to start again')
+        diff = changed_inputs(old['inputs'], inp)
+        if diff:
+            raise SystemExit(f'{jpath} was made from other inputs, so --resume is refused: '
+                             + '; '.join(diff) + '. Run without --resume to start again')
     data = dict(model=name, file=os.path.relpath(os.path.abspath(args.model), os.getcwd()),
-                fingerprint=fp,
+                inputs=inp,
                 bounds=[dict(name=k, cfg=os.path.relpath(os.path.abspath(v[0]), os.getcwd()))
                         for k, v in cfgs.items()],
                 settings=dict(cap=args.cap, limit=args.limit, workers=args.workers,
