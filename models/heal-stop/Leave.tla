@@ -45,7 +45,10 @@ V0 == CASE Shape = "one" -> <<{1, 2, 3}>>
 L0 == IF Shape = "solo" THEN <<{2}>> ELSE [g \in DOMAIN V0 |-> {}]
 Lead0 == IF Shape = "two" THEN <<Lead1, Lead2>> ELSE <<Lead1>>
 Grp == DOMAIN V0
-Pairs == {{a, b} : a \in M, b \in M} \ {{a} : a \in M}
+\* The links that may be cut. In "two" only the leaver's: the question
+\* there is a leaver cut off from part of its groups.
+Pairs == IF Shape = "two" THEN {{Lv, m} : m \in M \ {Lv}}
+         ELSE {{a, b} : a \in M, b \in M} \ {{a} : a \in M}
 
 VARIABLES
   ph,       \* each machine: "off" (not started), "run", "stop" (leaving),
