@@ -117,7 +117,7 @@ impl Group {
             room: Room::default(),
             overlay: Overlay::default(),
             seq: Seq::new(o.slots),
-            streams: Streams::new(),
+            streams: Streams::new(o.key),
             time: Time::default(),
             open: Open::default(),
             tail: Tail::default(),

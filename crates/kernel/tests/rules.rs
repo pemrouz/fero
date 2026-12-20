@@ -1203,7 +1203,8 @@ const APPLY_FILES: [&str; 13] = [
 ];
 
 /// Words that hash a key or read a record: the kernel's key hash and the
-/// SipHash-1-3 under it, `wire`'s FNV-1a, the slot's hash, `wire`'s two batch readers
+/// SipHash-1-3 under it, the stream table's hash of a stream and a slot
+/// under the same key, `wire`'s FNV-1a, the slot's hash, `wire`'s two batch readers
 /// and the walk of a read batch's records, and its reader of records,
 /// changes and steps. A word counts where it is called (`read(`, or
 /// `read::<` with its types named), where a function is made under it
@@ -1215,7 +1216,8 @@ const APPLY_FILES: [&str; 13] = [
 /// the same name does not, since `open`, `read` and `slot` are also the
 /// tail's and the tables' own names. `Reader` counts wherever it stands:
 /// it is called through `Reader::new`.
-const HASH_READ_WORDS: [&str; 9] = ["hash", "sip13", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
+const HASH_READ_WORDS: [&str; 10] =
+    ["hash", "sip13", "stream_hash", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
 
 /// Each hash or read word the apply's files name: the file, the word, how
 /// many times, and why none is a hash or a read on the leader's apply from
@@ -1225,7 +1227,7 @@ const HASH_READ_WORDS: [&str; 9] = ["hash", "sip13", "fnv1a64", "slot_of", "slot
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 10] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 12] = [
     (
         "apply.rs",
         "read",
@@ -1260,6 +1262,18 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 10] = [
         "sip13",
         4,
         "SipHash-1-3 made, and called once inside the free hash; and twice inside `Key::group`, which Node calls once for each group it makes, never the apply",
+    ),
+    (
+        "index.rs",
+        "stream_hash",
+        1,
+        "made: the stream table's keyed start, SipHash-1-3 of a stream's id and a slot, which hashes no key; called only by `streams.rs`",
+    ),
+    (
+        "streams.rs",
+        "stream_hash",
+        2,
+        "brought in, and called once inside `start`, which the stream table's find and its growth call: the judge's find, a follower's apply from bytes, and a gain's and a drop's fold; the apply from tail rows holds each record's stream number and finds no stream (CP3)",
     ),
 ];
 

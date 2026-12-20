@@ -208,13 +208,7 @@ impl core::fmt::Debug for Key {
 /// (Aumasson and Bernstein's SipHash, with its round counts 1 and 3).
 #[must_use]
 pub fn sip13(k: [u64; 2], bytes: &[u8]) -> u64 {
-    let [k0, k1] = k;
-    let mut v = [
-        k0 ^ 0x736f_6d65_7073_6575,
-        k1 ^ 0x646f_7261_6e64_6f6d,
-        k0 ^ 0x6c79_6765_6e65_7261,
-        k1 ^ 0x7465_6462_7974_6573,
-    ];
+    let mut v = state(k);
     let mut words = bytes.chunks_exact(8);
     for w in &mut words {
         let mut b = [0u8; 8];
@@ -228,6 +222,34 @@ pub fn sip13(k: [u64; 2], bytes: &[u8]) -> u64 {
         head.copy_from_slice(rest);
     }
     compress(&mut v, u64::from_le_bytes(b) | len64(bytes) << 56);
+    finish(v)
+}
+
+/// SipHash-1-3 under `key` of a stream's id, its eight bytes
+/// little-endian, then a slot's two: where the stream table starts its
+/// probe (`streams.rs`; DESIGN 2.2, "The stream table's start, keyed").
+/// It is [`sip13`] over those ten bytes, worked on the two numbers with no
+/// buffer: one round for the id's word, one for the last word, which holds
+/// the slot and the length, and three to finish. It hashes no key.
+#[must_use]
+#[inline]
+pub fn stream_hash(key: &Key, stream: u64, slot: u16) -> u64 {
+    let mut v = state(key.k);
+    compress(&mut v, stream);
+    compress(&mut v, u64::from(slot) | 10 << 56);
+    finish(v)
+}
+
+/// The state SipHash starts from under the key `k`.
+#[inline]
+fn state(k: [u64; 2]) -> [u64; 4] {
+    let [k0, k1] = k;
+    [k0 ^ 0x736f_6d65_7073_6575, k1 ^ 0x646f_7261_6e64_6f6d, k0 ^ 0x6c79_6765_6e65_7261, k1 ^ 0x7465_6462_7974_6573]
+}
+
+/// The three rounds that finish, and the state folded to the hash.
+#[inline]
+fn finish(mut v: [u64; 4]) -> u64 {
     v[2] ^= 0xff;
     round(&mut v);
     round(&mut v);

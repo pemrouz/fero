@@ -49,6 +49,10 @@ pub struct Tally {
     /// Finds of the stream table, counted inside the find: the judge one
     /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,
+    /// Slots of the stream table those finds read, counted inside the
+    /// walk, as `index_slots` (CP3): so ids that share a probe's start show
+    /// here as long walks (DESIGN 2.2, "The stream table's start, keyed").
+    pub stream_slots: u64,
     /// Records the judge wrote into the open batch, counted there.
     pub records: u64,
     /// Bytes the judge wrote into the open batch, counted at each record's

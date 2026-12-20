@@ -361,6 +361,7 @@ impl Group {
             index_finds: self.index.finds(),
             index_slots: self.index.slots_read(),
             stream_finds: self.streams.finds,
+            stream_slots: self.streams.slots_read,
             records: w.records,
             batch_bytes: w.bytes,
             change_bytes: w.changes,
