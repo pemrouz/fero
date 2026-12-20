@@ -226,6 +226,9 @@ class Replayed {
   hands = 0
   /** Its first difference, or null. */
   differs: string | null = null
+  /** The recorded hand-in entries and own asks it was held to. */
+  heldEntries = 0
+  heldAsks = 0
 
   constructor(name: string, link: number, ask: number, what: string) {
     this.name = name
@@ -259,7 +262,7 @@ type Phase = 'idle' | 'start' | 'turn' | 'after'
  * calls' count and the first difference, named, or null; throws when the walk itself cannot go
  * on (a line view that is not the tape's, an entry of a call it never saw).
  */
-const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tape: Uint8Array, journal: Uint8Array, counts: { calls: number, entries: number, asks: number }): Promise<string | null> => {
+const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tape: Uint8Array, journal: Uint8Array, counts: { calls: number, entries: number, asks: number }, out?: CallOne[]): Promise<string | null> => {
   const view = feed.sim.replayLines(run, server, life, layout({ tapes: [tape], journal }))
   if (typeof view === 'string') throw new Error(`server ${server} life ${life}: its tape does not replay: ${view}`)
   const recs = readView(view)
@@ -461,6 +464,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       if (c.differs !== null) continue
       const want = entries.filter((x) => x.verb === HAND && handCall(x.body).link === c.link && handCall(x.body).ask === c.ask)
       counts.entries += want.length
+      c.heldEntries += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
         const h = c.hands + k + 1
@@ -502,6 +506,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       if (c.stream === null) continue
       const want = recAsks.filter((x) => x.ask.numbers.stream === c.stream)
       counts.asks += want.length
+      c.heldAsks += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
         const name = (a: Ask): string => `own ask ${a.callId} copy ${a.copy}`
@@ -593,6 +598,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     finish(null)
   }
   await macrotask()
+  if (out !== undefined) for (const c of calls) out.push({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })
   return red
 }
 
@@ -609,6 +615,24 @@ export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsRe
     }
   }
   return { red, ...counts }
+}
+
+/** One call's replay as the debugger shows it (spec/DEBUGGER.md 6): where it ran, what it was, its first difference or null, and what it was held to. */
+export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+
+/**
+ * Every call of a seed's trace replayed as `replayCalls` replays them, each life's calls side by
+ * side, with each call's own result.
+ */
+export const replayEachCall = async (feed: Feed, trace: SeedTrace): Promise<CallOne[]> => {
+  const run = trace.run
+  if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
+  const counts = { calls: 0, entries: 0, asks: 0 }
+  const out: CallOne[] = []
+  for (const [s, t] of (trace as ServerTrace[]).entries()) {
+    for (const [l, tape] of t.tapes.entries()) await replayLife(feed, run, s, l + 1, tape, t.journal, counts, out)
+  }
+  return out
 }
 
 /** The call replay's counts over a run's seeds, for its line on the error stream. */

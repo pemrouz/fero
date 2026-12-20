@@ -57,7 +57,7 @@ const BATCHES = 1, ANSWERS = 9
  */
 const SENT_FRAME = 1, SENT_BATCH = 2, SENT_APPENDED = 3, SENT_COMMITTED = 4, SENT_APPLY = 5
 /** A local link inside Node has bit 31 set (server/DESIGN.md 2.10), so it is never a socket's. */
-const LOCAL = 2 ** 31
+export const LOCAL = 2 ** 31
 /** A deriver reader's stream, bit 63 (SHAPES 5.2 field 5); its source slot is in bits 0 to 11. */
 const MARK = 1n << 63n
 /**
@@ -173,13 +173,13 @@ const frameEvent = (body: Uint8Array): { link: number, frame: Uint8Array, pointe
   return { link: link - LOCAL, frame: body.subarray(r.at), pointed: true }
 }
 
-const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-const hex16 = (n: bigint): string => n.toString(16).padStart(16, '0')
+export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+export const hex16 = (n: bigint): string => n.toString(16).padStart(16, '0')
 /** A write's identity: its resource's id, its stream, its slot and its number (a stream is a resource's). */
-const idOf = (resource: string, stream: bigint, slot: number, number: number | bigint): string => `${resource}/${hex16(stream)}/${slot}/${number}`
+export const idOf = (resource: string, stream: bigint, slot: number, number: number | bigint): string => `${resource}/${hex16(stream)}/${slot}/${number}`
 /** Whether position `q` is at or past `p`: the epoch first, then the sequence. */
 const atOrPast = (q: { epoch: number, seq: number }, p: { epoch: number, seq: number }): boolean => q.epoch > p.epoch || (q.epoch === p.epoch && q.seq >= p.seq)
-const pos = (p: { slot: number, seq: number } | null | undefined): string => (p === null || p === undefined ? '-' : `${p.slot}:${p.seq}`)
+export const pos = (p: { slot: number, seq: number } | null | undefined): string => (p === null || p === undefined ? '-' : `${p.slot}:${p.seq}`)
 const firstBy = <T extends { t: number }>(xs: readonly T[]): T | undefined => xs.reduce<T | undefined>((a, x) => (a === undefined || x.t < a.t ? x : a), undefined)
 const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   const xs = m.get(k)
@@ -198,13 +198,13 @@ const recordId = (resource: string, r: LogRecord): { id: string, slot: number } 
   return null
 }
 
-const ZERO = '0'.repeat(32)
+export const ZERO = '0'.repeat(32)
 
 /**
  * Hop 7's join: an answer is to a copy when it went out in the copy's server life, on its link,
  * to its ask number (RECORDER 5.3, RP10: never by the ask number alone).
  */
-const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask
+export const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask
 
 /** All a trace holds, read once: the inputs from the tapes, the effects from the replays. */
 export class Trace {

@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, text } from '../view.ts'
 import { ROOT } from '../wasm.ts'
+import { type Entry, logOf } from '../debug.ts'
 
 const RELEASE = path.join(ROOT, 'target', 'release')
 /** The writers' seconds and pace, taken before any run (pick 7). */
@@ -105,6 +106,14 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   // What it must show, each at 1 or more, and the client writes held to the writers' own count.
   assert.ok(r.counts.done >= 1 && r.counts.forwards >= 1 && r.counts.delta >= 1, JSON.stringify(r.counts))
   assert.equal(r.counts.done - r.counts.own, answered, 'client writes followed done, against the writers\' answered')
+  // The debugger's log (spec/DEBUGGER.md 8): each write the check followed done, listed once, done.
+  const log = logOf(tr)
+  for (const w of tr.writes()) {
+    if (!isDone(tr, follow(tr, w))) continue
+    const at = log.entries.filter((e) => e.id === w.id)
+    assert.equal(at.length, 1, `${w.label}: listed once`)
+    assert.match((at[0] as Entry).outcome, /^done/, `${w.label}'s outcome`)
+  }
 
   // The lines: no call, no history line, no callback, no deriver; the DELTA leaving.
   const paths = tr.writes().map((w) => follow(tr, w)).filter((p) => isDone(tr, p))
