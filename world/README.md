@@ -61,3 +61,25 @@ the write: client 3's write 2, write totals/p5 = 738, attempt 5bdd9937dd60b2ba s
 So client 3 wrote 738 to row `p5` of `totals`. Server 0 led that row's group: it took the ask, sealed it and wrote it to its disk at once. The three copies committed and applied it 7 to 9 ms later, and client 3 was told `ok` at 24 ms, at place `1006:1`. Each server applied it again in its later lives, after its crashes. No other client follows that row, and `base` runs no deriver, so the last two hops are empty.
 
 The red seeds on the dashboard come with these two commands filled in. A red seed's trace is kept the same way.
+
+## Step 3: the debugger
+
+The debugger reads the same kept trace, but lists every write by its place in the log, so you can find one without knowing its client ([spec/DEBUGGER.md](../spec/DEBUGGER.md)). From the repo's root:
+
+```
+node world/debug.ts target/world/keep/base-1 list
+node world/debug.ts target/world/keep/base-1 list p5
+node world/debug.ts target/world/keep/base-1 show '#1'
+node world/debug.ts target/world/keep/base-1 step
+node world/debug.ts target/world/keep/base-1 replay
+```
+
+`list` prints a line a write: its number, its group and index in the log, its place (`slot:sequence`), its version, its key, who asked and how it ended. Words after `list` keep only the lines they match: part of a key, a version, a place, or an outcome (`list lost`). `list --html <file>` writes every write and its hops as one page with a search box. `show` takes a line's `#<n>` (or a place) and prints that write's hops, in order of cause rather than by clock. `step` walks the log a line at a time from your input: `n` and `p` for the next and last, `/<word>` to search, `q` to stop. `replay` runs every server life's tape again and says each is `same`. On a `methods` seed, `calls` replays each method call alone.
+
+It also reads a real run. `--dirs` takes the server dirs a run left (the first example's, say) and makes their trace first, which needs the Rust toolchain:
+
+```
+node world/debug.ts --dirs examples/01/data/1 examples/01/data/2 examples/01/data/3 list lost
+```
+
+A server killed hard loses the last part of its tape. The debugger marks a write whose hops were in that part as lost with that server's tape, and names it, instead of stopping there.

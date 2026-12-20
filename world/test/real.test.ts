@@ -6,12 +6,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, text } from '../view.ts'
+import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, sealLost, text } from '../view.ts'
 import { ROOT } from '../wasm.ts'
+import { type Entry, logOf } from '../debug.ts'
 
 const RELEASE = path.join(ROOT, 'target', 'release')
 /** The writers' seconds and pace, taken before any run (pick 7). */
@@ -102,9 +103,19 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   const { tr, views, answered } = await realRun(at)
   const r = checkTrace(tr)
   assert.equal(r.red, null)
+  // Every server stopped cleanly, so no write passes by a lost tape end (spec/DEBUGGER.md 4).
+  assert.equal(r.counts.lost, 0)
   // What it must show, each at 1 or more, and the client writes held to the writers' own count.
   assert.ok(r.counts.done >= 1 && r.counts.forwards >= 1 && r.counts.delta >= 1, JSON.stringify(r.counts))
   assert.equal(r.counts.done - r.counts.own, answered, 'client writes followed done, against the writers\' answered')
+  // The debugger's log (spec/DEBUGGER.md 8): each write the check followed done, listed once, done.
+  const log = logOf(tr)
+  for (const w of tr.writes()) {
+    if (!isDone(tr, follow(tr, w))) continue
+    const at = log.entries.filter((e) => e.id === w.id)
+    assert.equal(at.length, 1, `${w.label}: listed once`)
+    assert.equal((at[0] as Entry).outcome, 'done', `${w.label}'s outcome`)
+  }
 
   // The lines: no call, no history line, no callback, no deriver; the DELTA leaving.
   const paths = tr.writes().map((w) => follow(tr, w)).filter((p) => isDone(tr, p))
@@ -166,4 +177,47 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   const one = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), '--real', views, '--write', `${p.w.link as string}:1`], { encoding: 'utf8' })
   assert.equal(one.status, 0, one.stdout + one.stderr)
   assert.match(one.stdout, /^the write: server \d life \d+ link \d+'s write 1, /m)
+
+  // A seal missing from the middle of the leader's tape is not a lost end: the leader's tape holds
+  // later seals of that group, so the check stays red (spec/DEBUGGER.md 4, rule 1).
+  const mid = paths.find((q) => q.seals.some((b) => b.s === 1) && paths.some((o) => o !== q && o.placed[0]?.group === q.placed[0]?.group && (o.placed[0]?.index ?? -1) > (q.placed[0]?.index ?? 0)))
+  assert.ok(mid !== undefined, 'a write sealed by server 1 before another of its group')
+  const kept = tr.seals.get(mid.w.id) ?? []
+  tr.seals.set(mid.w.id, [])
+  try {
+    const q = follow(tr, mid.w)
+    assert.equal(sealLost(tr, q), null)
+    assert.match(check(tr, q) ?? 'green', /: its ask: no batch proposed holds it$/)
+  } finally {
+    tr.seals.set(mid.w.id, kept)
+  }
+
+  // A kill's lost buffer: the leader's tape file cut partway at a 64 KiB buffer, as a hard kill
+  // leaves it. The check is ok, each write whose seal went with the cut named by the leader's life,
+  // and every client write still followed done.
+  const life = readdirSync(path.join(at, 's1')).find((x) => /^e\d+$/.test(x)) as string
+  const tapes = readdirSync(path.join(at, 's1', life)).filter((x) => x.startsWith('tape-')).sort()
+  const file = path.join(at, 's1', life, tapes[tapes.length - 1] as string)
+  const HEADER = 36, BUFFER = 65_536
+  const size = statSync(file).size
+  const cutAt = HEADER + Math.floor((size - HEADER) / BUFFER / 2) * BUFFER
+  assert.ok(cutAt > HEADER && cutAt < size, `a buffer to cut in ${size} bytes`)
+  truncateSync(file, cutAt)
+  const cutViews = path.join(at, 'views-cut')
+  const ct = spawnSync(path.join(RELEASE, 'examples', 'trace'), ['--out', cutViews, ...[0, 1, 2].map((i) => path.join(at, `s${i}`))], { encoding: 'utf8' })
+  assert.equal(ct.status, 0, ct.stdout + ct.stderr)
+  assert.match(ct.stdout, /^ok trace: 3 servers, 3 lives, 0 gaps$/m)
+  const cut = readReal(cutViews)
+  const rc = checkTrace(cut)
+  assert.equal(rc.red, null)
+  assert.ok(rc.counts.lost >= 1, JSON.stringify(rc.counts))
+  assert.equal(rc.counts.done - rc.counts.own, answered, 'client writes followed done on the cut run')
+  for (const w of cut.writes()) {
+    const q = follow(cut, w)
+    const lost = isDone(cut, q) ? sealLost(cut, q) : null
+    if (lost !== null) assert.equal(lost.s, 1, `${w.label}: the leader's life`)
+  }
+  const cc = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), '--check', '--real', cutViews], { encoding: 'utf8' })
+  assert.equal(cc.status, 0, cc.stdout + cc.stderr)
+  assert.match(cc.stdout, new RegExp(`^ok view: 1 traces, \\d+ writes, ${rc.counts.lost} sealed on a lost tape end$`, 'm'))
 })
