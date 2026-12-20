@@ -9,7 +9,7 @@ import net from 'node:net'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { Cutter, Links, TICK_MS, connect, startClient, stopClient, type Sink } from '../src/live.ts'
 import { open } from '../src/index.ts'
@@ -469,5 +469,107 @@ test('an idle client holds no process: its open resolved and nothing waiting, it
   } finally {
     c.kill()
     srv.close()
+  }
+})
+
+/**
+ * A server in a child process, at `port`, written here: it answers the client's HELLO and each
+ * ask `done`, as `doneServer` does. With `killOnWrite` it ends itself with SIGKILL at the first
+ * write it reads, before any answer: a leader killed with a write in flight. Resolves once it
+ * listens, with the child.
+ */
+const serverProc = async (port: number, killOnWrite: boolean): Promise<ChildProcess> => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-server-'))
+  const file = path.join(dir, 'server.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    'import net from \'node:net\'',
+    `import { Cutter } from ${src('live.ts')}`,
+    `import { ASK, HELLO, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
+    `import { Writer } from ${src('codec/num.ts')}`,
+    `import { putHello } from ${src('codec/link.ts')}`,
+    `import { readAsk } from ${src('codec/ask.ts')}`,
+    `import { putAnswer } from ${src('codec/answer.ts')}`,
+    `const address = '127.0.0.1:${port}'`,
+    'const server = net.createServer((s) => {',
+    '  s.on(\'error\', () => {})',
+    '  const cut = new Cutter()',
+    '  s.on(\'data\', (bytes) => {',
+    '    for (const f of cut.push(bytes)) {',
+    '      const out = new Writer(64)',
+    '      beginFrame(out)',
+    '      for (const m of readFrame(f).messages) {',
+    '        if (m.verb === HELLO) {',
+    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })',
+    '          continue',
+    '        }',
+    '        if (m.verb !== ASK) continue',
+    '        const a = readAsk(m.flags, m.body)',
+    `        if (a.kind === 'write' && ${JSON.stringify(killOnWrite)}) process.kill(process.pid, 'SIGKILL')`,
+    '        const check = a.check === null ? null : {',
+    '          resource: new Uint8Array(16).fill(a.check.name.length), version: 1, incarnation: 1,',
+    '          layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],',
+    '          groups: [0, 1].map((number) => ({ number, incarnation: 1, members: [{ peer: 1n, id: new Uint8Array(16).fill(1), address }], leader: 0 })),',
+    '        }',
+    '        const write = a.kind === \'write\'',
+    '        putAnswer(out, { ask: a.ask, stage: 0, code: 0, version: write ? { epoch: 0, seq: 1 + a.ask } : null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check })',
+    '      }',
+    '      sealFrame(out)',
+    '      s.write(out.copy())',
+    '    }',
+    '  })',
+    '})',
+    `server.listen(${port}, '127.0.0.1', () => { console.log('listening') })`,
+  ].join('\n'))
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  c.on('close', () => { fs.rmSync(dir, { recursive: true, force: true }) })
+  await new Promise<void>((ok, no) => {
+    c.stdout.on('data', (b: Buffer) => { if (b.toString().includes('listening')) ok() })
+    c.on('close', () => { no(new Error('the server child ended before it listened')) })
+  })
+  return c
+}
+
+test('a client awaiting a write while its one server is killed by SIGKILL and started again 1 s later: the write settles and the child exits 0 (2.12, "A client started before its servers"; app-test finding 1)', { timeout: 30_000 }, async () => {
+  const port = await freePort()
+  const first = await serverProc(port, true)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
+  const file = path.join(dir, 'client.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { open } from ${src('index.ts')}`,
+    'startClient(\'p\')',
+    `const orders = await open('orders', { hosts: ${JSON.stringify(`127.0.0.1:${port}`)} })`,
+    'console.log(\'opened\')',
+    // The one thing the script does: await a write. Nothing else holds the process.
+    'await orders.set([\'k\'], 1)',
+    'console.log(\'wrote\')',
+    'stopClient()',
+  ].join('\n'))
+  const t0 = performance.now()
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  c.stdout.on('data', (b: Buffer) => { out += b.toString() })
+  c.stderr.on('data', (b: Buffer) => { out += b.toString() })
+  const exited = new Promise<{ code: number | null }>((ok) => {
+    const timer = setTimeout(() => { ok({ code: null }) }, 15_000)
+    c.on('close', (code) => { clearTimeout(timer); ok({ code }) })
+  })
+  let second: ChildProcess | null = null
+  try {
+    // The first server ends itself at the write. A second one listens 1 s later.
+    await new Promise<void>((ok) => { first.on('close', () => { ok() }) })
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    second = await serverProc(port, false)
+    const r = await exited
+    const ms = Math.round(performance.now() - t0)
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${ms} ms, its output: ${out}`)
+    assert.match(out, /^wrote$/m, `the write settled: ${out}`)
+  } finally {
+    c.kill('SIGKILL')
+    first.kill('SIGKILL')
+    second?.kill('SIGKILL')
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
