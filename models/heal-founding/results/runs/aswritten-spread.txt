@@ -1,9 +1,8 @@
 TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-20 15:47:24.
-Progress(15) at 2026-12-20 15:47:27: 16,434 states generated (16,434 s/min), 3,550 distinct states found (3,550 ds/min), 1,081 states left on queue.
-Progress(26) at 2026-12-20 15:48:27: 1,040,447 states generated (1,024,013 s/min), 136,364 distinct states found (132,814 ds/min), 15,090 states left on queue.
-Progress(34) at 2026-12-20 15:49:27: 1,910,540 states generated (870,093 s/min), 254,530 distinct states found (118,166 ds/min), 5,319 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-20 18:58:36.
+Progress(17) at 2026-12-20 18:58:39: 47,423 states generated (47,423 s/min), 9,796 distinct states found (9,796 ds/min), 3,391 states left on queue.
+Progress(27) at 2026-12-20 18:59:39: 1,199,418 states generated (1,151,995 s/min), 157,614 distinct states found (147,818 ds/min), 16,868 states left on queue.
 Error: Invariant Rest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -1168,4 +1167,4 @@ State 40: <Promote(2,3) line 310, col 3 to line 320, col 149 of module HealFound
 
 2002615 states generated, 270596 distinct states found, 388 states left on queue.
 The depth of the complete state graph search is 40.
-Finished in 02min 12s at (2026-12-20 15:49:34)
+Finished in 01min 52s at (2026-12-20 19:00:28)
