@@ -326,8 +326,9 @@ mod linux {
         });
         let opened = s.call(Call::Open { name: resource, options: vec![8, 0] });
         if switch("FERO_BARE_LISTEN").is_some() {
-            // Call 7 on resource `opened.line`, whole rows: no field named.
-            let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: Vec::new() });
+            // Call 7 on resource `opened.line`, whole rows: a count of 0
+            // fields (kind 12 reads its count; an empty list does not read).
+            let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: vec![0] });
         }
         say(&format!("up {}", s.first_chain()));
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's

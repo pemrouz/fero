@@ -21,6 +21,8 @@
 //!   `a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts`
 //!   (SHELL 2.9, "H7's review fixes", pick 2): one real `bare` each, the
 //!   panic made by `FERO_BARE_PANIC` and `FERO_BARE_PANIC_KERNEL`.
+//! - `bare_s_listen_leaves_a_tape_that_replays`: `bare` with its listen
+//!   on, its tape read and replayed.
 //!
 //! Since HT4 (spec/SHELL.md 2.15, as built at HT4, pick 17) every server
 //! here runs a kernel thread a group (`group`, `bare`'s default), so each
@@ -680,4 +682,20 @@ fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     assert!(trace.lives.iter().all(|l| !l.tape.is_empty()), "the fault wrote no tape");
     let replayed = replay_dir(dir.path()).unwrap();
     assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
+}
+
+/// `bare`'s listen (`FERO_BARE_LISTEN`), the hop's reading's switch, names
+/// whole rows by a count of 0 fields: its call is on the tape, and the
+/// tape reads and replays `same`. An empty list of fields is not a count
+/// and leaves the tape unread.
+#[test]
+fn bare_s_listen_leaves_a_tape_that_replays() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_LISTEN", "1")]);
+    assert!(until(|| p.up()), "the server is up");
+    assert!(until(|| p.leads0().is_some()), "the server leads");
+    assert!(p.stop(), "the server stops cleanly");
+    all_same(&dir, 1);
 }
