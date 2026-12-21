@@ -153,7 +153,7 @@ impl Node {
         if self.thread.is_none() {
             self.ended.push((number, point, reached));
         } else if r.holds(0) {
-            self.halves.entry(point).or_default()[0] = Some(reached);
+            self.halves.entry(point).or_insert((number, [None; 2])).1[0] = Some(reached);
             self.fresh_joined(number, point);
         } else {
             let h = Hand::FreshHalf { resource: number, point, ended: !reached };
@@ -164,17 +164,18 @@ impl Node {
     /// On the home thread: once both halves of point `point` ended, its
     /// kind 12, reached when both were.
     pub(crate) fn fresh_joined(&mut self, number: u64, point: u64) {
-        if let Some([Some(a), Some(b)]) = self.halves.get(&point).copied() {
+        if let Some((_, [Some(a), Some(b)])) = self.halves.get(&point).copied() {
             self.halves.remove(&point);
             self.ended.push((number, point, a && b));
         }
     }
 
     /// A close: the resource's points go, with no item, those ended but
-    /// not yet gathered too (SHAPES 10.3, kind 12).
+    /// not yet gathered too (SHAPES 10.3, kind 12), and their halves.
     pub(crate) fn fresh_closed(&mut self, number: u64) {
         self.points.retain(|_, p| p.resource != number);
         self.ended.retain(|&(r, _, _)| r != number);
+        self.halves.retain(|_, h| h.0 != number);
     }
 }
 

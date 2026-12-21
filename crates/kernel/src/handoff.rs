@@ -154,7 +154,7 @@ impl Node {
             }
             Hand::FreshHalf { resource, point, ended } => {
                 if self.resources.get(&resource).is_some_and(|r| r.holds(0)) {
-                    self.halves.entry(point).or_default()[1] = Some(!ended);
+                    self.halves.entry(point).or_insert((resource, [None; 2])).1[1] = Some(!ended);
                     self.fresh_joined(resource, point);
                 }
             }

@@ -1044,6 +1044,20 @@ fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     }
 }
 
+/// HT1's review fixes, pick 6: the home thread keeps a fresh point's
+/// halves with its resource's number, and a close drops them with its
+/// points. Red on HT1's code, whose halves outlived the close.
+#[test]
+fn a_close_drops_a_fresh_point_s_halves() {
+    let (mut a, _) = two();
+    a.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    assert_eq!(a.node.halves(), 1, "group 0's half, ended at once with no leader known, waits for group 1's");
+    a.form(&Hand::Close { resource: ORDERS_NO });
+    assert_eq!(a.node.halves(), 0, "the close drops it");
+    assert_eq!(a.fresh_ended(), []);
+    a.done();
+}
+
 // Form 9: a sub dropped.
 
 /// Form 9: `flow` drops the sub with no `END` and no later `DELTA`, and

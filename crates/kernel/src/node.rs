@@ -610,10 +610,10 @@ pub struct Node {
     pub(crate) thread: Option<u64>,
     /// The hand-offs made since the step began, for `NodeOut::hands`.
     pub(crate) handing: Vec<(HandTo, Vec<u8>)>,
-    /// Under `Threads::Group`: each fresh point's other half, from form 6,
-    /// by its number (on the home thread); the lapse's two phases
-    /// (`crate::handoff`).
-    pub(crate) halves: BTreeMap<u64, [Option<bool>; 2]>,
+    /// Under `Threads::Group`: each fresh point's halves, by its number,
+    /// with its resource's number, so a close drops them (on the home
+    /// thread); the lapse's two phases (`crate::handoff`).
+    pub(crate) halves: BTreeMap<u64, (u64, [Option<bool>; 2])>,
     pub(crate) lapse: crate::handoff::Lapse,
 }
 
@@ -1356,6 +1356,14 @@ impl Node {
     pub fn pictures(&self) -> (u32, u32) {
         let saved = self.holds.values().map(|h| h.saved()).sum();
         (u32::try_from(self.holds.len()).unwrap_or(u32::MAX), saved)
+    }
+
+    /// Under `Threads::Group`, on a resource's home thread: how many fresh
+    /// points wait for a half (spec/SHELL.md 2.15, HT1's review fixes,
+    /// pick 6). A view, for tests.
+    #[must_use]
+    pub fn halves(&self) -> u64 {
+        u64::try_from(self.halves.len()).unwrap_or(u64::MAX)
     }
 
     /// The places the last step's walks of pictures visited and the bytes
