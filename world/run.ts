@@ -7,7 +7,7 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
-//                     [--threads one|group] [--every <n|off>] [--again] [--keep <dir>] [--digests]
+//                     [--threads one|group|shared2|shared3|shared4] [--every <n|off>] [--again] [--keep <dir>] [--digests]
 //                     [--history <dir>] [--reach]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.

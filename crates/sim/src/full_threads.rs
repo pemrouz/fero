@@ -28,7 +28,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router};
+use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
 use kernel::{resource_id, HandTo, LineCall, NodeIn, Threads};
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
@@ -46,6 +46,9 @@ pub enum Setting {
     One,
     /// A kernel thread a group, and the front's, which holds none.
     Group,
+    /// This many kernel threads at most, 2 at least, that groups of every
+    /// resource share, and the front's (spec/SHARED.md, an experiment).
+    Shared(u32),
 }
 
 impl Setting {
@@ -55,6 +58,9 @@ impl Setting {
         match name {
             "one" => Some(Setting::One),
             "group" => Some(Setting::Group),
+            "shared2" => Some(Setting::Shared(2)),
+            "shared3" => Some(Setting::Shared(3)),
+            "shared4" => Some(Setting::Shared(4)),
             _ => None,
         }
     }
@@ -65,6 +71,10 @@ impl Setting {
         match self {
             Setting::One => "one",
             Setting::Group => "group",
+            Setting::Shared(2) => "shared2",
+            Setting::Shared(3) => "shared3",
+            Setting::Shared(4) => "shared4",
+            Setting::Shared(_) => "shared",
         }
     }
 
@@ -73,18 +83,19 @@ impl Setting {
     pub fn of(self, thread: u32) -> Threads {
         match self {
             Setting::One => Threads::One,
-            Setting::Group => Threads::Group { thread: u64::from(thread) },
+            Setting::Group | Setting::Shared(_) => Threads::Group { thread: u64::from(thread) },
         }
     }
 
     /// The threads of a resource's two groups, asked at its first open in a
-    /// life that has made `made` threads, the front among them: the one
-    /// place that says where a group runs. A thread named and not yet made
-    /// is made then.
+    /// life that has made `made` threads, the front among them: with
+    /// [`FullWorld::seated`], the one place that says where a group runs. A
+    /// thread named and not yet made is made then.
     const fn lay(self, made: u32) -> [u32; 2] {
         match self {
             Setting::One => [0, 0],
             Setting::Group => [made, made + 1],
+            Setting::Shared(_) => panic!("full: groups that share threads are seated"),
         }
     }
 }
@@ -178,6 +189,8 @@ pub(crate) struct Hub {
     listed: BTreeSet<u64>,
     /// The threads of each resource opened in the life, by its name.
     names: BTreeMap<String, [u32; 2]>,
+    /// Where the groups sit when they share threads; none otherwise.
+    seats: Option<Seats>,
     /// Each link up, its peer's `HELLO`.
     hellos: BTreeMap<u32, Vec<u8>>,
     /// Each member link's last `PING`, sealed alone in a frame.
@@ -322,6 +335,12 @@ impl Door for At<'_, '_> {
         self.w.place(self.server, number, name, self.out)
     }
 
+    fn unplace(&mut self, number: u64) {
+        if let Some(seats) = &mut self.w.servers[ix(self.server)].hub.seats {
+            seats.close(number);
+        }
+    }
+
     /// The threads opened are told what waits, so each is one a lapse never
     /// applied is told of.
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
@@ -330,7 +349,9 @@ impl Door for At<'_, '_> {
         let mut waiting = BTreeSet::new();
         for l in &mut hub.lapsing {
             waiting.extend(l.sessions.iter().copied());
-            l.told.extend(opened.iter().flatten());
+            // Groups that share threads may open on the lapse's own, which
+            // is told of nothing it says itself.
+            l.told.extend(opened.iter().flatten().filter(|&&t| t != l.sender));
         }
         (hub.lapsed.iter().copied().collect(), waiting.into_iter().collect())
     }
@@ -452,8 +473,7 @@ impl FullWorld {
     /// The threads of resource `number`'s two groups, `name` its name, at
     /// its open (picks 2 and 7).
     fn place(&mut self, server: u32, number: u64, name: &str, out: &mut Out<'_, Msg>) -> [u64; 2] {
-        let s = &self.servers[ix(server)];
-        let at = s.hub.names.get(name).copied().unwrap_or_else(|| self.setting.lay(len32(&s.threads)));
+        let at = self.seated(server, number, name);
         assert!(
             at[0] != at[1] && !at.contains(&FRONT),
             "monitor: world: server {server}: the two groups of {name} are not on two threads of their own: {at:?}"
@@ -468,6 +488,18 @@ impl FullWorld {
         hub.names.insert(String::from(name), at);
         hub.opening = Some((number, id, String::from(name), threads));
         threads
+    }
+
+    /// The threads of a resource's two groups, at its first open in the
+    /// life and at each open after it.
+    fn seated(&mut self, server: u32, number: u64, name: &str) -> [u32; 2] {
+        let setting = self.setting;
+        let s = &mut self.servers[ix(server)];
+        if let Setting::Shared(most) = setting {
+            let seats = s.hub.seats.get_or_insert_with(|| Seats::new(Some(u64::from(most))));
+            return seats.open(number, name).threads.map(|t| u32::try_from(t).expect("full: a thread of the server"));
+        }
+        s.hub.names.get(name).copied().unwrap_or_else(|| setting.lay(len32(&s.threads)))
     }
 
     /// A thread made late (pick 7): a `Tick`, so it has the server's time,
@@ -804,7 +836,10 @@ impl FullWorld {
                 self.carry(server, (thread, to), body, None, out);
             }
             HandTo::Others { resource, .. } => {
-                let two = holds(&resource);
+                // The threads of the resource's own groups need no word of
+                // it, unless they hold groups of others too: then only the
+                // sender (spec/SHARED.md pick 8).
+                let two = if let Setting::Shared(_) = self.setting { [thread; 2] } else { holds(&resource) };
                 let others: BTreeSet<u32> =
                     (0u32..).zip(&s.threads).map(|(t, _)| t).filter(|t| !two.contains(t)).collect();
                 match hand(&body) {

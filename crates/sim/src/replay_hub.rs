@@ -164,7 +164,9 @@ impl Door for Replayed {
         })
     }
 
-    /// What form 4 told the thread that opens next.
+    /// What form 4 told the thread that opens next; nothing when no thread
+    /// is told, as when each holds an open group already (spec/SHARED.md
+    /// pick 7). A thread told of something else is not what the hub asks.
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
         let told = (0..len32(&self.threads)).find_map(|t| match (self.next_hand(t, 0), self.next_hand(t, 1)) {
             (Some(Hand::Open { .. }), Some(Hand::Lapses { lapsed, waiting })) => {
@@ -172,7 +174,7 @@ impl Door for Replayed {
             }
             _ => None,
         });
-        told.expect("replay: an open's thread is told the life's lapses")
+        told.unwrap_or_default()
     }
 
     /// The journal thread's, which no tape holds: call 4's answer is not
@@ -258,14 +260,13 @@ mod tests {
     use alloc::vec::Vec;
     use wire::tape::{kind, Event};
 
-    fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
+    fn world(cfg: FullConfig, setting: Setting) -> (Exec<FullWorld>, Driver) {
         let mut w = FullWorld::new(cfg);
-        w.set_threads(Setting::Group);
+        w.set_threads(setting);
         (Exec::new(w), Driver::new(cfg))
     }
 
-    fn opts(cfg: FullConfig, seed: u64, server: u32) -> Opts {
-        let setting = Setting::Group;
+    fn opts(cfg: FullConfig, setting: Setting, seed: u64, server: u32) -> Opts {
         Opts { servers: cfg.servers, seed, server, every: 1, dials: cfg.dials(), plant: None, setting }
     }
 
@@ -275,23 +276,40 @@ mod tests {
     /// a call the driver made.
     #[test]
     fn a_line_of_several_threads_replays_from_their_tapes() {
-        let mut lines = 0;
+        assert_eq!(lines_replay(Setting::Group), 1, "a thread's most groups");
+    }
+
+    /// The same on threads that groups of several resources share
+    /// (spec/SHARED.md 4, S6): two resources on two threads, a group of each
+    /// on either, and on three, where one thread holds two.
+    #[test]
+    fn a_line_of_shared_threads_replays_from_their_tapes() {
+        assert_eq!(lines_replay(Setting::Shared(2)), 2, "a thread's most groups");
+        assert_eq!(lines_replay(Setting::Shared(3)), 2, "a thread's most groups");
+    }
+
+    /// Seeds of three worlds under `setting`, each tape and line replayed;
+    /// gives the most groups a thread held.
+    fn lines_replay(setting: Setting) -> usize {
+        let (mut lines, mut most) = (0, 0);
         for (cfg, seeds) in [(FullConfig::BASE, 6), (FullConfig::SOLO, 6), (FullConfig::METHODS, 4)] {
-            let (mut e, mut d) = world(cfg);
+            let (mut e, mut d) = world(cfg, setting);
             for seed in 1..=seeds {
                 run_full_seed(&mut e, &mut d, seed);
                 let (w, name) = (e.world(), cfg.name);
                 let mut inputs = 0;
                 for s in 0..cfg.servers {
                     let (lives, journal) = (w.trace(s), w.journal(s).bytes());
-                    read_server(s, (1, Setting::Group), &lives, journal)
+                    read_server(s, (1, setting), &lives, journal)
                         .unwrap_or_else(|why| panic!("{name} seed {seed} server {s}: {why}"));
-                    let (o, mut at) = (opts(cfg, seed, s), [0; 4]);
+                    let (o, mut at) = (opts(cfg, setting, seed, s), [0; 4]);
                     inputs += replay_server(&o, 1, &lives, journal, &mut at)
                         .unwrap_or_else(|why| panic!("{name} seed {seed} server {s}: {why}"));
                     for (life, threads) in (1u32..).zip(&lives) {
                         for (t, tape) in (0u32..).zip(threads) {
-                            assert_eq!(groups_of(tape), w.groups(s, life, t), "{name} seed {seed} server {s}");
+                            let held = groups_of(tape);
+                            assert_eq!(held, w.groups(s, life, t), "{name} seed {seed} server {s}");
+                            most = most.max(held.len());
                         }
                         let mut view = Vec::new();
                         replay_line(&o, life, threads, journal, &mut at, &mut view)
@@ -303,6 +321,7 @@ mod tests {
             }
         }
         assert!(lines > 100, "{lines} lives whose main thread made calls");
+        most
     }
 
     /// A group's thread whose tape ends before its last part, or that took a
@@ -311,7 +330,7 @@ mod tests {
     #[should_panic(expected = "holds no part for")]
     fn a_part_a_tape_lacks_is_red() {
         let cfg = FullConfig::SOLO;
-        let (mut e, mut d) = world(cfg);
+        let (mut e, mut d) = world(cfg, Setting::Group);
         run_full_seed(&mut e, &mut d, 1);
         let w = e.world();
         let lives = w.trace(0);
@@ -330,7 +349,7 @@ mod tests {
         }
         assert!(cut > 0 && t[cut] == kind::HAND, "a gather on the tape");
         threads[1] = &t[..cut];
-        let o = opts(cfg, 1, 0);
+        let o = opts(cfg, Setting::Group, 1, 0);
         let _ = replay_line(&o, 1, &threads, w.journal(0).bytes(), &mut [0; 4], &mut Vec::new());
     }
 }

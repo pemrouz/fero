@@ -2304,7 +2304,7 @@ fn line(seed: u64, o: Outcome) {
 }
 
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
-/// <n|off>] [--threads one|group]`: seeds of the full-stack world
+/// <n|off>] [--threads one|group|shared2|shared3|shared4]`: seeds of the full-stack world
 /// (server/DESIGN.md 2.1, as built at S4a) under the Rust driver.
 /// `--threads` is how a server's groups sit on its kernel threads, `group`
 /// unless given (spec/SHELL.md 2.15, as built at HT3); `one` is one Node a
@@ -2321,7 +2321,7 @@ fn line(seed: u64, o: Outcome) {
 fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group|shared2|shared3|shared4]");
         return ExitCode::from(2);
     };
     let every = match flag(args, "--every") {
@@ -2340,7 +2340,7 @@ fn full(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let Some(threads) = Setting::named(flag(args, "--threads").unwrap_or("group")) else {
-        eprintln!("sim-run full: --threads is one or group");
+        eprintln!("sim-run full: --threads is one, group, or shared2 to shared4");
         return ExitCode::from(2);
     };
     let plant: Option<&'static str> = flag(args, "--plant").map(|id| &*String::leak(id.to_string()));

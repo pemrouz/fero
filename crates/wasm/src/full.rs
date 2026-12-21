@@ -110,6 +110,7 @@ pub(crate) fn setting(n: u32) -> Setting {
     match n {
         0 => Setting::One,
         1 => Setting::Group,
+        2..=4 => Setting::Shared(n),
         _ => panic!("full: no setting of number {n}"),
     }
 }
@@ -600,7 +601,7 @@ pub extern "C" fn full_life_threads(server: u32, life: u32) -> u32 {
 }
 
 /// How a server's groups sit on its kernel threads, in the seeds begun
-/// after: 0 `one`, 1 `group`.
+/// after: 0 `one`, 1 `group`, 2 to 4 that many threads the groups share.
 // SAFETY: the name `full_threads` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
