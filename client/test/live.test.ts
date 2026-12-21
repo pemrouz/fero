@@ -475,17 +475,20 @@ test('an idle client holds no process: its open resolved and nothing waiting, it
 /**
  * A server in a child process, at `port`, written here: it answers the client's HELLO and each
  * ask `done`, as `doneServer` does. With `killOnWrite` it ends itself with SIGKILL at the first
- * write it reads, before any answer: a leader killed with a write in flight. Resolves once it
- * listens, with the child.
+ * write it reads, before any answer: a leader killed with a write in flight. It answers a `SUB`
+ * with an empty picture, and with `pushAfterSub`, 300 ms later a write of row `k` as a `DELTA`
+ * on the subscription of its group. Resolves once it listens, with the child.
  */
-const serverProc = async (port: number, killOnWrite: boolean): Promise<ChildProcess> => {
+const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = false): Promise<ChildProcess> => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-server-'))
   const file = path.join(dir, 'server.mjs')
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
   fs.writeFileSync(file, [
     'import net from \'node:net\'',
     `import { Cutter } from ${src('live.ts')}`,
-    `import { ASK, HELLO, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
+    `import { ASK, HELLO, SUB, beginFrame, readFrame, sealFrame } from ${src('codec/frame.ts')}`,
+    `import { readSub, putSnap, putDelta } from ${src('codec/flow.ts')}`,
+    `import { slotOfStep } from ${src('codec/slot.ts')}`,
     `import { Writer } from ${src('codec/num.ts')}`,
     `import { putHello } from ${src('codec/link.ts')}`,
     `import { readAsk } from ${src('codec/ask.ts')}`,
@@ -501,6 +504,24 @@ const serverProc = async (port: number, killOnWrite: boolean): Promise<ChildProc
     '      for (const m of readFrame(f).messages) {',
     '        if (m.verb === HELLO) {',
     '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })',
+    '          continue',
+    '        }',
+    '        if (m.verb === SUB) {',
+    '          const sub = readSub(m.body)',
+    '          const place = []',
+    '          for (let slot = sub.group * 2048; slot < sub.group * 2048 + 2048; slot++) place.push({ slot, at: { epoch: 0, seq: 0 } })',
+    '          putSnap(out, { sub: sub.sub, first: true, last: true, place, rows: [] })',
+    `          if (${JSON.stringify(pushAfterSub)} && sub.group === (slotOfStep('k') < 2048 ? 0 : 1)) {`,
+    '            setTimeout(() => {',
+    '              const d = new Writer(64)',
+    '              beginFrame(d)',
+    '              const change = { type: \'update\', rows: [\'k\'], path: [], at: null, value: 7 }',
+    '              const rec = { seq: 1, more: new Uint8Array(0), body: { kind: \'change\', numbers: { stream: 1n, number: 1, floor: 0 }, change }, tail: new Uint8Array(0) }',
+    '              putDelta(d, { sub: sub.sub, touched: [{ slot: slotOfStep(\'k\'), at: { epoch: 0, seq: 1 } }], runs: [{ timeStep: 0, records: [rec] }] })',
+    '              sealFrame(d)',
+    '              s.write(d.copy())',
+    '            }, 300)',
+    '          }',
     '          continue',
     '        }',
     '        if (m.verb !== ASK) continue',
@@ -571,5 +592,87 @@ test('a client awaiting a write while its one server is killed by SIGKILL and st
     first.kill('SIGKILL')
     second?.kill('SIGKILL')
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A child Node process that only watches: it starts the live client, opens `orders` on `address`,
+ * calls `connect()` on it and prints `watching`; it prints `value <json>` for each call of the
+ * watch. Once row `k` reads 7 it ends the watch (`disconnect()`), or stops the client (`stop`).
+ */
+const watcher = (address: string, end: 'disconnect' | 'stop'): { exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void, saw: (what: RegExp) => Promise<void> } => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-watch-'))
+  const file = path.join(dir, 'watch.mjs')
+  const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
+  fs.writeFileSync(file, [
+    `import { startClient, stopClient } from ${src('live.ts')}`,
+    `import { open } from ${src('index.ts')}`,
+    'startClient(\'p\')',
+    `const orders = await open('orders', { hosts: ${JSON.stringify(address)} })`,
+    'let h',
+    'h = orders.data.connect((v) => {',
+    '  console.log(\'value \' + JSON.stringify(v))',
+    `  if (v !== undefined && v !== null && v.k === 7) { ${end === 'stop' ? 'stopClient()' : 'h.disconnect()'} }`,
+    '})',
+    'console.log(\'watching\')',
+  ].join('\n'))
+  const t0 = performance.now()
+  const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  const waiting: { what: RegExp, ok: () => void }[] = []
+  const take = (b: Buffer): void => {
+    out += b.toString()
+    for (const w of [...waiting]) if (w.what.test(out)) { waiting.splice(waiting.indexOf(w), 1); w.ok() }
+  }
+  c.stdout.on('data', take)
+  c.stderr.on('data', take)
+  const exited = new Promise<{ code: number | null, out: string, ms: number }>((ok) => {
+    const timer = setTimeout(() => { ok({ code: null, out, ms: performance.now() - t0 }) }, 20_000)
+    c.on('close', (code) => { clearTimeout(timer); ok({ code, out, ms: performance.now() - t0 }) })
+  }).finally(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+  const saw = (what: RegExp): Promise<void> => new Promise((ok, no) => {
+    if (what.test(out)) ok()
+    else {
+      waiting.push({ what, ok })
+      setTimeout(() => { no(new Error(`the child never printed ${what}: ${out}`)) }, 10_000).unref()
+    }
+  })
+  return { exited, kill: () => { c.kill('SIGKILL') }, saw }
+}
+
+test('a client that only watches, its one server killed by SIGKILL and started again 1 s later, stays alive and its watch gets a write made after the restart (2.12, "An open connect() holds its process until it ends")', { timeout: 40_000 }, async () => {
+  const port = await freePort()
+  const first = await serverProc(port, false)
+  const w = watcher(`127.0.0.1:${port}`, 'stop')
+  let second: ChildProcess | null = null
+  try {
+    await w.saw(/^watching$/m)
+    // The link drops with nothing else waiting: only the open watch holds the process.
+    first.kill('SIGKILL')
+    await new Promise<void>((ok) => { first.on('close', () => { ok() }) })
+    await new Promise((ok) => { setTimeout(ok, 1000) })
+    second = await serverProc(port, false, true)
+    const r = await w.exited
+    assert.match(r.out, /^value \{"k":7\}$/m, `the watch saw the write made after the restart, code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+    assert.equal(r.code, 0, `the child exits 0 by itself once it stops its client: code ${r.code}, its output: ${r.out}`)
+  } finally {
+    w.kill()
+    first.kill('SIGKILL')
+    second?.kill('SIGKILL')
+  }
+})
+
+test('a watch ended by disconnect() lets the process exit once its server is gone (2.12; green on the code before too: the open watch only adds a hold)', { timeout: 40_000 }, async () => {
+  const port = await freePort()
+  const srv = await serverProc(port, false, true)
+  const w = watcher(`127.0.0.1:${port}`, 'disconnect')
+  try {
+    await w.saw(/^value \{"k":7\}$/m)
+    srv.kill('SIGKILL')
+    const r = await w.exited
+    assert.equal(r.code, 0, `the child exits 0 by itself: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
+  } finally {
+    w.kill()
+    srv.kill('SIGKILL')
   }
 })
