@@ -1,0 +1,41 @@
+ok Leave solo: pass (want pass); 2995 generated, 1211 distinct; depth 21; 1 s
+ok Leave dead: pass (want pass); 3962 generated, 1627 distinct; depth 20; 3 s
+ok Leave absent: pass (want pass); 11982 generated, 4226 distinct; depth 23; 6 s
+ok Leave lead: pass (want pass); 34187 generated, 11276 distinct; depth 25; 14 s
+ok Leave spare: pass (want pass); 9810 generated, 2633 distinct; depth 26; 6 s
+ok Leave spare-crash: pass (want pass); 69557 generated, 21860 distinct; depth 29; 33 s
+ok Leave lv-asis: violated (want violated); 2895 generated, 870 distinct; depth 10; 2 s; fails: Action property ExitSafe, 10 states in the trace
+ok Leave lv-nogoindex: violated (want violated); 2785 generated, 813 distinct; depth 10; 2 s; fails: Invariant NoLoss, 10 states in the trace
+ok Leave lv-nodeadask: violated (want violated); 2152 generated, 871 distinct; depth 10; 2 s; fails: Action property ExitSafe, 10 states in the trace
+ok Leave lv-nomajhold: violated (want violated); 42972 generated, 13691 distinct; depth 21; 18 s; fails: Invariant NoStuck, 21 states in the trace
+ok Leave reach-left: violated (want violated); 657 generated, 238 distinct; depth 7; 0 s; fails: Invariant NotLeft, 7 states in the trace
+ok Leave reach-absent: violated (want violated); 657 generated, 238 distinct; depth 7; 0 s; fails: Invariant NotAbsent, 7 states in the trace
+ok Leave reach-swap: violated (want violated); 86857 generated, 22875 distinct; depth 21; 4 s; fails: Invariant NotSwapped, 21 states in the trace
+ok Leave reach-late: violated (want violated); 26271 generated, 6525 distinct; depth 14; 3 s; fails: Invariant NotLateSwap, 14 states in the trace
+ok Leave reach-dead: violated (want violated); 3588 generated, 1372 distinct; depth 14; 1 s; fails: Invariant NotDeadRemoved, 14 states in the trace
+ok Leave reach-behind: violated (want violated); 1398 generated, 584 distinct; depth 6; 1 s; fails: Invariant NotStoppedBehind, 6 states in the trace
+ok Leave reach-part: violated (want violated); 1041 generated, 363 distinct; depth 6; 0 s; fails: Invariant NotPartStop, 6 states in the trace
+ok Drain d-m1: pass (want pass); 3598 generated, 1070 distinct; depth 12; 2 s
+ok Drain d-m2: pass (want pass); 60065 generated, 11558 distinct; depth 19; 4 s
+ok Drain d-roll: pass (want pass); 60154 generated, 15622 distinct; depth 16; 5 s
+ok Drain d-rollf: pass (want pass); 71234 generated, 17543 distinct; depth 17; 5 s
+ok Drain d-pair: pass (want pass); 487668 generated, 90841 distinct; depth 23; 27 s
+ok Drain d-pairtog: pass (want pass); 339472 generated, 62629 distinct; depth 21; 22 s
+ok Drain d-cut: pass (want pass); 312958 generated, 52787 distinct; depth 21; 15 s
+ok Drain d-whole: pass (want pass); 2306879 generated, 479358 distinct; depth 23; 107 s
+ok Drain d-asis-roll: pass (want pass); 60154 generated, 15622 distinct; depth 16; 5 s
+ok Drain d-asis-rollf: pass (want pass); 71234 generated, 17543 distinct; depth 17; 4 s
+ok Drain d-asis-pair: violated (want violated); 6046 generated, 2474 distinct; depth 7; 2 s; fails: Invariant NoCutOff, 7 states in the trace
+ok Drain d-asis-pairtog: violated (want violated); 4526 generated, 1913 distinct; depth 7; 2 s; fails: Invariant NoCutOff, 7 states in the trace
+ok Drain d-asis-whole: violated (want violated); 4656 generated, 1748 distinct; depth 6; 1 s; fails: Invariant NoCutOff, 6 states in the trace
+ok Drain d-asis-cross: violated (want violated); 67046 generated, 18743 distinct; depth 8; 2 s; fails: Invariant NoCutOff, 8 states in the trace
+ok Drain d-reach-drained: violated (want violated); 583 generated, 310 distinct; depth 5; 1 s; fails: Invariant NotDrained, 5 states in the trace
+ok Drain d-reach-allgone: violated (want violated); 4569 generated, 1922 distinct; depth 6; 0 s; fails: Invariant NotAllGone, 6 states in the trace
+ok Drain d-reach-allgone3: violated (want violated); 57270 generated, 15869 distinct; depth 7; 1 s; fails: Invariant NotAllGone, 7 states in the trace
+ok Drain d-reach-fwd: violated (want violated); 2818 generated, 1090 distinct; depth 6; 1 s; fails: Invariant NotFwdAcross, 6 states in the trace
+ok Leave swap: pass (want pass); 255705 generated, 69008 distinct; depth 39; 128 s
+ok Leave late: pass (want pass); 324941 generated, 82732 distinct; depth 40; 145 s
+ok Leave crash: pass (want pass); 508286 generated, 166227 distinct; depth 39; 183 s
+ok Drain d-cross: pass (want pass); 15924856 generated, 2540871 distinct; depth 26; 145 s
+ok Drain d-tog: pass (want pass); 8673424 generated, 1374884 distinct; depth 23; 80 s
+ok Leave two: pass (want pass); 21873735 generated, 3135542 distinct; depth 49; 2031 s

@@ -53,7 +53,7 @@ d-asis-roll:D:pass d-asis-rollf:D:pass d-asis-pair:D:violated d-asis-pairtog:D:v
 d-asis-whole:D:violated d-asis-cross:D:violated
 d-reach-drained:D:violated d-reach-allgone:D:violated d-reach-allgone3:D:violated
 d-reach-fwd:D:violated"
-BIG="swap:L:pass late:L:pass crash:L:pass two:L:pass d-cross:D:pass d-tog:D:pass"
+BIG="swap:L:pass late:L:pass crash:L:pass d-cross:D:pass d-tog:D:pass two:L:pass"
 
 LIST="$SMALL"; OUT=runs-small.txt
 if [ "${1:-}" = "big" ]; then LIST="$SMALL $BIG"; OUT=runs.txt; shift; fi
