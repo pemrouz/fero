@@ -979,6 +979,26 @@ built").
   session to every group of every other open resource (`Input::Lapsed`,
   `client-sessions.5` and `.9`, Node's halves), and a resource opened
   later is fed every session the life has lapsed.
+- `hub.rs` (since slice 1b's HT1; [spec/SHELL.md](../../spec/SHELL.md)
+  2.15, "As built at HT1: the picks"): the line's hub, pure. `merge` lays
+  the threads' gathered items out by kind in pick 16's order, a
+  resource's two groups side by side; `take` is Node's take, moved out
+  whole, over any such list; `Router` names each message's thread from
+  the routing table; `split_hand_in` and `split_read` split call 1 and
+  call 6 by group; `tag` is a forward's ask number, thread times 2^40
+  plus its count. Under `Threads::One` Node's take runs `hub::take` over
+  its own list, the same bytes as before.
+- `handoff.rs` (since HT1): Node over a set of groups. Under
+  `NodeOpts.threads = Threads::Group { thread }` a Node holds one group
+  of each resource it holds, or none (the front, thread 0), and numbers
+  its rows 2p + g on the line (`line::up`). What spans two threads goes
+  as a hand-off, tape kind 23 (`NodeOut.hands`, `NodeIn::Hand`), in 12
+  forms: a leader known, a lapse in two phases (an attempt of a lapsing
+  session held until form 7, and let go at a lost lead or dropped at a
+  close), a thread's lapses at its open, group 1's half of an open and
+  of a fresh point, kind 10 gone, a sub dropped, an open or close, a
+  fresh point asked and a gather. Under `Threads::One` no hand-off is
+  made, and every byte is as before.
 
 `tests/tape.rs` holds the tape's tables: each input Node takes goes on the
 tape as `wire`'s golden file of its event says, byte for byte; the header
@@ -989,7 +1009,11 @@ event is the input that panicked, a batch with a wrong checksum among them.
 golden files in a frame, on a client link and on a member link, every
 frame file, and every `again-` file; and N-route, N-relay, N-refuse,
 N-wake and N-flow, on a cluster of three. `tests/sessions.rs` holds
-N-sessions. With the `switch` feature each of the seventeen markers above
+N-sessions. `tests/hub.rs` holds the hub's merge, take, router and
+splits; `tests/threads.rs` holds HT1's rows 1, 2, 10 and 12's merge half
+on Nodes of `Threads::Group`, each form driven between them by hand, and
+the bites of `input-recorder.2` at kind 25 and `client-sessions.5` at
+the lapse's two phases. With the `switch` feature each of the seventeen markers above
 (`input-recorder.3` at both its sites), and the five of `sessions.rs`, is
 switched off in a copy of its test binary, which must fail.
 

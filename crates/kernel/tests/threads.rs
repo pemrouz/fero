@@ -25,7 +25,8 @@
 //!   and a form of an open the thread does not hold is dropped); 2, 3, 4
 //!   and 7 (the lapse's two phases: an attempt held, no end before the
 //!   apply, the held attempts judged after it, a thread opened while a
-//!   lapse waits holding it, and form 7's 0); 6 and 11 (a fresh point's
+//!   lapse waits holding it, form 7's 0, and the held attempts let go at
+//!   a lost lead and dropped at a close); 6 and 11 (a fresh point's
 //!   halves, one kind 12); 9 (a sub dropped with no `END`); kind 24 on the
 //!   front alone; kind 25 (a thread takes only the messages its list
 //!   names); and a forward's ask number tagged with its thread.
