@@ -15,6 +15,9 @@ test = false
 
 [dependencies]
 sim = { path = "../sim" }
+# Named by no line of code: Node owns it, and this turns on its check that
+# no subscription a seal passed over had anything to send.
+flow = { path = "../flow", features = ["tally"] }
 
 # The workspace list, with one change: `unsafe_code` is "deny" here, not
 # "forbid". This is a boundary crate. Each place that needs `unsafe` allows it

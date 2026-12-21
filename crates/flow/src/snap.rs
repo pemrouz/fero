@@ -234,14 +234,12 @@ impl Links {
     }
 
     /// At a seal: each picture whose last part waits for room sends it, if
-    /// its link has room now.
+    /// its link has room now, in the subscriptions' order. One that still
+    /// waits lists itself again.
     pub(crate) fn finish_waiting(&mut self) {
-        let waiting: Vec<(LinkId, u64)> = self
-            .subs
-            .iter()
-            .filter(|(_, s)| s.state == State::Picture && s.pic.as_ref().is_some_and(|p| p.walked))
-            .map(|(&at, _)| at)
-            .collect();
+        let mut waiting = core::mem::take(&mut self.ends);
+        waiting.sort_unstable();
+        waiting.dedup();
         for (link, sub) in waiting {
             if let Some(mut p) = self.writer(link, sub, true) {
                 p.finish();
@@ -481,6 +479,7 @@ impl Picture<'_> {
         if !self.room(0, true) {
             self.wait();
             self.pic.walked = true;
+            self.links.ends.push((self.link, self.sub));
             return;
         }
         let (link, sub) = (self.link, self.sub);
@@ -502,6 +501,7 @@ impl Picture<'_> {
             // bytes are counted in the link's queue already, and are on
             // their way now.
             let cost: u64 = owed.iter().map(Item::cost).sum();
+            // The last part, just queued, lists it for the next seal.
             s.state = State::Live;
             s.queue.extend(owed);
             if let Some(l) = self.links.links.get_mut(&link) {

@@ -25,7 +25,7 @@ So `group` is `shared` with no limit on T, and with T large enough the two are t
 9. *Own row numbers.* A thread numbers every row it hands the journal, whichever of its groups wrote it. So own row n is the n-th row, in chain order, of all the groups the thread has held in the life. A restore names its group and says how many rows the group itself wrote in this life, which is what to read. Its thread hands it to the reader once every row the thread handed out before it is durable. A replay takes the thread's groups from the opens on its own tape (form 10).
 10. *A take.* The hub lays a resource's two groups' notices side by side by the group each notice names, not by the thread that gave it, since a thread now gives notices of several resources. The order of the other kinds is as in 2.15.
 11. *One group's long work beside another's.* A restore's pieces are stepped one a turn, with the other inputs in between, so a large resource that opens does not stop its thread's other groups. Under `shared` a piece holds at most 64 KiB of rows, or one row, where `group`'s holds 1 MiB (measured on the cloud box, so provisional: a piece of 1 MiB takes over 10 ms, one of 64 KiB 16 µs at the middle; the open takes as long). One large batch is one row, and takes what it takes a follower: up to 8 ms in that run. A picture's walk is bounded a step already.
-12. *A step's cost.* A step must not cost more because its thread holds many quiet groups. Node's loops over every group it holds, at the end of each step, go over the groups the step touched. This is measured before and after (section 4).
+12. *A step's cost.* A step must not cost more because its thread holds many quiet groups, or groups with readers and nothing new for them. Node's loops over every group it holds, at the end of each step, go over the groups the step touched, and `flow`'s over every subscription go over those with something to send. This is measured before and after (section 4).
 13. *A setting of the same binary.* `FERO_BARE_THREADS=shared`, with T in `FERO_BARE_CORES`, beside `one` and `group`. The node record says `threads shared`, and its `group` field says `opened`: the groups are the ones the tape opens. Each open also prints which threads its two groups went to, in `bare`. The same names opened in the same order land on the same threads: the placer reads no clock and no load.
 
 ## 3. A resource with more groups than threads
@@ -65,5 +65,16 @@ Read (instructions of `Node::step` for one write, its commit and its take, by ca
 | 255 | | 65,014 | | 3,922 |
 
 Before, the rule failed at 2.1 times. After, it holds at 1.0, with 255 quiet groups too. The loops that went over every group were the seal, the hand-offs, the wake and the take in Node, and each copy's floor at a tick. The ticks here are the shell's, every 5 ms; a Raft tick, every 50 ms, still steps every copy, as it must until quiet groups are built. With the feature `tally`, which the test world turns on, Node checks at every step's end that no group it passed over owed anything.
+
+*The same with readers.* A quiet group may still have live subscriptions, and `flow` looked at every subscription of every link at each step's end. The same bar holds for it: with 63 quiet groups, each with a live subscription of one client, the busy group's write must cost at most 1.1 times as much as with none. Read, the same way:
+
+| quiet groups | subscriptions each | a write before | a write after | a tick before | a tick after |
+|---|---|---|---|---|---|
+| 0 | | 64,383 | 64,003 | 1,985 | 1,891 |
+| 63 | 1 | 286,936 | 67,534 | 57,673 | 2,559 |
+| 63 | 4 | | 67,297 | | 2,144 |
+| 255 | 1 | 1,102,628 | 62,550 | 263,572 | 3,127 |
+
+Before, 4.5 times at 63 and 17 times at 255. After, 1.06 at most. `flow` now keeps the list of the subscriptions that may have something to send, and a seal goes over those alone, in the same order, so its frames are the same bytes. With its feature `tally`, on in the test world, it checks at every seal that nothing it passed over had anything to send. A server of one kernel thread gains the same.
 
 *Under `one` and `group` nothing moves*: their rows, golden files and world lines as before.

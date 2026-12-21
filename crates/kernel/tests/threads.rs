@@ -2153,15 +2153,17 @@ fn input_recorder_3_off_at_kind_25_bites() {
 }
 
 /// A step's cost beside quiet groups (spec/SHARED.md 4): one busy group
-/// and `QUIET` others on one thread, 200 writes to the busy one and then
-/// 200 ticks. It is not run in the suite: the page's reading counts the
+/// and `QUIET` others on one thread, each quiet one with `SUBS` live
+/// subscriptions of a client; 200 writes to the busy one and then 200
+/// ticks. It is not run in the suite: the page's reading counts the
 /// instructions of `Node::step` under each of the two functions below, by
 /// callgrind, for a few values of `QUIET`. That no group is missed is
 /// checked at every step with the feature `tally` (`Node::none_missed`).
 #[test]
 #[ignore = "a reading, by callgrind (spec/SHARED.md 4)"]
 fn a_step_s_cost_beside_quiet_groups() {
-    let quiet: u64 = std::env::var("QUIET").ok().and_then(|q| q.parse().ok()).unwrap_or(0);
+    let set = |name: &str| -> u64 { std::env::var(name).ok().and_then(|q| q.parse().ok()).unwrap_or(0) };
+    let (quiet, subs) = (set("QUIET"), set("SUBS"));
     let mut t = T::new(1);
     t.open(1, 0, "busy");
     t.gain("busy", 0);
@@ -2172,6 +2174,19 @@ fn a_step_s_cost_beside_quiet_groups() {
     }
     t.client(LINK);
     t.gather();
+    if subs > 0 {
+        t.client(LINK + 1);
+        let mut m = Vec::new();
+        for (k, group) in (0..quiet).zip([0u16, 1].into_iter().cycle()) {
+            for s in 0..subs {
+                let (n, of) = (k * subs + s + 1, id(&format!("quiet{k}")));
+                wire::flow::put_sub(&mut m, n, &of, wire::flow::WHOLE, wire::flow::STATE, group, &[], None).unwrap();
+            }
+        }
+        t.send(LINK + 1, &m);
+        let pictures = u64::try_from(t.verbs(LINK + 1).iter().filter(|&&v| v == SNAP).count()).unwrap();
+        assert_eq!(pictures, quiet * subs, "each subscription has its picture");
+    }
     cost_of_writes(&mut t);
     cost_of_ticks(&mut t);
 }

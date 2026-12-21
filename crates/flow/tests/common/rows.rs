@@ -32,6 +32,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("time_steps_from_the_last_sent", time_steps_from_the_last_sent),
     ("slots_touched_from_the_records", slots_touched_from_the_records),
     ("full_queue_ends_backpressure_and_closes", full_queue_ends_backpressure_and_closes),
+    ("cut_link_with_no_subscription_left_closes", cut_link_with_no_subscription_left_closes),
     ("sent_frees_the_queue", sent_frees_the_queue),
     ("down_drops_the_link", down_drops_the_link),
     ("frame_budget_splits_a_round", frame_budget_splits_a_round),
@@ -535,6 +536,27 @@ fn full_queue_ends_backpressure_and_closes() -> Result<(), String> {
     same("other link", seqs_of(&decode(&frame_of(&fx, L2)?)?, 1), vec![3])?;
     apply(&mut l, &u1(4, T));
     same("after", frames(&seal(&mut l)).into_iter().filter(|(k, _)| *k == L1).count(), 0)
+}
+
+/// `subscribe.31`: a link past its cap closes at the next seal though the
+/// client ended its every subscription in between, and one that ended and
+/// began again on another link gets its batches there.
+fn cut_link_with_no_subscription_left_closes() -> Result<(), String> {
+    let mut l = links_with(Dials { queue_cap: 200, part_cap: 1000, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 4, &[]);
+    too_big(&mut l, 4)?;
+    for s in [1, 4] {
+        step(&mut l, Input::End { link: L1, sub: s });
+    }
+    sub(&mut l, L2, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    let fx = seal(&mut l);
+    hold(pieces_of(&fx, L1).is_none(), "no subscription, so no frame")?;
+    hold(fx.list.contains(&Effect::Close { link: L1 }), "the link closes")?;
+    same("other link", seqs_of(&decode(&frame_of(&fx, L2)?)?, 1), vec![1])
 }
 
 /// Bytes the network took leave the link's count.
