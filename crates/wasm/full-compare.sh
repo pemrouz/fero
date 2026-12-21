@@ -14,6 +14,9 @@
 # (full.mjs's `exportCheck`). Since the recorder's step R4 the steps run
 # also reads each server's tapes and journal through `full_trace` on every
 # seed, and holds the trap table's fourth word to the journal's bytes.
+# Since the shell's step HT3 (spec/SHELL.md 2.15) all of it runs twice, with
+# a kernel thread a group of a server (`--threads group`) and with one
+# (`--threads one`).
 #
 #   sh crates/wasm/full-compare.sh     builds both, compares; ends "ok wasm full compare"
 #
@@ -41,56 +44,76 @@ cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGE
 cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGET" -p wasm --target $W32 || { echo "FAILED wasm full compare: the WASM build"; exit 1; }
 WASM="$TARGET/$W32/release/fero_sim.wasm"
 
-fail=0
-: > "$WORK/native.txt"
-for c in base solo; do
-  "$TARGET/release/sim-run" full $c 1 "$COUNT" 2> /dev/null > "$WORK/native-$c.txt" || fail=1
-  grep -E "^$c [0-9]+ " "$WORK/native-$c.txt" >> "$WORK/native.txt"
-  grep -h '^FAIL' "$WORK/native-$c.txt"
-done
-for m in seed steps; do
-  node "$HERE/full.mjs" "$WASM" base,solo 1 "$COUNT" $m > "$WORK/wasm-$m-all.txt" || fail=1
-  grep -E '^(base|solo) [0-9]+ ' "$WORK/wasm-$m-all.txt" > "$WORK/wasm-$m.txt"
-  grep -h '^FAIL' "$WORK/wasm-$m-all.txt"
-done
-# The world's runner, with the Rust stand-in clients: no `data` needed.
-FERO_WASM="$WASM" node "$ROOT/world/run.ts" --clients rust --config base,solo --seeds "1..$COUNT" 2> /dev/null > "$WORK/runner-all.txt" || fail=1
-grep -E '^(base|solo) [0-9]+ ' "$WORK/runner-all.txt" > "$WORK/runner.txt"
-grep -h '^FAIL' "$WORK/runner-all.txt"
-: > "$WORK/native-readers.txt"
-for c in base solo; do
-  "$TARGET/release/sim-run" full $c 1 "$COUNT" --readers 2> /dev/null > "$WORK/native-readers-$c.txt" || fail=1
-  grep -E "^$c [0-9]+ " "$WORK/native-readers-$c.txt" >> "$WORK/native-readers.txt"
-  grep -h '^FAIL' "$WORK/native-readers-$c.txt"
-done
-FERO_WASM="$WASM" node "$ROOT/world/run.ts" --clients rust --readers --config base,solo --seeds "1..$COUNT" 2> /dev/null > "$WORK/runner-readers-all.txt" || fail=1
-grep -E '^(base|solo) [0-9]+ ' "$WORK/runner-readers-all.txt" > "$WORK/runner-readers.txt"
-grep -h '^FAIL' "$WORK/runner-readers-all.txt"
+# One setting of a server's kernel threads (spec/SHELL.md 2.15, as built at HT3): every side under it.
 want=$((2 * COUNT))
-got=$(wc -l < "$WORK/native.txt" | tr -d ' ')
-if [ "$fail" -ne 0 ] || [ "$got" -ne "$want" ]; then
-  echo "FAILED wasm full compare: a side was red or short ($got of $want native lines)"
-  exit 1
-fi
-if ! grep -q '^ok client calls' "$WORK/wasm-steps-all.txt"; then
-  echo "FAILED wasm full compare: the client calls were not checked"
-  exit 1
-fi
-if ! grep -q '^ok exports' "$WORK/wasm-steps-all.txt"; then
-  echo "FAILED wasm full compare: S4b's exports were not checked"
-  exit 1
-fi
-for m in wasm-seed wasm-steps runner; do
-  if ! cmp -s "$WORK/native.txt" "$WORK/$m.txt"; then
-    echo "FAILED wasm full compare: native and $m lines differ"
-    diff "$WORK/native.txt" "$WORK/$m.txt" | head -20
+side() {
+  T=$1
+  D="$WORK/$T"
+  mkdir -p "$D"
+  fail=0
+  : > "$D/native.txt"
+  for c in base solo; do
+    "$TARGET/release/sim-run" full $c 1 "$COUNT" --threads "$T" 2> /dev/null > "$D/native-$c.txt" || fail=1
+    grep -E "^$c [0-9]+ " "$D/native-$c.txt" >> "$D/native.txt"
+    grep -h '^FAIL' "$D/native-$c.txt"
+  done
+  for m in seed steps; do
+    node "$HERE/full.mjs" "$WASM" base,solo 1 "$COUNT" $m "$T" > "$D/wasm-$m-all.txt" || fail=1
+    grep -E '^(base|solo) [0-9]+ ' "$D/wasm-$m-all.txt" > "$D/wasm-$m.txt"
+    grep -h '^FAIL' "$D/wasm-$m-all.txt"
+  done
+  # The world's runner, with the Rust stand-in clients: no `data` needed.
+  FERO_WASM="$WASM" node "$ROOT/world/run.ts" --clients rust --threads "$T" --config base,solo --seeds "1..$COUNT" 2> /dev/null > "$D/runner-all.txt" || fail=1
+  grep -E '^(base|solo) [0-9]+ ' "$D/runner-all.txt" > "$D/runner.txt"
+  grep -h '^FAIL' "$D/runner-all.txt"
+  : > "$D/native-readers.txt"
+  for c in base solo; do
+    "$TARGET/release/sim-run" full $c 1 "$COUNT" --readers --threads "$T" 2> /dev/null > "$D/native-readers-$c.txt" || fail=1
+    grep -E "^$c [0-9]+ " "$D/native-readers-$c.txt" >> "$D/native-readers.txt"
+    grep -h '^FAIL' "$D/native-readers-$c.txt"
+  done
+  FERO_WASM="$WASM" node "$ROOT/world/run.ts" --clients rust --readers --threads "$T" --config base,solo --seeds "1..$COUNT" 2> /dev/null > "$D/runner-readers-all.txt" || fail=1
+  grep -E '^(base|solo) [0-9]+ ' "$D/runner-readers-all.txt" > "$D/runner-readers.txt"
+  grep -h '^FAIL' "$D/runner-readers-all.txt"
+  got=$(wc -l < "$D/native.txt" | tr -d ' ')
+  if [ "$fail" -ne 0 ] || [ "$got" -ne "$want" ]; then
+    echo "FAILED wasm full compare: under $T, a side was red or short ($got of $want native lines)"
     exit 1
   fi
-done
-got=$(wc -l < "$WORK/native-readers.txt" | tr -d ' ')
-if [ "$got" -ne "$want" ] || ! cmp -s "$WORK/native-readers.txt" "$WORK/runner-readers.txt"; then
-  echo "FAILED wasm full compare: with readers, native and runner lines differ ($got of $want native lines)"
-  diff "$WORK/native-readers.txt" "$WORK/runner-readers.txt" | head -20
+  if ! grep -q '^ok client calls' "$D/wasm-steps-all.txt"; then
+    echo "FAILED wasm full compare: under $T, the client calls were not checked"
+    exit 1
+  fi
+  if ! grep -q '^ok exports' "$D/wasm-steps-all.txt"; then
+    echo "FAILED wasm full compare: under $T, S4b's exports were not checked"
+    exit 1
+  fi
+  for m in wasm-seed wasm-steps runner; do
+    if ! cmp -s "$D/native.txt" "$D/$m.txt"; then
+      echo "FAILED wasm full compare: under $T, native and $m lines differ"
+      diff "$D/native.txt" "$D/$m.txt" | head -20
+      exit 1
+    fi
+  done
+  got=$(wc -l < "$D/native-readers.txt" | tr -d ' ')
+  if [ "$got" -ne "$want" ] || ! cmp -s "$D/native-readers.txt" "$D/runner-readers.txt"; then
+    echo "FAILED wasm full compare: under $T, with readers, native and runner lines differ ($got of $want native lines)"
+    diff "$D/native-readers.txt" "$D/runner-readers.txt" | head -20
+    exit 1
+  fi
+}
+
+side group &
+group=$!
+side one &
+one=$!
+red=0
+wait $group || red=1
+wait $one || red=1
+[ "$red" -eq 0 ] || exit 1
+# The two settings are two runs: lines the same under both would mean the setting reached no side.
+if cmp -s "$WORK/group/native.txt" "$WORK/one/native.txt"; then
+  echo "FAILED wasm full compare: a kernel thread a group and one kernel thread gave the same lines"
   exit 1
 fi
-echo "ok wasm full compare: $want seeds, base and solo 1 to $COUNT, native, WASM, WASM by steps and the world's runner lines equal, and with readers native and runner; $(grep -h '^ok client calls' "$WORK/wasm-steps-all.txt")"
+echo "ok wasm full compare: $want seeds, base and solo 1 to $COUNT, a kernel thread a group and one kernel thread each: native, WASM, WASM by steps and the world's runner lines equal, and with readers native and runner; $(grep -h '^ok client calls' "$WORK/group/wasm-steps-all.txt")"

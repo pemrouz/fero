@@ -28,6 +28,13 @@
 //!    its pointer form (R12) puts back whole, each row it names holding the
 //!    entry it stands for.
 //!
+//! Since HT3 (spec/SHELL.md 2.15, as built at HT3, pick 11) a life has a
+//! tape for each of its kernel threads, each read alone by 1 to 4 and 6.
+//! Under `group` a thread's own row numbers, on its durable marks and its
+//! frames' pointer forms, count its groups' rows of the life from 1, and
+//! are read through that map; and kinds 23 to 25 are Node's, which under
+//! `one` it never writes.
+//!
 //! That a pointer names rows written before its event is the `journal`
 //! monitor's, at the door: a trace holds no time for a row.
 
@@ -40,13 +47,15 @@ use wire::file::MAGIC;
 use wire::tape::{self, Event, Fnv, Group, VERB_END, VERB_SUB};
 use wire::{Keys, Reader};
 
-use crate::full::member_id;
+use crate::full::{member_id, Setting};
+use crate::full_threads::groups_of;
 use crate::num::{ix64, len64};
 
 /// What a green read counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Read {
-    /// FNV-1a 64 over the tapes, in life order, then the journal.
+    /// FNV-1a 64 over the tapes, in life order and a life's in its threads'
+    /// order, then the journal.
     pub digest: u64,
     /// The journal's rows.
     pub rows: u64,
@@ -54,12 +63,19 @@ pub struct Read {
     pub pointers: u64,
 }
 
-/// Reads one server's trace: its tapes, life 1 first, and its journal.
-/// `every` is the tapes' digest spacing (`Tape::new`).
+/// Reads one server's trace: its tapes, life 1 first and thread 0 first in
+/// it, and its journal. `every` is the tapes' digest spacing (`Tape::new`),
+/// `setting` how the run's servers laid their groups on kernel threads.
 ///
 /// # Errors
-/// The first thing wrong, in words, naming the life it was found in.
-pub fn read_server(server: u32, every: u32, tapes: &[&[u8]], journal: &[u8]) -> Result<Read, String> {
+/// The first thing wrong, in words, naming the life it was found in, and
+/// the thread when it is not thread 0.
+pub fn read_server(
+    server: u32,
+    (every, setting): (u32, Setting),
+    tapes: &[Vec<&[u8]>],
+    journal: &[u8],
+) -> Result<Read, String> {
     assert!(every > 0, "tape-read: every is 1 or more");
     let member = member_id(server);
     let lives = len64(tapes);
@@ -67,12 +83,26 @@ pub fn read_server(server: u32, every: u32, tapes: &[&[u8]], journal: &[u8]) -> 
     let mut fnv = Fnv::new();
     let (mut pointers, mut rows) = (0, 0);
     let mut view: Vec<Held<'_>> = Vec::new();
-    for ((life, t), (first, seg)) in (1u64..).zip(tapes).zip(segs) {
+    for ((life, threads), (first, seg)) in (1u64..).zip(tapes).zip(segs) {
         view.truncate(ix64(first - 1));
         view.extend_from_slice(&seg);
         rows += len64(&seg);
-        pointers += read_tape(life, member, every, t, &view).map_err(|e| format!("life {life}: {e}"))?;
-        fnv.fold(t);
+        if threads.is_empty() || (setting == Setting::One && threads.len() != 1) {
+            return Err(format!("life {life}: {} threads' tapes under `{}`", threads.len(), setting.name()));
+        }
+        for (thread, &t) in (0u32..).zip(threads) {
+            let own = (setting != Setting::One).then(|| {
+                let groups = groups_of(t);
+                let mine = (first..).zip(&seg).filter(|(_, h)| groups.contains(&h.group));
+                mine.map(|(chain, _)| chain).collect()
+            });
+            let view = View { rows: &view, own };
+            pointers += read_tape(life, member, every, t, &view).map_err(|e| match thread {
+                0 => format!("life {life}: {e}"),
+                _ => format!("life {life} thread {thread}: {e}"),
+            })?;
+            fnv.fold(t);
+        }
     }
     fnv.fold(journal);
     Ok(Read { digest: fnv.value(), rows, pointers })
@@ -87,6 +117,31 @@ struct Held<'j> {
     index: u64,
     term: u64,
     batch: &'j [u8],
+}
+
+/// A thread's view of the journal in a life: the life's rows, by chain
+/// number, and under `group` the chain number of each of its own rows, from
+/// 1; none when its own numbers are the chain's.
+#[derive(Clone, Debug)]
+struct View<'v, 'j> {
+    rows: &'v [Held<'j>],
+    own: Option<Vec<u64>>,
+}
+
+impl<'j> View<'_, 'j> {
+    /// The row of chain number `chain`.
+    fn held(&self, chain: u64) -> Option<&Held<'j>> {
+        chain.checked_sub(1).and_then(|k| self.rows.get(ix64(k)))
+    }
+
+    /// The thread's own row `n`.
+    fn mine(&self, n: u64) -> Option<&Held<'j>> {
+        let chain = match &self.own {
+            None => n,
+            Some(own) => *own.get(ix64(n.checked_sub(1)?))?,
+        };
+        self.held(chain)
+    }
 }
 
 /// The journal's segments, one a life, read strictly: each
@@ -151,7 +206,7 @@ fn read_segments(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<(u6
 /// One life's tape, read strictly against its view of the
 /// journal. Gives the pointers checked: boot pieces, read-backs, log reads
 /// and frames in their pointer form.
-fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held<'_>]) -> Result<u64, String> {
+fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<'_, '_>) -> Result<u64, String> {
     let read = tape::read(bytes).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
         return Err(format!("the tape ends in a torn event of {} bytes", read.torn));
@@ -164,8 +219,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held
     let mut readers: BTreeMap<(u32, u64), Group> = BTreeMap::new();
     // The last durable mark, and the chain a restore's next piece starts at.
     let (mut durable, mut boot) = (0u64, 1u64);
-    let held = |chain: u64| chain.checked_sub(1).and_then(|k| view.get(ix64(k)));
-    let entry = |chain: u64, group: Group| match held(chain) {
+    let entry = |chain: u64, group: Group| match view.held(chain) {
         None => Err(format!("chain {chain}, which the life's view of the journal does not hold")),
         Some(h) if h.kind != wire::journal::kind::ENTRY || h.group != group => {
             Err(format!("chain {chain}, a row of kind {} or of another group", h.kind))
@@ -187,19 +241,21 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held
         owed = inputs.is_multiple_of(every);
         // A read of health is Node's since H8 (spec/SHELL.md 2.8).
         let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::BadBatch { .. });
-        if never {
+        let threads =
+            matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
+        if never || (threads && view.own.is_none()) {
             return Err(format!("event {n} is of a kind Node never writes"));
         }
         match e {
             Event::Fsync { durable: d } => {
-                if d <= durable || held(d).is_none() {
+                if d <= durable || view.mine(d).is_none() {
                     return Err(format!("event {n}: a durable mark {d}, not above {durable} or past the view's rows"));
                 }
                 durable = d;
             }
             Event::Boot { first, last, end } => {
                 pointers += 1;
-                if first != boot || last < first || held(last).is_none() {
+                if first != boot || last < first || view.held(last).is_none() {
                     return Err(format!(
                         "event {n}: a boot piece of chains {first} to {last}, where the restore's next is {boot}, or past the view's rows"
                     ));
@@ -233,7 +289,12 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held
             }
             Event::Pointed { rows, frame, .. } => {
                 pointers += 1;
-                pointed(rows, frame, view).map_err(|w| format!("event {n}, a frame in its pointer form: {w}"))?;
+                pointed(None, rows, frame, view).map_err(|w| format!("event {n}, a frame in its pointer form: {w}"))?;
+            }
+            Event::PartPointed { list, rows, frame, .. } => {
+                pointers += 1;
+                pointed(Some(list), rows, frame, view)
+                    .map_err(|w| format!("event {n}, a frame in part in its pointer form: {w}"))?;
             }
             Event::Sub { link, message } => sub_or_end(n, link, message, &mut readers)?,
             _ => {}
@@ -248,22 +309,30 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &[Held
 /// A frame in its pointer form (R12, since H4c): put back whole from the
 /// rows its list names, it reads strictly, and each row holds an entry of
 /// the group, index and term of the type 1 entry it stands for, in the
-/// frame's order (the `journal` monitor's check, read again).
-fn pointed(rows: &[u8], frame: &[u8], view: &[Held<'_>]) -> Result<(), String> {
-    let held = |chain: u64| chain.checked_sub(1).and_then(|k| view.get(ix64(k)));
+/// frame's order (the `journal` monitor's check, read again). Of a frame
+/// taken in part it names the rows of the messages at the places `list`
+/// names alone.
+fn pointed(list: Option<&[u8]>, rows: &[u8], frame: &[u8], view: &View<'_, '_>) -> Result<(), String> {
     let batch =
-        |c: u64| held(c).filter(|h| h.kind == wire::journal::kind::ENTRY && !h.batch.is_empty()).map(|h| h.batch);
+        |c: u64| view.mine(c).filter(|h| h.kind == wire::journal::kind::ENTRY && !h.batch.is_empty()).map(|h| h.batch);
     let mut whole = Vec::new();
-    tape::put_back(frame, rows, batch, &mut whole).map_err(|b| format!("it does not put back whole: {b:?}"))?;
+    match list {
+        None => tape::put_back(frame, rows, batch, &mut whole),
+        Some(l) => tape::put_back_listed(frame, l, rows, batch, &mut whole),
+    }
+    .map_err(|b| format!("it does not put back whole: {b:?}"))?;
     let f = wire::frame::read(&whole, wire::frame::CAP).map_err(|e| format!("put back, it does not read: {e:?}"))?;
     let mut chains = tape::chains(rows);
-    for m in f.messages().filter(|m| m.verb == wire::frame::APPEND) {
+    let taken: Option<Vec<u64>> = list.map(|l| tape::rising(l).collect());
+    let mine = |place: u64| taken.as_ref().is_none_or(|t| t.contains(&place));
+    let listed = (0u64..).zip(f.messages()).filter(|(place, _)| mine(*place)).map(|(_, m)| m);
+    for m in listed.filter(|m| m.verb == wire::frame::APPEND) {
         let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
             return Err(String::from("an APPEND that does not read"));
         };
         for e in a.entries().filter(|e| e.batch.is_some()) {
             let c = chains.next().ok_or("fewer rows than batches")?;
-            let h = held(c).ok_or_else(|| format!("chain {c}, which the view does not hold"))?;
+            let h = view.mine(c).ok_or_else(|| format!("chain {c}, which the view does not hold"))?;
             if h.group != a.fields.head.group || h.index != e.index || h.term != e.term {
                 return Err(format!(
                     "chain {c} holds index {} of term {}, not the entry {} of term {}",
@@ -302,7 +371,7 @@ fn sub_or_end(n: u64, link: u32, message: &[u8], readers: &mut BTreeMap<(u32, u6
 mod tests {
     use super::{read_server, Read};
     use crate::exec::{Exec, Outcome};
-    use crate::full::{FullConfig, FullWorld};
+    use crate::full::{FullConfig, FullWorld, Setting};
     use crate::full_client::{finish_trace, heal, seed_hash, Driver};
     use alloc::collections::BTreeMap;
     use alloc::format;
@@ -336,7 +405,10 @@ mod tests {
         let o = (exec, seed_hash(exec.hash, e.world()));
         let w = e.world();
         let trace = (0..cfg.servers)
-            .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l).to_vec()).collect(), w.journal(s).bytes().to_vec()))
+            .map(|s| {
+                let tapes = w.trace(s).iter().flatten().map(|t| t.to_vec()).collect();
+                (tapes, w.journal(s).bytes().to_vec())
+            })
             .collect();
         (o, trace)
     }
@@ -346,8 +418,8 @@ mod tests {
             .iter()
             .zip(0u32..)
             .map(|((tapes, journal), s)| {
-                let t: Vec<&[u8]> = tapes.iter().map(Vec::as_slice).collect();
-                read_server(s, every, &t, journal).map_err(|e| format!("server {s} {e}"))
+                let t: Vec<Vec<&[u8]>> = tapes.iter().map(|tape| vec![&tape[..]]).collect();
+                read_server(s, (every, Setting::One), &t, journal).map_err(|e| format!("server {s} {e}"))
             })
             .collect()
     }

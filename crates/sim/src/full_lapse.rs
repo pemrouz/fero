@@ -17,8 +17,9 @@
 //! Each red fails the seed with `monitor: after-lapse: ...`, at the step
 //! that proposed the batch.
 
-use crate::full_monitor::LogEntry;
+use crate::full_monitor::{Applied, LogEntry};
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use wire::answer::LAPSED;
 use wire::batch::read;
 use wire::change::{Step, Steps, Type};
@@ -35,13 +36,19 @@ pub struct Lapses {
     applied: BTreeMap<u64, u64>,
     /// Each group's last proposal in this life, or its gain, by the moment.
     since: BTreeMap<([u8; 16], u16), u64>,
+    /// The entries of `#sessions` Raft gave to apply and its copy keeps
+    /// unapplied, for a lapse's two phases (spec/SHELL.md 2.15 item 3).
+    kept: Vec<(([u8; 16], u16), u64)>,
 }
 
 impl Lapses {
     /// What a step of `server` did, in Node's order
     /// (`kernel::Node::take_done`): each entry of `#sessions` applied, read
     /// by `entry` (the server's log as written: an index's term and batch), each
-    /// gain, and each batch sealed of a group not `#sessions`.
+    /// gain, and each batch sealed of a group not `#sessions`. An entry of
+    /// `#sessions` its copy kept unapplied (`real` below its index) counts
+    /// at the step that applies it, before what else that step did: it
+    /// applies what it kept first.
     ///
     /// # Panics
     /// `monitor: after-lapse: ...` when a batch breaks either rule, or an
@@ -52,18 +59,31 @@ impl Lapses {
         sessions: [u8; 16],
         done: &[kernel::Done],
         entry: &LogEntry<'a>,
+        real: &Applied<'_>,
         keys: &mut Keys,
     ) {
+        let data = |group: ([u8; 16], u16), index: u64| {
+            let held = entry(group, index).unwrap_or_else(|| {
+                panic!(
+                    "monitor: after-lapse: server {server} applied index {index} of `#sessions` group {}, which its log does not hold",
+                    group.1
+                )
+            });
+            held.1
+        };
+        let (now, kept): (Vec<_>, Vec<_>) = self.kept.drain(..).partition(|&(group, index)| real(group) >= index);
+        self.kept = kept;
+        for (group, index) in now {
+            self.applied(server, data(group, index), keys);
+        }
         for d in done {
             match d {
                 kernel::Done::Applied { group, index } if group.0 == sessions => {
-                    let (_, data) = entry(*group, *index).unwrap_or_else(|| {
-                        panic!(
-                            "monitor: after-lapse: server {server} applied index {index} of `#sessions` group {}, which its log does not hold",
-                            group.1
-                        )
-                    });
-                    self.applied(server, data, keys);
+                    if real(*group) < *index {
+                        self.kept.push((*group, *index));
+                    } else {
+                        self.applied(server, data(*group, *index), keys);
+                    }
                 }
                 kernel::Done::Gained { group, .. } => self.gained(*group),
                 kernel::Done::Sealed { group, batch } if group.0 != sessions => {
@@ -233,7 +253,7 @@ mod tests {
                     step.push(kernel::Done::Sealed { group: (orders(), 0), batch: batch(orders(), recs) });
                 }
                 _ => {
-                    l.done(0, sessions(), &step, &entry, &mut keys);
+                    l.done(0, sessions(), &step, &entry, &|_| u64::MAX, &mut keys);
                     step.clear();
                 }
             }
@@ -287,6 +307,6 @@ mod tests {
     fn inside_an_apply_not_in_the_log_is_red() {
         let mut l = Lapses::default();
         let done = [kernel::Done::Applied { group: (sessions(), 0), index: 1 }];
-        l.done(0, sessions(), &done, &|_, _| None, &mut Keys::new());
+        l.done(0, sessions(), &done, &|_, _| None, &|_| u64::MAX, &mut Keys::new());
     }
 }

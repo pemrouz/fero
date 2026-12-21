@@ -10,8 +10,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Red, Runner, readArgs } from '../run.ts'
-import { type SeedTrace, CALL_KINDS, HEADER, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
-import { ROOT, loadModule, modulePath } from '../wasm.ts'
+import { type SeedTrace, CALLED, CALL_KINDS, HEADER, calledOf, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
+import { ROOT, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
 const module = loadModule(wasm)
@@ -33,7 +33,12 @@ const cli = (args: string[], env: Record<string, string> = {}): { code: number |
 }
 
 test('a seed\'s trace: every life\'s tape, its events and segments to their end, written and read back the same', async (t) => {
-  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
+  for (const threads of THREADS) await traceOf(t, threads)
+})
+
+/** The trace of `base` seed 2 under a setting, as the test above holds it. */
+const traceOf = async (t: { after: (f: () => void) => void }, threads: Threads): Promise<void> => {
+  const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', threads], {}))
   try {
     const line = await r.seed('base', 2)
     const trace = r.tapes.trace as SeedTrace
@@ -42,7 +47,9 @@ test('a seed\'s trace: every life\'s tape, its events and segments to their end,
     let lives = 0
     for (const s of trace) {
       lives += s.tapes.length
-      for (const tape of s.tapes) {
+      // One tape a life under `one`; under `group` the front's and each group's that opened.
+      assert.ok(s.tapes.every((l) => (threads === 'one' ? l.length === 1 : l.length > 1)))
+      for (const tape of s.tapes.flat()) {
         assert.deepEqual([...tape.subarray(0, 4)], MAGIC)
         assert.equal(events(tape).reduce((n, e) => n + e.bytes.length, HEADER), tape.length)
       }
@@ -57,17 +64,20 @@ test('a seed\'s trace: every life\'s tape, its events and segments to their end,
     const at = writeTrace(dir, 'base', 2, line, trace)
     assert.equal(at, path.join(dir, 'base-2'))
     assert.ok(readdirSync(path.join(at, 's0')).includes('tape-1-0'))
+    assert.equal(readdirSync(path.join(at, 's0')).includes('tape-1-1'), threads === 'group')
     assert.ok(readdirSync(path.join(at, 's0')).includes('journal-1-1'))
     const back = readTrace(at)
     assert.equal(back.text, line)
     assert.deepEqual(back.trace, trace)
     assert.equal(firstDifference(trace, back.trace), 'the tapes and journals are alike')
     // One byte of an event's body, then of the journal, is named where it is.
-    const tape = back.trace[1]?.tapes[0] as Uint8Array
+    const threadsOf = back.trace[1]?.tapes[0] as Uint8Array[]
+    const n = threadsOf.length - 1
+    const tape = threadsOf[n] as Uint8Array
     const e = events(tape)[5] as ReturnType<typeof events>[number]
     const last = e.bytes.byteOffset - tape.byteOffset + e.bytes.length - 1
     tape[last] = (tape[last] as number) ^ 1
-    assert.equal(firstDifference(trace, back.trace), `server 1 life 1 event 5 kind ${e.kind}`)
+    assert.equal(firstDifference(trace, back.trace), `server 1 life 1${n === 0 ? '' : ` thread ${n}`} event 5 kind ${e.kind}`)
     const j = (back.trace[2] as SeedTrace[number]).journal
     j[100] = (j[100] as number) ^ 1
     back.trace[1] = trace[1] as SeedTrace[number]
@@ -75,40 +85,57 @@ test('a seed\'s trace: every life\'s tape, its events and segments to their end,
   } finally {
     r.close()
   }
-})
+}
 
 test('tape-calls holds the calls made to the tape: one missing, one other or one more is red', async () => {
-  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
-  try {
-    await r.seed('solo', 1)
-    const tapes = (r.tapes.trace as SeedTrace)[0]?.tapes as Uint8Array[]
-    const calls = r.tapes.calls(0)
-    const c = zero()
-    assert.equal(tapeCalls(0, tapes, calls, c), null)
-    assert.ok(c.calls > 0 && c.calls === c.callEvents && c.events > c.calls)
-    const tape = tapes[0] as Uint8Array
-    const first = events(tape).find((e) => e.kind === 14) as ReturnType<typeof events>[number]
-    const at = first.bytes.byteOffset - tape.byteOffset
-    const cut = (from: number, to: number, put: Uint8Array = new Uint8Array(0)): Uint8Array[] =>
-      [Uint8Array.from([...tape.subarray(0, from), ...put, ...tape.subarray(to)]), ...tapes.slice(1)]
-    // The first call's event taken away.
-    assert.match(tapeCalls(0, cut(at, at + first.bytes.length), calls, zero()) ?? '', /^monitor: tape-calls: server 0 life 1: call 0, of kind 14 /)
-    // Its body's last byte changed.
-    const other = first.bytes.slice()
-    other[other.length - 1] = (other[other.length - 1] as number) ^ 1
-    assert.match(tapeCalls(0, cut(at, at + first.bytes.length, other), calls, zero()) ?? '', /: call 0, of kind 14 and \d+ bytes, is event \d+, of kind 14/)
-    // A call the runner never made, at the tape's end; and a call made the tape lacks.
-    const more = Uint8Array.from([...tape, ...first.bytes])
-    assert.match(tapeCalls(0, [more, ...tapes.slice(1)], calls, zero()) ?? '', /: event \d+, a call of kind 14, after the \d+ calls made$/)
-    const lacking = calls.map((l, k) => (k === 0 ? [...l, { kind: 11, body: new Uint8Array([1]) }] : l))
-    assert.match(tapeCalls(0, tapes, lacking, zero()) ?? '', /calls made and \d+ on the tape: call \d+, of kind 11, is not there$/)
-  } finally {
-    r.close()
+  for (const threads of THREADS) {
+    const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', threads], {}))
+    try {
+      await r.seed('solo', 1)
+      const tapes = (r.tapes.trace as SeedTrace)[0]?.tapes as Uint8Array[][]
+      const calls = r.tapes.calls(0)
+      const check = (t: Uint8Array[][], made = calls, c = zero()): string => tapeCalls(0, t, made, c, threads) ?? ''
+      const c = zero()
+      assert.equal(check(tapes, calls, c), '')
+      assert.ok(c.calls > 0 && c.calls === c.callEvents && c.events > c.calls)
+      // The life's first call: its own event under `one`; under `group` the front's record of it (kind 24, call 8).
+      const [life = [], ...later] = tapes
+      const [tape = new Uint8Array(0), ...others] = life
+      const first = events(tape).find((e) => (threads === 'one' ? e.kind === 14 : e.kind === CALLED && e.body[0] === 8)) as ReturnType<typeof events>[number]
+      const at = first.bytes.byteOffset - tape.byteOffset
+      const put = (front: Uint8Array): Uint8Array[][] => [[front, ...others], ...later]
+      const cut = (from: number, to: number, into: Uint8Array = new Uint8Array(0)): Uint8Array[][] =>
+        put(Uint8Array.from([...tape.subarray(0, from), ...into, ...tape.subarray(to)]))
+      // The first call's event taken away.
+      assert.match(check(cut(at, at + first.bytes.length)), /^monitor: tape-calls: server 0 life 1: call 0, of kind 14 /)
+      // Its body's last byte changed.
+      const other = first.bytes.slice()
+      other[other.length - 1] = (other[other.length - 1] as number) ^ 1
+      assert.match(check(cut(at, at + first.bytes.length, other)), /: call 0, of kind 14 and \d+ bytes, is event \d+, of kind 14/)
+      // A call the runner never made, at the tape's end; and a call made the tape lacks.
+      const more = Uint8Array.from([...tape, ...first.bytes])
+      assert.match(check(put(more)), /: event \d+, a call of kind 14, after the \d+ calls made$/)
+      const lacking = calls.map((l, k) => (k === 0 ? [...l, { kind: 11, body: new Uint8Array([1]) }] : l))
+      assert.match(check(tapes, lacking), /calls made and \d+ on the tape: call \d+, of kind 11, is not there$/)
+      if (threads === 'one') continue
+      // A record on another thread's tape: the front alone records the line.
+      const [one = new Uint8Array(0), ...rest] = others
+      assert.match(check([[tape, Uint8Array.from([...one, ...first.bytes]), ...rest], ...later]), /life 1: thread 1: event \d+, a line call's record, which is the front's alone$/)
+      // A record whose call has no number, and a take's whose threads do not rise.
+      const none = first.bytes.slice()
+      none[first.bytes.length - first.body.length] = 10
+      assert.match(check(cut(at, at + first.bytes.length, none)), /that holds no line call$/)
+      assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1, 1)), null)
+      assert.deepEqual(calledOf(Uint8Array.of(2, 5, 2, 1, 3)), { kind: 11, body: Uint8Array.of(5) })
+      assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1)), null)
+    } finally {
+      r.close()
+    }
   }
 })
 
 test('tape-calls names the life whose calls differ, on a base tape with more than one life', async () => {
-  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
+  const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', 'one'], {}))
   try {
     let found = false
     for (let seed = 1; seed <= 30 && !found; seed++) {
@@ -117,14 +144,14 @@ test('tape-calls names the life whose calls differ, on a base tape with more tha
       for (const [s, t] of trace.entries()) {
         if (t.tapes.length < 2) continue
         const calls = r.tapes.calls(s)
-        const second = t.tapes[1] as Uint8Array
+        const second = (t.tapes[1] as Uint8Array[])[0] as Uint8Array
         const call = events(second).find((e) => CALL_KINDS.has(e.kind))
         if (call === undefined) continue
         found = true
-        assert.equal(tapeCalls(s, t.tapes, calls, zero()), null)
+        assert.equal(tapeCalls(s, t.tapes, calls, zero(), 'one'), null)
         const at = call.bytes.byteOffset - second.byteOffset
         const cut = Uint8Array.from([...second.subarray(0, at), ...second.subarray(at + call.bytes.length)])
-        const red = tapeCalls(s, [t.tapes[0] as Uint8Array, cut, ...t.tapes.slice(2)], calls, zero()) ?? ''
+        const red = tapeCalls(s, [t.tapes[0] as Uint8Array[], [cut], ...t.tapes.slice(2)], calls, zero(), 'one') ?? ''
         assert.match(red, new RegExp(`^monitor: tape-calls: server ${s} life 2: `))
         break
       }
@@ -135,32 +162,35 @@ test('tape-calls names the life whose calls differ, on a base tape with more tha
   }
 })
 
-test('a trap\'s trace is read through the trap table: a tape a life, and a journal segment a life', async () => {
-  const r = new Runner(module, readArgs(['--plant', 'base', '--clients', 'rust'], { RULE_OFF: 'links.2:rust' }))
-  try {
-    r.plant(true)
-    let red: Red | null = null
+test('a trap\'s trace is read through the trap table: a tape a kernel thread of a life, and a journal segment a life', async () => {
+  for (const threads of THREADS) {
+    const r = new Runner(module, readArgs(['--plant', 'base', '--clients', 'rust', '--threads', threads], { RULE_OFF: 'links.2:rust' }))
     try {
-      await r.seed('base', 1)
-    } catch (e) {
-      if (!(e instanceof Red)) throw e
-      red = e
-    }
-    assert.ok(red !== null && Array.isArray(red.trace), 'a red seed with its trace')
-    const trace = red.trace as SeedTrace
-    assert.equal(trace.length, 3)
-    for (const s of trace) {
-      assert.ok(s.tapes.length > 0)
-      for (const tape of s.tapes) {
-        assert.deepEqual([...tape.subarray(0, 4)], MAGIC)
-        assert.equal(events(tape).reduce((n, e) => n + e.bytes.length, HEADER), tape.length)
+      r.plant(true)
+      let red: Red | null = null
+      try {
+        await r.seed('base', 1)
+      } catch (e) {
+        if (!(e instanceof Red)) throw e
+        red = e
       }
-      assert.equal(segments(s.journal).length, s.tapes.length)
+      assert.ok(red !== null && Array.isArray(red.trace), 'a red seed with its trace')
+      const trace = red.trace as SeedTrace
+      assert.equal(trace.length, 3)
+      for (const s of trace) {
+        assert.ok(s.tapes.length > 0)
+        assert.ok(s.tapes.every((l) => (threads === 'one' ? l.length === 1 : l.length > 1)))
+        for (const tape of s.tapes.flat()) {
+          assert.deepEqual([...tape.subarray(0, 4)], MAGIC)
+          assert.equal(events(tape).reduce((n, e) => n + e.bytes.length, HEADER), tape.length)
+        }
+        assert.equal(segments(s.journal).length, s.tapes.length)
+      }
+      r.plant(false)
+      assert.match(await r.seed('base', 1), /^base 1 /)
+    } finally {
+      r.close()
     }
-    r.plant(false)
-    assert.match(await r.seed('base', 1), /^base 1 /)
-  } finally {
-    r.close()
   }
 })
 
@@ -192,7 +222,7 @@ test('the command: --keep\'s folders, --digests\' lines, and a red seed\'s trace
   // A red seed: tape-read names it, and its trace is kept where `--keep` says.
   r = cli(['--plant', 'solo', '--seeds', '1..1', '--keep', dir], { RULE_OFF: 'input-recorder.2:rust' })
   assert.equal(r.code, 0, r.out + r.err)
-  assert.match(r.out, /^ok plant input-recorder\.2: red on solo seed 1, monitor: tape-read: server 0 life 1: /m)
+  assert.match(r.out, /^ok plant input-recorder\.2: red on solo seed 1, monitor: tape-read: server 0 life 1 thread 1: /m)
   assert.match(r.err, new RegExp(`^trace: ${path.join(dir, 'solo-1').replace(/[.]/g, '\\.')}$`, 'm'))
   assert.match(readFileSync(path.join(dir, 'solo-1', 'seed.txt'), 'utf8'), /tape-read/)
   assert.match(readFileSync(path.join(dir, 'solo-1', 'history.jsonl'), 'utf8'), /"type":"invoke"/, 'a red seed\'s trace holds its history to the red')

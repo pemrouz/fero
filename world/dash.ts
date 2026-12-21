@@ -4,7 +4,7 @@
 //   node world/dash.ts <file or folder>... [--html <file>]
 //       prints the totals, then for each configuration: its seeds run, green and red; what it
 //       does; its chaos in words; the lowest, middle and highest of each count of its green seed
-//       lines; and each red seed with the two commands that keep its trace and view it. From a
+//       lines; and each red seed with the two commands that keep its trace and replay it. From a
 //       folder it reads each `<config>.txt` named for a configuration the world has (pick 1).
 //       `--html` writes the same as one plain page, with a box that shows any one seed.
 //       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
@@ -74,7 +74,8 @@ const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \
 const RED = /^FAIL world (\S+) seed (\d+) (tick \d+|after tick \d+|at its end): /
 const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh|outputs) (\S+?): /
 const KEEP = 'node world/run.ts --config {c} --seeds {s}..{s} --keep target/world/keep'
-const VIEW = 'node world/view.ts target/world/keep/{c}-{s}'
+/** The viewer reads a trace of one kernel thread a server alone until slice 1b's step HT6, and a sweep's seeds run a kernel thread a group; so the second command is the replay. */
+const REPLAY = 'node world/replay.ts target/world/keep/{c}-{s}'
 const command = (t: string, c: string, s: number | string): string => t.replaceAll('{c}', c).replaceAll('{s}', String(s))
 
 interface Seed { line: string, red: boolean }
@@ -161,12 +162,12 @@ export const text = (r: Read): string => {
     for (const p of s.spread) out.push(`    ${p.field.padEnd(8)} ${String(p.low).padStart(7)} ${String(p.mid).padStart(7)} ${String(p.high).padStart(7)} (seed ${p.at})`)
     for (const l of [...s.conf.oks, ...s.conf.runReds]) out.push(`  the run said: ${l}`)
     out.push(`  red seeds: ${s.red === 0 ? 'none' : s.red}`)
-    for (const [seed, x] of reds(s)) out.push(`    ${x.line}`, `      keep: ${command(KEEP, c, seed)}`, `      view: ${command(VIEW, c, seed)}`)
+    for (const [seed, x] of reds(s)) out.push(`    ${x.line}`, `      keep: ${command(KEEP, c, seed)}`, `      replay: ${command(REPLAY, c, seed)}`)
     out.push('')
   }
   out.push('The seed line: <config> <seed> <events> <hash> heal <n> crashes <n> cuts <n> lost <n> gains <n>.')
   for (const [k, v] of Object.entries(WORDS)) out.push(`  ${k}: ${v}`)
-  out.push(`Any seed's trace, from the repo's root: ${command(KEEP, '<c>', '<s>')}, then ${command(VIEW, '<c>', '<s>')}`)
+  out.push(`Any seed's trace, from the repo's root: ${command(KEEP, '<c>', '<s>')}, then ${command(REPLAY, '<c>', '<s>')}`)
   return out.join('\n') + '\n'
 }
 
@@ -183,13 +184,13 @@ const show=()=>{o.replaceChildren();const k=c.value,n=s.value.trim(),f=D.configs
 const l=f.lines[String(Number(n))];add(o,'p',l===undefined?'No line was read for seed '+n+' of '+k+'.':(l.startsWith('FAIL')?'Red: ':'Green: ')+'seed '+Number(n)+' of '+k+'.')
 if(l!==undefined){add(add(o,'pre'),'code',l);if(!l.startsWith('FAIL')){const u=add(o,'ul'),w=l.split(' ');D.fields.forEach((x,i)=>add(u,'li',x[0]+' '+w[i<2?2+i:2*i+1]+': '+x[1]))}}
 add(o,'p','Its chaos:');const u=add(o,'ul');f.chaos.forEach((x)=>add(u,'li',x))
-add(o,'p','To keep its trace, then follow a write through it (from the repo\\'s root):');add(add(o,'pre'),'code',cmd(D.keep,k,Number(n))+'\\n'+cmd(D.view,k,Number(n)))}
+add(o,'p','To keep its trace, then replay every input of its servers (from the repo\\'s root):');add(add(o,'pre'),'code',cmd(D.keep,k,Number(n))+'\\n'+cmd(D.replay,k,Number(n)))}
 c.addEventListener('change',show);s.addEventListener('input',show);show()`
 
 /** The page (pick 9): one file, its style, script and data inside, every text escaped. */
 export const page = (r: Read): string => {
   const sums = r.confs.map(sum), h: string[] = []
-  const data = { keep: KEEP, view: VIEW, fields: [['events', WORDS.events], ['hash', WORDS.hash], ...FIELDS.slice(1).map((f) => [f, WORDS[f]])],
+  const data = { keep: KEEP, replay: REPLAY, fields: [['events', WORDS.events], ['hash', WORDS.hash], ...FIELDS.slice(1).map((f) => [f, WORDS[f]])],
     configs: Object.fromEntries(sums.map((s) => [s.conf.name, { chaos: chaos(s.conf.name), lines: Object.fromEntries([...s.conf.seeds].sort((a, b) => a[0] - b[0]).map(([n, x]) => [n, x.line])) }])) }
   h.push('<!DOCTYPE html>', '<html lang="en"><head><meta charset="utf-8"><title>The test world\'s runs</title>', `<style>${STYLE}</style></head><body>`, '<h1>The test world\'s runs</h1>',
     '<p>A seed is one run of the test world: servers and clients under chaos drawn from the seed, then a heal, then every check. It is green when every check held, and red when one failed. A seed always runs the same way, so any one can be run again and looked at.</p>',
@@ -204,7 +205,7 @@ export const page = (r: Read): string => {
       ...s.spread.map((p) => `<tr><td>${esc(p.field)}</td><td class="n">${p.low}</td><td class="n">${p.mid}</td><td class="n">${p.high}</td><td class="n">${p.at}</td></tr>`), '</table>')
     for (const l of [...s.conf.oks, ...s.conf.runReds]) h.push(`<p>The run said: <code>${esc(l)}</code></p>`)
     h.push(`<p>Red seeds: ${s.red === 0 ? 'none.' : s.red}</p>`)
-    for (const [seed, x] of reds(s)) h.push(`<pre class="red">${esc(x.line)}</pre><pre>${esc(command(KEEP, c, seed))}\n${esc(command(VIEW, c, seed))}</pre>`)
+    for (const [seed, x] of reds(s)) h.push(`<pre class="red">${esc(x.line)}</pre><pre>${esc(command(KEEP, c, seed))}\n${esc(command(REPLAY, c, seed))}</pre>`)
   }
   h.push('<h2>The seed line</h2>', '<p><code>&lt;config&gt; &lt;seed&gt; &lt;events&gt; &lt;hash&gt; heal &lt;n&gt; crashes &lt;n&gt; cuts &lt;n&gt; lost &lt;n&gt; gains &lt;n&gt;</code></p><ul>',
     ...Object.entries(WORDS).map(([k, v]) => `<li><code>${esc(k)}</code>: ${esc(v)}</li>`), '</ul>',
