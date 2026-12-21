@@ -1,0 +1,718 @@
+{
+ "model": "HealFound-home",
+ "file": "HealFound.tla",
+ "inputs": {
+  "files": {
+   "HealFind.tla": "9e42e5c9cc844f142912fa598741effa4f0435ecaa555af635e285f35e2aedb6",
+   "HealFound.tla": "9f48f4323c020c003306bec9c1b3d6584bbfe6b43f1d2795492a180a35c1c55c"
+  },
+  "cfgs": [
+   [
+    "home-hint1.cfg",
+    "79c2c95897cc9e03c146fb2bae95e7756142b6aeafb50ccd7a32c66faf81d995"
+   ],
+   [
+    "home-crash.cfg",
+    "f5ff49ecf6e1fe83aff231167bd50b5474123700cbae1bb63276607a95121872"
+   ],
+   [
+    "home-small.cfg",
+    "ae47e7846f9c87f95ba99726e504f220b3d166e50c923a694221b0fac471c5c8"
+   ],
+   [
+    "home-join.cfg",
+    "2e1ed2fa3c565719c15739b5615b283a38c4dd7c8d5f7f4a3d592ee4f61d06c5"
+   ],
+   [
+    "home-picks.cfg",
+    "6af321a59d3e18d8566de327f116fce10864e403fbac8e331eee1a95976c7437"
+   ]
+  ],
+  "--limit": 1800,
+  "--cap": 10.0,
+  "--workers": 1,
+  "JAVA_MEM": "-Xmx2g",
+  "TLA_JAR": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+  "mutants.py": "7eb74af5b9373b7005e45b7ba16a1991570ef48d6606f53351bdd1f69d5c7dc8"
+ },
+ "bounds": [
+  {
+   "name": "home-hint1",
+   "cfg": "home-hint1.cfg"
+  },
+  {
+   "name": "home-crash",
+   "cfg": "home-crash.cfg"
+  },
+  {
+   "name": "home-small",
+   "cfg": "home-small.cfg"
+  },
+  {
+   "name": "home-join",
+   "cfg": "home-join.cfg"
+  },
+  {
+   "name": "home-picks",
+   "cfg": "home-picks.cfg"
+  }
+ ],
+ "settings": {
+  "cap": 10.0,
+  "limit": 1800,
+  "workers": 1,
+  "java": "-Xmx2g",
+  "tlc": "2026.12.16.022133"
+ },
+ "notes": [],
+ "original": {
+  "home-hint1": {
+   "distinct": 6276,
+   "secs": 4.8,
+   "line": "Progress(26) at 2026-12-20 23:30:02: 18,517 states generated, 6,276 distinct states found, 0 states left on queue."
+  },
+  "home-crash": {
+   "distinct": 50213,
+   "secs": 20.9,
+   "line": "Progress(33) at 2026-12-20 23:30:23: 168,814 states generated, 50,213 distinct states found, 0 states left on queue."
+  },
+  "home-small": {
+   "distinct": 73344,
+   "secs": 61.3,
+   "line": "Progress(34) at 2026-12-20 23:31:24: 299,661 states generated, 73,344 distinct states found, 0 states left on queue."
+  },
+  "home-join": {
+   "distinct": 85728,
+   "secs": 104.8,
+   "line": "Progress(34) at 2026-12-20 23:33:09: 413,529 states generated, 85,728 distinct states found, 0 states left on queue."
+  },
+  "home-picks": {
+   "distinct": 188988,
+   "secs": 149.1,
+   "line": "1388665 states generated, 188988 distinct states found, 0 states left on queue."
+  }
+ },
+ "sites": [
+  {
+   "id": "s001",
+   "kind": "guard",
+   "line": 196,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s002",
+   "kind": "guard",
+   "line": 197,
+   "text": "OneBox(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-crash: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6276,
+      "line": "Progress(26) at 2026-12-20 23:35:43: 18,517 states generated, 6,276 distinct states found, 0 states left on queue.",
+      "secs": 4.8,
+      "bound": "home-hint1"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 2,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "home-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s003",
+   "kind": "guard",
+   "line": 198,
+   "text": "disk[m].k = \"none\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 5,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 0.9,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s004",
+   "kind": "update",
+   "line": 199,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"cand\", v |-> m]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 3,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 0.9,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s005",
+   "kind": "guard",
+   "line": 204,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s006",
+   "kind": "guard",
+   "line": 205,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-crash: OneId",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6276,
+      "line": "Progress(26) at 2026-12-20 23:35:52: 18,533 states generated, 6,276 distinct states found, 0 states left on queue.",
+      "secs": 5.6,
+      "bound": "home-hint1"
+     },
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 7,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.9,
+      "bound": "home-crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s007",
+   "kind": "guard",
+   "line": 206,
+   "text": "store[Box(m)] = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 6,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s008",
+   "kind": "update",
+   "line": 207,
+   "text": "store' = [store EXCEPT ![Box(m)] = disk[m].v]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 6,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s009",
+   "kind": "guard",
+   "line": 216,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s010",
+   "kind": "guard",
+   "line": 217,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: OneLog",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneLog",
+      "depth": 3,
+      "line": "Error: Invariant OneLog is violated.",
+      "secs": 0.7,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s011",
+   "kind": "guard",
+   "line": 218,
+   "text": "store[Box(m)] = disk[m].v",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 3,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.7,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s012",
+   "kind": "update",
+   "line": 219,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> disk[m].v]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: PlacedHold",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "PlacedHold",
+      "depth": 4,
+      "line": "Error: Invariant PlacedHold is violated.",
+      "secs": 0.6,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s013",
+   "kind": "update",
+   "line": 220,
+   "text": "voters' = [voters EXCEPT ![0] = {m}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: LeadVoter",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "LeadVoter",
+      "depth": 4,
+      "line": "Error: Invariant LeadVoter is violated.",
+      "secs": 0.7,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s014",
+   "kind": "update",
+   "line": 221,
+   "text": "lead' = [lead EXCEPT ![0] = m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.7,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s015",
+   "kind": "update",
+   "line": 222,
+   "text": "place' = [place EXCEPT ![0] = <<m>>]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s016",
+   "kind": "update",
+   "line": 223,
+   "text": "holds' = [holds EXCEPT ![m] = {0}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6276,
+      "line": "Progress(26) at 2026-12-20 23:36:03: 18,517 states generated, 6,276 distinct states found, 0 states left on queue.",
+      "secs": 4.7,
+      "bound": "home-hint1"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 14141,
+      "line": "Progress(33) at 2026-12-20 23:36:12: 45,822 states generated, 14,141 distinct states found, 0 states left on queue.",
+      "secs": 8.5,
+      "bound": "home-crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73344,
+      "line": "Progress(34) at 2026-12-20 23:37:18: 299,661 states generated, 73,344 distinct states found, 0 states left on queue.",
+      "secs": 66.9,
+      "bound": "home-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 84416,
+      "line": "Progress(34) at 2026-12-20 23:39:10: 407,913 states generated, 84,416 distinct states found, 0 states left on queue.",
+      "secs": 111.9,
+      "bound": "home-join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 188988,
+      "line": "1388665 states generated, 188988 distinct states found, 0 states left on queue.",
+      "secs": 172.8,
+      "bound": "home-picks"
+     }
+    ],
+    "check": [
+     {
+      "bound": "home-hint1",
+      "states": [
+       6276,
+       6276
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       18424,
+       18424
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 6208,
+       "steps": 18302
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 6208,
+       "steps": 18302
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s017",
+   "kind": "update",
+   "line": 224,
+   "text": "table' = TRUE",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s018",
+   "kind": "update",
+   "line": 225,
+   "text": "opened' = [opened EXCEPT ![0] = ~SlotRule]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 23,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 4.0,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s019",
+   "kind": "update",
+   "line": 226,
+   "text": "rec' = [g \\in Groups |-> [fv |-> m, p |-> 0]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: HomeFirst",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "HomeFirst",
+      "depth": 4,
+      "line": "Error: Action property HomeFirst is violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s020",
+   "kind": "update",
+   "line": 227,
+   "text": "made' = [made EXCEPT ![0] = @ + 1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s021",
+   "kind": "guard",
+   "line": 233,
+   "text": "Up(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s022",
+   "kind": "guard",
+   "line": 234,
+   "text": "disk[m].k = \"cand\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6276,
+      "line": "Progress(24) at 2026-12-20 23:42:26: 19,303 states generated, 6,276 distinct states found, 0 states left on queue.",
+      "secs": 5.1,
+      "bound": "home-hint1"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 50213,
+      "line": "Progress(32) at 2026-12-20 23:42:52: 170,332 states generated, 50,213 distinct states found, 0 states left on queue.",
+      "secs": 26.0,
+      "bound": "home-crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73344,
+      "line": "Progress(32) at 2026-12-20 23:44:00: 302,239 states generated, 73,344 distinct states found, 0 states left on queue.",
+      "secs": 68.2,
+      "bound": "home-small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 85728,
+      "line": "Progress(33) at 2026-12-20 23:46:00: 414,737 states generated, 85,728 distinct states found, 0 states left on queue.",
+      "secs": 120.8,
+      "bound": "home-join"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 188988,
+      "line": "1401217 states generated, 188988 distinct states found, 0 states left on queue.",
+      "secs": 157.2,
+      "bound": "home-picks"
+     }
+    ],
+    "check": [
+     {
+      "bound": "home-hint1",
+      "states": [
+       6276,
+       6276
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       18424,
+       19210
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 786
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s023",
+   "kind": "guard",
+   "line": 235,
+   "text": "store[Box(m)] # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: OneId",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "OneId",
+      "depth": 5,
+      "line": "Error: Invariant OneId is violated.",
+      "secs": 0.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s024",
+   "kind": "guard",
+   "line": 236,
+   "text": "store[Box(m)] # disk[m].v",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 12,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 1.8,
+      "bound": "home-hint1"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s025",
+   "kind": "update",
+   "line": 237,
+   "text": "disk' = [disk EXCEPT ![m] = [k |-> \"id\", v |-> store[Box(m)]]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "home-hint1: Settles",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Settles",
+      "depth": 11,
+      "line": "Error: Temporal property Settles was violated.",
+      "secs": 1.1,
+      "bound": "home-hint1"
+     }
+    ]
+   }
+  }
+ ]
+}
