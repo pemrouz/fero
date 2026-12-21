@@ -1,1 +1,0 @@
-ok crash: pass (want pass); 1340362 generated, 104097 distinct; depth 20; 42 s

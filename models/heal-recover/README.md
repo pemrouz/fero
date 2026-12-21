@@ -104,7 +104,9 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 | `down` | as `window`, with 1 able to crash once, no client | the recovered copy goes down: D, which knows by its reader, ends the window alone (a mutant bound) |
 | `live` | `window` under `FairSpec`, with `Settles` | every fair run comes to rest |
 | `grow` | `window` with growth | healing's pick of learners, D among them |
-| `big` | `grow` with a crash of 1 or 2 and D's own asks on links not yet checked | everything at once, under one hour |
+| `big` | `grow` with a crash of 1 and D's own asks on links not yet checked | everything at once, under one hour |
+
+`big` was first written with a crash of 1 or 2. That run passed 2.5 million states in 11 minutes with its queue still growing (807,000 states at depth 17), so it would not end inside the hour; it was stopped and cut to a crash of 1 alone, before any mutant run *(measured)*.
 
 **The variants** run beside them, each with the answer it must give: `asis` (no fix, on `window`: violated), `asis-old` (no fix, no client: violated), `asis-ask` (no fix, no client, no link checked at the start and every server free to ask: violated), `asis-grow` (no fix, no client, with growth: violated), `asis-window` (no fix, with the ghosts and `WindowShut`: violated), `push` (the push alone: violated), `tell` (the tell alone: violated), `answer` (the answer and the tell, no push: violated). The reach checks are in the table above.
 
