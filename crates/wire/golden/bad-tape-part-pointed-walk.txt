@@ -1,0 +1,23 @@
+= {"form":"tape-event","refused":"NotOneFrame"}
+19                       # SHAPES 10.4 field 1 kind: 25, a frame received in part (11.10)
+7d                       # SHAPES 10.4 field 2 length: varint, 125 bytes of body
+07 00 00 80              # SHAPES 10.4 body: link u32, 7 with bit 31 set: the pointer form
+01 00                    # SHAPES 10.4 body: the list: a varint count 1, then message 0's place varint, 0
+02                       # SHAPES 10.4 body: the rows: their count varint, 2
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: the rows: the first own row number u64, 40
+03                       # SHAPES 10.4 body: the rows: the next as a varint step up, 3: own row 43
+f5 01 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 fields 1 to 3: magic, protocol version 1, reserved
+cf 00 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 4 body length: u32, 207, as the whole frame says it, the APPEND's left-out batches in it
+aa bb cc dd              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 5 checksum: not read by the tape
+12 00 c3 00 00 00        # SHAPES 10.4 body: the frame, SHAPES 7.2: message 0, verb 0x12 APPEND, flags 0, length u32 195, as the whole message says it
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 01 00 # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND field 1 group: resource id 1 to 16, group 1
+02 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 2 from u64, 2
+01 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 3 to u64, 1
+05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 field 4 term u64, 5
+05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND previous term u64, 5
+09 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND previous index u64, 9
+09 00 00 00 00 00 00 00  # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND commit u64, 9
+03                       # SHAPES 10.4 body: the frame, SHAPES 7.4 APPEND count of entries varint, 3: a third entry the frame does not hold; refused
+05 00 00 00 00 00 00 00 01 # SHAPES 10.4 body: the frame, SHAPES 7.4 entry 10: term u64 5, type 1; its batch left out (row 40)
+05 00 00 00 00 00 00 00 01 # SHAPES 10.4 body: the frame, SHAPES 7.4 entry 11: term u64 5, type 1; its batch left out (row 43)
+03 00 00 00 00 00        # SHAPES 10.4 body: the frame: message 1, SHAPES 7.2: a PING, verb 0x03, no body; not on the list, so whole

@@ -31,7 +31,7 @@ use ::io::dir::{self, Opened};
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials, Journal, Said};
 use ::io::lease::stop_process;
-use common::jr::{mark, rows_of, Rows, GA, GB, GC};
+use common::jr::{chain_of, mark, rows_of, Rows, GA, GB, GC};
 use common::{opts, Scratch};
 use kernel::Row;
 
@@ -98,7 +98,7 @@ fn script(seed: u64) -> Vec<(Buffer, u64)> {
             continue;
         }
         let flush = d.below(4) != 0;
-        out.push((Buffer { rows, flush }, d.below(400)));
+        out.push((Buffer { thread: 0, rows, flush }, d.below(400)));
     }
     out
 }
@@ -120,7 +120,7 @@ fn child() {
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
             match s {
-                Said::Mark(m) => writeln!(out, "mark {m}").unwrap(),
+                Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
             }
             out.flush().unwrap();
@@ -133,7 +133,7 @@ fn child() {
         said(&j, &mut out);
         thread::sleep(Duration::from_micros(pause));
     }
-    j.send(Buffer { rows: Vec::new(), flush: true }).unwrap();
+    j.send(Buffer { thread: 0, rows: Vec::new(), flush: true }).unwrap();
     for m in mark(&j, last).unwrap() {
         writeln!(out, "mark {m}").unwrap();
     }
@@ -217,7 +217,7 @@ fn a_killed_life_loses_no_marked_row_and_the_next_follows_on() {
         let b = boot::boot(&o.retired, o.life.member(), D.piece).unwrap();
         let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start, D).unwrap();
         let second = Rows::from(next).entries(GC, 20, 500);
-        j.send(Buffer { rows: second.clone(), flush: true }).unwrap();
+        j.send(Buffer { thread: 0, rows: second.clone(), flush: true }).unwrap();
         mark(&j, next + 19).unwrap();
         drop(j);
         assert!(o.life.release().unwrap());

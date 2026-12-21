@@ -1440,7 +1440,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
     assert_eq!(t.out.line, 2);
-    assert_eq!(t.out.restores, [Restore { resource: id(), last }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None }]);
     assert_eq!(t.node.kept(2, 0), None, "no copy before the restore's last piece");
     // OTHER asks for a vote in term 1 meanwhile: dropped.
     assert_eq!(t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (1, 2), false)), []);
@@ -1474,10 +1474,10 @@ fn d20_a_close_during_a_restore_drops_it() {
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1 }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None }]);
     t.step(NodeIn::Line(LineCall::Close { resource: 2 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1 }], "asked again");
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None }], "asked again");
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
     assert_eq!(t.node.kept(3, 0), None, "the first answer is passed over");
@@ -1957,7 +1957,8 @@ fn a_life_before() -> Vec<Row> {
 /// `restore_at_open` as given, `NAME` opened; the restores the open asked.
 fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     start();
-    let d = Dials { first_chain: rows.last().unwrap().chain + 1, restore_at_open: restore, ..dials() };
+    let first_chain = rows.last().unwrap().chain + 1;
+    let d = Dials { first_chain, held: first_chain > 1, restore_at_open: restore, ..dials() };
     let mut t = T {
         node: Node::new(&opts(ME, &MEMBERS, Consensus::Inside(d))),
         tape: Tape::new(&Header { epoch: 2, member: ME }, 1),
@@ -1981,7 +1982,7 @@ fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
     let (mut t, asked) = a_life_after(&rows, true);
-    assert_eq!(asked, [Restore { resource: id(), last }]);
+    assert_eq!(asked, [Restore { resource: id(), last, group: None }]);
     assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, None), "no copy before the restore's last piece");
     t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
     assert_eq!(t.node.kept(1, 0), Some((2, 2)), "applied 1, entry 2 above it");
@@ -2331,7 +2332,7 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
         t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
         let last = *t.journal.keys().last().unwrap();
-        assert_eq!(t.out.restores, [Restore { resource: id(), last }]);
+        assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None }]);
         let rows: Vec<Row> = t.journal.values().cloned().collect();
         t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
         assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");

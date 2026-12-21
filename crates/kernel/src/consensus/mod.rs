@@ -63,16 +63,25 @@ pub struct Dials {
     /// The longest a member link goes with no `PING`, whatever else went,
     /// in milliseconds.
     pub ping_most_ms: u64,
-    /// The chain number of the first row this life hands out: 1 for a new
-    /// dir; a boot gives the next one (H6).
+    /// The number of the first row this Node hands out in this life, its
+    /// own numbers counting on from it (spec/SHELL.md 2.15, as built at
+    /// HT2, pick 1): under `Threads::One` the life's first chain number (1
+    /// for a new dir; a boot gives the next one, H6), so its own numbers
+    /// are its chain numbers; under `Threads::Group` 1, the journal thread
+    /// giving each row its chain number.
     pub first_chain: u64,
+    /// Whether the journal held rows at boot, which `first_chain` above 1
+    /// told before HT2: under [`Dials::restore_at_open`], a life that
+    /// began on such a journal restores each resource at its open. Every
+    /// maker under `Threads::One` sets it to `first_chain > 1`.
+    pub held: bool,
     /// A test's transfer: a group and a server, by its number; a copy that
     /// gains that group of any resource transfers it there at once. The
     /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
     /// "The server pins": both groups' leaders on one server).
     pub transfer: Option<(u16, u32)>,
-    /// Whether a life that began on a journal holding rows (`first_chain`
-    /// above 1) restores each resource's copies from the journal at its
+    /// Whether a life that began on a journal holding rows
+    /// ([`Dials::held`]) restores each resource's copies from the journal at its
     /// open, as a reopen in one life does: on under the world, which has no
     /// boot before H6; off in the shell's first values, until H6's boot
     /// sets it (spec/SHELL.md 5.1, "As built at H4c", and 7.2).
@@ -101,6 +110,7 @@ impl Default for Dials {
             ping_ms: 100,
             ping_most_ms: 1_000,
             first_chain: 1,
+            held: false,
             transfer: None,
             restore_at_open: false,
             ping_idle: false,
@@ -168,11 +178,21 @@ pub enum RowBody {
 /// group, index, term and batch, written into `list` as a read-back's
 /// chain numbers ([`wire::tape::put_chains`]'s form). How many, or 0 when
 /// an entry has no such row, or the frame holds no batch or does not read.
-pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], list: &mut Vec<u8>) -> u64 {
+/// With `only`, a rising list of places, the `APPEND`s among the messages
+/// it names alone (kind 25; spec/SHELL.md 2.15, as built at HT2, pick 7).
+pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], only: Option<&[u8]>, list: &mut Vec<u8>) -> u64 {
     let Ok(f) = wire::frame::read(bytes, wire::frame::CAP) else { return 0 };
     let mut rest = rows.iter();
     let (mut count, mut last) = (0u64, 0u64);
-    for m in f.messages().filter(|m| m.verb == wire::frame::APPEND) {
+    let mut places = only.map(|l| wire::tape::rising(l).peekable());
+    let mut named = |place: u64| {
+        places.as_mut().is_none_or(|p| {
+            while p.next_if(|&n| n < place).is_some() {}
+            p.next_if_eq(&place).is_some()
+        })
+    };
+    let listed = (0u64..).zip(f.messages()).filter(|(place, _)| named(*place)).map(|(_, m)| m);
+    for m in listed.filter(|m| m.verb == wire::frame::APPEND) {
         let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
             return 0;
         };
@@ -237,12 +257,22 @@ pub struct CopyView {
 /// review fixes"): every row up to chain number `last`, the last Node
 /// handed out, read as boot reads, once the durable mark reaches it. The
 /// answer is tape kind 6's pieces, in chain order.
+///
+/// Under `Threads::Group` (spec/SHELL.md 2.15, as built at HT2, picks 4
+/// and 5) it names the one group the thread holds, and `last` is the
+/// thread's own number of its last row: the reader gives the group's rows
+/// to the chain number of that row, the n-th row of the group in the
+/// life being the thread's own row n, in pieces that tile chain numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restore {
     /// The resource whose copies the rows restore.
     pub resource: [u8; 16],
-    /// The last chain number to read.
+    /// The last row to read: a chain number under `Threads::One`, the
+    /// thread's own number under `Threads::Group`.
     pub last: u64,
+    /// The group whose rows a thread restores under `Threads::Group`;
+    /// none under `Threads::One`, whose restore reads every row.
+    pub group: Option<u16>,
 }
 
 /// A restore under way: its resource (none once a close dropped it, its
@@ -258,6 +288,9 @@ struct Restoring {
     /// Which groups this Node holds: both under `Threads::One`, one under
     /// `Threads::Group` (spec/SHELL.md 2.15, as built at HT1).
     held: [bool; 2],
+    /// Under `Threads::Group`, the group restored: `last` is then an own
+    /// number, and each piece holds that group's rows alone (HT2, pick 5).
+    group: Option<u16>,
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -640,14 +673,16 @@ impl Drive {
     /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
     /// every resource, with [`Dials::restore_at_open`], in a life that
     /// began on a journal holding rows (5.1, "As built at H4c").
-    /// Only the groups `held` names start: both under `Threads::One`.
-    pub(crate) fn open(&mut self, resource: [u8; 16], held: [bool; 2]) {
-        let journal = self.dials.restore_at_open && self.dials.first_chain > 1;
+    /// Only `group` starts, under `Threads::Group`; both, under
+    /// `Threads::One`, which names none.
+    pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
+        let held = group.map_or([true, true], |g| [g == 0, g == 1]);
+        let journal = self.dials.restore_at_open && self.dials.held;
         if journal || self.wrote.contains(&resource) {
             let last = self.next - 1;
             let groups = [Replay::default(), Replay::default()];
-            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held });
-            self.restores.push(Restore { resource, last });
+            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held, group });
+            self.restores.push(Restore { resource, last, group });
             return;
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
@@ -717,8 +752,11 @@ impl Drive {
             "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
              2.6)",
         );
+        // Under `Threads::Group` the restore's last is an own number, which
+        // no piece's chain number is held to (HT2, pick 5).
+        let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
         assert!(
-            r.next.is_none_or(|n| n == first) && last <= r.last && (!end || last == r.last),
+            r.next.is_none_or(|n| n == first) && ends,
             "kernel: a restore's piece from {first} to {last} that does not follow the last, or ends past or short of \
              its last chain number {}, is the caller's fault (spec/SHELL.md 2.6)",
             r.last

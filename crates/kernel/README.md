@@ -999,6 +999,15 @@ built").
   of a fresh point, kind 10 gone, a sub dropped, an open or close, a
   fresh point asked and a gather. Under `Threads::One` no hand-off is
   made, and every byte is as before.
+- Own row numbers (since HT2; [spec/SHELL.md](../../spec/SHELL.md) 2.15,
+  "As built at HT2: the picks"): Node numbers its rows from
+  `Dials.first_chain`, the life's first chain number under `one` and 1
+  under `group`, and the journal thread gives the chain numbers; `held`
+  says whether the journal held rows at boot. A restore under `group`
+  names its group (`Restore.group`), and its pieces hold only that
+  group's rows, rising inside their chain range. A frame taken in part
+  (kind 25) gets the pointer form at `input-recorder.3`'s site, its own
+  messages' batches left out and named by its own row numbers.
 
 `tests/tape.rs` holds the tape's tables: each input Node takes goes on the
 tape as `wire`'s golden file of its event says, byte for byte; the header
@@ -1013,7 +1022,8 @@ N-sessions. `tests/hub.rs` holds the hub's merge, take, router and
 splits; `tests/threads.rs` holds HT1's rows 1, 2, 10 and 12's merge half
 on Nodes of `Threads::Group`, each form driven between them by hand, and
 the bites of `input-recorder.2` at kind 25 and `client-sessions.5` at
-the lapse's two phases. With the `switch` feature each of the seventeen markers above
+the lapse's two phases; since HT2, row 13's kernel part, kind 25's
+pointer form and the bite of `input-recorder.3` at kind 25. With the `switch` feature each of the seventeen markers above
 (`input-recorder.3` at both its sites), and the five of `sessions.rs`, is
 switched off in a copy of its test binary, which must fail.
 

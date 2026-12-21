@@ -38,7 +38,7 @@ use ::io::dir::{self, Files};
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials, Journal, Said};
 use ::io::lease;
-use common::jr::{batch, GA};
+use common::jr::{batch, chain_of, GA};
 use common::Scratch;
 use kernel::{Row, RowBody};
 
@@ -54,10 +54,10 @@ fn run(j: &Journal, next: &mut u64, index: &mut u64) -> Vec<u64> {
         let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
         let rows = vec![Row { chain, group: GA, body }];
         let t = Instant::now();
-        j.send(Buffer { rows, flush: true }).unwrap();
+        j.send(Buffer { thread: 0, rows, flush: true }).unwrap();
         loop {
             match j.said() {
-                Some(Said::Mark(m)) if m >= chain => break,
+                Some(Said::Mark(m)) if chain_of(&m) >= chain => break,
                 Some(Said::Mark(_)) => {}
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
                 None => thread::yield_now(),
@@ -204,7 +204,7 @@ fn a_look_at_the_lock_beside_the_lease_thread() {
 fn run_one(j: &Journal, next: &mut u64, index: &mut u64) -> u64 {
     let chain = *next;
     let body = RowBody::Entry { index: *index, term: 1, batch: batch(GA, *index * 3 - 2, 3, 100, 7) };
-    j.send(Buffer { rows: vec![Row { chain, group: GA, body }], flush: true }).unwrap();
+    j.send(Buffer { thread: 0, rows: vec![Row { chain, group: GA, body }], flush: true }).unwrap();
     let m = common::jr::mark(j, chain).unwrap();
     *next += 1;
     *index += 1;

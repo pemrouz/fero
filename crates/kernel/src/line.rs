@@ -437,7 +437,7 @@ impl Node {
         self.flow_open(number);
         self.sessions_opened(number, name);
         // A copy of each group starts (spec/SHELL.md 2.6, as built at H4b).
-        self.drive.as_mut().expect(crate::node::IN).open(id, [true, true]);
+        self.drive.as_mut().expect(crate::node::IN).open(id, None);
         number
     }
 
@@ -468,9 +468,7 @@ impl Node {
         self.next = self.next.max(number + 1);
         self.flow_open(number);
         self.sessions_opened(number, name);
-        let mut held = [false, false];
-        held[ix(u32::from(group))] = true;
-        self.drive.as_mut().expect(crate::node::IN).open(id, held);
+        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
     }
 
     /// Call 8, a close: the resource and its groups go, with what waits on
