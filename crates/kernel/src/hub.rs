@@ -21,7 +21,7 @@
 //! - [`tag`]: a forward's ask number, its thread times 2^40 plus its count
 //!   on its link from 1.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -318,6 +318,10 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
+    /// The member links up ([`Router::up`]).
+    members: BTreeSet<u32>,
+    /// Each thread the table names, with the count of groups it holds.
+    held: BTreeMap<u64, u32>,
     /// Each root call a take handed up, by its link and ask number: the
     /// thread that brought it and its resource ([`merge`]).
     pub calls: Calls,
@@ -345,6 +349,9 @@ impl Router {
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.open.insert(number, Open { id, name: String::from(name), threads });
+        for t in threads {
+            *self.held.entry(t).or_default() += 1;
+        }
     }
 
     /// Resource `number` closes: out of the table first, with its root
@@ -353,6 +360,14 @@ impl Router {
         if let Some(o) = self.open.remove(&number) {
             self.ids.remove(&o.id);
             self.names.remove(&o.name);
+            for t in o.threads {
+                if let Some(n) = self.held.get_mut(&t) {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.held.remove(&t);
+                    }
+                }
+            }
         }
         self.calls.retain(|_, c| c.1 != number);
     }
@@ -363,10 +378,19 @@ impl Router {
         self.open.get(&number).map(|o| o.threads)
     }
 
-    /// A link went down: its subs and its root calls go.
+    /// Link `link` came up, a member's when `member` (its `HELLO`'s role).
+    pub fn up(&mut self, link: u32, member: bool) {
+        if member {
+            self.members.insert(link);
+        }
+    }
+
+    /// A link went down: its subs and its root calls go, and it is a
+    /// member's no more.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
         self.calls.retain(|&(l, _), _| l != link);
+        self.members.remove(&link);
     }
 
     /// The thread of group `group` of the resource `id` names.
@@ -382,8 +406,12 @@ impl Router {
             PING => Routed::Every,
             ASK => Routed::To(self.ask(flags, body)),
             // A member's answer to a relayed ask: by the thread its ask
-            // number carries.
-            ANSWER => Routed::To(Reader::new(body).varint().map_or(FRONT, tagged)),
+            // number carries, when the link is a member's and the table
+            // names that thread; any other goes to the front.
+            ANSWER => {
+                let t = Reader::new(body).varint().map_or(FRONT, tagged);
+                Routed::To(if self.members.contains(&link) && self.held.contains_key(&t) { t } else { FRONT })
+            }
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };

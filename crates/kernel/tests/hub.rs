@@ -236,7 +236,8 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, PING, 0, &[]), Routed::Every);
     let mut answer = Vec::new();
     wire::num::put_varint(&mut answer, tag(4, 9));
-    assert_eq!(r.route(9, ANSWER, 0, &answer), Routed::To(4), "a forward's answer by its tag");
+    r.up(7, true);
+    assert_eq!(r.route(7, ANSWER, 0, &answer), Routed::To(4), "a forward's answer by its tag");
     assert_eq!(tagged(tag(4, 9)), 4);
     assert_eq!(tag(4, 9), 4 * (1 << 40) + 9);
     // A SUB by its group; its END to the same thread; one for no sub it
@@ -396,4 +397,36 @@ fn the_hub_keeps_root_calls_alone_and_drops_a_link_s_at_its_down() {
     gathered(&mut r, 5, 2, 0, &call_item(2, &call_ask(31, "carts", None)));
     r.close(2);
     assert!(r.calls.is_empty(), "a close drops its root calls");
+}
+
+/// HT1's review fixes, pick 3: a member's `ANSWER` goes by its tag only on
+/// a member link and only to a thread the table names; one on a client
+/// link, or naming no thread of the table, goes to the front. Red on
+/// HT1's code, which took any number's bits from 40 for a thread.
+#[test]
+fn an_answer_goes_by_its_tag_only_on_a_member_link_to_a_thread_the_table_names() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    let answer = |ask: u64| {
+        let mut a = Vec::new();
+        wire::num::put_varint(&mut a, ask);
+        a
+    };
+    // Link 9 is a client's: an answer there is the front's to take.
+    assert_eq!(r.route(9, ANSWER, 0, &answer(tag(4, 1))), Routed::To(FRONT), "a client link's answer");
+    // Thread 7 holds nothing in the table.
+    assert_eq!(r.route(9, ANSWER, 0, &answer(tag(7, 1))), Routed::To(FRONT), "a thread the table does not name");
+    assert_eq!(r.route(9, ANSWER, 0, &answer(u64::MAX)), Routed::To(FRONT), "a number past every thread");
+    // A member link: by its tag, to a thread of the table.
+    r.up(2, true);
+    r.up(9, false);
+    assert_eq!(r.route(2, ANSWER, 0, &answer(tag(4, 1))), Routed::To(4));
+    assert_eq!(r.route(2, ANSWER, 0, &answer(tag(7, 1))), Routed::To(FRONT));
+    assert_eq!(r.route(9, ANSWER, 0, &answer(tag(4, 1))), Routed::To(FRONT));
+    // Its thread's resource closed, or the link down: the front.
+    r.close(1);
+    assert_eq!(r.route(2, ANSWER, 0, &answer(tag(4, 1))), Routed::To(FRONT));
+    r.open(2, ID, "orders", [3, 4]);
+    r.down(2);
+    assert_eq!(r.route(2, ANSWER, 0, &answer(tag(4, 1))), Routed::To(FRONT));
 }
