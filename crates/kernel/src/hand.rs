@@ -175,7 +175,7 @@ impl Group {
 
     /// A late hand-in: each change, by its number in the run, is answered
     /// `unknown` at once and judged `Dropped`. Nothing is logged.
-    fn drop_hand(&mut self, head: &Head, numbers: impl Iterator<Item = u64>, fx: &mut Effects) {
+    pub(crate) fn drop_hand(&mut self, head: &Head, numbers: impl Iterator<Item = u64>, fx: &mut Effects) {
         let reply = token(head);
         for number in numbers {
             count!(self, hands_dropped);
@@ -197,7 +197,7 @@ impl Group {
     /// the log end as an ask of one write. `run`: its call's place in the
     /// running calls, none when a late hand-in is judged.
     #[allow(clippy::too_many_arguments)]
-    fn hand_write(
+    pub(crate) fn hand_write(
         &mut self,
         c: &mut Chunks,
         reply: Reply,
@@ -207,6 +207,26 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
+        // The sketch: an op becomes a plain set of its result.
+        let worked = self.worked(c, w, held);
+        let mut op_keys = wire::value::Keys::default();
+        let (w, result) = match &worked {
+            None => (*w, None),
+            Some((_, _, true)) => {
+                let never = wire::Version::new(wire::version::EPOCH_MAX, wire::version::SEQ_MAX);
+                (Write { guard: wire::ask::Guard::Version(never.expect("sketch: a version")), ..*w }, None)
+            }
+            Some((bytes, v, false)) => {
+                let change = wire::Reader::new(bytes)
+                    .change(wire::change::Type::Update, false, &mut op_keys)
+                    .expect("sketch: an op's change reads");
+                (Write { change, ..*w }, Some(v.clone()))
+            }
+        };
+        let w = &w;
+        if let Some(v) = result {
+            self.op_note(reply.link, reply.ask, number, v);
+        }
         let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
         // The slot's next sequence, which the record takes if the write is
         // taken (`batch.rs` holds the rule's site).

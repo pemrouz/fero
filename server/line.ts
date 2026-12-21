@@ -41,6 +41,10 @@ export type ReadQuery =
   | { form: 'count' }
   /** 5: a reader's streams, by its name part (51 bits). */
   | { form: 'marks', name: number }
+  /** The sketch's 6 and 9: rows by key, at the log end or as of the last take. */
+  | { form: 'end' | 'taken', keys: readonly RowKey[] }
+  /** The sketch's 7 and 8: one partition, at the log end or as of the last take. */
+  | { form: 'endPart' | 'takenPart', part: RowKey }
 
 /** The line: SHAPES 10.1's calls, as a server's JavaScript makes them. */
 export interface Line {

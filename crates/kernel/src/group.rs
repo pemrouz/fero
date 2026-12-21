@@ -80,6 +80,8 @@ pub struct Group {
     /// `shape-rule.2` (`shape.rs`).
     pub(crate) ends: Ends,
     pub(crate) lapses: Lapses,
+    /// The two-methods sketch's own state (`step.rs`).
+    pub(crate) sketch: crate::step::Sketch,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -125,6 +127,7 @@ impl Group {
             calls: Calls::default(),
             ends: Ends::default(),
             lapses: Lapses::default(),
+            sketch: crate::step::Sketch::new(o.slots),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }
@@ -154,6 +157,7 @@ impl Group {
             Input::Asks(asks) => self.asks(c, asks, false, held, fx),
             Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
+            Input::Step { checks, hand, alone } => self.step_in(c, checks, hand, alone, held, fx),
             Input::Seal { clock } => self.seal(clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),

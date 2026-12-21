@@ -1410,6 +1410,15 @@ impl<'a> Reader<'a> {
                     return Err(Bad::TooBig);
                 }
             }
+            // The sketch's forms (sketches/two-methods): 6 rows at the log
+            // end by key; 7 a partition at the log end; 8 a partition as of
+            // the last take.
+            6 | 9 => {
+                for _ in 0..self.varint()? {
+                    self.row_key()?;
+                }
+            }
+            7 | 8 => self.row_key()?,
             _ => return Err(Bad::Form),
         }
         Ok(self.since(from))

@@ -247,6 +247,14 @@ impl Tail {
     }
 
     /// What a record put in the open batch now rests on.
+    pub(crate) fn end_mark(&self, open: u32) -> Option<u64> {
+        if open > 0 {
+            return Some(self.open_mark());
+        }
+        self.batches.back().filter(|b| !committed(b, self.commit)).map(|b| BATCH | b.number)
+    }
+
+    /// The mark of the open batch.
     pub(crate) fn open_mark(&self) -> u64 {
         BATCH | self.open
     }

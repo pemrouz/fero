@@ -28,7 +28,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
-import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
+import { Ack, DEEP, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
@@ -485,7 +485,11 @@ export class Client {
     let rows: Step[] = []
     let path: Step[] = []
     let text: string[] = []
-    if (steps.length > 0) {
+    if (steps.length === 1 && DEEP.has(name)) {
+      // The sketch: a call on a partition of a deep resource.
+      rows = [String(steps[0])]
+      text = [String(steps[0])]
+    } else if (steps.length > 0) {
       const key = keyAtIssue(name, steps, { type: 'remove', value: undefined })
       if (key instanceof FeroError) return key
       rows = key.rows

@@ -503,6 +503,11 @@ impl Group {
                 return;
             }
         }
+        // The sketch's other guards, at the log end.
+        if !matches!(w.guard, Guard::None | Guard::Version(_)) && !self.guard_holds(c, &end, w, held) {
+            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+            return;
+        }
         if remove && !end.here {
             count!(self, nothing);
             self.nothing(ask, w, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
@@ -510,6 +515,7 @@ impl Group {
         }
         let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
         touch!(self.tally, seqs, 8);
+        self.sketch.moved(slot, w.seq);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
         let holds = ch.holds(BYTES);
@@ -534,6 +540,7 @@ impl Group {
                 }
                 At::Hole(hole) => {
                     let id = self.overlay.put(key.key(), h, ve, here);
+                    self.sketch.part(key.key());
                     self.overlay.set_bytes(id, holds);
                     self.index.put(hole, Id::Overlay(id));
                     spot = Spot::Overlay(id);
@@ -848,7 +855,7 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// writers set bit 6 from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
+    if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Equals(_) | Guard::Absent | Guard::Present) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {

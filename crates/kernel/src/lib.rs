@@ -164,6 +164,7 @@ mod run_stream;
 mod seq;
 mod sessions;
 mod shape;
+mod step;
 mod streams;
 mod tail;
 #[cfg(feature = "tally")]

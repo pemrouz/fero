@@ -38,6 +38,8 @@ import { line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
+import { dialsOf } from './sketch.ts'
+import { Steps } from './step.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono, randomBytes } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
@@ -188,6 +190,8 @@ export class Main {
   readonly #pointsClosed = new Set<number>()
   /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
   #takers: (() => void)[] = []
+  /** The sketch's steps (form A). */
+  readonly #steps = new Steps()
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
@@ -233,7 +237,7 @@ export class Main {
   }
 
   /** The turn: only from a wake. */
-  turn(): void { this.#takeAll() }
+  turn(): void { this.#takeAll(); this.#steps.begin() }
 
   /**
    * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
@@ -273,14 +277,15 @@ export class Main {
 
   finish(): void {
     // Each run's entries first, in the order the runs started; the own asks after.
+    if (this.#steps.end()) this.#poke?.()
     let entries = 0
     for (const [k, run] of this.#runs) {
       for (const e of run.entries()) {
         this.#out.u32(LINE_LINK)
-        this.#out.u8(HAND_IN)
+        this.#out.u8(e.verb)
         this.#out.u8(0)
-        this.#out.u32(e.length)
-        this.#out.raw(e)
+        this.#out.u32(e.bytes.length)
+        this.#out.raw(e.bytes)
         entries++
       }
       if (run.done) this.#runs.delete(k)
@@ -553,12 +558,17 @@ export class Main {
       term = lead.term
     }
     const name = r.name
-    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name) }
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), number: r.number, nextTake: () => this.nextTake() }
     const handler = r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true
     if (handler === undefined) {
       this.#runs.set(k, Run.none(place, call.method))
+      return
+    }
+    const dials = dialsOf(name)
+    if (group !== null && dials.form === 'step') {
+      this.#steps.add(place, handler, call.arg, [...ask.rows, ...ask.path], dials)
       return
     }
     const run = new Run(place)

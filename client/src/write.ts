@@ -76,7 +76,9 @@ export interface Issued { resource: string, rows: Step[], path: Step[], text: st
 export const GROUPS = '#groups'
 
 /** How many steps of a key are its row: 2 for `#groups`, 1 for every other resource. */
-export const depthOf = (resource: string): number => (resource === GROUPS ? 2 : 1)
+/** The sketch's resources whose rows are two steps deep. */
+export const DEEP = new Set<string>()
+export const depthOf = (resource: string): number => (resource === GROUPS || DEEP.has(resource) ? 2 : 1)
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>
@@ -237,6 +239,10 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
+  // The sketch: the three guards the full API plans.
+  if (keys.length === 1 && keys[0] === 'equals') return { kind: 'equals', value: (cond as { equals: unknown }).equals }
+  if (keys.length === 1 && keys[0] === 'absent') return { kind: 'absent' }
+  if (keys.length === 1 && keys[0] === 'present') return { kind: 'present' }
   if (!(keys.length === 1 && keys[0] === 'version')) {
     return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }: the other conditions are not built yet.' })
   }

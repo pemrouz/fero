@@ -114,6 +114,7 @@ impl Group {
         self.tail.clear();
         self.reset_end(c, true);
         self.fold_tail(c, tail);
+        self.sketch.reset(self.seq.end_all());
         self.term = Some(term);
     }
 
@@ -279,7 +280,7 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, sketch, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -384,6 +385,7 @@ impl Group {
                             }
                             Err(hole) => {
                                 let id = overlay.put(key, h, ve, there);
+                                sketch.part(key);
                                 overlay.set_bytes(id, holds);
                                 index.put(hole, Id::Overlay(id));
                                 spot = Spot::Overlay(id);

@@ -295,6 +295,22 @@ impl Node {
                  (server/DESIGN.md 2.10, as built at S5a)"
             );
             let verb = rd.u8().expect(bad);
+            if verb == 1 || verb == 2 {
+                // The sketch: 1, form A's step, alone in its call 1, whose
+                // result is its verdict; 2, form B's batch.
+                rd.u8().expect(bad);
+                let len = rd.u32().expect(bad);
+                let bytes = rd.take(u64::from(len)).expect(bad);
+                self.judge(&judge, out);
+                judge.clear();
+                let verdict = self.hand_step(bytes, verb == 1, out);
+                if verb == 1 {
+                    assert!(count == 0 && rd.is_done(), "sketch: a step comes alone");
+                    return u64::from(verdict);
+                }
+                count += 1;
+                continue;
+            }
             assert!(verb == ASK || verb == HAND_IN, "{bad}: verb {verb:#x}");
             let flags = rd.u8().expect(bad);
             if verb == HAND_IN {
@@ -355,6 +371,67 @@ impl Node {
                 rest = next;
             }
         }
+    }
+
+    /// The sketch: one step or batch, its checks' length, its checks, then
+    /// a hand-in's bytes.
+    fn hand_step(&mut self, bytes: &[u8], alone: bool, out: &mut NodeOut) -> u8 {
+        let mut rd = Reader::new(bytes);
+        let bad = "sketch: a step does not read";
+        let n = rd.u32().expect(bad);
+        let checks = rd.take(u64::from(n)).expect(bad);
+        let hand = rd.take(rd.left()).expect(bad);
+        let id: [u8; 16] = hand[..16].try_into().expect(bad);
+        let group = u16::from_le_bytes(hand[16..18].try_into().expect(bad));
+        let number = *self.ids.get(&id).expect(bad);
+        loop {
+            self.step_judged(number, group, Input::Step { checks, hand, alone }, bad);
+            let (full, verdict) = (self.fx.full, self.fx.step);
+            self.answers(number, out);
+            if full.is_none() {
+                return verdict;
+            }
+            self.seal_full(number, group, out);
+        }
+    }
+
+    pub(crate) fn op_result(&mut self, number: u64, link: u32, ask: u64, n: u64) -> Option<Vec<u8>> {
+        let r = self.resources.get_mut(&number)?;
+        r.groups.iter_mut().flatten().find_map(|h| h.g.op_result(link, ask, n))
+    }
+
+    /// The sketch's reads: 6 rows at the log end by key, 7 a partition at
+    /// the log end, 8 a partition and 9 rows by key as of the last take.
+    fn read_step(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let bad = "sketch: a read does not read";
+        let mut o = Vec::new();
+        let mut rd = Reader::new(operands);
+        let r = self.resources.get_mut(&number).expect(bad);
+        let count = if form == 6 || form == 9 { rd.varint().expect(bad) } else { 1 };
+        for _ in 0..count {
+            let key = rd.steps().expect(bad);
+            let slot = key.slot(MASK).expect(bad);
+            let g = u16::from(u32::from(slot) >= SPLIT);
+            let held = self.drive.as_ref().and_then(|d| d.held((r.id, g)));
+            let none = crate::input::NoneHeld;
+            let held: &dyn crate::input::Held = match &held {
+                Some(h) => h,
+                None => &none,
+            };
+            let group = &mut r.groups[ix(u32::from(g))].as_mut().expect(bad).g;
+            if form == 6 {
+                group.put_end(&r.chunks, key.bytes(), held, &mut o);
+            } else if form == 9 {
+                group.put_taken(&r.chunks, key.bytes(), &mut o);
+            } else {
+                group.put_part(&r.chunks, &key.bytes()[ix(varint_len(1))..], slot, form == 8, held, &mut o);
+            }
+        }
+        if len64(&o) > len64(buf) {
+            return 0;
+        }
+        buf[..o.len()].copy_from_slice(&o);
+        len64(&o)
     }
 
     /// A hand-in of the same head and outcome as `bytes`, which the door
@@ -508,6 +585,9 @@ impl Node {
     /// as the marks stand; the bytes it filled in `buf`, or 0 when they do
     /// not fit.
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        if form >= 6 {
+            return self.read_step(number, form, operands, buf);
+        }
         let two = self.thread.is_some();
         let r = self
             .resources

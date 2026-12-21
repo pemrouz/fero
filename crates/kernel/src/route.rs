@@ -362,6 +362,16 @@ impl Node {
                 reason: value.filter(|_| code != DONE).map(reason),
                 ..said(a.reply.ask, code)
             };
+            // The sketch: a step's writes answer nothing by themselves, and an
+            // op's result rides its done answer.
+            if hand.is_some_and(|n| n >= crate::step::QUIET) {
+                continue;
+            }
+            let result = hand.and_then(|n| self.op_result(number, a.reply.link, a.reply.ask, n));
+            let said = match result.as_deref().filter(|_| code == DONE) {
+                Some(v) => Said { result: Some(v), version: None, ..said },
+                None => said,
+            };
             match hand {
                 Some(n) => self.hand_answer(number, a.reply.link, a.reply.ask, n, &said),
                 None => {
