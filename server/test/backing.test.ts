@@ -7,7 +7,7 @@
 // row read twice is two objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { node, value, type Teller } from 'data'
+import { node, value, type RowNumber, type Teller } from 'data'
 import { Backing, lifeData, type Data, type ResLine, type Told } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
@@ -349,7 +349,8 @@ test('a row number of 2^32 - 3, the most the line carries under `group`, is read
     d.connect(obj, 'v')
     assert.deepEqual(sets, [{ p0: 1 }])
     const items = rows.items([['p0', 10]], 'listened')
-    const notices = readItems(take(...items)).find((i) => i.kind === NOTICES)
+    const taken = take(...items)
+    const notices = readItems(taken, taken.length).find((i) => i.kind === NOTICES)
     assert.ok(notices !== undefined && notices.kind === NOTICES)
     const r = new Reader(notices.notices)
     r.u8()
@@ -359,7 +360,7 @@ test('a row number of 2^32 - 3, the most the line carries under `group`, is read
     assert.deepEqual(sets, [{ p0: 1 }, { p0: 10 }], 'data took the row by its whole number')
     const k = new Backing('orders', io(rows))
     assert.equal(k.numOf('p0'), top)
-    assert.equal(k.keyOf(top), 'p0')
+    assert.equal(k.keyOf(top as RowNumber), 'p0')
   })
 })
 
