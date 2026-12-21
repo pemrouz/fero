@@ -52,6 +52,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ),
     ("failed_flush_condemns_across_a_power_cut", failed_flush_condemns_across_a_power_cut),
     ("two_threads_rows_take_chain_numbers_as_they_come", two_threads_rows_take_chain_numbers_as_they_come),
+    ("two_threads_marks_cover_only_what_was_flushed", two_threads_marks_cover_only_what_was_flushed),
 ];
 
 /// The heavy rows: the power-cut sweep (SHELL 2.5, "H3's review fixes").
@@ -291,6 +292,66 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     j.stop();
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)
+}
+
+/// `.2` for two threads (HT2's review fix 3; spec/SHELL.md 2.15, "HT2's
+/// review fixes: the picks", 3): rows of two threads queued while a flush
+/// runs, a round's cap cutting what the first rows leave, then a power cut
+/// at the next flush. A mark gives each thread the own number of its last
+/// row written before its flush began, so no thread's mark names a row
+/// past that flush's: thread 1's mark names only its rows flushed, and
+/// thread 2, whose rows all came after, gets none. Red with each thread's
+/// own number the last row queued (`.2` off), directly, by the marks that
+/// name rows no flush covered, not only by marks that stop.
+fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
+    use ::io::journal::{Buffer, Said};
+    let mut m = Machine::new();
+    let (d, _o, j, _) = first(&mut m)?;
+    let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
+    // Rows of 3,000 bytes: the round's cap of 4 KiB takes one a round.
+    let a0 = t1.entries(GA, 2, 3000);
+    send(to(1, &a0))?;
+    own_marks(&j, &[(1, 2)])?;
+    let pause = d.pause(&[Op::SyncData], SEG);
+    let a1 = t1.entries(GA, 2, 3000);
+    send(to(1, &a1))?;
+    check!(pause.arrived(), "the flush never came");
+    // Queued behind the flush: thread 2's rows and more of thread 1's.
+    let b1 = t2.entries(GB, 3, 3000);
+    let a2 = t1.entries(GA, 2, 3000);
+    send(to(2, &b1))?;
+    send(to(1, &a2))?;
+    d.cut_at(Op::SyncData, SEG, Keep::Nothing);
+    pause.go();
+    let mut marks = Vec::new();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        match j.said() {
+            Some(Said::Mark(mk)) => marks.push(mk),
+            Some(Said::Stop(_)) => break,
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    // The flush that ran when the pause came took one round: a0's two rows
+    // and a1's first, whose second the round's cap left queued (3,000-byte
+    // rows twice make more than 4 KiB), chain 1 to 3. Thread 2's rows, chain
+    // 4 to 6 by the order they came, and the rest of thread 1's wait.
+    let flushed = u64::try_from(a0.len() + 1).unwrap_or(0);
+    for mk in &marks {
+        check!(mk.chain <= flushed, "a mark {mk:?} names a row past the flush's, chain {flushed}");
+        check!(
+            mk.thread == 1 && mk.own <= flushed,
+            "a mark {mk:?} gives a thread an own number past its last row flushed"
+        );
+    }
+    check!(
+        marks.iter().all(|mk| mk.thread != 2),
+        "thread 2's rows were all queued after the flush began, but a mark {marks:?} names them"
+    );
+    check!(marks.iter().any(|mk| mk.thread == 1 && mk.own == flushed), "thread 1's flushed rows were never marked");
+    Ok(())
 }
 
 /// `.2`: a mark names only rows written before its flush began: rows that
@@ -1005,7 +1066,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
     while Instant::now() < end {
         loop {
             match j.said() {
-                Some(::io::journal::Said::Mark(m)) => marks.push(m.chain),
+                Some(::io::journal::Said::Mark(m)) => marks.push(chain_of(&m)),
                 Some(::io::journal::Said::Stop(_)) => return false,
                 None => break,
             }

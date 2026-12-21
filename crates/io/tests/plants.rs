@@ -60,6 +60,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.1", "rounds_keep_buffers_in_order"),
     ("journal.1", "two_threads_rows_take_chain_numbers_as_they_come"),
     ("journal.2", "a_mark_covers_only_rows_written_before_its_flush"),
+    ("journal.2", "two_threads_marks_cover_only_what_was_flushed"),
     ("journal.3", "a_bad_row_with_rows_after_it_taints"),
     ("journal.4", "zombie_rows_change_no_size_and_no_read"),
     ("journal.4", "unnamed_folder_ends_at_the_next_folder"),

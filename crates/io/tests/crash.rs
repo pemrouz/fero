@@ -31,7 +31,7 @@ use ::io::dir::{self, Opened};
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials, Journal, Said};
 use ::io::lease::stop_process;
-use common::jr::{mark, rows_of, Rows, GA, GB, GC};
+use common::jr::{chain_of, mark, rows_of, Rows, GA, GB, GC};
 use common::{opts, Scratch};
 use kernel::Row;
 
@@ -120,7 +120,7 @@ fn child() {
     let said = |j: &Journal, out: &mut std::io::Stdout| {
         while let Some(s) = j.said() {
             match s {
-                Said::Mark(m) => writeln!(out, "mark {}", m.chain).unwrap(),
+                Said::Mark(m) => writeln!(out, "mark {}", chain_of(&m)).unwrap(),
                 Said::Stop(s) => panic!("the journal stopped: {s:?}"),
             }
             out.flush().unwrap();

@@ -38,7 +38,7 @@ use ::io::dir::{self, Files};
 use ::io::disk::RealDisk;
 use ::io::journal::{Buffer, Dials, Journal, Said};
 use ::io::lease;
-use common::jr::{batch, GA};
+use common::jr::{batch, chain_of, GA};
 use common::Scratch;
 use kernel::{Row, RowBody};
 
@@ -57,7 +57,7 @@ fn run(j: &Journal, next: &mut u64, index: &mut u64) -> Vec<u64> {
         j.send(Buffer { thread: 0, rows, flush: true }).unwrap();
         loop {
             match j.said() {
-                Some(Said::Mark(m)) if m.chain >= chain => break,
+                Some(Said::Mark(m)) if chain_of(&m) >= chain => break,
                 Some(Said::Mark(_)) => {}
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
                 None => thread::yield_now(),
