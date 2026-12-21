@@ -379,3 +379,50 @@ test('C4: c.version on a row\'s link is the write\'s ack.version and its entry\'
   assert.equal(made(), quiet, 'no text for commits nobody read')
   assert.equal(s.faults.length, 0)
 })
+
+test('C4: one run of K at 1, K.n at 2 and J at 1: each partition\'s c.version is its own row\'s last change, its own entry\'s (connect.9)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  const j = keeper()
+  f.data[K].connect(k.fn)
+  f.data[J].connect(j.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  const kc = k.got.at(-1)!.c
+  const jc = j.got.at(-1)!.c
+  assert.deepEqual([kc.first, jc.first], [false, false])
+  assert.deepEqual([kc.diff[0].key, jc.diff[0].key], [K, J])
+  // A place taken from the row's first record, or another row's, gives the wrong version.
+  assert.equal(kc.version, versionText(0, 2), 'K: its last record, K.n at 2')
+  assert.equal(kc.version, kc.diff[0].version)
+  assert.equal(jc.version, versionText(0, 1), 'J: its own record, not K\'s')
+  assert.equal(jc.version, jc.diff[0].version)
+  assert.equal(s.faults.length, 0)
+})
+
+test('C4: a fresh picture\'s commit on a ready partition\'s link: c.version is the row\'s version in the picture, its entry\'s (connect.9, subscribe.12)', async () => {
+  const { s, f } = await ready()
+  s.put({ [K]: { n: 1 } })
+  await settle()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  assert.equal(k.got.at(-1)!.c.version, versionText(0, 1))
+  // The next write is held back, then a skipped record makes the whole take a fresh picture,
+  // which brings it: the picture's put is the partition's one commit of differences.
+  s.auto.deltas = false
+  s.put({ [K]: { n: 2 } })
+  const ws = w0(s)
+  const skipped: LogRecord = { seq: 2, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: new Uint8Array([1, 2]) }
+  s.delta(ws.link, { sub: ws.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 2 } }], runs: [{ timeStep: 1, records: [skipped] }] })
+  s.flush()
+  await settle()
+  assert.notEqual(w0(s), ws, 'a fresh picture')
+  const c = k.got.at(-1)!.c
+  assert.equal(c.first, false)
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 2)]])
+  assert.deepEqual(k.got.at(-1)!.v, { n: 2 })
+  assert.equal(c.version, versionText(0, 2), 'the picture row\'s version')
+  assert.equal(c.version, c.diff[0].version)
+  assert.equal(s.faults.length, 0)
+})
