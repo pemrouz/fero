@@ -12,6 +12,15 @@ The voters the command dropped may only be cut off. Two of them are a majority o
 
 So: is the fence safe, so that no Raft message crosses incarnations? Does a client that holds the new incarnation ever take an answer from the old one? Is any write lost that the command did not list, and does the command ever drop a voter that answers? What ends the window, and does it end once a check or a frame reaches the old copies? And with every machine up and every link whole, does every old copy learn and come back, and does the recovered group take writes?
 
+## In short
+
+As HEAL 2.15 writes it, the fence is safe, but nothing ends the window, and clients are stranded:
+
+1. **F1: an old home copy need never learn** (`meta-directory.7`, `.3`). A check rides only a resource's first ask on a link, the fence drops an old frame without a word, and the recovered group sends frames only to its own config. So the old group can go on leading and committing writes for good, with every machine up and every link whole (`asis-window`); and while machine 1 is cut off, D, which read the bump, has live links to the old copies and tells them nothing (`asis-old`, `asis-ask`, `asis-grow`) *(checked)*.
+2. **F2: a client that checked before the recovery is stranded**. A check that fails on another incarnation is answered `wrong-cluster` with no incarnation in it, so the client never learns the new one and its write is never answered, even after a recovery that kept every copy (`asis`, `push`) *(checked)*.
+
+Two changes close both. **Push**: a server whose home incarnation is above its link's check checks that link again, and a new link's first ask carries the check. **Tell**: a failed check names the server's home incarnation, and a client that holds a lower one takes it and opens new links. With both, every bound holds *(checked)*: no Raft message crosses incarnations, a client that holds the new incarnation takes no answer of the old one, no write is lost that the command did not list, the command drops no voter that answers, and at rest with every machine up every old copy has come back as a new copy, the recovered group takes writes and nothing is stuck. The window ends at the first check or frame that reaches an old copy (`EndsOnReach`), and every way to learn is reached. Either change alone fails (`push`, `tell`), and the answer to a dropped frame does not replace the push (`answer`). The mutant tool catches 27 of 27 (100 %, bar 85 %).
+
 ## The world
 
 Four machines. Machines 1, 2 and 3 hold the home group, whose config is the three of them, at incarnation 1. Machine D (4) holds a copy of another group of the resource and no copy of the home group. It keeps the home records by a reader on the home log (`home-records.1`). One client writes `MaxW` writes. One recovery.
@@ -131,3 +140,70 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 - `FrameUp`'s `Inc(f) < i` to `<=` (a frame of a copy's own incarnation wipes it): caught only if a wiped copy then wins an election below the commit (`crash`), so it may survive.
 
 Each is listed after the run with its class.
+
+## The runs
+
+One TLC worker, `-Xmx2g`, on the 4-core cloud box, sharing it with other runs; times are wall-clock *(measured)*. `results/runs.txt` keeps the lines of `./run.sh big`, and `results/traces/` the trace of each run that fails.
+
+| cfg | Result | States (distinct) | Depth | Time |
+|---|---|---|---|---|
+| `window` | every property holds *(checked)* | 64,409 | 21 | 26 s |
+| `crash` | every property holds *(checked)* | 104,097 | 20 | 39 s |
+| `down` | every property holds *(checked)* | 491 | 12 | 1 s |
+| `live` | every property holds, `Settles` too *(checked)* | 64,409 | 21 | 100 s |
+| `grow` | every property holds *(checked)* | 518,966 | 26 | 176 s |
+| `big` | every property holds *(checked)* | 3,960,843 | 30 | 1,310 s (22 min) |
+| `asis` | `ClientServed` fails, 6 states (finding F2) | 347 | 6 | 1 s |
+| `asis-old` | `EndsOnReach` fails, 4 states (F1) | 8 | 4 | 1 s |
+| `asis-ask` | `EndsOnReach` fails, 4 states (F1) | 8 | 4 | 0 s |
+| `asis-grow` | `EndsOnReach` fails, 6 states (F1) | 29 | 6 | 1 s |
+| `asis-window` | `WindowShut` fails, 10 states (F1) | 1,711 | 10 | 2 s |
+| `push` | `ClientServed` fails, 8 states (F2) | 2,870 | 8 | 3 s |
+| `tell` | `EndsOnReach` fails, 8 states (F1) | 1,084 | 8 | 2 s |
+| `answer` | `EndsOnReach` fails, 8 states (F1: the answer alone is not enough) | 1,191 | 8 | 2 s |
+
+Every reach check is reached *(checked)*: `reach-recover` in 2 states, `reach-window` 6, `reach-new` 7, `reach-log` 3, `reach-member` 4, `reach-home` 4, `reach-client` 4, `reach-frame` 6, `reach-reply` 4, `reach-refused` 9; each in 3 s or less.
+
+## The mutants
+
+`./run.sh mutants`, on `window`, `crash` and `down`, with the settings of the reading; about 35 minutes *(measured)*. `results/mutants/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `results/mutants-last-lines.txt` the tool's last line:
+
+`ok mutants Recover: rules 22, made 29, equivalent 2, frame-dead 0, caught 27 of 27 (100.0 %), bar 85 %; flips and swaps 5 of 5 (100.0 %)`
+
+- **The ablation.** 30 sites: 22 rules, each drop caught (most on `window`; `SPass`'s `Hinc(a) = Hinc(b)` on `crash`). The 8 that are not rules are the 8 the reading named before the run: `Bounce`'s guard and update and `FrameUp`'s new-copy update, equivalent (`answer` is off, and no mutant bound grows the group); `CUp`'s "a check rides this ask" guard, equivalent; the same guard in `CPass` and `CDown`, `SPass`'s `line:check-once` and `CUp`'s new-copy update, survived. Each of those only adds checks, or adds a path the push already covers; no property here wants fewer checks or a second path.
+- **The flips.** 7 made. `Recover`'s `Hs(v) <= k` to `<` stops the command from ever running, caught by `Rest` (the recovery must have run at rest). `FrameUp`'s `Inc(f) < i` to `<=` wipes a copy of the frame's own incarnation, caught on `crash` by `RaftKept`, so the reading's fear that it might survive did not come true. `CUp`'s and `SUp`'s `>` to `>=` wipe a copy of the same incarnation, caught by `RaftKept`. `Take`'s `>=` to `>` stops every answer, caught by `Rest`. `CDown`'s `<` to `<=` and `Read`'s `>=` to `>` only add a stutter: equivalent, as the reading said.
+- **Swaps**: none made; no update here has an ordered list.
+- **Notes**: the tool printed none (`sites`: 0 notes), so there was nothing to decide.
+
+## What the model found
+
+**F1. As HEAL 2.15 writes it, an old home copy need never learn of the recovery, and the window can stay open with every machine up and every link whole** *(checked: `asis-old`, `asis-ask`, `asis-grow`, `asis-window`)*. HEAL 2.15's first paragraph says (`meta-directory.7`): "Every resource check carries the home group's incarnation, so an old home copy that returns learns of a recovery from any member that has read it." But a check rides only a resource's first `ASK` on a link (SHAPES 7.5 field 4), the fence drops an old frame without a word, and the recovered group sends frames only to its own config. Nothing in the design must reach an old copy.
+
+- `asis-old` (4 states): the command keeps machine 1, cut off from 2 and 3; 1 leads the new group; D's reader takes incarnation 2 from 1's home log. The group is at rest. D holds 2 and has live links to the old copies 2 and 3, but those links were checked before the recovery, so nothing D sends carries the new incarnation.
+- `asis-window` (10 states): the old copies take the client's write and commit it after the recovery; the client takes its answer; the cut heals. At rest, with every machine up and every link whole, 2 still leads the old group. Machine 1's config is itself alone, so it sends 2 and 3 no frame; 2's frames to 1 are dropped by the fence; the new links from 1 carry a check only if 1 ever asks 2 or 3 for something.
+- `asis-ask`: the same, with no link checked at the start and every server free to ask: an ask is traffic, and no step the design must take makes one.
+- `asis-grow` (6 states): healing grows the new group onto D, its pick, and the new group's frames never go to 2 or 3.
+
+HEAL 2.15's second paragraph also says the old copies go on "until they read the bump, in the home log or on a resource check". The old copies are copies of the old home log, so they cannot read the bump there (E-51).
+
+*What ends the window* *(checked)*. With the push (`Fix` `push`: a server whose home incarnation is above the one its link's check passed at checks that link again, and a new link's first ask carries the check), `EndsOnReach` holds on every bound: at rest, no machine that holds the new incarnation has a live link to an old copy. So the window ends at the first check or frame that reaches an old copy, and stays open only while none can: while every informed machine is cut off from the old copies or down. Each way is reached: a check from a new home copy (`reach-home`), from D, a member of another group, while machine 1 is down (`reach-member`), a client's check (`reach-client`), and a frame of the new group to a copy healing adds (`reach-frame`). The answer to a dropped frame (`answer`) is not enough alone: D, which knows by its reader, sends the old copies no Raft frame, so `answer` fails `EndsOnReach` while 1 is cut off from them.
+
+*Suggestion* (a spec change, not made here): `meta-directory.7` should say that a server makes the check again on each live link when its home incarnation goes up, and that a new link's first ask carries it, whatever the resource's asks; HEAL 2.15's "in the home log or on a resource check" should say "on a resource check or a frame of the new incarnation".
+
+**F2. As written, a client that checked before the recovery can never use the resource again** *(checked: `asis`, `push`)*. HEAL 2.15's last sentence: "A client holds a group's incarnation from its resource check (SHAPES 7.5 field 12) and refuses an answer from a lower one." But a check that fails on another incarnation is answered `wrong-cluster` with flag bit 1 clear (SHAPES 7.5 field 4), so with no field 12 and no incarnation, and the open or ask waiting on it ends (client/DESIGN 2.2, "A check on another link").
+
+- `asis` (6 states): the client checks machine 1 at incarnation 1; the cut heals; the command keeps all three (it drops no voter, so `recover.2` lets it run); 2 leads at incarnation 2. Every check the client makes now fails with no incarnation in it, so it cannot tell whether the server is newer or older, and its write is never answered. With the push on as well, the same (`push`, 8 states).
+- An open made again as a first contact (incarnation 0) would pass at whichever copy it reaches first, an old one too *(reasoned)*, so it is no way out.
+
+*Suggestion*: the `wrong-cluster` answer to a failed check names the server's home incarnation (SHAPES 7.5 field 4, and HEAL 2.15's last sentence). A client that holds a lower one takes it and opens new links, so the answers on its old links are refused; a client that holds a higher one tells the server by its check, which already makes the server's copy come back as a new copy (`meta-directory.3`). With both suggestions (`Fix = {"push", "tell"}`) every bound holds *(checked)*.
+
+**The fixed variant** *(checked on `window`, `crash`, `down`, `grow`, `big`)*: no Raft message crosses incarnations (`NoMix`, `NoCross`); a client that holds the new incarnation takes no answer of the old one (`ClientNoOld`); no write is lost that the command did not list (`NoLostUnlisted`), and the recovered log keeps what every kept copy held (`KeepsHeld`); the command drops no voter that answers (`NoDropAnswering`). At rest with every machine up and every link whole, every old copy has come back as a new copy, every machine says incarnation 2, the recovered group has a leader and has committed its log, and the client's write is answered. Every fair run comes to rest (`Settles`, on `live`).
+
+## What it leaves out
+
+- **Raft is cut down** *(reasoned)*: one log a lineage, a follower's copy a prefix of it, and a vote by length alone. So "the longest log any of them holds" (`recover.3`) is safe here by construction. In real Raft two answering copies can hold logs of the same length from different terms, or a longer log that is stale; the longest is then not the one with the latest term, and the command could drop a write the other copy holds. The command's list (`recover.1`) still names it, but Raft's own order (last term, then length) would be the safer pick. A model with terms is owed if the command is to pick by length.
+- **One recovery, one client, one or no write, three home copies and one member of another group.** A second recovery while old copies of two incarnations are still about, more groups and more clients are not run.
+- **Answers carry no incarnation**, as in the design; the client judges an answer by its link's check. With the tell, the model closes a link that was checked at the lower incarnation and opens a new one, so the answers of the old link go with it. A design could instead keep the link and check it again, if a copy that comes back as new never sends an answer of its old self *(reasoned)*; the model does not run that form.
+- **The window's length** is not timed: the model shows what ends it and that it ends once a check or a frame reaches an old copy, not how long that takes.
+- **How the operator learns of the list** (`recover.1`'s wording, its output) and the call's bytes (HEAL 3.3) are not modelled.
+- **Growth** is healing's pick of a learner from the machines the leader reaches, with no promotion to voter; the hand-back, the watchdog and quiet groups are not here.

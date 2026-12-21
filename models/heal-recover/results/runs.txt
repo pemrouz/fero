@@ -1,0 +1,24 @@
+ok window: pass (want pass); 818906 generated, 64409 distinct; depth 21; 26 s
+ok crash: pass (want pass); 1340362 generated, 104097 distinct; depth 20; 39 s
+ok down: pass (want pass); 5111 generated, 491 distinct; depth 12; 1 s
+ok live: pass (want pass); 818906 generated, 64409 distinct; depth 21; 100 s
+ok grow: pass (want pass); 6571925 generated, 518966 distinct; depth 26; 176 s
+ok answer: violated (want violated); 4462 generated, 1191 distinct; depth 8; 2 s; fails: Invariant EndsOnReach, 8 states in the trace
+ok asis: violated (want violated); 930 generated, 347 distinct; depth 6; 1 s; fails: Invariant ClientServed, 6 states in the trace
+ok asis-old: violated (want violated); 16 generated, 8 distinct; depth 4; 1 s; fails: Invariant EndsOnReach, 4 states in the trace
+ok asis-ask: violated (want violated); 16 generated, 8 distinct; depth 4; 0 s; fails: Invariant EndsOnReach, 4 states in the trace
+ok asis-grow: violated (want violated); 72 generated, 29 distinct; depth 6; 1 s; fails: Invariant EndsOnReach, 6 states in the trace
+ok asis-window: violated (want violated); 5841 generated, 1711 distinct; depth 10; 2 s; fails: Invariant WindowShut, 10 states in the trace
+ok push: violated (want violated); 14804 generated, 2870 distinct; depth 8; 3 s; fails: Invariant ClientServed, 8 states in the trace
+ok tell: violated (want violated); 3920 generated, 1084 distinct; depth 8; 2 s; fails: Invariant EndsOnReach, 8 states in the trace
+ok reach-recover: violated (want violated); 2 generated, 2 distinct; depth 2; 0 s; fails: Invariant NotRecovered, 2 states in the trace
+ok reach-window: violated (want violated); 1825 generated, 543 distinct; depth 6; 1 s; fails: Invariant NotWindow, 6 states in the trace
+ok reach-new: violated (want violated); 4596 generated, 1201 distinct; depth 7; 2 s; fails: Invariant NotNewWrite, 7 states in the trace
+ok reach-log: violated (want violated); 12 generated, 9 distinct; depth 3; 0 s; fails: Invariant NotByLog, 3 states in the trace
+ok reach-member: violated (want violated); 34 generated, 16 distinct; depth 4; 1 s; fails: Invariant NotByMember, 4 states in the trace
+ok reach-home: violated (want violated); 128 generated, 56 distinct; depth 4; 1 s; fails: Invariant NotByHome, 4 states in the trace
+ok reach-client: violated (want violated); 93 generated, 43 distinct; depth 4; 1 s; fails: Invariant NotByClient, 4 states in the trace
+ok reach-frame: violated (want violated); 294 generated, 100 distinct; depth 6; 1 s; fails: Invariant NotByFrame, 6 states in the trace
+ok reach-reply: violated (want violated); 120 generated, 52 distinct; depth 4; 1 s; fails: Invariant NotByReply, 4 states in the trace
+ok reach-refused: violated (want violated); 68776 generated, 10052 distinct; depth 9; 3 s; fails: Invariant NotRefused, 9 states in the trace
+ok big: pass (want pass); 54317588 generated, 3960843 distinct; depth 30; 1310 s
