@@ -50,7 +50,7 @@ use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
 
 use crate::clock;
-use crate::journal::{Buffer, Said, Stop};
+use crate::journal::{Buffer, Mark, Said, Stop};
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
@@ -305,8 +305,16 @@ pub struct Kit {
     pub bell: Bell,
     /// What the loop counts.
     pub stats: Arc<Stats>,
-    /// The durable mark at the start: boot's last chain number.
+    /// This thread's number to the journal: 0 for the one Node under `one`.
+    /// A mark of another thread is not this thread's.
+    pub thread: u64,
+    /// The thread's own durable mark at the start: 0 under `group`, whose
+    /// own numbers start over each life, and under `one` boot's last chain
+    /// number.
     pub mark: u64,
+    /// The stream's durable mark at the start, a chain number: boot's last.
+    /// The reader reads to it, whatever the thread's own mark is.
+    pub chain: u64,
     /// The dials.
     pub dials: Loop,
     /// What a wake calls, if anything: the main thread's (SHELL 2.8, "As
@@ -343,6 +351,19 @@ fn panic_text(p: &(dyn Any + Send)) -> String {
         .map(|s| (*s).to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic with no text".into())
+}
+
+/// A mark the journal gave, taken by thread `me`: its own number of its last
+/// row flushed, when the mark is its own, and the stream's mark `chain`
+/// raised to the mark's. A mark of another thread is none of its business:
+/// its own number means nothing here, nor does it move this thread's reads
+/// (HT2's review fix 2).
+fn take_mark(me: u64, m: &Mark, chain: &mut u64) -> Option<u64> {
+    if m.thread != me {
+        return None;
+    }
+    *chain = (*chain).max(m.chain);
+    Some(m.own)
 }
 
 /// The loop's own state beside the kit.
@@ -441,14 +462,14 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
             return;
         }
     };
-    let mark = k.mark;
+    let (mark, chain) = (k.mark, k.chain);
     let marks = k.split.clone().map(|times| Marks { times, ring: [(0, 0, Input::Tick); RING], next: 0, park: (0, 0) });
     let mut r = Run {
         node,
         k,
         out: NodeOut::default(),
         mark,
-        chain: mark,
+        chain,
         held: VecDeque::new(),
         taken: 0,
         tick_at: 0,
@@ -516,7 +537,9 @@ impl Run {
             any = true;
             match s {
                 Said::Mark(m) => {
-                    self.durable(m.own, m.chain);
+                    if let Some(own) = take_mark(self.k.thread, &m, &mut self.chain) {
+                        self.durable(own);
+                    }
                 }
                 Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
                 Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Refused(Refused::dir_condemned(why))),
@@ -554,21 +577,21 @@ impl Run {
         if self.k.early && self.planted > self.mark {
             // The plant: rows are called durable as they go out.
             let m = self.planted;
-            self.durable(m, m);
+            self.chain = self.chain.max(m);
+            self.durable(m);
             any = true;
         }
         any
     }
 
-    /// A durable mark, `m` this thread's own number and `chain` the
-    /// stream's: Node hears its own, and the restores it covers go to the
-    /// reader, which reads to the stream's.
-    fn durable(&mut self, m: u64, chain: u64) {
+    /// A durable mark, `m` this thread's own number: Node hears it, and the
+    /// restores it covers go to the reader, which reads to the stream's
+    /// mark (`self.chain`, which [`take_mark`] raised).
+    fn durable(&mut self, m: u64) {
         if m <= self.mark {
             return;
         }
         self.mark = m;
-        self.chain = self.chain.max(chain);
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
         while self.held.front().is_some_and(|r| r.last <= self.mark) {
@@ -863,7 +886,7 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |= self.k.journal.try_send(Buffer { thread: 0, rows, flush: self.out.flush }).is_err();
+            gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush }).is_err();
         }
         for (link, bytes) in self.out.frames.drain(..) {
             gone |= self.k.links.try_send(Out::Frame { link, frame: Outgoing::whole(bytes) }).is_err();
@@ -886,7 +909,7 @@ impl Run {
             } else {
                 // H3's rule: rows that asked no flush get their mark by an
                 // empty buffer that asks one.
-                let b = Buffer { thread: 0, rows: Vec::new(), flush: true };
+                let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
                 self.held.push_back(r);
@@ -1064,5 +1087,30 @@ impl Run {
             }
             (self.k.halt)(h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// HT2's review fix 2: a thread takes the marks that name it and no
+    /// other's, and its own number and the stream's move apart: the reader's
+    /// mark, `chain`, starts at boot's last and rises with each mark.
+    /// Red when a mark of another thread is taken, and when the stream's
+    /// mark is read from the thread's own number.
+    #[test]
+    fn a_thread_takes_its_own_marks_and_keeps_the_stream_s_apart() {
+        // Thread 2 of a life that booted over 40 rows: own mark 0, chain 40.
+        let mut chain = 40;
+        let other = Mark { thread: 1, own: 9, chain: 55 };
+        assert_eq!(take_mark(2, &other, &mut chain), None, "another thread's mark is not this one's");
+        assert_eq!(chain, 40, "nor does it move this thread's reads");
+        let mine = Mark { thread: 2, own: 3, chain: 52 };
+        assert_eq!(take_mark(2, &mine, &mut chain), Some(3), "its own number");
+        assert_eq!(chain, 52, "the stream's mark, a chain number");
+        let late = Mark { thread: 2, own: 4, chain: 50 };
+        assert_eq!(take_mark(2, &late, &mut chain), Some(4));
+        assert_eq!(chain, 52, "the stream's mark never falls");
     }
 }

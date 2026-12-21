@@ -221,7 +221,10 @@ impl JournalReader {
                 "io: a restore to chain {} past the durable mark {mark} is the caller's fault (spec/SHELL.md 2.5)",
                 r.last
             );
-            top = top.max(if r.group.is_some() { mark } else { r.last });
+            // A group's restore reads every row of the life before, whatever
+            // the mark it is given (a thread's own mark may not have moved in
+            // this life), and then to the stream's mark for this life's own.
+            top = top.max(if r.group.is_some() { mark.max(self.next - 1) } else { r.last });
             wants.push(Want { r, rows: Vec::new(), count: 0, to: None });
         }
         let first = self.spans.first().map_or(self.next, |s| s.first);

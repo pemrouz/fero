@@ -659,6 +659,46 @@ fn a_resource_s_two_restores_read_the_journal_once() {
     j.stop();
 }
 
+/// A group's restore to its own row 0, given a mark below the life's first
+/// chain number (a thread whose own mark has not moved in this life) reads
+/// the group's rows of the life before all the same (HT2's review fix 2):
+/// it never reads less than to the chain number before this life's first.
+/// Red when the pass reads only to the mark: no row of the group, one empty
+/// piece, and `Ok`.
+#[test]
+fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
+    let mut m = Machine::new();
+    let before = {
+        let (_d, o) = m.life().unwrap();
+        let b = booted(&o).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let mut r = Rows::from(b.start.next);
+        let mut rows = Vec::new();
+        for k in 0..9 {
+            let part = r.entries([D0, GC, D1][k % 3], 2, 60);
+            send(&j, part.clone(), true).unwrap();
+            rows.extend(part);
+        }
+        mark(&j, rows.last().unwrap().chain).unwrap();
+        j.stop();
+        rows
+    };
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let next = b.start.next;
+    let Opened { life, retired } = o;
+    let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let want: Vec<Row> = before.iter().filter(|row| row.group == D0).cloned().collect();
+    assert!(want.len() >= 6, "{} boot rows of the group", want.len());
+    let r = Restore { resource: D0.resource, last: 0, group: Some(0) };
+    for mark in [0, next / 2, next - 1, next + 5] {
+        let pieces = reader.restore(&r, mark).unwrap_or_else(|e| panic!("mark {mark}: {e}"));
+        assert_eq!(pieces.last().map(|p| p.last), Some(next - 1), "mark {mark}: to the chain before this life's first");
+        let got: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
+        assert_eq!(got, want, "mark {mark}: the group's boot rows");
+    }
+}
+
 // Row 13 with Node (spec/SHELL.md 2.15, as built at HT2).
 
 /// The journal and the marks it gave, a thread each, shared by the
