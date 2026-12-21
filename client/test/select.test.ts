@@ -987,8 +987,13 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
     return e
   }
   const getter = Object.defineProperty({}, 'version', { get: () => true, enumerable: true })
+  // Not a plain object, or a version hidden: each looks like { version: true } and is not it (AV's review).
+  const inherits = Object.create({ fresh: true }, { version: { value: true, enumerable: true } })
+  const hidden = Object.defineProperty({}, 'version', { value: true })
+  const made = new (class Opts { version = true })()
   const odd = [[{ fresh: true }], [{ when: 'x' }], [{ version: false }], [{}], [{ version: true, fresh: true }], [{ version: 1 }],
-    [{ version: true }, 2], [{ version: 'true' }], [getter], [{ version: true, [Symbol('s')]: 1 }], [[true]], [true]]
+    [{ version: true }, 2], [{ version: 'true' }], [getter], [{ version: true, [Symbol('s')]: 1 }], [[true]], [true],
+    [inherits], [hidden], [made]]
   for (const args of odd) {
     const e = await fails(f.data[K].get(...args))
     assert.equal(e.code, 'bad-arg', String(args))
@@ -1003,6 +1008,8 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
   assert.equal(s.subs.length, subs, 'no SUB')
   assert.equal(s.drains.length, drains, 'nothing sent')
   assert.deepEqual(await f.data[K].get(undefined), { n: 1 }, 'undefined is no argument, as before')
+  const bare = Object.assign(Object.create(null), { version: true })
+  assert.equal((await f.data[K].get(bare)).version, versionText(0, 1), 'a plain object with no prototype is { version: true }')
   assert.deepEqual(await f.data.get(), { [K]: { n: 1 } })
 })
 

@@ -21,13 +21,19 @@ import { type FeroError, refused } from './error.ts'
 /** What a `get()` asks: its value alone, or its value with the row's version. */
 export interface GetOpts { readonly version: boolean }
 
-/** Whether `o` is `{ version: true }`: a plain object whose one own key is `version`, its value `true`. */
+/**
+ * Whether `o` is `{ version: true }`: a plain object (its prototype `Object.prototype`, or none)
+ * whose one own key is `version`, an enumerable data property whose value is `true`. So an object
+ * that inherits another option, a class's instance and a hidden `version` are not it.
+ */
 const versionOnly = (o: unknown): boolean => {
-  if (o === null || typeof o !== 'object' || Array.isArray(o)) return false
+  if (o === null || typeof o !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(o)
+  if (proto !== Object.prototype && proto !== null) return false
   const keys = Reflect.ownKeys(o)
   if (keys.length !== 1 || keys[0] !== 'version') return false
   const d = Object.getOwnPropertyDescriptor(o, 'version')
-  return d !== undefined && 'value' in d && d.value === true
+  return d !== undefined && 'value' in d && d.value === true && d.enumerable === true
 }
 
 /**
