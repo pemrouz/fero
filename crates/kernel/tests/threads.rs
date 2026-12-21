@@ -94,6 +94,7 @@ const NONE: u8 = 255;
 const CALL: u8 = 2;
 const LEADERSHIP: u8 = 3;
 const NOTICES: u8 = 7;
+const AGAIN: u8 = 8;
 const OPENED: u8 = 10;
 const FRESH: u8 = 12;
 const MORE: u8 = 13;
@@ -708,6 +709,69 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
         } else {
             assert_eq!(found, [None, want], "thread 2 reads group 1's number alone");
         }
+    }
+    // The numbers every other way out gives are the same 2p + g numbers
+    // (HT1's review fixes, pick 8): form 1 by key, form 3's pass, and kind
+    // 8 after listening went off and on.
+    for (t, g, told) in [(&mut a, 0u16, &na), (&mut b, 1, &nb)] {
+        let p = part(g);
+        let told: Vec<u64> = told.iter().map(|x| x.1).collect();
+        // Form 1: the last row by its key.
+        let mut ops = Vec::new();
+        wire::num::put_varint(&mut ops, 1);
+        wire::change::put_steps(&mut ops, &[Step::Text(&p), Step::Text(&format!("r{n}"))]);
+        let mut buf = vec![0; 1 << 12];
+        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 1, operands: &ops, buf: &mut buf }));
+        let mut r = wire::Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);
+        assert_eq!(r.u8().unwrap(), 1, "the row is there");
+        assert_eq!(r.varint().unwrap(), *told.last().unwrap(), "form 1 gives group {g}'s number");
+        // Form 3: a pass over the group's partition, place by place.
+        let mut passed = Vec::new();
+        let mut from = 0;
+        loop {
+            let mut ops = Vec::new();
+            wire::num::put_varint(&mut ops, from);
+            ops.push(1);
+            wire::change::put_steps(&mut ops, &[Step::Text(&p)]);
+            let mut buf = vec![0; 1 << 16];
+            t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 3, operands: &ops, buf: &mut buf }));
+            let mut r = wire::Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);
+            while r.u8().unwrap() == 1 {
+                r.steps().unwrap();
+                passed.push(r.varint().unwrap());
+                r.position().unwrap();
+                r.skip_value().unwrap();
+            }
+            from = r.varint().unwrap();
+            if from == 0 {
+                break;
+            }
+        }
+        passed.sort_unstable();
+        let mut want = told.clone();
+        want.sort_unstable();
+        assert_eq!(passed, want, "form 3 gives group {g}'s numbers");
+        // Kind 8: listening off and on, three rows written again.
+        let listen = |t: &mut T, on: bool| {
+            t.step(NodeIn::Line(LineCall::Listen { resource: ORDERS_NO, on, fields: &[0] }));
+        };
+        listen(t, true);
+        t.gather();
+        listen(t, false);
+        listen(t, true);
+        let stream = 5 + u64::from(g);
+        let mut m = Vec::new();
+        for i in 1..=3 {
+            m.extend_from_slice(&write(n + i, ORDERS, &[&p, &format!("r{i}")], stream, n + i));
+        }
+        t.send(LINK, &m);
+        t.commit(ORDERS, g);
+        assert_eq!(t.said().len(), 3);
+        let (items, cuts) = t.gather();
+        assert_eq!(kinds(&items), [AGAIN], "one kind 8 in place of the notices");
+        let again: Vec<u64> =
+            cuts.iter().map(|&c| wire::Reader::new(&items[usize::try_from(c).unwrap()..]).varint().unwrap()).collect();
+        assert_eq!(again, told[..3], "kind 8 gives group {g}'s numbers");
     }
     a.done();
     b.done();

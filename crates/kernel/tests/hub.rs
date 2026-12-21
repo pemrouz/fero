@@ -126,6 +126,42 @@ fn row_12_the_merge_lays_every_kind_out_in_pick_16_s_order_both_groups_side_by_s
     assert_eq!(calls.get(&(0, 7)), Some(&(1, 1)));
 }
 
+/// HT1's review fixes, pick 8: two resources, each with both groups, and
+/// the front, given in no order: within each kind the parts go by
+/// resource number, then group, the front first.
+#[test]
+fn row_12_the_merge_orders_two_resources_parts_by_number_then_group() {
+    let lead = |name: &[u8]| item(3, name);
+    let parts_of = |n: u64, g: u16| -> Vec<u8> {
+        let name = format!("lead-{n}-{g}");
+        [lead(name.as_bytes()), item(9, format!("answer-{n}-{g}").as_bytes())].concat()
+    };
+    let (a, b, c, d) = (parts_of(2, 1), parts_of(1, 1), parts_of(2, 0), parts_of(1, 0));
+    let f = item(9, b"answer-f");
+    let mut parts = [
+        Gathered { thread: 4, from: Some((2, 1)), items: &a, cuts: &[] },
+        Gathered { thread: 2, from: Some((1, 1)), items: &b, cuts: &[] },
+        Gathered { thread: 0, from: None, items: &f, cuts: &[] },
+        Gathered { thread: 3, from: Some((2, 0)), items: &c, cuts: &[] },
+        Gathered { thread: 1, from: Some((1, 0)), items: &d, cuts: &[] },
+    ];
+    let mut list = List::default();
+    merge(&mut parts, &mut list, &mut Calls::new());
+    let got: Vec<String> = walk(&list.items).into_iter().map(|(_, b)| String::from_utf8(b).unwrap()).collect();
+    let want = [
+        "lead-1-0",
+        "lead-1-1",
+        "lead-2-0",
+        "lead-2-1",
+        "answer-f",
+        "answer-1-0",
+        "answer-1-1",
+        "answer-2-0",
+        "answer-2-1",
+    ];
+    assert_eq!(got, want, "by kind, then resource number, then group");
+}
+
 #[test]
 fn row_12_the_take_fills_the_room_with_kind_13_and_loses_nothing() {
     let (mut list, _) = merged_of(false);
@@ -257,9 +293,39 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(4));
     verb[16] = 2;
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(FRONT));
+    // A hint goes to the home thread, group 0's (HT1's review fixes, pick
+    // 8).
+    let h = hint(4, "orders");
+    assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(3), "a hint to the home thread");
     // A close takes the resource out of the table.
     r.close(1);
     assert_eq!(r.route(9, ASK, w0[1], &w0[6..]), Routed::To(FRONT));
+    assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(FRONT));
+}
+
+/// A hint `ASK` on ask `ask`, its check naming `name`.
+fn hint(ask: u64, name: &str) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Hint,
+        resource: [0; 16],
+        check: Some(Check { name, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 0,
+        floor: 0,
+        copy: 0,
+        call_id: 0,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 0,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    end_message(&mut out, at, 0).unwrap();
+    wire::ask::ask(out[1], &out[6..], &mut wire::Keys::new()).expect("a hint reads strictly");
+    out
 }
 
 #[test]
