@@ -102,9 +102,9 @@ A first reading was committed with `stand`, `vote` and `peerset` as the fix. Bef
 | `after2` | as `after`, two groups | the after-raise checks across two groups |
 | `full` | `start`, the alter in the run, one group; 1 and 2 stop twice, D once; one write | the whole story, small |
 | `deep` | as `full`, with three stops of 1 and 2 and two of D | D back on build 2 then rolled back after the raise, and a leader's stop after it; safety and `NoStuck` only |
-| `two` | `rolled`, no leader yet, two groups, the resource's raise alone; 1 and 2 stop once, D twice; one write | `split` with more stops and a write; safety and `NoStuck` only |
+| `two` | `rolled`, no leader yet, two groups, the resource's raise alone; D stops twice, the others never; one write | `split` with D's second stop and a write; safety and `NoStuck` only |
 
-The two-group bounds raise the resource's version alone (`Raise = {"rv"}`): with both raises the folds of six copies interleave past a few million states, and the fold version is a group's own, which the one-group bounds cover.
+The two-group bounds raise the resource's version alone (`Raise = {"rv"}`): with both raises the folds of six copies interleave past a few million states, and the fold version is a group's own, which the one-group bounds cover. `two` was first written with one stop of machines 1 and 2 as well; that run passed 6.8 million states in 21 minutes with its queue still growing, so it would not end inside the hour, and it was stopped and cut to the world above before any mutant run.
 
 **The variants** run beside them, each with the answer it must give: `asis-live` (`Count = "live"`, no fix, on `roll`'s world: violated), `asis-last` (`Count = "last"`, no fix, `roll` with D stopping twice: violated), `asis-old` (`now` with `peerset` only, on `after`: violated), `vote-only` (the voter's check in place of the others, on `lead`: violated), `no-stand` (no candidate's check, on `lead`: violated), `no-rtake` (the candidate's and the voter's checks, no take-up, on `split` with one write: violated), `asis-stale` (no `peerset`, on `alter`, with `NotStaleBack`: holds). The reach checks are in the table above; each runs `Spec` with no fairness.
 
