@@ -5434,3 +5434,50 @@ fn n_held_a_write_storm_on_a_stalled_link_ends_backpressure() {
     assert!(peak <= cap, "peak {peak} past the cap {cap}");
     t.done();
 }
+
+/// A walk stopped at the step's bound asks for a step at once (the client
+/// page's 2.10, "A picture across steps", pick 7 as amended at the review
+/// fixes): `walk_owed` holds after each step whose walk reached the bound
+/// while a picture is still held, and the shell then steps a `Tick`. Here
+/// nothing else comes: the network takes no byte, so each step is a
+/// `Tick`, and the picture, under the queue cap, is whole once the view
+/// lets go. A picture that waits for room asks for no step.
+#[test]
+fn n_held_a_walk_stopped_at_the_bound_asks_for_a_step() {
+    let mut t = T::dialed(DIALS);
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..1000), 1000, &mut n);
+    t.watch(4);
+    assert_eq!(t.node.pictures().0, 1, "the picture is held");
+    assert!(t.node.walk_owed(), "the walk stopped at the bound: {:?}", t.node.walked());
+    let mut ticks = 0;
+    while t.node.walk_owed() {
+        ticks += 1;
+        assert!(ticks < 100, "the walk never ended");
+        t.step(NodeIn::Tick { steady_ns: ticks * 1_000_000, wall_ms: 1_700_000_000_000 + ticks });
+    }
+    assert!(ticks > 1, "the picture went across steps: {ticks}");
+    assert_eq!(t.node.pictures().0, 0, "the walk is done");
+    let mut w = Watcher::default();
+    for f in &core::mem::take(&mut t.watched.as_mut().unwrap().1) {
+        w.read(f, &mut (0, 0));
+    }
+    assert_eq!(w.ends, [], "no END");
+    assert!(w.done(), "the last part came");
+    assert_eq!(w.state, t.rows0(), "the picture holds the group's rows");
+    t.done();
+
+    let mut t = T::dialed(Dials { queue_cap: 16 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    t.watch(4);
+    assert_eq!(t.node.pictures().0, 1, "the picture waits for room");
+    assert!(!t.node.walk_owed(), "a walk that waits for room asks for no step");
+    t.step(NodeIn::Tick { steady_ns: 1_000_000, wall_ms: 1_700_000_000_001 });
+    assert!(!t.node.walk_owed(), "nor after a tick");
+    t.done();
+}

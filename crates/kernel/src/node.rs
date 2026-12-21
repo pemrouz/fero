@@ -32,7 +32,7 @@ use crate::index::Key;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
-use crate::live::{Feed, FlowFault, Hold, Out};
+use crate::live::{Feed, FlowFault, Hold, Out, WALK_BYTES, WALK_PLACES};
 use crate::relay::Relays;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
@@ -1189,6 +1189,17 @@ impl Node {
     #[must_use]
     pub fn walked(&self) -> (u32, u64) {
         self.walked
+    }
+
+    /// Whether a held picture's walk stopped at the last step's bound and
+    /// goes on at the next step: the shell then steps at once, in place of
+    /// waiting for its next input (client/DESIGN.md 2.10, "A picture across
+    /// steps", pick 7 as amended at the review fixes). A walk that waits
+    /// for room asks for no step: the bytes on its link's way bring a
+    /// `Sent`. A view of Node's state, so no tape byte moves.
+    #[must_use]
+    pub fn walk_owed(&self) -> bool {
+        !self.holds.is_empty() && (self.walked.0 >= WALK_PLACES || self.walked.1 >= WALK_BYTES)
     }
 
     /// The faults `flow` gave in this life, in order. A view.

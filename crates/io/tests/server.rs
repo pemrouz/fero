@@ -1504,3 +1504,51 @@ fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }
+
+/// A picture's walk that stops at a step's bound goes on at once, not at
+/// the next input (client/DESIGN.md 2.10, "A picture across steps", pick 7
+/// as amended at the review fixes; SHELL 2.2's loop). The loop's tick is
+/// made 1 s, so on a quiet server of one the next input is a second away:
+/// a picture of about 1 MB, 16 times the bound of 64 KiB a step and in one
+/// part, came only after some 16 ticks on the code before. Now the loop
+/// steps a `Tick` at once after a step whose walk stopped at the bound, and
+/// both pictures are whole within 4 s.
+#[test]
+fn a_walk_stopped_at_the_bound_goes_on_at_once() {
+    use ::io::load::watch;
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.run = Loop { tick_ns: 1_000_000_000, ..Loop::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 20_000, leads), "this server leads both groups");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 64;
+    o.rows = 1000;
+    o.spread = true;
+    o.fill = true;
+    o.bytes = 1000;
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut l = Load::new(o);
+    let shown = l.shown();
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || l.run(1000, &st, true));
+    assert!(turn_until(&s, 30_000, |_| shown.filled.load(Ordering::Acquire)), "the fill ends");
+    assert!(turn_until(&s, 30_000, |_| writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+    // A quiet second, so the watch's frame finds no step under way.
+    let _ = turn_until(&s, 1_000, |_| false);
+    let o = watch::Opts { project: PROJECT.into(), host: hosts[0].clone(), resource: NAME.into(), links: 1, tls: None };
+    let start = Instant::now();
+    let (w, _threads) = watch::start(&o).unwrap();
+    let whole = turn_until(&s, 30_000, |_| w.pictured.load(Ordering::Acquire) == 1);
+    let took = start.elapsed();
+    assert!(whole, "both pictures came");
+    assert_eq!(w.rows.load(Ordering::Acquire), 1000, "every row in the pictures");
+    assert_eq!(w.ended.load(Ordering::Acquire), 0, "no END");
+    assert!(took < Duration::from_secs(4), "the pictures took {took:?}, a tick of 1 s each 64 KiB");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}

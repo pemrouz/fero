@@ -884,6 +884,12 @@ impl Run {
             }
         }
         self.owed |= self.out.wake;
+        // A held picture's walk stopped at the step's bound: a tick is due
+        // at once, so the walk goes on at this pass and not at the next
+        // input (client/DESIGN.md 2.10, pick 7 as amended; SHELL 2.2).
+        if self.node.walk_owed() {
+            self.tick_at = 0;
+        }
         if gone {
             self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
         }
