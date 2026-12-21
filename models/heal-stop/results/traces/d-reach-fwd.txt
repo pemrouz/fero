@@ -1,0 +1,80 @@
+Error: Invariant NotFwdAcross is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "new", at |-> 0, ld |-> 0, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+
+State 2: <Forward(1,2) line 131, col 3 to line 137, col 65 of module Drain>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "fw", at |-> 2, ld |-> 1, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+
+State 3: <TakeFwd(1) line 142, col 3 to line 147, col 65 of module Drain>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "rn", at |-> 2, ld |-> 1, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+
+State 4: <Commit(1) line 210, col 3 to line 214, col 65 of module Drain>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "bk", at |-> 2, ld |-> 1, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+
+State 5: <Back(1) line 216, col 3 to line 219, col 65 of module Drain>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "done", at |-> 2, ld |-> 1, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+
+State 6: <Begin({2}) line 267, col 3 to line 272, col 65 of module Drain>
+/\ lms = FALSE
+/\ cut = {}
+/\ sawD = <<{}, {}, {}>>
+/\ cl = << [st |-> "done", at |-> 2, ld |-> 1, why |-> ""],
+   [st |-> "new", at |-> 0, ld |-> 0, why |-> ""] >>
+/\ ph = <<"run", "drain", "run">>
+/\ ncut = 0
+/\ dd = <<FALSE, FALSE, FALSE>>
+/\ ldr = <<1>>
+/\ xfer = <<0>>
+/\ sawDd = <<{}, {}, {}>>
+

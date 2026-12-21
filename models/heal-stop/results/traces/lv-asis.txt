@@ -1,0 +1,184 @@
+Error: Action property ExitSafe is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"run", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ begun = FALSE
+
+State 2: <Begin line 406, col 3 to line 410, col 87 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 3: <GoAsk(1,2) line 256, col 3 to line 264, col 92 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 4: <Ping(1,2) line 414, col 3 to line 418, col 93 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 5: <Design line 497, col 6 to line 497, col 45 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {[g |-> 1, t |-> "ok", i |-> 2, s |-> 2, d |-> 1]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 6: <Design line 497, col 6 to line 497, col 45 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<2>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 7: <LeaveMs line 421, col 3 to line 424, col 93 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<2>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 8: <Cut({2, 3}) line 436, col 3 to line 441, col 81 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<2>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 9: <RemoveDead(1,2,3) line 189, col 3 to line 199, col 93 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run">>
+/\ ncut = 1
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<2>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 10: <Exit line 302, col 3 to line 307, col 72 of module Leave>
+/\ has = <<<<2, 2, 2>>>>
+/\ lms = TRUE
+/\ cut = {{2, 3}}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"out", "run", "run">>
+/\ ncut = 1
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<2>>
+/\ msgs = {}
+/\ gok = <<2>>
+/\ saw = <<{}, {1}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
