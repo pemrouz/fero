@@ -10,7 +10,9 @@
 //! leader, whose reading of it would then grow old for ever. Since H4b's
 //! review, a member link's first frame after `HELLO` is a `PING`, so a
 //! reading exists before the first write, and the pings keep only member
-//! links, each forgotten when it goes down.
+//! links, each forgotten when it goes down. Under `Threads::Group` that
+//! first `PING` is each thread's own, and after it the front alone pings,
+//! every `ping_ms` (spec/SHELL.md 2.15 item 3, "Pings"; HT3's pick 16).
 
 use alloc::collections::BTreeMap;
 

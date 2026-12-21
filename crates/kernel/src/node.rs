@@ -1292,13 +1292,17 @@ impl Node {
 
     /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
     /// wall clock: while a group is here, or always with
-    /// [`crate::Dials::ping_idle`].
+    /// [`crate::Dials::ping_idle`]. Under `Threads::Group` the front alone,
+    /// every `ping_ms` whatever else it sent, since no thread sees the
+    /// others' frames (spec/SHELL.md 2.15 item 3, "Pings").
     fn pings(&mut self, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
-        if !d.any() && !d.dials().ping_idle {
-            return;
-        }
-        let (ping_ms, most_ms) = (d.dials().ping_ms, d.dials().ping_most_ms);
+        let (ping_ms, most_ms) = match self.thread {
+            Some(crate::hub::FRONT) => (d.dials().ping_ms, d.dials().ping_ms),
+            Some(_) => return,
+            None if !d.any() && !d.dials().ping_idle => return,
+            None => (d.dials().ping_ms, d.dials().ping_most_ms),
+        };
         let mut due = Vec::new();
         for s in self.cluster.iter().filter(|s| s.id != self.member) {
             if let Some(link) = self.links.member(&s.id) {
