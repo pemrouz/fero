@@ -123,8 +123,8 @@ pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
     while Instant::now() < end {
         match j.said() {
             Some(Said::Mark(m)) => {
-                marks.push(m);
-                if m >= chain {
+                marks.push(m.chain);
+                if m.chain >= chain {
                     return (marks, None);
                 }
             }
@@ -154,7 +154,7 @@ pub fn stopped(j: &Journal) -> Result<(Vec<u64>, Stop), String> {
 
 /// Hands the journal one buffer.
 pub fn send(j: &Journal, rows: Vec<Row>, flush: bool) -> Result<(), String> {
-    j.send(Buffer { rows, flush }).map_err(|_| "the journal thread is gone".to_string())
+    j.send(Buffer { thread: 0, rows, flush }).map_err(|_| "the journal thread is gone".to_string())
 }
 
 /// A batch of `len` bytes (55 at least) of group `g`: SHAPES 5.3's head

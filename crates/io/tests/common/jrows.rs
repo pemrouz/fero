@@ -51,6 +51,7 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
         a_renamed_segment_survives_a_power_cut_before_the_next_spare,
     ),
     ("failed_flush_condemns_across_a_power_cut", failed_flush_condemns_across_a_power_cut),
+    ("two_threads_rows_take_chain_numbers_as_they_come", two_threads_rows_take_chain_numbers_as_they_come),
 ];
 
 /// The heavy rows: the power-cut sweep (SHELL 2.5, "H3's review fixes").
@@ -221,6 +222,72 @@ fn rounds_keep_buffers_in_order() -> Result<(), String> {
     let last = all.last().unwrap().chain;
     let marks = mark(&j, last)?;
     check!(marks.len() <= 4, "the queued buffers took more than three rounds: {marks:?}");
+    j.stop();
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
+}
+
+/// Every mark the journal gives until each thread of `want` has a mark at
+/// its own number there or past it, or it stops, or 3 s pass.
+fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark>, String> {
+    let mut marks: Vec<::io::journal::Mark> = Vec::new();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        if want.iter().all(|&(t, own)| marks.iter().any(|m| m.thread == t && m.own >= own)) {
+            return Ok(marks);
+        }
+        match j.said() {
+            Some(::io::journal::Said::Mark(m)) => marks.push(m),
+            Some(::io::journal::Said::Stop(s)) => return Err(format!("the journal stopped ({marks:?}): {s:?}")),
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    Err(format!("no marks reached {want:?}: {marks:?}"))
+}
+
+/// `.1`, its second site (spec/SHELL.md 2.15, as built at HT2, picks 2 and
+/// 3): two kernel threads, each numbering its own rows from 1. One
+/// thread's buffer, then the other's, then the first's again, all queued
+/// behind a flush: the journal gives their rows chain numbers in the order
+/// the buffers came, the next life reads them so, and each mark gives a
+/// thread the own number of its last row the stream's mark covers. Red
+/// with two threads' buffers given their chain numbers swapped, and with
+/// marks that give chain numbers for own ones.
+fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
+    use ::io::journal::Buffer;
+    let mut m = Machine::new();
+    let (d, _o, j, _) = first(&mut m)?;
+    let (mut t1, mut t2) = (Rows::from(1), Rows::from(1));
+    let to = |t: u64, rows: &[Row]| Buffer { thread: t, rows: rows.to_vec(), flush: true };
+    let send = |b: Buffer| j.send(b).map_err(|_| "the journal thread is gone".to_string());
+    let a0 = t1.entries(GA, 2, 100);
+    send(to(1, &a0))?;
+    let mut marks = own_marks(&j, &[(1, 2)])?;
+    let pause = d.pause(&[Op::SyncData], SEG);
+    let a1 = t1.entries(GA, 2, 100);
+    send(to(1, &a1))?;
+    check!(pause.arrived(), "the flush never came");
+    let b = t2.entries(GB, 3, 100);
+    let a2 = t1.entries(GA, 1, 100);
+    send(to(2, &b))?;
+    send(to(1, &a2))?;
+    pause.go();
+    marks.extend(own_marks(&j, &[(1, 5), (2, 3)])?);
+    // The stream: thread 1's four rows, thread 2's three, thread 1's last.
+    let came: Vec<(u64, Row)> = [(1, &a0), (1, &a1), (2, &b), (1, &a2)]
+        .iter()
+        .flat_map(|(t, rows)| rows.iter().map(move |r| (*t, r.clone())))
+        .collect();
+    let all: Vec<Row> = (1..).zip(&came).map(|(chain, (_, r))| Row { chain, ..r.clone() }).collect();
+    for mk in &marks {
+        let own = came.iter().take(usize::try_from(mk.chain).unwrap_or(0)).filter(|c| c.0 == mk.thread).count();
+        check!(
+            mk.own == u64::try_from(own).unwrap_or(0),
+            "a mark {mk:?} does not give thread {} the own number of its last row under chain {}",
+            mk.thread,
+            mk.chain
+        );
+    }
     j.stop();
     let (_d2, o2) = m.life()?;
     reads_as(&o2, &all)
@@ -938,7 +1005,7 @@ fn landed(j: &Journal, d: &FaultDisk, folder: &std::path::Path, chain: u64, mark
     while Instant::now() < end {
         loop {
             match j.said() {
-                Some(::io::journal::Said::Mark(m)) => marks.push(m),
+                Some(::io::journal::Said::Mark(m)) => marks.push(m.chain),
                 Some(::io::journal::Said::Stop(_)) => return false,
                 None => break,
             }
@@ -990,7 +1057,7 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
         let flush = k % 3 != 1;
         let last = buffer.last().map_or(0, |r| r.chain);
         rows.extend(buffer.iter().cloned());
-        if j.send(::io::journal::Buffer { rows: buffer, flush }).is_err() {
+        if j.send(::io::journal::Buffer { thread: 0, rows: buffer, flush }).is_err() {
             break;
         }
         let ok = if flush {

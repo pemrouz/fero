@@ -350,8 +350,12 @@ struct Run {
     node: Node,
     k: Kit,
     out: NodeOut,
-    /// The durable mark.
+    /// The durable mark, as this thread's own number of its last row a
+    /// flush covers (under `one`, a chain number).
     mark: u64,
+    /// The stream's durable mark, a chain number: the reader reads to it
+    /// (spec/SHELL.md 2.15, as built at HT2, pick 3).
+    chain: u64,
     /// Restores waiting for the mark to reach their last.
     held: VecDeque<Restore>,
     /// Items taken from every queue in.
@@ -444,6 +448,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         k,
         out: NodeOut::default(),
         mark,
+        chain: mark,
         held: VecDeque::new(),
         taken: 0,
         tick_at: 0,
@@ -511,7 +516,7 @@ impl Run {
             any = true;
             match s {
                 Said::Mark(m) => {
-                    self.durable(m);
+                    self.durable(m.own, m.chain);
                 }
                 Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
                 Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Refused(Refused::dir_condemned(why))),
@@ -549,24 +554,27 @@ impl Run {
         if self.k.early && self.planted > self.mark {
             // The plant: rows are called durable as they go out.
             let m = self.planted;
-            self.durable(m);
+            self.durable(m, m);
             any = true;
         }
         any
     }
 
-    /// A durable mark: Node hears it, and the restores it covers go to the
-    /// reader.
-    fn durable(&mut self, m: u64) {
+    /// A durable mark, `m` this thread's own number and `chain` the
+    /// stream's: Node hears its own, and the restores it covers go to the
+    /// reader, which reads to the stream's.
+    fn durable(&mut self, m: u64, chain: u64) {
         if m <= self.mark {
             return;
         }
         self.mark = m;
+        self.chain = self.chain.max(chain);
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
         while self.held.front().is_some_and(|r| r.last <= self.mark) {
             if let Some(r) = self.held.pop_front() {
-                self.ask_reader(ReadAsk::Restore(r, m));
+                let chain = self.chain;
+                self.ask_reader(ReadAsk::Restore(r, chain));
             }
         }
     }
@@ -855,7 +863,7 @@ impl Run {
                     self.planted = self.planted.max(last.chain);
                 }
             }
-            gone |= self.k.journal.try_send(Buffer { rows, flush: self.out.flush }).is_err();
+            gone |= self.k.journal.try_send(Buffer { thread: 0, rows, flush: self.out.flush }).is_err();
         }
         for (link, bytes) in self.out.frames.drain(..) {
             gone |= self.k.links.try_send(Out::Frame { link, frame: Outgoing::whole(bytes) }).is_err();
@@ -866,19 +874,20 @@ impl Run {
         let backs = std::mem::take(&mut self.out.backs);
         for b in backs {
             self.k.stats.backs.fetch_add(1, Ordering::Relaxed);
-            let mark = self.mark;
-            self.ask_reader(ReadAsk::Back(b, mark));
+            let chain = self.chain;
+            self.ask_reader(ReadAsk::Back(b, chain));
         }
         let restores = std::mem::take(&mut self.out.restores);
         for r in restores {
             self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
             if r.last <= self.mark {
-                let mark = self.mark;
-                self.ask_reader(ReadAsk::Restore(r, mark));
+                let chain = self.chain;
+                self.ask_reader(ReadAsk::Restore(r, chain));
             } else {
                 // H3's rule: rows that asked no flush get their mark by an
                 // empty buffer that asks one.
-                gone |= self.k.journal.try_send(Buffer { rows: Vec::new(), flush: true }).is_err();
+                let b = Buffer { thread: 0, rows: Vec::new(), flush: true };
+                gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
                 self.held.push_back(r);
             }

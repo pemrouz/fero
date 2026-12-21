@@ -302,7 +302,7 @@ fn rows_that_asked_no_flush_get_their_mark() {
     run.heard(TO_PEER, &append(2, 2, 0));
     let last = run.handed.last().unwrap().chain;
     assert!(run.mark < last, "the commit's hard state asked a flush");
-    run.journal.send(Buffer { rows: Vec::new(), flush: true }).unwrap();
+    run.journal.send(Buffer { thread: 0, rows: Vec::new(), flush: true }).unwrap();
     assert!(mark(&run.journal, last).is_ok());
 }
 
@@ -553,5 +553,108 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
         other => panic!("a read-back of entries not held answered {other:?}"),
     }
     t.stop();
+    j.stop();
+}
+
+/// A resource's two groups, as two kernel threads hold them under `group`.
+const D0: Group = Group { resource: [0xd; 16], group: 0 };
+const D1: Group = Group { resource: [0xd; 16], group: 1 };
+
+/// Row 13's reader half (spec/SHELL.md 2.15, as built at HT2, picks 4 to
+/// 6): a life before holds both groups' rows and another resource's; in
+/// this life three kernel threads, one a group, each number their rows
+/// from 1, the journal giving chain numbers as their buffers come, across
+/// segments. The two restores one open asks, each by its thread's own last
+/// row and its group, and a third by own row 0, read the journal in one
+/// pass, each segment once: each is given the rows of its group alone, the
+/// life before's and this life's to its thread's own last, in pieces that
+/// tile the chain numbers from the journal's first to that row. Red with a
+/// pass a restore, and with own numbers read as chain numbers.
+#[test]
+fn a_resource_s_two_restores_read_the_journal_once() {
+    use ::io::journal::{Buffer, Said};
+    let mut m = Machine::new();
+    let before = {
+        let (_d, o) = m.life().unwrap();
+        let b = booted(&o).unwrap();
+        let j = Journal::start(o.life.files(), o.life.look().unwrap(), b.start.clone(), TINY).unwrap();
+        let mut r = Rows::from(b.start.next);
+        let mut rows = Vec::new();
+        for k in 0..9 {
+            let part = r.entries([D0, GC, D1][k % 3], 2, 60);
+            send(&j, part.clone(), true).unwrap();
+            rows.extend(part);
+        }
+        mark(&j, rows.last().unwrap().chain).unwrap();
+        j.stop();
+        rows
+    };
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let next = b.start.next;
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    // Threads 1, 2 and 3 hold D0, GC and D1; each numbers its rows from 1.
+    let mut own = [Rows::from(1), Rows::from(1), Rows::from(1)];
+    let mut came: Vec<(u64, Row)> = Vec::new();
+    for k in 0..15usize {
+        let t = k % 3;
+        let part = own[t].entries([D0, GC, D1][t], 1 + k % 2, 60);
+        came.extend(part.iter().map(|r| (u64::try_from(t).unwrap() + 1, r.clone())));
+        j.send(Buffer { thread: u64::try_from(t).unwrap() + 1, rows: part, flush: true }).unwrap();
+    }
+    let lasts = [own[0].next - 1, own[1].next - 1, own[2].next - 1];
+    let mut stream = 0;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while stream < next - 1 + u64::try_from(came.len()).unwrap() && std::time::Instant::now() < end {
+        match j.said() {
+            Some(Said::Mark(mk)) => stream = stream.max(mk.chain),
+            Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+            None => std::thread::sleep(std::time::Duration::from_millis(1)),
+        }
+    }
+    let all: Vec<Row> = (next..).zip(&came).map(|(chain, (_, r))| Row { chain, ..r.clone() }).collect();
+    assert_eq!(stream, all.last().unwrap().chain, "every row marked");
+    let segments = firsts(&m.path("retired-1"), 1).len() + firsts(life.folder(), 2).len();
+    assert!(segments >= 4, "{segments} segments");
+
+    // Thread 1 asks to its own row 4, thread 3 to its last, and a thread of
+    // D1 that wrote nothing in this life to own row 0.
+    let asks = [
+        (Restore { resource: D0.resource, last: 4, group: Some(0) }, stream),
+        (Restore { resource: D1.resource, last: lasts[2], group: Some(1) }, stream),
+        (Restore { resource: D1.resource, last: 0, group: Some(1) }, stream),
+    ];
+    let answers = reader.restores(&asks);
+    let one = reader.passed();
+    assert!(one <= u64::try_from(segments).unwrap(), "one pass read {one} of {segments} segments");
+    for ((r, _), a) in asks.iter().zip(answers) {
+        let pieces = a.unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        let g = Group { resource: r.resource, group: r.group.unwrap() };
+        let thread = if g == D0 { 1 } else { 3 };
+        // The group's rows of the life before, then this life's thread's
+        // rows to its own row `last`.
+        let mut want: Vec<Row> = before.iter().filter(|row| row.group == g).cloned().collect();
+        let mine: Vec<&Row> = all.iter().zip(&came).filter(|(_, c)| c.0 == thread).map(|(row, _)| row).collect();
+        want.extend(mine.iter().take(usize::try_from(r.last).unwrap()).map(|row| (*row).clone()));
+        let to = if r.last == 0 { next - 1 } else { mine[usize::try_from(r.last).unwrap() - 1].chain };
+        let mut at = 1;
+        for (k, p) in pieces.iter().enumerate() {
+            assert_eq!(p.first, at, "{r:?}: piece {k} starts where the last ended");
+            assert!(p.first <= p.last && p.rows.iter().all(|row| (p.first..=p.last).contains(&row.chain)));
+            assert_eq!(p.end, k + 1 == pieces.len());
+            at = p.last + 1;
+        }
+        assert_eq!(pieces.last().unwrap().last, to, "{r:?}: the last piece ends at its own last row's chain number");
+        let got: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
+        assert_eq!(got, want, "{r:?}: its group's rows alone");
+    }
+    // The same restores asked one at a time read more.
+    for a in &asks {
+        let _ = reader.restores(core::slice::from_ref(a));
+    }
+    let apart = reader.passed() - one;
+    assert!(apart > one, "apart {apart} against one pass {one}");
     j.stop();
 }
