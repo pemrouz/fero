@@ -252,7 +252,8 @@ Built in step B5.
      (`judge::LEFT_OUT`, 255, never sent): a count of items not 1, a bit 6
      that does not match the stream's bit 63, which is wrong in any slice
      (a deriver's marked write is judged since stage M's M2: below), a
-     guard past `version`, an insert
+     guard past `version` (but, since AV, a whole row's `absent` and
+     `present`; on a field they stay left out), an insert
      or an order step, a write that would nest past 60, whatever the path
      names; then, since SR2b, a step `__proto__` is refused `bad-key`
      (`shape-rule.2`); then a name every JavaScript value inherits but
@@ -275,7 +276,10 @@ Built in step B5.
      Then a field write to a row not there at the log end is refused
      `absent-row` (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
-     (`judged-writes.1`); a failed one is refused `conflict` with the
+     (`judged-writes.1`); since AV (spec/SURFACE.md 5.5) a whole row's
+     `absent` and `present` against the row's presence at the log end
+     (the applied row and every record judged on it, sealed or not),
+     under the same id; a failed one is refused `conflict` with the
      version the row holds;
   5. a remove of nothing writes a record with no change, answered with the
      row's version (`judged-writes.4`);

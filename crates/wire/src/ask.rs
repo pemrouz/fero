@@ -17,7 +17,10 @@
 //! The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value;
 //! 3 `absent`; 4 `present`; 5 `lock`, the lock's name as `text`, then its
 //! token as a position; 6 `expired`, no operand. All six are read, so the
-//! judge can refuse the five past `version` by name until slice 4. A kind
+//! judge can refuse by name the ones it does not take: since slice 4's
+//! step AV it takes `absent` and `present` on a whole row; the other
+//! guards past `version`, and those two on a field, wait for slice 4's
+//! later steps. A kind
 //! of 7 or more is refused here ([`Refused::BadGuard`]): a guard the leader
 //! does not know is a frame that does not decode (`links.3`), never a write
 //! taken unguarded.
@@ -75,13 +78,15 @@ const GUARD_EXPIRED: u8 = 6;
 pub enum Guard<'a> {
     /// 0: no guard.
     None,
-    /// 1: the row's version is this one; (0, 0) for a row not there.
+    /// 1: the row's version is this one; (0, 0) for a row never written.
+    /// A removed row is not there, but its version is its remove's, not
+    /// (0, 0) (`judged-writes.4`): `Absent` is the guard for "not there".
     Version(Version),
     /// 2: the value at the key is these bytes. Slice 4.
     Equals(&'a [u8]),
-    /// 3: the key holds nothing. Slice 4.
+    /// 3: the key holds nothing. Slice 4; judged on a whole row since AV.
     Absent,
-    /// 4: the key holds something. Slice 4.
+    /// 4: the key holds something. Slice 4; judged on a whole row since AV.
     Present,
     /// 5: the write is under this lock, at this token. Slice 4.
     Lock(&'a str, Version),
