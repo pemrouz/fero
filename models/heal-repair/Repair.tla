@@ -104,7 +104,10 @@ HasLeader == \E l \in M : lead[l] /\ up[l]
 UpToDate(c, q) ==
   \/ LastTerm(c) > LastTerm(q)
   \/ LastTerm(c) = LastTerm(q) /\ Len(log[c]) >= Len(log[q])
-NewTerm(Q) == 1 + Max({term[q] : q \in Q})
+\* Every voter that is up hears a candidate's ask and takes its term,
+\* whether it votes or not (Raft), and writes it in a row.
+Hears == {q \in cfg : up[q]}
+NewTerm == 1 + Max({term[q] : q \in Hears})
 PendAt(i, k) == {p \in pend[i] : p[1] = k}
 \* What i reads at index k: a repaired batch it kept and has not flushed
 \* yet, else its own entry; ok is FALSE when it holds no good bytes there.
@@ -220,10 +223,10 @@ Elect(c, Q) ==
   /\ uns[c] = 0                                                 \* @rule line:end-nostand
   /\ \A q \in Q \ {c} : mark[q] = {}                            \* @rule par-repair.1
   /\ \A q \in Q \ {c} : uns[q] = 0                              \* @rule line:end-novote
-  /\ term' = [i \in M |-> IF i \in Q THEN NewTerm(Q) ELSE term[i]]               \* env
+  /\ term' = [i \in M |-> IF i \in Hears THEN NewTerm ELSE term[i]]              \* env
   /\ lead' = [i \in M |-> i = c]                                \* env
-  /\ log' = [log EXCEPT ![c] = Append(@, [t |-> NewTerm(Q), v |-> 0])]           \* env
-  /\ after' = [i \in M |-> IF i = c THEN FALSE ELSE IF i \in Q THEN TRUE ELSE after[i]]   \* env
+  /\ log' = [log EXCEPT ![c] = Append(@, [t |-> NewTerm, v |-> 0])]              \* env
+  /\ after' = [i \in M |-> IF i = c THEN FALSE ELSE IF i \in Hears THEN TRUE ELSE after[i]]   \* env
   /\ UNCHANGED <<netv, cmt, diskv, parv, cfgv, ghostv>>
 
 \* Raft's append, in one step: leader l sends follower f what it lacks. f
@@ -351,7 +354,7 @@ StepDown(l) ==
 
 \* io flushes a repaired batch: it is on disk, a row after the copy's last
 \* entry row (one journal a process). Where boot then reads it in place of
-\* the bad row is the page's to say (README, finding F4).
+\* the bad row is the page's to say (README, finding F6).
 Flush(f, p) ==
   /\ up[f]
   /\ p \in pend[f]
