@@ -15,7 +15,9 @@
 (* are counted able. Each copy folds each committed entry under the fold   *)
 (* version in force at its index, and stops before one it cannot run. A    *)
 (* leader judges a write only if it can run the fold version at its log    *)
-(* end and speak the resource version.                                     *)
+(* end and speak the resource version.  With "rtake", each other group     *)
+(* takes a raised resource version up by an entry in its own log, and a    *)
+(* leader that cannot run or speak what its logs name steps down.          *)
 (*                                                                         *)
 (* Raft is cut down to one log a group, a prefix of it on each copy, a     *)
 (* commit at what a majority holds, and an election won with a majority    *)
@@ -31,10 +33,11 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS
   NG,        \* the groups: 1 (the home group alone) or 2 (and one more)
   Count,     \* how a raise counts the copies: "live", "last" or "now"
-  Fix,       \* the fixes on: "stand", "vote", "peerset"
+  Fix,       \* the fixes on: "stand", "vote", "peerset", "rtake"
   From,      \* where a run starts: "start", "rolled" or "raised" (Init)
   Lead,      \* the machine that leads every group at the start
   Alter,     \* TRUE: the alter that adds build 2's hash is made in the run
+  Raise,     \* the raises the roll makes: "rv" (the resource's), "fv" (fold)
   Differs,   \* TRUE: the new build folds version 1 differently
   MaxStop,   \* stops of machines 1 and 2, together (a roll's stop is one)
   MaxDown,   \* stops of machine D
@@ -53,8 +56,9 @@ Min2(a, b) == IF a < b THEN a ELSE b
 \* An entry: k is its kind, v its number. "fv" names the fold version in
 \* force from its index (fold-version.1); "rv" raises the resource's version
 \* (home log); "set" is an alter's settings version (home log); "take" is a
-\* group taking a settings version up (its own log); "w" is a client's
-\* write. Below a group's first such entry, version 1 is in force: the
+\* group taking a settings version up (its own log); "rt" is a group taking
+\* a raised resource version up (its own log, with "rtake"); "w" is a
+\* client's write. Below a group's first such entry, version 1 is in force: the
 \* founding entry, which the model leaves out of the logs.
 E(k, v) == [k |-> k, v |-> v]
 
@@ -66,6 +70,9 @@ Fv(L, n) == Last(L, n, "fv")
 Rv(L, n) == Last(L, n, "rv")
 St(L, n) == Last(L, n, "set")
 Tk(g, L, n) == IF g = Home THEN St(L, n) ELSE Last(L, n, "take")
+\* The resource version a group's own log names: the home log's raise in
+\* the home group, a take-up in any other.
+Rt(g, L, n) == IF g = Home THEN Rv(L, n) ELSE Last(L, n, "rt")
 
 \* Settings version 1 allows the old build's code hash; version 2, the
 \* alter a roll makes first, allows the old and the new (meta-catalog.2).
@@ -122,16 +129,26 @@ Counted(v) ==
 \* Raft's vote: a copy that is up votes for c if it holds no more.
 Ballot(g, c) == {v \in M : up[v] /\ Has(g, v) <= Has(g, c)}
 \* With "stand", c stands only if its build can run the fold version and
-\* speak the resource version its own logs name; with "vote", v votes for c
-\* only if c's build (its HELLO said it) can run and speak those that v's
-\* own logs name.
+\* speak the resource versions its own logs name; with "vote", v votes for
+\* c only if c's build (its HELLO said it) can run and speak those that v's
+\* own logs name. With "rtake", a leader that cannot steps down.
 Fits(g, v, c) ==
   /\ CanRun(code[c], Fv(log[g], Has(g, v)))
   /\ Speaks(code[c], Rv(log[Home], Has(Home, v)))
+  /\ Speaks(code[c], Rt(g, log[g], Has(g, v)))
 StandOK(g, c) == "stand" \notin Fix \/ Fits(g, c, c)
 VoteOK(g, v, c) == "vote" \notin Fix \/ Fits(g, v, c)
 
-Raised == Rv(log[Home], cmt[Home]) = 2 /\ \A g \in Grp : Fv(log[g], cmt[g]) = 2
+\* The resource version m goes by when it judges a write in g: what its home
+\* copy holds, as written; with "rtake", in a group other than the home
+\* group, the version that group's own log has taken up.
+RvSeen(g, m) ==
+  IF g # Home /\ "rtake" \in Fix THEN Rt(g, log[g], Has(g, m)) ELSE Rv(log[Home], Has(Home, m))
+
+Raised ==
+  /\ Rv(log[Home], cmt[Home]) = 2
+  /\ "fv" \in Raise => \A g \in Grp : Fv(log[g], cmt[g]) = 2
+  /\ "rtake" \in Fix => \A g \in Grp : Rt(g, log[g], cmt[g]) = 2
 
 \* MUTATE-BEGIN
 
@@ -161,6 +178,29 @@ AnswerAlter ==
   /\ answered' = TRUE                                        \* @rule meta-catalog.5 answers
   /\ UNCHANGED <<up, code, log, has, cmt, ldr, used, roll, nstop, ndown, nw, gap, stale>>
 
+\* With "rtake": a group other than the home group takes a raised resource
+\* version up, by an entry in its own log, once its leader's home copy has
+\* the raise committed, and only if its leader can speak it.
+TakeRv(g, r) ==
+  /\ "rtake" \in Fix                                          \* env
+  /\ g # Home                                                \* env
+  /\ ldr[g] # 0                                              \* env
+  /\ r <= Rv(log[Home], Known(Home, ldr[g]))                 \* @rule line:rv-take-after-home
+  /\ Rt(g, log[g], Len(log[g])) < r                          \* @rule line:rv-take-once
+  /\ Speaks(code[ldr[g]], r)                                 \* @rule line:rv-take-speaks
+  /\ log' = [log EXCEPT ![g] = Append(@, E("rt", r))]        \* @rule line:rv-take-up
+  /\ UNCHANGED <<up, code, has, cmt, ldr, used, roll, answered, nstop, ndown, nw, gap, stale>>
+
+\* With "rtake": a leader that cannot run or speak what its own logs name
+\* steps down (the resource check of cluster-version.3, on itself).
+StepDown(g) ==
+  /\ "rtake" \in Fix                                          \* env
+  /\ ldr[g] # 0                                              \* env
+  /\ ~Fits(g, ldr[g], ldr[g])                                \* @rule line:unable-steps-down
+  /\ ldr' = [ldr EXCEPT ![g] = 0]                            \* @rule line:unable-steps-down leaves
+  /\ has' = [has EXCEPT ![g][ldr[g]] = Len(log[g])]          \* env
+  /\ UNCHANGED <<up, code, log, cmt, used, roll, answered, nstop, ndown, nw, gap, stale>>
+
 \* The operator starts a roll onto build 2. A build that would fold a
 \* record differently is refused before any copy stops.
 RollStart ==
@@ -186,6 +226,7 @@ Start(m, c) ==
 \* The home group's leader raises the resource's version, by a home log
 \* entry, once every copy is counted able to speak it; never lower.
 RaiseRv(v) ==
+  /\ "rv" \in Raise                                           \* env
   /\ roll                                                    \* env
   /\ ldr[Home] # 0                                           \* env
   /\ v > Rv(log[Home], Len(log[Home]))                       \* @rule cluster-version.5
@@ -196,6 +237,7 @@ RaiseRv(v) ==
 \* A group's leader raises its fold version, by an entry in its own log,
 \* once every copy is counted able to run it.
 RaiseFv(g, v) ==
+  /\ "fv" \in Raise                                           \* env
   /\ roll                                                    \* env
   /\ ldr[g] # 0                                              \* env
   /\ v > Fv(log[g], Len(log[g]))                             \* @rule line:fold-version-up
@@ -214,13 +256,12 @@ Fold(g, m, v) ==
   /\ UNCHANGED <<up, code, log, has, cmt, ldr, roll, answered, nstop, ndown, nw, gap, stale>>
 
 \* A client's write, judged by g's leader: only if the leader can run the
-\* fold version at its log end and speak the resource version its home copy
-\* holds.
+\* fold version at its log end and speak the resource version it goes by.
 Write(g) ==
   /\ nw < MaxW                                               \* env
   /\ ldr[g] # 0                                              \* env
   /\ CanRun(code[ldr[g]], Fv(log[g], Len(log[g])))           \* @rule fold-version.5 judges
-  /\ Speaks(code[ldr[g]], Rv(log[Home], Has(Home, ldr[g])))  \* @rule cluster-version.3 judges
+  /\ Speaks(code[ldr[g]], RvSeen(g, ldr[g]))                 \* @rule cluster-version.3 judges
   /\ log' = [log EXCEPT ![g] = Append(@, E("w", 0))]         \* env
   /\ nw' = nw + 1                                            \* env
   /\ UNCHANGED <<up, code, has, cmt, ldr, used, roll, answered, nstop, ndown, gap, stale>>
@@ -283,7 +324,7 @@ Crash(m) ==
 \* folded everywhere.
 Log0(g) ==
   IF From = "raised"
-  THEN IF g = Home THEN <<E("set", 2), E("rv", 2), E("fv", 2)>> ELSE <<E("take", 2), E("fv", 2)>>
+  THEN IF g = Home THEN <<E("set", 2), E("rv", 2), E("fv", 2)>> ELSE <<E("take", 2), E("rt", 2), E("fv", 2)>>
   ELSE IF Alter /\ From = "start" THEN <<>>
   ELSE IF g = Home THEN <<E("set", 2)>> ELSE <<E("take", 2)>>
 
@@ -307,6 +348,8 @@ Calm ==
   \/ \E g \in Grp, c \in M : Elect(g, c)
   \/ \E g \in Grp : TakeUp(g, 2)
   \/ AnswerAlter
+  \/ \E g \in Grp, r \in Vers : TakeRv(g, r)
+  \/ \E g \in Grp : StepDown(g)
   \/ \E v \in Vers : RaiseRv(v)
   \/ \E g \in Grp, v \in Vers : RaiseFv(g, v)
 \* Stops and starts, the operator's alter and roll, and writes: the world's.
@@ -327,6 +370,8 @@ FairSpec ==
   /\ \A g \in Grp, c \in M : WF_vars(Elect(g, c))
   /\ \A g \in Grp : WF_vars(TakeUp(g, 2))
   /\ WF_vars(AnswerAlter)
+  /\ \A g \in Grp, r \in Vers : WF_vars(TakeRv(g, r))
+  /\ \A g \in Grp : WF_vars(StepDown(g))
   /\ \A v \in Vers : WF_vars(RaiseRv(v))
   /\ \A g \in Grp, v \in Vers : WF_vars(RaiseFv(g, v))
 
@@ -360,25 +405,38 @@ RaiseWhenAble == [][\A g \in Grp :
 \* above the one in force at the log end it joins.
 NoLower == [][/\ Rv(log'[Home], cmt'[Home]) >= Rv(log[Home], cmt[Home])
               /\ \A g \in Grp : Fv(log'[g], cmt'[g]) >= Fv(log[g], cmt[g])
+              /\ \A g \in Grp : Rt(g, log'[g], cmt'[g]) >= Rt(g, log[g], cmt[g])
               /\ \A g \in Grp : (Grew(g) /\ New(g).k = "rv") => New(g).v > Rv(log[g], Len(log[g]))
               /\ \A g \in Grp : (Grew(g) /\ New(g).k = "fv") => New(g).v > Fv(log[g], Len(log[g]))]_vars
 
+\* The resource version in force for a write in g: the one the home log
+\* has committed, as written; with "rtake", in a group other than the home
+\* group, the one g's own log has taken up, at its end.
+RvForce(g) ==
+  IF g # Home /\ "rtake" \in Fix THEN Rt(g, log[g], Len(log[g])) ELSE Rv(log[Home], cmt[Home])
+
 \* fold-version.5, cluster-version.3: a write is judged only by a leader
 \* that can run the fold version at its log end and speak the resource
-\* version the home log has committed.
+\* version in force.
 NoServeUnable == [][\A g \in Grp :
   (Grew(g) /\ New(g).k = "w") =>
     /\ CanRun(code[ldr[g]], Fv(log[g], Len(log[g])))
-    /\ Speaks(code[ldr[g]], Rv(log[Home], cmt[Home]))]_vars
+    /\ Speaks(code[ldr[g]], RvForce(g))]_vars
 
 \* meta-catalog.5: the alter is answered only once every group has
 \* committed its take-up; a group takes a version up, one above the one
 \* its log holds, only once the home log has committed it.
 AnswerAfterAll == [][(answered' /\ ~answered) => \A g \in Grp : Tk(g, log[g], cmt[g]) >= 2]_vars
+\* The same for a resource version's take-up ("rtake"), whose leader must
+\* also speak it.
 TakeAfterHome == [][\A g \in Grp \ {Home} :
-  (Grew(g) /\ New(g).k = "take") =>
-    /\ St(log[Home], cmt[Home]) >= New(g).v
-    /\ New(g).v > Tk(g, log[g], Len(log[g]))]_vars
+  /\ (Grew(g) /\ New(g).k = "take") =>
+       /\ St(log[Home], cmt[Home]) >= New(g).v
+       /\ New(g).v > Tk(g, log[g], Len(log[g]))
+  /\ (Grew(g) /\ New(g).k = "rt") =>
+       /\ Rv(log[Home], cmt[Home]) >= New(g).v
+       /\ New(g).v > Rt(g, log[g], Len(log[g]))
+       /\ Speaks(code[ldr[g]], New(g).v)]_vars
 
 \* meta-catalog.1: every machine that runs, runs a build the committed
 \* settings record allows.
@@ -387,8 +445,8 @@ RunsAllowed == \A m \in M : up[m] => code[m] \in Allowed(St(log[Home], cmt[Home]
 \* The frame: a leader runs.
 LeadUp == \A g \in Grp : ldr[g] # 0 => up[ldr[g]]
 
-\* No calm step can run.
-Quiet == ~ENABLED Calm
+\* No calm step can run and change anything.
+Quiet == ~ENABLED <<Calm>>_vars
 Done ==
   \A g \in Grp : /\ ldr[g] # 0
                  /\ cmt[g] = Len(log[g])
@@ -431,4 +489,8 @@ NotOldRefused == ~(
 NotBackServes == ~(gap /\ Raised /\ up[D] /\ code[D] = 2 /\ \A g \in Grp : Len(used[g][D]) = cmt[g])
 \* D opens on the new build while its own copy lacks the alter.
 NotStaleBack == ~stale
+\* D, on the old build, leads a group other than the home group while its
+\* own home copy has the raise committed: the window "rtake" closes.
+NotUnableLeads == ~(\E g \in Grp \ {Home} :
+  ldr[g] = D /\ code[D] = 1 /\ Rv(log[Home], Known(Home, D)) = 2)
 =============================================================================

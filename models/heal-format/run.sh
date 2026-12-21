@@ -33,16 +33,17 @@ if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM
   python3 "$HERE/../tools/mutants.py" run "$HERE/Format.tla" \
     --cfg "$HERE/roll.cfg" --cfg "$HERE/after.cfg" --cfg "$HERE/lead.cfg" \
-    --cfg "$HERE/alter.cfg" --cfg "$HERE/differs.cfg" \
+    --cfg "$HERE/alter.cfg" --cfg "$HERE/differs.cfg" --cfg "$HERE/split.cfg" \
     --out "$HERE/results/mutants" --work "$WORK/mutants" --limit 600 --workers 1
   exit $?
 fi
 
-SMALL="roll:pass after:pass lead:pass alter:pass differs:pass after2:pass full:pass
+SMALL="roll:pass after:pass lead:pass alter:pass differs:pass split:pass after2:pass full:pass
 asis-live:violated asis-last:violated asis-old:violated vote-only:violated
-asis-stale:pass
-reach-raised:violated reach-old:violated reach-back:violated reach-stale:violated"
-BIG="deep:pass two:pass stand-only:violated"
+no-stand:violated no-rtake:violated asis-stale:pass
+reach-raised:violated reach-old:violated reach-back:violated reach-stale:violated
+reach-split:violated"
+BIG="deep:pass two:pass"
 
 LIST="$SMALL"; OUT=runs-small.txt
 if [ "${1:-}" = "big" ]; then LIST="$SMALL $BIG"; OUT=runs.txt; shift; fi
@@ -68,10 +69,10 @@ for item in $LIST; do
       -config "$cfg.cfg" Format.tla) > "$dir/out.txt" 2>&1
   t1=$(date +%s)
   if grep -q "No error has been found" "$dir/out.txt"; then got=pass
-  elif grep -q "is violated" "$dir/out.txt"; then got=violated
+  elif grep -q -E "(is|was) violated" "$dir/out.txt"; then got=violated
   else got=error; fi
-  what=$(grep -m 1 -E "(Invariant|Action property|Temporal properties) .* violated" "$dir/out.txt" |
-         sed -E 's/^Error: //; s/ is violated\.?//')
+  what=$(grep -m 1 -E "(Invariant|Action property|Temporal propert(y|ies)) .* (is|was) violated" "$dir/out.txt" |
+         sed -E 's/^Error: //; s/ (is|was) violated\.?//')
   note=""; [ -n "$what" ] && note="; fails: $what"
   steps=$(grep -cE "^State [0-9]+:" "$dir/out.txt")
   [ "$got" = violated ] && note="$note, $steps states in the trace"
@@ -82,7 +83,7 @@ for item in $LIST; do
   echo "$mark $cfg: $got (want $want); $states; depth $depth; $((t1 - t0)) s$note" |
     tee -a "$HERE/results/$OUT"
   if [ "$got" = violated ]; then
-    sed -n '/is violated/,$p' "$dir/out.txt" | grep -v -E "^(Progress|Finished|The depth|[0-9]+ states generated)" \
+    sed -n -E '/(is|was) violated/,$p' "$dir/out.txt" | grep -v -E "^(Progress|Finished|The depth|[0-9]+ states generated)" \
       > "$HERE/results/traces/$cfg.txt"
   fi
   rm -rf "$dir/meta"
