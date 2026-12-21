@@ -17,9 +17,12 @@
 //!   whether a `SUB` reuses a number live at another thread (form 9 owed
 //!   first);
 //! - [`Router::split_hand_in`] and [`split_read`]: call 1's entries, and
-//!   call 6's form 1 keys and form 2 numbers, by group;
+//!   call 6's form 1 keys and form 2 numbers, by group, whose answers
+//!   [`join`] puts back in the caller's order;
 //! - [`tag`]: a forward's ask number, its thread times 2^40 plus its count
-//!   on its link from 1.
+//!   on its link from 1;
+//! - [`Line`]: every call of the line over all of these, asking the threads
+//!   by one door ([`Door`]).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -29,6 +32,10 @@ use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{ANSWER, ASK, END, PING, SUB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::{Keys, Reader};
+
+mod line;
+
+pub use line::{Ask, Door, Got, Line, Part};
 
 /// The front thread's number: thread 0, which holds no group.
 pub const FRONT: u64 = 0;
@@ -320,8 +327,9 @@ pub struct Router {
     subs: BTreeMap<(u32, u64), u64>,
     /// The member links up ([`Router::up`]).
     members: BTreeSet<u32>,
-    /// Each thread the table names, with the count of groups it holds.
-    held: BTreeMap<u64, u32>,
+    /// Each thread the table names, with the groups it holds, each its
+    /// resource's number and its own, rising.
+    held: BTreeMap<u64, BTreeSet<(u64, u16)>>,
     /// Each root call a take handed up, by its link and ask number: the
     /// thread that brought it and its resource ([`merge`]).
     pub calls: Calls,
@@ -349,8 +357,8 @@ impl Router {
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.open.insert(number, Open { id, name: String::from(name), threads });
-        for t in threads {
-            *self.held.entry(t).or_default() += 1;
+        for (g, t) in (0..).zip(threads) {
+            self.held.entry(t).or_default().insert((number, g));
         }
     }
 
@@ -360,14 +368,10 @@ impl Router {
         if let Some(o) = self.open.remove(&number) {
             self.ids.remove(&o.id);
             self.names.remove(&o.name);
-            for t in o.threads {
-                if let Some(n) = self.held.get_mut(&t) {
-                    *n -= 1;
-                    if *n == 0 {
-                        self.held.remove(&t);
-                    }
-                }
-            }
+            self.held.retain(|_, groups| {
+                groups.retain(|&(n, _)| n != number);
+                !groups.is_empty()
+            });
         }
         self.calls.retain(|_, c| c.1 != number);
     }
@@ -376,6 +380,25 @@ impl Router {
     #[must_use]
     pub fn threads(&self, number: u64) -> Option<[u64; 2]> {
         self.open.get(&number).map(|o| o.threads)
+    }
+
+    /// The number `name` is open as.
+    #[must_use]
+    pub fn number(&self, name: &str) -> Option<u64> {
+        self.names.get(name).copied()
+    }
+
+    /// The first group thread `thread` holds, by its resource's number and
+    /// its own; none for the front, and for a thread whose resources are
+    /// all closed.
+    #[must_use]
+    pub fn first(&self, thread: u64) -> Option<(u64, u16)> {
+        self.held.get(&thread).and_then(|g| g.first().copied())
+    }
+
+    /// Every group open, by its resource's id and its number, rising.
+    pub fn groups(&self) -> impl Iterator<Item = ([u8; 16], u16)> + '_ {
+        self.ids.keys().flat_map(|&id| [(id, 0), (id, 1)])
     }
 
     /// Link `link` came up, a member's when `member` (its `HELLO`'s role).
@@ -557,4 +580,47 @@ pub fn split_read(form: u8, operands: &[u8]) -> Option<SplitRead> {
         groups[ix(u32::from(g))].extend_from_slice(&e);
     }
     Some(SplitRead { groups, order })
+}
+
+/// The two groups' answers of call 6's form 1 or form 2 put back in the
+/// caller's order, `order` as [`split_read`] gave it.
+///
+/// # Panics
+/// Answers that do not hold an entry for each of theirs in `order`: the
+/// threads' fault.
+#[must_use]
+pub fn join(form: u8, order: &[u8], answers: [&[u8]; 2]) -> Vec<u8> {
+    let bad = "kernel: a thread's answer holds each entry asked of it (SHAPES 10.1 call 6)";
+    let mut out = Vec::with_capacity(answers[0].len() + answers[1].len());
+    let mut rd = answers.map(Reader::new);
+    for &g in order {
+        let r = &mut rd[ix(u32::from(g))];
+        let from = *r;
+        // Form 1: 1, the row's number, then its row, or 0. Form 2: the
+        // place's key, then 1 and its row, or 0; or a count of 0 alone, for
+        // no place.
+        let row = if form == 1 {
+            let there = r.u8().expect(bad) != 0;
+            if there {
+                r.varint().expect(bad);
+            }
+            there
+        } else {
+            let mut key = *r;
+            if key.varint().expect(bad) == 0 {
+                *r = key;
+                false
+            } else {
+                r.steps().expect(bad);
+                r.u8().expect(bad) != 0
+            }
+        };
+        if row {
+            r.position().expect(bad);
+            r.skip_value().expect(bad);
+        }
+        out.extend_from_slice(r.since(from));
+    }
+    assert!(rd.iter().all(Reader::is_done), "{bad}");
+    out
 }
