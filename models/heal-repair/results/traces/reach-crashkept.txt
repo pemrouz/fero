@@ -1,0 +1,386 @@
+Error: Invariant NotCrashKept is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 0
+/\ log = <<<<[t |-> 1, v |-> 0]>>, <<[t |-> 1, v |-> 0]>>, <<[t |-> 1, v |-> 0]>>>>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<1, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, TRUE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 2: <Write(1,1) line 343, col 3 to line 349, col 67 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 0
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<1, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<FALSE, TRUE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 3: <Send(1,2) line 239, col 3 to line 257, col 48 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 0
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<1, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<FALSE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 4: <Commit(1,2) line 331, col 3 to line 339, col 69 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 0
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 5: <Rot(1,2,"body") line 456, col 3 to line 466, col 82 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 6: <ReadBack(1,2) line 195, col 3 to line 202, col 74 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{2}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{2}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = {}
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 7: <Ask(1,2) line 264, col 3 to line 268, col 78 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{2}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{2}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = { [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 2 ],
+  [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 3 ] }
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 8: <Calm line 513, col 6 to line 513, col 69 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{2}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{2}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = { [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 3 ],
+  [ b |-> [t |-> 1, v |-> 1, ok |-> TRUE],
+    k |-> 2,
+    ty |-> "A",
+    fr |-> 2,
+    to |-> 1 ] }
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 9: <Calm line 513, col 6 to line 513, col 69 of module Repair>
+/\ done = <<{2}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<TRUE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{2}, {}, {}>>
+/\ out = 0
+/\ pend = <<{<<2, [t |-> 1, v |-> 1, ok |-> TRUE]>>}, {}, {}>>
+/\ cw = <<FALSE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = { [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 3 ],
+  [ b |-> [t |-> 1, v |-> 1, ok |-> TRUE],
+    k |-> 2,
+    ty |-> "A",
+    fr |-> 2,
+    to |-> 1 ] }
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 0
+/\ cfg = 1..3
+
+State 10: <Crash(1) line 443, col 3 to line 453, col 41 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<FALSE, FALSE, FALSE>>
+/\ nb = <<{}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<TRUE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = { [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 3 ],
+  [ b |-> [t |-> 1, v |-> 1, ok |-> TRUE],
+    k |-> 2,
+    ty |-> "A",
+    fr |-> 2,
+    to |-> 1 ] }
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<FALSE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 1
+/\ cfg = 1..3
+
+State 11: <Restart(1) line 172, col 3 to line 189, col 39 of module Repair>
+/\ done = <<{}, {}, {}>>
+/\ mf = <<{2}, {}, {}>>
+/\ lead = <<FALSE, FALSE, FALSE>>
+/\ nb = <<{2}, {}, {}>>
+/\ ndmg = 1
+/\ log = << <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>,
+   <<[t |-> 1, v |-> 0]>> >>
+/\ mark = <<{2}, {}, {}>>
+/\ out = 0
+/\ pend = <<{}, {}, {}>>
+/\ cw = <<TRUE, FALSE, FALSE>>
+/\ db = <<{2}, {}, {}>>
+/\ gone = <<FALSE, FALSE, FALSE>>
+/\ dh = <<{}, {}, {}>>
+/\ ngarble = 0
+/\ net = { [ b |-> [t |-> 1, v |-> 0, ok |-> FALSE],
+    k |-> 2,
+    ty |-> "Q",
+    fr |-> 1,
+    to |-> 3 ],
+  [ b |-> [t |-> 1, v |-> 1, ok |-> TRUE],
+    k |-> 2,
+    ty |-> "A",
+    fr |-> 2,
+    to |-> 1 ] }
+/\ lrn = {}
+/\ cmt = <<2, 1, 1>>
+/\ ways = {"crashkept"}
+/\ nlose = 0
+/\ lost = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ uns = <<0, 0, 0>>
+/\ after = <<TRUE, FALSE, TRUE>>
+/\ clog = <<[t |-> 1, v |-> 0], [t |-> 1, v |-> 1]>>
+/\ term = <<1, 1, 1>>
+/\ ncrash = 1
+/\ cfg = 1..3
+
