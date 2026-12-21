@@ -57,6 +57,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("picture_place_is_the_fold_not_the_floor", picture_place_is_the_fold_not_the_floor),
     ("picture_place_names_unwritten_slots", picture_place_names_unwritten_slots),
     ("overflow_ends_every_sub_of_the_link", overflow_ends_every_sub_of_the_link),
+    ("overflow_at_a_seal_ends_quiet_subs_in_that_seal", overflow_at_a_seal_ends_quiet_subs_in_that_seal),
     ("ring_drop_raises_every_touched_slot", ring_drop_raises_every_touched_slot),
     ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
     ("local_batches_right_after_drops", local_batches_right_after_drops),
@@ -1428,6 +1429,25 @@ fn bad_batch_frees_what_waited() -> Result<(), String> {
     same("ended", decode(&frame_of(&fx, L1)?)?, vec![end(1, RETRY)])?;
     step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
     same("its count", l.waiting(L1), 0)
+}
+
+/// `subscribe.31`: a batch no empty link has room for cuts the link at the
+/// seal that finds it, and that seal ends the link's subscriptions of a
+/// quiet group as well, in order, and closes the link.
+fn overflow_at_a_seal_ends_quiet_subs_in_that_seal() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let mut l = links_with(Dials { queue_cap: 40, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    load_in(&mut l, G2, &[(b, 0)]);
+    sub_in(&mut l, L1, G2, 1, &[(b, 0)]);
+    sub(&mut l, L1, 2, &[(a, 0)]);
+    sub_in(&mut l, L1, G2, 3, &[(b, 0)]);
+    hold(pieces_of(&seal(&mut l), L1).is_none(), "nothing yet")?;
+    apply(&mut l, &u1(1, T));
+    let fx = seal(&mut l);
+    let want: Vec<_> = (1..=3).map(|s| end(s, wire::flow::BACKPRESSURE)).collect();
+    same("ends", decode(&frame_of(&fx, L1)?)?, want)?;
+    hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
 }
 
 /// `subscribe.31`: a link past its cap takes no new subscription, and a
