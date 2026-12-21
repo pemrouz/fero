@@ -1,0 +1,1 @@
+ok mutants Format: rules 23, made 30, equivalent 0, frame-dead 0, caught 30 of 30 (100.0 %), bar 85 %; flips and swaps 7 of 7 (100.0 %)
