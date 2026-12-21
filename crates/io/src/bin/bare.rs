@@ -274,6 +274,7 @@ mod linux {
             split,
             tls,
             meter: meter.clone(),
+            threads: tape::Threads::One,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,

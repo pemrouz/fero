@@ -56,7 +56,15 @@ pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
         opts: m.opts(cluster.mine().name, &members),
         every: m.every,
         plant: None,
-        own: sim::replay::Own::Chain,
+        // Under `group` a group's thread numbers its own rows: its own row
+        // n is the n-th row of its group in the life (spec/SHELL.md 2.15,
+        // as built at HT2); the front holds none, the one thread every one.
+        own: match m.holds() {
+            Some((resource, group)) => {
+                sim::replay::Own::Group { group: wire::tape::Group { resource, group }, first: life.first.unwrap_or(1) }
+            }
+            None => sim::replay::Own::Chain,
+        },
     };
     let n = u32::try_from(life.epoch).map_err(|_| format!("life {}: an epoch past u32", life.epoch))?;
     let mut at = [0u64; 4];

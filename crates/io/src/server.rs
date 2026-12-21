@@ -26,7 +26,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -37,19 +37,21 @@ use crate::boot::{self, Error as BootError};
 use crate::clock;
 use crate::dir::{self, Life};
 use crate::disk::Disk;
+use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
-use crate::kthread::{self, Answer, Call, Halt, Kit, Loop, Posted, Stats, Wake};
+use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
 use crate::lease::{self, Error as LeaseError, OnLost};
 use crate::links::{self, Links, Ups};
 use crate::meter::Meter;
 use crate::names::Cluster;
-use crate::port::{Bell, PortBack, PortIn};
+use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
 use crate::room::Room;
 use crate::sock;
 use crate::split::{Parts, StepTimes, Sums};
 use crate::tape::{self, Counts, Made, TapeWriter, Threads};
 use crate::timing::AskTimes;
+use crate::wake::Hook;
 
 /// The digest's spacing on a live tape (RECORDER, event 9).
 pub const DIGEST_EVERY: u32 = 1024;
@@ -111,6 +113,9 @@ pub struct Opts {
     /// the kernel thread and the journal thread count where their time
     /// goes. `None` in the product.
     pub meter: Option<Arc<Meter>>,
+    /// Where the groups run (spec/SHELL.md 2.15, as built at HT4, pick 1):
+    /// `one` kernel thread, or a kernel thread a group beside the front.
+    pub threads: Threads,
 }
 
 impl std::fmt::Debug for Opts {
@@ -183,9 +188,14 @@ pub struct Server {
     stop: Arc<AtomicBool>,
     bell: Bell,
     kthread: Option<JoinHandle<()>>,
-    line: Sender<Posted>,
-    answers: Receiver<Answer>,
+    line: Sender<Lined>,
+    /// Under `one`, the kernel thread's answers.
+    answers: Option<Receiver<Answer>>,
+    /// Under `group`, the line's hub (pick 6), and a posted call's answer.
+    hub: Option<Mutex<Hub>>,
+    stash: Mutex<Option<Answer>>,
     stats: Arc<Stats>,
+    meter: Option<Arc<Meter>>,
     links: Option<Links>,
     reader: Option<ReaderThread>,
     journal: Option<Journal>,
@@ -276,6 +286,8 @@ impl Server {
         // The life's key for its key indexes, apart from the seed, which a
         // peer may learn (kernel DESIGN 2.2, "The key index's hash, keyed").
         let key = clock::random16()?;
+        let grouped = o.threads == Threads::Group;
+        let queue = o.links.queue;
         let (mtx, mrx) = mpsc::sync_channel(o.links.queue);
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
@@ -288,9 +300,18 @@ impl Server {
             asks: o.asks.clone(),
             keys: o.tls.clone(),
         };
-        let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
-        let raft =
-            kernel::Dials { first_chain, held: first_chain > 1, restore_at_open: true, ping_idle: true, ..o.raft };
+        let (links, to_links) =
+            if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }.map_err(Error::Refused)?;
+        // Under `group` each thread's own rows are numbered from 1 each
+        // life, the front's too (pick 2).
+        let own_first = if grouped { 1 } else { first_chain };
+        let raft = kernel::Dials {
+            first_chain: own_first,
+            held: first_chain > 1,
+            restore_at_open: true,
+            ping_idle: true,
+            ..o.raft
+        };
         let election_ms = raft.tick_ms * 10;
         let made = Made {
             every: DIGEST_EVERY,
@@ -307,13 +328,14 @@ impl Server {
             election_ms,
             project: o.project.clone(),
             thread: 0,
-            group: "all".into(),
-            threads: Threads::One,
+            group: if grouped { "none" } else { "all" }.into(),
+            threads: o.threads,
         };
         made.write(&life.files())?;
         let writer = TapeWriter::start(life.files(), o.tape)?;
         let tape_end = writer.end(0, o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
         let tape_counts = Arc::clone(writer.counts());
+        let (template_made, template_cluster) = (made.clone(), cluster.clone());
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
         let make = move || node_of(&made, &cluster);
@@ -330,6 +352,32 @@ impl Server {
         let stop = Arc::new(AtomicBool::new(false));
         let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
         let steps = o.split.then(|| Arc::new(StepTimes::default()));
+        // Under `group` (picks 11, 12 and 16): the main thread's wake goes
+        // through the hook, the halt through the halter, and the front
+        // touches the lease only once every thread has ticked.
+        let halting = Arc::new(Halting::default());
+        let (wake, halt, group, hook, halter, ticks) = if grouped {
+            let hook = Arc::new(Hook::new(o.wake, Arc::clone(&stats)));
+            let halter = Arc::new(Halter::new(o.halt, Arc::clone(&halting), o.tape.wait_ns));
+            let ticks = Arc::new(Ticks::default());
+            ticks.add(Arc::clone(&stats));
+            let t = Arc::clone(&ticks);
+            let ticked: Option<Box<dyn FnMut() -> bool + Send>> =
+                touch.is_some().then(|| Box::new(move || t.all()) as Box<dyn FnMut() -> bool + Send>);
+            let g = Grouped {
+                hook: Arc::clone(&hook),
+                woken: Arc::new(AtomicBool::new(false)),
+                halting: Arc::clone(&halting),
+                front: Arc::clone(&stats),
+                peers: Vec::new(),
+                ticked,
+            };
+            (None, halter.halt_for(), Some(g), Some(hook), Some(halter), Some(ticks))
+        } else {
+            (o.wake, o.halt, None, None, None, None)
+        };
+        let front_woken = group.as_ref().map(|g| Arc::clone(&g.woken));
+        let links_template = grouped.then(|| to_links.another());
         let kit = Kit {
             tape,
             writer: tape_end,
@@ -342,30 +390,69 @@ impl Server {
             asks: PortIn::new(arx),
             returns: PortIn::new(rrx),
             line: PortIn::new(lrx),
-            answered: PortBack::new(atx, None),
+            answered: PortBack::new(atx.clone(), None),
             bell: bell.clone(),
             stats: Arc::clone(&stats),
             thread: 0,
-            mark: first_chain - 1,
+            mark: own_first - 1,
             chain: first_chain - 1,
             dials: o.run,
-            wake: o.wake,
+            wake,
             touch,
             stop: Arc::clone(&stop),
-            halt: o.halt,
+            halt,
             early: o.early,
             split: steps.clone(),
-            meter: o.meter,
+            meter: o.meter.clone(),
+            group,
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
         bell.wake();
+        let (kthread, answers, hub) = match (hook, halter, ticks, links_template, front_woken) {
+            (Some(hook), Some(halter), Some(ticks), Some(links_template), Some(woken)) => {
+                halter.add(bell.clone());
+                let template = Template {
+                    made: template_made,
+                    cluster: template_cluster,
+                    files: life.files(),
+                    header: Header { epoch: life.epoch(), member: life.member() },
+                    tape_off: o.tape_off,
+                    run: o.run,
+                    links: links_template,
+                    queue,
+                    stop: Arc::clone(&stop),
+                    halter,
+                    hook,
+                    halting,
+                    front: Arc::clone(&stats),
+                    ticks,
+                    metered: o.meter.is_some(),
+                    early: o.early,
+                    chain: first_chain - 1,
+                    answers: atx,
+                };
+                let front = Kt {
+                    lane: Lane::new(ltx.clone(), bell.clone()),
+                    woken,
+                    stats: Arc::clone(&stats),
+                    meter: o.meter.clone(),
+                    group: "none".into(),
+                    handle: Some(kthread),
+                };
+                (None, None, Some(Mutex::new(Hub::new(front, answers_rx, template, &o.project))))
+            }
+            _ => (Some(kthread), Some(answers_rx), None),
+        };
         Ok(Server {
             stop,
             bell,
-            kthread: Some(kthread),
+            kthread,
             line: ltx,
-            answers: answers_rx,
+            answers,
+            hub,
+            stash: Mutex::new(None),
+            meter: o.meter,
             stats,
             links: Some(links),
             reader: Some(reader),
@@ -389,8 +476,39 @@ impl Server {
     /// When the kernel thread has stopped: the process is stopping.
     #[must_use]
     pub fn call(&self, call: Call) -> Answer {
+        if let Some(h) = &self.hub {
+            return self.through(h, call);
+        }
         self.post(call);
         self.answer()
+    }
+
+    /// Under `group`, a line call through the hub, inside the call.
+    fn through(&self, hub: &Mutex<Hub>, call: Call) -> Answer {
+        let bad = "io: the kernel thread has stopped";
+        let env = Env {
+            journal: self.journal.as_ref().expect(bad),
+            reader: self.reader.as_ref().expect(bad),
+            writer: self.tape.as_ref().expect(bad),
+            links: self.links.as_ref().expect(bad),
+        };
+        hub.lock().unwrap_or_else(PoisonError::into_inner).call(env, call)
+    }
+
+    fn stash(&self) -> MutexGuard<'_, Option<Answer>> {
+        self.stash.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Each kernel thread's view: under `one` the one thread's, under
+    /// `group` the front's and each group's, in number order.
+    #[must_use]
+    pub fn views(&self) -> Vec<View> {
+        match &self.hub {
+            Some(h) => h.lock().unwrap_or_else(PoisonError::into_inner).views(),
+            None => {
+                vec![View { thread: 0, group: "all".into(), stats: Arc::clone(&self.stats), meter: self.meter.clone() }]
+            }
+        }
     }
 
     /// Posts a line call from this thread, for a caller that times the
@@ -408,9 +526,16 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post_at(&self, call: Call, t0: u64) {
+        if let Some(h) = &self.hub {
+            // Under `group` the hub runs the call inside it; the answer
+            // waits for [`Server::answer`].
+            let a = self.through(h, call);
+            *self.stash() = Some(a);
+            return;
+        }
         let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Posted { call, from: thread::current(), at, posted_ns: t0 })
+            .send(Lined::Call(Posted { call, from: thread::current(), at, posted_ns: t0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.ring();
     }
@@ -422,9 +547,13 @@ impl Server {
     /// # Panics
     /// When the kernel thread has stopped.
     pub fn post_unwoken(&self, call: Call) {
+        if self.hub.is_some() {
+            self.post(call);
+            return;
+        }
         let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Posted { call, from: thread::current(), at, posted_ns: 0 })
+            .send(Lined::Call(Posted { call, from: thread::current(), at, posted_ns: 0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.count();
     }
@@ -453,9 +582,12 @@ impl Server {
     /// When the kernel thread has stopped.
     #[must_use]
     pub fn answer_parked(&self) -> (Answer, bool) {
+        let Some(answers) = &self.answers else {
+            return (self.stash().take().expect("io: an answer to a call posted"), false);
+        };
         let mut spins = 0u32;
         loop {
-            match self.answers.try_recv() {
+            match answers.try_recv() {
                 Ok(a) => return (a, spins >= 2_000),
                 Err(TryRecvError::Disconnected) => panic!("io: the kernel thread has stopped"),
                 Err(TryRecvError::Empty) => {}
@@ -617,6 +749,7 @@ impl Server {
     #[must_use]
     pub fn ended(&self) -> bool {
         self.kthread.as_ref().is_none_or(JoinHandle::is_finished)
+            && self.hub.as_ref().is_none_or(|h| h.lock().unwrap_or_else(PoisonError::into_inner).ended())
     }
 
     /// Stops cleanly: the kernel thread, the links, the reader and the
@@ -632,6 +765,13 @@ impl Server {
         self.bell.wake();
         if let Some(k) = self.kthread.take() {
             let _ = k.join();
+        }
+        if let Some(h) = self.hub.as_mut() {
+            let h = h.get_mut().unwrap_or_else(PoisonError::into_inner);
+            h.wake_all();
+            for k in h.handles() {
+                let _ = k.join();
+            }
         }
         if let Some(l) = self.links.take() {
             l.stop();

@@ -79,6 +79,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         split: false,
         tls: None,
         meter: None,
+        threads: ::io::tape::Threads::One,
     }
 }
 
