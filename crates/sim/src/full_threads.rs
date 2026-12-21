@@ -585,8 +585,10 @@ impl FullWorld {
     /// A frame routed as a link thread routes it (pick 6): one that does not
     /// read goes whole to the front, whose Node closes the link; one with a
     /// call number that does not rise closes the link for every thread, none
-    /// of it handed on (`links.3`); and one with a `SUB` that reuses a
-    /// number live at another thread waits for form 9.
+    /// of it handed on (`links.3`, whose switch this stand-in for a link
+    /// thread reads as `io`'s site does, with no marker of its own); and one
+    /// with a `SUB` that reuses a number live at another thread waits for
+    /// form 9.
     fn route(&mut self, server: u32, link: u32, bytes: Vec<u8>, out: &mut Out<'_, Msg>) {
         let member = self.is_member(server, link);
         let s = &mut self.servers[ix(server)];
@@ -611,7 +613,7 @@ impl FullWorld {
             let by = if member { kernel::hub::tagged(p.number) } else { 0 };
             rising &= s.hub.calls.insert((link, by), p.number).is_none_or(|last| last < p.number);
         }
-        if !rising {
+        if !rising && rule::on(rule::hash("links.3")) {
             s.hub.parts = parts;
             self.close_end(server, link, None, out);
             return;
