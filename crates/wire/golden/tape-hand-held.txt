@@ -1,6 +1,7 @@
-= {"form":"tape-event","event":{"kind":"hand","form":"held","sessions":"010500000000000000"}}
+= {"form":"tape-event","event":{"kind":"hand","form":"held","resource":"1","sessions":"010500000000000000"}}
 17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
-0a                       # SHAPES 10.4 field 2 length: varint, 10 bytes of body
+0b                       # SHAPES 10.4 field 2 length: varint, 11 bytes of body
 03                       # SHAPES 10.4 body: form u8: 3, a lapse held everywhere
+01                       # SHAPES 10.4 body: the #sessions open's resource number varint, 1
 01                       # SHAPES 10.4 body: the sessions: a varint count, 1
 05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the sessions: a session u64, 5

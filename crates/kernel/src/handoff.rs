@@ -13,7 +13,8 @@
 //! 2. a lapse coming: each attempt of those sessions that reaches this
 //!    thread's judge is held, unjudged, and `io` is told (form 3);
 //! 3. a lapse held everywhere: the `#sessions` thread applies the entry it
-//!    kept, and every entry after it, and hands form 7;
+//!    kept, and every entry after it, and hands form 7; a form 3 of
+//!    another open, or of other sessions, is dropped;
 //! 4. a thread's lapses at its open: the lapsed sessions are fed, and the
 //!    waiting ones held as form 2 holds them;
 //! 5. group 1's half of an open, which the home thread's kind 10 waits on;
@@ -21,15 +22,18 @@
 //!    waits on;
 //! 7. a lapse applied (1) or never applied in this life (0): the sessions
 //!    are fed (1), and every attempt held is stepped again as it came;
+//!    a session held by a form 2 of another open stays held;
 //! 8. kind 10 gone: group 1's thread may hand up its calls of that open;
 //! 9. a sub dropped: `flow` ends it with no `END`, and `io` is told;
 //! 10. a group's open or close; 11. a fresh point asked; 12. a gather.
 //!
 //! A form that names an open this thread does not hold, by its number, is
 //! dropped with nothing else done, so nothing of an earlier open reaches a
-//! reopen (`open.2`).
+//! reopen (`open.2`). Forms 2, 3 and 7 name the `#sessions` open, which
+//! only one thread holds: the others keep its number with each session
+//! they hold (HT1's review fixes, pick 4).
 
-use alloc::collections::BTreeSet;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -52,8 +56,9 @@ pub(crate) fn hand(handing: &mut Vec<(HandTo, Vec<u8>)>, to: HandTo, h: &Hand<'_
 #[derive(Debug, Default)]
 pub(crate) struct Lapse {
     /// The sessions whose lapse is coming (forms 2 and 4): their attempts
-    /// are held.
-    pub(crate) waiting: BTreeSet<u64>,
+    /// are held. Each with the number of the `#sessions` open whose form 2
+    /// holds it, or none, held by form 4.
+    pub(crate) waiting: BTreeMap<u64, Option<u64>>,
     /// The attempts held, each its resource's number, its link, its flags
     /// and its `ASK` body, copied out of its frame, in the order they came.
     pub(crate) held: Vec<(u64, u32, u8, Vec<u8>)>,
@@ -64,6 +69,7 @@ pub(crate) struct Lapse {
     /// On a `#sessions` thread: the entries kept unapplied since the one
     /// that lapses `coming`.
     pub(crate) kept: Vec<Kept>,
+    /// The sessions the first kept entry lapses, as its form 2 names them.
     pub(crate) coming: Vec<u64>,
     /// Whether the kept entries are being applied now, at form 3.
     pub(crate) applying: bool,
@@ -103,7 +109,7 @@ impl Lapse {
     /// Whether an attempt of `session` is held. `client-sessions.5`'s
     /// marker covers the hold; off, none is.
     pub(crate) fn holds(&self, session: u64) -> bool {
-        rule!("client-sessions.5", self.waiting.contains(&session), off = false)
+        rule!("client-sessions.5", self.waiting.contains_key(&session), off = false)
     }
 }
 
@@ -122,16 +128,22 @@ impl Node {
                     r.other.leader = Some((term, leader));
                 }
             }
-            Hand::Coming { sessions: s } => {
-                self.lapse.waiting.extend(sessions(s));
-                hand(&mut self.handing, HandTo::Io, &Hand::Held { sessions: s });
+            Hand::Coming { resource, sessions: s } => {
+                self.lapse.waiting.extend(sessions(s).map(|session| (session, Some(resource))));
+                hand(&mut self.handing, HandTo::Io, &Hand::Held { resource, sessions: s });
             }
-            Hand::Held { .. } => self.apply_kept(out),
+            Hand::Held { resource, sessions: s } => {
+                if self.sessions.resource == Some(resource) && sessions(s).eq(self.lapse.coming.iter().copied()) {
+                    self.apply_kept(out);
+                }
+            }
             Hand::Lapses { lapsed, waiting } => {
                 for session in sessions(lapsed) {
                     self.feed(session);
                 }
-                self.lapse.waiting.extend(sessions(waiting));
+                for session in sessions(waiting) {
+                    self.lapse.waiting.entry(session).or_insert(None);
+                }
             }
             Hand::Half { resource, leader, rows, .. } => {
                 let Some(r) = self.resources.get_mut(&resource) else { return };
@@ -146,12 +158,14 @@ impl Node {
                     self.fresh_joined(resource, point);
                 }
             }
-            Hand::Applied { sessions: s, applied } => {
+            Hand::Applied { resource, sessions: s, applied } => {
                 for session in sessions(s) {
                     if applied {
                         self.feed(session);
                     }
-                    self.lapse.waiting.remove(&session);
+                    if self.lapse.waiting.get(&session).is_some_and(|n| n.is_none_or(|n| n == resource)) {
+                        self.lapse.waiting.remove(&session);
+                    }
                 }
                 self.release(out);
             }
@@ -242,7 +256,8 @@ impl Node {
             }
             let mut s = Vec::new();
             wire::tape::put_sessions(&mut s, &coming);
-            hand(&mut self.handing, HandTo::Others { resource: number, group }, &Hand::Coming { sessions: &s });
+            let to = HandTo::Others { resource: number, group };
+            hand(&mut self.handing, to, &Hand::Coming { resource: number, sessions: &s });
             self.lapse.coming = coming;
         }
         let (index, term, data) = (entry.index, entry.term, entry.data.to_vec());
@@ -272,9 +287,10 @@ impl Node {
         self.lapse.kept = kept;
     }
 
-    /// Form 3: the kept entries applied in order, form 7 (1) handed in the
-    /// same step. A later kept entry that removes leases waits again
-    /// behind a form 2 of its own.
+    /// Form 3, of this thread's open and the sessions its form 2 named:
+    /// the kept entries applied in order, form 7 (1) handed in the same
+    /// step. A later kept entry that removes leases waits again behind a
+    /// form 2 of its own.
     fn apply_kept(&mut self, out: &mut NodeOut) {
         let kept = core::mem::take(&mut self.lapse.kept);
         let coming = core::mem::take(&mut self.lapse.coming);
@@ -294,7 +310,7 @@ impl Node {
                 let mut s = Vec::new();
                 wire::tape::put_sessions(&mut s, &coming);
                 let to = HandTo::Others { resource: number, group };
-                hand(&mut self.handing, to, &Hand::Applied { sessions: &s, applied: true });
+                hand(&mut self.handing, to, &Hand::Applied { resource: number, sessions: &s, applied: true });
                 first = false;
             }
         }

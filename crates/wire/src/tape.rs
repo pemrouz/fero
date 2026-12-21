@@ -217,11 +217,15 @@ pub enum Hand<'a> {
     },
     /// Form 2: a lapse coming.
     Coming {
+        /// The `#sessions` open's resource number.
+        resource: u64,
         /// The sessions.
         sessions: &'a [u8],
     },
     /// Form 3: a lapse held everywhere.
     Held {
+        /// The `#sessions` open's resource number.
+        resource: u64,
         /// The sessions.
         sessions: &'a [u8],
     },
@@ -259,6 +263,8 @@ pub enum Hand<'a> {
     },
     /// Form 7: a lapse applied, or never applied in this life.
     Applied {
+        /// The `#sessions` open's resource number.
+        resource: u64,
         /// The sessions.
         sessions: &'a [u8],
         /// 1, applied; 0, never applied in this life.
@@ -345,13 +351,13 @@ impl Hand<'_> {
         let v = |n: u64| u64::from(varint_len(n));
         match self {
             Hand::Leader { resource, term, leader, .. } => v(*resource) + 18 + v(*term) + v(*leader),
-            Hand::Coming { sessions } | Hand::Held { sessions } => len64(sessions),
+            Hand::Coming { resource, sessions } | Hand::Held { resource, sessions } => v(*resource) + len64(sessions),
             Hand::Lapses { lapsed, waiting } => len64(lapsed) + len64(waiting),
             Hand::Half { resource, len, leader, rows, .. } => {
                 v(*resource) + 2 + v(*len) + 2 + 4 + v(*leader) + v(*rows)
             }
             Hand::FreshHalf { resource, point, .. } => v(*resource) + v(*point) + 1,
-            Hand::Applied { sessions, .. } => len64(sessions) + 1,
+            Hand::Applied { resource, sessions, .. } => v(*resource) + len64(sessions) + 1,
             Hand::Gone { resource } => v(*resource),
             Hand::Dropped { sub, .. } => 4 + v(*sub),
             Hand::Open { resource, name, options, .. } => {
@@ -376,7 +382,10 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_varint(out, *term);
             put_varint(out, *leader);
         }
-        Hand::Coming { sessions } | Hand::Held { sessions } => out.extend_from_slice(sessions),
+        Hand::Coming { resource, sessions } | Hand::Held { resource, sessions } => {
+            put_varint(out, *resource);
+            out.extend_from_slice(sessions);
+        }
         Hand::Lapses { lapsed, waiting } => {
             out.extend_from_slice(lapsed);
             out.extend_from_slice(waiting);
@@ -395,7 +404,8 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_varint(out, *point);
             out.push(u8::from(*ended));
         }
-        Hand::Applied { sessions, applied } => {
+        Hand::Applied { resource, sessions, applied } => {
+            put_varint(out, *resource);
             out.extend_from_slice(sessions);
             out.push(u8::from(*applied));
         }
@@ -1506,8 +1516,8 @@ fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<'a>, Bad> {
             let g = group(b)?;
             Hand::Leader { resource, group: Group { resource: id, group: g }, term: b.varint()?, leader: b.varint()? }
         }
-        hand::COMING => Hand::Coming { sessions: session_list(b)? },
-        hand::HELD => Hand::Held { sessions: session_list(b)? },
+        hand::COMING => Hand::Coming { resource: b.varint()?, sessions: session_list(b)? },
+        hand::HELD => Hand::Held { resource: b.varint()?, sessions: session_list(b)? },
         hand::LAPSES => Hand::Lapses { lapsed: session_list(b)?, waiting: session_list(b)? },
         hand::HALF => {
             let resource = b.varint()?;
@@ -1520,7 +1530,10 @@ fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<'a>, Bad> {
             Hand::Half { resource, first, len, group: g, leader: b.varint()?, rows: b.varint()? }
         }
         hand::FRESH_HALF => Hand::FreshHalf { resource: b.varint()?, point: b.varint()?, ended: b.flag()? },
-        hand::APPLIED => Hand::Applied { sessions: session_list(b)?, applied: b.flag()? },
+        hand::APPLIED => {
+            let resource = b.varint()?;
+            Hand::Applied { resource, sessions: session_list(b)?, applied: b.flag()? }
+        }
         hand::GONE => Hand::Gone { resource: b.varint()? },
         hand::DROPPED => Hand::Dropped { link: b.u32()?, sub: b.varint()? },
         hand::OPEN => match b.u8()? {

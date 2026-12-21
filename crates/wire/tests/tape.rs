@@ -206,8 +206,8 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-kind-26", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (since the shell's step HT1; SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
-    ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { sessions: SESSIONS_TWO }))),
-    ("tape-hand-held", Case::Event(Event::Hand(Hand::Held { sessions: SESSIONS_ONE }))),
+    ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
+    ("tape-hand-held", Case::Event(Event::Hand(Hand::Held { resource: 1, sessions: SESSIONS_ONE }))),
     (
         "tape-hand-lapses",
         Case::Event(Event::Hand(Hand::Lapses { lapsed: &[1, 7, 0, 0, 0, 0, 0, 0, 0], waiting: &[0] })),
@@ -217,7 +217,10 @@ const CASES: &[(&str, Case)] = &[
         Case::Event(Event::Hand(Hand::Half { resource: 3, first: 2048, len: 2048, group: 1, leader: 3, rows: 300 })),
     ),
     ("tape-hand-fresh-half", Case::Event(Event::Hand(Hand::FreshHalf { resource: 3, point: 7, ended: true }))),
-    ("tape-hand-applied", Case::Event(Event::Hand(Hand::Applied { sessions: SESSIONS_ONE, applied: false }))),
+    (
+        "tape-hand-applied",
+        Case::Event(Event::Hand(Hand::Applied { resource: 1, sessions: SESSIONS_ONE, applied: false })),
+    ),
     ("tape-hand-gone", Case::Event(Event::Hand(Hand::Gone { resource: 300 }))),
     ("tape-hand-dropped", Case::Event(Event::Hand(Hand::Dropped { link: 5, sub: 300 }))),
     (
@@ -418,8 +421,12 @@ mod json {
                 num(term),
                 num(leader)
             ),
-            Hand::Coming { sessions } => format!("\"form\":\"coming\",\"sessions\":{}", hex(sessions)),
-            Hand::Held { sessions } => format!("\"form\":\"held\",\"sessions\":{}", hex(sessions)),
+            Hand::Coming { resource, sessions } => {
+                format!("\"form\":\"coming\",\"resource\":{},\"sessions\":{}", num(resource), hex(sessions))
+            }
+            Hand::Held { resource, sessions } => {
+                format!("\"form\":\"held\",\"resource\":{},\"sessions\":{}", num(resource), hex(sessions))
+            }
             Hand::Lapses { lapsed, waiting } => {
                 format!("\"form\":\"lapses\",\"lapsed\":{},\"waiting\":{}", hex(lapsed), hex(waiting))
             }
@@ -437,9 +444,11 @@ mod json {
                 num(resource),
                 num(point)
             ),
-            Hand::Applied { sessions, applied } => {
-                format!("\"form\":\"applied\",\"sessions\":{},\"applied\":{applied}", hex(sessions))
-            }
+            Hand::Applied { resource, sessions, applied } => format!(
+                "\"form\":\"applied\",\"resource\":{},\"sessions\":{},\"applied\":{applied}",
+                num(resource),
+                hex(sessions)
+            ),
             Hand::Gone { resource } => format!("\"form\":\"gone\",\"resource\":{}", num(resource)),
             Hand::Dropped { link, sub } => format!("\"form\":\"dropped\",\"link\":{},\"sub\":{}", num(link), num(sub)),
             Hand::Open { resource, group, name, options } => format!(
@@ -648,12 +657,12 @@ fn one_of_each() -> Vec<Event<'static>> {
             term: 1 << 40,
             leader: 0,
         }),
-        Event::Hand(Hand::Coming { sessions: SESSIONS_TWO }),
-        Event::Hand(Hand::Held { sessions: &[0] }),
+        Event::Hand(Hand::Coming { resource: u64::MAX, sessions: SESSIONS_TWO }),
+        Event::Hand(Hand::Held { resource: 1, sessions: &[0] }),
         Event::Hand(Hand::Lapses { lapsed: SESSIONS_TWO, waiting: SESSIONS_ONE }),
         Event::Hand(Hand::Half { resource: 1, first: 0, len: 2048, group: 0, leader: 0, rows: u64::MAX }),
         Event::Hand(Hand::FreshHalf { resource: 1 << 20, point: u64::MAX, ended: false }),
-        Event::Hand(Hand::Applied { sessions: SESSIONS_TWO, applied: true }),
+        Event::Hand(Hand::Applied { resource: 1 << 20, sessions: SESSIONS_TWO, applied: true }),
         Event::Hand(Hand::Gone { resource: 1 }),
         Event::Hand(Hand::Dropped { link: u32::MAX, sub: u64::MAX }),
         Event::Hand(Hand::Open { resource: 1 << 30, group: 0, name: "orders", options: &[0x08, 0x00] }),

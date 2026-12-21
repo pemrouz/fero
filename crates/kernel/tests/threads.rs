@@ -1134,6 +1134,13 @@ fn lapse_proposed(w: &mut World, s: u64) {
     assert_eq!(w.ts[1].proposed(SESSIONS, 0), 1, "the lapse's remove");
 }
 
+/// Hand-off `h`'s kind 23 body.
+fn bytes(h: &Hand<'_>) -> Vec<u8> {
+    let mut b = Vec::new();
+    tape::put_hand(&mut b, h);
+    b
+}
+
 /// The lapse's two phases: the `#sessions` thread keeps the entry that
 /// lapses a session unapplied and hands form 2 to every other thread but
 /// its resource's other group's; each holds that session's attempts,
@@ -1159,11 +1166,12 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     assert_eq!(coming[0].0, HandTo::Others { resource: SESSIONS_NO, group: 0 });
     let mut want = Vec::new();
     put_sessions(&mut want, &[s]);
-    assert_eq!(coming[0].1[0], 2);
-    assert_eq!(coming[0].1[1..], want[..], "form 2: the sessions it lapses");
+    let form_2 = bytes(&Hand::Coming { resource: SESSIONS_NO, sessions: &want });
+    assert_eq!(coming[0].1, form_2, "form 2: the `#sessions` open's number and the sessions it lapses");
     let held = w.carry();
     assert_eq!(held.len(), 2, "each thread form 2 reached acknowledges: the front and `ORDERS`'");
-    assert!(held.iter().all(|h| h[0] == 3 && h[1..] == want[..]), "form 3's sessions");
+    let form_3 = bytes(&Hand::Held { resource: SESSIONS_NO, sessions: &want });
+    assert!(held.iter().all(|h| *h == form_3), "form 3: the number and the sessions");
     assert!(w.ts[2].tape.buf.len() < w.ts[3].tape.buf.len(), "`#sessions`' other group got no form 2");
     // A thread opened while the lapse waits: form 4 after its open.
     let mut late = T::new(4);
@@ -1217,10 +1225,10 @@ fn form_7_never_applied_releases_the_holds_and_form_4_feeds() {
     let mut list = Vec::new();
     put_sessions(&mut list, &[s]);
     let p = part(0);
-    w.ts[3].form(&Hand::Coming { sessions: &list });
+    w.ts[3].form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
     w.ts[3].send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
     assert_eq!(w.ts[3].said(), [], "held");
-    w.ts[3].form(&Hand::Applied { sessions: &list, applied: false });
+    w.ts[3].form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
     w.ts[3].commit(ORDERS, 0);
     assert_eq!(w.ts[3].said(), [(LINK, 1, DONE)], "judged as if no lapse came");
     // Form 4's lapsed sessions: fed at the open.
@@ -1253,7 +1261,7 @@ fn a_lost_lead_lets_its_held_attempts_go_as_now() {
     let t = &mut w.ts[3];
     t.open(ITEMS_NO, 0, ITEMS);
     t.gain(ITEMS, 0);
-    t.form(&Hand::Coming { sessions: &list });
+    t.form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
     t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
     t.send(LINK, &write(2, ITEMS, &[&p, "r"], s, 1));
     assert_eq!(t.said(), [], "both held");
@@ -1279,7 +1287,7 @@ fn a_lost_lead_lets_its_held_attempts_go_as_now() {
     t.unseat(key_of(ITEMS, 0));
     assert_eq!(t.said(), [(LINK, 2, NO_LEADER)]);
     // Form 7 finds nothing held.
-    t.form(&Hand::Applied { sessions: &list, applied: false });
+    t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
     assert_eq!(t.said(), []);
     assert_eq!(t.pending.len(), 0);
     t.done();
@@ -1297,13 +1305,13 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     put_sessions(&mut list, &[s]);
     let p = part(0);
     let t = &mut w.ts[3];
-    t.form(&Hand::Coming { sessions: &list });
+    t.form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
     t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
     assert_eq!(t.said(), [], "held");
     t.reopen(ORDERS_NO, 0, ORDERS);
     t.form(&Hand::Lapses { lapsed: &[0], waiting: &list });
     t.gain(ORDERS, 0);
-    t.form(&Hand::Applied { sessions: &list, applied: false });
+    t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
     assert_eq!(t.proposed(ORDERS, 0), 0, "nothing of the first open reaches the reopen");
     assert_eq!(t.said(), []);
     t.done();
@@ -1316,8 +1324,64 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     w.ts[1].gain(SESSIONS, 0);
     let coming: Vec<_> = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 2).collect();
     assert_eq!(coming.len(), 1, "a form 2 of its own: {coming:?}");
-    assert_eq!(coming[0].1[1..], list[..], "the restored lapse's session");
+    let form_2 = bytes(&Hand::Coming { resource: SESSIONS_NO + 10, sessions: &list });
+    assert_eq!(coming[0].1, form_2, "the reopen's number and the restored lapse's session");
     w.ts[1].done();
+}
+
+/// HT1's review fixes, pick 4: forms 2, 3 and 7 carry the `#sessions`
+/// open's number. `#sessions` closes with its lapse's entry kept, its
+/// form 3 and form 7 (0) still on their way, and opens again: its restored
+/// entry is kept behind a form 2 of the reopen's number, which `ORDERS`'
+/// thread keeps with the session it holds. The old open's form 3 applies
+/// nothing on the reopen, a form 3 of the reopen naming other sessions
+/// applies nothing, and the old open's form 7 lets no hold of the reopen
+/// go; the reopen's own form 3 applies, and its form 7 releases. Red on
+/// HT1's code, whose stale form 3 applied the reopen's kept entry and
+/// whose stale form 7 let its hold go.
+#[test]
+fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    let old = w.carry();
+    assert_eq!(old[0], bytes(&Hand::Held { resource: SESSIONS_NO, sessions: &list }));
+    // The reopen, numbered `SESSIONS_NO` + 10: form 2 again, carried.
+    w.ts[1].reopen(SESSIONS_NO, 0, SESSIONS);
+    w.ts[1].gain(SESSIONS, 0);
+    let now = w.carry();
+    let reopen = SESSIONS_NO + 10;
+    assert!(now.contains(&bytes(&Hand::Held { resource: reopen, sessions: &list })), "{now:?}");
+    let p = part(0);
+    w.ts[3].send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(w.ts[3].said(), [], "held");
+    // The old open's form 3, and the reopen's naming other sessions.
+    w.ts[1].hand(&old[0]);
+    let mut others = Vec::new();
+    put_sessions(&mut others, &[s + 1]);
+    w.ts[1].form(&Hand::Held { resource: reopen, sessions: &others });
+    let applied = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 7).count();
+    // The old open's form 7 (0), late.
+    w.ts[3].form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(
+        (applied, w.ts[3].said()),
+        (0, vec![]),
+        "a stale form 3 applied nothing and a stale form 7 let no hold go"
+    );
+    // The reopen's form 3: its form 7 (1) releases the hold.
+    w.ts[1].form(&Hand::Held { resource: reopen, sessions: &list });
+    let form_7 = bytes(&Hand::Applied { resource: reopen, sessions: &list, applied: true });
+    assert_eq!(w.ts[1].hands.iter().filter(|h| h.1 == form_7).count(), 1, "{:?}", w.ts[1].hands);
+    w.carry();
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
+    for t in &w.ts {
+        t.done();
+    }
 }
 
 /// A root call of `ORDERS`, ask `ask`, with a check that passes: a call
