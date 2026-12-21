@@ -22,7 +22,8 @@
 //!    (`stream-numbers.6`);
 //! 2. what slice 1 leaves out, refused at once with [`LEFT_OUT`]: a count
 //!    of items not 1, a bit 6 that does not match the stream's bit 63, a
-//!    guard past `version`, an insert or an order step, a write that would
+//!    guard past `version` (but, since AV, a whole row's `absent` and
+//!    `present`), an insert or an order step, a write that would
 //!    nest past 60, whatever its path names; then a path that names
 //!    `__proto__`, refused `bad-key` from the path alone (`shape-rule.2`,
 //!    V5-59), a final refusal; then a field path naming one of the other
@@ -38,7 +39,9 @@
 //!    write to a row not there at the log end is refused `absent-row`
 //!    (`judged-writes.6`);
 //! 4. the version guard against the log-end version, else (0, 0)
-//!    (`judged-writes.1`); a failed one is refused `conflict` with the
+//!    (`judged-writes.1`); since AV (spec/SURFACE.md 5.5) a whole row's
+//!    `absent` and `present` against the row's presence at the log end,
+//!    under the same id; a failed one is refused `conflict` with the
 //!    version the row holds;
 //! 5. a remove of nothing: a record with no change, answered done with the
 //!    row's version as it stands (`judged-writes.4`);
@@ -492,16 +495,32 @@ impl Group {
             self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
             return;
         }
-        if let Guard::Version(g) = w.guard {
-            if g == Version::ZERO && end.version == Version::ZERO {
-                count!(self, never_written);
+        match w.guard {
+            Guard::Version(g) => {
+                if g == Version::ZERO && end.version == Version::ZERO {
+                    count!(self, never_written);
+                }
+                // The guard is tested at the log end. Off, every guard passes.
+                if rule!("judged-writes.1", g != end.version, off = false) {
+                    count!(self, conflicts);
+                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    return;
+                }
             }
-            // The guard is tested at the log end. Off, every guard passes.
-            if rule!("judged-writes.1", g != end.version, off = false) {
-                count!(self, conflicts);
-                self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
-                return;
+            // A row's `absent` and `present` (spec/SURFACE.md 5.5, AV),
+            // tested on the row's presence at the log end, not on its
+            // version: a removed row is not there, though its version is
+            // not (0, 0). Only a whole row's write or remove gets here (a
+            // field's is left out above). Off, every guard passes.
+            Guard::Absent | Guard::Present => {
+                let want = matches!(w.guard, Guard::Present);
+                if rule!("judged-writes.1", end.here != want, off = false) {
+                    count!(self, conflicts);
+                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    return;
+                }
             }
+            _ => {}
         }
         if remove && !end.here {
             count!(self, nothing);
@@ -841,6 +860,8 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
 /// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
 /// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
+/// Of the guards, `equals`, `lock` and `expired` are left out, and
+/// `absent` and `present` on a field write or a field remove.
 /// A path naming one of the other eleven inherited names is left out
 /// after `bad-key`, by the caller. A deriver's marked write is judged as
 /// any write, but a bit 6 that does not match the stream's bit 63 is left
@@ -848,7 +869,18 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// writers set bit 6 from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
+    if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
+        return true;
+    }
+    // The guards judged: none, `version`, and since AV a whole row's
+    // `absent` and `present` (spec/SURFACE.md 5.5). On a field they test
+    // the field (`field-guards.1`), which waits for step A2.
+    let judged = match w.guard {
+        Guard::None | Guard::Version(_) => true,
+        Guard::Absent | Guard::Present => ch.path().left() == 0,
+        _ => false,
+    };
+    if !judged {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {
