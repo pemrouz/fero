@@ -418,14 +418,12 @@ pub struct Node {
     pub(crate) sending: BTreeMap<u32, Vec<u8>>,
     /// Leadership events since the last gathering.
     pub(crate) leads: Vec<Lead>,
-    /// The items gathered at a take, and how many of their bytes went.
-    pub(crate) items: Vec<u8>,
-    pub(crate) handed: u64,
-    /// Where each entry of a gathered kind 7 or kind 8 item starts in
-    /// `items`, in order, so a take whose first item is one of them and
-    /// does not fit can give it in parts (spec/SHELL.md 2.8, "A resource's
-    /// notices told in parts"). Kept with its room.
-    pub(crate) cuts: Vec<u64>,
+    /// The items gathered at a take, how many of their bytes went, and
+    /// where each entry of a gathered kind 7 or kind 8 item starts, so a
+    /// take whose first item is one of them and does not fit can give it
+    /// in parts (spec/SHELL.md 2.8, "A resource's notices told in parts").
+    /// Kept with its room.
+    pub(crate) list: crate::hub::List,
     /// Whether the main thread has taken since the last wake.
     pub(crate) taken: bool,
     /// Room for one message, and for a check's answer.
@@ -544,9 +542,7 @@ impl Node {
             relays: Relays::default(),
             sending: BTreeMap::new(),
             leads: Vec::new(),
-            items: Vec::new(),
-            handed: 0,
-            cuts: Vec::new(),
+            list: crate::hub::List::default(),
             taken: true,
             msg: Vec::new(),
             check: Vec::new(),
@@ -1107,7 +1103,7 @@ impl Node {
     /// take.
     fn holds(&self) -> bool {
         let known = |n: &u64| self.resources.get(n).is_some_and(|r| r.opened || r.ready());
-        wire::num::len64(&self.items) > self.handed
+        !self.list.is_empty()
             || !self.leads.is_empty()
             || !self.local.is_empty()
             || !self.answered.is_empty()

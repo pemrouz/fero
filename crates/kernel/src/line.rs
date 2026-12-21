@@ -68,19 +68,12 @@ const NOTICES: u8 = 7;
 const AGAIN: u8 = 8;
 pub(crate) const ANSWERS: u8 = 9;
 const OPENED: u8 = 10;
-/// Kind 13, "more", with no body: the last item of a take that left items
-/// behind (SHAPES 10.3; spec/SHELL.md 2.8, cut 4).
-const MORE: u8 = 13;
 
 /// SHAPES 10.5's row kinds, of slice 1's least: a group, a link, the
 /// journal.
 const HEALTH_GROUP: u8 = 1;
 const HEALTH_LINK: u8 = 2;
 const HEALTH_JOURNAL: u8 = 3;
-/// An item's head, its kind and its body's length, and a group as SHAPES
-/// 10.4 writes it, which kinds 7 and 8 begin with.
-const HEAD: u64 = 5;
-const GROUP: u64 = 18;
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
@@ -610,91 +603,15 @@ impl Node {
         filled
     }
 
-    /// Call 2, a take: whole items, in order, each while kind 13's five
-    /// bytes still fit after it, or while it fits at all when it is the
-    /// last item there is; then kind 13 when items remain (SHAPES 10.3,
-    /// as picked at H4c: spec/SHELL.md 5.1). So kind 13 never comes
-    /// alone. A first item that does not fit so, a resource's notices,
-    /// is given in parts ([`Node::take_part`]). The bytes it filled. With
-    /// none left from an earlier take it gathers first.
+    /// Call 2, a take: [`crate::hub::take`] over Node's gathered list
+    /// (spec/SHELL.md 2.15, as built at HT1: Node's take and its part moved
+    /// out whole, the same bytes). With none left from an earlier take it
+    /// gathers first.
     fn take(&mut self, buf: &mut [u8]) -> u64 {
-        if self.handed >= len64(&self.items) {
+        if self.list.is_empty() {
             self.gather();
         }
-        let (start, end) = (self.handed, len64(&self.items));
-        let room = len64(buf);
-        let mut at = start;
-        while at < end {
-            let next = at + 5 + u64::from(self.item_len(at));
-            let need = if next == end { next - start } else { next - start + 5 };
-            if need > room {
-                break;
-            }
-            at = next;
-        }
-        if at == start && start < end {
-            return self.take_part(buf);
-        }
-        let n = ix64(at - start);
-        buf[..n].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
-        self.handed = at;
-        if at == end {
-            return at - start;
-        }
-        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
-        at - start + 5
-    }
-
-    /// A take whose first item does not fit with kind 13's 5 bytes after
-    /// it, unless it is the last there is (spec/SHELL.md 2.8, "A
-    /// resource's notices told in parts"). A kind 7 or kind 8 item gives
-    /// its first part: an item of its kind and group with the most of its
-    /// entries, whole and in order, that fit with kind 13 after them; then
-    /// kind 13. The rest stays the next item: its head and group are
-    /// written just before its first entry, over bytes already handed.
-    ///
-    /// # Panics
-    /// The caller's fault, as at H4c: a first item of another kind, or one
-    /// whose first entry does not fit with its head, its group and kind 13
-    /// after it.
-    fn take_part(&mut self, buf: &mut [u8]) -> u64 {
-        let start = self.handed;
-        let kind = self.items[ix64(start)];
-        let stop = start + HEAD + u64::from(self.item_len(start));
-        let room = len64(buf);
-        // The entries after the first: where a part may end.
-        let lo = self.cuts.partition_point(|&e| e <= start + HEAD + GROUP);
-        let hi = self.cuts.partition_point(|&e| e < stop);
-        let cut = (kind == NOTICES || kind == AGAIN)
-            .then(|| self.cuts[lo..hi].iter().rev().find(|&&e| e - start + 5 <= room).copied())
-            .flatten();
-        let Some(e) = cut else {
-            panic!(
-                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, of kind {kind}, with kind \
-                 13's 5 bytes after it unless it is the last, nor, for a resource's notices, its first entry: the \
-                 caller's fault (server/DESIGN.md 2.5; SHAPES 10.3; spec/SHELL.md 2.8)",
-                stop - start
-            );
-        };
-        let (s, n) = (ix64(start), ix64(e - start));
-        buf[..n].copy_from_slice(&self.items[s..ix64(e)]);
-        let body = u32::try_from(e - start - HEAD).expect("kernel: a part is shorter than its item");
-        buf[1..5].copy_from_slice(&body.to_le_bytes());
-        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
-        // The rest: its group, then its head, just before its first entry.
-        let h = ix64(e - HEAD - GROUP);
-        self.items.copy_within(s + ix64(HEAD)..s + ix64(HEAD + GROUP), h + ix64(HEAD));
-        let rest = u32::try_from(stop - e + GROUP).expect("kernel: the rest is shorter than its item");
-        self.items[h] = kind;
-        self.items[h + 1..h + 5].copy_from_slice(&rest.to_le_bytes());
-        self.handed = e - HEAD - GROUP;
-        e - start + 5
-    }
-
-    /// The body length of the item gathered at `at`.
-    fn item_len(&self, at: u64) -> u32 {
-        let k = ix64(at);
-        u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]])
+        crate::hub::take(&mut self.list, buf)
     }
 
     /// Gathers the items a take hands (pick 16's order, as amended at S7a):
@@ -704,11 +621,9 @@ impl Node {
     /// each resource held and applied since, then the calls taken, each
     /// once its resource's kind 10 has gone.
     fn gather(&mut self) {
-        let mut items = core::mem::take(&mut self.items);
-        items.clear();
-        let mut cuts = core::mem::take(&mut self.cuts);
-        cuts.clear();
-        self.handed = 0;
+        self.list.clear();
+        let mut items = core::mem::take(&mut self.list.items);
+        let mut cuts = core::mem::take(&mut self.list.cuts);
         for l in core::mem::take(&mut self.leads) {
             let Some(r) = self.resources.get(&l.resource) else { continue };
             item(&mut items, LEADERSHIP, |b| {
@@ -826,8 +741,8 @@ impl Node {
             false
         });
         self.going = going;
-        self.items = items;
-        self.cuts = cuts;
+        self.list.items = items;
+        self.list.cuts = cuts;
     }
 }
 

@@ -145,6 +145,7 @@ mod fold;
 mod fresh;
 pub mod group;
 mod hand;
+pub mod hub;
 pub mod index;
 pub mod input;
 pub mod judge;

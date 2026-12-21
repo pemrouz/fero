@@ -1,0 +1,295 @@
+//! The hub's pure part (spec/SHELL.md 2.15, as built at HT1): the merge of
+//! the threads' gathers in pick 16's order (row 12's merge half), the take
+//! over the merged list, the router and the splits of a call.
+
+use kernel::hub::{self, merge, split_read, tag, tagged, Calls, Gathered, List, Routed, Router, FRONT};
+use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{end_message, ANSWER, ASK, END, PING, SUB};
+use wire::value::{put_value, Value};
+
+const ID: [u8; 16] = [3; 16];
+const OTHER_ID: [u8; 16] = [4; 16];
+
+/// One item: its kind, its body's length and its body.
+fn item(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![kind];
+    out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// A kind 7 or 8 item of group `g` of `ID` with `entries`, appended to
+/// `items`, each entry's start pushed to `cuts`.
+fn notices(items: &mut Vec<u8>, cuts: &mut Vec<u64>, kind: u8, g: u16, entries: &[&[u8]]) {
+    let at = items.len();
+    let mut body = ID.to_vec();
+    body.extend_from_slice(&g.to_le_bytes());
+    let mut starts = Vec::new();
+    for e in entries {
+        starts.push(at + 5 + body.len());
+        body.extend_from_slice(e);
+    }
+    items.extend_from_slice(&item(kind, &body));
+    cuts.extend(starts.into_iter().map(|s| u64::try_from(s).unwrap()));
+}
+
+/// A kind 2 item: link 0 and an `ASK` message whose body starts with ask
+/// number `ask`.
+fn call(ask: u8) -> Vec<u8> {
+    let mut body = 0u32.to_le_bytes().to_vec();
+    body.extend_from_slice(&[ASK, 0, 2, 0, 0, 0, ask, 3]);
+    item(2, &body)
+}
+
+/// Group 0's and group 1's gathers of resource 1, and the front's.
+fn gathers() -> [(Vec<u8>, Vec<u64>); 3] {
+    let (mut g0, mut c0) = (Vec::new(), Vec::new());
+    g0.extend_from_slice(&item(3, b"lead-0"));
+    notices(&mut g0, &mut c0, 7, 0, &[b"n0a", b"n0b"]);
+    g0.extend_from_slice(&item(9, b"answer-0"));
+    g0.extend_from_slice(&item(10, b"opened"));
+    g0.extend_from_slice(&call(7));
+    let (mut g1, mut c1) = (Vec::new(), Vec::new());
+    g1.extend_from_slice(&item(3, b"lead-1"));
+    notices(&mut g1, &mut c1, 8, 1, &[b"a1a"]);
+    notices(&mut g1, &mut c1, 7, 1, &[b"n1a", b"n1b", b"n1c"]);
+    g1.extend_from_slice(&item(12, b"point"));
+    g1.extend_from_slice(&item(11, b"end"));
+    let front = item(9, b"answer-f");
+    [(g0, c0), (g1, c1), (front, Vec::new())]
+}
+
+/// The items of `bytes` as (kind, body).
+fn walk(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let len = usize::try_from(u32::from_le_bytes(bytes[at + 1..at + 5].try_into().unwrap())).unwrap();
+        out.push((bytes[at], bytes[at + 5..at + 5 + len].to_vec()));
+        at += 5 + len;
+    }
+    out
+}
+
+fn merged() -> (List, Calls) {
+    let g = gathers();
+    let mut parts = [
+        Gathered { thread: 2, from: Some((1, 1)), items: &g[1].0, cuts: &g[1].1 },
+        Gathered { thread: 0, from: None, items: &g[2].0, cuts: &g[2].1 },
+        Gathered { thread: 1, from: Some((1, 0)), items: &g[0].0, cuts: &g[0].1 },
+    ];
+    let mut list = List::default();
+    let mut calls = Calls::new();
+    merge(&mut parts, &mut list, &mut calls);
+    (list, calls)
+}
+
+#[test]
+fn row_12_the_merge_lays_every_kind_out_in_pick_16_s_order_both_groups_side_by_side() {
+    let (list, calls) = merged();
+    let kinds: Vec<(u8, Vec<u8>)> = walk(&list.items);
+    let names: Vec<(u8, &[u8])> =
+        kinds.iter().map(|(k, b)| (*k, if *k == 7 || *k == 8 { &b[16..18] } else { &b[..] })).collect();
+    let want: Vec<(u8, &[u8])> = vec![
+        (3, b"lead-0"),
+        (3, b"lead-1"),
+        (7, &[0, 0]),
+        (8, &[1, 0]),
+        (7, &[1, 0]),
+        (9, b"answer-f"),
+        (9, b"answer-0"),
+        (12, b"point"),
+        (11, b"end"),
+        (10, b"opened"),
+    ];
+    assert_eq!(&names[..want.len()], &want[..], "the merged list is in pick 16's order");
+    assert_eq!(names.len(), want.len() + 1);
+    assert_eq!(kinds.last().unwrap().0, 2);
+    // Each kind 7 and 8 entry's start, carried along: the entries read
+    // back from the merged list as they went in.
+    let mut entries = Vec::new();
+    for &c in &list.cuts {
+        let at = usize::try_from(c).unwrap();
+        entries.push(list.items[at..at + 3].to_vec());
+    }
+    let want: Vec<&[u8]> = vec![b"n0a", b"n0b", b"a1a", b"n1a", b"n1b", b"n1c"];
+    assert_eq!(entries, want);
+    // The call laid out is kept by its link and ask number, with its thread.
+    assert_eq!(calls.get(&(0, 7)), Some(&1));
+}
+
+#[test]
+fn row_12_the_take_fills_the_room_with_kind_13_and_loses_nothing() {
+    let (mut list, _) = merged();
+    let whole = walk(&list.items);
+    // Every room from the least a notice's entry needs up: the takes, kind
+    // 13 between them and parts joined again, give back the list.
+    for room in [31usize, 32, 40, 64, 1000] {
+        let (mut l, _) = merged();
+        let mut got: Vec<(u8, Vec<u8>)> = Vec::new();
+        let mut takes = 0;
+        loop {
+            let mut buf = vec![0; room];
+            let n = usize::try_from(hub::take(&mut l, &mut buf)).unwrap();
+            assert!(n > 0 && n <= room, "a take fills its room and never gives nothing while items are left");
+            takes += 1;
+            let mut items = walk(&buf[..n]);
+            let more = items.last().is_some_and(|i| i.0 == 13);
+            if more {
+                assert_eq!(items.pop().unwrap().1, Vec::<u8>::new(), "kind 13 has no body");
+                assert!(!items.is_empty(), "kind 13 never comes alone");
+            }
+            for (k, b) in items {
+                match got.last_mut() {
+                    // A part of a resource's notices: its group again, then
+                    // the next entries.
+                    Some((lk, lb)) if (k == 7 || k == 8) && *lk == k && lb[..18] == b[..18] && joined(&whole, lb) => {
+                        lb.extend_from_slice(&b[18..]);
+                    }
+                    _ => got.push((k, b)),
+                }
+            }
+            if !more {
+                break;
+            }
+            assert!(takes < 100);
+        }
+        assert!(l.is_empty(), "the last take hands the list's last item, with no kind 13");
+        assert_eq!(got, whole, "room {room}: nothing is lost and nothing comes twice");
+    }
+    // A room the first entry does not fit is the caller's fault, as at H4c.
+    let mut buf = vec![0; 8];
+    assert!(std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| hub::take(&mut list, &mut buf))).is_err());
+}
+
+/// Whether `part`, a kind 7 or 8 item's body taken so far, is shorter than
+/// the whole item of its kind and group: a later part joins it.
+fn joined(whole: &[(u8, Vec<u8>)], part: &[u8]) -> bool {
+    whole.iter().any(|(_, b)| b.len() > part.len() && b.starts_with(part))
+}
+
+/// An `ASK` write of `["<p>", "r"]` on ask `ask`, its check naming `name`.
+fn ask_write(ask: u64, name: &str, p: &str) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Write,
+        resource: [0; 16],
+        check: Some(Check { name, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    put_ask_write(&mut out, Type::Update, &[Step::Text(p), Step::Text("r")], &[], None, Some(&v), Guard::None);
+    end_message(&mut out, at, 0).unwrap();
+    out
+}
+
+/// A partition whose slot falls in group `g`'s half.
+fn part(g: u16) -> String {
+    (b'a'..=b'z')
+        .map(|c| String::from(char::from(c)))
+        .find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g)
+        .expect("a letter for each half")
+}
+
+/// A `SUB` body: sub `sub` of group `g` of `id`, a whole resource in state
+/// mode from now.
+fn sub(sub: u8, id: [u8; 16], g: u16) -> Vec<u8> {
+    let mut b = vec![sub];
+    b.extend_from_slice(&id);
+    b.extend_from_slice(&[1, 1]);
+    b.extend_from_slice(&g.to_le_bytes());
+    b.push(0);
+    wire::flow::sub(&b).expect("a row's SUB reads");
+    b
+}
+
+#[test]
+fn the_router_names_each_message_s_thread() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    let (w0, w1) = (ask_write(1, "orders", &part(0)), ask_write(2, "orders", &part(1)));
+    assert_eq!(r.route(9, ASK, w0[1], &w0[6..]), Routed::To(3), "a write by its slot's group");
+    assert_eq!(r.route(9, ASK, w1[1], &w1[6..]), Routed::To(4));
+    let none = ask_write(3, "carts", &part(0));
+    assert_eq!(r.route(9, ASK, none[1], &none[6..]), Routed::To(FRONT), "no open resource: the front");
+    assert_eq!(r.route(9, PING, 0, &[]), Routed::Every);
+    let mut answer = Vec::new();
+    wire::num::put_varint(&mut answer, tag(4, 9));
+    assert_eq!(r.route(9, ANSWER, 0, &answer), Routed::To(4), "a forward's answer by its tag");
+    assert_eq!(tagged(tag(4, 9)), 4);
+    assert_eq!(tag(4, 9), 4 * (1 << 40) + 9);
+    // A SUB by its group; its END to the same thread; one for no sub it
+    // knows to the front.
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
+    assert_eq!(r.route(9, SUB, 0, &sub(6, OTHER_ID, 0)), Routed::To(FRONT));
+    // The same number again on the link for the other group: form 9 first.
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 0)), Routed::Again { held: 4, to: 3 });
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(3));
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(FRONT));
+    // The same number on another link is its own.
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
+    assert_eq!(r.route(8, SUB, 0, &sub(5, ID, 0)), Routed::To(3));
+    // A Raft verb by the group its first 18 bytes name.
+    let mut verb = ID.to_vec();
+    verb.extend_from_slice(&1u16.to_le_bytes());
+    assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(4));
+    verb[16] = 2;
+    assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(FRONT));
+    // A close takes the resource out of the table.
+    r.close(1);
+    assert_eq!(r.route(9, ASK, w0[1], &w0[6..]), Routed::To(FRONT));
+}
+
+#[test]
+fn call_1_splits_by_entry_in_the_buffer_s_order() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    let entry = |verb: u8, flags: u8, body: &[u8]| {
+        let mut e = 0u32.to_le_bytes().to_vec();
+        e.extend_from_slice(&[verb, flags]);
+        e.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        e.extend_from_slice(body);
+        e
+    };
+    let (w0, w1) = (ask_write(1, "orders", &part(0)), ask_write(2, "orders", &part(1)));
+    let mut hand1 = ID.to_vec();
+    hand1.extend_from_slice(&[1, 0, 9, 9]);
+    let (a, b, c) = (entry(ASK, w0[1], &w0[6..]), entry(ASK, w1[1], &w1[6..]), entry(0, 0, &hand1));
+    let buf: Vec<u8> = [a.clone(), b.clone(), c.clone(), a.clone()].concat();
+    let split = r.split_hand_in(&buf);
+    assert_eq!(split.len(), 2);
+    assert_eq!(split[&3], [a.clone(), a].concat());
+    assert_eq!(split[&4], [b, c].concat());
+}
+
+#[test]
+fn row_2_call_6_splits_form_1_by_slot_and_form_2_by_its_lowest_bit() {
+    // Form 2: numbers 2p + g, one past 2^32 among them, each to its group.
+    let mut ops = Vec::new();
+    wire::num::put_varint(&mut ops, 4);
+    for n in [6u64, 7, (1 << 32) - 3, 0] {
+        wire::num::put_varint(&mut ops, n);
+    }
+    let s = split_read(2, &ops).unwrap();
+    assert_eq!(s.order, [0, 1, 1, 0]);
+    let read = |b: &[u8]| {
+        let mut r = wire::Reader::new(b);
+        (0..r.varint().unwrap()).map(|_| r.varint().unwrap()).collect::<Vec<u64>>()
+    };
+    assert_eq!(read(&s.groups[0]), [6, 0]);
+    assert_eq!(read(&s.groups[1]), [7, (1 << 32) - 3]);
+    assert!(split_read(3, &[]).is_none());
+}
