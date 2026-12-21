@@ -367,7 +367,7 @@ impl Node {
             if hand.is_some_and(|n| n >= crate::step::QUIET) {
                 continue;
             }
-            let result = hand.and_then(|n| self.op_result(number, a.reply.link, a.reply.ask, n));
+            let result = self.op_result(number, a.reply.link, a.reply.ask, hand.unwrap_or(0));
             let said = match result.as_deref().filter(|_| code == DONE) {
                 Some(v) => Said { result: Some(v), version: None, ..said },
                 None => said,

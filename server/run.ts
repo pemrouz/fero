@@ -132,6 +132,13 @@ export const reasonOf = (e: unknown): string => {
   }
 }
 
+/** The sketch's own method: a batch made at its partition's leader for a run elsewhere. */
+export const BATCH = '$batch'
+export const batchHandler: Handler = async (list, ctx) => {
+  const acks = await (ctx.batch(list as readonly BatchWrite[]) as Handle<readonly (Ack & { value?: unknown })[]>)
+  return acks.map((a) => ({ key: [...a.key], ...(a.version === undefined ? {} : { version: a.version }), ...(a.value === undefined ? {} : { value: a.value }) }))
+}
+
 export class Run {
   readonly place: Place
   #next = 1
@@ -284,6 +291,10 @@ export class Run {
     const name = this.place.name
     const parts = new Set(list.map((b) => String(b.key[0])))
     if (parts.size > 1) return ended(name, false, refused('cross-partition', name, { detail: 'a batch across partitions', hint: 'Write one partition in one batch.' }))
+    if (list.length === 0) return ended(name, true, [])
+    // One of another partition's group, or a root call's: made there, by a method of the sketch's own.
+    const part = String(list[0]?.key[0])
+    if (this.place.group === null || this.place.groupOf(slotOfStep(part)) !== this.place.group) return this.#call([part], BATCH, list) as Handle<readonly Ack[]>
     const mine: Handle<Ack>[] = []
     const batch = ++this.#batches
     const waiting = this.#waiting
@@ -467,7 +478,7 @@ export class Run {
     if (said.code === DONE) {
       const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
       const ack = new Ack(m.key, version, said.skipped, null)
-      m.handle.end(true, said.result === undefined || said.result === null ? ack : Object.assign(ack, { value: said.result }))
+      m.handle.end(true, said.result === null ? ack : Object.assign(ack, { value: said.result.value }))
       return true
     }
     m.handle.end(false, fromWire(said.code, {

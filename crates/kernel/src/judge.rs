@@ -423,6 +423,10 @@ impl Group {
         let p = &ask.parts;
         // The sketch: another writer's op becomes a plain set of its result.
         let worked = if own { None } else { self.worked(c, w, held) };
+        if let Some((_, v, false)) = &worked {
+            // Its answer carries the result, as a hand-in's does.
+            self.op_note(ask.reply.link, ask.reply.ask, 0, v.clone());
+        }
         let mut op_keys = wire::value::Keys::default();
         let w = &match &worked {
             None => *w,

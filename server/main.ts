@@ -37,7 +37,7 @@
 import { line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
-import { type Handler, type Own, Run } from './run.ts'
+import { BATCH as MADE_BATCH, type Handler, type Own, Run, batchHandler } from './run.ts'
 import { dialsOf, tally } from './sketch.ts'
 import { Steps } from './step.ts'
 import { rule } from '../client/src/rule.ts'
@@ -565,7 +565,7 @@ export class Main {
     }
     const name = r.name
     const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name), number: r.number, nextTake: () => this.nextTake() }
-    const handler = r.methods === null ? undefined : r.methods[call.method]
+    const handler = call.method === MADE_BATCH ? batchHandler : r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true
     if (handler === undefined) {
@@ -573,7 +573,7 @@ export class Main {
       return
     }
     const dials = dialsOf(name)
-    if (group !== null && dials.form === 'step') {
+    if (group !== null && dials.form === 'step' && call.method !== MADE_BATCH && call.method !== 'seen') {
       this.#steps.add(place, handler, call.arg, [...ask.rows, ...ask.path], dials)
       return
     }

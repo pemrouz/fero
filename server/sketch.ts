@@ -20,9 +20,11 @@ export interface Dials {
   readonly check: boolean
   /** A: the try from which a step's partition is held for it; 0 never. */
   readonly hold: number
+  /** A: whether a step reaches every row of its group, as in a resource kept in one log. */
+  readonly wide: boolean
 }
 
-const PLAIN: Dials = { form: 'plain', line: false, reads: 'committed', check: false, hold: 0 }
+const PLAIN: Dials = { form: 'plain', line: false, reads: 'committed', check: false, hold: 0, wide: false }
 const dials = new Map<string, Dials>()
 
 /** Sets how `name`'s methods run, before its open. */

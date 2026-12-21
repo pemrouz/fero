@@ -182,8 +182,8 @@ export class StepRun {
 
   get #partKey(): string { return `${this.place.number}\n${String(this.part)}` }
   get #slotKey(): string { return `${this.place.number}\n${this.#slot}` }
-  #rowKey(id: Step): string { return `${this.place.number}\n${String(this.part)}\n${String(id)}` }
-  #key(id: Step): Step[] { return this.#deep ? [this.part, id] : [this.part] }
+  #rowKey(id: Step): string { return `${this.place.number}\n${this.#deep ? String(this.part) : ''}\n${String(id)}` }
+  #key(id: Step): Step[] { return this.#deep ? [this.part, id] : [id] }
 
   /** Its row `id` as this run or an earlier step of its round left it, if either knows it. */
   #known(id: Step): Row | undefined {
@@ -252,7 +252,9 @@ export class StepRun {
     const name = this.place.name
     const mine = (steps: readonly unknown[]): void => {
       if (run !== this.#run || this.#settled) throw this.#no('a lens used after its step ended', 'Await everything before returning.')
-      if (steps.length === 0 || String(steps[0]) !== String(this.part)) {
+      // A resource kept in one log: a step reaches every row there. Here, every row of its group.
+      const near = this.dials.wide && !this.#deep && steps.length > 0 && this.place.groupOf(slotOfStep(String(steps[0]))) === this.place.group
+      if (!near && (steps.length === 0 || String(steps[0]) !== String(this.part))) {
         throw this.#no(`reaching for ${steps.length === 0 ? 'the root' : String(steps[0])} while on ${String(this.part)}`, 'A step reads and writes only what it was called on.')
       }
     }
@@ -273,7 +275,7 @@ export class StepRun {
           return out
         }
         const path = steps.slice(this.#deep ? 2 : 1) as Step[]
-        const id = (this.#deep ? steps[1] : this.part) as Step
+        const id = String(steps[this.#deep ? 1 : 0]) as Step
         const show = (row: Row): unknown => row.here ? valueAt(row.value, path) : undefined
         const row = this.#known(id)
         if (row !== undefined) return ended(name, true, show(row))
@@ -290,7 +292,7 @@ export class StepRun {
         if (key instanceof FeroError) throw key
         const body = encodeWrite(name, key, { type: gone ? 'remove' : 'update', rows: key.rows, path: key.path, at: null, value: gone ? undefined : value }, { kind: 'none' }, false, this.#tally)
         if (body instanceof FeroError) throw body
-        const id = (this.#deep ? key.rows[1] : this.part) as Step
+        const id = String(key.rows[this.#deep ? 1 : 0]) as Step
         const ack = assign ? undefined : ended(name, true, new Ack(key.text, undefined, false, null))
         if (key.path.length === 0) this.#rows.set(id, { here: !gone, value: gone ? undefined : frozen(structuredClone(value)), from: null })
         else {
