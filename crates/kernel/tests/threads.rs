@@ -1812,7 +1812,11 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
         let mut t = T::with(thread, dials);
         t.open(ORDERS_NO, g, ORDERS);
         let asked = t.out.restores.clone();
-        assert_eq!(asked, [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g) }], "by own last 0 and group");
+        assert_eq!(
+            asked,
+            [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g) }],
+            "by own last 0 and group"
+        );
         assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");
         let to = s.chain(thread, old.peers.last_chain());
         let pieces = s.pieces(ORDERS, g, to, 3);
