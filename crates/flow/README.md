@@ -140,13 +140,24 @@ and Node gives each row as it stood then, so every batch applied since
 goes as a `DELTA` run after the last part. A row is taken only while the
 link has room for it (`subscribe.31`): the link's held bytes, the part's
 rows so far, the row, two parts' heads and the place within the queue
-cap, or the link holds nothing at all. Else `Picture::row` answers
+cap, or nothing is on the link's way. Else `Picture::row` answers
 `Took::Wait`, Node pauses the writer and gives the row again at a later
 step; the last part waits the same way and goes at a later seal. A batch
 the ring drops while a picture waits is kept for it, counted in the
 link's queue, and goes after the last part. `Picture::limit` stops a cut
 row between its pieces once Node's bound a step is spent, and
 `Counts::waited` counts each picture that waited for room.
+
+The bytes kept for waiting pictures (the runs owed, and the copies of
+rows Node's hold keeps, which Node reports by `Links::copies` and
+`Picture::copies`) count in the link's queue against its cap but are not
+on their way: no seal frames them while their picture waits. The link
+counts them apart (`Link::kept`), and a picture's room and its wait look
+at the bytes on their way, the kept bytes aside, so a picture whose link
+holds only them still moves: served while what it owes and its next part
+fit the cap, else its link ends `backpressure`. Copies that take a link
+past its cap cut it the same way. `Counts::reads` counts the applied
+batches flow read itself, given no mark (`batch-checksum.1`).
 
 **No message passes 2 MiB** (`MESSAGE_CAP`), half the frame cap, so a
 frame stays under the cap with Node's own messages beside flow's.
