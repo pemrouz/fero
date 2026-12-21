@@ -49,6 +49,7 @@ use std::time::Duration;
 use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
 
+use crate::boot::Piece;
 use crate::clock;
 use crate::journal::{Buffer, Mark, Said, Stop};
 use crate::lease::Toucher;
@@ -377,8 +378,15 @@ struct Run {
     /// The stream's durable mark, a chain number: the reader reads to it
     /// (spec/SHELL.md 2.15, as built at HT2, pick 3).
     chain: u64,
-    /// Restores waiting for the mark to reach their last.
-    held: VecDeque<Restore>,
+    /// This thread's own number of the last row it handed the journal.
+    handed: u64,
+    /// Restores waiting for the mark, each with the last row handed out
+    /// when it was asked: every row of its group is at or before that one.
+    held: VecDeque<(u64, Restore)>,
+    /// The pieces of the restores read and not yet stepped, in order. One
+    /// is stepped a turn, so a large resource that opens does not hold up
+    /// what else this thread does (spec/SHARED.md pick 11).
+    pieces: VecDeque<Piece>,
     /// Items taken from every queue in.
     taken: u64,
     /// When the next tick is due, in steady nanoseconds.
@@ -470,7 +478,9 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         out: NodeOut::default(),
         mark,
         chain,
+        handed: mark,
         held: VecDeque::new(),
+        pieces: VecDeque::new(),
         taken: 0,
         tick_at: 0,
         touched: clock::steady_ns(),
@@ -530,7 +540,8 @@ impl Run {
     }
 
     /// Step 1: everything the returns hold, the line looked at after each
-    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many).
+    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many), but one
+    /// piece of a restore a turn.
     fn returns(&mut self) -> bool {
         let mut any = false;
         while let Some(s) = self.take(|k| k.said.try_recv()) {
@@ -549,12 +560,7 @@ impl Run {
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
             match a {
-                ReadAnswer::Restore(_, pieces) => {
-                    for p in &pieces {
-                        let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
-                        self.step(Input::Read, input);
-                    }
-                }
+                ReadAnswer::Restore(_, pieces) => self.pieces.extend(pieces),
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
                         .entries
@@ -567,6 +573,11 @@ impl Run {
                 }
                 ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
+            self.line();
+        }
+        if let Some(p) = self.pieces.pop_front() {
+            any = true;
+            self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
             self.line();
         }
         while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
@@ -594,8 +605,8 @@ impl Run {
         self.mark = m;
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
-        while self.held.front().is_some_and(|r| r.last <= self.mark) {
-            if let Some(r) = self.held.pop_front() {
+        while self.held.front().is_some_and(|h| h.0 <= self.mark) {
+            if let Some((_, r)) = self.held.pop_front() {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
@@ -881,6 +892,7 @@ impl Run {
         let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
         if !self.out.rows.is_empty() || self.out.flush {
             let rows = std::mem::take(&mut self.out.rows);
+            self.handed = rows.last().map_or(self.handed, |r| r.chain);
             if self.k.early {
                 if let Some(last) = rows.last() {
                     self.planted = self.planted.max(last.chain);
@@ -903,7 +915,7 @@ impl Run {
         let restores = std::mem::take(&mut self.out.restores);
         for r in restores {
             self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
-            if r.last <= self.mark {
+            if self.handed <= self.mark {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             } else {
@@ -912,7 +924,7 @@ impl Run {
                 let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
-                self.held.push_back(r);
+                self.held.push_back((self.handed, r));
             }
         }
         self.owed |= self.out.wake;

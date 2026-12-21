@@ -347,6 +347,63 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert_ne!(again.seed, made.seed, "each life reads its own seed");
 }
 
+/// S7 (spec/SHARED.md 4): a large resource opened beside a busy one does
+/// not hold it up. A second life opens a small resource and has a client
+/// write to it, then opens the large one: the restore's pieces are stepped
+/// one a turn, so the client's frames are stepped between them, as the tape
+/// tells. Red with a restore's pieces stepped in one go.
+#[test]
+fn s7_a_large_restore_is_stepped_a_piece_a_turn_beside_a_busy_resource() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let write = |s: &Server, resource: &str, stream: u64, window: usize, count: u64| {
+        let o = load::Opts { window, ..load::Opts::new(PROJECT, &hosts, resource, stream) };
+        let st = Arc::clone(&stop);
+        let w = thread::spawn(move || Load::new(o).run(count, &st, true).map(drop));
+        assert!(turn_until(s, 20_000, |_| w.is_finished()), "load ends");
+        w.join().unwrap().unwrap();
+    };
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    write(&s, NAME, 0x5eed, 1, 1500);
+    assert!(s.stop());
+
+    // The second life: a row a piece.
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.journal.piece = 1;
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: "other".into(), options: vec![8, 0] });
+    write(&s, "other", 0x5eee, 8, 50);
+    let before = s.stats().restores.load(Ordering::Acquire);
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    write(&s, "other", 0x5eef, 8, 1500);
+    assert!(s.stats().restores.load(Ordering::Acquire) > before, "the open asked a restore");
+    let (folder, epoch, member) = (s.folder().to_path_buf(), s.epoch(), s.member());
+    assert!(s.stop());
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+
+    let (events, _) = tape_of(&folder, epoch, member);
+    let mut r = wire::Reader::new(&events);
+    let (mut opened, mut pieces, mut frames, mut between) = (0, 0, 0, 0);
+    while !r.is_done() {
+        match r.tape_event().unwrap() {
+            wire::tape::Event::Open { .. } => opened += 1,
+            wire::tape::Event::Boot { .. } if opened == 2 => {
+                pieces += 1;
+                between += frames;
+                frames = 0;
+            }
+            wire::tape::Event::Frame { .. } if pieces > 0 => frames += 1,
+            _ => {}
+        }
+    }
+    assert!(pieces > 1000, "a large restore: {pieces} pieces");
+    assert!(between > 0, "no ask was stepped between {pieces} pieces");
+}
+
 /// RT1's off form (spec/SHELL.md 5.5, "RT1"): with `tape_off` the server
 /// answers as before, but its dir holds no tape event; `node-<E>` is still
 /// written.
