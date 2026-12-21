@@ -327,3 +327,55 @@ test('a partition\'s first commit holds its own row alone, with its version (com
   assert.equal(first.version, versionText(0, 2))
   assert.equal(s.faults.length, 0)
 })
+
+test('C4: c.version on a row\'s link is the write\'s ack.version and its entry\'s, on a field\'s link the row\'s, on a first commit the row\'s at the picture; a whole\'s has none; made once, when first read (connect.9)', async () => {
+  const w = keeper()
+  const { s, f } = await ready(w.fn)
+  const p = keeper()
+  const n = keeper()
+  f.data[K].connect(p.fn)
+  f.data[K].n.connect(n.fn)
+  await settle()
+  const firstNone = p.got.at(-1)!.c
+  const made = (): number => s.client.folds.versions ?? 0
+  const before = made()
+  const ack = await f.set([K], { n: 1 })
+  await settle()
+  const pc = p.got.at(-1)!.c
+  assert.notEqual(pc, firstNone)
+  assert.equal(made(), before, 'a commit no callback reads makes no version text')
+  assert.equal(pc.version, ack.version)
+  assert.equal(made(), before + 1, 'made when first read')
+  assert.equal(pc.version, pc.version, 'the same string')
+  assert.equal(made(), before + 1, 'read twice, made once')
+  assert.equal(pc.diff[0].version, ack.version, 'the entry\'s version')
+  assert.equal(n.got.at(-1)!.c.version, ack.version, 'a field\'s link: the row\'s version')
+  assert.equal(w.got.at(-1)!.c.version, undefined, 'a whole\'s commit has none')
+  assert.equal(firstNone.version, undefined, 'a first commit with no row there')
+  // A second write, of a field: the row's version after it.
+  const ack2 = await f.set([K, 'n'], 2)
+  await settle()
+  assert.equal(p.got.at(-1)!.c.version, ack2.version)
+  assert.notEqual(ack2.version, ack.version)
+  // A new link's first commit: the row's version at its picture.
+  let first: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.equal(first.first, true)
+  assert.equal(first.version, ack2.version)
+  // A removed row: the remove's version, the row's last change.
+  const gone = await f.remove([K])
+  await settle()
+  const rc = p.got.at(-1)!.c
+  assert.equal(rc.diff[0].type, 'remove')
+  assert.equal(rc.version, gone.version)
+  // Commits nobody reads: none made.
+  const quiet = made()
+  const calls = p.got.length
+  await f.set([K], { n: 7 })
+  await f.set([K], { n: 8 })
+  await settle()
+  assert.equal(p.got.length - calls, 2, 'two commits')
+  assert.equal(made(), quiet, 'no text for commits nobody read')
+  assert.equal(s.faults.length, 0)
+})

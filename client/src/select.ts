@@ -34,7 +34,7 @@ import { type Printer } from './fault.ts'
 import { type Link as Wire } from './link.ts'
 import { type Rt, type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
-import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedText, timeOf, versionNo } from './fold.ts'
+import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type Handle, type Holder, Link } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { codeName, fromWire, refused } from './error.ts'
@@ -449,8 +449,9 @@ export class Selections {
       ready: () => sel.ready,
       value: (path) => (sel.kind === 'whole' ? sel.view : valueHere(store, sel.key, path)),
       cursor: () => this.#cursorNow(sel)(),
+      // A first commit's c.version: the row's at the picture, taken from the version column now.
       first: () => commit(net.tally, true, adds(store, sel.kind === 'whole' ? store.keys() : [sel.key]), undefined,
-        sel.kind === 'part' ? storedText(store, sel.key) : undefined, this.#cursorNow(sel)),
+        sel.kind === 'part' ? storedAt(store, sel.key) : undefined, this.#cursorNow(sel)),
       drop: (link) => { this.#drop(net, sel, link) },
       print: net.print,
     }
@@ -845,7 +846,8 @@ export class Selections {
       if (skip.has(k)) continue
       if (store.row(k) === undefined || store.version(k) !== versionNo(r.version)) puts.push({ key: k, version: r.version, value: r.value })
     }
-    const entries = fold(reads.folder, pictureWrite(removes, puts))
+    const places: (Parts | undefined)[] = []
+    const entries = fold(reads.folder, pictureWrite(removes, puts), places)
     // The slots take its place (`subscribe.13`). Off, the cursor is not set.
     if (place !== null) rule('subscribe.13', () => { for (const x of place) sel.places.set(x.slot, x.at) })
     if (place !== null) {
@@ -860,7 +862,7 @@ export class Selections {
         }
       }
     }
-    this.#notify(net, reads, entries, undefined)
+    this.#notify(net, reads, entries, places, undefined)
     // A callback may have ended the selection: nothing more is done for it (C5's review).
     if (sel.done) return
     if (sel.kind === 'whole' && place !== null) {
@@ -1007,6 +1009,7 @@ export class Selections {
       const part = live.kind === 'part'
       const each = perRun()
       const merged: Entry[] = []
+      const mergedAt: (Parts | undefined)[] = []
       let time: number | undefined
       for (const run of d.runs) {
         time = timeOf(s.lastTime, run.timeStep)
@@ -1039,18 +1042,22 @@ export class Selections {
           if (rec.body.kind === 'change') taken.push({ change: rec.body.change, version: v })
         }
         if (live.kind === 'whole') taken = this.#owned(reads, taken)
-        const entries = fold(reads.folder, runWrite(taken))
+        const places: (Parts | undefined)[] = []
+        const entries = fold(reads.folder, runWrite(taken), places)
         this.#move(live, moved)
         if (each) {
-          this.#notify(net, reads, entries, time)
+          this.#notify(net, reads, entries, places, time)
           // A callback may have ended the selection, or the resource: its later runs are not
           // folded, and nothing more is done for it, so no row comes back after its rows were
           // removed and no partition is handed over to it (C5's review).
           if (s.state !== 'live') return
-        } else for (const e of entries) merged.push(e)
+        } else {
+          for (const e of entries) merged.push(e)
+          for (const p of places) mergedAt.push(p)
+        }
       }
       if (!each) {
-        this.#notify(net, reads, merged, time)
+        this.#notify(net, reads, merged, mergedAt, time)
         if (s.state !== 'live') return
       }
       if (part) {
@@ -1110,19 +1117,24 @@ export class Selections {
     })
   }
 
-  /** A selection's commit: the whole takes every entry, a partition its row's (pick 13). */
-  #notify(net: Net, reads: Reads, entries: readonly Entry[], time: number | undefined): void {
+  /**
+   * A selection's commit: the whole takes every entry, a partition its row's (pick 13). `places`
+   * holds each entry's place, the place of its row's last change: a partition's `c.version`,
+   * made from it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none.
+   */
+  #notify(net: Net, reads: Reads, entries: readonly Entry[], places: readonly (Parts | undefined)[], time: number | undefined): void {
     if (entries.length === 0) return
     const w = reads.whole
     if (w !== null && w.ready && !w.done) {
       w.commits++
       deliver(net.tally, w.links, () => commit(net.tally, false, entries, time, undefined, this.#cursorNow(w)), net.print)
     }
-    for (const e of entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i] as Entry
       const p = reads.parts.get(e.key)
       if (p === undefined || !p.ready || p.done) continue
       p.commits++
-      deliver(net.tally, p.links, () => commit(net.tally, false, [e], time, e.version, this.#cursorNow(p)), net.print)
+      deliver(net.tally, p.links, () => commit(net.tally, false, [e], time, places[i], this.#cursorNow(p)), net.print)
     }
   }
 

@@ -184,7 +184,7 @@ export class Client {
   /** Frames sealed and items encoded, for the counted pins (pick 18). */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
-  readonly folds: FoldTally = { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0 }
+  readonly folds: FoldTally = { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, versions: 0 }
   /** The client's one `data` Runtime (2.14 pick 3). */
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
