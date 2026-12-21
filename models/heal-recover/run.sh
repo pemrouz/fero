@@ -32,18 +32,18 @@ JAVA_MEM=${JAVA_MEM:--Xmx2g}
 if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM
   python3 "$HERE/../tools/mutants.py" run "$HERE/Recover.tla" \
-    --cfg "$HERE/window.cfg" --cfg "$HERE/nocut.cfg" --cfg "$HERE/down.cfg" \
+    --cfg "$HERE/window.cfg" --cfg "$HERE/crash.cfg" --cfg "$HERE/down.cfg" \
     --out "$HERE/results/mutants" --work "$WORK/mutants" --limit 600 --workers 1
   exit $?
 fi
 
-SMALL="window:pass nocut:pass down:pass live:pass grow:pass answer:violated
+SMALL="window:pass crash:pass down:pass live:pass grow:pass answer:violated
 asis:violated asis-old:violated asis-ask:violated asis-grow:violated asis-window:violated
 push:violated tell:violated
 reach-recover:violated reach-window:violated reach-new:violated reach-log:violated
 reach-member:violated reach-home:violated reach-client:violated reach-frame:violated
 reach-reply:violated reach-refused:violated"
-BIG=""
+BIG="big:pass"
 
 LIST="$SMALL"; OUT=runs-small.txt
 if [ "${1:-}" = "big" ]; then LIST="$SMALL $BIG"; OUT=runs.txt; shift; fi

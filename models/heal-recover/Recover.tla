@@ -428,8 +428,11 @@ Init ==
   /\ crossed = FALSE /\ ways = {} /\ win = FALSE /\ refused = FALSE
 
 \* The design's steps, Raft's and the client's, with no fault: the calm
-\* steps. A server's check is calm only as a push.
+\* steps. A server's check is calm only as a push. The operator has asked
+\* for one recovery at the start: the command must run once Op is up, so
+\* it is a calm step too; when it runs is the world's pick, as any step's.
 Calm ==
+  \/ \E keep \in SUBSET HM, k \in 0..4 : Recover(keep, k)
   \/ \E i \in 1..2, c \in Srv : Elect(i, c)
   \/ \E i \in 1..2, f \in Srv : Copy(i, f) \/ FrameUp(i, f)
   \/ \E i \in 1..2 : Commit(i) \/ StepDown(i)
@@ -438,13 +441,11 @@ Calm ==
   \/ \E m \in Srv : Read(m) \/ Grow(m) \/ CPass(m) \/ CUp(m) \/ CDown(m)
   \/ \E m \in Srv, w \in Ws : Send(m, w)
   \/ \E m \in Srv, w \in Ws, i \in 1..2 : Take(w, m, i) \/ Refuse(w, m, i)
-\* Crashes, cuts, the operator's command and the servers' own asks: the
-\* world's.
+\* Crashes, cuts and the servers' own asks: the world's.
 World ==
   \/ \E m \in Srv : Crash(m) \/ Restart(m)
   \/ \E p \in Pairs : Cut(p)
   \/ Heal
-  \/ \E keep \in SUBSET HM, k \in 0..4 : Recover(keep, k)
   \/ \E a \in Askers, b \in Srv \ Askers : (lc[{a, b}] = 0) /\ (SPass(a, b) \/ SUp(a, b))
 
 Next == Calm \/ World
@@ -452,6 +453,7 @@ Spec == Init /\ [][Next]_vars
 
 FairSpec ==
   /\ Spec
+  /\ WF_vars(\E keep \in SUBSET HM, k \in 0..4 : Recover(keep, k))
   /\ \A i \in 1..2, c \in Srv : WF_vars(Elect(i, c))
   /\ \A i \in 1..2, f \in Srv : WF_vars(Copy(i, f)) /\ WF_vars(FrameUp(i, f))
   /\ \A i \in 1..2 : WF_vars(Commit(i)) /\ WF_vars(StepDown(i))
@@ -471,6 +473,10 @@ FairSpec ==
 \* incarnation's log, and no step took a frame or a vote of another.
 NoMix == \A m \in Srv : Lin(m) = Inc(m)
 NoCross == ~crossed
+
+\* Raft's own safety, in the cut-down Raft: a log never drops below its
+\* commit.
+RaftKept == \A i \in 1..2 : cmt[i] <= Len(llog[i])
 
 \* The frame: a leader runs and is a copy of its lineage.
 LeadUp == \A i \in 1..2 : ldr[i] # 0 => up[ldr[i]] /\ Inc(ldr[i]) = i
@@ -511,12 +517,16 @@ Quiet == ~ENABLED <<Calm>>_vars
 \* At rest, every machine up and every link whole.
 Calmed == Quiet /\ (\A m \in Srv : up[m]) /\ cuts = {}
 Cur == IF rec THEN 2 ELSE 1
-\* At rest with every machine up and every link whole: the group in force
-\* has a leader and has committed its log, and no answer is in flight.
+\* At rest with every machine up and every link whole: the recovery has
+\* run; the group in force has a leader and has committed its log; no
+\* answer is in flight; and every machine says the incarnation in force on
+\* a check (D by its reader: home-records.1).
 NoStuck ==
-  Calmed => /\ ldr[Cur] # 0
+  Calmed => /\ rec
+            /\ ldr[Cur] # 0
             /\ cmt[Cur] = Len(llog[Cur])
             /\ \A s \in sent : ~InLog(s[1], Committed(s[3]))
+            /\ \A m \in Srv : Hinc(m) = Cur
 \* ... and, after a recovery, no copy of the old incarnation is left.
 NoOldLeft == (Calmed /\ rec) => \A m \in Srv : Inc(m) # 1
 \* ... and the client has had each of its writes answered.
@@ -530,9 +540,11 @@ EndsOnReach ==
 Rest ==
   LET q == Quiet
       calmed == q /\ (\A m \in Srv : up[m]) /\ cuts = {}
-  IN /\ calmed => /\ ldr[Cur] # 0
+  IN /\ calmed => /\ rec
+                  /\ ldr[Cur] # 0
                   /\ cmt[Cur] = Len(llog[Cur])
                   /\ \A s \in sent : ~InLog(s[1], Committed(s[3]))
+                  /\ \A m \in Srv : Hinc(m) = Cur
                   /\ rec => \A m \in Srv : Inc(m) # 1
                   /\ ~Wants
      /\ q => \A a, b \in Srv : (Linked(a, b) /\ Hinc(a) = 2) => Inc(b) # 1
