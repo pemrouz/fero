@@ -79,9 +79,10 @@ pub(crate) struct Link {
     /// Bytes framed that the network has not taken yet.
     pub(crate) sent: u64,
     /// Of `queued`, the bytes kept for pictures that wait: the runs kept
-    /// for after a last part. They count against the cap, but no seal
-    /// frames them while their picture waits, so they are not on their way
-    /// (client DESIGN 2.10, "A picture across steps", pick 5).
+    /// for after a last part, and the copies Node's holds keep. They count
+    /// against the cap, but no seal frames them while their picture waits,
+    /// so they are not on their way (client DESIGN 2.10, "A picture across
+    /// steps", picks 2 and 5).
     pub(crate) kept: u64,
     /// Past its cap: it closes after its next frame.
     pub(crate) closing: bool,

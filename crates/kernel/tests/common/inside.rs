@@ -301,6 +301,13 @@ pub trait Raft {
     /// A frame of `messages` from server `from`, on its member link; the
     /// harness brings one up first when none is.
     fn by_peer(&mut self, from: u32, messages: &[u8]) {
+        self.by_peer_closing(from, messages);
+        assert_eq!(self.out().closed, [], "the harness: a peer's frame closed a link");
+    }
+
+    /// The same, where the step may close a client's link (an apply that
+    /// takes a link past its queue cap): it gives the links closed.
+    fn by_peer_closing(&mut self, from: u32, messages: &[u8]) -> Vec<(u32, u8)> {
         let link = match self.peers().links.get(&from) {
             Some(l) => l.0,
             None => {
@@ -317,7 +324,7 @@ pub trait Raft {
             }
         };
         self.input(NodeIn::Frame { link, bytes: &framed(messages) });
-        assert_eq!(self.out().closed, [], "the harness: a peer's frame closed a link");
+        self.out().closed.clone()
     }
 
     /// This copy of `key` leads in `term`, the term after its own, its own
@@ -344,6 +351,17 @@ pub trait Raft {
         let (index, _) = self.peers().last(key);
         let term = self.view(key).term;
         self.by_peer(p, &appended(key, (from, me, term), index, Kind::Entries, None));
+    }
+
+    /// The same, where the apply may close a client's link: it gives the
+    /// links closed.
+    fn ack_closing(&mut self, key: Key) -> Vec<(u32, u8)> {
+        self.durable();
+        let p = self.peers().helper();
+        let (from, me) = (self.peers().id(p), self.peers().me_id());
+        let (index, _) = self.peers().last(key);
+        let term = self.view(key).term;
+        self.by_peer_closing(p, &appended(key, (from, me, term), index, Kind::Entries, None))
     }
 
     /// Server `leader`'s heartbeat in `term`, committing nothing: the copy

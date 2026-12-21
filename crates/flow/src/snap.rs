@@ -110,6 +110,10 @@ pub(crate) struct Pic {
     /// before the last part went, in order: counted in the link's queue,
     /// they go after the last part.
     pub(crate) owed: Vec<Item>,
+    /// The bytes Node's hold of the picture keeps in copies of rows
+    /// changed since the start, as Node counts them: counted in the link's
+    /// queue, apart as not on their way, like the runs it owes.
+    pub(crate) copies: u64,
 }
 
 impl Pic {
@@ -123,6 +127,12 @@ impl Pic {
     /// The bytes its owed runs take in the link's queue.
     pub(crate) fn owed_cost(&self) -> u64 {
         self.owed.iter().map(Item::cost).sum()
+    }
+
+    /// The bytes it keeps in the link's queue that are not on their way:
+    /// its owed runs and its hold's copies.
+    pub(crate) fn kept(&self) -> u64 {
+        self.owed_cost().saturating_add(self.copies)
     }
 }
 
@@ -153,6 +163,43 @@ impl Links {
     /// one whose walk stopped is given again from where it stopped.
     pub fn picture(&mut self, link: LinkId, sub: u64) -> Option<Picture<'_>> {
         self.writer(link, sub, false)
+    }
+
+    /// Node's hold of a picture that waits keeps `bytes` of copies of rows
+    /// changed since its start, as Node counts them (client DESIGN 2.10,
+    /// "A picture across steps", pick 2 as amended): they count in its
+    /// link's held bytes against the cap, apart as not on their way.
+    /// Copies that would take the link past its cap cut it, as any item
+    /// does (`subscribe.31`). It gives whether the subscription still waits
+    /// for its picture; when it does not, Node lets the hold go.
+    pub fn copies(&mut self, link: LinkId, sub: u64, bytes: u64) -> bool {
+        let old = self.subs.get(&(link, sub)).filter(|s| s.state == State::Picture).and_then(|s| s.pic.as_ref());
+        let Some(old) = old.map(|p| p.copies) else { return false };
+        if !self.recount(link, old, bytes) {
+            return false;
+        }
+        if let Some(p) = self.subs.get_mut(&(link, sub)).and_then(|s| s.pic.as_mut()) {
+            p.copies = bytes;
+        }
+        true
+    }
+
+    /// Moves a link's count of a hold's copies from `old` bytes to `new`:
+    /// more are charged under the cap, fewer let go. It gives whether they
+    /// were counted: past the cap, the link is cut.
+    pub(crate) fn recount(&mut self, link: LinkId, old: u64, new: u64) -> bool {
+        if new > old {
+            if !self.charge(link, new - old) {
+                return false;
+            }
+            if let Some(l) = self.links.get_mut(&link) {
+                l.kept = l.kept.saturating_add(new - old);
+            }
+        } else if let Some(l) = self.links.get_mut(&link) {
+            l.queued = l.queued.saturating_sub(old - new);
+            l.kept = l.kept.saturating_sub(old - new);
+        }
+        true
     }
 
     /// Whether a subscription waits for Node's walk of its picture: it has
@@ -210,6 +257,15 @@ impl Picture<'_> {
     /// written whole, so a writer writes at most this and one part.
     pub fn limit(&mut self, budget: u64) {
         self.budget = budget;
+    }
+
+    /// The bytes the hold's copies take now, as Node counts them, when
+    /// they change during the walk: fewer, as the walk passes their places
+    /// ([`Links::copies`]).
+    pub fn copies(&mut self, bytes: u64) {
+        if self.links.recount(self.link, self.pic.copies, bytes) {
+            self.pic.copies = bytes;
+        }
     }
 
     /// The bytes of rows this writer wrote: each row's key, version and
@@ -428,6 +484,10 @@ impl Picture<'_> {
             return;
         }
         let (link, sub) = (self.link, self.sub);
+        // The hold's copies are let go with the walk, as they are passed;
+        // any left go now.
+        let copies = core::mem::take(&mut self.pic.copies);
+        self.links.recount(link, copies, 0);
         self.part(true, false);
         let owed = core::mem::take(&mut self.pic.owed);
         let Some(s) = self.links.subs.get_mut(&(link, sub)) else { return };

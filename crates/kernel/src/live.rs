@@ -42,16 +42,26 @@ use crate::view::TableItem;
 pub const WALK_PLACES: u32 = 4096;
 pub const WALK_BYTES: u64 = 64 << 10;
 
+/// What keeping one copy of a row costs beside its key's and value's
+/// bytes, as a hold's copies count in its link's queue (client/DESIGN.md
+/// 2.10, "A picture across steps", pick 2 as amended at the step's
+/// review): a fixed charge, the builder's, about what a 64-bit build lays
+/// out for a copy in its map with the allocator's 16 bytes for each of its
+/// two blocks, rounded up.
+pub const COPY: u64 = 128;
+
 /// A picture walked across steps: its group, the next place its walk
 /// reads, how many places the group had given at its start (a place at or
 /// past it was made since, and is not walked), and the rows saved before
-/// an apply changed them, by place.
+/// an apply changed them, by place, with what they cost as `flow` counts
+/// them in the link's queue.
 #[derive(Debug)]
 pub(crate) struct Hold {
     group: GroupNo,
     next: u32,
     to: u32,
     saved: BTreeMap<u32, Saved>,
+    bytes: u64,
 }
 
 impl Hold {
@@ -67,6 +77,14 @@ impl Hold {
 struct Saved {
     key: Vec<u8>,
     row: Option<(Version, Vec<u8>)>,
+}
+
+impl Saved {
+    /// What it costs in its link's queue: its key's and value's bytes and
+    /// the fixed charge.
+    fn cost(&self) -> u64 {
+        len64(&self.key).saturating_add(self.row.as_ref().map_or(0, |r| len64(&r.1))).saturating_add(COPY)
+    }
 }
 
 /// SHAPES 10.3's item kinds of a local reader: its batches, and its end.
@@ -160,7 +178,15 @@ impl Node {
     /// (server/DESIGN.md 7.2).
     pub(crate) fn flow_close(&mut self, number: u64) {
         self.feeds.retain(|_, f| f.resource != number);
-        self.holds.retain(|_, h| u64::from(h.group.res) != number);
+        let flow = &mut self.flow;
+        self.holds.retain(|&(link, sub), h| {
+            let keep = u64::from(h.group.res) != number;
+            if !keep {
+                // Its copies go with it, from its link's queue too.
+                flow.copies(link, sub, 0);
+            }
+            keep
+        });
     }
 
     /// `Loaded`, once a life, when the group has applied the index the
@@ -351,7 +377,7 @@ impl Node {
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
         let to = r.groups[ix(u32::from(group.group))].g.places();
-        self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new() });
+        self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new(), bytes: 0 });
         self.walk((link, sub));
     }
 
@@ -388,7 +414,12 @@ impl Node {
                 break Some(took);
             }
             walked.0 += 1;
-            h.saved.remove(&k);
+            // A copy goes as the walk passes its place, and its bytes from
+            // its link's queue.
+            if let Some(s) = h.saved.remove(&k) {
+                h.bytes = h.bytes.saturating_sub(s.cost());
+                p.copies(h.bytes);
+            }
             h.next += 1;
         };
         walked.1 = walked.1.saturating_add(p.spent());
@@ -434,7 +465,9 @@ impl Node {
     /// each picture of the group held, a copy of each row the entry's
     /// changes reach whose place is at or past the walk's and below the
     /// places given at its start, saved once, so the walk reads every row
-    /// as it stood at the start. The entry is opened by the mark of the
+    /// as it stood at the start. The copies count in each hold's link's
+    /// queue: copies that take a link past its cap cut it `backpressure`,
+    /// and its hold goes at once. The entry is opened by the mark of the
     /// link's strict read, else read strictly here, and the mark is given
     /// back for the group and `flow` to open it by (`batch-checksum.1`:
     /// each receiver runs the checksum once). Bytes that do not read save
@@ -450,7 +483,7 @@ impl Node {
         if data.is_empty() || !self.holds.values().any(|h| h.group == no) {
             return mark;
         }
-        let Node { holds, resources, keys, .. } = self;
+        let Node { holds, resources, keys, flow, .. } = self;
         let read = match mark {
             Some(m) => wire::batch::open(data, m),
             None => wire::batch::read(data, keys),
@@ -465,10 +498,15 @@ impl Node {
             for h in holds.values_mut().filter(|h| h.group == no && k >= h.next && k < h.to) {
                 let Slot::Vacant(slot) = h.saved.entry(k) else { continue };
                 if let Some((kb, v, b)) = g.place_at(&r.chunks, k, &mut key, &mut value) {
-                    slot.insert(Saved { key: kb.to_vec(), row: b.map(|b| (v, b.to_vec())) });
+                    let s = Saved { key: kb.to_vec(), row: b.map(|b| (v, b.to_vec())) };
+                    h.bytes = h.bytes.saturating_add(s.cost());
+                    slot.insert(s);
                 }
             }
         }
+        // `flow` counts each hold's copies in its link's queue; a hold
+        // whose link they cut, or that `flow` no longer waits for, goes.
+        holds.retain(|&(link, sub), h| h.group != no || flow.copies(link, sub, h.bytes));
         Some(b.checked())
     }
 
