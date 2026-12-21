@@ -15,7 +15,14 @@ So: with asks and answers that can be late or lost, links cut and healed, and ma
 
 ## In short
 
-*(Written after the runs: see "The runs" and "What the model found".)*
+HEAL 2.7 as written loses an entry, leaves a group that can never commit, cuts off a call, and lets a leave wait for ever; each has a short trace, and a variant with four small fixes holds on every bound run here *(checked)*:
+
+1. **`goindex`** (`clean-stop.2`): a leaver that stays a voter keeps taking entries after its yes, so the yes goes stale. The yes should name the least index the voters left hold, and the leaver exits only while it holds no more.
+2. **`deadask`** (`clean-stop.5` against `.2`): the leader can remove a dead voter after it said yes, and the leaver then exits from a two-voter config. Remove a dead voter for a leave only while the leaver's ask waits unanswered.
+3. **`keepmajority`** (`clean-stop.7`, "A whole project stops at once"): pings lag, so a follower that has not yet heard its leader drain exits under its leader's running call. A draining follower should stay until its leader says drained or its link closes, unless the voters that stay are a majority without it.
+4. **`majhold`** (`clean-stop.2`): a voter of the new config that dies lacking the last committed entry holds the leave for ever. Read "hold every committed entry" over the voters left that answer the leader.
+
+With the fixes: no committed entry is lost, one config change is in flight at a time, the leaver exits only on the conditions, no hand-over goes to a retiring or draining machine, no call through a stopping server ends `unknown` before `leave.ms`, two servers that each lead a group the other follows both stop, and every leave and drain ends (`NoStuck`) *(checked)*. Each goal is reached: a leave and a drain finish, a leaver behind a cut stops at `leave.ms`, a whole project's stop ends with every server gone, and a forwarded call is answered across a drain *(checked)*. The mutant tool scores Drain 24 of 24 and Leave 50 of 51 (bar 85 %) *(measured)*. Not scored: what a group is left with after a leave ("The mutants").
 
 ## The world
 
@@ -185,7 +192,53 @@ So the second reading adds `HealSteps` (Leave, an action property: a config entr
 
 ## The runs
 
-*(After the reading: see `results/`.)*
+`./run.sh big`, one TLC worker, `-Xmx2g`, TLC 2026.12.16; one line a run in `results/runs.txt` (the small bounds alone: `results/runs-small.txt`), and each failing run's trace in `results/traces/`. Every run ends as the reading says it must *(checked)*; the counts and times are *(measured)* on a shared machine. The biggest bound, `two`, takes 34 minutes, under the hour.
+
+| run | spec | result | distinct states | depth | seconds |
+|---|---|---|---|---|---|
+| `solo` | Leave | every property holds | 1,211 | 21 | 1 |
+| `dead` | Leave | every property holds | 1,627 | 20 | 3 |
+| `absent` | Leave | every property holds | 4,226 | 23 | 6 |
+| `lead` | Leave | every property holds | 11,276 | 25 | 14 |
+| `spare` | Leave | every property holds | 2,633 | 26 | 6 |
+| `spare-crash` | Leave | every property holds | 21,860 | 29 | 33 |
+| `lv-asis` | Leave | `ExitSafe` fails, a 10-state trace | 870 | 10 | 2 |
+| `lv-nogoindex` | Leave | `NoLoss` fails, a 10-state trace | 813 | 10 | 2 |
+| `lv-nodeadask` | Leave | `ExitSafe` fails, a 10-state trace | 871 | 10 | 2 |
+| `lv-nomajhold` | Leave | `NoStuck` fails, a 21-state trace | 13,691 | 21 | 18 |
+| `reach-left` | Leave | reached: `NotLeft` fails, a 7-state trace | 238 | 7 | 0 |
+| `reach-absent` | Leave | reached: `NotAbsent` fails, a 7-state trace | 238 | 7 | 0 |
+| `reach-swap` | Leave | reached: `NotSwapped` fails, a 21-state trace | 22,875 | 21 | 4 |
+| `reach-late` | Leave | reached: `NotLateSwap` fails, a 14-state trace | 6,525 | 14 | 3 |
+| `reach-dead` | Leave | reached: `NotDeadRemoved` fails, a 14-state trace | 1,372 | 14 | 1 |
+| `reach-behind` | Leave | reached: `NotStoppedBehind` fails, a 6-state trace | 584 | 6 | 1 |
+| `reach-part` | Leave | reached: `NotPartStop` fails, a 6-state trace | 363 | 6 | 0 |
+| `d-m1` | Drain | every property holds | 1,070 | 12 | 2 |
+| `d-m2` | Drain | every property holds | 11,558 | 19 | 4 |
+| `d-roll` | Drain | every property holds | 15,622 | 16 | 5 |
+| `d-rollf` | Drain | every property holds | 17,543 | 17 | 5 |
+| `d-pair` | Drain | every property holds | 90,841 | 23 | 27 |
+| `d-pairtog` | Drain | every property holds | 62,629 | 21 | 22 |
+| `d-cut` | Drain | every property holds | 52,787 | 21 | 15 |
+| `d-whole` | Drain | every property holds | 479,358 | 23 | 107 |
+| `d-asis-roll` | Drain | every property holds | 15,622 | 16 | 5 |
+| `d-asis-rollf` | Drain | every property holds | 17,543 | 17 | 4 |
+| `d-asis-pair` | Drain | `NoCutOff` fails, a 7-state trace | 2,474 | 7 | 2 |
+| `d-asis-pairtog` | Drain | `NoCutOff` fails, a 7-state trace | 1,913 | 7 | 2 |
+| `d-asis-whole` | Drain | `NoCutOff` fails, a 6-state trace | 1,748 | 6 | 1 |
+| `d-asis-cross` | Drain | `NoCutOff` fails, a 8-state trace | 18,743 | 8 | 2 |
+| `d-reach-drained` | Drain | reached: `NotDrained` fails, a 5-state trace | 310 | 5 | 1 |
+| `d-reach-allgone` | Drain | reached: `NotAllGone` fails, a 6-state trace | 1,922 | 6 | 0 |
+| `d-reach-allgone3` | Drain | reached: `NotAllGone` fails, a 7-state trace | 15,869 | 7 | 1 |
+| `d-reach-fwd` | Drain | reached: `NotFwdAcross` fails, a 6-state trace | 1,090 | 6 | 1 |
+| `swap` | Leave | every property holds | 69,008 | 39 | 128 |
+| `late` | Leave | every property holds | 82,732 | 40 | 145 |
+| `crash` | Leave | every property holds | 166,227 | 39 | 183 |
+| `d-cross` | Drain | every property holds | 2,540,871 | 26 | 145 |
+| `d-tog` | Drain | every property holds | 1,374,884 | 23 | 80 |
+| `two` | Leave | every property holds | 3,135,542 | 49 | 2031 |
+
+Under the first reading, before the frame's two fixes and `majhold`, the small bounds gave the same answers, `spare` with 1,753 states (`git log` of `results/runs-small.txt`).
 
 ## The mutants
 
