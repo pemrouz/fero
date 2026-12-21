@@ -61,6 +61,18 @@
 # second, read over seconds 2 to 6 of 7. PINS_DIALS, if set, goes to each
 # server as FERO_BARE_DIALS (spec/SHELL.md 5.5, "The dials: the picks"),
 # so `perf/dials/run.sh` can read a dial's values in turn.
+#
+# PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5, "PERF-09's look on
+# the laptop"), on `perf09` and `perf09-writer`: each server runs with its
+# meter on (`FERO_BARE_METER=1`); at the moments session 1 prints its
+# seconds 3 and 13 the runner writes `meter` to each server and reads every
+# thread of the three servers, and the `load` processes, from /proc
+# (`perf/pins/look.py snap`); after the stop it prints each server's two
+# `meter` lines, its split of the window, and each thread's share. PINS_KEEP,
+# if set, names a folder where each server's output and error, session 1's
+# lines and the thread readings are copied at each stop, before the run's
+# folder is removed (with a number before each name after a pin's first
+# start).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -114,6 +126,19 @@ echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d
 echo "servers: three bare on $hosts, dirs under $base, leaders on server 1"
 dials=${PINS_DIALS:-}
 [ -n "$dials" ] && echo "dials: $dials"
+meter=${PINS_METER:-}
+if [ -n "$meter" ]; then
+  case $pin in
+  perf09 | perf09-writer) meter=1 && echo "meter: on, read at session 1's seconds 3 and 13" ;;
+  *) echo "FAIL pins: PINS_METER reads perf09 and perf09-writer only" && exit 2 ;;
+  esac
+fi
+keep=${PINS_KEEP:-}
+if [ -n "$keep" ]; then
+  mkdir -p "$keep"
+  keep=$(cd "$keep" && pwd)
+fi
+stops=0
 
 # Waits up to $3 s for a line of file $1 that starts with $2; $4 names who,
 # and $5, if given, is its process, which must stay alive meanwhile.
@@ -149,7 +174,7 @@ start() {
     rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
@@ -185,6 +210,15 @@ stop() {
       lost=$((lost + t))
     fi
   done
+  stops=$((stops + 1))
+  if [ -n "$keep" ]; then
+    pre=
+    if [ $stops -gt 1 ]; then pre="$stops-"; fi
+    for f in "$work"/out? "$work"/err? "$work"/l1 "$work"/threads-*; do
+      if [ -f "$f" ]; then cp "$f" "$keep/$pre$(basename "$f")"; fi
+    done
+    echo "kept: each server's output and error, session 1's lines and the thread readings, in $keep"
+  fi
   if [ "$lost" = 0 ]; then
     echo "the recorder: tape lost 0 bytes on all three"
   else
@@ -250,6 +284,65 @@ rate() {
       if (h > 0) printf "held: %d sessions below %d in flight in some second; the growth rule applies before a reading is kept\n", h, want
       else printf "held: none; each session reached %d in flight each second\n", want
     }' "$@"
+}
+
+# The look's moment $1 (3 or 13): once session 1 has printed its second
+# $1, `meter` to each server, then every thread read. $2 is session 1's
+# process, $3 the `load` processes. Never ends the run: a moment missed is
+# said, and the split after the stop then says it has no split.
+look_at() {
+  [ -n "$meter" ] || return 0
+  i=0
+  until grep -q "^at $1 " "$work/l1" 2>/dev/null; do
+    i=$((i + 1))
+    if [ $i -gt 600 ] || ! kill -0 "$2" 2>/dev/null; then
+      echo "meter: session 1 printed no second $1, so nothing was read there"
+      return 0
+    fi
+    sleep 0.05
+  done
+  echo meter >&3
+  echo meter >&4
+  echo meter >&5
+  # shellcheck disable=SC2154
+  python3 -I "$here/look.py" snap "$work/threads-$1" 0="$bare0" 1="$bare1" 2="$bare2" loads="$3" ||
+    echo "meter: the threads were not read at second $1"
+}
+
+# The answered writes over seconds $1 to $2, summed over the sessions'
+# files $3...
+answered() {
+  from=$1
+  to=$2
+  shift 2
+  awk -v from="$from" -v to="$to" '
+    $1 == "at" && $2 == from { a[FILENAME] = $4 }
+    $1 == "at" && $2 == to { b[FILENAME] = $4 }
+    END { n = 0; for (f in b) if (f in a) n += b[f] - a[f]; print n }' "$@"
+}
+
+# After the stop, with the meter on: each server's two `meter` lines, its
+# split of the window (server 1's with the busy time a write answered, $1
+# writes), and each thread's share.
+meter_report() {
+  [ -n "$meter" ] || return 0
+  for i in 0 1 2; do
+    grep '^meter ' "$work/out$i" | sed "s/^/server $i: /" || true
+  done
+  for i in 0 1 2; do
+    if [ $i != 1 ]; then
+      python3 -I "$here/look.py" meter "$work/out$i" $i || echo "meter server $i: not read"
+    elif [ -f "$work/threads-3" ] && [ -f "$work/threads-13" ]; then
+      python3 -I "$here/look.py" meter "$work/out1" 1 "$1" "$work/threads-3" "$work/threads-13" || echo "meter server 1: not read"
+    else
+      python3 -I "$here/look.py" meter "$work/out1" 1 "$1" || echo "meter server 1: not read"
+    fi
+  done
+  if [ -f "$work/threads-3" ] && [ -f "$work/threads-13" ]; then
+    python3 -I "$here/look.py" threads "$work/threads-3" "$work/threads-13" || echo "threads: not read"
+  else
+    echo "threads: not read at both moments, so no shares"
+  fi
 }
 
 rows8=100000
@@ -403,20 +496,32 @@ perf09)
     i=$((i + 1))
   done
   echo "$sessions sessions, 256 in flight each, frames of 64 asks, 15 s"
+  # shellcheck disable=SC2086
+  first=$(echo $lps | cut -d' ' -f1)
+  all=$(echo $lps | tr ' ' ',')
+  look_at 3 "$first" "$all"
+  look_at 13 "$first" "$all"
   for p in $lps; do wait "$p" || echo "a load ended badly: $p"; done
   stop
   printf 'perf09: '
   rate 3 13 256 "$work"/l*
   awk '$1 == "answered" { n++ } END { printf "sessions ended: %d\n", n }' "$work"/l*
+  meter_report "$(answered 3 13 "$work"/l*)"
   ;;
 perf09-writer)
   start
   fill $rows9
-  "$bin/load" "$to1" 15 4096 $rows9 0 0 1 --bytes 100 --frame 64 --draw 1 --every >"$work/l1" 2>&1 || echo "the load ended badly"
+  "$bin/load" "$to1" 15 4096 $rows9 0 0 1 --bytes 100 --frame 64 --draw 1 --every >"$work/l1" 2>&1 &
+  lp=$!
+  pids="$pids $lp"
   echo "one session, 4,096 in flight, frames of 64 asks, 15 s"
+  look_at 3 $lp $lp
+  look_at 13 $lp $lp
+  wait $lp || echo "the load ended badly"
   stop
   printf 'perf09-writer: '
   rate 3 13 4096 "$work/l1"
+  meter_report "$(answered 3 13 "$work/l1")"
   ;;
 rt1)
   # A B A B: the recorder on, off, on, off, each on fresh servers.

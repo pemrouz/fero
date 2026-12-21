@@ -297,8 +297,65 @@ done
 sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "$fake/dials/ready-1048576-perf09-2.txt"
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
   { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
+# PERF-09's look: look.py reads two `meter` lines and two thread readings as shares of their
+# window, and the sheet shows each run's reading and its split.
+mkdir -p "$fake/meter"
+python3 -I - "$fake" << 'PY'
+import json, sys
+f = sys.argv[1]
+names = ['mark', 'read', 'sent', 'member', 'client', 'tick', 'line']
+rest = ['passes', 'spin_ns', 'parks', 'park_ns', 'frames', 'asks', 'rows', 'entries', 'entry_bytes', 'buffers', 'flush_asks',
+        'sent', 'sent_bytes', 'tape', 'applied', 'applying', 'rounds', 'flushes', 'jrows', 'jbytes', 'write_ns', 'flush_ns']
+def line(at, v):
+    kv = ['%s.%s=%d' % (k, n, v.get('%s.%s' % (k, n), 0)) for k in ('steps', 'step_ns', 'effect_ns') for n in names]
+    kv += ['%s=%d' % (k, v.get(k, 0)) for k in rest] + ['applied0=0', 'commit0=0', 'applied1=0', 'commit1=0']
+    return 'meter at=%d %s' % (at, ' '.join(kv))
+after = {'step_ns.client': 4e9, 'effect_ns.client': 1e9, 'step_ns.mark': 2e9, 'step_ns.member': 1e9, 'spin_ns': 1e8,
+         'parks': 100, 'frames': 30000, 'asks': 1920000, 'entries': 60000, 'entry_bytes': 240000000, 'applied': 60000,
+         'applying': 15000, 'rounds': 20000, 'flushes': 10000, 'flush_ns': 2e9, 'write_ns': 1e9}
+open(f + '/out1', 'w').write('up\n' + line(10**9, {}) + '\n' + line(11 * 10**9, after) + '\nstopped true\n')
+open(f + '/out0', 'w').write('up\n' + line(10**9, {}) + '\nstopped true\n')
+snap = lambda at, cpu, k, r, w, l: {'at': at, 'cpu': cpu, 'cpus': 4, 'procs': {
+    '1': [{'tid': 7, 'comm': 'fero-kernel', 'cpu_ns': k, 'run_ns': r, 'wait_ns': w}],
+    'loads': [{'tid': 9, 'comm': 'load', 'cpu_ns': l, 'run_ns': l, 'wait_ns': 0}]}}
+json.dump(snap(0, [100, 0, 100, 800, 0, 0, 0, 0], 0, 0, 0, 0), open(f + '/t3', 'w'))
+json.dump(snap(10**10, [400, 0, 200, 1400, 0, 0, 0, 0], 8 * 10**9, 85 * 10**8, 2 * 10**9, 3 * 10**9), open(f + '/t13', 'w'))
+PY
+python3 -I "$ROOT/perf/pins/look.py" meter "$fake/out1" 1 2000000 "$fake/t3" "$fake/t13" > "$fake/look.txt"
+python3 -I "$ROOT/perf/pins/look.py" threads "$fake/t3" "$fake/t13" >> "$fake/look.txt"
+python3 -I "$ROOT/perf/pins/look.py" meter "$fake/out0" 0 >> "$fake/look.txt"
+for want in 'meter server 1: window 10.00 s; the kernel thread busy 80.0 % (steps 70.0 %, effects 10.0 %), spin 1.0 %, 10 parks a second' \
+  'meter server 1: by input, client frames 50.0 %, marks 20.0 %, member frames 10.0 %, the rest 0.0 %' \
+  'meter server 1: 192000 asks a second in 3000 client frames; 6000 entries applied a second, 32.0 asks and 4000 bytes an entry; 4.0 entries an applying step' \
+  'meter server 1: the journal 2000 rounds and 1000 flushes a second, 200 us a flush, its writes and flushes 30.0 % of the window' \
+  "meter server 1: 4.00 us of the kernel thread's busy time a write answered (2000000 answered)" \
+  'meter server 1: 4.20 us on a processor less the spin a write answered' \
+  'threads: window 10.00 s; the box 40.0 % busy, 4 processors' \
+  'threads 1 fero-kernel: a core 80.0 %, on a processor 85.0 %, waiting 20.0 %' 'threads loads: 0.30 cores' \
+  'meter server 0: 1 meter lines, not 2: no split'; do
+  grep -qxF -- "$want" "$fake/look.txt" || { cat "$fake/look.txt"; echo "FAIL laptop-check: PERF-09's look lacks: $want"; exit 1; }
+done
+for r in perf09-plain-1 perf09-meter-1; do
+  {
+    echo "pin perf09"
+    for i in 0 1 2; do echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"; done
+    echo "perf09: answered 1900010 over seconds 3 to 13, 19000$((${#r} % 10)) a second, from 64 of 64 sessions"
+    echo "held: none; each session reached 256 in flight each second"
+    echo "sessions ended: 64"
+    [ $r = perf09-meter-1 ] && cat "$fake/look.txt"
+    echo "ended 2026-12-21T05:00:00Z, load 1.00 1.00 1.00"
+  } > "$fake/meter/$r.txt"
+done
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in "## PERF-09's look, on the laptop (after part 2)" \
+  '| perf09-plain-1 | off | 190004 | 64 of 64 | none; each session reached 256 in flight each second | 0 | 0 |' \
+  '| perf09-meter-1 | on | 190004 | 64 of 64 | none; each session reached 256 in flight each second | 0 | 0 |' \
+  '| perf09-plain-2 | | (not run) | | | | |' '### perf09-meter-1' 'threads 1 fero-kernel: a core 80.0 %, on a processor 85.0 %, waiting 20.0 %' \
+  '### The kernel step again'; do
+  grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-09 look lacks: $want"; exit 1; }
+done
 rm -rf "$fake"
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways and the dials"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials and PERF-09's look"
