@@ -21,7 +21,10 @@ const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lea
 const OWN: Readonly<Record<string, readonly string[]>> = { 'subscribe.42': ['codec-log', 'codec-flow'].map(file) }
 const filesOf = (id: string): readonly string[] => [...FILES, ...(OWN[id] ?? [])]
 
-/** The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11), and `subscribe.42`, the codec's (C2, C3). */
+/**
+ * The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11),
+ * `subscribe.42`, the codec's (C2, C3), and `get.3`, AV's (spec/SURFACE.md 5.5).
+ */
 export const IDS = [
   'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1', 'error-shape.3',
   'client-sessions.1', 'client-sessions.2', 'client-sessions.7', 'stream-numbers.1', 'stream-numbers.2', 'stream-numbers.3',
@@ -36,6 +39,8 @@ export const IDS = [
   'presence-rows.1', 'client-sessions.5',
   // C2 and C3: the codec's must-understand record (record.ts), read by codec-log and codec-flow.
   'subscribe.42',
+  // AV: get.ts.
+  'get.3',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */

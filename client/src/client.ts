@@ -561,11 +561,11 @@ export class Client {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { detail: 'get() on a destroyed handle' }))
-    const bad = getArgs(name, args)
-    if (bad !== null) return Promise.reject(bad)
+    const opts = getArgs(name, args, steps.length === 0)
+    if (opts instanceof FeroError) return Promise.reject(opts)
     const key = this.#readKey(name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
-    return this.reads.get(this.#net, res, key.rows, key.path)
+    return this.reads.get(this.#net, res, key.rows, key.path, opts.version)
   }
 
   /** A read's key: none on the root; else a row and a path, checked as a write's key is. */

@@ -28,7 +28,7 @@ import { type SlotAt } from './codec/cursor.ts'
 import { type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
 import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
-import { type Parts } from './codec/version.ts'
+import { type Parts, versionText } from './codec/version.ts'
 import { readValue } from './codec/value.ts'
 import { type Printer } from './fault.ts'
 import { type Link as Wire } from './link.ts'
@@ -36,7 +36,7 @@ import { type Rt, type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type Handle, type Holder, Link } from './connect.ts'
-import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere } from './get.ts'
+import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { codeName, fromWire, refused } from './error.ts'
 import { type Resource } from './client.ts'
 
@@ -243,6 +243,8 @@ interface Read {
   readonly key: string
   readonly slot: number
   readonly path: readonly Step[]
+  /** Whether it answers `{ value, version }` (`get.3`). */
+  readonly version: boolean
   sub: Sub
   done: boolean
   readonly ok: (v: unknown) => void
@@ -581,8 +583,8 @@ export class Selections {
 
   // ---- get (pick 15) ----
 
-  /** A one-time read of `rows` at `path`; on the root, every row. */
-  get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[]): Promise<unknown> {
+  /** A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version beside the value (`get.3`). */
+  get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
     const reads = this.#of(net, res)
     const routes = res.routes
     // An open resolves once the layout is learned (`open.2`), so only that rule's off form gets here.
@@ -600,11 +602,15 @@ export class Selections {
     const h = this.#holding(reads, key, slot)
     const floor = reads.positions.at(slot)
     const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
-    if (answersHere(held)) return Promise.resolve(valueHere(reads.store, key, path))
+    if (answersHere(held)) {
+      const store = reads.store
+      // The row and its version from the version column, read in the same turn (5.5 pick 2).
+      return Promise.resolve(version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path))
+    }
     // CL6's count (C9c's pick 3): a trip for a row held is one too many.
     if (held) net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
-      const read: Read = { kind: 'read', reads, key, slot, path, sub: null as unknown as Sub, done: false, ok, err }
+      const read: Read = { kind: 'read', reads, key, slot, path, version, sub: null as unknown as Sub, done: false, ok, err }
       read.sub = new Sub(read, routes.groupOf(slot))
       reads.onetime.add(read)
       this.#all.add(read.sub)
@@ -948,7 +954,9 @@ export class Selections {
     read.done = true
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#readOver(s, read)
-    read.ok(row === null ? undefined : leafAt(freeze(row.value), read.path))
+    // With `version`, the picture row's version as text (SNAP field 7; 5.5 pick 2).
+    if (read.version) read.ok(row === null ? undefined : withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)))
+    else read.ok(row === null ? undefined : leafAt(freeze(row.value), read.path))
     this.#told(net, read.reads)
   }
 

@@ -915,6 +915,94 @@ test('get on the root: with the whole ready, a plain object of its rows, frozen;
   assert.ok(Object.isFrozen(all[K]))
 })
 
+// ---- get({ version: true }) (spec/SURFACE.md 5.5, tests C1 to C3; get.3) ----
+
+test('C1: get({ version: true }) on a held row answers { value, version } from the store, the write\'s ack.version, with no trip; a removed row answers undefined (get.3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 }, [J]: { n: 2 } })
+  const w = f.data.connect()
+  await w.ready
+  const ack = await f.set([K], { n: 3, deep: { x: 1 } })
+  assert.equal(ack.version, versionText(0, 2))
+  const before = s.subs.length
+  const trips = s.client.folds.heldTrips
+  const v = await f.data[K].get({ version: true })
+  assert.deepEqual(v, { value: { n: 3, deep: { x: 1 } }, version: ack.version })
+  assert.ok(Object.isFrozen(v) && Object.isFrozen(v.value), 'frozen, as get() gives a row')
+  assert.deepEqual(await f.data[K].deep.x.get({ version: true }), { value: 1, version: ack.version }, 'a field: the row\'s version')
+  assert.deepEqual(await f.data[K].gone.get({ version: true }), { value: undefined, version: ack.version }, 'a missing field: the row is there')
+  assert.deepEqual(await f.data[K].get(), { n: 3, deep: { x: 1 } }, 'with no argument, the value alone')
+  const gone = await f.remove([J])
+  assert.equal(typeof gone.version, 'string')
+  assert.equal(await f.data[J].get({ version: true }), undefined, 'a removed row')
+  assert.equal(await f.data[M].get({ version: true }), undefined, 'a row never written')
+  assert.equal(s.subs.length, before, 'no trip')
+  assert.equal(s.client.folds.heldTrips, trips, 'CL6')
+  // A partition's own selection holds its row too.
+  const t = await start()
+  t.s.epoch = 2
+  t.s.put({ [K]: { n: 1 } })
+  const p = t.f.data[K].connect()
+  await p.ready
+  const n = t.s.subs.length
+  assert.deepEqual(await t.f.data[K].get({ version: true }), { value: { n: 1 }, version: versionText(2, 1) })
+  assert.equal(t.s.subs.length, n, 'no trip')
+  assert.equal(s.faults.length + t.s.faults.length, 0)
+})
+
+test('C2: get({ version: true }) on a row not held: one SUB of selector 3, and the picture row\'s version as text; no row, undefined; nothing kept (get.3, get.1)', async () => {
+  const { s, f } = await start()
+  s.epoch = 1
+  s.put({ [K]: { n: 1, deep: { x: 1 } } })
+  s.epoch = 3
+  s.put({ [K]: { n: 2, deep: { x: 2 } } })
+  const v = await f.data[K].get({ version: true })
+  assert.deepEqual(v, { value: { n: 2, deep: { x: 2 } }, version: versionText(3, 2) })
+  assert.ok(Object.isFrozen(v) && Object.isFrozen(v.value.deep), 'frozen deeply')
+  const r = subOf(s, ONE_READ, K)
+  assert.deepEqual([r.sub.mode, r.sub.group], [STATE, groupOfSlot(slot(K))])
+  assert.deepEqual(await f.data[K].deep.x.get({ version: true }), { value: 2, version: versionText(3, 2) })
+  assert.deepEqual(await f.data[K].none.get({ version: true }), { value: undefined, version: versionText(3, 2) })
+  const reads = s.subs.filter((x) => x.sub.selector === ONE_READ).length
+  assert.equal(reads, 3, 'one SUB a read')
+  assert.equal(await f.data[J].get({ version: true }), undefined, 'no row')
+  s.put({ [J]: { n: 1 } })
+  s.put({ [J]: undefined })
+  assert.equal(await f.data[J].get({ version: true }), undefined, 'a removed row')
+  assert.deepEqual(s.client.reads.held('orders'), [], 'nothing kept')
+  assert.equal(s.client.reads.live, 0, 'settled')
+  assert.equal(s.faults.length, 0)
+})
+
+test('C3: get()\'s other arguments, and { version: true } on the root, are bad-arg where called, and nothing is sent (spec/SURFACE.md 5.5 pick 3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const subs = s.subs.length
+  const drains = s.drains.length
+  const fails = async (p: unknown): Promise<FeroError> => {
+    const e = await Promise.resolve(p).then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError, String(e))
+    return e
+  }
+  const getter = Object.defineProperty({}, 'version', { get: () => true, enumerable: true })
+  const odd = [[{ fresh: true }], [{ when: 'x' }], [{ version: false }], [{}], [{ version: true, fresh: true }], [{ version: 1 }],
+    [{ version: true }, 2], [{ version: 'true' }], [getter], [{ version: true, [Symbol('s')]: 1 }], [[true]], [true]]
+  for (const args of odd) {
+    const e = await fails(f.data[K].get(...args))
+    assert.equal(e.code, 'bad-arg', String(args))
+    assert.match(e.hint, /\{ version: true \}/, 'the hint names the one option built')
+  }
+  const root = await fails(f.data.get({ version: true }))
+  assert.equal(root.code, 'bad-arg')
+  assert.match(root.hint, /a row's lens/)
+  assert.equal(s.subs.length, subs, 'no SUB')
+  assert.equal(s.drains.length, drains, 'nothing sent')
+  assert.deepEqual(await f.data[K].get(undefined), { n: 1 }, 'undefined is no argument, as before')
+  assert.deepEqual(await f.data.get(), { [K]: { n: 1 } })
+})
+
 test('a one-time read goes again after 200 ms on retry or a lost link, and is refused with the code of any other END', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
