@@ -1,0 +1,4 @@
+= {"form":"tape-event","refused":"Call"}
+18                       # SHAPES 10.4 field 1 kind: 24, a line call recorded (11.10)
+01                       # SHAPES 10.4 field 2 length: varint, 1 bytes of body
+0a                       # SHAPES 10.4 body: the call's number u8: 10, past 9; refused

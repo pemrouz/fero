@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"dropped","link":"5","sub":"300"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+07                       # SHAPES 10.4 field 2 length: varint, 7 bytes of body
+09                       # SHAPES 10.4 body: form u8: 9, a sub dropped
+05 00 00 00              # SHAPES 10.4 body: the link u32, 5
+ac 02                    # SHAPES 10.4 body: the sub number varint, 300

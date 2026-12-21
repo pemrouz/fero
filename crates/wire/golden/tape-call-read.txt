@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"called","call":"6","input":"034004","threads":""}}
+18                       # SHAPES 10.4 field 1 kind: 24, a line call recorded (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+06                       # SHAPES 10.4 body: the call's number u8: 6, a read of rows (10.1)
+03                       # SHAPES 10.4 body: its input, 10.1: the resource number varint, 3
+40                       # SHAPES 10.4 body: its input: the buffer's size varint, 64
+04                       # SHAPES 10.4 body: its input: the form u8, 4, a count

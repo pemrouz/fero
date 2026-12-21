@@ -157,8 +157,417 @@ pub mod kind {
     pub const LOG: u8 = 21;
     /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
     pub const FRESH: u8 = 22;
+    /// A hand-off between kernel threads, under `group` (since the shell's
+    /// step HT1; spec/SHELL.md 2.15 item 3).
+    pub const HAND: u8 = 23;
+    /// A line call recorded whole on the front thread, under `group`
+    /// (since HT1; `input-recorder.6`).
+    pub const CALL: u8 = 24;
+    /// A frame received in part, under `group` (since HT1;
+    /// `input-recorder.2`).
+    pub const PART: u8 = 25;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 22;
+    pub const LAST: u8 = 25;
+}
+
+/// A hand-off's forms (SHAPES 10.4, kind 23; spec/SHELL.md 2.15 item 3).
+pub mod hand {
+    /// A group's leader known, to its resource's other thread.
+    pub const LEADER: u8 = 1;
+    /// A lapse coming, from a `#sessions` thread before its apply.
+    pub const COMING: u8 = 2;
+    /// A lapse held everywhere, from `io` to the `#sessions` thread.
+    pub const HELD: u8 = 3;
+    /// A thread's lapses, from `io` right after its open.
+    pub const LAPSES: u8 = 4;
+    /// A group's half of an open, from group 1's thread to group 0's.
+    pub const HALF: u8 = 5;
+    /// A group's half of a fresh point, from group 1's thread to group 0's.
+    pub const FRESH_HALF: u8 = 6;
+    /// A lapse applied, or never applied in this life.
+    pub const APPLIED: u8 = 7;
+    /// Kind 10 gone, from the home thread to group 1's thread.
+    pub const GONE: u8 = 8;
+    /// A sub dropped, from a link thread.
+    pub const DROPPED: u8 = 9;
+    /// A group's open or close, from the line's hub.
+    pub const OPEN: u8 = 10;
+    /// A fresh point asked, from the line's hub.
+    pub const FRESH: u8 = 11;
+    /// A gather, from the line's hub.
+    pub const GATHER: u8 = 12;
+}
+
+/// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
+/// to another, or from `io` to a kernel thread, under `group`. A list of
+/// sessions is held as its bytes, a `varint` count then each `u64`
+/// ([`put_sessions`], [`sessions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hand<'a> {
+    /// Form 1: a group's leader known.
+    Leader {
+        /// The resource number `io` gave the open.
+        resource: u64,
+        /// The group.
+        group: Group,
+        /// Raft's term.
+        term: u64,
+        /// The leader: its server number plus one, 0 for none.
+        leader: u64,
+    },
+    /// Form 2: a lapse coming.
+    Coming {
+        /// The sessions.
+        sessions: &'a [u8],
+    },
+    /// Form 3: a lapse held everywhere.
+    Held {
+        /// The sessions.
+        sessions: &'a [u8],
+    },
+    /// Form 4: a thread's lapses.
+    Lapses {
+        /// The life's lapsed sessions.
+        lapsed: &'a [u8],
+        /// The sessions whose lapse waits.
+        waiting: &'a [u8],
+    },
+    /// Form 5: a group's half of an open.
+    Half {
+        /// The resource number.
+        resource: u64,
+        /// The group's slot run's first slot, length and group, as SHAPES
+        /// 7.5 field 12 draws a run (its four zero bytes not kept).
+        first: u16,
+        /// The run's length.
+        len: u64,
+        /// The run's group.
+        group: u16,
+        /// The group's leader: its server number plus one, 0 for none.
+        leader: u64,
+        /// The group's row count.
+        rows: u64,
+    },
+    /// Form 6: a group's half of a fresh point.
+    FreshHalf {
+        /// The resource number.
+        resource: u64,
+        /// The point's number.
+        point: u64,
+        /// Whether it ended first (1); 0, applied.
+        ended: bool,
+    },
+    /// Form 7: a lapse applied, or never applied in this life.
+    Applied {
+        /// The sessions.
+        sessions: &'a [u8],
+        /// 1, applied; 0, never applied in this life.
+        applied: bool,
+    },
+    /// Form 8: kind 10 gone.
+    Gone {
+        /// The resource number.
+        resource: u64,
+    },
+    /// Form 9: a sub dropped.
+    Dropped {
+        /// The link.
+        link: u32,
+        /// The sub number.
+        sub: u64,
+    },
+    /// Form 10, `u8` 1: a group's open.
+    Open {
+        /// The resource number.
+        resource: u64,
+        /// The group's number, 0 or 1.
+        group: u16,
+        /// The resource's name.
+        name: &'a str,
+        /// Its options, as a value (SHAPES 4).
+        options: &'a [u8],
+    },
+    /// Form 10, `u8` 2: a group's close.
+    Close {
+        /// The resource number.
+        resource: u64,
+    },
+    /// Form 11: a fresh point asked.
+    Fresh {
+        /// The resource number.
+        resource: u64,
+        /// The point's number.
+        point: u64,
+    },
+    /// Form 12: a gather.
+    Gather,
+}
+
+impl Hand<'_> {
+    /// The hand-off's form.
+    #[must_use]
+    pub const fn form(&self) -> u8 {
+        match self {
+            Hand::Leader { .. } => hand::LEADER,
+            Hand::Coming { .. } => hand::COMING,
+            Hand::Held { .. } => hand::HELD,
+            Hand::Lapses { .. } => hand::LAPSES,
+            Hand::Half { .. } => hand::HALF,
+            Hand::FreshHalf { .. } => hand::FRESH_HALF,
+            Hand::Applied { .. } => hand::APPLIED,
+            Hand::Gone { .. } => hand::GONE,
+            Hand::Dropped { .. } => hand::DROPPED,
+            Hand::Open { .. } | Hand::Close { .. } => hand::OPEN,
+            Hand::Fresh { .. } => hand::FRESH,
+            Hand::Gather => hand::GATHER,
+        }
+    }
+
+    /// The resource number the form names, if it names an open: a
+    /// receiver drops a form whose number is not its group's current open
+    /// (spec/SHELL.md 2.15 item 3).
+    #[must_use]
+    pub const fn resource(&self) -> Option<u64> {
+        match self {
+            Hand::Leader { resource, .. }
+            | Hand::Half { resource, .. }
+            | Hand::FreshHalf { resource, .. }
+            | Hand::Gone { resource }
+            | Hand::Open { resource, .. }
+            | Hand::Close { resource }
+            | Hand::Fresh { resource, .. } => Some(*resource),
+            _ => None,
+        }
+    }
+
+    /// How many bytes its body takes after the form.
+    fn len(&self) -> u64 {
+        let v = |n: u64| u64::from(varint_len(n));
+        match self {
+            Hand::Leader { resource, term, leader, .. } => v(*resource) + 18 + v(*term) + v(*leader),
+            Hand::Coming { sessions } | Hand::Held { sessions } => len64(sessions),
+            Hand::Lapses { lapsed, waiting } => len64(lapsed) + len64(waiting),
+            Hand::Half { resource, len, leader, rows, .. } => {
+                v(*resource) + 2 + v(*len) + 2 + 4 + v(*leader) + v(*rows)
+            }
+            Hand::FreshHalf { resource, point, .. } => v(*resource) + v(*point) + 1,
+            Hand::Applied { sessions, .. } => len64(sessions) + 1,
+            Hand::Gone { resource } => v(*resource),
+            Hand::Dropped { sub, .. } => 4 + v(*sub),
+            Hand::Open { resource, name, options, .. } => {
+                let n = len64(name.as_bytes());
+                1 + v(*resource) + 2 + v(n) + n + len64(options)
+            }
+            Hand::Close { resource } => 1 + v(*resource),
+            Hand::Fresh { resource, point } => v(*resource) + v(*point),
+            Hand::Gather => 0,
+        }
+    }
+}
+
+/// Appends a hand-off's form and body: kind 23's body (SHAPES 10.4). It
+/// writes what it is given; the reader is the check.
+pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
+    out.push(h.form());
+    match h {
+        Hand::Leader { resource, group, term, leader } => {
+            put_varint(out, *resource);
+            put_group(out, group);
+            put_varint(out, *term);
+            put_varint(out, *leader);
+        }
+        Hand::Coming { sessions } | Hand::Held { sessions } => out.extend_from_slice(sessions),
+        Hand::Lapses { lapsed, waiting } => {
+            out.extend_from_slice(lapsed);
+            out.extend_from_slice(waiting);
+        }
+        Hand::Half { resource, first, len, group, leader, rows } => {
+            put_varint(out, *resource);
+            put_u16(out, *first);
+            put_varint(out, *len);
+            put_u16(out, *group);
+            out.extend_from_slice(&[0; 4]);
+            put_varint(out, *leader);
+            put_varint(out, *rows);
+        }
+        Hand::FreshHalf { resource, point, ended } => {
+            put_varint(out, *resource);
+            put_varint(out, *point);
+            out.push(u8::from(*ended));
+        }
+        Hand::Applied { sessions, applied } => {
+            out.extend_from_slice(sessions);
+            out.push(u8::from(*applied));
+        }
+        Hand::Gone { resource } => put_varint(out, *resource),
+        Hand::Dropped { link, sub } => {
+            put_u32(out, *link);
+            put_varint(out, *sub);
+        }
+        Hand::Open { resource, group, name, options } => {
+            out.push(1);
+            put_varint(out, *resource);
+            put_u16(out, *group);
+            put_text(out, name);
+            out.extend_from_slice(options);
+        }
+        Hand::Close { resource } => {
+            out.push(2);
+            put_varint(out, *resource);
+        }
+        Hand::Fresh { resource, point } => {
+            put_varint(out, *resource);
+            put_varint(out, *point);
+        }
+        Hand::Gather => {}
+    }
+}
+
+/// Reads one hand-off, its form and body, strictly, from all of `bytes`:
+/// kind 23's body, as [`put_hand`] writes it.
+///
+/// # Errors
+/// As the tape's reader refuses kind 23's body.
+pub fn read_hand<'a>(bytes: &'a [u8], keys: &mut Keys) -> Result<Hand<'a>, Bad> {
+    let mut b = Reader::new(bytes);
+    let h = hand_body(&mut b, keys)?;
+    if !b.is_done() {
+        return Err(Bad::Trailing);
+    }
+    Ok(h)
+}
+
+/// Appends a list of sessions: a `varint` count, then each `u64`.
+pub fn put_sessions(out: &mut Vec<u8>, sessions: &[u64]) {
+    put_varint(out, len64(sessions));
+    for &s in sessions {
+        put_u64(out, s);
+    }
+}
+
+/// The sessions of a list read before ([`put_sessions`]), in order. It
+/// gives nothing past a byte it cannot read.
+#[must_use]
+pub fn sessions(bytes: &[u8]) -> Sessions<'_> {
+    let mut r = Reader::new(bytes);
+    let left = r.varint().unwrap_or(0);
+    Sessions { r, left }
+}
+
+/// The sessions of a list ([`sessions`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Sessions<'a> {
+    r: Reader<'a>,
+    left: u64,
+}
+
+impl Iterator for Sessions<'_> {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        self.r.u64().ok()
+    }
+}
+
+/// Appends a strictly rising list of numbers: a `varint` count, then each
+/// as a `varint`. A take's threads (kind 24) and a frame's places (kind
+/// 25) are such lists.
+pub fn put_rising(out: &mut Vec<u8>, numbers: &[u64]) {
+    put_varint(out, len64(numbers));
+    for &n in numbers {
+        put_varint(out, n);
+    }
+}
+
+/// The numbers of a rising list read before ([`put_rising`]), in order.
+#[must_use]
+pub fn rising(bytes: &[u8]) -> Rising<'_> {
+    let mut r = Reader::new(bytes);
+    let left = r.varint().unwrap_or(0);
+    Rising { r, left }
+}
+
+/// The numbers of a rising list ([`rising`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Rising<'a> {
+    r: Reader<'a>,
+    left: u64,
+}
+
+impl Iterator for Rising<'_> {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        self.r.varint().ok()
+    }
+}
+
+/// The tape kind whose body a line call's input is (SHAPES 10.1's call
+/// numbers to 10.4's kinds), for kind 24; none for a number past 9 or 0.
+#[must_use]
+pub const fn call_kind(call: u8) -> Option<u8> {
+    match call {
+        1 => Some(kind::HAND_IN),
+        2 => Some(kind::TAKE),
+        3 => Some(kind::SUB),
+        4 => Some(kind::HEALTH),
+        5 => Some(kind::DRAIN),
+        6 => Some(kind::READ),
+        7 => Some(kind::LISTEN),
+        8 => Some(kind::OPEN),
+        9 => Some(kind::FRESH),
+        _ => None,
+    }
+}
+
+/// A line call's number (SHAPES 10.1) for an event of a line kind, the
+/// inverse of [`call_kind`]; none for an event of another kind.
+#[must_use]
+pub const fn kind_call(kind: u8) -> Option<u8> {
+    match kind {
+        kind::HAND_IN => Some(1),
+        kind::TAKE => Some(2),
+        kind::SUB => Some(3),
+        kind::HEALTH => Some(4),
+        kind::DRAIN => Some(5),
+        kind::READ => Some(6),
+        kind::LISTEN => Some(7),
+        kind::OPEN => Some(8),
+        kind::FRESH => Some(9),
+        _ => None,
+    }
+}
+
+/// Appends an event's body alone, with no kind and no length: for a line
+/// call, its input as SHAPES 10.1 gives it, which kind 24 carries.
+pub fn put_body(out: &mut Vec<u8>, e: &Event<'_>) {
+    let at = out.len();
+    put_event(out, e);
+    let head = 1 + crate::num::ix64(u64::from(varint_len(e.body_len())));
+    out.drain(at..at + head);
+}
+
+/// The line call a kind 24 event records, read again as the event of its
+/// own kind ([`call_kind`]): the input it carried, read strictly.
+///
+/// # Errors
+/// As the reader refuses that kind's body.
+pub fn called<'a>(call: u8, input: &'a [u8]) -> Result<Event<'a>, Bad> {
+    let k = call_kind(call).ok_or(Bad::Call)?;
+    let mut b = Reader::new(input);
+    let e = body(k, &mut b, &mut Keys::new())?;
+    if !b.is_done() {
+        return Err(Bad::Trailing);
+    }
+    Ok(e)
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.
@@ -399,6 +808,45 @@ pub enum Event<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Kind 23: a hand-off, under `group` (since the shell's step HT1).
+    Hand(Hand<'a>),
+    /// Kind 24: a line call recorded whole on the front thread, under
+    /// `group` (since HT1; `input-recorder.6`).
+    Called {
+        /// The call's number, 1 to 9 (SHAPES 10.1).
+        call: u8,
+        /// Its input as SHAPES 10.1 gives it: the body of its own kind's
+        /// event ([`call_kind`], [`called`]); for a take, its buffer's size.
+        input: &'a [u8],
+        /// For a take, the threads it gathered from, a strictly rising
+        /// list ([`put_rising`]); empty for every other call.
+        threads: &'a [u8],
+    },
+    /// Kind 25: a frame of which the thread takes some messages, not all,
+    /// under `group` (since HT1; `input-recorder.2`).
+    Part {
+        /// The link's number.
+        link: u32,
+        /// The places of the messages the thread takes, from 0, a strictly
+        /// rising list ([`put_rising`]), at least one and not every one.
+        list: &'a [u8],
+        /// The frame, whole.
+        frame: &'a [u8],
+    },
+    /// Kind 25 in its pointer form: as kind 1's ([`Event::Pointed`]), the
+    /// batches named being those of the messages on the list.
+    PartPointed {
+        /// The link's number, bit 31 clear.
+        link: u32,
+        /// The places of the messages the thread takes ([`Event::Part`]).
+        list: &'a [u8],
+        /// How many batches were left out, at least 1.
+        count: u64,
+        /// Each left-out batch's row, as [`Event::Pointed`]'s.
+        rows: &'a [u8],
+        /// The frame with each named batch left out.
+        frame: &'a [u8],
+    },
 }
 
 /// Why tape bytes were refused.
@@ -454,6 +902,17 @@ pub enum Bad {
     /// A boot piece whose first chain number is past its last (since step
     /// H4b).
     Boot,
+    /// A hand-off (kind 23) of a form past 12 or of 0, a form 10 whose
+    /// first byte is not 1 or 2, a group number past 1, or a list of
+    /// sessions that does not read (since HT1).
+    HandOff,
+    /// A line call recorded (kind 24) whose number is not 1 to 9, or a
+    /// take's threads that do not rise strictly (since HT1).
+    Call,
+    /// A frame received in part (kind 25) whose list is empty, does not
+    /// rise strictly, names a place past the frame's messages, or names
+    /// every one of them (since HT1).
+    Part,
 }
 
 /// A read's form (SHAPES 10.1 call 6).
@@ -621,6 +1080,9 @@ impl Event<'_> {
             Event::Sent { .. } => kind::SENT,
             Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
             Event::Fresh { .. } => kind::FRESH,
+            Event::Hand(_) => kind::HAND,
+            Event::Called { .. } => kind::CALL,
+            Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
         }
     }
 
@@ -657,6 +1119,12 @@ impl Event<'_> {
             Event::LogFrom { sub, first, cut, .. } => 4 + v(*sub) + 1 + v(*first) + len64(cut),
             Event::Past { sub, index, entry, .. } => 4 + v(*sub) + 1 + v(*index) + pointer(entry),
             Event::Back { first, count, rows, .. } => 4 + 1 + 1 + GROUP + v(*first) + v(*count) + len64(rows),
+            Event::Hand(h) => 1 + h.len(),
+            Event::Called { input, threads, .. } => 1 + len64(input) + len64(threads),
+            Event::Part { list, frame, .. } => 4 + len64(list) + len64(frame),
+            Event::PartPointed { list, count, rows, frame, .. } => {
+                4 + len64(list) + v(*count) + len64(rows) + len64(frame)
+            }
         }
     }
 }
@@ -747,6 +1215,24 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(rows);
         }
         Event::Fresh { resource } => put_varint(out, *resource),
+        Event::Hand(h) => put_hand(out, h),
+        Event::Called { call, input, threads } => {
+            out.push(*call);
+            out.extend_from_slice(input);
+            out.extend_from_slice(threads);
+        }
+        Event::Part { link, list, frame } => {
+            put_u32(out, *link);
+            out.extend_from_slice(list);
+            out.extend_from_slice(frame);
+        }
+        Event::PartPointed { link, list, count, rows, frame } => {
+            put_u32(out, *link | POINTED);
+            out.extend_from_slice(list);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
+            out.extend_from_slice(frame);
+        }
     }
 }
 
@@ -926,6 +1412,13 @@ impl<'a> Reader<'a> {
 /// least [`crate::batch::EMPTY`] bytes more for each batch named than are
 /// left.
 fn pointed<'a>(link: u32, b: &mut Reader<'a>) -> Result<Event<'a>, Bad> {
+    let (count, rows, frame) = pointed_parts(b)?;
+    Ok(Event::Pointed { link, count, rows, frame })
+}
+
+/// The count, the list and the frame of a pointer form, as [`pointed`]
+/// reads them.
+fn pointed_parts<'a>(b: &mut Reader<'a>) -> Result<(u64, &'a [u8], &'a [u8]), Bad> {
     let count = b.varint()?;
     if count == 0 {
         return Err(Bad::EmptyPointer);
@@ -949,7 +1442,100 @@ fn pointed<'a>(link: u32, b: &mut Reader<'a>) -> Result<Event<'a>, Bad> {
     if least.is_none_or(|n| n > whole) {
         return Err(Bad::NotOneFrame);
     }
-    Ok(Event::Pointed { link, count, rows, frame })
+    Ok((count, rows, frame))
+}
+
+/// How many whole messages a frame holds, walked by their lengths from
+/// its header; where the walk cannot go on, it stops.
+#[must_use]
+pub fn messages(frame: &[u8]) -> u64 {
+    let Some(body) = frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..) else { return 0 };
+    let mut r = Reader::new(body);
+    let mut n = 0;
+    while !r.is_done() {
+        let (Ok(_), Ok(_), Ok(len)) = (r.u8(), r.u8(), r.u32()) else { return n };
+        if r.take(u64::from(len)).is_err() {
+            return n;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// A strictly rising list of `varint`s, at least `least` long, each below
+/// `below` when it is given: its bytes, or `bad`.
+fn rising_list<'a>(b: &mut Reader<'a>, least: u64, below: Option<u64>, bad: Bad) -> Result<&'a [u8], Bad> {
+    let start = *b;
+    let count = b.varint()?;
+    if count < least {
+        return Err(bad);
+    }
+    let mut last: Option<u64> = None;
+    for _ in 0..count {
+        let n = b.varint()?;
+        if last.is_some_and(|l| n <= l) || below.is_some_and(|w| n >= w) {
+            return Err(bad);
+        }
+        last = Some(n);
+    }
+    Ok(b.since(start))
+}
+
+/// A list of sessions: a count, then each a `u64`.
+fn session_list<'a>(b: &mut Reader<'a>) -> Result<&'a [u8], Bad> {
+    let start = *b;
+    for _ in 0..b.varint()? {
+        b.u64()?;
+    }
+    Ok(b.since(start))
+}
+
+/// A hand-off's form and body (kind 23).
+fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<'a>, Bad> {
+    let group = |b: &mut Reader<'a>| -> Result<u16, Bad> {
+        let g = b.u16()?;
+        if g > 1 {
+            return Err(Bad::HandOff);
+        }
+        Ok(g)
+    };
+    Ok(match b.u8()? {
+        hand::LEADER => {
+            let resource = b.varint()?;
+            let id = b.id16()?;
+            let g = group(b)?;
+            Hand::Leader { resource, group: Group { resource: id, group: g }, term: b.varint()?, leader: b.varint()? }
+        }
+        hand::COMING => Hand::Coming { sessions: session_list(b)? },
+        hand::HELD => Hand::Held { sessions: session_list(b)? },
+        hand::LAPSES => Hand::Lapses { lapsed: session_list(b)?, waiting: session_list(b)? },
+        hand::HALF => {
+            let resource = b.varint()?;
+            let first = b.u16()?;
+            let len = b.varint()?;
+            let g = group(b)?;
+            if b.take(4)? != [0; 4] {
+                return Err(Bad::HandOff);
+            }
+            Hand::Half { resource, first, len, group: g, leader: b.varint()?, rows: b.varint()? }
+        }
+        hand::FRESH_HALF => Hand::FreshHalf { resource: b.varint()?, point: b.varint()?, ended: b.flag()? },
+        hand::APPLIED => Hand::Applied { sessions: session_list(b)?, applied: b.flag()? },
+        hand::GONE => Hand::Gone { resource: b.varint()? },
+        hand::DROPPED => Hand::Dropped { link: b.u32()?, sub: b.varint()? },
+        hand::OPEN => match b.u8()? {
+            1 => {
+                let resource = b.varint()?;
+                let g = group(b)?;
+                Hand::Open { resource, group: g, name: b.text()?, options: b.value(keys)? }
+            }
+            2 => Hand::Close { resource: b.varint()? },
+            _ => return Err(Bad::HandOff),
+        },
+        hand::FRESH => Hand::Fresh { resource: b.varint()?, point: b.varint()? },
+        hand::GATHER => Hand::Gather,
+        _ => return Err(Bad::HandOff),
+    })
 }
 
 /// Each batch of a frame's `APPEND`s, as offsets into the whole frame, in
@@ -1148,6 +1734,49 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
         }
         kind::FRESH => Event::Fresh { resource: b.varint()? },
+        kind::HAND => Event::Hand(hand_body(b, keys)?),
+        kind::CALL => {
+            let call = b.u8()?;
+            let k = call_kind(call).ok_or(Bad::Call)?;
+            if k == kind::TAKE {
+                let start = *b;
+                b.varint()?;
+                let input = b.since(start);
+                Event::Called { call, input, threads: rising_list(b, 0, None, Bad::Call)? }
+            } else {
+                let input = b.take(b.left())?;
+                let mut i = Reader::new(input);
+                body(k, &mut i, keys)?;
+                if !i.is_done() {
+                    return Err(Bad::Trailing);
+                }
+                Event::Called { call, input, threads: &[] }
+            }
+        }
+        kind::PART => {
+            let link = b.u32()?;
+            if link & POINTED != 0 {
+                let list = rising_list(b, 1, None, Bad::Part)?;
+                let (count, rows, frame) = pointed_parts(b)?;
+                return Ok(Event::PartPointed { link: link & !POINTED, list, count, rows, frame });
+            }
+            let mut ahead = *b;
+            rising_list(&mut ahead, 1, None, Bad::Part)?;
+            let frame = ahead.take(ahead.left())?;
+            let whole = match frame.get(4..8) {
+                Some(&[a, c, d, e]) => u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(FRAME_HEAD),
+                _ => return Err(Bad::NotOneFrame),
+            };
+            if len64(frame) != whole {
+                return Err(Bad::NotOneFrame);
+            }
+            let n = messages(frame);
+            let list = rising_list(b, 1, Some(n), Bad::Part)?;
+            if rising(list).count() as u64 == n {
+                return Err(Bad::Part);
+            }
+            Event::Part { link, list, frame: b.take(b.left())? }
+        }
         _ => return Err(Bad::Kind),
     })
 }

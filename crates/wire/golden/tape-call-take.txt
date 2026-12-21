@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"called","call":"2","input":"808004","threads":"020003"}}
+18                       # SHAPES 10.4 field 1 kind: 24, a line call recorded (11.10)
+07                       # SHAPES 10.4 field 2 length: varint, 7 bytes of body
+02                       # SHAPES 10.4 body: the call's number u8: 2, a take (10.1)
+80 80 04                 # SHAPES 10.4 body: its input, 10.1: the buffer's size varint, 65536
+02                       # SHAPES 10.4 body: the threads it gathered from: a varint count, 2
+00                       # SHAPES 10.4 body: a thread varint, 0, the front
+03                       # SHAPES 10.4 body: a thread varint, 3

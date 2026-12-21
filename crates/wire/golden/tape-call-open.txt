@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"called","call":"8","input":"01066f7264657273080101610502","threads":""}}
+18                       # SHAPES 10.4 field 1 kind: 24, a line call recorded (11.10)
+0f                       # SHAPES 10.4 field 2 length: varint, 15 bytes of body
+08                       # SHAPES 10.4 body: the call's number u8: 8, an open or close of a resource (10.1)
+01                       # SHAPES 10.4 body: its input, 10.1: u8 1, to open
+06 6f 72 64 65 72 73     # SHAPES 10.4 body: its input: the name, text: "orders"
+08 01 01 61 05 02        # SHAPES 10.4 body: its input: the options as a value, SHAPES 4

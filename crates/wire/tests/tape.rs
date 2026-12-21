@@ -20,7 +20,7 @@ use std::path::Path;
 
 use wire::num::ix64;
 use wire::slot::fnv1a64;
-use wire::tape::{self, form, kind, put_event, put_header, Bad, Event, Fnv, Group, Header, Pointer, Refusal};
+use wire::tape::{self, form, kind, put_event, put_header, Bad, Event, Fnv, Group, Hand, Header, Pointer, Refusal};
 use wire::{Reader, Refused};
 
 /// A tape case: a meaning to write and read back, or bytes to refuse.
@@ -63,6 +63,17 @@ const POINTED_FRAME: &[u8] = &[
     0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x05,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+];
+
+/// A list of one session, 5, and of two, 5 and 0x0102030405060708 (SHAPES
+/// 10.4, kind 23).
+const SESSIONS_ONE: &[u8] = &[1, 5, 0, 0, 0, 0, 0, 0, 0];
+const SESSIONS_TWO: &[u8] = &[2, 5, 0, 0, 0, 0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1];
+
+/// A frame of two messages, each a `PING` with no body: kind 25's frame.
+const TWO_PINGS: &[u8] = &[
+    0xf5, 0x01, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 /// A pointer that names no batch.
@@ -192,7 +203,65 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-23", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-26", BadEvent(Bad::Kind)),
+    // Kinds 23 to 25 (since the shell's step HT1; SHAPES 10.4).
+    ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
+    ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { sessions: SESSIONS_TWO }))),
+    ("tape-hand-held", Case::Event(Event::Hand(Hand::Held { sessions: SESSIONS_ONE }))),
+    (
+        "tape-hand-lapses",
+        Case::Event(Event::Hand(Hand::Lapses { lapsed: &[1, 7, 0, 0, 0, 0, 0, 0, 0], waiting: &[0] })),
+    ),
+    (
+        "tape-hand-half",
+        Case::Event(Event::Hand(Hand::Half { resource: 3, first: 2048, len: 2048, group: 1, leader: 3, rows: 300 })),
+    ),
+    ("tape-hand-fresh-half", Case::Event(Event::Hand(Hand::FreshHalf { resource: 3, point: 7, ended: true }))),
+    ("tape-hand-applied", Case::Event(Event::Hand(Hand::Applied { sessions: SESSIONS_ONE, applied: false }))),
+    ("tape-hand-gone", Case::Event(Event::Hand(Hand::Gone { resource: 300 }))),
+    ("tape-hand-dropped", Case::Event(Event::Hand(Hand::Dropped { link: 5, sub: 300 }))),
+    (
+        "tape-hand-open",
+        Case::Event(Event::Hand(Hand::Open {
+            resource: 3,
+            group: 1,
+            name: "orders",
+            options: &[0x08, 0x01, 0x01, b'a', 0x05, 0x02],
+        })),
+    ),
+    ("tape-hand-close", Case::Event(Event::Hand(Hand::Close { resource: 3 }))),
+    ("tape-hand-fresh", Case::Event(Event::Hand(Hand::Fresh { resource: 3, point: 300 }))),
+    ("tape-hand-gather", Case::Event(Event::Hand(Hand::Gather))),
+    ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-13", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-open-code-3", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-trailing", BadEvent(Bad::Trailing)),
+    ("bad-tape-hand-sessions-short", BadEvent(Bad::Field(Refused::PastEnd))),
+    ("tape-call-take", Case::Event(Event::Called { call: 2, input: &[0x80, 0x80, 0x04], threads: &[2, 0, 3] })),
+    ("tape-call-take-none", Case::Event(Event::Called { call: 2, input: &[0x80, 0x80, 0x04], threads: &[0] })),
+    ("tape-call-read", Case::Event(Event::Called { call: 6, input: &[3, 64, 4], threads: &[] })),
+    (
+        "tape-call-open",
+        Case::Event(Event::Called {
+            call: 8,
+            input: &[1, 6, b'o', b'r', b'd', b'e', b'r', b's', 0x08, 0x01, 0x01, b'a', 0x05, 0x02],
+            threads: &[],
+        }),
+    ),
+    ("tape-call-hand-in", Case::Event(Event::Called { call: 1, input: &[1, 2, 3, 4, 5], threads: &[] })),
+    ("bad-tape-call-0", BadEvent(Bad::Call)),
+    ("bad-tape-call-10", BadEvent(Bad::Call)),
+    ("bad-tape-call-threads-twice", BadEvent(Bad::Call)),
+    ("bad-tape-call-fresh-trailing", BadEvent(Bad::Trailing)),
+    ("bad-tape-call-open-code-3", BadEvent(Bad::OpenCode)),
+    ("tape-part", Case::Event(Event::Part { link: 7, list: &[1, 1], frame: TWO_PINGS })),
+    ("bad-tape-part-empty", BadEvent(Bad::Part)),
+    ("bad-tape-part-every", BadEvent(Bad::Part)),
+    ("bad-tape-part-past", BadEvent(Bad::Part)),
+    ("bad-tape-part-falls", BadEvent(Bad::Part)),
+    ("bad-tape-part-frame-short", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-length-long", BadEvent(Bad::Field(Refused::LongVarint))),
     (
@@ -212,7 +281,7 @@ const CASES: &[(&str, Case)] = &[
 
 /// The case's meaning as one line of JSON: the golden file's first line.
 mod json {
-    use super::{Case, Event, Group, Header, Pointer};
+    use super::{Case, Event, Group, Hand, Header, Pointer};
 
     pub fn num(n: impl core::fmt::Display) -> String {
         format!("\"{n}\"")
@@ -319,7 +388,74 @@ mod json {
                 hex(rows)
             ),
             Event::Fresh { resource } => format!("{{\"kind\":\"fresh\",\"resource\":{}}}", num(resource)),
+            Event::Hand(h) => hand(h),
+            Event::Called { call, input, threads } => format!(
+                "{{\"kind\":\"called\",\"call\":{},\"input\":{},\"threads\":{}}}",
+                num(call),
+                hex(input),
+                hex(threads)
+            ),
+            Event::Part { link, list, frame } => {
+                format!("{{\"kind\":\"part\",\"link\":{},\"list\":{},\"frame\":{}}}", num(link), hex(list), hex(frame))
+            }
+            Event::PartPointed { link, list, count, rows, frame } => format!(
+                "{{\"kind\":\"part-pointed\",\"link\":{},\"list\":{},\"count\":{},\"rows\":{},\"frame\":{}}}",
+                num(link),
+                hex(list),
+                num(count),
+                hex(rows),
+                hex(frame)
+            ),
         }
+    }
+
+    fn hand(h: &Hand<'_>) -> String {
+        let body = match h {
+            Hand::Leader { resource, group: g, term, leader } => format!(
+                "\"form\":\"leader\",\"resource\":{},\"group\":{},\"term\":{},\"leader\":{}",
+                num(resource),
+                group(g),
+                num(term),
+                num(leader)
+            ),
+            Hand::Coming { sessions } => format!("\"form\":\"coming\",\"sessions\":{}", hex(sessions)),
+            Hand::Held { sessions } => format!("\"form\":\"held\",\"sessions\":{}", hex(sessions)),
+            Hand::Lapses { lapsed, waiting } => {
+                format!("\"form\":\"lapses\",\"lapsed\":{},\"waiting\":{}", hex(lapsed), hex(waiting))
+            }
+            Hand::Half { resource, first, len, group, leader, rows } => format!(
+                "\"form\":\"half\",\"resource\":{},\"first\":{},\"len\":{},\"group\":{},\"leader\":{},\"rows\":{}",
+                num(resource),
+                num(first),
+                num(len),
+                num(group),
+                num(leader),
+                num(rows)
+            ),
+            Hand::FreshHalf { resource, point, ended } => format!(
+                "\"form\":\"fresh-half\",\"resource\":{},\"point\":{},\"ended\":{ended}",
+                num(resource),
+                num(point)
+            ),
+            Hand::Applied { sessions, applied } => {
+                format!("\"form\":\"applied\",\"sessions\":{},\"applied\":{applied}", hex(sessions))
+            }
+            Hand::Gone { resource } => format!("\"form\":\"gone\",\"resource\":{}", num(resource)),
+            Hand::Dropped { link, sub } => format!("\"form\":\"dropped\",\"link\":{},\"sub\":{}", num(link), num(sub)),
+            Hand::Open { resource, group, name, options } => format!(
+                "\"form\":\"open\",\"resource\":{},\"group\":{},\"name\":{},\"options\":{}",
+                num(resource),
+                num(group),
+                text(name),
+                hex(options)
+            ),
+            Hand::Close { resource } => format!("\"form\":\"close\",\"resource\":{}", num(resource)),
+            Hand::Fresh { resource, point } => {
+                format!("\"form\":\"fresh\",\"resource\":{},\"point\":{}", num(resource), num(point))
+            }
+            Hand::Gather => "\"form\":\"gather\"".to_string(),
+        };
+        format!("{{\"kind\":\"hand\",{body}}}")
     }
 
     pub fn case(c: &Case) -> String {
@@ -506,6 +642,41 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Back { group: g, first: u64::MAX, count: 1, rows: &[0; 8] },
         Event::Back { group: g, first: 1 << 40, count: 3, rows: &[1, 0, 0, 0, 0, 0, 0, 0, 0xff, 0x7f, 1] },
         Event::Fresh { resource: u64::MAX },
+        Event::Hand(Hand::Leader {
+            resource: u64::MAX,
+            group: Group { resource: MEMBER, group: 1 },
+            term: 1 << 40,
+            leader: 0,
+        }),
+        Event::Hand(Hand::Coming { sessions: SESSIONS_TWO }),
+        Event::Hand(Hand::Held { sessions: &[0] }),
+        Event::Hand(Hand::Lapses { lapsed: SESSIONS_TWO, waiting: SESSIONS_ONE }),
+        Event::Hand(Hand::Half { resource: 1, first: 0, len: 2048, group: 0, leader: 0, rows: u64::MAX }),
+        Event::Hand(Hand::FreshHalf { resource: 1 << 20, point: u64::MAX, ended: false }),
+        Event::Hand(Hand::Applied { sessions: SESSIONS_TWO, applied: true }),
+        Event::Hand(Hand::Gone { resource: 1 }),
+        Event::Hand(Hand::Dropped { link: u32::MAX, sub: u64::MAX }),
+        Event::Hand(Hand::Open { resource: 1 << 30, group: 0, name: "orders", options: &[0x08, 0x00] }),
+        Event::Hand(Hand::Close { resource: u64::MAX }),
+        Event::Hand(Hand::Fresh { resource: 2, point: 1 << 33 }),
+        Event::Hand(Hand::Gather),
+        Event::Called { call: 2, input: &[0x80, 0x80, 0x04], threads: &[3, 0, 0x80, 0x01, 0x81, 0x01] },
+        Event::Called { call: 1, input: &[9; 200], threads: &[] },
+        Event::Called { call: 3, input: &[0, 0, 0, 0, 0x33, 0, 0, 0, 0, 0], threads: &[] },
+        Event::Called { call: 4, input: &[0x7f], threads: &[] },
+        Event::Called { call: 5, input: &[0x80, 0x01], threads: &[] },
+        Event::Called { call: 6, input: &[2, 64, form::BY_NUMBER, 3, 0, 0xac, 0x02, 0x7f], threads: &[] },
+        Event::Called { call: 7, input: &[0, 0, 0], threads: &[] },
+        Event::Called { call: 8, input: &[2, 0xac, 0x02], threads: &[] },
+        Event::Called { call: 9, input: &[0xac, 0x02], threads: &[] },
+        Event::Part { link: tape::POINTED - 1, list: &[1, 0], frame: TWO_PINGS },
+        Event::PartPointed {
+            link: 7,
+            list: &[2, 0, 3],
+            count: 2,
+            rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3],
+            frame: POINTED_FRAME,
+        },
     ]
 }
 

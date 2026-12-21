@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"close","resource":"3"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+0a                       # SHAPES 10.4 body: form u8: 10, a group's open or close
+02                       # SHAPES 10.4 body: u8 2, to close
+03                       # SHAPES 10.4 body: the resource number varint, 3

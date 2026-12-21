@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"applied","sessions":"010500000000000000","applied":false}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0b                       # SHAPES 10.4 field 2 length: varint, 11 bytes of body
+07                       # SHAPES 10.4 body: form u8: 7, a lapse applied
+01                       # SHAPES 10.4 body: the sessions: a varint count, 1
+05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the sessions: a session u64, 5
+00                       # SHAPES 10.4 body: u8 0: never applied in this life
