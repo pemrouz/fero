@@ -5214,3 +5214,169 @@ fn n_held_no_step_s_walk_passes_the_bound() {
         t.done();
     }
 }
+
+/// A write at the held place itself, while a picture is part sent,
+/// reaches the subscriber once: every row is written again while the walk
+/// is in the middle, so the row the walk stopped at is among them. Its
+/// copy is saved before the apply, so the picture holds the row as it
+/// stood at the start and the write comes once, as a `DELTA` after the
+/// last part. The copies go as the walk passes their places: at each
+/// round, the rows saved are at most the rows the subscriber has not yet
+/// had.
+#[test]
+fn n_held_a_write_at_the_held_place_reaches_it_once() {
+    let mut t = T::dialed(Dials { queue_cap: 12 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    let start = t.rows0();
+    t.watch(4);
+    let mut w = Watcher::default();
+    let mut saved = Vec::new();
+    t.drive(&mut w, &mut |t, round| {
+        if round == 2 {
+            assert_eq!(t.node.pictures().0, 1, "the picture is part sent");
+            // In batches of 50, each a run under the queue's cap.
+            for k in 0..6 {
+                t.fill(3, &p, &names(k * 50..k * 50 + 50), 52, &mut n);
+            }
+        }
+        if t.node.pictures().0 == 1 {
+            saved.push((round, t.node.pictures().1));
+        }
+    });
+    assert_eq!(w.ends, [], "no END");
+    assert_eq!(w.rows, start, "the picture holds the rows as they stood at its start");
+    let place = w.place.clone().unwrap();
+    let at = place.iter().find(|s| s.0 == slot(&p)).unwrap().1;
+    assert!(w.seqs.iter().all(|&(s, q)| s == slot(&p) && q > at), "no DELTA record is in the picture");
+    let mut seqs = w.seqs.clone();
+    seqs.dedup();
+    assert_eq!((seqs.len(), w.seqs.len()), (300, 300), "each write once");
+    assert_eq!(w.state, t.rows0(), "the client's rows are the group's");
+    assert!(
+        saved.iter().find(|s| s.0 == 2).is_some_and(|s| s.1 > 0),
+        "the writes saved the rows not yet walked: {saved:?}"
+    );
+    let mut had = 0;
+    for (round, step) in (1..).zip(&w.steps) {
+        had += step.0;
+        for &(r, s) in saved.iter().filter(|s| s.0 == round) {
+            assert!(u64::from(s) <= 300 - had, "round {r}: {s} rows saved, {had} of 300 had: {saved:?}");
+        }
+    }
+    assert!(saved.iter().filter(|s| s.0 > 2).count() > 1, "the walk went on after the writes: {saved:?}");
+    assert_eq!(t.node.pictures(), (0, 0), "the hold and its copies went");
+    t.done();
+}
+
+/// A row made since a picture's start has a place at or past the places
+/// given then: the walk never reads it, so no copy of it is saved when it
+/// is written again. Its writes reach the subscriber once each, as
+/// `DELTA`s after the last part.
+#[test]
+fn n_held_rows_made_since_the_start_are_not_copied() {
+    let mut t = T::dialed(Dials { queue_cap: 12 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    let start = t.rows0();
+    t.watch(4);
+    let mut w = Watcher::default();
+    t.drive(&mut w, &mut |t, round| {
+        if round == 2 || round == 3 {
+            assert_eq!(t.node.pictures().0, 1, "round {round}: the picture is part sent");
+            t.fill(3, &p, &names(300..320), 50 + usize::try_from(round).unwrap(), &mut n);
+            assert_eq!(t.node.pictures(), (1, 0), "round {round}: no row made since the start is saved");
+        }
+    });
+    assert_eq!(w.ends, [], "no END");
+    assert_eq!(w.rows, start, "the picture holds the rows as they stood at its start");
+    let mut seqs = w.seqs.clone();
+    seqs.dedup();
+    assert_eq!((seqs.len(), w.seqs.len()), (40, 40), "each write once");
+    assert_eq!(w.state, t.rows0(), "the client's rows are the group's");
+    t.done();
+}
+
+/// A hold `flow` no longer waits for goes at the step's end even when the
+/// step's bound is spent: one frame ends a picture part sent and starts a
+/// new one, whose walk at once spends the bound; the ended picture's hold
+/// and its copies go in that step.
+#[test]
+fn n_held_an_ended_picture_s_hold_goes_though_the_bound_is_spent() {
+    let mut t = T::dialed(DIALS);
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..600), 1000, &mut n);
+    t.watch(4);
+    assert_eq!(t.node.pictures().0, 1, "the picture walks across steps");
+    t.fill(3, &p, &names(550..600), 900, &mut n);
+    assert!(t.node.pictures().1 > 0, "rows not yet walked were saved");
+    let mut m = end_msg(1);
+    m.extend(whole(2, 0));
+    assert_eq!(t.frame(4, &framed(&m, 1)), []);
+    assert!(t.node.walked().1 >= WALK_BYTES, "the new picture's walk spent the bound: {:?}", t.node.walked());
+    assert_eq!(t.node.pictures(), (1, 0), "the ended picture's hold and its copies went");
+    t.done();
+}
+
+/// `batch-checksum.1`: an entry Node reads to save a held picture's
+/// copies is checked once. A leader applies its own entries from its tail
+/// rows, so `flow` checks each one itself; while a picture is held, Node
+/// checks it first and gives its mark to the apply and to `flow`, which
+/// then checks none.
+#[test]
+fn n_held_an_entry_read_for_copies_is_checked_once() {
+    let mut t = T::dialed(Dials { queue_cap: 12 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    let reads = t.node.flow().counts().reads;
+    t.fill(3, &p, &names(0..300), 100, &mut n);
+    let before = t.node.flow().counts().reads;
+    assert!(before > reads, "flow checks a leader's entries itself while no picture is held");
+    t.watch(4);
+    assert_eq!(t.node.pictures().0, 1, "the picture waits for room");
+    t.fill(3, &p, &names(250..300), 60, &mut n);
+    assert_eq!(t.node.pictures().0, 1, "the picture waits still");
+    assert_eq!(t.node.flow().counts().reads, before, "flow checked none of the entries the copies read");
+    t.done();
+}
+
+/// Held pictures take turns at the step's bound: a step's walks start
+/// after the picture walked last, so two pictures each far larger than
+/// the bound, on links with room, both go on, neither waiting for the
+/// other's end.
+#[test]
+fn n_held_pictures_take_turns_at_the_bound() {
+    let mut t = T::dialed(Dials { part_cap: 2 << 10, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let (p, mut n) = (part(0), 0);
+    t.fill(3, &p, &names(0..600), 1000, &mut n);
+    for link in [4, 5] {
+        t.client(link);
+        assert_eq!(t.frame(link, &framed(&whole(1, 0), 1)), []);
+    }
+    assert_eq!(t.node.pictures().0, 2, "both pictures walk across steps");
+    let snaps = |t: &T, link: u32| {
+        t.out
+            .frames
+            .iter()
+            .filter(|(l, _)| *l == link)
+            .any(|(_, f)| frame::read(f, frame::CAP).unwrap().messages().any(|m| m.verb == SNAP))
+    };
+    let mut turns = Vec::new();
+    for ms in 1..=4 {
+        t.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+        turns.push((snaps(&t, 4), snaps(&t, 5)));
+    }
+    let (four, five) = (turns.iter().filter(|s| s.0).count(), turns.iter().filter(|s| s.1).count());
+    assert!(four >= 2 && five >= 2, "each picture went on in two of four steps: {turns:?}");
+    assert_eq!(t.node.pictures().0, 2, "both still walk");
+    t.done();
+}

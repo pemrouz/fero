@@ -83,6 +83,9 @@ impl Links {
         if batch.is_empty() {
             return;
         }
+        if checked.is_none() {
+            self.counts.reads += 1;
+        }
         let b = match checked.map_or_else(|| read(batch, &mut self.keys), |c| open(batch, c)) {
             Ok(b) => b,
             Err(why) => {

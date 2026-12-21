@@ -288,3 +288,102 @@ pub fn a_picture_owed_kept_runs_still_moves() -> Result<(), String> {
     // the rest of the walk or with none.
     same("served", served, (0..=8u64).flat_map(|n| [(n, 0), (n, 10)]).collect())
 }
+
+/// `subscribe.31`: a walk can end in a later step than its last row (Node
+/// walks places with no row there, or stops at its bound), and its link
+/// may be full by then: the last part waits in flow, and a later seal
+/// sends it once the link has room. Here the picture's parts are queued,
+/// then the ring drops batches kept for the picture until one more would
+/// pass the cap, then the walk ends: the last part waits, the seal frames
+/// the parts, `Sent` makes room, and the next seal sends the last part,
+/// its kept runs after it.
+pub fn a_last_part_that_waits_goes_at_a_later_seal() -> Result<(), String> {
+    let cap = 400;
+    let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 1)]);
+    sub(&mut l, L1, 1, &[]);
+    let rows = rows_of(20);
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    for (k, seq, v) in &rows {
+        same("took", p.row(k, Version::new(0, *seq).unwrap(), v), Took::Row)?;
+    }
+    p.pause();
+    hold(l.waiting(L1) > 0, "parts are queued")?;
+    // The ring holds the first batch; each later one drops the one before,
+    // kept for the picture, while one more run fits the cap.
+    apply(&mut l, &u1(2, T));
+    let (mut seq, mut run) = (3, 0);
+    while run == 0 || l.waiting(L1) + run <= cap {
+        let before = l.waiting(L1);
+        apply(&mut l, &u1(seq, T));
+        seq += 1;
+        run = l.waiting(L1) - before;
+    }
+    let p = l.picture(L1, 1).ok_or("no picture waits")?;
+    p.end();
+    hold(!l.walking(L1, 1), "the walk is done")?;
+    let fx = seal(&mut l);
+    let first = decode(&frame_of(&fx, L1)?)?;
+    hold(!first.iter().any(|m| matches!(m, Msg::Snap { last: true, .. })), "the last part waits")?;
+    step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
+    let (rest, _) = walk_across(&mut l, L1, &[], &mut none)?;
+    let msgs: Vec<Msg> = first.into_iter().chain(rest).collect();
+    same("ends", ends_in(&msgs), vec![])?;
+    same("rows", joined(&msgs, 1)?, (rows, Some(vec![(a, 1)])))?;
+    let last = msgs.iter().position(|m| matches!(m, Msg::Snap { last: true, .. })).ok_or("no last part")?;
+    same("runs after the last part", seqs_of(&msgs[last..], 1), (2..seq).collect())?;
+    hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))
+}
+
+/// `subscribe.28`: a one-time read ends after its picture and is owed no
+/// batch, so the batches its group's ring drops while its picture waits
+/// are not kept for it: its link holds nothing for them, and once its
+/// `END end` has gone, nothing at all.
+pub fn a_one_time_read_keeps_no_runs() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 1)]);
+    read_one(&mut l, L1, 1, "u1", &[]);
+    let row = (key("u1"), 1, int(1));
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    same("took", p.row(&row.0, Version::new(0, 1).unwrap(), &row.2), Took::Row)?;
+    p.pause();
+    for seq in 2..8 {
+        apply(&mut l, &u1(seq, T));
+    }
+    same("held while it waits", l.waiting(L1), 0)?;
+    let p = l.picture(L1, 1).ok_or("no picture waits")?;
+    p.end();
+    let (msgs, _) = walk_across(&mut l, L1, &[], &mut none)?;
+    same("ends", ends_in(&msgs), vec![(1, wire::flow::ENDED)])?;
+    same("runs", seqs_of(&msgs, 1), Vec::<u64>::new())?;
+    same("rows", joined(&msgs, 1)?.0, vec![row])?;
+    same("held after", l.waiting(L1), 0)
+}
+
+/// `subscribe.27`: an `END` drops a picture that waits, and with it the
+/// runs kept for it: its link holds nothing after, and a new picture on
+/// it is served whole under the cap.
+pub fn an_end_lets_a_waiting_picture_s_kept_runs_go() -> Result<(), String> {
+    let cap = 400;
+    let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 1)]);
+    sub(&mut l, L1, 1, &[]);
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    for (k, seq, v) in &rows_of(2) {
+        same("took", p.row(k, Version::new(0, *seq).unwrap(), v), Took::Row)?;
+    }
+    p.pause();
+    for seq in 2..8 {
+        apply(&mut l, &u1(seq, T));
+    }
+    hold(l.waiting(L1) > 0, "runs are kept for the picture")?;
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    same("held after the end", l.waiting(L1), 0)?;
+    sub(&mut l, L1, 2, &[]);
+    let rows = rows_of(100);
+    let (msgs, _) = walk_across(&mut l, L1, &[(2, &rows)], &mut none)?;
+    same("ends", ends_in(&msgs), vec![])?;
+    same("rows", joined(&msgs, 2)?.0, rows)?;
+    hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))
+}

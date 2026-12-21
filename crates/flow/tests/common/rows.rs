@@ -137,6 +137,9 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cut_row_waits_between_its_parts", held::cut_row_waits_between_its_parts),
     ("writer_budget_stops_a_cut_row_between_its_parts", held::writer_budget_stops_a_cut_row_between_its_parts),
     ("a_picture_owed_kept_runs_still_moves", held::a_picture_owed_kept_runs_still_moves),
+    ("a_last_part_that_waits_goes_at_a_later_seal", held::a_last_part_that_waits_goes_at_a_later_seal),
+    ("a_one_time_read_keeps_no_runs", held::a_one_time_read_keeps_no_runs),
+    ("an_end_lets_a_waiting_picture_s_kept_runs_go", held::an_end_lets_a_waiting_picture_s_kept_runs_go),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and

@@ -231,6 +231,10 @@ pub struct Counts {
     /// Pictures that waited for their link's room at least once (client
     /// DESIGN 2.10, "A picture across steps").
     pub waited: u64,
+    /// Applied batches flow read itself, given no mark: each a checksum
+    /// flow ran (`batch-checksum.1`: each receiver checks a batch once, so
+    /// a batch Node read already comes with its mark).
+    pub reads: u64,
 }
 
 /// Where a subscription stands.
