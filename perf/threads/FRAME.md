@@ -1,0 +1,88 @@
+# A thread a group, or a shared set of threads: how the two are compared
+
+Written 2026-12-21, before either version ran. Nothing below moves once the first timed run of either version has started. A rule may get stricter after that, never looser. The final choice is the owner's; this page fixes how the readings turn into a recommendation, so the recommendation cannot be bent to fit them.
+
+## The two versions, and the control
+
+- **`group`**: each group has a kernel thread of its own, made at the group's first open, and one front thread (V5-67; [spec/SHELL.md](../../spec/SHELL.md) 2.15). The plan in force.
+- **`shared`**: a fixed set of kernel threads made at start, one a processor unless told otherwise and at least two, and one front thread. Each group is given to one thread at its first open and stays there for the life. A resource's own two groups are never on the same thread.
+- **`one`**: every group on one thread, the shape before V5-67. It is the control: it shows what each version gains, and how much the box moves between runs.
+
+A mix (a shared set, with a thread of its own for a busy group) is built by nobody, so it is not judged. If the readings show each version losing where the other wins, the report says so and names the mix as an idea, with no numbers claimed for it.
+
+## Known before this page was written
+
+- SHELL 2.15 item 1's reasons for a thread a group: two busy resources may land on one shared thread, and sharing needs a placement rule.
+- The design review's small loop, not fero: 200 groups that wake every 5 ms used 37 % of a processor with a thread each and 1.8 % on 4 threads. It is a claim to check. No threshold below is taken from it.
+- Each builder's own list of weak spots. No reading of either version had been seen.
+
+Two of the design's own requirements pull opposite ways, and both are used below:
+- **Many groups**: a process holds 2,000 groups or more (SC-10), and 2,000 idle ones cost at most 1 % of a processor (PERF-12).
+- **Overload**: a group pushed past its limit leaves other groups unaffected (F-19).
+
+## Checks before any reading counts
+
+A version that fails one goes back to its builder with the evidence, and nothing is timed until it passes.
+
+1. **It is what it says.** From the running process and its files: the setting in every node file; the kernel threads by name and number; which groups each thread holds. `group`: one group a thread. `shared`: the count asked for, no thread made after start, no resource with both its groups on one thread, and no group that moves.
+2. **`group` is the plan's own.** When both run from one binary, `group` there and `group` at the plan's own tip are compared: the code by its diff, and row 1 by three runs each.
+3. **It is correct.** Its builder's gates are green, and in our own runs: every answered write is in the journal once after a kill and a restart; each kernel thread's tape replays to the same state; no lock and no wait (`blocks` 0); no tape bytes lost.
+4. **No code moves during the timed runs.** A fix to either version after they start means both versions run again, in full.
+
+## How a reading is taken
+
+- **Same machine, in turns.** Five rounds. Odd rounds run `one`, `group`, `shared`; even rounds run them backwards. Nothing else runs on the box.
+- **Two set-ups.** *Three*: three servers on loopback with every leader on server 1, as `perf/pins` runs them. *Alone*: one server that is a cluster of one, held to all processors but one, with the clients on the last. On the cloud box *three* crowds four processors, so *alone* shows the threads' own shape better there.
+- **`shared` runs at its own default count** for the processors the server may use. Other counts are run once and recorded, never judged.
+- **Our own clients send on a clock** (rows 3 to 13; rows 1 and 2 keep `perf/pins`' own), and a write's delay counts from when it was due, so a slow server cannot hide its own waits. If the clients' processor is 90 % busy or more, the run is void and is made again. A void run is reported. A second void run at the same point ends the row as not read.
+- **Rates are set from the control alone.** Where a row says "half", it is half of what `one` answered flat out in that row's set-up, read before either version runs and written in this folder.
+- **A real difference** needs both: all five runs of one version better than all five of the other, and the middle runs apart by at least 5 % for writes a second, 10 % for a median delay, 20 % for a 99th percentile delay, and 20 % for processor time or memory. Anything less is "no difference seen", whichever way it leans.
+
+## The rows
+
+"p99" is the delay that 99 writes in 100 beat. A **heavy** reading can decide alone (the rule below); a row marked "heavy" is always heavy when it counts, unless it says less. The others count one each.
+
+Rows 3, 5 and 6 share one cause, how many threads there are, and rows 10, 11 and 12 share another, who sits beside whom. Each side has three on purpose, so neither cause is counted more often than the other.
+
+| # | Question | How | Counts for a version when |
+|---|---|---|---|
+| 1, heavy | One busy resource: writes a second | *three*, `perf09` | it is really faster. A real gap of 10 % or more is heavy; 5 to 10 % counts one |
+| 2, heavy | One busy resource: delay | *three*, `perf08` (one write in flight) and `perf08-load` (50,000 a second) | its p99 is really lower in either, and not really higher in the other. A gap of 25 % or more is heavy; 20 to 25 % counts one |
+| 3 | A small quiet project | *three*, 4 resources (8 groups) open and idle for 60 s; server 1's processor time and memory | it really uses less processor time, by at least 0.5 % of a processor; or really less memory, by at least 5 MB |
+| 4, heavy | 2,000 groups at all (SC-10) | *alone*, 1,000 resources opened, each written once, then one written 1,000 times a second | the other cannot open them all and answer within 120 s, stops, or answers that one resource with a p99 over twice its own at 8 groups, and it does none of these |
+| 5 | 2,000 quiet groups: cost | the same process, idle for 60 s; and 100 and 500 groups, recorded | it really uses less processor time, by at least 1 % of a processor (PERF-12's whole allowance) |
+| 6 | Memory an idle resource | row 5's process against its own at 8 groups, divided out | it really uses less, by at least 2 KB a resource (SC-13's whole allowance) |
+| 7 | A busy resource among 500 quiet groups | *alone*; the busy one at 1,000 writes a second, then flat out | its p99 is really lower, or its writes a second really higher, and the other of the two is not really worse |
+| 8 | Many busy resources at once: total | *alone*; 4 and 16 resources flat out; 2 and 64 recorded | its total is really higher at 4 or at 16, and not really lower at the other |
+| 9 | Many busy resources at once: the worst one | *alone*; 4 and 16 resources at half; the slowest resource's p99, and at flat out the slowest resource's writes over the fastest's | the slowest resource's p99 is really lower at 4 or at 16, and not really higher at the other |
+| 10 | Two busy resources that share threads | *alone*; two resources flat out, picked so that `shared` puts both on the same two threads. Beside it, two that it puts apart, recorded, with how often a random pair lands together | its total is really higher. Heavy when the other's total is under 90 % of what one busy resource gets by itself |
+| 11, heavy | A light resource beside a slow one | *alone*; the light one at 200 writes a second, its neighbour on the same threads under `shared`: (a) at half; (b) flat out (F-19); (c) sending a picture of a million rows to a new watcher; (d) closed and opened again with a million rows | the light one's p99 is really lower in any of them. Heavy when the other's p99 is over 10 ms in (a), (c) or (d), or over 100 ms in (b), or it is refused or changes leader, and its own is not |
+| 12 | A stuck thread | *three*, 16 resources at 100 writes a second each; one busy kernel thread of server 1 held still from outside for 50 ms, 2 s and 30 s | fewer resources stop answering, or they come back sooner, at 2 s or at 30 s. Whether the main thread waits on the stuck one is recorded for both |
+| 13 | A restart with 500 groups | *three*, server 1 killed and started again; the time until every resource answers, and until server 1 has every group | it is really quicker, by 20 % |
+| 14 | Code and risk | the lines each needs that the other does not, tests apart; the mechanisms only one needs; the bugs found in each by its reviews and by our own planted mistakes; whether the simulated world runs it | it needs at least 500 fewer lines of code, or a whole mechanism less, and has no open bug the other does not |
+| 15 | Healing and hosting | [spec/HEAL.md](../../spec/HEAL.md) and [spec/HOSTED.md](../../spec/HOSTED.md) read line by line: what each version makes harder, easier or leaves to another decision | fewer later steps need new work or a new decision because of it; each is listed, so a reader can check the count |
+
+Rows 5 and 6 are read on servers whose quiet groups still tick, since the healing stage's quiet groups are not built. A quiet group's thread is meant to park with no tick (HEAL 2.9), which would take most of `group`'s idle cost away. So beside row 5 goes a floor: a bare program with as many parked threads, woken only as often as the members' pings would wake them. If the floor is within 1 % of a processor, row 5 is marked "goes away with quiet groups" and counts for neither.
+
+## From rows to a recommendation
+
+1. **Heavy rows first.** If they all point one way, that version is recommended.
+2. **If they split, or none is heavy**, each row counts one, the heavy ones too. A lead of two or more is recommended, with what is lost by it said beside it.
+3. **Otherwise there is no winner**, and the report says so. The plan in force, `group`, then stays, since a change costs work and staying does not.
+
+The report gives every row, including those that count for neither, and what this rule gives. If the judge would choose otherwise, the report gives both, and why.
+
+## What each machine can say
+
+- *The cloud box* (4 processors, shared, provisional under V5-41) can settle rows 3 to 6 and 12 to 15, which are counts, sizes and yes-or-no answers. For the others it shows a direction.
+- *The laptop* (12 processors) is needed for rows 1 and 2, where the project's speed bars live, and for rows 7 to 11, where the answer may change with free processors to spread over. If a cloud reading and a laptop reading disagree, the laptop's stands.
+- The first report says which way the rule points on the cloud readings alone, and which rows could turn it on the laptop.
+
+## What both versions must support
+
+1. `FERO_BARE_THREADS` picks the setting. `shared`'s count can be set, and its default follows the processors the process may use.
+2. `crates/io`'s `Server` can be driven by a program of ours as `bare` drives it: any number of resources opened, closed and opened again in one process, up to 1,000 at once.
+3. The setting, each kernel thread's number and the groups it holds can be read from outside, from the node files or a printed line. Threads are named `fero-kernel-<k>`.
+4. With the same names opened in the same order, groups land on the same threads.
+5. The meter prints a line a kernel thread, as SHELL 5.5 says.
+6. One commit to run, named when its gates are green and its review is fixed.
