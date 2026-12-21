@@ -1106,7 +1106,11 @@ impl FullWorld {
     fn disk_out(&mut self, server: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         for row in &o.rows {
-            self.journals[k].put_node_row(row);
+            // The journal gives the chain number; the world runs `one`
+            // alone until HT3, where a Node's own numbers are its chain
+            // numbers (spec/SHELL.md 2.15, as built at HT2, pick 9).
+            let chain = self.journals[k].put_node_row(row);
+            assert_eq!(chain, row.chain, "full: under one a Node's own row number is its chain number");
         }
         self.store[k].wrote(&o.rows);
         for r in o.restores.drain(..) {

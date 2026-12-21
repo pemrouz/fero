@@ -145,15 +145,13 @@ impl Journal {
     /// offset kept, worked out from the batches as `io`'s `Offsets` does,
     /// in the world's own code (5.1, as built at H4c).
     ///
-    /// # Panics
-    /// When the row's chain number is not the journal's next.
-    pub fn put_node_row(&mut self, row: &kernel::Row) {
-        assert!(
-            row.chain == self.next(),
-            "full: Node handed out chain {} where the journal's next is {}",
-            row.chain,
-            self.next()
-        );
+    /// The journal gives the row its chain number as it takes it, its next,
+    /// in the order rows come (spec/SHELL.md 2.15, as built at HT2, pick
+    /// 9), and gives that number back: under `one` a Node's own numbers
+    /// are its chain numbers, which the world checks.
+    pub fn put_node_row(&mut self, row: &kernel::Row) -> u64 {
+        let chain = self.next();
+        let row = &kernel::Row { chain, ..row.clone() };
         let at = len64(&self.bytes);
         match &row.body {
             RowBody::Entry { index, term, batch } => {
@@ -176,6 +174,7 @@ impl Journal {
         self.offsets.see(row);
         self.last_seg().rows.push(at);
         self.mark();
+        chain
     }
 
     /// Puts the buffer's address and length in the cell.

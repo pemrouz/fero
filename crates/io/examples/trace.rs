@@ -129,7 +129,12 @@ mod linux {
             Err(r) => return Views::Gap(format!("its names: {r}")),
         };
         let members = cluster.for_node();
-        let made = sim::replay::Made { opts: m.opts(cluster.mine().name, &members), every: m.every, plant: None };
+        let made = sim::replay::Made {
+            opts: m.opts(cluster.mine().name, &members),
+            every: m.every,
+            plant: None,
+            own: sim::replay::Own::Chain,
+        };
         let Ok(n) = u32::try_from(life.epoch) else {
             return Views::Gap("an epoch past u32".into());
         };
