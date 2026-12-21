@@ -1017,3 +1017,45 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     assert_eq!(tape::leave_out(PING, &mut ping), 0);
     assert_eq!(ping, PING);
 }
+
+/// Kind 25's pointer form (spec/SHELL.md 2.15, as built at HT2, pick 7):
+/// only the batches of the `APPEND`s among the messages on the list are
+/// left out and named; the others stay in, and the frame is put back whole
+/// from the list and the rows named.
+#[test]
+fn a_frame_in_part_leaves_out_only_its_listed_messages_batches() {
+    let (whole, batches) = member_frame();
+    // Messages: 0, the APPEND of two batches; 1, the APPENDED; 2, the
+    // APPEND of one.
+    for (places, named) in [(&[0u64][..], &[0usize, 1][..]), (&[2], &[2]), (&[1, 2], &[2]), (&[0, 1, 2], &[0, 1, 2])] {
+        let mut list = Vec::new();
+        tape::put_rising(&mut list, places);
+        let mut left = Vec::new();
+        let count = tape::leave_out_listed(&whole, &list, &mut left);
+        assert_eq!(count, wire::num::len64(named), "{places:?}");
+        let gone: usize = named.iter().map(|&k| batches[k].len()).sum();
+        assert_eq!(left.len() + gone, whole.len(), "{places:?}: the other batches stay in");
+        let chains: Vec<u64> = (0..count).map(|k| 7 + 2 * k).collect();
+        let mut rows = Vec::new();
+        tape::put_chains(&mut rows, &chains);
+        let batch_of = |c: u64| chains.iter().position(|&x| x == c).map(|k| batches[named[k]].as_slice());
+        let mut again = Vec::new();
+        tape::put_back_listed(&left, &list, &rows, batch_of, &mut again).unwrap();
+        assert_eq!(again, whole, "{places:?}");
+        // Put back as a whole frame's form, it does not walk.
+        if named.len() < 3 {
+            assert_eq!(tape::put_back(&left, &rows, batch_of, &mut Vec::new()), Err(Bad::NotOneFrame));
+        }
+        let e = Event::PartPointed { link: 4, list: &list, count, rows: &rows, frame: &left };
+        let mut out = Vec::new();
+        put_event(&mut out, &e);
+        assert_eq!(Reader::new(&out).tape_event(), Ok(e));
+    }
+    // The list names every message: the same bytes as kind 1's form.
+    let mut list = Vec::new();
+    tape::put_rising(&mut list, &[0, 1, 2]);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    tape::leave_out_listed(&whole, &list, &mut a);
+    tape::leave_out(&whole, &mut b);
+    assert_eq!(a, b);
+}

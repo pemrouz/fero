@@ -1551,21 +1551,45 @@ fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<'a>, Bad> {
     })
 }
 
-/// Each batch of a frame's `APPEND`s, as offsets into the whole frame, in
-/// order: a loose walk of its messages by their lengths, as the frame's
-/// checksum's ([`crate::frame::body_crc`]). Where the walk cannot go on, it
-/// stops.
-fn batch_spans(frame: &[u8], mut on: impl FnMut(u64, u64)) {
+/// The messages of a frame a pointer form names the batches of: every
+/// one (kind 1), or those whose places a rising list holds (kind 25).
+#[derive(Clone, Debug)]
+enum Named<'a> {
+    Every,
+    Listed(core::iter::Peekable<Rising<'a>>),
+}
+
+impl Named<'_> {
+    /// Whether the message at `place` is named; asked of each place in
+    /// turn, from 0.
+    fn names(&mut self, place: u64) -> bool {
+        match self {
+            Named::Every => true,
+            Named::Listed(list) => {
+                while list.next_if(|&p| p < place).is_some() {}
+                list.next_if_eq(&place).is_some()
+            }
+        }
+    }
+}
+
+/// Each batch of a frame's `APPEND`s that `named` names, as offsets into
+/// the whole frame, in order: a loose walk of its messages by their
+/// lengths, as the frame's checksum's ([`crate::frame::body_crc`]). Where
+/// the walk cannot go on, it stops.
+fn batch_spans(frame: &[u8], mut named: Named<'_>, mut on: impl FnMut(u64, u64)) {
     let Some(body) = frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..) else { return };
     let mut r = Reader::new(body);
+    let mut place = 0;
     while !r.is_done() {
         let mut w = r;
         let (Ok(verb), Ok(_), Ok(len)) = (w.u8(), w.u8(), w.u32()) else { return };
         let Ok(b) = w.take(u64::from(len)) else { return };
-        if verb == crate::frame::APPEND {
+        if named.names(place) && verb == crate::frame::APPEND {
             let at = u64::from(FRAME_HEAD) + len64(body) - w.left() - len64(b);
             crate::raft::batches(b, |start, end| on(at + start, at + end));
         }
+        place += 1;
         r = w;
     }
 }
@@ -1573,9 +1597,22 @@ fn batch_spans(frame: &[u8], mut on: impl FnMut(u64, u64)) {
 /// Puts `frame` with each batch its `APPEND`s carry left out into `out`:
 /// the bytes [`Event::Pointed`] holds. How many batches it left out.
 pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
+    leave_out_named(frame, Named::Every, out)
+}
+
+/// Puts `frame` with each batch left out that the `APPEND`s among the
+/// messages on `list` carry, a rising list of places from 0
+/// ([`put_rising`]), into `out`: the bytes [`Event::PartPointed`] holds
+/// (spec/SHELL.md 2.15, as built at HT2, pick 7). The batches of the
+/// messages not on the list stay in. How many batches it left out.
+pub fn leave_out_listed(frame: &[u8], list: &[u8], out: &mut Vec<u8>) -> u64 {
+    leave_out_named(frame, Named::Listed(rising(list).peekable()), out)
+}
+
+fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
     let mut done = 0;
     let mut count = 0;
-    batch_spans(frame, |start, end| {
+    batch_spans(frame, named, |start, end| {
         out.extend_from_slice(frame.get(crate::num::ix64(done)..crate::num::ix64(start)).unwrap_or(&[]));
         done = end;
         count += 1;
@@ -1597,6 +1634,34 @@ pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
 pub fn put_back<'b>(
     frame: &[u8],
     rows: &[u8],
+    batch: impl FnMut(u64) -> Option<&'b [u8]>,
+    out: &mut Vec<u8>,
+) -> Result<(), Bad> {
+    put_back_named(frame, Named::Every, rows, batch, out)
+}
+
+/// Puts the frame of an [`Event::PartPointed`] back together into `out`,
+/// as [`put_back`] does, but for the `APPEND`s among the messages on
+/// `list` alone (its places, [`put_rising`]): every other message is
+/// there whole, its batches in it (spec/SHELL.md 2.15, as built at HT2,
+/// pick 7).
+///
+/// # Errors
+/// As [`put_back`]'s.
+pub fn put_back_listed<'b>(
+    frame: &[u8],
+    list: &[u8],
+    rows: &[u8],
+    batch: impl FnMut(u64) -> Option<&'b [u8]>,
+    out: &mut Vec<u8>,
+) -> Result<(), Bad> {
+    put_back_named(frame, Named::Listed(rising(list).peekable()), rows, batch, out)
+}
+
+fn put_back_named<'b>(
+    frame: &[u8],
+    mut named: Named<'_>,
+    rows: &[u8],
     mut batch: impl FnMut(u64) -> Option<&'b [u8]>,
     out: &mut Vec<u8>,
 ) -> Result<(), Bad> {
@@ -1604,13 +1669,16 @@ pub fn put_back<'b>(
     let mut list = chains(rows);
     let mut r = Reader::new(frame);
     out.extend_from_slice(r.take(u64::from(FRAME_HEAD)).map_err(bad)?);
+    let mut place = 0;
     while !r.is_done() {
         let head = r;
         let verb = r.u8().map_err(bad)?;
         r.u8().map_err(bad)?;
         let len = u64::from(r.u32().map_err(bad)?);
         out.extend_from_slice(r.since(head));
-        if verb != crate::frame::APPEND {
+        let this = place;
+        place += 1;
+        if !named.names(this) || verb != crate::frame::APPEND {
             out.extend_from_slice(r.take(len).map_err(bad)?);
             continue;
         }
