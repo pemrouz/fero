@@ -215,7 +215,7 @@ impl Node {
             // coming is held, unjudged, until form 7 (`client-sessions.5`;
             // spec/SHELL.md 2.15 item 3). Under `one` none is held.
             if parts.is_some() && self.lapse.holds(a.stream) {
-                self.lapse.held.push((link, flags, body.to_vec()));
+                self.lapse.held.push((number, link, flags, body.to_vec()));
                 return;
             }
             let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };

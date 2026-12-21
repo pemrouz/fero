@@ -485,6 +485,7 @@ impl Node {
         self.drop_hand_answers(number);
         self.fresh_closed(number);
         self.flow_close(number);
+        self.lapse_closed(number);
         self.sessions_closed(number);
         self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }

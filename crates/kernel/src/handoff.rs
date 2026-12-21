@@ -54,9 +54,13 @@ pub(crate) struct Lapse {
     /// The sessions whose lapse is coming (forms 2 and 4): their attempts
     /// are held.
     pub(crate) waiting: BTreeSet<u64>,
-    /// The attempts held, each its link, its flags and its `ASK` body,
-    /// copied out of its frame, in the order they came.
-    pub(crate) held: Vec<(u32, u8, Vec<u8>)>,
+    /// The attempts held, each its resource's number, its link, its flags
+    /// and its `ASK` body, copied out of its frame, in the order they came.
+    pub(crate) held: Vec<(u64, u32, u8, Vec<u8>)>,
+    /// The resources whose copy here stopped leading this step with
+    /// attempts held: those attempts go at the step's settle (the race "A
+    /// lost lead").
+    pub(crate) lost: Vec<u64>,
     /// On a `#sessions` thread: the entries kept unapplied since the one
     /// that lapses `coming`.
     pub(crate) kept: Vec<Kept>,
@@ -272,8 +276,43 @@ impl Node {
     /// of a session still waiting.
     fn release(&mut self, out: &mut NodeOut) {
         let held = core::mem::take(&mut self.lapse.held);
+        self.step_again(&held, out);
+    }
+
+    /// After a step's settle under `Threads::Group`: the attempts held of
+    /// each resource whose copy here stopped leading in it go as any ask
+    /// of a copy that does not lead, forwarded or answered as now; those
+    /// of the other resources stay held (spec/SHELL.md 2.15 item 3, "A
+    /// lost lead").
+    pub(crate) fn lost_lead(&mut self, out: &mut NodeOut) {
+        if self.lapse.lost.is_empty() {
+            return;
+        }
+        let lost = core::mem::take(&mut self.lapse.lost);
+        let (going, kept): (Vec<_>, Vec<_>) =
+            core::mem::take(&mut self.lapse.held).into_iter().partition(|h| lost.contains(&h.0));
+        self.lapse.held = kept;
+        self.step_again(&going, out);
+    }
+
+    /// A close under `Threads::Group`: the attempts held of resource
+    /// `number` go with no answer, as its close drops its asks; on its
+    /// `#sessions` thread the entries kept go too, never applied in this
+    /// life (spec/SHELL.md 2.15 item 3, "A close").
+    pub(crate) fn lapse_closed(&mut self, number: u64) {
+        self.lapse.held.retain(|h| h.0 != number);
+        self.lapse.lost.retain(|&n| n != number);
+        if self.sessions.is(number) {
+            self.lapse.kept.clear();
+            self.lapse.coming.clear();
+        }
+    }
+
+    /// Each attempt of `held` stepped again as it came: a copy that leads
+    /// holds again those of a session still waiting.
+    fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
         let mut judge = Vec::new();
-        for (link, flags, body) in &held {
+        for (_, link, flags, body) in held {
             let mut keys = core::mem::take(&mut self.keys);
             let read = wire::ask::ask(*flags, body, &mut keys);
             self.keys = keys;

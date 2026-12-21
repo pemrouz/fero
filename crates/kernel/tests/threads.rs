@@ -81,6 +81,9 @@ const ITEMS_NO: u64 = 3;
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
 
+/// `no-leader`'s code (`kernel/src/lead.rs`).
+const NO_LEADER: u8 = 140;
+
 /// Field 12's hints: this server is third by peer id; 255, none known.
 const ME: u8 = 2;
 const NONE: u8 = 255;
@@ -393,6 +396,19 @@ impl T {
     fn gather(&mut self) -> (Vec<u8>, Vec<u64>) {
         self.form(&Hand::Gather);
         (self.out.items.clone(), self.out.cuts.clone())
+    }
+
+    /// Form 10's close of resource `number`, every row handed out marked
+    /// durable first, then group `g` of `name` opened again as resource
+    /// `number` + 10, restored from the journal as the open asks.
+    fn reopen(&mut self, number: u64, g: u16, name: &str) {
+        self.durable();
+        self.form(&Hand::Close { resource: number });
+        self.open(number + 10, g, name);
+        assert_eq!(self.out.restores.len(), 1, "a reopen asks the journal");
+        let rows: Vec<kernel::Row> = self.peers.journal.values().cloned().collect();
+        let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+        self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     }
 
     /// This copy leads group `g` of `name` in the term after its own.
@@ -1190,6 +1206,88 @@ fn form_7_never_applied_releases_the_holds_and_form_4_feeds() {
     for t in &w.ts {
         t.done();
     }
+}
+
+/// A lost lead: a thread whose copy stops leading lets that resource's
+/// held attempts go in the same step, as any ask of a copy that does not
+/// lead, forwarded on the new leader's member link or answered
+/// `no-leader`; the attempts held of a resource it still leads stay held
+/// until form 7.
+#[test]
+fn a_lost_lead_lets_its_held_attempts_go_as_now() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let p = part(0);
+    let t = &mut w.ts[3];
+    t.open(ITEMS_NO, 0, ITEMS);
+    t.gain(ITEMS, 0);
+    t.form(&Hand::Coming { sessions: &list });
+    t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    t.send(LINK, &write(2, ITEMS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [], "both held");
+    // `ORDERS`' copy follows server 1 in a later term: its attempt is
+    // forwarded on server 1's link, in that step.
+    let key = key_of(ORDERS, 0);
+    let term = t.view(key).term + 1;
+    t.heartbeat(key, term, 1);
+    let link = t.peers.links[&1].0;
+    let mut keys = Keys::new();
+    let mut forwarded = Vec::new();
+    for (l, f) in &t.out.frames {
+        for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == ASK) {
+            assert_eq!(*l, link, "forwarded on the leader's member link");
+            let a = wire::ask::ask(m.flags, m.body, &mut keys).unwrap();
+            forwarded.push((a.ask, a.resource));
+        }
+    }
+    assert_eq!(forwarded, [(tag(3, 1), id(ORDERS))], "`ORDERS`' attempt went, `ITEMS`' stayed");
+    assert_eq!(t.said(), []);
+    // `ITEMS`' copy steps down with no leader known: its attempt is
+    // answered `no-leader` at once, with no form 7.
+    t.unseat(key_of(ITEMS, 0));
+    assert_eq!(t.said(), [(LINK, 2, NO_LEADER)]);
+    // Form 7 finds nothing held.
+    t.form(&Hand::Applied { sessions: &list, applied: false });
+    assert_eq!(t.said(), []);
+    assert_eq!(t.pending.len(), 0);
+    t.done();
+}
+
+/// A close: the attempts held of a resource closed go with no answer, as
+/// its close drops its asks, and none reaches its reopen; on `#sessions`'
+/// thread the entries kept for a lapse go too, never applied in this life,
+/// so its reopen's restored lapse waits behind a form 2 of its own.
+#[test]
+fn a_close_drops_its_held_attempts_and_its_kept_entries() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let p = part(0);
+    let t = &mut w.ts[3];
+    t.form(&Hand::Coming { sessions: &list });
+    t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [], "held");
+    t.reopen(ORDERS_NO, 0, ORDERS);
+    t.form(&Hand::Lapses { lapsed: &[0], waiting: &list });
+    t.gain(ORDERS, 0);
+    t.form(&Hand::Applied { sessions: &list, applied: false });
+    assert_eq!(t.proposed(ORDERS, 0), 0, "nothing of the first open reaches the reopen");
+    assert_eq!(t.said(), []);
+    t.done();
+    // `#sessions`' thread closes with the lapse's entry kept, and opens
+    // again: its restored entries hand form 2 again.
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    assert!(w.ts[1].handed().iter().any(|h| h.1[0] == 2), "form 2: the entry kept");
+    w.ts[1].reopen(SESSIONS_NO, 0, SESSIONS);
+    w.ts[1].gain(SESSIONS, 0);
+    let coming: Vec<_> = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 2).collect();
+    assert_eq!(coming.len(), 1, "a form 2 of its own: {coming:?}");
+    assert_eq!(coming[0].1[1..], list[..], "the restored lapse's session");
+    w.ts[1].done();
 }
 
 #[cfg(feature = "switch")]

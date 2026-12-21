@@ -889,6 +889,7 @@ impl Node {
         let clock = self.writer_clock();
         self.seal(clock, out);
         self.settle(clock, out);
+        self.lost_lead(out);
         self.flush(out);
         let d = self.drive.as_mut().expect(IN);
         for (link, _) in &out.frames {
@@ -1011,7 +1012,12 @@ impl Node {
             Fact::Read { index, point } => self.read_index(number, group, index, point),
             Fact::Committed { .. } => self.load(number, group),
             Fact::Gained { .. } => self.sessions_lead(number, group, true),
-            Fact::Lost => self.sessions_lead(number, group, false),
+            Fact::Lost => {
+                self.sessions_lead(number, group, false);
+                if self.lapse.held.iter().any(|h| h.0 == number) && !self.lapse.lost.contains(&number) {
+                    self.lapse.lost.push(number);
+                }
+            }
             _ => {}
         }
         self.answers(number, out);
