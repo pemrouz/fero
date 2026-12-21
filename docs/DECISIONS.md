@@ -758,3 +758,15 @@ Consequences:
 - BUILD 3.4's kill line stands until PERF-09 is read again on the laptop after the change. Slice 2's code and slice 4's slice-1 steps wait; their pages and models go on. No bar, budget or byte shape moves.
 - The change is about the size of the step that put Raft into the kernel *(a guess)*: `io`, the kernel's Node, `sim`'s full-stack world and the recorder's pages move. The world's server becomes several Nodes, so seed lines and golden files may move, each move said in its commit.
 - The healing page's cross-group parts (spec/HEAL.md 7.1, item 7) are looked at again against the new shape before slice 2's code.
+
+## V5-68 — Slice 2's code and slice 4's first code steps start before PERF-09 is read again (2026-12-21; the owner's answer on a decision card)
+
+Context: V5-63 and V5-66 kept slice 2's code and slice 4's slice-1 steps waiting on PERF-09's reading on the laptop (BUILD 3.4's kill line). V5-67 put a kernel thread for each group first, as a step of its own, with PERF-09 read again after it. That step (HT, spec/SHELL.md 2.15) is being built, and the laptop's reading follows its end.
+
+Decision: slice 2's code and slice 4's slice-1 code steps start now, beside step HT, accepting the rework if the reading after HT misses again or the server's shape moves again. A part that depends on step HT (the kernel threads in `io`, Node's pieces that span groups, the tapes, the line's hub) waits for the HT sub-step that builds it, and each lane keeps clear of the files HT owns until then.
+
+REJECTED: waiting for PERF-09's laptop reading after HT before either slice's code starts.
+
+Consequences:
+- BUILD 3.4's kill line no longer holds slice 2's or slice 4's code. PERF-09's laptop reading after HT is still owed and still judges slice 1; a miss there goes to the owner again.
+- Three streams of code touch the kernel at once (step HT, slice 2, slice 4). Each lane names its tip before a merge into `v5`, and merges are written by hand. No rule, budget, bar or byte shape moves.
