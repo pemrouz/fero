@@ -1,10 +1,11 @@
 // The apps of the experiment (FRAME.md), each in form A (`step`) and, for form B, the best use of
 // the planned tools (`careful`) and what a newcomer writes (`plain`).
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import { op } from '../../server/index.ts'
 
 type M = Record<string, (arg: any, ctx: any) => unknown>
-interface App { readonly resource: string, readonly deep?: true, readonly step: M, readonly careful: M, readonly plain: M }
+interface App { readonly resource: string, readonly deep?: true, readonly step: M, readonly careful: M, readonly plain: M, readonly more?: (fero: any, h: any) => Promise<void> }
 
 /** The price of an item, 20 ms away. */
 const lookup = async (item: string): Promise<number> => { await new Promise((ok) => { setTimeout(ok, 20) }); return 100 + item.length }
@@ -232,5 +233,78 @@ const slow: App = {
   },
 }
 
-export const apps: Record<string, App> = { stock, claim, rooms, order, slow }
+// pay ------------------------------------------------------------------------------------------
+// The outbox, the same in both forms: the order's own row says it wants a charge, a deriver makes
+// its outbox row from that record, a worker (pay.ts) calls out with the order's id as the key, and
+// the answer comes back as a method call.
+/** Kills this process the first time `what` is reached for `id`, when the id asks for it. */
+export const dieAt = (what: string, id: string): void => {
+  if (!id.startsWith(`${what}-`)) return
+  try { fs.closeSync(fs.openSync(`${process.env['DIED']}/${id}`, 'wx')) } catch { return }
+  process.kill(process.pid, 'SIGKILL')
+}
+/** The outside service. */
+export const charge = async (key: string, cents: number): Promise<string> => {
+  const r = await fetch(`${process.env['SERVICE']}/charge?key=${key}&cents=${cents}`)
+  return r.text()
+}
+const idOf = (ctx: any): string => String(ctx.at).split('.')[1] as string
+const pay: App = {
+  resource: 'orders',
+  step: {
+    ...put,
+    pay: async (_, ctx) => {
+      const o = await ctx.at.get()
+      if (o.state !== 'new') return o.state
+      ctx.at.set({ ...o, state: 'paying' })
+      dieAt('save', idOf(ctx))
+      return 'paying'
+    },
+    charged: async (receipt, ctx) => {
+      const o = await ctx.at.get()
+      if (o.state === 'paying') ctx.at.set({ ...o, state: 'paid', receipt })
+    },
+    // The charge inside the step: refused, since it waits for something outside.
+    inside: async (_, ctx) => {
+      const o = await ctx.at.get()
+      if (o.state === 'paid') return 'paid'
+      const receipt = await charge(idOf(ctx), o.cents)
+      ctx.at.set({ ...o, state: 'paid', receipt })
+      return 'paid'
+    },
+  },
+  careful: {
+    ...put,
+    pay: async (_, ctx) => {
+      let state = 'paying'
+      dieAt('save', idOf(ctx))
+      await ctx.at.set((o: any) => {
+        state = o.state === 'new' ? 'paying' : o.state
+        return o.state === 'new' ? { ...o, state } : undefined
+      })
+      return state
+    },
+    charged: async (receipt, ctx) => { await ctx.at.set((o: any) => (o.state === 'paying' ? { ...o, state: 'paid', receipt } : undefined)) },
+    // The charge inside the method: it runs.
+    inside: async (_, ctx) => {
+      const o = await ctx.at.get()
+      if (o.state === 'paid') return 'paid'
+      const receipt = await charge(idOf(ctx), o.cents)
+      dieAt('inside', idOf(ctx))
+      await ctx.at.set({ ...o, state: 'paid', receipt })
+      return 'paid'
+    },
+  },
+  plain: {},
+  more: async (fero, orders) => {
+    const outbox = await fero('outbox', { server: true })
+    fero.derive(orders, outbox, (e: any) => {
+      const id = e.partition as string
+      if (e.value?.state === 'paying') { dieAt('derive', id); outbox.set([id], { cents: e.value.cents }, { from: e }) }
+      if (e.value?.state === 'paid') outbox.remove([id], { from: e })
+    }, { name: 'outbox' })
+  },
+}
+
+export const apps: Record<string, App> = { stock, claim, rooms, order, slow, pay }
 export const freshId = (): string => randomUUID().slice(0, 13)

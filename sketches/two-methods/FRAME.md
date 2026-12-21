@@ -85,3 +85,16 @@ we can write) and a **plain** one (read, decide, write, as a newcomer would).
 A is recommended if all four hold for it. If A is safe and leaves no caller hanging but misses
 one of the other two, both numbers go to the owner with no recommendation hidden in the words. If
 A is not safe, or leaves callers hanging, B stays.
+
+## Added before the first author ran (nothing above changed)
+
+- The authors are eight agents a form, the same middle-size model for both, each on its own with
+  `authors/task.md` and its form's guide (`authors/guide-step.md`, 668 words; `authors/guide-plain.md`,
+  679 words). They write one file and cannot try it on a database; they are asked to read it through
+  once more against the rules.
+- The guide for B tells its reader outright how to keep a rule over many rows (a shared row, changed
+  by every such write in the same batch, on its version). That is the best B can be told.
+- One **method** in the count is one app of one author, 40 a form. It **breaks a rule** when the
+  check of any of its runs finds one: 64 callers on one partition for 3 seconds with 500 other
+  writes a second, and the same with the leader killed. A method that does not work (it answers
+  calls it should take with errors, or never) is counted apart and shown beside.

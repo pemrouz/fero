@@ -17,7 +17,8 @@ const table: Record<string, any> = from === undefined || from === '' ? apps : (a
 const a = table[app as string]
 if (a.deep === true) deep(a.resource)
 methodsRun(a.resource, { form: variant === 'step' ? 'step' : 'plain', ...JSON.parse(dials ?? '{}') })
-await fero(a.resource, { server: true, methods: a[variant as string] })
+const h = await fero(a.resource, { server: true, methods: a[variant as string] })
+await a.more?.(fero, h)
 console.log(`ready ${process.pid}`)
 
 let said = ''
