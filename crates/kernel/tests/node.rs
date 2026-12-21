@@ -146,6 +146,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     session_ms: SESSION_MS,
     election_ms: ELECTION_MS,
     consensus: Consensus::Inside(inside::DIALS),
+    threads: kernel::Threads::One,
 };
 
 /// How long a fresh point waits, as the world gives it.

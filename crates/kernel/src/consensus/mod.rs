@@ -255,6 +255,9 @@ struct Restoring {
     last: u64,
     next: Option<u64>,
     groups: [Replay; 2],
+    /// Which groups this Node holds: both under `Threads::One`, one under
+    /// `Threads::Group` (spec/SHELL.md 2.15, as built at HT1).
+    held: [bool; 2],
 }
 
 /// One group's state as its rows replay: the hard state (the commit the
@@ -637,16 +640,17 @@ impl Drive {
     /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
     /// every resource, with [`Dials::restore_at_open`], in a life that
     /// began on a journal holding rows (5.1, "As built at H4c").
-    pub(crate) fn open(&mut self, resource: [u8; 16]) {
+    /// Only the groups `held` names start: both under `Threads::One`.
+    pub(crate) fn open(&mut self, resource: [u8; 16], held: [bool; 2]) {
         let journal = self.dials.restore_at_open && self.dials.first_chain > 1;
         if journal || self.wrote.contains(&resource) {
             let last = self.next - 1;
             let groups = [Replay::default(), Replay::default()];
-            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups });
+            self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held });
             self.restores.push(Restore { resource, last });
             return;
         }
-        for group in 0..2u16 {
+        for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
             self.start(key, Log::new(&self.peers), 0);
             self.said.push((key, Said::Leader { term: 0, leader: None }));
@@ -721,7 +725,10 @@ impl Drive {
         );
         r.next = Some(last + 1);
         let resource = r.resource;
-        for row in rows.iter().filter(|row| Some(row.group.resource) == resource && row.group.group < 2) {
+        let held = r.held;
+        for row in rows.iter().filter(|row| {
+            Some(row.group.resource) == resource && row.group.group < 2 && held[ix(u32::from(row.group.group))]
+        }) {
             let key = (row.group.resource, row.group.group);
             let g = &mut r.groups[ix(u32::from(row.group.group))];
             match &row.body {
@@ -756,7 +763,7 @@ impl Drive {
         }
         let Some(r) = self.restoring.pop_front() else { return };
         let Some(resource) = r.resource else { return };
-        for (group, g) in (0u16..).zip(r.groups) {
+        for (group, g) in (0u16..).zip(r.groups).filter(|(g, _)| r.held[ix(u32::from(*g))]) {
             let key = (resource, group);
             let tail: Vec<pb::Entry> = g
                 .tail

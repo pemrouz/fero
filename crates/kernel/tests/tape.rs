@@ -70,6 +70,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     session_ms: 1_500,
     election_ms: 10,
     consensus: Consensus::Inside(inside::DIALS),
+    threads: kernel::Threads::One,
 };
 
 /// `flow`'s own dials, as the world gives them.
@@ -533,6 +534,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
     ];
     let restored = NodeOpts {
         consensus: Consensus::Inside(kernel::Dials { restore_at_open: true, first_chain: 3, ..inside::DIALS }),
+        threads: kernel::Threads::One,
         ..OPTS
     };
     let rows: Vec<(Vec<NodeIn<'_>>, Event<'_>, &str)> = vec![

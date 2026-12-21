@@ -2161,13 +2161,14 @@ const LINK_READS: [&str; 4] = ["frame::read", "ask::ask", "raft::read", "wire::a
 /// The kernel files that run a read `LINK_READS` names, each with its
 /// reads and why (spec/SHELL.md 2.2, "H6's review fixes"). The list is
 /// exact: a new site, or one gone, turns the wall red.
-const NAMED_READS: [(&str, &[&str], &str); 6] = [
+const NAMED_READS: [(&str, &[&str], &str); 7] = [
     (
         "consensus/mod.rs",
         &["frame::read", "raft::read"],
         "the tape's pointer form reads a member's APPEND (7.3 item 13)",
     ),
     ("consensus/verbs.rs", &["raft::read"], "a member's Raft verb, read through its check: no ask"),
+    ("handoff.rs", &["ask::ask"], "an attempt held through a lapse, read again as it came at form 7 (SHELL 2.15)"),
     ("hub.rs", &["ask::ask"], "the router's read of an ASK's id and slot, before any thread steps it (SHELL 2.15)"),
     ("line.rs", &["ask::ask"], "call 1's own asks, handed in by the main thread, not from a link"),
     ("relay.rs", &["ask::ask"], "a kept ask's fields, 7.3 item 13's read"),

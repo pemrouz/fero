@@ -95,6 +95,10 @@ pub(crate) struct Links {
     /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6,
     /// "Before H4c's switch").
     marks: Vec<Option<wire::batch::Checked>>,
+    /// Under `Threads::Group`, the places of the messages of the frame
+    /// being stepped that this thread takes (tape kind 25); none for a
+    /// whole frame.
+    only: Option<Vec<u64>>,
 }
 
 impl Links {
@@ -182,6 +186,15 @@ impl Links {
         }
     }
 
+    /// A frame of which this thread takes only the messages at the places
+    /// `list` names (tape kind 25; spec/SHELL.md 2.15): read whole, as a
+    /// frame is, each listed message walked by its part.
+    pub(crate) fn frame_part(&mut self, link: u32, bytes: &[u8], list: &[u8], out: &mut NodeOut) {
+        self.only = Some(wire::tape::rising(list).collect());
+        self.frame(link, bytes, out);
+        self.only = None;
+    }
+
     /// The link thread's parts of the next frame, lent for its step: they
     /// stand for the frame unless they hold no message, which a link
     /// thread gives for a frame it did not read (`links.3` off there), and
@@ -220,7 +233,13 @@ impl Links {
         };
         // A frame that did not read is walked as far as it read, which
         // only `links.3` off lets go on.
-        let walked = parts.messages.iter().all(|p| self.walk(link, l, p, parts.body(bytes, p)));
+        let only = self.only.take();
+        let taken = |k: &u64| only.as_ref().is_none_or(|o| o.binary_search(k).is_ok());
+        let walked = (0u64..)
+            .zip(parts.messages.iter())
+            .filter(|(k, _)| taken(k))
+            .all(|(_, p)| self.walk(link, l, p, parts.body(bytes, p)));
+        self.only = only;
         *(if lent { &mut self.given } else { &mut self.parts }) = parts;
         read && walked
     }

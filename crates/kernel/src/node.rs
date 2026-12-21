@@ -21,7 +21,7 @@ use rule::rule;
 use wire::answer::Member;
 use wire::num::ix;
 use wire::slot::fnv1a64;
-use wire::tape::{Event, Group as TapeGroup};
+use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
 use crate::consensus::{Back, Consensus, Drive, Restore, Row, Said};
@@ -37,6 +37,22 @@ use crate::relay::Relays;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
 use crate::time::Readings;
+
+/// How a process lays its groups on kernel threads (spec/SHELL.md 2.15,
+/// as built at HT1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Threads {
+    /// Every group on this one Node, as before HT1: every byte as it was.
+    One,
+    /// This Node is one kernel thread of a process that runs a thread a
+    /// group: `thread`, its number in the life, 0 the front's, which holds
+    /// no group. It opens a group only by form 10 of tape kind 23, and its
+    /// resource then holds that one group alone.
+    Group {
+        /// The thread's number in the life.
+        thread: u64,
+    },
+}
 
 /// What Node is, given once when it is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +93,8 @@ pub struct NodeOpts<'a> {
     /// at H4b). 1a's door, the world's Raft stepping its facts in
     /// (`Outside`), went at H4c's step 4.
     pub consensus: Consensus,
+    /// Whether this Node holds every group or is one thread's (since HT1).
+    pub threads: Threads,
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event
@@ -153,6 +171,30 @@ pub enum NodeIn<'a> {
     },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
+    /// Tape 23: a hand-off, under `Threads::Group` alone (spec/SHELL.md
+    /// 2.15 item 3).
+    Hand(Hand<'a>),
+    /// Tape 24: the front thread's record of a line call, which it steps
+    /// as its record and nothing more: the call, its input in the tape's
+    /// shape, and for a take the threads it gathered from (a rising list).
+    Called {
+        /// The call, 1 to 9.
+        call: u8,
+        /// Its input.
+        input: &'a [u8],
+        /// For a take, its threads.
+        threads: &'a [u8],
+    },
+    /// Tape 25: a frame of which this thread takes only the messages at
+    /// the places `list` names (a rising list), under `Threads::Group`.
+    Part {
+        /// The link's number.
+        link: u32,
+        /// The places, as the tape writes them.
+        list: &'a [u8],
+        /// The frame, whole.
+        bytes: &'a [u8],
+    },
     /// Tape 21: a read of a group's log for a local reader below the ring,
     /// from outside the kernel (server/DESIGN.md 2.11, as built at S3f).
     Log {
@@ -282,6 +324,38 @@ pub struct NodeOut {
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6, "H4b's review fixes").
     pub restores: Vec<Restore>,
+    /// Under `Threads::Group`, each hand-off this step made: where it goes
+    /// and its kind 23 body, its form first (spec/SHELL.md 2.15, as built
+    /// at HT1, pick 2). Under `Threads::One` none.
+    pub hands: Vec<(HandTo, Vec<u8>)>,
+    /// Under `Threads::Group`, at form 12, every item gathered, in this
+    /// thread's own pick 16 order, and each kind 7 and 8 entry's start in
+    /// them: the thread's part for the hub's merge.
+    pub items: Vec<u8>,
+    pub cuts: Vec<u64>,
+}
+
+/// Where a hand-off goes (spec/SHELL.md 2.15, as built at HT1, pick 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandTo {
+    /// Group `group` of resource `resource`'s thread (forms 1, 5, 6, 8).
+    Group {
+        /// The resource's number.
+        resource: u64,
+        /// The group.
+        group: u16,
+    },
+    /// Every thread but the other group of resource `resource`'s, `group`
+    /// being the sender's (forms 2 and 7).
+    Others {
+        /// The resource's number.
+        resource: u64,
+        /// The sender's group.
+        group: u16,
+    },
+    /// `io` itself (form 3, a thread's acknowledgement of form 2; form 9,
+    /// a thread's answer to it).
+    Io,
 }
 
 impl NodeOut {
@@ -297,6 +371,9 @@ impl NodeOut {
         self.flush = false;
         self.backs.clear();
         self.restores.clear();
+        self.hands.clear();
+        self.items.clear();
+        self.cuts.clear();
     }
 }
 
@@ -316,6 +393,11 @@ pub(crate) const LOCAL: u32 = 1 << 31;
 /// What a reader of Node's drive says if it found none: Node always has
 /// one, out of it only while a step's end steps what the copies said.
 pub(crate) const IN: &str = "kernel: Node's drive is out only inside a step's end";
+
+/// What a reader of a resource's group says if this Node does not hold
+/// it: under `Threads::One` it holds both, and under `Threads::Group` the
+/// hub hands a thread only its own group's work (spec/SHELL.md 2.15).
+pub(crate) const HELD: &str = "kernel: a group this Node holds";
 
 /// One server of the cluster, as Node keeps it.
 #[derive(Debug)]
@@ -351,6 +433,11 @@ pub(crate) struct Held {
     pub(crate) loads: Option<u64>,
     /// Whether `flow` was told so.
     pub(crate) loaded: bool,
+    /// Under `Threads::Group`: the last term a leader-known word named,
+    /// and the term and leader last handed to the other group's thread
+    /// as form 1.
+    pub(crate) heard: u64,
+    pub(crate) told: Option<(u64, Option<u32>)>,
 }
 
 /// One open resource: its id, its name, its two groups over one `Chunks`,
@@ -360,15 +447,44 @@ pub(crate) struct Resource {
     pub(crate) id: [u8; 16],
     pub(crate) name: String,
     pub(crate) chunks: Chunks,
-    pub(crate) groups: [Held; 2],
+    pub(crate) groups: [Option<Held>; 2],
     pub(crate) opened: bool,
+    /// Under `Threads::Group`, what this thread knows of the other group,
+    /// by its hand-offs.
+    pub(crate) other: Other,
+}
+
+/// The other group of a resource, as its thread's hand-offs tell it
+/// (spec/SHELL.md 2.15, as built at HT1, picks 9 and 10's forms).
+#[derive(Debug, Default)]
+pub(crate) struct Other {
+    /// Form 1: its term and the leader it knows.
+    pub(crate) leader: Option<(u64, Option<u32>)>,
+    /// Form 5, on the home thread: group 1's leader and row count, once it
+    /// is held and applied.
+    pub(crate) half: Option<(Option<u32>, u64)>,
+    /// On group 1's thread: whether it handed form 5.
+    pub(crate) halved: bool,
 }
 
 impl Resource {
-    /// Whether both groups are held and applied and the kind 10 item is not
-    /// queued yet (`open.2`'s Rust half).
+    /// Whether every group this Node holds is held and applied and the
+    /// kind 10 item is not queued yet (`open.2`'s Rust half). Under
+    /// `Threads::Group` only the home thread gives kind 10, once group 1's
+    /// half has come too (form 5).
     pub(crate) fn ready(&self) -> bool {
-        !self.opened && self.groups.iter().all(|h| h.commit.is_some_and(|c| h.g.applied() >= c))
+        let applied = self.groups.iter().flatten().all(|h| h.commit.is_some_and(|c| h.g.applied() >= c));
+        let both = match &self.groups {
+            [Some(_), Some(_)] => true,
+            [Some(_), None] => self.other.half.is_some(),
+            _ => false,
+        };
+        !self.opened && applied && both
+    }
+
+    /// Whether this Node holds group `group`.
+    pub(crate) fn holds(&self, group: u16) -> bool {
+        self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
     }
 }
 
@@ -490,6 +606,15 @@ pub struct Node {
     /// `#sessions`' leader half: the lease tables, the lapse writer and
     /// the sessions lapsed (since S5b).
     pub(crate) sessions: Sessions,
+    /// Under `Threads::Group`, this thread's number; none under `One`.
+    pub(crate) thread: Option<u64>,
+    /// The hand-offs made since the step began, for `NodeOut::hands`.
+    pub(crate) handing: Vec<(HandTo, Vec<u8>)>,
+    /// Under `Threads::Group`: each fresh point's other half, from form 6,
+    /// by its number (on the home thread); the lapse's two phases
+    /// (`crate::handoff`).
+    pub(crate) halves: BTreeMap<u64, [Option<bool>; 2]>,
+    pub(crate) lapse: crate::handoff::Lapse,
 }
 
 impl Node {
@@ -569,6 +694,13 @@ impl Node {
             drive,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
+            thread: match o.threads {
+                Threads::One => None,
+                Threads::Group { thread } => Some(thread),
+            },
+            handing: Vec::new(),
+            halves: BTreeMap::new(),
+            lapse: crate::handoff::Lapse::default(),
         }
     }
 
@@ -738,6 +870,21 @@ impl Node {
                 self.call(call, out);
             }
             NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
+            NodeIn::Hand(h) => {
+                // A gather is a thread's take: the wake waits for it.
+                take = matches!(h, Hand::Gather);
+                self.hand_off(h, out);
+            }
+            NodeIn::Called { .. } => assert!(
+                self.thread == Some(0),
+                "kernel: a line call's record (tape kind 24) is the front thread's alone (spec/SHELL.md 2.15)"
+            ),
+            NodeIn::Part { link, list, bytes } => {
+                self.links.frame_part(*link, bytes, list, out);
+                self.route(out);
+                self.verbs_in();
+                self.clocks_in();
+            }
         }
         let clock = self.writer_clock();
         self.seal(clock, out);
@@ -753,6 +900,7 @@ impl Node {
             d.pings.gone(*link);
         }
         self.relays.ended(&self.links);
+        self.handed_off(out);
         self.wake(take, out);
     }
 
@@ -765,7 +913,7 @@ impl Node {
     /// The same, an apply's batch with the mark of the link's strict read
     /// of it, if one was made: the group opens it by the mark
     /// (`Input::Opened`, `batch-checksum.1`).
-    fn fact_marked(
+    pub(crate) fn fact_marked(
         &mut self,
         id: &[u8; 16],
         group: u16,
@@ -776,6 +924,14 @@ impl Node {
         // The drive holds copies of open resources alone, and closes them
         // with their resource.
         let number = *self.ids.get(id).expect("kernel: a copy's word names an open resource");
+        // Under `Threads::Group`, an entry of `#sessions` that lapses
+        // sessions waits for every other thread to hold their attempts
+        // (`crate::handoff`).
+        if let Fact::Apply { entry } = *fact {
+            if self.keep_for_lapse(number, group, entry, mark) {
+                return;
+            }
+        }
         // A picture of the group held: the rows the entry changes are saved
         // first, and the entry is read once here (`live.rs`).
         let mark = match *fact {
@@ -784,7 +940,7 @@ impl Node {
         };
         let me = self.me;
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
-        let h = &mut r.groups[ix(u32::from(group))];
+        let h = r.groups[ix(u32::from(group))].as_mut().expect(HELD);
         let fx = &mut self.fx;
         match *fact {
             Fact::Appended { index, term } => {
@@ -878,7 +1034,7 @@ impl Node {
     /// Raft.
     fn seal(&mut self, clock: u64, out: &mut NodeOut) {
         for r in self.resources.values_mut() {
-            for h in &mut r.groups {
+            for h in r.groups.iter_mut().flatten() {
                 if h.term.is_none() || h.waits {
                     continue;
                 }
@@ -914,7 +1070,7 @@ impl Node {
     pub(crate) fn seal_full(&mut self, number: u64, group: u16, out: &mut NodeOut) {
         let clock = self.writer_clock();
         let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-        let h = &mut r.groups[ix(u32::from(group))];
+        let h = r.groups[ix(u32::from(group))].as_mut().expect(HELD);
         assert!(
             h.term.is_some() && !h.waits,
             "kernel: the door said a batch is full on a group that leads in no term or whose batch before waits"
@@ -941,7 +1097,7 @@ impl Node {
         said.clear();
         d.heard = said;
         self.drive = Some(d);
-        let waits = self.resources[&number].groups[ix(u32::from(group))].waits;
+        let waits = self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(HELD).waits;
         assert!(!waits, "kernel: a batch proposed takes its place, or is dropped, in the same step");
     }
 
@@ -1022,7 +1178,11 @@ impl Node {
                 self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
-            Said::Leader { leader, .. } => {
+            Said::Leader { term, leader } => {
+                let r = self.ids.get(resource).and_then(|n| self.resources.get_mut(n));
+                if let Some(h) = r.and_then(|r| r.groups[ix(u32::from(group))].as_mut()) {
+                    h.heard = *term;
+                }
                 self.fact(resource, group, &Fact::Leader { leader: *leader }, out);
             }
             Said::Read { index, point } => {
@@ -1112,8 +1272,8 @@ impl Node {
             || self.going.iter().any(|g| known(&g.0))
             || self.resources.iter().any(|(n, r)| {
                 r.ready()
-                    || r.groups.iter().any(|h| h.made)
-                    || (known(n) && r.groups.iter().any(|h| h.g.fresh_calls() > 0))
+                    || r.groups.iter().flatten().any(|h| h.made)
+                    || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
 
@@ -1239,7 +1399,7 @@ impl Node {
     #[must_use]
     pub fn group(&self, resource: u64, group: u16) -> Option<(&Group, &Chunks)> {
         let r = self.resources.get(&resource)?;
-        r.groups.get(ix(u32::from(group))).map(|h| (&h.g, &r.chunks))
+        r.groups.get(ix(u32::from(group))).and_then(Option::as_ref).map(|h| (&h.g, &r.chunks))
     }
 
     /// The room of Node's buffers that go round, when the
@@ -1257,7 +1417,7 @@ impl Node {
         use crate::tally::cap;
         let (mut groups, mut big) = (0, 0);
         for r in self.resources.values() {
-            for h in &r.groups {
+            for h in r.groups.iter().flatten() {
                 let room = h.g.room();
                 groups += room.steady() - room.open - room.big;
                 big += room.big;
@@ -1323,6 +1483,8 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         target: None,
         loads: None,
         loaded: false,
+        heard: 0,
+        told: None,
     }
 }
 
@@ -1347,6 +1509,9 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
             tape.put(&call.event());
         }),
         NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
+        NodeIn::Hand(h) => tape.put(&Event::Hand(*h)),
+        NodeIn::Called { call, input, threads } => tape.put(&Event::Called { call: *call, input, threads }),
+        NodeIn::Part { link, list, bytes } => tape.part(*link, list, bytes),
     }
 }
 

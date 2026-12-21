@@ -92,7 +92,7 @@ pub(crate) struct Sessions {
     session_ms: u64,
     election_ms: u64,
     /// The number of the resource opened as `#sessions`, while it is open.
-    resource: Option<u64>,
+    pub(crate) resource: Option<u64>,
     /// Its two groups' tables.
     groups: [Leases; 2],
     /// The writer's numbers, by group and slot.
@@ -172,7 +172,7 @@ impl Node {
         let r = self.resources.get_mut(&number).expect("kernel: a resource just opened is open");
         let mut fx = Effects::new();
         for &session in &self.sessions.lapsed {
-            for h in &mut r.groups {
+            for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Lapsed { session }, &mut fx);
             }
         }
@@ -239,6 +239,26 @@ impl Node {
         lapsed
     }
 
+    /// The sessions entry `entry` of `#sessions` would lapse at its apply:
+    /// each lease row it removes whole, read as [`Node::sessions_applied`]
+    /// reads them, with nothing changed (spec/SHELL.md 2.15, as built at
+    /// HT1, pick 8).
+    pub(crate) fn sessions_removed(&mut self, number: u64, entry: &[u8]) -> Vec<u64> {
+        let mut lapsed = Vec::new();
+        if !self.sessions.is(number) || entry.is_empty() {
+            return lapsed;
+        }
+        let batch = read(entry, &mut self.keys).expect("kernel: an entry to apply reads, as it did at its seal");
+        for rec in batch.records() {
+            let Body::Change { change, .. } = rec.body else { continue };
+            let Some(session) = session_of(change.rows()) else { continue };
+            if change.ty() == Type::Remove && change.path().left() == 0 {
+                lapsed.push(session);
+            }
+        }
+        lapsed
+    }
+
     /// Feeds `session`'s lapse to each group of every other open resource,
     /// once a life (pick 8). Off (`client-sessions.5`, N12), no group is
     /// fed, so the groups go on taking the session's attempts.
@@ -251,7 +271,7 @@ impl Node {
             if self.sessions.resource == Some(number) {
                 continue;
             }
-            for h in &mut r.groups {
+            for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Lapsed { session }, &mut fx);
             }
         }
@@ -271,7 +291,7 @@ impl Node {
             if gained == u64::MAX || self.now < gained.saturating_add(wait) {
                 continue;
             }
-            let h = &self.resources[&number].groups[g];
+            let Some(h) = self.resources[&number].groups[g].as_ref() else { continue };
             if h.term.is_none() {
                 continue;
             }

@@ -58,7 +58,7 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::{item, ANSWERS};
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, LOCAL, SLOTS, SPLIT};
+use crate::node::{Held, Node, NodeOut, Resource, LOCAL, SLOTS, SPLIT};
 use crate::sessions::LAPSE_LINK;
 
 /// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
@@ -108,7 +108,7 @@ impl Node {
     /// the log end for `shape-rule.2`"): a handle to each, no byte copied.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
         let r = self.resources.get_mut(&number).expect(open);
-        let g = &mut r.groups[ix(u32::from(group))].g;
+        let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
             Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
             None => g.step(&mut r.chunks, input, &mut self.fx),
@@ -194,7 +194,10 @@ impl Node {
         };
         // 4. The slot and its group.
         let group = u16::from(u32::from(slot) >= SPLIT);
-        let h = &self.resources[&number].groups[ix(u32::from(group))];
+        let h = self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(
+            "kernel: an ask for the other group's slot on a thread is the hub's fault: it routes each ask by its \
+             slot (spec/SHELL.md 2.15)",
+        );
         // 5. This copy leads: the judge, a write with the frame's other
         // asks, a call alone.
         if h.term.is_some() {
@@ -206,6 +209,13 @@ impl Node {
                 let address = self.cluster[ix(t)].address.clone();
                 let said = Said { code: MOVED, moved_to: Some(&address), ..said(a.ask, MOVED) };
                 self.answer_with(link, &said, owed.then_some(number), out);
+                return;
+            }
+            // Under `Threads::Group`, an attempt of a session whose lapse is
+            // coming is held, unjudged, until form 7 (`client-sessions.5`;
+            // spec/SHELL.md 2.15 item 3). Under `one` none is held.
+            if parts.is_some() && self.lapse.holds(a.stream) {
+                self.lapse.held.push((link, flags, body.to_vec()));
                 return;
             }
             let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };
@@ -273,7 +283,11 @@ impl Node {
         // the seal, and is stepped again (`links.4`).
         loop {
             let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
-            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Call(call), &mut self.fx);
+            r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g.step(
+                &mut r.chunks,
+                Input::Call(call),
+                &mut self.fx,
+            );
             let full = self.fx.full;
             self.answers(number, out);
             if full.is_none() {
@@ -463,6 +477,23 @@ impl Node {
         self.hand_marks = marks;
     }
 
+    /// Field 12's hint of group `g` of `r`: its copy's, by `hint`, or under
+    /// `Threads::Group` the leader the other group's thread last handed as
+    /// form 1 (spec/SHELL.md 2.15, as built at HT1, pick 9).
+    fn hint_of(&self, r: &Resource, g: u16, hint: &impl Fn(&Held) -> u8) -> u8 {
+        match &r.groups[ix(u32::from(g))] {
+            Some(h) => hint(h),
+            None => r
+                .other
+                .leader
+                .and_then(|(_, l)| l)
+                .and_then(|l| self.by_peer.iter().position(|&n| n == l))
+                .and_then(|p| u8::try_from(p).ok())
+                .filter(|&p| p != NO_LEADER_HINT)
+                .unwrap_or(NO_LEADER_HINT),
+        }
+    }
+
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
     /// version 1, incarnation 0, the layout's two runs, and both groups of
     /// incarnation 0 with every server of the cluster, in rising peer id,
@@ -489,8 +520,8 @@ impl Node {
                 .unwrap_or(NO_LEADER_HINT)
         };
         let groups = [
-            CheckGroup { number: 0, incarnation: 0, members: &members, leader: hint(&r.groups[0]) },
-            CheckGroup { number: 1, incarnation: 0, members: &members, leader: hint(&r.groups[1]) },
+            CheckGroup { number: 0, incarnation: 0, members: &members, leader: self.hint_of(r, 0, &hint) },
+            CheckGroup { number: 1, incarnation: 0, members: &members, leader: self.hint_of(r, 1, &hint) },
         ];
         put_check_answer(out, &r.id, VERSION, 0, &LAYOUT, &groups);
     }
