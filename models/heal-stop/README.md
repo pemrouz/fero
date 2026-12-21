@@ -189,7 +189,46 @@ So the second reading adds `HealSteps` (Leave, an action property: a config entr
 
 ## The mutants
 
-*(After the runs.)*
+Run by `./run.sh mutants`, with the settings of "The reading"; the tool's last lines are in `results/mutants-last-lines.txt`. Both specs pass the bar. The first runs, under the first reading, are kept in `results/first-reading/`.
+
+**Drain** (`results/mutants-drain/`), the tool's last line:
+
+```
+ok mutants Drain: rules 24, made 24, equivalent 0, frame-dead 0, caught 24 of 24 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)
+```
+
+Every rule's drop is caught. `Exit`'s `line:no-one-to-hand-to`, which survived in the first run, is a rule now (`ExitHandsOver`). The tool made no flip or swap: no rule here is a comparison it flips, or an update with an ordered list. The sites that are not rules, with the decision on each:
+
+| site | line | class | decision |
+|---|---|---|---|
+| s03, s04 | `Refuse`: `ph[s] = "drain"`, its `moved` | survived | kept. A `moved` answer is always safe, and a call left `new` counts as done at rest: the client's resend is models/call-stream's, so no property here asks that a call be taken |
+| s10 | `RunNew`'s update | survived | kept, the same: a leader that never takes a new call breaks nothing here |
+| s16 | `Forward`'s update | survived | kept, the same |
+| s23 | `RefuseFwd`'s guard | survived | kept, the same: a leader may always answer `moved` |
+| s27 | `HandOver`'s `xfer[g] = 0` | survived | kept. A second hand-over over one in flight only changes the target, and both targets pass `planner-hints.6` and the calls' guard |
+| s09, s19, s20 | `RunNew`, `TakeFwd`: "leads", "no hand-over in flight" | equivalent | kept. On these bounds a hand-over starts, and leadership moves, only once its holder drains, and a draining server already fails the guard `ph = "run"` beside these |
+| s14, s17, s22 | `Forward`'s "a leader to forward to"; `TakeFwd`, `RefuseFwd`: "a forwarded call" | ill-formed | kept. Each is a type guard: without it the action reads `ph[0]` |
+
+The tool's notes, two, as said before the run: the calls of `GoOut` in `Exit` (line 188) and `ExitAtMs` (line 196). Decision: unchanged, as the reading says.
+
+**Leave** (`results/mutants-leave/`), the tool's last line:
+
+```
+ok mutants Leave: rules 46, made 51, equivalent 0, frame-dead 0, caught 50 of 51 (98.0 %), bar 85 %; flips and swaps 4 of 5 (80.0 %)
+```
+
+Of 110 sites, 46 are rules and 8 are `env`; of Drain's 44, 24 and 8. `HealSteps` made rules of what survived in the first run: `AddLearner`'s `s \in Plc(g)` and `Ans(l, s)`, `Promote`'s `Cardinality(Vot(g)) = 3` and `Hold(g, s) >= cmt[g]`, and `PromoteOnly`'s `Ans` and hold. The one flip that survived is `PromoteOnly`'s hold, `>=` to `>` (s052): an only voter commits each entry at once, so its learner never holds more than the commit index, the promotion never comes, and the leaver stops as a crash at `leave.ms` instead, which no property here tells from an exit (below). The sites that are not rules, by class, with the decision on each:
+
+| sites | class | decision |
+|---|---|---|
+| s006, s014, s020, s031, s041 (`Place`'s "said retiring, or gone", `AddLearner`'s "not a member yet", `Promote`'s "a learner", `Remove`'s "not placed", `RemoveDead`'s "a voter") | unbounded | kept. Each drop lets a config or a placement grow with no end, past the cap; choice (1) does not count it |
+| s001, s005, s008, s009, s018, s022 to s024, s027, s030, s032, s035, s040, s042, s043, s045, s048 to s050, s057, s062, s064, s066, s072, s073, s077, s084, s085, s094, s098, s103, s108 | equivalent | kept. Each follows from the others on these bounds: one leaver, so only it says retiring (as said before the run for `HandOver`'s `~Ret`); one log a group, so the `l = ldr[g]` of a healing step does not show in the state; no cut or crash on `spare`, so every machine answers there; every group is the leaver's; only a stopping leaver has an ask out; with `goindex`, `Exit`'s "a yes from every group" follows from the index check beside it |
+| s003, s054 (`Place`, `RemoveTwo`: "the leader") | survived | kept. Only a leader appends in Raft, which is outside the region; in this one-log model another machine's append is the same append |
+| s033 (`Remove`'s "the others hold every committed entry", `healing-self.12`) | survived | kept. One change at a time keeps the overlap of majorities whatever the others hold; the rule is for speed (the new config commits at once), which no property reads |
+| s090 (`GoAnswer`'s "the voters left hold every committed entry", `clean-stop.2`) | survived | kept. With `goindex` the yes's index does this check's work: the leaver exits only while it holds no more than the voters left. A remark for HEAL 2.7, not a failure: with the index, this check can go |
+| s002, s107, s109, s110 (`Carry`'s "one could stand in"; `CrashStop`'s "at `leave.ms`", "a voter there", "nothing can carry it"), s091 (`GoAnswer`'s `clean-stop.1`), s047, s053, s058, s059 and the flip s052 (`PromoteOnly`, `RemoveTwo`: `clean-stop.4`), s037, s038 (`RemoveDead`'s "at `leave.ms`", "a leave": `clean-stop.5`), s063, s065 (`HandOver`'s "a stopping leader", "to another voter"), s071 (`Write`'s "a stopping leader takes no write"), s080 (`GoAsk`'s "not itself") | survived | kept, and a gap said here. These rules are about what a group is left with, not about loss: a stop as a crash, an exit as a voter while a spare could take the seat, a removal before it is needed, a hand-over to a learner, all keep every committed entry and one change at a time. `leave.ms` is a fair step here, so every leave ends, by an exit or by a stop as a crash, and `NoStuck` cannot tell the two apart. A next reading would add a property that, with every link whole and no crash, the leaver exits before `leave.ms` and leaves each group three voters when a spare was there. `Carry`'s "one could stand in", said before the run to come out equivalent, survived instead: in `solo` it is what makes an only voter stop at `leave.ms` rather than wait. `Write`'s guard is the call rule that Drain checks (`NoTakeWhileStopping`) |
+
+The tool's notes, two, as said before the run: the calls of `GoDown` in `Exit` (line 312) and `CrashStop` (line 323). Decision: unchanged, as the reading says.
 
 ## What the model found
 
@@ -213,4 +252,6 @@ Four findings against the design as HEAL 2.7 writes it. Each has a trace in `res
 - **Gone.** A machine is gone to a leader only once it left for good; a machine that crashed for good is never gone, so healing never replaces a dead voter here (that is the heal model's, HEAL 5.2 items 3 and 5). `RemoveDead`'s "dead" is a voter that does not answer the leader now.
 - **The exit is one step.** A server decides and exits at once, and its link closes at once. Two servers deciding in the same instant, each on the other's last ping, are not modelled.
 - **Pings reach every linked machine at once** (Drain), so two receivers never hear one sender differently while their links are whole.
+- **What a group is left with.** The properties read loss, one change at a time, the exit's conditions and that the leave ends; `leave.ms` is a fair step, so a leave that cannot exit ends by a stop as a crash, and nothing here tells the two apart. So `clean-stop.1`, `.3`, `.4` and `.5`'s timing, which keep a group at three voters and working, are in the model but not scored ("The mutants", Leave) *(checked)*.
+- **A call's own resend.** Drain counts a call that no server took as done at rest; no property asks that a call be taken, so the refusals are not scored ("The mutants", Drain) *(checked)*.
 - **Writes by number, holes and the client's resend** (`stream-numbers.14`): the client's side, models/call-stream's.
