@@ -1553,7 +1553,11 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         }),
         NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
         NodeIn::Hand(h) => tape.put(&Event::Hand(*h)),
-        NodeIn::Called { call, input, threads } => tape.put(&Event::Called { call: *call, input, threads }),
+        // And the front's record of one, under a thread a group (its parts
+        // are the arm above, on the threads it reached).
+        NodeIn::Called { call, input, threads } => rule!("input-recorder.6", {
+            tape.put(&Event::Called { call: *call, input, threads });
+        }),
         NodeIn::Part { link, list, bytes } => tape.part(*link, list, bytes),
     }
 }

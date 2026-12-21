@@ -1116,6 +1116,14 @@ fn kind_24_the_front_records_a_line_call_and_nothing_more() {
     assert!(matches!(a.events().last(), Some(tape::Event::Called { .. })));
 }
 
+/// RP4 at the front (`input-recorder.6`): off, the front's record of a line
+/// call is on no tape, as a call's under one thread is.
+#[cfg(feature = "switch")]
+#[test]
+fn input_recorder_6_off_at_kind_24_bites() {
+    bites("input-recorder.6", "kind_24_the_front_records_a_line_call_and_nothing_more");
+}
+
 /// Kind 25: one client frame with a write for each group goes whole to
 /// both threads, each with the list of its own message, and each judges
 /// only its own; the tape keeps the list beside the whole frame
