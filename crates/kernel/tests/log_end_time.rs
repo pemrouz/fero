@@ -29,6 +29,12 @@
 //! time is op less plain. After the untimed round every ask of both forms
 //! must be taken, and the counter rows hold the count. Each form keeps its
 //! own group, so nothing one does warms the other's tables.
+//!
+//! **The overlay** (5.6, the overlay's build, written after the walk's
+//! three runs): with `--features overlay`, each frame times two more
+//! forms in turn with the walk's, an op and a plain write whose group
+//! enters every write it takes at once in its row's pending value
+//! (`Group::enter_at_judging`).
 #![allow(clippy::float_arithmetic)]
 
 extern crate alloc;
@@ -86,8 +92,28 @@ struct Side {
     row: u64,
 }
 
+/// A form a frame times: an op or a plain write, and whether its group
+/// enters each write at its judging (the overlay).
+#[derive(Clone, Copy)]
+struct Form {
+    op: bool,
+    entered: bool,
+}
+
+/// The forms each frame times, in turn.
+#[cfg(not(feature = "overlay"))]
+const FORMS: [Form; 2] = [Form { op: true, entered: false }, Form { op: false, entered: false }];
+#[cfg(feature = "overlay")]
+const FORMS: [Form; 4] = [
+    Form { op: true, entered: false },
+    Form { op: false, entered: false },
+    Form { op: true, entered: true },
+    Form { op: false, entered: true },
+];
+
 impl Side {
-    fn new(frame: Frame, op: bool, late: usize) -> Side {
+    fn new(frame: Frame, form: Form, late: usize) -> Side {
+        let op = form.op;
         let mut s = Side {
             g: common::group(&OPTS),
             c: Chunks::new(),
@@ -102,6 +128,10 @@ impl Side {
             done: 0,
             row: 0,
         };
+        #[cfg(feature = "overlay")]
+        s.g.enter_at_judging(form.entered);
+        #[cfg(not(feature = "overlay"))]
+        assert!(!form.entered, "the overlay is built only with its feature");
         s.g.step(&mut s.c, Input::Gained { term: 1, tail: &[] }, &mut s.fx);
         // The row frame F writes into, and S's rows, made untimed.
         match frame {
@@ -248,41 +278,53 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// One frame: op and plain in turn, round by round. Gives the medians.
-fn frame(frame: Frame, k: u64, late: usize) -> (f64, f64) {
-    let mut op = Side::new(frame, true, late);
-    let mut plain = Side::new(frame, false, late);
-    op.round(k);
-    plain.round(k);
+/// One frame: its forms in turn, round by round. Gives each form's
+/// median, in the order of [`FORMS`].
+fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
+    let mut sides: Vec<Side> = FORMS.iter().map(|f| Side::new(frame, *f, late)).collect();
+    for s in &mut sides {
+        s.round(k);
+    }
     // After the untimed round: every ask taken, and the counter rows hold
     // the count.
-    let (mut a, mut b) = (op.done, plain.done);
-    a += u64::try_from(op.held.len()).unwrap() * k;
-    b += u64::try_from(plain.held.len()).unwrap() * k;
-    assert_eq!((a, b), (ROUND, ROUND), "every ask of both forms taken");
-    op.drain();
-    plain.drain();
+    for s in &mut sides {
+        let done = s.done + u64::try_from(s.held.len()).unwrap() * k;
+        assert_eq!(done, ROUND, "every ask of every form taken");
+        s.drain();
+    }
     let want = |n: u64| {
         let mut v = Vec::new();
         put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
         v
     };
-    match frame {
-        Frame::H => assert_eq!(op.value("c"), want(ROUND)),
-        Frame::F => {
-            let mut v = Vec::new();
-            let n = Value::Int(i32::try_from(ROUND).unwrap());
-            put_value(&mut v, &Value::Object(vec![("name".into(), Value::Text("user".into())), ("n".into(), n)]));
-            assert_eq!(op.value("c"), v);
+    for s in sides.iter().filter(|s| s.op) {
+        match frame {
+            Frame::H => assert_eq!(s.value("c"), want(ROUND)),
+            Frame::F => {
+                let mut v = Vec::new();
+                let n = Value::Int(i32::try_from(ROUND).unwrap());
+                put_value(&mut v, &Value::Object(vec![("name".into(), Value::Text("user".into())), ("n".into(), n)]));
+                assert_eq!(s.value("c"), v);
+            }
+            Frame::S => assert_eq!(s.value("r0"), want(ROUND.div_ceil(ROWS))),
         }
-        Frame::S => assert_eq!(op.value("r0"), want(ROUND.div_ceil(ROWS))),
     }
-    let (mut ops, mut plains) = (Vec::new(), Vec::new());
+    let mut times: Vec<Vec<f64>> = sides.iter().map(|_| Vec::new()).collect();
     for _ in 0..ROUNDS {
-        ops.push(op.round(k));
-        plains.push(plain.round(k));
+        for (s, t) in sides.iter_mut().zip(&mut times) {
+            t.push(s.round(k));
+        }
     }
-    (median(ops), median(plains))
+    times.into_iter().map(median).collect()
+}
+
+/// A frame's line: the walk's op and plain, then the overlay's when built.
+fn line(name: &str, m: &[f64]) -> String {
+    let mut l = format!("{name}: op {:.0} ns, plain {:.0} ns, added {:.0} ns", m[0], m[1], m[0] - m[1]);
+    if let [op, plain] = m[2..] {
+        l += &format!(" | overlay: op {op:.0} ns, plain {plain:.0} ns, added {:.0} ns", op - plain);
+    }
+    l
 }
 
 #[test]
@@ -292,17 +334,12 @@ fn the_log_end_walks_time() {
     for (name, f) in [("H", Frame::H), ("F", Frame::F)] {
         for late in [0, 4] {
             for k in [1, 8, 64] {
-                let (op, plain) = frame(f, k, late);
                 let when = if late == 0 { "at once" } else { "4 late" };
-                lines.push(format!(
-                    "{name} K={k:<2} {when}: op {op:.0} ns, plain {plain:.0} ns, added {:.0} ns",
-                    op - plain
-                ));
+                lines.push(line(&format!("{name} K={k:<2} {when}"), &frame(f, k, late)));
             }
         }
     }
-    let (op, plain) = frame(Frame::S, 64, 0);
-    lines.push(format!("S K=64 at once: op {op:.0} ns, plain {plain:.0} ns, added {:.0} ns", op - plain));
+    lines.push(line("S K=64 at once", &frame(Frame::S, 64, 0)));
     #[allow(clippy::print_stdout)]
     for l in &lines {
         println!("{l}");

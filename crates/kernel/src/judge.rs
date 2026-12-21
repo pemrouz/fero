@@ -628,7 +628,26 @@ impl Group {
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::Update(holds) };
         self.keep(ask, slot, sid, &numbers, kind, spot, w, v, made, fx);
+        #[cfg(feature = "overlay")]
+        if self.entered {
+            self.enter(c, spot, held);
+        }
         judged(fx, Verdict::Taken(v), Some(v), p.number);
+    }
+
+    /// The overlay A2 timed (feature `overlay`): the write just kept at
+    /// `spot` entered at once in its row's pending value, the walk's kept
+    /// value of the row, made from the row as applied if it is not yet.
+    #[cfg(feature = "overlay")]
+    fn enter(&mut self, c: &Chunks, spot: Spot, held: &dyn Held) {
+        let at = match spot {
+            Spot::Row(r) => At::Row(r),
+            Spot::Overlay(o) => At::Overlay(o),
+            Spot::None => return,
+        };
+        let Group { ends, big, overlay, tail, open, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
     }
 
     /// Pushes the tail row of a record just taken, whose answer names
