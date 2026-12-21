@@ -1174,14 +1174,21 @@ impl Node {
             Said::Apply(e) => {
                 self.fact_marked(resource, group, &Fact::Apply { entry: entry(e) }, e.mark(), out);
             }
+            // A gain's or a drop's tail starts past the entries Raft gave
+            // to apply; a `#sessions` copy that keeps some for a lapse
+            // folds them ahead of it (`crate::handoff`).
             Said::Gained { term, tail: t } => {
-                let t = tail(t);
+                let kept = self.kept_of(resource, group);
+                let t = crate::handoff::ahead(&kept, tail(t));
                 self.fact(resource, group, &Fact::Gained { term: *term, tail: &t }, out);
+                self.kept_back(kept);
             }
             Said::Lost => self.fact(resource, group, &Fact::Lost, out),
             Said::Dropped { target, tail: t } => {
-                let t = tail(t);
+                let kept = self.kept_of(resource, group);
+                let t = crate::handoff::ahead(&kept, tail(t));
                 self.fact(resource, group, &Fact::Dropped { target: *target, tail: &t }, out);
+                self.kept_back(kept);
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
             Said::Leader { term, leader } => {

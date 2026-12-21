@@ -69,6 +69,25 @@ pub(crate) struct Lapse {
     pub(crate) applying: bool,
 }
 
+/// A gain's or a drop's tail with the entries `kept` for a lapse ahead of
+/// it (HT1's review fixes, pick 1). Raft counts a kept entry as applied,
+/// so its tail starts past them, while the group never applied them: its
+/// log end is built from its applied state through every entry its log
+/// holds. With none kept, the tail as Raft gave it.
+pub(crate) fn ahead<'a>(kept: &'a [Kept], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
+    if kept.is_empty() {
+        return tail;
+    }
+    let mut all: Vec<Entry<'a>> = kept.iter().map(|k| Entry { index: k.index, term: k.term, data: &k.data }).collect();
+    let last = all.last().map_or(0, |e| e.index);
+    assert!(
+        tail.first().is_none_or(|e| e.index == last + 1),
+        "kernel: Raft's tail starts at the entry after the last kept for a lapse"
+    );
+    all.extend(tail);
+    all
+}
+
 /// An entry of `#sessions` kept unapplied while its lapse waits: its
 /// group, index, term, bytes and the mark of its strict read.
 #[derive(Debug)]
@@ -229,6 +248,28 @@ impl Node {
         let (index, term, data) = (entry.index, entry.term, entry.data.to_vec());
         self.lapse.kept.push(Kept { group, index, term, data, mark });
         true
+    }
+
+    /// The entries kept for a lapse of group `group` of the resource `id`
+    /// names, taken out while a gain's or a drop's tail is folded (HT1's
+    /// review fixes, pick 1); none on any other group, and none under
+    /// `Threads::One`.
+    pub(crate) fn kept_of(&mut self, id: &[u8; 16], group: u16) -> Vec<Kept> {
+        if self.lapse.kept.first().is_none_or(|k| k.group != group)
+            || !self.ids.get(id).is_some_and(|&n| self.sessions.is(n))
+        {
+            return Vec::new();
+        }
+        core::mem::take(&mut self.lapse.kept)
+    }
+
+    /// The kept entries put back, ahead of any kept meanwhile.
+    pub(crate) fn kept_back(&mut self, mut kept: Vec<Kept>) {
+        if kept.is_empty() {
+            return;
+        }
+        kept.append(&mut self.lapse.kept);
+        self.lapse.kept = kept;
     }
 
     /// Form 3: the kept entries applied in order, form 7 (1) handed in the

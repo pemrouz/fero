@@ -51,6 +51,7 @@ use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Gua
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
+use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
 use wire::Keys;
@@ -310,6 +311,11 @@ impl T {
     /// Kernel thread `thread` of a server of life seed 7, with a first tick
     /// at 1 ms.
     fn new(thread: u64) -> T {
+        T::with(thread, inside::DIALS)
+    }
+
+    /// The same, its Raft on `dials`.
+    fn with(thread: u64, dials: kernel::Dials) -> T {
         start();
         let o = NodeOpts {
             project: "shop",
@@ -321,7 +327,7 @@ impl T {
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus: Consensus::Inside(inside::DIALS),
+            consensus: Consensus::Inside(dials),
             threads: Threads::Group { thread },
         };
         let mut t = T {
@@ -434,6 +440,24 @@ impl T {
             self.ack(key);
             assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
         }
+    }
+
+    /// The helper's `APPENDED` up to entry `index` of group `g` of `name`,
+    /// every row marked durable first: the entries up to it commit.
+    fn ack_to(&mut self, name: &str, g: u16, index: u64) {
+        let key = key_of(name, g);
+        self.durable();
+        let p = self.peers.helper();
+        let (from, me) = (self.peers.id(p), self.peers.me_id());
+        let term = self.view(key).term;
+        self.by_peer(p, &inside::appended(key, (from, me, term), index, Kind::Entries, None));
+    }
+
+    /// The index of the first batch appended for group `g` of `name` and
+    /// not yet committed.
+    fn first_pending(&self, name: &str, g: u16) -> u64 {
+        let key = key_of(name, g);
+        self.pending.iter().find(|p| p.0 == key).expect("a batch appended and not committed").1
     }
 
     /// The batches appended for group `g` of `name` and not yet committed.
@@ -865,7 +889,7 @@ impl T {
         let v = self.view(key);
         let ctx = self.peers.context(point);
         let (from, me) = (self.peers.id(1), self.peers.me_id());
-        let m = inside::appended(key, (from, me, v.term), index, wire::raft::Kind::ReadIndex, Some(&ctx));
+        let m = inside::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
         self.by_peer(1, &m);
     }
 
@@ -1075,7 +1099,12 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
 /// `#sessions` on threads 1 and 2, `ORDERS`' group 0 on thread 3, and the
 /// front, thread 0: each leading its group, a client on `LINK` of each.
 fn lapse_world() -> World {
-    let mut s0 = T::new(1);
+    lapse_world_with(inside::DIALS)
+}
+
+/// The same, `#sessions`' group 0 thread's Raft on `dials`.
+fn lapse_world_with(dials: kernel::Dials) -> World {
+    let mut s0 = T::with(1, dials);
     s0.open(SESSIONS_NO, 0, SESSIONS);
     let mut s1 = T::new(2);
     s1.open(SESSIONS_NO, 1, SESSIONS);
@@ -1289,6 +1318,79 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     assert_eq!(coming.len(), 1, "a form 2 of its own: {coming:?}");
     assert_eq!(coming[0].1[1..], list[..], "the restored lapse's session");
     w.ts[1].done();
+}
+
+/// HT1's review fixes, pick 1: a `#sessions` copy that keeps its lapse's
+/// entry K, with K + 1 appended after it, then loses its lead and gains
+/// it again before form 3, folds the kept entry ahead of Raft's tail,
+/// whose applied index counts K as given: its log end is built through
+/// every entry its log holds. At form 3 the kept entries apply in order,
+/// form 7 goes out, and the copy goes on leading. Red on HT1's code,
+/// whose gain's tail started at K + 1 and failed its log end's check.
+#[test]
+fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    let k = w.ts[1].first_pending(SESSIONS, 0);
+    // A second write, K + 1, appended behind the lapse's remove.
+    let other = session(0, s + 1);
+    w.ts[1].send(LINK, &write(1, SESSIONS, &[&lease(other)], other, 1));
+    assert_eq!(w.ts[1].proposed(SESSIONS, 0), 2);
+    // K commits alone: kept unapplied, form 2 out.
+    w.ts[1].ack_to(SESSIONS, 0, k);
+    assert!(w.ts[1].hands.iter().any(|h| h.1[0] == 2), "form 2: entry {k} kept");
+    let held = w.carry();
+    assert_eq!(held.len(), 2, "the front's and `ORDERS`' acknowledgements");
+    // Unseated, then the lead again, before form 3.
+    let key = key_of(SESSIONS, 0);
+    w.ts[1].unseat(key);
+    assert_eq!(w.ts[1].said(), [(LINK, 1, 91)], "the second write's answer goes `unknown` at the loss");
+    w.ts[1].gain(SESSIONS, 0);
+    assert!(w.ts[1].view(key).leads);
+    // Form 3: K and every entry after it apply, form 7 goes out.
+    w.ts[1].hand(&held[0]);
+    let applied: Vec<_> = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 7).collect();
+    assert_eq!(applied.len(), 1, "form 7, once");
+    // The copy goes on leading: a write is taken and committed.
+    let third = session(0, other + 1);
+    w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 2, DONE)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// Its twin at a drop: the copy keeps K, appends K + 1, and Raft drops
+/// the next batch (its bytes past the dial's uncommitted cap). The drop's
+/// tail starts past K, as the gain's does; the kept entry is folded ahead
+/// of it, the batch dropped is answered `no-leader`, and at form 3 K
+/// applies, then K + 1 commits and applies. Red on HT1's code.
+#[test]
+fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
+    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..inside::DIALS });
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    let k = w.ts[1].first_pending(SESSIONS, 0);
+    w.ts[1].ack_to(SESSIONS, 0, k);
+    assert!(w.ts[1].hands.iter().any(|h| h.1[0] == 2), "form 2: entry {k} kept");
+    let held = w.carry();
+    // K + 1 appended; the next batch dropped while it waits.
+    let other = session(0, s + 1);
+    w.ts[1].send(LINK, &write(1, SESSIONS, &[&lease(other)], other, 1));
+    assert_eq!(w.ts[1].proposed(SESSIONS, 0), 1, "K + 1");
+    let third = session(0, other + 1);
+    w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
+    assert_eq!(w.ts[1].said(), [(LINK, 2, NO_LEADER)], "the batch dropped");
+    // Form 3: K applies and form 7 goes out; then K + 1 commits.
+    w.ts[1].hand(&held[0]);
+    assert_eq!(w.ts[1].handed().iter().filter(|h| h.1[0] == 7).count(), 1, "form 7, once");
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 1, DONE)]);
+    for t in &w.ts {
+        t.done();
+    }
 }
 
 #[cfg(feature = "switch")]
