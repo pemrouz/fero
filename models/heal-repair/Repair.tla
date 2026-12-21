@@ -33,14 +33,14 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
-  Fix,        \* the changes on: "end", "term", "step"
+  Fix,        \* the changes on: "end", "term", "step", "known"
   N,          \* machines 1..N: 1..3 the voters at the start, 4 a spare
   Spare,      \* the spare healing may add (0: none)
   Vals,       \* the client's batches, each a number
   DmgOn,      \* the machines whose disks may go bad
   Kinds,      \* what may go bad: "body" (a batch), "head" (a row's head)
   MaxDmg,     \* bad rows, in all
-  SameRow,    \* TRUE: a second bad row may be the same index on another copy
+  SameRow,    \* TRUE: a second bad row is the same index on another copy
   CrashSet,   \* the machines that may crash
   MaxCrash,   \* crashes, in all
   MaxLose,    \* REPAIR or REPAIRED messages lost, in all
@@ -111,6 +111,12 @@ PendAt(i, k) == {p \in pend[i] : p[1] = k}
 Read(i, k) ==
   IF PendAt(i, k) # {} THEN (CHOOSE p \in PendAt(i, k) : TRUE)[2]
   ELSE [t |-> log[i][k].t, v |-> log[i][k].v, ok |-> k \notin nb[i]]
+\* What i sends in a REPAIRED: the batch as its disk holds it (a repaired
+\* batch not yet flushed, from memory); a peer whose disk went bad there,
+\* unread, sends the bad bytes.
+Serve(i, k) ==
+  IF PendAt(i, k) # {} THEN (CHOOSE p \in PendAt(i, k) : TRUE)[2]
+  ELSE [t |-> log[i][k].t, v |-> log[i][k].v, ok |-> k \notin nb[i] \cup db[i]]
 Entry(b) == [t |-> b.t, v |-> b.v]
 
 \* Boot's read of i's journal (slice 1's, SHELL 2.5): a bad row at the very
@@ -144,7 +150,10 @@ NewLog(l, f) ==
 NewCmt(l, f) == Max({cmt[f], Min(cmt[l], Upto(l))})
 Below0(S, c) == {k \in S : k < c}
 
-Req(f, p, k) == [ty |-> "Q", fr |-> f, to |-> p, k |-> k, b |-> NoB]
+\* A REPAIR names the index and the term the asker's row head holds.
+TermAt(i, k) == IF k \in 1..Len(log[i]) THEN log[i][k].t ELSE 0
+Req(f, p, k) == [ty |-> "Q", fr |-> f, to |-> p, k |-> k,
+                 b |-> [t |-> TermAt(f, k), v |-> 0, ok |-> FALSE]]
 Rep(p, f, k, b) == [ty |-> "A", fr |-> p, to |-> f, k |-> k, b |-> b]
 Note(w) == IF Track THEN ways \cup {w} ELSE ways
 
@@ -242,29 +251,29 @@ Send(l, f) ==
   /\ uns' = [uns EXCEPT ![f] = IF Upto(l) = Len(log[l]) THEN 0 ELSE @]   \* @rule line:end-clears
   /\ UNCHANGED <<netv, lead, net, cfgv, ghostv>>
 
-\* The copy asks a peer for a batch it holds marked bad (REPAIR), again
-\* while it has no ask of that peer on its way.
-Ask(f, p, k) ==
+\* The copy asks its peers for a batch it holds marked bad (REPAIR), each
+\* peer that is not stopped for good, and again once none of those asks is
+\* on its way. A peer answers when it can, so an ask may wait there.
+Ask(f, k) ==
   /\ up[f]                                                      \* env
-  /\ p \in M \ {f}                                              \* env
-  /\ ~gone[p]                                                   \* env
   /\ k \in mark[f]                                              \* @rule line:ask
-  /\ Req(f, p, k) \notin net                                    \* env
-  /\ net' = net \cup {Req(f, p, k)}                             \* @rule line:ask
+  /\ ~\E m \in net : m.ty = "Q" /\ m.fr = f /\ m.k = k           \* env
+  /\ net' = net \cup {Req(f, p, k) : p \in {q \in M \ {f} : ~gone[q]}}   \* @rule line:ask
   /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
 
 \* par-repair.3 and .4: a peer answers (REPAIRED) only for a batch its
 \* commit covers, and only from its own copy when that is not marked bad.
-\* The batch goes as the peer reads it.
+\* The batch goes as the peer's disk holds it. With "known": also when its entry
+\* there has the term the REPAIR names (README, finding F4).
 Answer(p, m) ==
   /\ m \in net                                                  \* env
   /\ m.ty = "Q"                                                 \* env
   /\ m.to = p                                                   \* env
   /\ up[p]                                                      \* env
   /\ m.k <= Len(log[p])                                         \* env
-  /\ cmt[p] >= m.k                                              \* @rule par-repair.3
+  /\ cmt[p] >= m.k \/ ("known" \in Fix /\ log[p][m.k].t = m.b.t)  \* @rule par-repair.3
   /\ m.k \notin mark[p]                                         \* @rule par-repair.4
-  /\ net' = (net \ {m}) \cup {Rep(p, m.fr, m.k, Read(p, m.k))}  \* @rule line:answer
+  /\ net' = (net \ {m}) \cup {Rep(p, m.fr, m.k, Serve(p, m.k))} \* @rule line:answer
   /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
 
 \* par-repair.5: the copy keeps a REPAIRED for a batch it holds marked bad
@@ -278,7 +287,7 @@ Keep(f, m) ==
   /\ up[f]                                                      \* env
   /\ m.k \in mark[f]                                            \* @rule line:wants
   /\ m.b.ok                                                     \* @rule par-repair.5
-  /\ "term" \notin Fix \/ m.b.t = log[f][m.k].t                 \* @rule line:repaired-term
+  /\ "term" \notin Fix \/ m.b.t = TermAt(f, m.k)                \* @rule line:repaired-term
   /\ pend' = [pend EXCEPT ![f] = @ \cup {<<m.k, m.b>>}]         \* @rule par-repair.5 write
   /\ done' = [done EXCEPT ![f] = @ \cup {m.k}]                  \* @rule par-repair.5 kept
   /\ nb' = [nb EXCEPT ![f] = @ \ {m.k}]                         \* env
@@ -361,7 +370,7 @@ Drop(f, m) ==
   /\ m.ty = "A"
   /\ m.to = f
   /\ up[f]
-  /\ ~(m.k \in mark[f] /\ m.b.ok /\ ("term" \notin Fix \/ m.b.t = log[f][m.k].t))
+  /\ ~(m.k \in mark[f] /\ m.b.ok /\ ("term" \notin Fix \/ m.b.t = TermAt(f, m.k)))
   /\ net' = net \ {m}
   /\ ways' = IF ~Track THEN ways
              ELSE IF ~m.b.ok THEN ways \cup {"checksum"}
@@ -372,7 +381,16 @@ Drop(f, m) ==
 \* Healing (2.5), one change at a time, by the leader: a voter it cannot
 \* reach is replaced by the spare: the spare is added as a learner, which a
 \* leader's first append makes a copy; it is promoted once it holds the
-\* commit; the voter it replaces is removed, up or not.
+\* commit; the voter it replaces is removed, up or not. A promotion or a
+\* removal is a Raft entry (an empty entry here) that takes effect when it
+\* is appended; the leader starts one only when all it holds is committed
+\* in its own term, so the last change is done (Raft's one-at-a-time rule).
+Settled(l) ==
+  /\ cmt[l] = Len(log[l])
+  /\ log[l][cmt[l]].t = term[l]
+CfgEntry(l) ==
+  /\ log' = [log EXCEPT ![l] = Append(@, [t |-> term[l], v |-> 0])]
+  /\ after' = [after EXCEPT ![l] = FALSE]
 AddL(l, v) ==
   /\ Spare # 0 /\ lead[l] /\ up[l]
   /\ out = 0 /\ Spare \notin cfg \cup lrn
@@ -384,18 +402,22 @@ AddL(l, v) ==
 Promote(l) ==
   /\ lead[l] /\ up[l]
   /\ Spare \in lrn
+  /\ Settled(l)
   /\ Len(log[Spare]) >= cmt[l]
   /\ \A x \in 1..cmt[l] : log[Spare][x] = log[l][x]
+  /\ CfgEntry(l)
   /\ cfg' = cfg \cup {Spare}
   /\ lrn' = {}
-  /\ UNCHANGED <<netv, raftv, diskv, parv, out, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, out, ghostv>>
 Remove(l) ==
   /\ lead[l] /\ up[l]
   /\ Spare \in cfg
   /\ out \in cfg
   /\ out # l
+  /\ Settled(l)
+  /\ CfgEntry(l)
   /\ cfg' = cfg \ {out}
-  /\ UNCHANGED <<netv, raftv, diskv, parv, lrn, out, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, lrn, out, ghostv>>
 
 \* Boot finds a row whose head does not read, with a row after it: the
 \* group is tainted and the process stops, for good (journal.16; HEAL 2.12,
@@ -430,6 +452,7 @@ Rot(i, k, kind) ==
   /\ k \notin db[i] \cup dh[i]
   /\ kind = "body" => log[i][k].v # 0
   /\ ~SameRow => \A j \in M : k \notin db[j] \cup dh[j]
+  /\ SameRow /\ ndmg > 0 => \E j \in M \ {i} : k \in db[j] \cup dh[j]
   /\ db' = IF kind = "body" THEN [db EXCEPT ![i] = @ \cup {k}] ELSE db
   /\ dh' = IF kind = "head" THEN [dh EXCEPT ![i] = @ \cup {k}] ELSE dh
   /\ ndmg' = ndmg + 1
@@ -479,7 +502,7 @@ Calm ==
   \/ \E l \in M, n \in 1..8 : Commit(l, n)
   \/ \E l \in M, v \in Vals : Write(l, v)
   \/ \E l, v \in M : AddL(l, v)
-  \/ \E f \in M, p \in M, k \in 1..8 : Ask(f, p, k)
+  \/ \E f \in M, k \in 1..8 : Ask(f, k)
   \/ \E i \in M, m \in net : Answer(i, m) \/ Keep(i, m) \/ Drop(i, m)
   \/ \E i \in M : \E p \in pend[i] : Flush(i, p)
   \/ \E i \in M, k \in 1..8 : Clear(i, k)
@@ -532,25 +555,38 @@ Good(j, k) ==
   /\ k \notin db[j] \cup dh[j] \cup nb[j] \cup mark[j]
 \* Some committed batch has no good copy left anywhere (F-12's case).
 Lost == \E k \in 1..Len(clog) : ~\E j \in M : Good(j, k)
+\* No good copy anywhere of the entry i holds marked at k.
+NoGood(i, k) ==
+  k <= Len(log[i]) /\
+  ~\E j \in M : /\ ~gone[j]
+               /\ k <= Len(log[j])
+               /\ log[j][k] = log[i][k]
+               /\ k \notin db[j] \cup dh[j] \cup nb[j] \cup mark[j]
+\* The edge: the voters with a mark are too many for a majority without
+\* them, and one of them holds a batch marked that no copy holds good.
+Blocked ==
+  /\ ~Maj({j \in cfg : ~gone[j] /\ mark[j] = {} /\ uns[j] = 0})
+  /\ \E i \in cfg : ~gone[i] /\ \E k \in mark[i] : NoGood(i, k)
 \* At rest with every machine up (but those stopped for good), unless a
-\* committed batch has no good copy anywhere: the group has a leader among
-\* its voters; every client batch is committed; no copy of the group holds
-\* a bad mark; and, with a spare, no voter is one stopped for good.
+\* committed batch has no good copy anywhere, or the group is at the edge:
+\* the group has a leader among its voters; every client batch is
+\* committed; no copy of the group holds a bad mark; and, with a spare, no
+\* voter is one stopped for good.
 NoStuck ==
   LET atRest == Quiet IN
-  (atRest /\ (\A i \in M : gone[i] \/ up[i]) /\ ~Lost) =>
+  (atRest /\ (\A i \in M : gone[i] \/ up[i]) /\ ~Lost /\ ~Blocked) =>
     /\ \E l \in cfg : lead[l] /\ up[l]
     /\ \A v \in Vals : \E x \in 1..Len(clog) : clog[x].v = v
     /\ \A i \in cfg \cup lrn : ~gone[i] => (mark[i] = {} /\ uns[i] = 0)
     /\ Spare # 0 => \A v \in cfg : ~gone[v]
 
-\* The edge (HEAL 2.12): at rest with every machine up, two voters hold the
-\* same committed batch marked bad and no leader can be elected.
+\* The edge (HEAL 2.12), reached: at rest with every machine up, no leader,
+\* and the group blocked by marked batches no copy holds good.
 Edge ==
   /\ Quiet
   /\ \A i \in M : gone[i] \/ up[i]
   /\ ~HasLeader
-  /\ \E k \in 1..Len(clog) : Cardinality({j \in cfg : k \in mark[j]}) >= 2
+  /\ Blocked
 
 (***************************************************************************)
 (* Reach checks: each says a goal is never reached; TLC must find it       *)
