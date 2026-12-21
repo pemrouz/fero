@@ -27,18 +27,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
-use common::bare::{boot_dir, group0, load_on, logs, ports, tokens, until, Draw, Proc, LEASE, NAME, PROJECT, WAIT};
+use common::bare::{
+    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, ports, tokens, until, Draw, Proc, LEASE, NAME, PROJECT,
+    WAIT,
+};
 use common::Scratch;
 use kernel::RowBody;
+
+/// The dirs' paths, as `cluster_up` takes them.
+fn paths(dirs: &[Scratch]) -> Vec<&std::path::Path> {
+    dirs.iter().map(Scratch::path).collect()
+}
 
 #[test]
 fn three_servers_keep_counting_through_twenty_kills() {
     let seed: u64 = std::env::var("IO_THREE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut draw = Draw::new(seed);
-    let hosts = ports(3);
     let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
-    let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, LEASE)).collect();
-    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| LEASE.to_vec());
     let l = load_on(&hosts, 8, 0x7e57_0000 + seed, true);
     for round in 0..20 {
         let base = l.answered();
@@ -112,14 +118,12 @@ fn three_servers_keep_counting_through_twenty_kills() {
 /// once `answers` writes are answered: for each server, how many times
 /// its rows hold the last write answered.
 fn kill_all_after(answers: u64, plant: bool) -> Vec<u64> {
-    let hosts = ports(3);
     let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
     let mut env = vec![("FERO_BARE_FLUSH_MS", "200")];
     if plant {
         env.push(("FERO_BARE_EARLY", "1"));
     }
-    let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
-    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| env.clone());
     assert!(until(|| procs.iter().any(|p| p.leads0().is_some())), "a leader of group 0");
     let l = load_on(&hosts, 1, 0xd07e, false);
     let shown = Arc::clone(&l.shown);
@@ -162,12 +166,10 @@ fn the_one_duty_holds_and_its_plant_loses_a_write() {
 #[test]
 fn both_leaders_go_to_the_server_the_switch_names() {
     for k in [1usize, 2] {
-        let hosts = ports(3);
         let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
         let lead = k.to_string();
         let env = [("FERO_BARE_LEAD", lead.as_str()), ("FERO_BARE_ASKS", "1")];
-        let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
-        assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+        let (hosts, mut procs) = cluster_up(&paths(&dirs), |_| env.to_vec());
         assert!(until(|| procs[k].leads(0) && procs[k].leads(1)), "server {k} leads both groups");
         let others = (0..3).filter(|&i| i != k);
         assert!(until(|| others.clone().all(|i| !procs[i].leads(0) && !procs[i].leads(1))), "no other leads");
@@ -278,4 +280,34 @@ fn bare_runs_with_its_tape_off_and_refuses_another_value() {
         }
     }
     assert_eq!(events, 0, "no tape event in {files} tape files");
+}
+
+/// HT2's review fix 5: a cluster whose first server is given a port that is
+/// taken (a socket of another test, between the ports being freed and the
+/// server binding) says `Address already in use` and is started again on
+/// fresh ports, and the three come up. Red with one try only, where the
+/// start is left to fail: the harness's own bound.
+#[test]
+fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().to_string();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut first = true;
+    let tries = std::cell::Cell::new(0);
+    let (hosts, procs) = cluster_up_on(
+        &paths(&dirs),
+        |_| LEASE.to_vec(),
+        |n| {
+            tries.set(tries.get() + 1);
+            let mut hosts = ports(n);
+            if std::mem::take(&mut first) {
+                hosts[0] = taken.clone();
+            }
+            hosts
+        },
+    );
+    assert_eq!(tries.get(), 2, "the first start met the taken port, the second came up");
+    assert!(!hosts.contains(&taken));
+    assert!(procs.iter().all(Proc::up));
+    drop(held);
 }

@@ -26,7 +26,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::load::{self, watch, Load};
-use common::bare::{ports, until, Proc, NAME, PROJECT};
+use common::bare::{cluster_up, until, Proc, NAME, PROJECT};
 use common::Scratch;
 
 const LOAD: &str = env!("CARGO_BIN_EXE_load");
@@ -56,11 +56,9 @@ fn caught_up(procs: &[Proc]) -> bool {
 
 #[test]
 fn a_follower_serves_every_write_to_every_subscriber_once() {
-    let hosts = ports(3);
     let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
-    let env = [("FERO_BARE_LEAD", "1")];
-    let procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env)).collect();
-    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    let paths: Vec<&std::path::Path> = dirs.iter().map(Scratch::path).collect();
+    let (hosts, procs) = cluster_up(&paths, |_| vec![("FERO_BARE_LEAD", "1")]);
     assert!(until(|| procs[1].leads(0) && procs[1].leads(1)), "server 1 leads both groups");
 
     // Forty rows before any link: each link's two pictures hold them.

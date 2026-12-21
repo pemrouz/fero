@@ -39,7 +39,7 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, lease, links, tape};
-use common::bare::{boot_dir, group0, load_on, logs, ports, tokens, until, Proc, LEASE};
+use common::bare::{boot_dir, cluster_up, group0, load_on, logs, ports, tokens, until, Proc, LEASE};
 use common::replay::{replay_dir, replay_life, Replayed};
 use common::Scratch;
 use kernel::resource_id;
@@ -484,7 +484,6 @@ const FAULT: &str = "kernel: a fresh point of a resource not open is the caller'
 #[test]
 fn a_kernel_fault_in_three_processes_loses_no_write() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let hosts = ports(3);
     let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
     let plants = Scratch::new();
     let fault: Vec<String> =
@@ -494,8 +493,8 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
         e.push(("FERO_BARE_FAULT", fault[i].as_str()));
         e
     };
-    let mut procs: Vec<Proc> = (0..3).map(|i| Proc::start(dirs[i].path(), &hosts, i, &env(i))).collect();
-    assert!(until(|| procs.iter().all(Proc::up)), "the three are up");
+    let paths: Vec<&Path> = dirs.iter().map(Scratch::path).collect();
+    let (hosts, mut procs) = cluster_up(&paths, env);
     let l = load_on(&hosts, 8, 0x5ab0_7a9e, true);
     assert!(until(|| l.answered() >= 300), "the first writes are answered");
     let mut leader = None;
