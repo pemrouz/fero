@@ -4,8 +4,10 @@
 // `sim-run full` prints, so the two can be compared byte for byte
 // (full-compare.sh).
 //
-//   node crates/wasm/full.mjs <the .wasm> <configs> <from> <count> [seed|steps]
+//   node crates/wasm/full.mjs <the .wasm> <configs> <from> <count> [seed|steps] [one|group]
 //
+// The last word is how a server's groups sit on its kernel threads (`full_threads`,
+// spec/SHELL.md 2.15, as built at HT3): `group`, the module's own, unless given.
 // <configs> is a comma list of `base` and `solo`, run in that order in one
 // instance. `seed` (the default) runs each seed whole inside the module
 // with the Rust driver (`full_seed`). `steps` drives each seed from here,
@@ -15,9 +17,11 @@
 // the Rust stand-in's (`full_stand_in`); then the heal (`full_heal` until
 // `full_settled`) and `finish`. In `steps` it also checks that the trap
 // table stays at one address, across seeds and configurations, that each
-// life's tape since its last read comes out whole, that each server's
-// journal (`full_journal`) is the bytes the trap table's fourth word names,
-// and that its tapes and journal read green through `full_trace` (R4),
+// tape of each life, one a kernel thread, comes out whole since its last
+// read, that each server's journal (`full_journal`) is the bytes the fourth
+// word of each of its threads' rows of the trap table names, the rows of
+// threads not made all zeros, and that its tapes and journal read green
+// through `full_trace` (R4),
 // that world time reads back as the world's (`full_now_*`) and that each
 // life's seed is the one the world draws (`full_life_seed_*`). Both modes must print the same
 // lines. A seed that panics prints a `FAIL` line with the panic's message
@@ -38,18 +42,24 @@ import { readFileSync } from 'node:fs'
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
 const SERVERS = { base: 3, solo: 1 }
 const ALL = Object.keys(RESOURCES)
-const [wasm, configsArg, fromArg, countArg, modeArg] = process.argv.slice(2)
+const THREADS = ['one', 'group']
+const [wasm, configsArg, fromArg, countArg, modeArg, threadsArg] = process.argv.slice(2)
+const threads = threadsArg ?? 'group'
 const mode = modeArg ?? 'seed'
 const names = (configsArg ?? '').split(',')
 if (!wasm || !/^\d+$/.test(fromArg ?? '') || !/^\d+$/.test(countArg ?? '') || !['seed', 'steps'].includes(mode) ||
-    !names.every((n) => ALL.includes(n))) {
-  console.error('usage: node crates/wasm/full.mjs <the .wasm> <base|solo,...> <from> <count> [seed|steps]')
+    !names.every((n) => ALL.includes(n)) || !THREADS.includes(threads)) {
+  console.error('usage: node crates/wasm/full.mjs <the .wasm> <base|solo,...> <from> <count> [seed|steps] [one|group]')
   process.exit(2)
 }
 const module = new WebAssembly.Module(readFileSync(wasm))
 // The module imports `fero.batch` for probe P2's world. This world never
 // calls it.
-const instance = () => new WebAssembly.Instance(module, { fero: { batch() {} } }).exports
+const instance = () => {
+  const made = new WebAssembly.Instance(module, { fero: { batch() {} } }).exports
+  made.full_threads(THREADS.indexOf(threads))
+  return made
+}
 
 // SHAPES 10.4's kinds of the two calls made here, and the tape's bodies.
 const OPEN = 14, TAKE = 11
@@ -154,6 +164,8 @@ const run = (name, seed) => {
   }
 }
 
+/** The trap table's rows a server, one a kernel thread (crates/sim's `TRAP_THREADS`). */
+const TRAP_THREADS = 16
 let trap = null
 const steps = (name, c, seed) => {
   x.full_begin(c, lo(seed), hi(seed))
@@ -171,32 +183,42 @@ const steps = (name, c, seed) => {
   if (at !== trap) throw new Error(`the trap table moved from ${trap} to ${at}`)
   for (let s = 0; s < SERVERS[name]; s++) {
     const life = x.full_life(s)
-    // Each life's tape, the last one since its last read too, whole (R4).
-    const tapes = []
+    // Each life's tapes, one a kernel thread, each whole since its last read (R4).
+    const parts = []
     for (let l = 1; l <= life; l++) {
-      const len = x.full_tape(s, l)
-      if (len === 0 || len !== x.full_out_len()) throw new Error(`server ${s} life ${l}: a tape of ${len} bytes`)
-      tapes.push(new Uint8Array(x.memory.buffer, x.full_out_ptr(), len).slice())
+      const made = x.full_life_threads(s, l)
+      if (made < 1 || made > TRAP_THREADS || (threads === 'one' && made !== 1)) throw new Error(`server ${s} life ${l}: ${made} kernel threads under ${threads}`)
+      parts.push(u32le(made))
+      for (let t = 0; t < made; t++) {
+        const len = x.full_tape(s, l, t)
+        if (len === 0 || len !== x.full_out_len()) throw new Error(`server ${s} life ${l} thread ${t}: a tape of ${len} bytes`)
+        parts.push(u32le(len), new Uint8Array(x.memory.buffer, x.full_out_ptr(), len).slice())
+        if (x.full_tape(s, l, t) !== 0) throw new Error(`server ${s} life ${l} thread ${t}: a tape read twice`)
+      }
     }
-    if (x.full_tape(s, life) !== 0) throw new Error(`server ${s} life ${life}: a tape read twice`)
-    // The journal, whole, and the trap table's fourth word naming it as it stands.
+    // The journal, whole, and the fourth word of each thread's row of the trap table naming it as it stands.
     const jlen = x.full_journal(s)
     const journal = new Uint8Array(x.memory.buffer, x.full_out_ptr(), jlen).slice()
-    const t = new BigUint64Array(x.memory.buffer, at + 32 * s, 4)
-    if (!(t[1] <= t[2])) throw new Error(`server ${s}: a trap table row out of order`)
-    const cell = new BigUint64Array(x.memory.buffer, Number(t[3]), 2)
-    const named = new Uint8Array(x.memory.buffer, Number(cell[0]), Number(cell[1]))
-    if (named.length !== jlen || named.some((b, k) => b !== journal[k])) throw new Error(`server ${s}: the journal cell names other bytes than full_journal gives`)
-    // tape-read, through the export, on what was read: green, with a row for each batch.
-    const all = new Uint8Array(tapes.reduce((a, tp) => a + 4 + tp.length, jlen))
-    let k = 0
-    for (const tp of tapes) {
-      all.set(u32le(tp.length), k)
-      all.set(tp, k + 4)
-      k += 4 + tp.length
+    const made = x.full_life_threads(s, life)
+    for (let t = 0; t < TRAP_THREADS; t++) {
+      const row = new BigUint64Array(x.memory.buffer, at + 32 * (TRAP_THREADS * s + t), 4)
+      if (t >= made) {
+        if (row.some((w) => w !== 0n)) throw new Error(`server ${s}: a trap table row for thread ${t}, which the life has not`)
+        continue
+      }
+      if (!(row[1] <= row[2])) throw new Error(`server ${s} thread ${t}: a trap table row out of order`)
+      const cell = new BigUint64Array(x.memory.buffer, Number(row[3]), 2)
+      const named = new Uint8Array(x.memory.buffer, Number(cell[0]), Number(cell[1]))
+      if (named.length !== jlen || named.some((b, k) => b !== journal[k])) throw new Error(`server ${s} thread ${t}: the journal cell names other bytes than full_journal gives`)
     }
-    all.set(journal, k)
-    const n = x.full_trace(s, life, 1, input(all))
+    // tape-read, through the export, on what was read: green, with a row for each batch.
+    const all = new Uint8Array(parts.reduce((a, p) => a + p.length, jlen))
+    let k = 0
+    for (const p of [...parts, journal]) {
+      all.set(p, k)
+      k += p.length
+    }
+    const n = x.full_trace(s, life, 1, THREADS.indexOf(threads), input(all))
     if (n !== 0) throw new Error(`server ${s}: tape-read: ${new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.full_out_ptr(), n))}`)
   }
   return events

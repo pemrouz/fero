@@ -36,12 +36,21 @@
 //!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
-//! - `full_tape(server, life) -> len`: the life's tape since the last read,
-//!   in the output buffer. `full_tapes() -> ptr`: the trap table, four
-//!   `u64` a server (its tape's address, its length before the step under
-//!   way, the end of the room kept for that step, and since R4 its
-//!   journal's cell), at one address for the instance, read after a trap
-//!   with no call.
+//! - `full_tape(server, life, thread) -> len`: the tape of a life's kernel
+//!   thread since the last read, in the output buffer. `full_tapes() ->
+//!   ptr`: the trap table, 16 rows a server, one a kernel thread
+//!   (`TRAP_THREADS`), each four `u64` (its tape's address, its length
+//!   before the step under way, the end of the room kept for that step, and
+//!   since R4 the server's journal's cell), all zeros for a thread not made,
+//!   at one address for the instance, read after a trap with no call.
+//! - HT3's (spec/SHELL.md 2.15, as built at HT3): `full_threads(setting)`,
+//!   how a server's groups sit on its kernel threads in the seeds begun
+//!   after, in every world of the instance: 0 `one`, 1 `group`, which is
+//!   the module's own. `full_life_threads(server, life) -> n`: how many
+//!   threads the life made. `full_refused(code) -> n` and `full_hand(form)
+//!   -> n`: of the last seed, the answers a client link or a kind 9 item
+//!   carried with a refusal code, and the hand-offs of a form a Node
+//!   stepped (pick 13).
 //!
 //! - S4b's (server/DESIGN.md 2.1, as built at S4b), each for every world of
 //!   the instance, made now or later: `rule_off(len)` switches one rule off
@@ -70,9 +79,11 @@
 //! - R4's (spec/RECORDER.md 5.1, as built at R4): `full_journal(server) ->
 //!   len` puts the server's stand-in journal whole in the output buffer, in
 //!   SHAPES's bytes, one segment a life. `full_trace(server, lives, every,
-//!   len) -> len` runs `tape-read` on the input buffer's first `len` bytes,
-//!   read as `lives` tapes, each a `u32` length then its bytes, then the
-//!   journal: 0 when green, with the trace digest, the rows and the pointers
+//!   threads, len) -> len` runs `tape-read` on the input buffer's first
+//!   `len` bytes, read as `lives` lives, each a `u32` count of tapes, one a
+//!   kernel thread, then each tape's `u32` length and its bytes, then the
+//!   journal, of a run under the setting `threads` (`full_threads`'s
+//!   number): 0 when green, with the trace digest, the rows and the pointers
 //!   checked, three `u64`s, in the output buffer; else the length of the red
 //!   text it puts there. It reads no world. `full_every(n)`: `every` for the
 //!   tapes begun after, in every world of the instance; 0 for a tape that
@@ -87,11 +98,21 @@
 //! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
 //! after a trap the instance is spent.
 
+use crate::replay::split;
 use crate::{halves, hook_panics, whole};
 use sim::exec::{Exec, Outcome, Outside};
-use sim::full::{FullConfig, FullWorld, Refusal, START_MS};
+use sim::full::{FullConfig, FullWorld, Refusal, Setting, START_MS};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver};
 use std::cell::RefCell;
+
+/// The setting a number names (`full_threads`).
+pub(crate) fn setting(n: u32) -> Setting {
+    match n {
+        0 => Setting::One,
+        1 => Setting::Group,
+        _ => panic!("full: no setting of number {n}"),
+    }
+}
 
 /// One configuration's world and its Rust driver.
 #[derive(Debug)]
@@ -124,6 +145,8 @@ struct Full {
     heal_ticks: Option<u32>,
     /// R4's dial: `every` for each tape begun after, `None` for no tape.
     every: Option<u32>,
+    /// HT3's dial: how a server's groups sit on its kernel threads.
+    threads: Setting,
 }
 
 impl Full {
@@ -160,6 +183,7 @@ impl Full {
             w.set_heal_ticks(n);
         }
         w.set_every(self.every);
+        w.set_threads(self.threads);
         one.driver.set_readers(self.readers);
     }
 
@@ -193,6 +217,7 @@ thread_local! {
         ring_cap: None,
         heal_ticks: None,
         every: Some(1),
+        threads: Setting::Group,
     }) };
 }
 
@@ -551,17 +576,62 @@ pub extern "C" fn full_count(which: u32) -> u32 {
     })
 }
 
-/// A life's tape since its last read, in the output buffer; its length.
+/// The tape of a life's kernel thread since its last read, in the output
+/// buffer; its length.
 // SAFETY: the name `full_tape` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn full_tape(server: u32, life: u32) -> u32 {
+pub extern "C" fn full_tape(server: u32, life: u32, thread: u32) -> u32 {
     with(|f| {
         let k = f.current;
         let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
         output.clear();
-        output.extend_from_slice(one.exec.world_mut().tape_since(server, life));
+        output.extend_from_slice(one.exec.world_mut().tape_since(server, life, thread));
         len32(output.len())
+    })
+}
+
+/// How many kernel threads a server's life made.
+// SAFETY: the name `full_life_threads` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_life_threads(server: u32, life: u32) -> u32 {
+    with(|f| f.one().exec.world().threads(server, life))
+}
+
+/// How a server's groups sit on its kernel threads, in the seeds begun
+/// after: 0 `one`, 1 `group`.
+// SAFETY: the name `full_threads` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_threads(threads: u32) {
+    with(|f| {
+        f.threads = setting(threads);
+        f.dial_all();
+    });
+}
+
+/// How many answers a client link or a kind 9 item carried with refusal
+/// code `code` in the last seed.
+// SAFETY: the name `full_refused` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_refused(code: u32) -> u32 {
+    with(|f| {
+        let code = u8::try_from(code).expect("full: a refusal's code is a byte");
+        let n = f.one().exec.world().refused().get(&code).copied().unwrap_or(0);
+        u32::try_from(n).expect("a count fits 32 bits")
+    })
+}
+
+/// How many hand-offs of form `form` a Node stepped in the last seed.
+// SAFETY: the name `full_hand` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_hand(form: u32) -> u32 {
+    with(|f| {
+        let n = f.one().exec.world().counters.hands.get(ix(form)).copied().expect("full: a form of kind 23");
+        u32::try_from(n).expect("a count fits 32 bits")
     })
 }
 
@@ -719,26 +789,19 @@ pub extern "C" fn full_journal(server: u32) -> u32 {
     })
 }
 
-/// `tape-read` on the input buffer's first `len` bytes: `lives` tapes, each
-/// a `u32` length then its bytes, then the journal. 0 when green, the trace
-/// digest, the rows and the pointers checked in the output buffer; else the
-/// length of the red text there. Bytes not so laid out trap.
+/// `tape-read` on the input buffer's first `len` bytes: `lives` lives, each
+/// a count of tapes and each tape's length and bytes, then the journal. 0
+/// when green, the trace digest, the rows and the pointers checked in the
+/// output buffer; else the length of the red text there. Bytes not so laid
+/// out trap.
 // SAFETY: the name `full_trace` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn full_trace(server: u32, lives: u32, every: u32, len: u32) -> u32 {
+pub extern "C" fn full_trace(server: u32, lives: u32, every: u32, threads: u32, len: u32) -> u32 {
     with(|f| {
         let bytes = f.input.get(..ix(len)).expect("full_trace: the trace is in the input buffer");
-        let mut tapes: Vec<&[u8]> = Vec::new();
-        let mut at = 0usize;
-        for _ in 0..lives {
-            let n = bytes.get(at..at + 4).expect("full_trace: a tape's length");
-            let n = ix(u32::from_le_bytes(n.try_into().expect("four bytes")));
-            tapes.push(bytes.get(at + 4..at + 4 + n).expect("full_trace: a tape's bytes"));
-            at += 4 + n;
-        }
-        let journal = &bytes[at..];
-        let out = sim::full_trace::read_server(server, every, &tapes, journal);
+        let (tapes, journal) = split(bytes, lives);
+        let out = sim::full_trace::read_server(server, (every, setting(threads)), &tapes, journal);
         f.output.clear();
         match out {
             Ok(r) => {
