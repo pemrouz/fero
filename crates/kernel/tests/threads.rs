@@ -1775,6 +1775,58 @@ fn row_13_marks_and_restores_by_own_numbers() {
     assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
 }
 
+/// Row 13, the boot under `group` (HT2 review fix 1): a thread whose life
+/// begins on a journal that holds rows. Its first chain number is 1 (its
+/// own numbers start over), `held` tells the journal holds rows, and
+/// `restore_at_open` is on, so the first open of a resource asks a restore
+/// by its own last row, 0, and its group; the rows come in pieces of the
+/// group's rows alone, and the copy comes back as the first life left it.
+/// Red on a build that reads the dial as `first_chain > 1`, which under
+/// `group` is never so, and starts the copy empty.
+#[test]
+fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
+    let (mut a, mut b) = two();
+    let mut s = Stream::default();
+    a.gain(ORDERS, 0);
+    s.take(1, &a);
+    b.gain(ORDERS, 1);
+    s.take(2, &b);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    for n in 1..=3u64 {
+        a.send(LINK, &write(n, ORDERS, &[&p0, &format!("r{n}")], 5, n));
+        s.take(1, &a);
+        b.send(LINK, &write(10 + n, ORDERS, &[&p1, &format!("r{n}")], 6, n));
+        s.take(2, &b);
+        a.commit(ORDERS, 0);
+        s.take(1, &a);
+        b.commit(ORDERS, 1);
+        s.take(2, &b);
+    }
+    a.durable();
+    b.durable();
+    let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
+    let dials = kernel::Dials { held: true, restore_at_open: true, ..inside::DIALS };
+    for (old, thread, g) in [(&a, 1u64, 0u16), (&b, 2, 1)] {
+        let mut t = T::with(thread, dials);
+        t.open(ORDERS_NO, g, ORDERS);
+        let asked = t.out.restores.clone();
+        assert_eq!(asked, [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g) }], "by own last 0 and group");
+        assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");
+        let to = s.chain(thread, old.peers.last_chain());
+        let pieces = s.pieces(ORDERS, g, to, 3);
+        assert!(pieces.len() >= 3, "{} pieces", pieces.len());
+        for (first, last, end, rows) in &pieces {
+            t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+        }
+        let now = t.view(key_of(ORDERS, g));
+        let was = &before[usize::from(g)];
+        assert_eq!((now.term, now.commit, now.applied), (was.term, was.commit, was.applied), "group {g} as it was");
+        assert!(now.commit > 0, "the restore gave rows, not an empty copy");
+    }
+}
+
 /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15, as built at
 /// HT2, pick 7): two follower threads take one leader frame in part, each
 /// the `APPEND` of its own group. Each tape puts the frame in its pointer
