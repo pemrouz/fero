@@ -29,7 +29,7 @@ import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
 import { Ack, Handle, type Tally, bodyOf, depthOf, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
-import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
+import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -474,11 +474,13 @@ export class Client {
   }
 
   /**
-   * A method call at issue (2.6): its path, its one encode, then its number in the session's
-   * stream, or none on the root. Gives its handle, or a FeroError when a check at issue refuses it.
-   * `stream` is the session's but for a server's run stream (the server page's 2.9, as built at S7b).
+   * A method call at issue (2.6): its options, its path, its one encode, then its number in the
+   * session's stream, or none on the root. Gives its handle, or a FeroError when a check at issue
+   * refuses it. `opts` is the call's second argument: no option is built yet, so any is refused
+   * (`callOpts`). `stream` is the session's but for a server's run stream (the server page's 2.9,
+   * as built at S7b).
    */
-  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
+  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
@@ -492,6 +494,9 @@ export class Client {
       path = key.path
       text = key.text
     }
+    // Its options: none is built yet, so any is refused here, and nothing is sent (2.11).
+    const badOpts = callOpts(name, text, opts)
+    if (badOpts !== null) return badOpts
     // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.
     let pathBytes: number
     try {

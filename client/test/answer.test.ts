@@ -1187,6 +1187,40 @@ test('a wrong method name is sent, and comes back no-such-method', async () => {
   assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
 })
 
+test('a call\'s options are not built yet: { once }, { retry } and any other are bad-arg where issued, nothing sent and no number taken (2.11)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const from = s.got.length
+  // Called twice with the same once name: before, each went out and the handler ran twice.
+  for (const make of [
+    () => (f.data as Any)[k].pay(1, { once: 'order-981' }),
+    () => (f.data as Any)[k].pay(1, { once: 'order-981' }),
+    () => (f.data as Any).ping(1, { once: 'order-981' }),
+    () => (f.data as Any)[k].pay(1, { retry: true }),
+    () => (f.data as Any)[k].pay(1, { timeout: 5 }),
+  ]) {
+    const e = await rejection(make() as Handle<unknown>)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'])
+    assert.match(e.hint, /^Leave (once|retry|timeout) out of the call: it is not built yet\.$/)
+  }
+  for (const odd of [null, 'order-981', 7]) {
+    const e = await rejection((f.data as Any)[k].pay(1, odd) as Handle<unknown>)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.equal(e.code, 'bad-arg', String(odd))
+  }
+  await settle()
+  assert.equal(s.got.length, from, 'nothing sent')
+  // A call with no options, or undefined, or an object with no key, goes as before, and its
+  // number is the session's first: the refused calls took none.
+  assert.equal(await (f.data as Any)[k].pay(1), 'pay:ok')
+  assert.equal(s.last().ask.numbers.number, 1)
+  assert.equal(await (f.data as Any)[k].pay(2, undefined), 'pay:ok')
+  assert.equal(await (f.data as Any)[k].pay(3, {}), 'pay:ok')
+  assert.equal(s.got.length - from, 3)
+})
+
 // ---- The deriver's asks (2.15) ----
 
 test('a handle says whether it was awaited: its promise is made at the first then (2.15 pick 1)', async () => {

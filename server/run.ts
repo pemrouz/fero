@@ -186,7 +186,7 @@ export class Run {
         if (assign) throw made
         return ended<Ack>(name, false, made)
       },
-      call: (steps, method, arg) => this.#call(steps, method, arg),
+      call: (steps, method, arg, opts) => this.#call(steps, method, arg, opts),
       get: () => ended(name, false, later('get()')),
       connect: () => { throw later('connect()') },
     }
@@ -202,15 +202,18 @@ export class Run {
     return { client: o.client, resource: o.resource, stream }
   }
 
-  /** A method call from the handler, on a path or the root: an own ask (S7b). */
-  #call(steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> {
+  /**
+   * A method call from the handler, on a path or the root: an own ask (S7b). Its options are
+   * checked as a client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
+   */
+  #call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): Handle<unknown> {
     const name = this.place.name
     if (this.#over || this.#end !== null) {
       return ended(name, false, refused('unknown', name, { detail: 'a call after its run ended', hint: 'Make each call before the handler returns: this one never left.' }))
     }
     const way = this.#ownWay()
     if (way instanceof Error) return ended(name, false, way)
-    const h = way.client.call(way.resource, steps, method, arg, way.stream)
+    const h = way.client.call(way.resource, steps, method, arg, opts, way.stream)
     if (h instanceof FeroError) return ended(name, false, h)
     this.#asks.push(h)
     return h

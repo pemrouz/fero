@@ -79,7 +79,7 @@ So about three quarters of slice 4's steps could run beside slice 2, once the la
 
 ### 1.4 What slice 4 leaves out, by name
 
-Served views, pages and `lookup` (slice 5); `once` names and the libraries (slice 6); the door, TLS, tokens, `admin-only` and the command line but for `fero debug` (slice 7); the live half of the debugger (slice 7); `scan()`, partials and the merger (slice 8); `fero.erase` and the store's bytes freed by a drop (the hosted stage, V5-64). A browser on another machine is refused until the door: with no TLS, the listener binds loopback (`links.6`).
+Served views, pages and `lookup` (slice 5); `once` names and the libraries (slice 6; *until then*, since AV's review, a write's or a method call's `once` is refused `bad-arg` where it is issued, its hint saying it is not built yet, and nothing is sent: the first client dropped a call's options unread, so a call named `once` ran twice); the door, TLS, tokens, `admin-only` and the command line but for `fero debug` (slice 7); the live half of the debugger (slice 7); `scan()`, partials and the merger (slice 8); `fero.erase` and the store's bytes freed by a drop (the hosted stage, V5-64). A browser on another machine is refused until the door: with no TLS, the listener binds loopback (`links.6`).
 
 ### 1.5 The host's checklist ([HOSTED.md](HOSTED.md))
 

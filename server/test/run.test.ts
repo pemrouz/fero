@@ -497,6 +497,34 @@ test('a method call from a handler is an own ask in the run\'s stream, and its v
   })
 })
 
+test('a method call from a handler with options, { once } among them, is refused bad-arg at issue and never sent: they are not built yet (2.11)', async () => {
+  await withMain(async (line, m) => {
+    const hints: string[] = []
+    await open(line, m, {
+      twice(v: unknown, ctx: Ctx) {
+        type C = (v: unknown, o?: unknown) => PromiseLike<unknown>
+        const at = ctx.at as { relay: C }
+        const root = ctx.data as { ping: C }
+        // The same once name twice: before, both went out and the callee ran twice.
+        const made = [at.relay(v, { once: 'order-981' }), at.relay(v, { once: 'order-981' }), root.ping(v, { once: 'order-981' }), at.relay(v, { retry: true })]
+        return Promise.all(made.map((r) => outcome(r).then((x) => { hints.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
+      },
+    })
+    await call(line, m, 0, 'twice', 5, P0, ['n'])
+    let own: Own[] = []
+    let hands: Hand[] = []
+    for (let i = 0; i < 3 && hands.length === 0; i++) {
+      const s = step(line, m)
+      own = own.concat(s.own)
+      hands = s.hands
+      if (s.own.length > 0) await answerOwn(line, m, s.own)
+    }
+    assert.deepEqual(own.filter((o) => o.ask.kind === 'call'), [], 'no call sent')
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
+    assert.deepEqual(hints.map((h) => /^Leave (once|retry) out of the call: it is not built yet\.$/.test(h)), [true, true, true, true])
+  })
+})
+
 test('a nested call the handler fires and does not await holds the run\'s end until it has ended (writer-judging.10)', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {

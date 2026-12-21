@@ -116,8 +116,8 @@ const handleOf = (c: Client, res: Resource): Opened => {
       if (assign) throw r
       return ended(name, false, r)
     },
-    call: (steps, method, arg) => {
-      const r = c.call(holder, steps, method, arg)
+    call: (steps, method, arg, opts) => {
+      const r = c.call(holder, steps, method, arg, opts)
       return r instanceof FeroError ? ended(name, false, r) : r
     },
     get: (steps, args) => c.get(holder, steps, args),
