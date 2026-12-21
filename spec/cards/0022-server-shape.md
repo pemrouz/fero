@@ -1,6 +1,6 @@
 # Question 22. One server's write speed: the server's shape
 
-**Open from 2026-12-21.** Two questions, yours under V5-40 (a speed bar and the direction of the build). [Card 0020](0020-laptop-speed.md)'s answer (V5-63) said: find where one server's time goes under PERF-09, try one round of cuts, read it again on the laptop, and if it still misses, bring the cause and the change it needs to you. This is that card. Its numbers are the laptop's third sitting ([perf/laptop/results/2026-12-21](../../perf/laptop/results/2026-12-21/)), with the clock right at every check, and [spec/SHELL.md](../SHELL.md) 5.5 ("PERF-09's look", on the cloud box and on the laptop) and 7.3 item 20.
+**Answered 2026-12-21 (see the end); open from 2026-12-21.** Two questions, yours under V5-40 (a speed bar and the direction of the build). [Card 0020](0020-laptop-speed.md)'s answer (V5-63) said: find where one server's time goes under PERF-09, try one round of cuts, read it again on the laptop, and if it still misses, bring the cause and the change it needs to you. This is that card. Its numbers are the laptop's third sitting ([perf/laptop/results/2026-12-21](../../perf/laptop/results/2026-12-21/)), with the clock right at every check, and [spec/SHELL.md](../SHELL.md) 5.5 ("PERF-09's look", on the cloud box and on the laptop) and 7.3 item 20.
 
 1. **The shape.** One thread does all of a server's core work, and that thread is full. How should the build go on?
 2. **One dial.** One link thread read faster than two on every valid run, but the dial's rule kept two. Read it again?
@@ -62,3 +62,7 @@ The case against: a likely gain of about 13 % on PERF-09 and 60 to 70 % on PERF-
 ## How to answer
 
 "Yes to both" takes A on each. Or answer either question in words.
+
+## Answer
+
+2026-12-21: A on both questions, recorded as V5-67 (docs/DECISIONS.md).
