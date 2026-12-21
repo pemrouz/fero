@@ -73,6 +73,18 @@
 # lines and the thread readings are copied at each stop, before the run's
 # folder is removed (with a number before each name after a pin's first
 # start).
+#
+# For a kernel thread a group (spec/SHELL.md 2.15, and 5.5, "The look at a
+# thread a group: what `perf/` reads, the picks"): PINS_THREADS=one|group
+# goes to each server as FERO_BARE_THREADS, and each run checks, at each
+# stop, that every `node-<E>-<k>` file in its servers' dirs names that
+# setting, or ends FAIL; with no setting given it says what the files name
+# (a build whose files name none ran one kernel thread). PINS_BUILD names a
+# folder `perf/pins/keep.sh` made: its `bare` runs in place of the tree's,
+# with the tree's `load` (not with `tls`). With the meter on, a server whose
+# kernel threads print a line each is read thread by thread, and the
+# window's writes answered go into the kept folder as `writes`, for
+# `look.py split`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -105,6 +117,27 @@ fi
 echo "toolchain $(rustc --version)"
 cargo build -q --release -p io --bins
 bin=${CARGO_TARGET_DIR:-$root/target}/release
+sbin=$bin/bare
+build=${PINS_BUILD:-}
+if [ -n "$build" ]; then
+  if [ "$pin" = tls ]; then
+    echo "FAIL pins: PINS_BUILD does not run tls, whose second half is a build of its own" && exit 2
+  fi
+  if ! [ -x "$build/bare" ] || ! [ -f "$build/build.txt" ]; then
+    echo "FAIL pins: PINS_BUILD names no folder perf/pins/keep.sh made (bare and build.txt)" && exit 2
+  fi
+  build=$(cd "$build" && pwd)
+  sbin=$build/bare
+  echo "build: kept, $(head -1 "$build/build.txt"); load the tree's"
+else
+  echo "build: the tree's"
+fi
+kthreads=${PINS_THREADS:-}
+case $kthreads in
+'') unset FERO_BARE_THREADS ;;
+one | group) export FERO_BARE_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
+*) echo "FAIL pins: PINS_THREADS is one or group" && exit 2 ;;
+esac
 base=${PINS_DIR:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
 work=$(mktemp -d "$base/pins.XXXXXX")
@@ -174,7 +207,7 @@ start() {
     rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$bin/bare" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$sbin" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
@@ -182,6 +215,12 @@ start() {
   for i in 0 1 2; do wait_for "$work/out$i" "up " 60 "server $i"; done
   wait_for "$work/out1" "lead 0 " 60 "server 1"
   wait_for "$work/out1" "lead 1 " 60 "server 1"
+}
+
+# What each server ran (perf/pins/ran.sh); with PINS_THREADS set, a server
+# that ran anything else ends the run.
+ran_threads() {
+  sh "$here/ran.sh" "${kthreads:--}" "$work/s0" "$work/s1" "$work/s2" || exit 1
 }
 
 # Stops the three by closing their inputs, and reads each `stopped` line:
@@ -210,6 +249,7 @@ stop() {
       lost=$((lost + t))
     fi
   done
+  ran_threads
   stops=$((stops + 1))
   if [ -n "$keep" ]; then
     pre=
@@ -326,16 +366,15 @@ answered() {
 # writes), and each thread's share.
 meter_report() {
   [ -n "$meter" ] || return 0
+  if [ -n "$keep" ]; then echo "$1" >"$keep/writes"; fi
   for i in 0 1 2; do
     grep '^meter ' "$work/out$i" | sed "s/^/server $i: /" || true
   done
   for i in 0 1 2; do
-    if [ $i != 1 ]; then
-      python3 -I "$here/look.py" meter "$work/out$i" $i || echo "meter server $i: not read"
-    elif [ -f "$work/threads-3" ] && [ -f "$work/threads-13" ]; then
-      python3 -I "$here/look.py" meter "$work/out1" 1 "$1" "$work/threads-3" "$work/threads-13" || echo "meter server 1: not read"
+    if [ -f "$work/threads-3" ] && [ -f "$work/threads-13" ]; then
+      python3 -I "$here/look.py" meter "$work/out$i" $i "$1" "$work/threads-3" "$work/threads-13" || echo "meter server $i: not read"
     else
-      python3 -I "$here/look.py" meter "$work/out1" 1 "$1" || echo "meter server 1: not read"
+      python3 -I "$here/look.py" meter "$work/out$i" $i "$1" || echo "meter server $i: not read"
     fi
   done
   if [ -f "$work/threads-3" ] && [ -f "$work/threads-13" ]; then
@@ -565,6 +604,7 @@ tls)
   perf11_run perf11-plain
   cargo build -q --release -p io --bins --features tls-timing --target-dir "$root/target/tls"
   bin=$root/target/tls/release
+  sbin=$bin/bare
   tlsdir=$work/tls
   tlsarg="--tls $work/tls"
   perf08_run perf08-tls
