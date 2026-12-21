@@ -384,6 +384,9 @@ struct Copy {
     proposed: bool,
     /// Whether it is in [`Drive::stirred`]: its floor may have moved.
     stirred: bool,
+    /// With the tally: what its last floor read ([`Copy::reads`]).
+    #[cfg(feature = "tally")]
+    floored: u64,
     /// While it leads: each voter's last match index, kept while the
     /// voter is down, by Raft id.
     matches: BTreeMap<u64, u64>,
@@ -517,6 +520,27 @@ impl Copy {
             self.stirred = true;
             stirred.push(key);
         }
+    }
+
+    /// All that a floor reads of this copy, hashed, for the check that a
+    /// tick passed over no copy whose floor could move.
+    #[cfg(feature = "tally")]
+    fn reads(&mut self) -> u64 {
+        let own = [
+            self.node.basic_status().applied,
+            self.lt.map_or(0, |t| t + 1),
+            self.log.first(),
+            self.log.bytes(),
+            self.ticks,
+            self.asked.values().fold(0, |h, last| fnv(h, &last.to_le_bytes())),
+        ];
+        let mut h = own.iter().fold(fnv(0, &[]), |h, n| fnv(h, &n.to_le_bytes()));
+        self.node.with_progress(|id, _, pr| {
+            for n in [id, pr.match_, pr.next, u64::from(pr.recent_active)] {
+                h = fnv(h, &n.to_le_bytes());
+            }
+        });
+        h
     }
 
     /// While a pin stands: each pinned voter Raft counts recently active
@@ -744,12 +768,16 @@ impl Drive {
             commit: st.hard_state.get_commit(),
             applied,
             proposed: false,
-            stirred: false,
+            // Its log may hold what a floor lets go: the next tick looks.
+            stirred: true,
+            #[cfg(feature = "tally")]
+            floored: 0,
             matches: BTreeMap::new(),
             pins: BTreeMap::new(),
             ticks: 0,
             asked: BTreeMap::new(),
         };
+        self.stirred.push(key);
         self.copies.insert(key, copy);
     }
 
@@ -970,6 +998,14 @@ impl Drive {
                 let group = Group { resource: key.0, group: key.1 };
                 self.backs.push(Back { group, voter, first, last: floor });
             }
+        }
+        #[cfg(feature = "tally")]
+        for (key, c) in &mut self.copies {
+            let now = c.reads();
+            if keys.binary_search(key).is_ok() {
+                c.floored = now;
+            }
+            assert!(c.floored == now, "kernel: the floor of {key:?} may move, and nothing noted its copy");
         }
         keys.clear();
         self.stirred = keys;

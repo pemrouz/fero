@@ -2740,4 +2740,11 @@ fn the_hub_s_line_over_threads_that_share_groups() {
     assert_eq!(line.call(8, &open_input("b"), &mut [], &mut door), 4);
     assert_eq!(line.router.threads(4), Some(seats[1]));
     assert_eq!(door.w.ts.len(), 3);
+    // A close frees its groups' places: with `a` alone open, a new name's
+    // group 0 goes to the thread with no group 0 (spec/SHARED.md pick 3).
+    for number in [3, 4] {
+        line.call(8, &[2, number], &mut [], &mut door);
+    }
+    assert_eq!(line.call(8, &open_input("d"), &mut [], &mut door), 5);
+    assert_eq!(line.router.threads(5), Some([2, 1]));
 }
