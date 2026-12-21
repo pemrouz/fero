@@ -1,0 +1,59 @@
+# Shared kernel threads: an experiment beside 2.15
+
+Shape state: **experiment, not chosen**. V5-67 stands: each group gets a kernel thread of its own ([SHELL.md](SHELL.md) 2.15, step HT). This page and the code on its branch build the other shape, so the two can be measured side by side: a fixed number of kernel threads, which the groups share. Nothing here goes into `v5`, and no other page moves, unless the owner picks it.
+
+## 1. The question
+
+A thread a group costs a thread for each group, busy or not. A server with 200 quiet groups runs 200 threads, each waking every 5 ms for its tick. A server with four processors and nine kernel threads has more threads than processors when they are all busy. SHELL 2.15 item 1 weighed a pool of two threads and left it, because two busy resources would share a thread. This page takes a larger pool, one thread a processor, and asks what it costs and what it saves.
+
+## 2. The shape
+
+**One difference.** Everything in 2.15 stays: the front thread, the routing table, the hub, the hand-offs (tape kind 23), a tape a thread, the journal thread's chain numbers. Only one thing changes: how many threads are made. Under `group` a group's first open always makes a thread. Under `shared` it makes one until there are T, and from then on the group goes to one of the T.
+
+So `group` is `shared` with no limit on T, and with T large enough the two are the same program.
+
+**Picks**, each written before the code.
+
+1. *T.* The processors the process may use, not the machine's (`std::thread::available_parallelism` reads the process's affinity), and at least 2. A dial sets another number, at least 2. The front thread is one more: it holds no group and does little.
+2. *Never together.* A resource's two groups are never on one thread. This is the rule that keeps V5-67's gain for one busy resource, and it is why T is at least 2.
+3. *Where a group goes.* System resources (names that start with `#`) are counted apart from the app's, since they do little. A group goes to the thread that holds the fewest open groups of its own kind (app or system); then the fewest open groups in all; then, for group 0, the fewest groups 0, since a home thread has a little more to do; then the lowest number. While fewer than T threads are made, a group goes to a new one. Group 1 is placed after group 0, by the same rule, its resource's other thread left out.
+4. *Pinned for the life.* A group keeps its thread until the process ends. A close leaves the pin, and a reopen goes back to it. The own row numbers of 2.15 (HT2) need this: a group's rows in a life are all one thread's. A closed group does not count in pick 3.
+5. *No moving.* A group does not move between threads while it runs. If two busy resources land on one thread they share it, and that is this shape's known weak spot. Moving a leadership to another server is the way out that already exists; moving a group between threads of one server is left as an open point.
+6. *A thread made late* gets its links as under `group` (2.15 item 3). Once T threads are made, no open makes one, so no hand-over happens after that.
+7. *Form 4* (a thread's lapses) goes only to a thread just made. A thread that is already running has stepped every form 2 and 7 itself: its Node holds the life's lapsed sessions and the waiting ones, for every resource it holds or opens later.
+8. *A lapse* (2.15 item 3, "A session's lapse") now reaches threads that hold several resources. Forms 2 and 7 go to every thread but the sender, the thread of `#sessions`' other group too, because it may hold another resource's group. An attempt on `#sessions` itself is never held: a lapse is fed to every group of every *other* resource. The sender's own thread holds nothing back: the apply and the feed are one step there, as under `one`.
+9. *Own row numbers.* A thread numbers every row it hands the journal, whichever of its groups wrote it. So own row n is the n-th row, in chain order, of all the groups the thread has held in the life. A restore names its group and carries two numbers: the thread's own last row, which says when the journal is far enough, and how many rows the group itself wrote in this life, which says what to read. A replay takes the thread's groups from the opens on its own tape (form 10).
+10. *A take.* The hub lays a resource's two groups' notices side by side by the group each notice names, not by the thread that gave it, since a thread now gives notices of several resources. The order of the other kinds is as in 2.15.
+11. *One group's long work beside another's.* A restore's pieces are stepped one a turn, with the other inputs in between, so a large resource that opens does not stop its thread's other groups. A picture's walk is bounded a step already.
+12. *A step's cost.* A step must not cost more because its thread holds many quiet groups. Node's loops over every group it holds, at the end of each step, go over the groups the step touched. This is measured before and after (section 4).
+13. *A setting of the same binary.* `FERO_BARE_THREADS=shared`, with T in `FERO_BARE_CORES`, beside `one` and `group`. The node record says `threads shared`, and its `group` field says `opened`: the groups are the ones the tape opens. Each open also prints which threads its two groups went to, in `bare`. The same names opened in the same order land on the same threads: the placer reads no clock and no load.
+
+## 3. A resource with more groups than threads
+
+Today every resource has exactly two groups, so with T at least 2 this cannot happen. Moving slots between groups is slice 3's, and with it a resource may have more groups. The rule then:
+
+- *Spread evenly.* With G groups and T threads, each thread holds at most G / T of the resource's groups, rounded up. Two groups of one resource share a thread only once every thread has one.
+- *What is lost: nothing that was there.* A resource can then use every kernel thread there is, and there is one a processor. A thread a group would run G threads on the same processors.
+- *What it needs.* Node would have to hold several groups of one resource under `Group`, each with its own chunk list, and the row number on the line, 2p + g, would become G' p + g with G' fixed at the resource's founding. Both are needed at slice 3 for a third group under either shape, but for the first: only this shape puts two groups of one resource in one Node.
+- *Weighed.* Refusing the open: a limit a user would meet. Making more threads for that resource: that is `group` again, with more busy threads than processors. Neither is taken.
+
+It is not built here, since nothing today can reach it.
+
+## 4. How this page's code is checked
+
+Fixed before any run. These are this branch's own checks; the comparison with `group` has its own rules, written elsewhere, and is not judged here.
+
+*Rows*, each seen red on a wrong build before it is kept:
+
+- S1. The placer: never two groups of a resource on one thread; never more than T threads; the counts by kind differ by at most one between threads when only opens happen; a reopen goes back to its thread; with no limit it gives what `group` gives.
+- S2. Two resources crossed on two threads (each thread holds group 0 of one and group 1 of the other): each opens once, with one kind 10 and both halves.
+- S3. A take over crossed resources: each resource's notices side by side. Red with the parts laid out by thread.
+- S4. A root call's end goes to its own thread after another resource of that thread closed. Red with the call's resource read from the thread.
+- S5. A lapse with `#sessions` crossed with an app's resource: no session's end before the apply, the attempts held on the other `#sessions` thread too, and an attempt on `#sessions` not held. A resource opened later on a running thread knows the life's lapsed sessions with no form 4.
+- S6. A restore on a thread whose other group wrote rows, read from the journal and replayed `same`. Red with own rows counted as the group's.
+- S7. A large restore beside a busy group: the busy group's asks are stepped between its pieces.
+- S8. Every row of 2.15 that `group` passes on real processes, under `shared` too, with T 2 and with T 4.
+
+*A step's cost*: Node on one thread, one busy group and q quiet ones, q from 0 to 255, counted in instructions. The busy group's write must cost at most 1.1 times as much with 63 quiet groups beside it as with 1.
+
+*Under `one` and `group` nothing moves*: their rows, golden files and world lines as before.
