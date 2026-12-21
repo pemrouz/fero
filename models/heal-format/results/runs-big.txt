@@ -1,0 +1,2 @@
+ok two: pass (want pass); 17818631 generated, 3287682 distinct; depth 28; 749 s
+ok deep: pass (want pass); 26274816 generated, 5355100 distinct; depth 35; 830 s

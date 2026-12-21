@@ -1,0 +1,212 @@
+Error: Invariant EndsOnReach is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 0, lin |-> 0, has |-> 0] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 0)
+/\ rec = FALSE
+/\ lrn = {}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
+/\ lst = 99
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {}
+
+State 2: <Recover({1},0) line 149, col 3 to line 166, col 85 of module Recover>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 2, lin |-> 2, has |-> 1],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 0, lin |-> 0, has |-> 0] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 0)
+/\ rec = TRUE
+/\ lrn = {}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lst = 0
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<0>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {1}
+
+State 3: <Elect(2,1) line 183, col 3 to line 193, col 114 of module Recover>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 2, lin |-> 2, has |-> 1],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 0, lin |-> 0, has |-> 0] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 1)
+/\ rec = TRUE
+/\ lrn = {}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lst = 0
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<0>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {1}
+
+State 4: <Grow(4) line 343, col 3 to line 350, col 85 of module Recover>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 2, lin |-> 2, has |-> 1],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 0, lin |-> 0, has |-> 0] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 1)
+/\ rec = TRUE
+/\ lrn = {4}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lst = 0
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<0>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {1}
+
+State 5: <FrameUp(2,4) line 200, col 3 to line 207, col 123 of module Recover>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 2, lin |-> 2, has |-> 1],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 2, lin |-> 2, has |-> 0] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 1)
+/\ rec = TRUE
+/\ lrn = {4}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lst = 0
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<0>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {1}
+
+State 6: <Copy(2,4) line 171, col 3 to line 178, col 105 of module Recover>
+/\ lc = ( {1, 2} :> 0 @@
+  {1, 3} :> 0 @@
+  {1, 4} :> 1 @@
+  {2, 3} :> 1 @@
+  {2, 4} :> 1 @@
+  {3, 4} :> 1 )
+/\ cinc = 0
+/\ crossed = FALSE
+/\ pcmt = 0
+/\ cp = << [inc |-> 2, lin |-> 2, has |-> 1],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 1, lin |-> 1, has |-> 0],
+   [inc |-> 2, lin |-> 2, has |-> 1] >>
+/\ ncut = 0
+/\ win = FALSE
+/\ ldr = (0 :> 0 @@ 1 :> 2 @@ 2 :> 1)
+/\ rec = TRUE
+/\ lrn = {4}
+/\ pre = <<>>
+/\ cmt = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lst = 0
+/\ cchk = <<0, 0, 0, 0>>
+/\ ways = {}
+/\ sent = {}
+/\ up = <<TRUE, TRUE, TRUE, TRUE>>
+/\ cuts = {{1, 2}, {1, 3}}
+/\ acked = <<>>
+/\ ncrash = 0
+/\ llog = (0 :> <<>> @@ 1 :> <<>> @@ 2 :> <<0>>)
+/\ khas = 0
+/\ rinc = 1
+/\ refused = FALSE
+/\ cfg2 = {1}
+

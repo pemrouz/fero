@@ -1,0 +1,90 @@
+Error: Invariant NotOldRefused is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ has = (0 :> <<3, 3, 3>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "rv", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 1)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 3)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1, 1, 2>>, <<1, 1, 2>>, <<1, 1, 2>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 0
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 2: <Crash(3) line 309, col 3 to line 318, col 60 of module Format>
+/\ has = (0 :> <<3, 3, 3>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "rv", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 1)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 3)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1, 1, 2>>, <<1, 1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, FALSE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 3: <Start(3,1) line 217, col 3 to line 224, col 82 of module Format>
+/\ has = (0 :> <<3, 3, 3>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "rv", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 1)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 3)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1, 1, 2>>, <<1, 1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 4: <Write(0) line 261, col 3 to line 267, col 90 of module Format>
+/\ has = (0 :> <<3, 3, 3>>)
+/\ nw = 1
+/\ log = ( 0 :>
+      << [k |-> "set", v |-> 2],
+         [k |-> "rv", v |-> 2],
+         [k |-> "fv", v |-> 2],
+         [k |-> "w", v |-> 0] >> )
+/\ ldr = (0 :> 1)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 3)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1, 1, 2>>, <<1, 1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 5: <Copy(0,3) line 297, col 3 to line 303, col 89 of module Format>
+/\ has = (0 :> <<3, 3, 4>>)
+/\ nw = 1
+/\ log = ( 0 :>
+      << [k |-> "set", v |-> 2],
+         [k |-> "rv", v |-> 2],
+         [k |-> "fv", v |-> 2],
+         [k |-> "w", v |-> 0] >> )
+/\ ldr = (0 :> 1)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 4)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1, 1, 2>>, <<1, 1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+

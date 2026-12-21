@@ -1,0 +1,2617 @@
+{
+ "model": "Recover",
+ "file": "Recover.tla",
+ "inputs": {
+  "files": {
+   "Recover.tla": "6de8214688c4d6ef0413790b8e5e400fca9be67207c0cd5ebde1ff3d7ad3d185"
+  },
+  "cfgs": [
+   [
+    "window.cfg",
+    "3ddd10949ff3140caa8907b9bdcf1ff70a75c9e2a790dd541d8c9c3ae5d3ebfa"
+   ],
+   [
+    "crash.cfg",
+    "035dc2a5e3219c717d2088d7845c38e40656c4770b0f1174978a010787beb186"
+   ],
+   [
+    "down.cfg",
+    "6c1f928bafe1e51f5718465ebd22a040765ee150b6e081bed547a1ed32fc2c10"
+   ]
+  ],
+  "--limit": 600,
+  "--cap": 10.0,
+  "--workers": 1,
+  "JAVA_MEM": "-Xmx2g",
+  "TLA_JAR": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+  "mutants.py": "7eb74af5b9373b7005e45b7ba16a1991570ef48d6606f53351bdd1f69d5c7dc8"
+ },
+ "bounds": [
+  {
+   "name": "window",
+   "cfg": "window.cfg"
+  },
+  {
+   "name": "crash",
+   "cfg": "crash.cfg"
+  },
+  {
+   "name": "down",
+   "cfg": "down.cfg"
+  }
+ ],
+ "settings": {
+  "cap": 10.0,
+  "limit": 600,
+  "workers": 1,
+  "java": "-Xmx2g",
+  "tlc": "2026.12.16.022133"
+ },
+ "notes": [],
+ "original": {
+  "window": {
+   "distinct": 64409,
+   "secs": 28.3,
+   "line": "818906 states generated, 64409 distinct states found, 0 states left on queue."
+  },
+  "crash": {
+   "distinct": 104097,
+   "secs": 41.7,
+   "line": "1340362 states generated, 104097 distinct states found, 0 states left on queue."
+  },
+  "down": {
+   "distinct": 491,
+   "secs": 1.3,
+   "line": "5111 states generated, 491 distinct states found, 0 states left on queue."
+  }
+ },
+ "sites": [
+  {
+   "id": "s01",
+   "kind": "guard",
+   "line": 149,
+   "text": "~rec",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s02",
+   "kind": "guard",
+   "line": 150,
+   "text": "up[Op]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s03",
+   "kind": "guard",
+   "line": 151,
+   "text": "Op \\in keep",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s04",
+   "kind": "guard",
+   "line": 152,
+   "text": "keep \\subseteq {v \\in HM : Inc(v) = 1 /\\ Answers(Op, v)}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s05",
+   "kind": "guard",
+   "line": 153,
+   "text": "k \\in {Hs(v) : v \\in keep}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s06",
+   "kind": "guard",
+   "line": 154,
+   "text": "\\A v \\in HM \\ keep : ~Answers(Op, v)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoDropAnswering",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoDropAnswering",
+      "depth": 3,
+      "line": "Error: Action property NoDropAnswering is violated.",
+      "secs": 1.0,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s07",
+   "kind": "guard",
+   "line": 155,
+   "text": "\\A v \\in keep : Hs(v) <= k",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: KeepsHeld",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "KeepsHeld",
+      "depth": 5,
+      "line": "Error: Invariant KeepsHeld is violated.",
+      "secs": 0.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s08",
+   "kind": "update",
+   "line": 156,
+   "text": "lst' = k",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoLostUnlisted",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoLostUnlisted",
+      "depth": 6,
+      "line": "Error: Invariant NoLostUnlisted is violated.",
+      "secs": 1.4,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s09",
+   "kind": "update",
+   "line": 157,
+   "text": "cfg2' = keep",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoDropAnswering",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoDropAnswering",
+      "depth": 2,
+      "line": "Error: Action property NoDropAnswering is violated.",
+      "secs": 0.6,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s10",
+   "kind": "update",
+   "line": 158,
+   "text": "llog' = [llog EXCEPT ![2] = SubSeq(llog[1], 1, k) \\o <<R>>]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: RaftKept",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RaftKept",
+      "depth": 2,
+      "line": "Error: Invariant RaftKept is violated.",
+      "secs": 0.6,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s11",
+   "kind": "update",
+   "line": 159,
+   "text": "cp' = [v \\in Srv |-> IF v \\in keep THEN [inc |-> 2, lin |-> 2, has |-> k + 1] ELSE cp[v]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 11,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 2.1,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s12",
+   "kind": "update",
+   "line": 160,
+   "text": "cmt' = [cmt EXCEPT ![2] = k + 1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s13",
+   "kind": "update",
+   "line": 161,
+   "text": "ldr' = [ldr EXCEPT ![1] = IF @ \\in keep THEN 0 ELSE @]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s14",
+   "kind": "update",
+   "line": 162,
+   "text": "rec' = TRUE",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s15",
+   "kind": "update",
+   "line": 163,
+   "text": "pre' = llog[1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s16",
+   "kind": "update",
+   "line": 164,
+   "text": "pcmt' = cmt[1]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s17",
+   "kind": "update",
+   "line": 165,
+   "text": "khas' = Max({Hs(v) : v \\in keep})",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s18",
+   "kind": "guard",
+   "line": 171,
+   "text": "ldr[i] # 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s19",
+   "kind": "guard",
+   "line": 172,
+   "text": "f \\in (Cfg(i) \\cup Lrn(i)) \\ {ldr[i]}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s20",
+   "kind": "guard",
+   "line": 173,
+   "text": "Linked(ldr[i], f)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s21",
+   "kind": "guard",
+   "line": 174,
+   "text": "Lin(f) # i \\/ Hs(f) < Len(llog[i])",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s22",
+   "kind": "guard",
+   "line": 175,
+   "text": "Inc(f) = i",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoMix",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoMix",
+      "depth": 4,
+      "line": "Error: Invariant NoMix is violated.",
+      "secs": 0.8,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s23",
+   "kind": "update",
+   "line": 176,
+   "text": "cp' = [cp EXCEPT ![f] = [inc |-> Inc(f), lin |-> i, has |-> Len(llog[i])]]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s24",
+   "kind": "update",
+   "line": 177,
+   "text": "crossed' = (crossed \\/ Inc(f) # i)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s25",
+   "kind": "guard",
+   "line": 183,
+   "text": "ldr[i] = 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s26",
+   "kind": "guard",
+   "line": 184,
+   "text": "c \\in Cfg(i)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s27",
+   "kind": "guard",
+   "line": 185,
+   "text": "up[c]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s28",
+   "kind": "guard",
+   "line": 186,
+   "text": "Inc(c) = i /\\ Lin(c) = i",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s29",
+   "kind": "guard",
+   "line": 187,
+   "text": "Maj(i, Ballot(i, c))",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s30",
+   "kind": "guard",
+   "line": 188,
+   "text": "Maj(i, Same(i, Ballot(i, c)))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoCross",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoCross",
+      "depth": 5,
+      "line": "Error: Invariant NoCross is violated.",
+      "secs": 0.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s31",
+   "kind": "update",
+   "line": 189,
+   "text": "ldr' = [ldr EXCEPT ![i] = c]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s32",
+   "kind": "update",
+   "line": 190,
+   "text": "llog' = [llog EXCEPT ![i] = SubSeq(@, 1, Hs(c))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s33",
+   "kind": "update",
+   "line": 191,
+   "text": "cp' = [v \\in Srv |-> IF Lin(v) = i THEN [cp[v] EXCEPT !.has = Min(@, Hs(c))] ELSE cp[v]]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s34",
+   "kind": "update",
+   "line": 192,
+   "text": "crossed' = (crossed \\/ ~Maj(i, Same(i, Ballot(i, c))))",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s35",
+   "kind": "guard",
+   "line": 200,
+   "text": "ldr[i] # 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s36",
+   "kind": "guard",
+   "line": 201,
+   "text": "f \\in (Cfg(i) \\cup Lrn(i)) \\ {ldr[i]}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s37",
+   "kind": "guard",
+   "line": 202,
+   "text": "Linked(ldr[i], f)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s38",
+   "kind": "guard",
+   "line": 203,
+   "text": "Inc(f) < i",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoGoBack",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoGoBack",
+      "depth": 4,
+      "line": "Error: Action property NoGoBack is violated.",
+      "secs": 0.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s39",
+   "kind": "update",
+   "line": 204,
+   "text": "cp' = [cp EXCEPT ![f] = New(i)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 64409,
+      "line": "818906 states generated, 64409 distinct states found, 0 states left on queue.",
+      "secs": 42.9,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1340362 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 70.6,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.5,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       64409
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       205723,
+       205723
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       104097,
+       104097
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       343873,
+       343873
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "down",
+      "states": [
+       491,
+       491
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       1263,
+       1263
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s40",
+   "kind": "update",
+   "line": 205,
+   "text": "ldr' = Unlead(f)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s41",
+   "kind": "update",
+   "line": 206,
+   "text": "ways' = IF Track /\\ Inc(f) = 1 THEN ways \\cup {\"frame\"} ELSE ways",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s42",
+   "kind": "guard",
+   "line": 212,
+   "text": "\"answer\" \\in Fix",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s43",
+   "kind": "guard",
+   "line": 213,
+   "text": "Inc(a) > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s44",
+   "kind": "guard",
+   "line": 214,
+   "text": "a \\in Cfg(Inc(a))",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s45",
+   "kind": "guard",
+   "line": 215,
+   "text": "b \\in Cfg(Inc(a)) \\ {a}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s46",
+   "kind": "guard",
+   "line": 216,
+   "text": "Linked(a, b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s47",
+   "kind": "guard",
+   "line": 217,
+   "text": "Sends(a)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s48",
+   "kind": "guard",
+   "line": 218,
+   "text": "Inc(b) > Inc(a)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 64409,
+      "line": "818906 states generated, 64409 distinct states found, 0 states left on queue.",
+      "secs": 38.9,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1340362 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 64.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 2.0,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       64409
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       205723,
+       205723
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       104097,
+       104097
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       343873,
+       343873
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "down",
+      "states": [
+       491,
+       491
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       1263,
+       1263
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s49",
+   "kind": "update",
+   "line": 219,
+   "text": "cp' = [cp EXCEPT ![a] = New(Inc(b))]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 64409,
+      "line": "818906 states generated, 64409 distinct states found, 0 states left on queue.",
+      "secs": 35.9,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1340362 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 60.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.4,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       64409
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       205723,
+       205723
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       104097,
+       104097
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       343873,
+       343873
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "down",
+      "states": [
+       491,
+       491
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       1263,
+       1263
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s50",
+   "kind": "update",
+   "line": 220,
+   "text": "ldr' = Unlead(a)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s51",
+   "kind": "update",
+   "line": 221,
+   "text": "ways' = IF Track THEN ways \\cup {\"reply\"} ELSE ways",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s52",
+   "kind": "guard",
+   "line": 230,
+   "text": "Seeks",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s53",
+   "kind": "guard",
+   "line": 231,
+   "text": "m \\in CliSrv",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s54",
+   "kind": "guard",
+   "line": 232,
+   "text": "cchk[m] = 0 \\/ (\"tell\" \\in Fix /\\ cchk[m] < cinc)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 68065,
+      "line": "864139 states generated, 68065 distinct states found, 0 states left on queue.",
+      "secs": 40.3,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1331086 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 65.5,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.7,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       68065
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s55",
+   "kind": "guard",
+   "line": 233,
+   "text": "up[m]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s56",
+   "kind": "guard",
+   "line": 234,
+   "text": "cinc = 0 \\/ cinc = Hinc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: ClientHolds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ClientHolds",
+      "depth": 4,
+      "line": "Error: Invariant ClientHolds is violated.",
+      "secs": 0.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s57",
+   "kind": "update",
+   "line": 235,
+   "text": "cchk' = [cchk EXCEPT ![m] = Hinc(m)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 8,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 1.5,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s58",
+   "kind": "update",
+   "line": 236,
+   "text": "cinc' = Hinc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: ClientHolds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ClientHolds",
+      "depth": 2,
+      "line": "Error: Invariant ClientHolds is violated.",
+      "secs": 0.7,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s59",
+   "kind": "update",
+   "line": 237,
+   "text": "sent' = {s \\in sent : s[2] # m}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: ClientNoOld",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ClientNoOld",
+      "depth": 10,
+      "line": "Error: Action property ClientNoOld is violated.",
+      "secs": 5.5,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s60",
+   "kind": "guard",
+   "line": 244,
+   "text": "Seeks",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s61",
+   "kind": "guard",
+   "line": 245,
+   "text": "m \\in CliSrv",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s62",
+   "kind": "guard",
+   "line": 246,
+   "text": "cchk[m] = 0 \\/ (\"tell\" \\in Fix /\\ cchk[m] < cinc)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 64409,
+      "line": "817388 states generated, 64409 distinct states found, 0 states left on queue.",
+      "secs": 36.2,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1339834 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 60.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.1,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       64409
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       205723,
+       205723
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       104097,
+       104097
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       343873,
+       343873
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "down",
+      "states": [
+       491,
+       491
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       1263,
+       1263
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s63",
+   "kind": "guard",
+   "line": 247,
+   "text": "up[m]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s64",
+   "kind": "guard",
+   "line": 248,
+   "text": "Inc(m) > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s65",
+   "kind": "guard",
+   "line": 249,
+   "text": "cinc > Inc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoGoBack",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoGoBack",
+      "depth": 3,
+      "line": "Error: Action property NoGoBack is violated.",
+      "secs": 0.7,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s66",
+   "kind": "update",
+   "line": 250,
+   "text": "cp' = [cp EXCEPT ![m] = New(cinc)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 64885,
+      "line": "825076 states generated, 64885 distinct states found, 0 states left on queue.",
+      "secs": 41.5,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 104097,
+      "line": "1340362 states generated, 104097 distinct states found, 0 states left on queue.",
+      "secs": 65.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.7,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       64885
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s67",
+   "kind": "update",
+   "line": 251,
+   "text": "ldr' = Unlead(m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s68",
+   "kind": "update",
+   "line": 252,
+   "text": "ways' = IF Track THEN ways \\cup {\"client\"} ELSE ways",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s69",
+   "kind": "guard",
+   "line": 260,
+   "text": "\"tell\" \\in Fix",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s70",
+   "kind": "guard",
+   "line": 261,
+   "text": "Seeks",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s71",
+   "kind": "guard",
+   "line": 262,
+   "text": "m \\in CliSrv",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s72",
+   "kind": "guard",
+   "line": 263,
+   "text": "cchk[m] = 0 \\/ (\"tell\" \\in Fix /\\ cchk[m] < cinc)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 66275,
+      "line": "842725 states generated, 66275 distinct states found, 0 states left on queue.",
+      "secs": 38.7,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 106863,
+      "line": "1377779 states generated, 106863 distinct states found, 0 states left on queue.",
+      "secs": 63.3,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 491,
+      "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+      "secs": 1.2,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       66275
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s73",
+   "kind": "guard",
+   "line": 264,
+   "text": "up[m]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s74",
+   "kind": "guard",
+   "line": 265,
+   "text": "cinc > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s75",
+   "kind": "guard",
+   "line": 266,
+   "text": "cinc < Hinc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: ClientHolds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ClientHolds",
+      "depth": 4,
+      "line": "Error: Invariant ClientHolds is violated.",
+      "secs": 0.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s76",
+   "kind": "update",
+   "line": 267,
+   "text": "cinc' = Hinc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 8,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 2.5,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s77",
+   "kind": "guard",
+   "line": 273,
+   "text": "Linked(a, b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s78",
+   "kind": "guard",
+   "line": 274,
+   "text": "Asks(a, b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s79",
+   "kind": "guard",
+   "line": 275,
+   "text": "Hinc(a) = Hinc(b)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "crash: Rest",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 117834,
+      "line": "1680891 states generated, 117834 distinct states found, 0 states left on queue.",
+      "secs": 63.5,
+      "bound": "window"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 14,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 44.0,
+      "bound": "crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s80",
+   "kind": "update",
+   "line": 276,
+   "text": "lc' = [lc EXCEPT ![{a, b}] = IF @ = 0 THEN Hinc(a) ELSE @]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 17938,
+      "line": "229417 states generated, 17938 distinct states found, 0 states left on queue.",
+      "secs": 11.2,
+      "bound": "window"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 12703,
+      "line": "166675 states generated, 12703 distinct states found, 0 states left on queue.",
+      "secs": 10.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 108,
+      "line": "1022 states generated, 108 distinct states found, 0 states left on queue.",
+      "secs": 0.9,
+      "bound": "down"
+     }
+    ],
+    "check": [
+     {
+      "bound": "window",
+      "states": [
+       64409,
+       17938
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s81",
+   "kind": "guard",
+   "line": 283,
+   "text": "Linked(a, b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s82",
+   "kind": "guard",
+   "line": 284,
+   "text": "Asks(a, b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s83",
+   "kind": "guard",
+   "line": 285,
+   "text": "Inc(b) > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s84",
+   "kind": "guard",
+   "line": 286,
+   "text": "Hinc(a) > Inc(b)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoGoBack",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoGoBack",
+      "depth": 4,
+      "line": "Error: Action property NoGoBack is violated.",
+      "secs": 0.8,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s85",
+   "kind": "update",
+   "line": 287,
+   "text": "cp' = [cp EXCEPT ![b] = New(Hinc(a))]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 9,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 2.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s86",
+   "kind": "update",
+   "line": 288,
+   "text": "ldr' = Unlead(b)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s87",
+   "kind": "update",
+   "line": 289,
+   "text": "ways' = IF Track THEN ways \\cup {IF a = D THEN \"member\" ELSE \"home\"} ELSE ways",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s88",
+   "kind": "guard",
+   "line": 296,
+   "text": "Inc(D) = 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s89",
+   "kind": "guard",
+   "line": 297,
+   "text": "Linked(D, m)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s90",
+   "kind": "guard",
+   "line": 298,
+   "text": "Inc(m) > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s91",
+   "kind": "guard",
+   "line": 299,
+   "text": "Inc(m) >= rinc",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: NoGoBack",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoGoBack",
+      "depth": 4,
+      "line": "Error: Action property NoGoBack is violated.",
+      "secs": 0.6,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s92",
+   "kind": "update",
+   "line": 300,
+   "text": "rinc' = Inc(m)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: Rest",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "Rest",
+      "depth": 10,
+      "line": "Error: Invariant Rest is violated.",
+      "secs": 3.7,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s93",
+   "kind": "update",
+   "line": 301,
+   "text": "ways' = IF Track /\\ Inc(m) > rinc THEN ways \\cup {\"log\"} ELSE ways",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s94",
+   "kind": "guard",
+   "line": 310,
+   "text": "<<w, m, i>> \\in sent",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s95",
+   "kind": "guard",
+   "line": 311,
+   "text": "cchk[m] > 0",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s96",
+   "kind": "guard",
+   "line": 312,
+   "text": "InLog(w, Committed(i))",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s97",
+   "kind": "guard",
+   "line": 313,
+   "text": "cchk[m] >= cinc",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "window: ClientNoOld",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ClientNoOld",
+      "depth": 9,
+      "line": "Error: Action property ClientNoOld is violated.",
+      "secs": 3.9,
+      "bound": "window"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s98",
+   "kind": "update",
+   "line": 314,
+   "text": "acked' = [acked EXCEPT ![w] = IF @ = 0 THEN i ELSE @]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s99",
+   "kind": "update",
+   "line": 315,
+   "text": "sent' = sent \\ {<<w, m, i>>}",
+   "tag": "env",
+   "slice": null
+  }
+ ],
+ "problems": [],
+ "mutants": [
+  {
+   "id": "s06.drop",
+   "site": "s06",
+   "kind": "drop-guard",
+   "line": 154,
+   "change": "",
+   "desc": "drop: \\A v \\in HM \\ keep : ~Answers(Op, v)",
+   "cls": "caught",
+   "by": "window: NoDropAnswering",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoDropAnswering",
+     "depth": 3,
+     "line": "Error: Action property NoDropAnswering is violated.",
+     "secs": 1.0,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s07.drop",
+   "site": "s07",
+   "kind": "drop-guard",
+   "line": 155,
+   "change": "",
+   "desc": "drop: \\A v \\in keep : Hs(v) <= k",
+   "cls": "caught",
+   "by": "window: KeepsHeld",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "KeepsHeld",
+     "depth": 5,
+     "line": "Error: Invariant KeepsHeld is violated.",
+     "secs": 0.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s07.flip1",
+   "site": "s07",
+   "kind": "flip",
+   "line": 155,
+   "change": "<= to <",
+   "desc": "<= to < in: /\\ \\A v \\in keep : Hs(v) <= k",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 1.3,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s08.drop",
+   "site": "s08",
+   "kind": "drop-update",
+   "line": 156,
+   "change": "",
+   "desc": "drop: lst' = k",
+   "cls": "caught",
+   "by": "window: NoLostUnlisted",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoLostUnlisted",
+     "depth": 6,
+     "line": "Error: Invariant NoLostUnlisted is violated.",
+     "secs": 1.4,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s09.drop",
+   "site": "s09",
+   "kind": "drop-update",
+   "line": 157,
+   "change": "",
+   "desc": "drop: cfg2' = keep",
+   "cls": "caught",
+   "by": "window: NoDropAnswering",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoDropAnswering",
+     "depth": 2,
+     "line": "Error: Action property NoDropAnswering is violated.",
+     "secs": 0.6,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s10.drop",
+   "site": "s10",
+   "kind": "drop-update",
+   "line": 158,
+   "change": "",
+   "desc": "drop: llog' = [llog EXCEPT ![2] = SubSeq(llog[1], 1, k) \\o <<R>>]",
+   "cls": "caught",
+   "by": "window: RaftKept",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RaftKept",
+     "depth": 2,
+     "line": "Error: Invariant RaftKept is violated.",
+     "secs": 0.6,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s11.drop",
+   "site": "s11",
+   "kind": "drop-update",
+   "line": 159,
+   "change": "",
+   "desc": "drop: cp' = [v \\in Srv |-> IF v \\in keep THEN [inc |-> 2, lin |-> 2, has |-> k + 1] ELSE cp[v]]",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 11,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 2.1,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s22.drop",
+   "site": "s22",
+   "kind": "drop-guard",
+   "line": 175,
+   "change": "",
+   "desc": "drop: Inc(f) = i",
+   "cls": "caught",
+   "by": "window: NoMix",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoMix",
+     "depth": 4,
+     "line": "Error: Invariant NoMix is violated.",
+     "secs": 0.8,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s30.drop",
+   "site": "s30",
+   "kind": "drop-guard",
+   "line": 188,
+   "change": "",
+   "desc": "drop: Maj(i, Same(i, Ballot(i, c)))",
+   "cls": "caught",
+   "by": "window: NoCross",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoCross",
+     "depth": 5,
+     "line": "Error: Invariant NoCross is violated.",
+     "secs": 0.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s38.drop",
+   "site": "s38",
+   "kind": "drop-guard",
+   "line": 203,
+   "change": "",
+   "desc": "drop: Inc(f) < i",
+   "cls": "caught",
+   "by": "window: NoGoBack",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoGoBack",
+     "depth": 4,
+     "line": "Error: Action property NoGoBack is violated.",
+     "secs": 0.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s38.flip1",
+   "site": "s38",
+   "kind": "flip",
+   "line": 203,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ Inc(f) < i",
+   "cls": "caught",
+   "by": "crash: RaftKept",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 144508,
+     "line": "2161293 states generated, 144508 distinct states found, 0 states left on queue.",
+     "secs": 82.3,
+     "bound": "window"
+    },
+    {
+     "verdict": "caught",
+     "prop": "RaftKept",
+     "depth": 7,
+     "line": "Error: Invariant RaftKept is violated.",
+     "secs": 1.3,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s56.drop",
+   "site": "s56",
+   "kind": "drop-guard",
+   "line": 234,
+   "change": "",
+   "desc": "drop: cinc = 0 \\/ cinc = Hinc(m)",
+   "cls": "caught",
+   "by": "window: ClientHolds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ClientHolds",
+     "depth": 4,
+     "line": "Error: Invariant ClientHolds is violated.",
+     "secs": 0.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s57.drop",
+   "site": "s57",
+   "kind": "drop-update",
+   "line": 235,
+   "change": "",
+   "desc": "drop: cchk' = [cchk EXCEPT ![m] = Hinc(m)]",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 8,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 1.5,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s58.drop",
+   "site": "s58",
+   "kind": "drop-update",
+   "line": 236,
+   "change": "",
+   "desc": "drop: cinc' = Hinc(m)",
+   "cls": "caught",
+   "by": "window: ClientHolds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ClientHolds",
+     "depth": 2,
+     "line": "Error: Invariant ClientHolds is violated.",
+     "secs": 0.7,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s59.drop",
+   "site": "s59",
+   "kind": "drop-update",
+   "line": 237,
+   "change": "",
+   "desc": "drop: sent' = {s \\in sent : s[2] # m}",
+   "cls": "caught",
+   "by": "window: ClientNoOld",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ClientNoOld",
+     "depth": 10,
+     "line": "Error: Action property ClientNoOld is violated.",
+     "secs": 5.5,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s65.drop",
+   "site": "s65",
+   "kind": "drop-guard",
+   "line": 249,
+   "change": "",
+   "desc": "drop: cinc > Inc(m)",
+   "cls": "caught",
+   "by": "window: NoGoBack",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoGoBack",
+     "depth": 3,
+     "line": "Error: Action property NoGoBack is violated.",
+     "secs": 0.7,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s65.flip1",
+   "site": "s65",
+   "kind": "flip",
+   "line": 249,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ cinc > Inc(m)",
+   "cls": "caught",
+   "by": "window: RaftKept",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RaftKept",
+     "depth": 6,
+     "line": "Error: Invariant RaftKept is violated.",
+     "secs": 1.3,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s75.drop",
+   "site": "s75",
+   "kind": "drop-guard",
+   "line": 266,
+   "change": "",
+   "desc": "drop: cinc < Hinc(m)",
+   "cls": "caught",
+   "by": "window: ClientHolds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ClientHolds",
+     "depth": 4,
+     "line": "Error: Invariant ClientHolds is violated.",
+     "secs": 0.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s75.flip1",
+   "site": "s75",
+   "kind": "flip",
+   "line": 266,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ cinc < Hinc(m)",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 64409,
+     "line": "883954 states generated, 64409 distinct states found, 0 states left on queue.",
+     "secs": 38.7,
+     "bound": "window"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 104097,
+     "line": "1439842 states generated, 104097 distinct states found, 0 states left on queue.",
+     "secs": 65.4,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 491,
+     "line": "5111 states generated, 491 distinct states found, 0 states left on queue.",
+     "secs": 1.3,
+     "bound": "down"
+    }
+   ],
+   "check": [
+    {
+     "bound": "window",
+     "states": [
+      64409,
+      64409
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      205723,
+      205723
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      104097,
+      104097
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      343873,
+      343873
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "down",
+     "states": [
+      491,
+      491
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      1263,
+      1263
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s76.drop",
+   "site": "s76",
+   "kind": "drop-update",
+   "line": 267,
+   "change": "",
+   "desc": "drop: cinc' = Hinc(m)",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 8,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 2.5,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s79.drop",
+   "site": "s79",
+   "kind": "drop-guard",
+   "line": 275,
+   "change": "",
+   "desc": "drop: Hinc(a) = Hinc(b)",
+   "cls": "caught",
+   "by": "crash: Rest",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 117834,
+     "line": "1680891 states generated, 117834 distinct states found, 0 states left on queue.",
+     "secs": 63.5,
+     "bound": "window"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 14,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 44.0,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s84.drop",
+   "site": "s84",
+   "kind": "drop-guard",
+   "line": 286,
+   "change": "",
+   "desc": "drop: Hinc(a) > Inc(b)",
+   "cls": "caught",
+   "by": "window: NoGoBack",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoGoBack",
+     "depth": 4,
+     "line": "Error: Action property NoGoBack is violated.",
+     "secs": 0.8,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s84.flip1",
+   "site": "s84",
+   "kind": "flip",
+   "line": 286,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ Hinc(a) > Inc(b)",
+   "cls": "caught",
+   "by": "window: RaftKept",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RaftKept",
+     "depth": 5,
+     "line": "Error: Invariant RaftKept is violated.",
+     "secs": 0.7,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s85.drop",
+   "site": "s85",
+   "kind": "drop-update",
+   "line": 287,
+   "change": "",
+   "desc": "drop: cp' = [cp EXCEPT ![b] = New(Hinc(a))]",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 9,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 2.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s91.drop",
+   "site": "s91",
+   "kind": "drop-guard",
+   "line": 299,
+   "change": "",
+   "desc": "drop: Inc(m) >= rinc",
+   "cls": "caught",
+   "by": "window: NoGoBack",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoGoBack",
+     "depth": 4,
+     "line": "Error: Action property NoGoBack is violated.",
+     "secs": 0.6,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s91.flip1",
+   "site": "s91",
+   "kind": "flip",
+   "line": 299,
+   "change": ">= to >",
+   "desc": ">= to > in: /\\ Inc(m) >= rinc",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 64409,
+     "line": "705396 states generated, 64409 distinct states found, 0 states left on queue.",
+     "secs": 36.1,
+     "bound": "window"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 104097,
+     "line": "1151296 states generated, 104097 distinct states found, 0 states left on queue.",
+     "secs": 61.6,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 491,
+     "line": "4267 states generated, 491 distinct states found, 0 states left on queue.",
+     "secs": 1.3,
+     "bound": "down"
+    }
+   ],
+   "check": [
+    {
+     "bound": "window",
+     "states": [
+      64409,
+      64409
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      205723,
+      205723
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      104097,
+      104097
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      343873,
+      343873
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "down",
+     "states": [
+      491,
+      491
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      1263,
+      1263
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s92.drop",
+   "site": "s92",
+   "kind": "drop-update",
+   "line": 300,
+   "change": "",
+   "desc": "drop: rinc' = Inc(m)",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 3.7,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s97.drop",
+   "site": "s97",
+   "kind": "drop-guard",
+   "line": 313,
+   "change": "",
+   "desc": "drop: cchk[m] >= cinc",
+   "cls": "caught",
+   "by": "window: ClientNoOld",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ClientNoOld",
+     "depth": 9,
+     "line": "Error: Action property ClientNoOld is violated.",
+     "secs": 3.9,
+     "bound": "window"
+    }
+   ]
+  },
+  {
+   "id": "s97.flip1",
+   "site": "s97",
+   "kind": "flip",
+   "line": 313,
+   "change": ">= to >",
+   "desc": ">= to > in: /\\ cchk[m] >= cinc",
+   "cls": "caught",
+   "by": "window: Rest",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "Rest",
+     "depth": 10,
+     "line": "Error: Invariant Rest is violated.",
+     "secs": 6.5,
+     "bound": "window"
+    }
+   ]
+  }
+ ],
+ "score": {
+  "made": 29,
+  "equivalent": 2,
+  "frame_dead": 0,
+  "caught": 27,
+  "of": 27,
+  "pct": 100.0,
+  "classes": {
+   "caught": 27,
+   "ill-formed": 0,
+   "unbounded": 0,
+   "timeout": 0,
+   "tlc-failed": 0,
+   "survived": 0,
+   "equivalent": 2,
+   "frame-dead": 0
+  },
+  "drops": {
+   "made": 22,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 22,
+   "of": 22,
+   "pct": 100.0,
+   "classes": {
+    "caught": 22,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "others": {
+   "made": 7,
+   "equivalent": 2,
+   "frame_dead": 0,
+   "caught": 5,
+   "of": 5,
+   "pct": 100.0,
+   "classes": {
+    "caught": 5,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 2,
+    "frame-dead": 0
+   }
+  },
+  "ok": true,
+  "rules": 22
+ },
+ "line": "ok mutants Recover: rules 22, made 29, equivalent 2, frame-dead 0, caught 27 of 27 (100.0 %), bar 85 %; flips and swaps 5 of 5 (100.0 %)"
+}
