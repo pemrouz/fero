@@ -1,118 +1,114 @@
-// SKETCH, throwaway: the dashboard sketch's client (sketches/dashboard/client.ts) with two
-// mistakes an app makes now and then, so the studio's recording holds refusals: every 40th
-// order also sets a field `note` on its row, which holds a number (refused `bad-shape`), and
-// every 30th `stamp` call passes a value below 0, which the method refuses (`threw`). A
-// field write prints `f <k> <code> <ms>`. Nothing here is a promise or an API.
+// SKETCH, throwaway: one client of the studio's demo app, Bramble. Nothing here is a promise or
+// an API.
 //
-//   node sketches/studio/client.ts [<port base>]
+//   node sketches/studio/client.ts <web-checkout-1|web-checkout-2|staff-tablet|kitchen-screen> [<port base>]
 //
-// What follows is the dashboard sketch's own note:
-
-// The hosting sketch's client cut down: one order every 50 ms to `orders`, and a call to
-// `stamp` every 250 ms on a row of its own. It prints a line for each answer, so the dashboard
-// can show live traffic:
-//   w <k> <code> <ms>        a write answered (`done` or a refusal's code)
-//   c <j> <answer> <ms>      a call answered (its value, or a refusal's code)
-//   total <sum> from <count> orders; made <m>; all to <k>; done <d>; calls <c>
-// `stop` on its input stops writing and settles, as the example's client does.
+// The checkouts place an order about every 380 ms with `place` and most of the time pay for it
+// with `pay`. web-checkout-2 runs a newer build whose guest checkout sends the cart's items as
+// `lines`, which `place` does not read (it throws). Now and then a cart asks for a slot before
+// opening, which `place` refuses on purpose. The staff tablet adds notes, moves pickup slots
+// (also on delivery orders, whose `pickup` is text, which fero refuses as bad-shape) and
+// cancels a few orders. The kitchen screen shows `kitchen` live and marks a ticket ready now and
+// then.
+//
+// It prints one line for each answer, for the studio's capture:
+//   op {"c": client, "kind": "call"|"write", "key", "path", "m", "arg", "ms", "code", "answer", "reason"}
+// `stop` on its input stops it, once every answer is in.
 import readline from 'node:readline'
 import { FeroError, fero } from '../../server/index.ts'
 
-const PROJECT = 'sketch-dashboard'
-const base = Number(process.argv[2] ?? 47401)
+const NAME = process.argv[2] ?? 'web-checkout-1'
+const base = Number(process.argv[3] ?? 47421)
 const HOSTS = [0, 1, 2].map((i) => `127.0.0.1:${base + i}`)
-const PACE_MS = 50
-const CALL_MS = 250
-const amount = (k: number): number => 1 + (k % 9)
+
+let seed = [...NAME].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0
+const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 }
+const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)] as T
+
+const CUSTOMERS = ['Maya Okafor', 'Tom Becker', 'Aisha Rahman', 'Leo Marchetti', 'Priya Nair', 'Sam Whitfield', 'Ines Duarte', 'Kenji Watanabe', 'Grace Mensah', 'Olu Adeyemi', 'Hannah Kowalski', 'Ravi Patel', 'Chloe Martin', 'Diego Alvarez', 'Fatima Zahra', 'Ben Carter', 'Mei Lin', 'Nora Lindqvist', 'Yusuf Demir', 'Ella Fitzgerald', 'Arjun Mehta', 'Lucy Hart', 'Omar Haddad', 'Zoe Brennan', 'Felix Wagner']
+const SKUS = ['sourdough', 'croissant', 'cinnamon-bun', 'oat-flat-white', 'baguette', 'rye-loaf']
+const SLOTS = ['07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00']
+const NOTES = ['no bag please', 'birthday, a candle please', 'call on arrival', 'gluten-free box if possible', 'will be 5 minutes late']
+const REASONS = ['customer called to cancel', 'out of rye today', 'duplicate order']
 
 let link: Awaited<ReturnType<typeof fero.connect>> | undefined
-process.on('SIGINT', () => {
-  link?.close()
-  process.exit(0)
-})
-// Keeps the process alive while no server is up yet (the hosting sketch's finding 5).
+process.on('SIGINT', () => { link?.close(); process.exit(0) })
 const keep = setInterval(() => {}, 1000)
-link = await fero.connect(PROJECT)
+link = await fero.connect('bramble')
 const orders = await fero('orders', { hosts: HOSTS })
-const ordersAt = orders.data as unknown as Record<string, { stamp(v: number): PromiseLike<unknown> }>
-const totals = await fero('totals', { hosts: HOSTS })
+const kitchen = await fero('kitchen', { hosts: HOSTS })
 clearInterval(keep)
+type Methods = { place(c: unknown): PromiseLike<unknown>, pay(p: unknown): PromiseLike<unknown>, cancel(w: unknown): PromiseLike<unknown> }
+const at = orders.data as unknown as Record<string, Methods>
 console.log('opened')
 
-let rows: Record<string, unknown> = {}
-interface Live { connect(fn: (value: Record<string, unknown>) => void): unknown }
-;(totals.data as Live).connect((value) => { rows = value })
-
-const answers = new Map<number, string>()
-const calls = new Map<number, string>()
-let made = 0
-let called = 0
-let noted = 0
-const notes = new Map<number, string>()
-const code = (e: unknown): string => (e instanceof FeroError ? e.code : String(e).replace(/\s+/g, '_'))
-const writing = setInterval(() => {
-  const k = ++made
-  const t = performance.now()
-  orders.set([`order-${k}`], amount(k)).then(
-    () => { answers.set(k, 'done'); console.log(`w ${k} done ${Math.round(performance.now() - t)}`) },
-    (e: unknown) => { answers.set(k, code(e)); console.log(`w ${k} ${code(e)} ${Math.round(performance.now() - t)}`) },
+let open = 0
+let stopping = false
+const report = (o: Record<string, unknown>, t: number, p: PromiseLike<unknown>, then?: (v: unknown) => void): void => {
+  open++
+  p.then(
+    (v) => { open--; console.log(`op ${JSON.stringify({ c: NAME, ...o, ms: Math.round(performance.now() - t), code: 'done', answer: v ?? null })}`); then?.(v) },
+    (e: unknown) => {
+      open--
+      const f = e instanceof FeroError ? e : null
+      console.log(`op ${JSON.stringify({ c: NAME, ...o, ms: Math.round(performance.now() - t), code: f?.code ?? 'error', reason: f?.reason ?? null, detail: f?.detail ?? String(e) })}`)
+    },
   )
-  if (k % 40 === 0) {
-    noted++
-    const tf = performance.now()
-    orders.set([`order-${k}`, 'note'], 'gift').then(
-      () => { notes.set(k, 'done'); console.log(`f ${k} done ${Math.round(performance.now() - tf)}`) },
-      (e: unknown) => { notes.set(k, code(e)); console.log(`f ${k} ${code(e)} ${Math.round(performance.now() - tf)}`) },
-    )
-  }
-}, PACE_MS)
-const calling = setInterval(() => {
-  const j = ++called
-  const t = performance.now()
-  const target = ordersAt[`call-${j}`] as { stamp(v: number): PromiseLike<unknown> }
-  target.stamp(j % 30 === 0 ? -j : j).then(
-    (v) => { calls.set(j, String(v)); console.log(`c ${j} ${String(v)} ${Math.round(performance.now() - t)}`) },
-    (e: unknown) => { calls.set(j, code(e)); console.log(`c ${j} ${code(e)} ${Math.round(performance.now() - t)}`) },
-  )
-}, CALL_MS)
-
-const total = (): { sum: number, count: number } => {
-  let sum = 0, count = 0
-  for (const [k, v] of Object.entries(rows)) {
-    if (!k.startsWith('o:')) continue
-    sum += Number(v)
-    count++
-  }
-  return { sum, count }
 }
-let allTo = 0
-let said = ''
-setInterval(() => {
-  while (allTo < made) {
-    const next = allTo + 1
-    const answer = answers.get(next)
-    if (rows[`o:order-${next}`] === undefined && (answer === undefined || answer === 'done')) break
-    allTo = next
-  }
-  const t = total()
-  let done = 0
-  for (const a of answers.values()) if (a === 'done') done++
-  const line = `total ${t.sum} from ${t.count} orders; made ${made}; all to ${allTo}; done ${done}; calls ${called}`
-  if (line !== said) {
-    said = line
-    console.log(line)
-  }
-}, 250)
+const call = (key: string, m: keyof Methods, arg: unknown, then?: (v: unknown) => void): void => {
+  const t = performance.now()
+  report({ kind: 'call', key, m, arg }, t, (at[key] as Methods)[m](arg), then)
+}
+const write = (key: string, path: string[], value: unknown, to = orders): void => {
+  const t = performance.now()
+  report({ kind: 'write', ...(to === orders ? {} : { resource: 'kitchen' }), key, path, value }, t, to.set([key, ...path], value))
+}
+interface Live { connect(fn: (value: Record<string, unknown>) => void): unknown }
 
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  if (line.trim() !== 'stop') return
-  clearInterval(writing)
-  clearInterval(calling)
-  const settle = setInterval(() => {
-    if (answers.size < made || calls.size < called || notes.size < noted) return
-    for (const [k, a] of answers) if (a === 'done' && rows[`o:order-${k}`] === undefined) return
-    clearInterval(settle)
-    const t = total()
-    console.log(`settled: made ${made}, total ${t.sum} from ${t.count} orders`)
-  }, 100)
+let timer: ReturnType<typeof setInterval>
+if (NAME.startsWith('web-checkout')) {
+  const me = Number(NAME.at(-1))
+  let k = 0
+  timer = setInterval(() => {
+    const key = `ord-${1000 + 2 * ++k + me}`
+    const n = 1 + Math.floor(rnd() * 3)
+    const big = rnd() < 0.02
+    const items = Array.from(new Set(Array.from({ length: n }, () => pick(SKUS)))).map((sku) => ({ sku, qty: big ? 24 : 1 + Math.floor(rnd() * 3) }))
+    const guest = me === 2 && rnd() < 0.09
+    const customer = guest ? 'Guest' : pick(CUSTOMERS)
+    const pickup = rnd() < 0.2 ? 'delivery' : { slot: rnd() < 0.03 ? '07:00' : pick(SLOTS), name: customer.split(' ')[0] }
+    const cart = guest ? { customer, lines: items, pickup } : { customer, items, pickup }
+    call(key, 'place', cart, (v) => {
+      if (rnd() < 0.88) setTimeout(() => call(key, 'pay', { card: `•• ${4000 + Math.floor(rnd() * 5999)}`, amount: (v as { total: number }).total }), 120 + Math.floor(rnd() * 400))
+    })
+  }, 380)
+} else if (NAME === 'kitchen-screen') {
+  let tickets: Record<string, { status?: string }> = {}
+  ;(kitchen.data as unknown as Live).connect((v) => { tickets = v as typeof tickets })
+  timer = setInterval(() => {
+    const todo = Object.keys(tickets).filter((k) => tickets[k]?.status === 'to make')
+    if (todo.length > 3) write(todo[0] as string, ['status'], 'ready', kitchen)
+  }, 1500)
+} else {
+  const seen: string[] = []
+  ;(orders.data as unknown as Live).connect((v) => { seen.length = 0; seen.push(...Object.keys(v)) })
+  timer = setInterval(() => {
+    if (seen.length < 5) return
+    const key = pick(seen.slice(-30))
+    const r = rnd()
+    if (r < 0.4) write(key, ['note'], pick(NOTES))
+    else if (r < 0.88) write(key, ['pickup', 'slot'], pick(SLOTS.slice(3)))
+    else call(key, 'cancel', { reason: pick(REASONS) })
+  }, 900)
+}
+
+readline.createInterface({ input: process.stdin }).on('line', (l) => {
+  if (l.trim() !== 'stop' || stopping) return
+  stopping = true
+  clearInterval(timer)
+  const wait = setInterval(() => {
+    if (open > 0) return
+    clearInterval(wait)
+    console.log('settled')
+  }, 50)
 })
