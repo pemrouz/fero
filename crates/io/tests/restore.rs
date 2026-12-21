@@ -23,7 +23,7 @@ use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello, Role};
 use wire::raft::{self as rv, AppendHead, Head, Kind, Vote};
-use wire::tape::{Group, Header};
+use wire::tape::{Group, Hand, Header};
 
 /// Dials small enough that a few dozen of Node's rows cross segment ends
 /// and fill several pieces: segments of 1 KiB, a margin of 384 bytes,
@@ -657,4 +657,271 @@ fn a_resource_s_two_restores_read_the_journal_once() {
     let apart = reader.passed() - one;
     assert!(apart > one, "apart {apart} against one pass {one}");
     j.stop();
+}
+
+// Row 13 with Node (spec/SHELL.md 2.15, as built at HT2).
+
+/// The journal and the marks it gave, a thread each, shared by the
+/// threads' Nodes.
+struct Shared {
+    journal: Journal,
+    marks: std::collections::BTreeMap<u64, ::io::journal::Mark>,
+}
+
+impl Shared {
+    /// Waits for thread `thread`'s mark at its own row `own` or past it;
+    /// the stream's mark then.
+    fn wait(&mut self, thread: u64, own: u64) -> u64 {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while self.marks.get(&thread).is_none_or(|m| m.own < own) {
+            assert!(std::time::Instant::now() < end, "no mark of thread {thread} reached its row {own}");
+            match self.journal.said() {
+                Some(::io::journal::Said::Mark(m)) => {
+                    assert!(self.marks.get(&m.thread).is_none_or(|o| o.own < m.own), "marks rise: {m:?}");
+                    self.marks.insert(m.thread, m);
+                }
+                Some(::io::journal::Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
+                None => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+        self.marks.values().map(|m| m.chain).max().unwrap_or(0)
+    }
+}
+
+/// A kernel thread's Node under `group`, over the shared journal.
+struct GRun {
+    thread: u64,
+    node: Node,
+    tape: Tape,
+    out: NodeOut,
+    mark: u64,
+    handed: Vec<Row>,
+    restores: Vec<Restore>,
+}
+
+/// The options of thread `thread`'s Node, in a life whose journal held
+/// rows at boot.
+fn group_opts(thread: u64) -> NodeOpts<'static> {
+    NodeOpts {
+        project: "shop",
+        member: ME,
+        seed: [7; 16],
+        index_key: kernel::index::Key::FIXED,
+        members: &MEMBERS,
+        dials: kernel::flow::Dials::default(),
+        fresh_ms: 20,
+        session_ms: 1_500,
+        election_ms: 10,
+        consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain: 1, held: true, ..Dials::default() }),
+        threads: kernel::Threads::Group { thread },
+    }
+}
+
+impl GRun {
+    /// Thread `thread`, holding group `g` of `NAME` as resource 1.
+    fn new(s: &mut Shared, thread: u64, g: u16) -> GRun {
+        let mut r = GRun {
+            thread,
+            node: Node::new(&group_opts(thread)),
+            tape: Tape::new(&Header { epoch: 2, member: ME }, 1),
+            out: NodeOut::default(),
+            mark: 0,
+            handed: Vec::new(),
+            restores: Vec::new(),
+        };
+        r.step(s, NodeIn::Hand(Hand::Open { resource: 1, group: g, name: NAME, options: &[8, 0] }));
+        for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
+            let h = hello(member);
+            r.step(s, NodeIn::LinkUp { link, hello: &h });
+        }
+        r
+    }
+
+    /// One input; its rows to the journal as this thread's, and each mark
+    /// a flush needs back as `Durable`, by its own number.
+    fn step(&mut self, s: &mut Shared, i: NodeIn<'_>) {
+        self.node.step(i, &mut self.tape, &mut self.out);
+        loop {
+            self.restores.extend(self.out.restores.iter().cloned());
+            let rows = std::mem::take(&mut self.out.rows);
+            let Some(last) = rows.last().map(|r| r.chain) else { return };
+            let flush = self.out.flush;
+            self.handed.extend(rows.iter().cloned());
+            s.journal.send(Buffer { thread: self.thread, rows, flush }).unwrap();
+            if !flush {
+                return;
+            }
+            s.wait(self.thread, last);
+            self.mark = s.marks[&self.thread].own;
+            self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
+        }
+    }
+
+    /// The stream's mark once this thread's own mark reaches `own`.
+    fn marked(&mut self, s: &mut Shared, own: u64) -> u64 {
+        if self.mark < own {
+            s.journal.send(Buffer { thread: self.thread, rows: Vec::new(), flush: true }).unwrap();
+            s.wait(self.thread, own);
+            self.mark = s.marks[&self.thread].own;
+            self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
+        }
+        s.marks.values().map(|m| m.chain).max().unwrap_or(0)
+    }
+}
+
+/// An `APPEND` of group `g` from `PEER` in term 1: `entries` after `prev`,
+/// each a batch or Raft's own empty entry.
+fn append_of(g: u16, prev: u64, commit: u64, entries: &[Option<&[u8]>]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let a = AppendHead {
+        head: Head { group: Group { resource: id(), group: g }, from: PEER_ID, to: ME_ID, term: 1 },
+        prev_term: u64::from(prev > 0),
+        prev_index: prev,
+        commit,
+        kind: Kind::Entries,
+        context: None,
+    };
+    let at = rv::begin_append(&mut m, &a, u64::try_from(entries.len()).unwrap());
+    for e in entries {
+        rv::put_entry(&mut m, 1, *e);
+    }
+    rv::end_append(&mut m, at, &a).unwrap();
+    m
+}
+
+/// Row 13 with Node, and its replay (spec/SHELL.md 2.15, as built at HT2,
+/// picks 1 to 8): two kernel threads hold a resource's two groups, each
+/// its own Node under `group` over one journal, after a life whose rows are
+/// another resource's. Each follows `PEER` from frames it takes in part,
+/// some of their entries with batches; its rows numbered from 1 by itself,
+/// its marks its own. Closed and opened again, each asks a restore by its
+/// own last row and its group, both read in one pass, and each copy comes
+/// back as it was. Each thread's tape then replays `same` on the next
+/// life's view of the journal through the map, pointer forms and pieces
+/// and all. Red with own numbers read as chain numbers, with the map left
+/// out, and with kind 25's other batches left out.
+#[test]
+fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
+    let mut m = Machine::new();
+    let before = a_life_before(&mut m);
+    let (_d, o) = m.life().unwrap();
+    let b = booted(&o).unwrap();
+    let next = b.start.next;
+    assert_eq!(next, before.last().unwrap().chain + 1);
+    let Opened { life, retired } = o;
+    let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
+    let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
+    let mut s = Shared { journal: j, marks: std::collections::BTreeMap::new() };
+    let mut ts = [GRun::new(&mut s, 1, 0), GRun::new(&mut s, 2, 1)];
+
+    // PEER's vote in term 1, a group each.
+    for (t, g) in ts.iter_mut().zip([0u16, 1]) {
+        let mut v = Vec::new();
+        let head = Head { group: Group { resource: id(), group: g }, from: PEER_ID, to: ME_ID, term: 1 };
+        rv::put_vote(&mut v, &Vote { head, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
+        t.step(&mut s, NodeIn::Frame { link: TO_PEER, bytes: &framed(&v) });
+    }
+    // Frames of both groups' APPENDs, each thread taking its own: empty
+    // entries committed, then batches past the commit, whose rows the
+    // pointer form names.
+    let batches: Vec<Vec<u8>> = (0..4u8)
+        .map(|k| {
+            // A batch of no records, which a follower's strict read takes.
+            let mut b = Vec::new();
+            wire::batch::begin(&mut b);
+            let head =
+                wire::batch::Head { resource: id(), group: u16::from(k % 2), term: 1, base: 1, time: 1 + u64::from(k) };
+            wire::batch::seal(&mut b, &head, 0).unwrap();
+            b
+        })
+        .collect();
+    let mut prev = [0u64; 2];
+    for round in 0..6u64 {
+        let mut msgs = Vec::new();
+        for g in 0..2usize {
+            let entries: Vec<Option<&[u8]>> = if round < 4 {
+                vec![None; 1 + g]
+            } else {
+                vec![Some(batches[usize::try_from(round - 4).unwrap() * 2 + g].as_slice())]
+            };
+            let commit = if round < 4 { prev[g] } else { 4 * (1 + u64::try_from(g).unwrap()) };
+            msgs.extend(append_of(u16::try_from(g).unwrap(), prev[g], commit.min(prev[g]), &entries));
+            prev[g] += u64::try_from(entries.len()).unwrap();
+        }
+        let f = framed(&msgs);
+        for (t, place) in ts.iter_mut().zip([0u64, 1]) {
+            let mut list = Vec::new();
+            wire::tape::put_rising(&mut list, &[place]);
+            t.step(&mut s, NodeIn::Part { link: TO_PEER, list: &list, bytes: &f });
+        }
+    }
+    let pointed = |t: &GRun| {
+        wire::tape::read(&t.tape.buf)
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, wire::tape::Event::PartPointed { .. }))
+            .count()
+    };
+    assert!(ts.iter().all(|t| pointed(t) == 2), "each thread's two frames with a batch in their pointer form");
+    for t in &ts {
+        assert!((1..).zip(&t.handed).all(|(own, row)| row.chain == own), "a thread numbers its rows from 1");
+    }
+    // A copy as a restore brings it back: its last entry, term, commit and
+    // applied index, the entries past the applied one held.
+    let copy = |t: &GRun, resource: u64, g: u16| {
+        let (first, last) = t.node.kept(resource, g).unwrap();
+        let c = t.node.copy(resource, g).unwrap();
+        (first.max(c.applied + 1), last, c.term, c.commit, c.applied)
+    };
+    let kept: Vec<_> = ts.iter().zip([0u16, 1]).map(|(t, g)| copy(t, 1, g)).collect();
+    assert_eq!(kept.iter().map(|k| (k.1, k.4)).collect::<Vec<_>>(), [(6, 4), (10, 8)], "entries past the commit");
+
+    // Closed and opened again: two restores, read in one pass.
+    let mut asks = Vec::new();
+    for (t, g) in ts.iter_mut().zip([0u16, 1]) {
+        let last = t.handed.last().unwrap().chain;
+        t.step(&mut s, NodeIn::Hand(Hand::Close { resource: 1 }));
+        t.step(&mut s, NodeIn::Hand(Hand::Open { resource: 2, group: g, name: NAME, options: &[8, 0] }));
+        let r = Restore { resource: id(), last, group: Some(g) };
+        assert_eq!(t.restores, core::slice::from_ref(&r), "by its own last row and its group");
+        let chain = t.marked(&mut s, last);
+        asks.push((r, chain));
+    }
+    let answers = reader.restores(&asks);
+    for ((t, g), pieces) in ts.iter_mut().zip([0u16, 1]).zip(answers) {
+        for p in pieces.unwrap() {
+            assert!(p.rows.iter().all(|row| row.group == Group { resource: id(), group: g }), "its group's rows alone");
+            t.step(&mut s, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+        }
+    }
+    let again: Vec<_> = ts.iter().zip([0u16, 1]).map(|(t, g)| copy(t, 2, g)).collect();
+    assert_eq!(again, kept, "each copy comes back as it was");
+    s.journal.stop();
+
+    // The next life's view of the journal, whole rows by chain number.
+    let (_d2, o2) = m.life().unwrap();
+    let rows = rows_of(&booted(&o2).unwrap());
+    assert_eq!(rows.len(), usize::try_from(next - 1).unwrap() + ts[0].handed.len() + ts[1].handed.len());
+    let mut offsets = ::io::journal::Offsets::default();
+    let raw: Vec<Vec<u8>> = rows
+        .iter()
+        .map(|row| {
+            let mut out = Vec::new();
+            ::io::journal::put(&mut out, row, &mut offsets);
+            out
+        })
+        .collect();
+    let view: Vec<&[u8]> = raw.iter().map(Vec::as_slice).collect();
+    for (t, g) in ts.iter().zip([0u16, 1]) {
+        let made = sim::replay::Made {
+            opts: group_opts(t.thread),
+            every: 1,
+            plant: None,
+            own: sim::replay::Own::Group { group: Group { resource: id(), group: g }, first: next },
+        };
+        let mut at = [0; 4];
+        let n = sim::replay::replay_made(&made, 2, &t.tape.buf, &view, &mut at)
+            .unwrap_or_else(|e| panic!("thread {}'s replay: {e}", t.thread));
+        assert!(n > 20, "thread {}: {n} inputs", t.thread);
+    }
 }
