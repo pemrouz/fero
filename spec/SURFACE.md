@@ -278,7 +278,7 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 
 ## 6. Order of work
 
-**When code may start.** Pages, bytes on paper and the hold's model may start now. Code waits for the laptop's reading of PERF-08 and PERF-09's per-process half (BUILD 3.4). Then, by the owner's answer (V5-66, 7.3 item 1), the steps that need only slice 1 (1.3) run beside slice 2, those that touch the kernel least first: AD, AV, A1, A5 and A12, then A2. A step that needs slice 2, slice 3 or one of `data` 5's items still waits for it.
+**When code may start.** Pages, bytes on paper and the hold's model may start now. Code waits for the laptop's reading of PERF-08 and PERF-09's per-process half (BUILD 3.4). *Since V5-67 (2026-12-21):* PERF-09 missed there, from one kernel thread doing every group's work, so a kernel thread for each group, with its own tape, is built first as a step of its own and PERF-09 is read again; this page's picks that touch a thread or a tape (a call's nested calls and a watch of a whole resource across groups, the hold's trip to the main thread, credits in `flow`, `f.cluster`, the debugger's tapes of a life) are checked against the shell page's design of it before its code. Then, by the owner's answer (V5-66, 7.3 item 1), the steps that need only slice 1 (1.3) run beside slice 2, those that touch the kernel least first: AD, AV, A1, A5 and A12, then A2. A step that needs slice 2, slice 3 or one of `data` 5's items still waits for it.
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
