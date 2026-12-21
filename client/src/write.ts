@@ -230,15 +230,28 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /**
- * A version guard from `opts.if` (2.11: `version` only), or a FeroError: `bad-arg` for an `if`
- * that is not `{ version }`; `bad-position` for a version that is not one version's one text,
+ * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5), or a FeroError. `{ version }` on any
+ * lens; on a row's lens `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, which the
+ * leader judges on the row's presence at the log end (`judged-writes.1`). `bad-arg` for any other
+ * `if`, and for `absent` or `present` on a field's lens (`field`), where they would test the field
+ * (`field-guards.1`), not built; `bad-position` for a version that is not one version's one text,
  * read strictly (SHAPES 3.2; a number, the old form, included).
  */
-export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
+export const guardOf = (resource: string, cond: unknown, field: boolean): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
-  if (!(keys.length === 1 && keys[0] === 'version')) {
-    return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }: the other conditions are not built yet.' })
+  const one = keys.length === 1 ? keys[0] : undefined
+  if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) {
+    if (field) {
+      return refused('bad-arg', resource, { detail: `if: { ${one}: true } on a field`, hint: `Use if: { ${one}: true } on the row, or if: { version } here: on a field it is not built yet.` })
+    }
+    return { kind: one }
+  }
+  if (one !== 'version') {
+    return refused('bad-arg', resource, {
+      detail: 'an if that is not { version }, { absent: true } or { present: true }',
+      hint: 'Use if: { version }, if: { absent: true } or if: { present: true }: the other conditions are not built yet.',
+    })
   }
   const v = (cond as { version: unknown }).version
   try {

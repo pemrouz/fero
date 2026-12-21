@@ -274,6 +274,30 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
+test('S1: a handler\'s write takes if: { absent: true } and { present: true } on a row, as guard kinds 3 and 4 in its hand-in, and refuses them bad-arg on a field (spec/SURFACE.md 5.5 pick 5)', async () => {
+  await withMain(async (line, m) => {
+    const got: string[] = []
+    await open(line, m, {
+      guards(_v: unknown, ctx: Ctx) {
+        type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, remove(o?: unknown): PromiseLike<Ack> }
+        const root = ctx.data as Record<string, W & Record<string, W>>
+        const row = root[P0] as W & Record<string, W>
+        void row.set(1, { if: { absent: true } })
+        void row.remove({ if: { present: true } })
+        const refusedHere = [row.n!.set(1, { if: { absent: true } }), row.n!.remove({ if: { present: true } }), row.set(1, { if: { absent: false } })]
+        return Promise.all(refusedHere.map((r) => outcome(r).then((x) => { got.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
+      },
+    })
+    await call(line, m, 3, 'guards', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused']], [[1, [P0], [], 1], [2, [P0], [], undefined]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]), [['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
+    assert.match(got[0] as string, /on a field it is not built yet/)
+    assert.match(got[1] as string, /on a field it is not built yet/)
+  })
+})
+
 test('a method the table does not hold, or a resource opened with none, ends the call no-such-method', async () => {
   await withMain(async (line, m) => {
     await open(line, m, { a() { return 1 } })

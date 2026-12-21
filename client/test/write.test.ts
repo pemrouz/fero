@@ -378,6 +378,72 @@ test('a version guard that is not one version\'s one text is refused bad-positio
   assert.equal(s.kind('write').length, n)
 })
 
+test('C5: a row\'s if: { absent: true } goes out as guard kind 3, and present as kind 4; on a field each is bad-arg at issue and nothing goes (spec/SURFACE.md 5.5 pick 5)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  await f.set([k], 1, { if: { absent: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'absent' })
+  await f.set([k], 2, { if: { present: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'present' })
+  await f.remove([k], { if: { present: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'present' }])
+  await f.remove([k], { if: { absent: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'absent' }])
+  const n = s.kind('write').length
+  for (const one of ['absent', 'present']) {
+    const e = await fails(f.set([k, 'n'], 1, { if: { [one]: true } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'], one)
+    assert.match(e.hint, /on a field it is not built yet/)
+    assert.match(e.hint, new RegExp(`if: \\{ ${one}: true \\} on the row`))
+    const r = await fails(f.remove([k, 'n'], { if: { [one]: true } }))
+    assert.equal(r.code, 'bad-arg', `a field remove, ${one}`)
+  }
+  for (const cond of [{ absent: false }, { present: false }, { absent: 1 }, { absent: 'true' }, { absent: true, version: versionText(0, 1) },
+    { absent: true, present: true }, { equals: 1 }, { lock: 'x' }, { expired: true }, {}, null, 5]) {
+    const e = await fails(f.set([k], 1, { if: cond }))
+    assert.equal(e.code, 'bad-arg', JSON.stringify(cond))
+    assert.match(e.hint, /if: \{ absent: true \}/, 'the hint names the conditions built')
+  }
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+})
+
+test('C5: the wire\'s guard kinds are 3 for absent and 4 for present (SHAPES 7.5 field 15)', () => {
+  const k = keyIn(0)
+  const tail = (kind: 'none' | 'absent' | 'present'): number[] => {
+    const b = encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value: 1 }, guard: { kind }, marked: false } }).bytes
+    return [...b]
+  }
+  const none = tail('none')
+  const at = (kind: 'absent' | 'present'): number => {
+    const b = tail(kind)
+    let i = 0
+    while (i < none.length && b[i] === none[i]) i++
+    return b[i] as number
+  }
+  assert.equal(at('absent'), 3)
+  assert.equal(at('present'), 4)
+})
+
+test('C5: a refused absent or present rejects conflict, its current the row\'s version as text', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  const h = f.set([k], 1, { if: { absent: true } })
+  await settle()
+  s.reply(s.last(), { code: 50, current: { epoch: 2, seq: 9 } })
+  s.flush()
+  const e = await fails(h)
+  assert.deepEqual([e.code, e.current], ['conflict', versionText(2, 9)])
+  const g = f.set([k], 1, { if: { present: true } })
+  await settle()
+  s.reply(s.last(), { code: 50, current: { epoch: 0, seq: 0 } })
+  s.flush()
+  const e2 = await fails(g)
+  assert.deepEqual([e2.code, e2.current], ['conflict', versionText(0, 0)], 'a row never written: (0, 0)')
+})
+
 test('a write resolves at its answer, once committed, with its version (subscribe.24, .26)', async () => {
   const s = new Script()
   const f = await opened(s)

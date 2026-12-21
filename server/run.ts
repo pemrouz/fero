@@ -29,7 +29,7 @@
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, type Tally, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { Ack, Handle, type Tally, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
@@ -236,7 +236,7 @@ export class Run {
     const o = optsOf(name, opts)
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    const guard = guardOf(name, o.cond)
+    const guard = guardOf(name, o.cond, steps.length > depthOf(name))
     if (guard instanceof FeroError) return guard
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
       return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
