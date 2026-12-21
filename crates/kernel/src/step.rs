@@ -213,7 +213,15 @@ impl Group {
 
     /// The rows of one partition, at the log end or (`taken`) as of the last take: the slot's last
     /// change first, then for each row 1, its key, version and value; 0 ends it.
-    pub(crate) fn put_part(&mut self, c: &Chunks, part: &[u8], slot: u16, taken: bool, held: &dyn Held, out: &mut Vec<u8>) {
+    pub(crate) fn put_part(
+        &mut self,
+        c: &Chunks,
+        part: &[u8],
+        slot: u16,
+        taken: bool,
+        held: &dyn Held,
+        out: &mut Vec<u8>,
+    ) {
         let first = out.len();
         let mut newer = false;
         let keys: Vec<Vec<u8>> = self.sketch.parts.get(part).map(|s| s.iter().cloned().collect()).unwrap_or_default();
@@ -344,7 +352,15 @@ impl Group {
 
     /// One step (`alone`, form A) or one batch (form B), all or none.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn step_in(&mut self, c: &mut Chunks, checks: &[u8], hand: &[u8], at: Option<(u64, u64)>, held: &dyn Held, fx: &mut Effects) {
+    pub(crate) fn step_in(
+        &mut self,
+        c: &mut Chunks,
+        checks: &[u8],
+        hand: &[u8],
+        at: Option<(u64, u64)>,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
         let alone = at.is_some();
         self.sketch.hold = None;
         self.sketch.turn(at.map_or(0, |a| a.0));

@@ -226,7 +226,10 @@ impl Group {
             // one that could never fit is told here.
             let fit = self.fit(most(ask));
             // The sketch: a slot held for one step takes no one else's write meanwhile.
-            if !own && self.sketch.hold.is_some() && key_of(ask).and_then(|k| wire::Reader::new(k).steps().ok()?.slot(4095)) == self.sketch.hold {
+            if !own
+                && self.sketch.hold.is_some()
+                && key_of(ask).and_then(|k| wire::Reader::new(k).steps().ok()?.slot(4095)) == self.sketch.hold
+            {
                 fx.answers.push(answer(ask, RETRY, None, None, false));
                 judged(fx, Verdict::Retry, None, 0);
                 k += 1;
@@ -880,7 +883,10 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// writers set bit 6 from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Equals(_) | Guard::Absent | Guard::Present) {
+    if p.count != 1
+        || check_mark(p.stream, w.marked).is_err()
+        || !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Equals(_) | Guard::Absent | Guard::Present)
+    {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {

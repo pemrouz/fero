@@ -221,7 +221,8 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, sketch, .. } = self;
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, sketch, .. } =
+            self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -347,7 +348,8 @@ impl Group {
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
     fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, sketch, .. } = self;
+        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, sketch, .. } =
+            self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
