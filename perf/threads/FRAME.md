@@ -36,7 +36,7 @@ A version that fails one goes back to its builder with the evidence, and nothing
 - **`shared` runs at its own default count** for the processors the server may use. Other counts are run once and recorded, never judged.
 - **Our own clients send on a clock** (rows 3 to 13; rows 1 and 2 keep `perf/pins`' own), and a write's delay counts from when it was due, so a slow server cannot hide its own waits. If the clients' processor is 90 % busy or more, the run is void and is made again. A void run is reported. A second void run at the same point ends the row as not read.
 - **Rates are set from the control alone.** Where a row says "half", it is half of what `one` answered flat out in that row's set-up, read before either version runs and written in this folder.
-- **A real difference** needs both: all five runs of one version better than all five of the other, and the middle runs apart by at least 5 % for writes a second, 10 % for a median delay, 20 % for a 99th percentile delay, and 20 % for processor time or memory. Anything less is "no difference seen", whichever way it leans.
+- **A real difference** needs both: all five runs of one version better than all five of the other, and the middle runs apart by at least 5 % for writes a second, 10 % for a median delay, 20 % for a 99th percentile delay, and 20 % for processor time or memory, each gap counted against the smaller of the two. Anything less is "no difference seen", whichever way it leans.
 
 ## The rows
 
@@ -63,6 +63,32 @@ Rows 3, 5 and 6 share one cause, how many threads there are, and rows 10, 11 and
 | 15 | Healing and hosting | [spec/HEAL.md](../../spec/HEAL.md) and [spec/HOSTED.md](../../spec/HOSTED.md) read line by line: what each version makes harder, easier or leaves to another decision | fewer later steps need new work or a new decision because of it; each is listed, so a reader can check the count |
 
 Rows 5 and 6 are read on servers whose quiet groups still tick, since the healing stage's quiet groups are not built. A quiet group's thread is meant to park with no tick (HEAL 2.9), which would take most of `group`'s idle cost away. So beside row 5 goes a floor: a bare program with as many parked threads, woken only as often as the members' pings would wake them. If the floor is within 1 % of a processor, row 5 is marked "goes away with quiet groups" and counts for neither.
+
+## Settled while the tools were tried
+
+Written the same day, before either version had run. Only the control (today's one thread) had been read, in short tries of the tools. No row, threshold or rule above moves.
+
+- *Paced writes past 1,000 a second leave on 1 ms marks*, the writes due in that millisecond together. One by one, each write is a frame and a step of its own, and "half" of the control's flat out rate then filled its thread.
+- *Rows 12 and 13 leave the leads where the elections put them.* The test dial that hands every lead to server 1 stopped writes for 5 s after server 1 was killed, on the control; without it the longest wait was 1.0 s. How many groups server 1 leads is written beside each reading.
+- *Row 11's (c) and (d) run on a server of their own*, so the journal a restore reads holds the same writes under every version.
+- *Row 12's clients* try the next server once their oldest write has waited 1 s. A resource counts as stopped when its longest stretch with no answer is over 200 ms and over 40 ms plus a fifth of the hold.
+- *Row 13's "back"* counts from the end of the server's start, since a start after a kill first waits out the dead one's lock, up to 10 s and the same for every version. It ends when the server knows every group's leader and has applied what the server beside it had.
+- *Busy resources keep 16,384 writes in flight between them*, as PERF-09 does.
+- *Row 5's floor* wakes each parked thread for each ping of two other members at the kernel's own spacing for a quiet link (`ping_ms`, 100 ms), since HEAL 2.9 has a ping wake a quiet group's thread.
+- *A pin that misses its own bar* (rows 1 and 2) is still a reading here: the rows compare the versions, not the bars.
+
+## How to run it
+
+```
+cd perf/threads && cargo build --release
+python3 run.py <out> --calibrate          # the control alone: rates.json
+python3 run.py <out> --pairs              # two names that share threads: pairs.json
+python3 run.py <out>                      # rows 3 to 13, five rounds, about 3 hours
+python3 judge.py <out>                    # each row, then what the rule gives
+python3 judge.py --selftest               # ends `ok threads judge`
+```
+
+Rows 1 and 2 run by `perf/pins`, each run's output kept as `<out>/<pin>/<form>-<round>.txt`. Rows 14 and 15 and row 5's floor (`target/release/parked`) go in `<out>/hand.json`. `run.py --short` checks the runner and gives no reading.
 
 ## From rows to a recommendation
 
