@@ -24,7 +24,7 @@ use wire::num::{ix, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
-use super::{join, merge, split_read, take, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
+use super::{join, split_read, take, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
 use crate::node::{resource_id, LOCAL};
 
 /// Call 2's number (SHAPES 10.1), the one call whose record waits for its
@@ -133,6 +133,10 @@ pub trait Door {
     /// place that says where a group runs.
     fn place(&mut self, number: u64, name: &str) -> [u64; 2];
 
+    /// Resource `number` closes: its groups no longer count on their
+    /// threads, for a place that weighs them ([`super::Seats`]).
+    fn unplace(&mut self, _number: u64) {}
+
     /// The life's lapsed sessions, and those whose lapse waits (form 4).
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>);
 
@@ -209,6 +213,7 @@ impl Line {
             Event::Close { resource } => {
                 let threads = self.of(resource, "close of");
                 self.router.close(resource);
+                door.unplace(resource);
                 door.routed(&self.router);
                 let ask = Ask::hand(&Hand::Close { resource });
                 door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
@@ -261,7 +266,7 @@ impl Line {
                     cuts: &g.cuts,
                 })
                 .collect();
-            merge(&mut parts, &mut self.list, &mut self.router.calls);
+            self.router.merge(&mut parts, &mut self.list);
         } else {
             door.record(TAKE, input, &[]);
         }
@@ -454,7 +459,10 @@ impl Line {
     /// Call 8, an open: the number of a name open already; else the next
     /// one, its two groups' threads handed form 10 and then form 4, and
     /// only then the table (spec/SHELL.md 2.15 item 3, "An open and the
-    /// table").
+    /// table"). A thread that holds another open group gets no form 4: it
+    /// stepped every form 2 and 7 itself, and the thread whose lapse waits
+    /// would hold its own sessions' attempts for good, since no form 7
+    /// comes back to it (spec/SHARED.md pick 7).
     fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
         if let Some(number) = self.router.number(name) {
             return number;
@@ -469,7 +477,9 @@ impl Line {
         let mut parts = Vec::new();
         for (group, thread) in (0u16..).zip(threads) {
             parts.push(Part { thread, ask: Ask::hand(&Hand::Open { resource: number, group, name, options }) });
-            parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
+            if self.router.first(thread).is_none() {
+                parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
+            }
         }
         door.step(parts);
         self.router.open(number, resource_id(&self.project, name), name, threads);

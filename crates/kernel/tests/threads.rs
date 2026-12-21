@@ -2204,6 +2204,21 @@ struct Hubbed {
     records: Vec<(u8, Vec<u64>)>,
     /// The parts of the last call, each its thread and what it was asked.
     parts: Vec<(u64, hub::Ask)>,
+    /// Which thread each group runs on.
+    seats: hub::Seats,
+}
+
+impl Hubbed {
+    /// The front alone; at most `most` threads made for groups.
+    fn new(most: Option<u64>) -> Hubbed {
+        Hubbed {
+            w: World { ts: vec![T::new(0)], shared: most.is_some() },
+            woken: alloc::collections::BTreeSet::new(),
+            records: Vec::new(),
+            parts: Vec::new(),
+            seats: hub::Seats::new(most),
+        }
+    }
 }
 
 impl hub::Door for Hubbed {
@@ -2254,14 +2269,19 @@ impl hub::Door for Hubbed {
     fn threads(&mut self) -> Vec<u64> {
         (0..).zip(&self.w.ts).map(|(i, _)| i).collect()
     }
-    fn place(&mut self, number: u64, _name: &str) -> [u64; 2] {
-        let at = u64::try_from(self.w.ts.len()).unwrap();
-        for g in 0..2 {
-            let mut t = T::new(at + u64::from(g));
-            t.holds.push((number, g));
-            self.w.ts.push(t);
+    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
+        let seat = self.seats.open(number, name);
+        for (g, (thread, made)) in (0..).zip(seat.threads.into_iter().zip(seat.made)) {
+            if made {
+                assert_eq!(thread, u64::try_from(self.w.ts.len()).unwrap());
+                self.w.ts.push(T::new(thread));
+            }
+            self.w.ts[usize::try_from(thread).unwrap()].holds.push((number, g));
         }
-        [at, at + 1]
+        seat.threads
+    }
+    fn unplace(&mut self, number: u64) {
+        self.seats.close(number);
     }
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
         (Vec::new(), Vec::new())
@@ -2276,12 +2296,7 @@ impl hub::Door for Hubbed {
 /// client's `LINK`, all taken.
 fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
     let mut line = hub::Line::new("shop");
-    let mut door = Hubbed {
-        w: World { ts: vec![T::new(0)], shared: false },
-        woken: alloc::collections::BTreeSet::new(),
-        records: Vec::new(),
-        parts: Vec::new(),
-    };
+    let mut door = Hubbed::new(None);
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
     let form = |a: &hub::Ask| match a {
         hub::Ask::Hand(b) => b[0],
@@ -2540,4 +2555,116 @@ fn the_hub_s_other_calls_reach_their_threads() {
         .collect();
     assert_eq!(on, calls, "every call whole on the front's tape, in order");
     door.w.ts.iter().for_each(T::done);
+}
+
+/// The hub's line where groups share threads (spec/SHARED.md): three
+/// resources on two threads, seated by the placer. Each opens once with
+/// both groups' rows; each read, and health, finds every group on its
+/// thread; a take has each resource's notices side by side; and a close
+/// leaves the other resources on its threads as they were, and a reopen
+/// goes back to its threads.
+#[test]
+fn the_hub_s_line_over_threads_that_share_groups() {
+    let mut line = hub::Line::new("shop");
+    let mut door = Hubbed::new(Some(2));
+    let names = ["a", "b", "c"];
+    let seats = [[1u64, 2], [2, 1], [1, 2]];
+    for (n, (name, seat)) in (1u64..).zip(names.iter().zip(seats)) {
+        assert_eq!(line.call(8, &open_input(name), &mut [], &mut door), n);
+        assert_eq!(line.router.threads(n), Some(seat), "{name}");
+        // Form 4 goes to a thread just made, and not to one that runs.
+        let forms: Vec<(u64, u8)> =
+            door.parts.iter().map(|(t, a)| (*t, if let hub::Ask::Hand(b) = a { b[0] } else { 0 })).collect();
+        let [home, other] = seat;
+        if n == 1 {
+            assert_eq!(forms, [(home, 10), (home, 4), (other, 10), (other, 4)]);
+        } else {
+            assert_eq!(forms, [(home, 10), (other, 10)], "{name}");
+        }
+        door.w.carry();
+    }
+    assert_eq!(door.w.ts.len(), 3, "two threads and the front");
+    for t in &mut door.w.ts[1..] {
+        t.client(LINK);
+    }
+    // Resource k's groups each write k rows.
+    for (k, (name, seat)) in (1u64..).zip(names.iter().zip(seats)) {
+        for (g, thread) in (0u16..).zip(seat) {
+            let t = &mut door.w.ts[usize::try_from(thread).unwrap()];
+            t.gain(name, g);
+            let rows: Vec<u8> =
+                (1..=k).flat_map(|r| write(10 * k + r, name, &[&part(g), &format!("r{r}")], 5, r)).collect();
+            t.send(LINK, &rows);
+            t.commit(name, g);
+            door.woken.insert(thread);
+        }
+        door.w.carry();
+    }
+    let take = |line: &mut hub::Line, door: &mut Hubbed| {
+        let mut buf = vec![0; 1 << 16];
+        let n = line.call(2, &room(&buf), &mut buf, door);
+        assert!(line.is_empty());
+        buf.truncate(usize::try_from(n).unwrap());
+        door.w.carry();
+        buf
+    };
+    let told = |bytes: &[u8]| -> Vec<([u8; 16], u16)> {
+        items(bytes)
+            .iter()
+            .filter(|i| i.0 == NOTICES)
+            .map(|i| (i.1[..16].try_into().unwrap(), u16::from_le_bytes([i.1[16], i.1[17]])))
+            .collect()
+    };
+    let got = take(&mut line, &mut door);
+    assert_eq!(told(&got), [("a", 0), ("a", 1), ("b", 0), ("b", 1), ("c", 0), ("c", 1)].map(|(n, g)| key_of(n, g)));
+    let mut opened = opens(&got);
+    opened.sort_unstable();
+    assert_eq!(opened.iter().map(|o| o.0).collect::<Vec<_>>(), [1, 2, 3], "each once");
+    // The rows of each resource, through call 6's form 4.
+    let count = |line: &mut hub::Line, door: &mut Hubbed, number: u8| {
+        let mut buf = [0; 16];
+        let n = line.call(6, &[number, 16, 4], &mut buf, door);
+        assert_eq!(n, 1);
+        buf[0]
+    };
+    for number in 1..=3 {
+        assert_eq!(count(&mut line, &mut door, number), 2 * number, "resource {number}'s rows");
+    }
+    let groups = |line: &mut hub::Line, door: &mut Hubbed| {
+        let mut buf = vec![0; 1 << 10];
+        let n = line.call(4, &room(&buf), &mut buf, door);
+        buf.truncate(usize::try_from(n).unwrap());
+        let mut r = wire::Reader::new(&buf);
+        let mut out = Vec::new();
+        while !r.is_done() {
+            let kind = r.u8().unwrap();
+            let len = r.varint().unwrap();
+            let body = r.take(len).unwrap();
+            if kind == 1 {
+                out.push((<[u8; 16]>::try_from(&body[..16]).unwrap(), u16::from_le_bytes([body[16], body[17]])));
+            }
+        }
+        out
+    };
+    let mut want: Vec<_> = names.iter().flat_map(|n| [key_of(n, 0), key_of(n, 1)]).collect();
+    want.sort_unstable();
+    assert_eq!(groups(&mut line, &mut door), want, "a row a group, by id and group");
+    // `b` closes: `a` and `c`, on the same two threads, go on.
+    line.call(8, &[2, 2], &mut [], &mut door);
+    door.w.carry();
+    want.retain(|k| k.0 != key_of("b", 0).0);
+    assert_eq!(groups(&mut line, &mut door), want);
+    for (g, thread) in [(0u16, 1usize), (1, 2)] {
+        let t = &mut door.w.ts[thread];
+        t.send(LINK, &write(90, "c", &[&part(g), "last"], 5, 4));
+        t.commit("c", g);
+        door.woken.insert(u64::try_from(thread).unwrap());
+    }
+    let got = take(&mut line, &mut door);
+    assert_eq!(told(&got), [key_of("c", 0), key_of("c", 1)]);
+    assert_eq!([1, 3].map(|n| count(&mut line, &mut door, n)), [2, 8]);
+    // Opened again it goes back to its two threads, and no thread is made.
+    assert_eq!(line.call(8, &open_input("b"), &mut [], &mut door), 4);
+    assert_eq!(line.router.threads(4), Some(seats[1]));
+    assert_eq!(door.w.ts.len(), 3);
 }

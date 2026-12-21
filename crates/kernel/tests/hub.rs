@@ -585,13 +585,13 @@ fn s1_groups_are_spread_evenly_and_never_two_of_one_resource_together() {
             let mut seats = Seats::new(Some(most));
             let mut open: Vec<(String, [u64; 2])> = Vec::new();
             let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-            for n in 0..40 {
+            for n in 0..40u64 {
                 x ^= x << 13;
                 x ^= x >> 7;
                 x ^= x << 17;
                 let name = if x.is_multiple_of(5) { format!("#s{n}") } else { format!("r{n}") };
                 let made = seats.made();
-                let Seat { threads, made: new } = seats.open(&name);
+                let Seat { threads, made: new } = seats.open(n, &name);
                 assert_ne!(threads[0], threads[1], "{name} at T = {most}");
                 let news = new.iter().filter(|&&m| m).count();
                 assert_eq!(seats.made(), made + u64::try_from(news).unwrap());
@@ -623,22 +623,22 @@ fn s1_groups_are_spread_evenly_and_never_two_of_one_resource_together() {
 #[test]
 fn s1_a_reopen_goes_back_and_a_closed_group_leaves_its_room() {
     let mut seats = Seats::new(Some(4));
-    assert_eq!(seats.open("#sessions"), Seat { threads: [1, 2], made: [true, true] });
-    assert_eq!(seats.open("a"), Seat { threads: [3, 4], made: [true, true] });
+    assert_eq!(seats.open(1, "#sessions"), Seat { threads: [1, 2], made: [true, true] });
+    assert_eq!(seats.open(2, "a"), Seat { threads: [3, 4], made: [true, true] });
     // The threads with no app's group, though each has as many groups; its
     // home goes to 2, since 1 has a group 0.
-    assert_eq!(seats.open("b"), Seat { threads: [2, 1], made: [false, false] });
+    assert_eq!(seats.open(3, "b"), Seat { threads: [2, 1], made: [false, false] });
     // All level by kind; 3 and 4 hold fewer in all, and 4 has no group 0.
-    assert_eq!(seats.open("c"), Seat { threads: [4, 3], made: [false, false] });
-    seats.close("b");
+    assert_eq!(seats.open(4, "c"), Seat { threads: [4, 3], made: [false, false] });
+    seats.close(3);
     assert_eq!([seats.held(1), seats.held(2)], [1, 1], "#sessions' two");
     // b's room.
-    assert_eq!(seats.open("d"), Seat { threads: [2, 1], made: [false, false] });
-    seats.close("a");
+    assert_eq!(seats.open(5, "d"), Seat { threads: [2, 1], made: [false, false] });
+    seats.close(2);
     // Seated again it would go to 3 and 4, which hold fewer.
-    assert_eq!(seats.open("b"), Seat { threads: [2, 1], made: [false, false] }, "back where it was");
-    assert_eq!(seats.open("a"), Seat { threads: [3, 4], made: [false, false] });
-    seats.close("never");
+    assert_eq!(seats.open(3, "b"), Seat { threads: [2, 1], made: [false, false] }, "back where it was");
+    assert_eq!(seats.open(2, "a"), Seat { threads: [3, 4], made: [false, false] });
+    seats.close(99);
     assert_eq!((1..=4).map(|t| seats.held(t)).collect::<Vec<_>>(), [3, 3, 2, 2]);
     assert_eq!(seats.held(FRONT), 0);
 }
@@ -649,16 +649,16 @@ fn s1_a_reopen_goes_back_and_a_closed_group_leaves_its_room() {
 #[test]
 fn s1_an_app_s_group_does_not_avoid_the_system_s() {
     let mut seats = Seats::new(Some(4));
-    seats.open("a");
-    seats.open("b");
-    assert_eq!(seats.open("#s").threads, [2, 1]);
-    assert_eq!(seats.open("#t").threads, [4, 3]);
-    seats.close("b");
-    assert_eq!(seats.open("#u").threads, [3, 4]);
-    seats.close("#s");
+    seats.open(1, "a");
+    seats.open(2, "b");
+    assert_eq!(seats.open(3, "#s").threads, [2, 1]);
+    assert_eq!(seats.open(4, "#t").threads, [4, 3]);
+    seats.close(2);
+    assert_eq!(seats.open(5, "#u").threads, [3, 4]);
+    seats.close(3);
     // Threads 1 and 2 hold `a` alone, 3 and 4 hold two of the system's.
     assert_eq!((1..=4).map(|t| seats.held(t)).collect::<Vec<_>>(), [1, 1, 2, 2]);
-    assert_eq!(seats.open("c").threads, [3, 4]);
+    assert_eq!(seats.open(6, "c").threads, [3, 4]);
 }
 
 /// S1, no limit: each group's first open makes its thread, group 0's then
@@ -669,9 +669,9 @@ fn s1_with_no_limit_each_group_has_a_thread_of_its_own() {
     for k in 0..100u64 {
         let name = format!("r{k}");
         let seat = Seat { threads: [2 * k + 1, 2 * k + 2], made: [true, true] };
-        assert_eq!(seats.open(&name), seat);
-        seats.close(&name);
-        assert_eq!(seats.open(&name), Seat { made: [false, false], ..seat });
+        assert_eq!(seats.open(k, &name), seat);
+        seats.close(k);
+        assert_eq!(seats.open(100 + k, &name), Seat { made: [false, false], ..seat });
     }
     assert_eq!(seats.made(), 200);
 }

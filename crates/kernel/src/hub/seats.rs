@@ -39,13 +39,6 @@ struct Load {
     homes: u64,
 }
 
-/// One name's threads for the life, and whether it is open.
-#[derive(Clone, Copy, Debug)]
-struct Pin {
-    threads: [u64; 2],
-    open: bool,
-}
-
 /// The seats of one life's groups.
 #[derive(Clone, Debug)]
 pub struct Seats {
@@ -53,7 +46,10 @@ pub struct Seats {
     most: Option<u64>,
     /// Each thread made, thread k at place k - 1.
     loads: Vec<Load>,
-    pins: BTreeMap<String, Pin>,
+    /// Each name's threads, from its first open to the life's end.
+    pins: BTreeMap<String, [u64; 2]>,
+    /// The name of each open resource, by its number.
+    open: BTreeMap<u64, String>,
 }
 
 impl Seats {
@@ -66,37 +62,34 @@ impl Seats {
     #[must_use]
     pub fn new(most: Option<u64>) -> Seats {
         assert!(most.is_none_or(|t| t >= 2), "kernel: groups share at least two threads (spec/SHARED.md pick 1)");
-        Seats { most, loads: Vec::new(), pins: BTreeMap::new() }
+        Seats { most, loads: Vec::new(), pins: BTreeMap::new(), open: BTreeMap::new() }
     }
 
-    /// The resource `name` opens: its groups' threads.
+    /// Resource `number` opens as `name`: its groups' threads.
     ///
     /// # Panics
-    /// A name open already: the caller's fault.
-    pub fn open(&mut self, name: &str) -> Seat {
+    /// A number open already: the caller's fault.
+    pub fn open(&mut self, number: u64, name: &str) -> Seat {
         let kind = kind(name);
-        if let Some(pin) = self.pins.get_mut(name) {
-            assert!(!pin.open, "kernel: a resource takes its seats once an open");
-            pin.open = true;
-            let threads = pin.threads;
-            self.sit(threads, kind, true);
-            return Seat { threads, made: [false; 2] };
-        }
-        let (home, first) = self.seat(kind, None);
-        let (other, second) = self.seat(kind, Some(home));
-        let threads = [home, other];
-        self.pins.insert(String::from(name), Pin { threads, open: true });
-        self.sit(threads, kind, true);
-        Seat { threads, made: [first, second] }
+        let seat = if let Some(&threads) = self.pins.get(name) {
+            Seat { threads, made: [false; 2] }
+        } else {
+            let (home, first) = self.seat(kind, None);
+            let (other, second) = self.seat(kind, Some(home));
+            self.pins.insert(String::from(name), [home, other]);
+            Seat { threads: [home, other], made: [first, second] }
+        };
+        let before = self.open.insert(number, String::from(name));
+        assert!(before.is_none(), "kernel: resource {number} takes its seats twice");
+        self.sit(seat.threads, kind, true);
+        seat
     }
 
-    /// The resource `name` closes: its groups count no more, and its
-    /// threads stay its own. One not open changes nothing.
-    pub fn close(&mut self, name: &str) {
-        let Some(pin) = self.pins.get_mut(name).filter(|p| p.open) else { return };
-        pin.open = false;
-        let threads = pin.threads;
-        self.sit(threads, kind(name), false);
+    /// Resource `number` closes: its groups count no more, and its threads
+    /// stay its name's own. One not open changes nothing.
+    pub fn close(&mut self, number: u64) {
+        let Some(name) = self.open.remove(&number) else { return };
+        self.sit(self.pins[&name], kind(&name), false);
     }
 
     /// How many threads are made, the front apart: they are numbered from 1.
