@@ -254,6 +254,11 @@ pub struct Stats {
     pub restores: AtomicU64,
     /// Restores held until the durable mark reaches their last row.
     pub held: AtomicU64,
+    /// The most pieces of restores stepped in one pass of the loop
+    /// (spec/SHARED.md pick 11, the pin: 1).
+    pub pieces: AtomicU64,
+    /// Parks with a piece of a restore still to step (the pin: 0).
+    pub owed: AtomicU64,
     /// The most steps a line call waited, from its post to its own step.
     pub call_wait: AtomicU64,
     /// Read-backs asked.
@@ -387,6 +392,8 @@ struct Run {
     /// is stepped a turn, so a large resource that opens does not hold up
     /// what else this thread does (spec/SHARED.md pick 11).
     pieces: VecDeque<Piece>,
+    /// How many this pass has stepped.
+    stepped: u64,
     /// Items taken from every queue in.
     taken: u64,
     /// When the next tick is due, in steady nanoseconds.
@@ -481,6 +488,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         handed: mark,
         held: VecDeque::new(),
         pieces: VecDeque::new(),
+        stepped: 0,
         taken: 0,
         tick_at: 0,
         touched: clock::steady_ns(),
@@ -513,6 +521,7 @@ impl Run {
                 return;
             }
             self.k.stats.passes.fetch_add(1, Ordering::Relaxed);
+            self.stepped = 0;
             if let Some(m) = &self.k.meter {
                 meter::add(&m.passes, 1);
             }
@@ -761,6 +770,10 @@ impl Run {
     /// One step, then its effects; `kind` is its input as the split
     /// keeps it.
     fn step(&mut self, kind: Input, input: NodeIn<'_>) {
+        if matches!(input, NodeIn::Boot { .. }) {
+            self.stepped += 1;
+            self.k.stats.pieces.fetch_max(self.stepped, Ordering::Relaxed);
+        }
         self.guarded(kind, |node, tape, out| node.step(input, tape, out));
     }
 
@@ -1030,6 +1043,7 @@ impl Run {
         let now = clock::steady_ns();
         let ns = self.tick_at.saturating_sub(now).max(1);
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
+        self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
         if let Some(m) = self.marks.as_mut() {
             m.park = (now, clock::steady_ns());

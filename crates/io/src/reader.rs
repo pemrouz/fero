@@ -13,11 +13,12 @@
 //! (SHELL 2.5, "H3's review fixes").
 //!
 //! Since HT2 (SHELL 2.15, "As built at HT2", picks 4 to 6) a restore
-//! under `group` names its group, and its last is the thread's own number
-//! of its last row: the reader maps it to a chain number as the replay
-//! does, the thread's own row n being the n-th row of its group in this
-//! life, and gives only the group's rows, in pieces that tile chain
-//! numbers from the journal's first row read to that row. And it takes
+//! under `group` names its group, and its last is how many rows the group
+//! wrote in this life, which for a thread that holds one group is the
+//! thread's own number of its last row (spec/SHARED.md pick 9): the reader
+//! gives only the group's rows, the lives' before and that many of this
+//! life's, in pieces that tile chain numbers from the journal's first row
+//! read to the last of them. And it takes
 //! every restore asked before a pass into that one pass, each segment
 //! read once ([`JournalReader::restores`]).
 //!
@@ -112,7 +113,7 @@ struct Want<'a> {
     r: &'a Restore,
     rows: Vec<Row>,
     /// Under `group`: this life's rows of the group taken, and the chain
-    /// number of the last, once it is the thread's own last.
+    /// number of the last, once as many are taken as the restore names.
     count: u64,
     to: Option<u64>,
 }

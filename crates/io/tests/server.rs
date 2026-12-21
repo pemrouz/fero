@@ -351,24 +351,26 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
 /// not hold it up. A second life opens a small resource and has a client
 /// write to it, then opens the large one: the restore's pieces are stepped
 /// one a turn, so the client's frames are stepped between them, as the tape
-/// tells. Red with a restore's pieces stepped in one go.
+/// tells. Red with a restore's pieces stepped in one go, or two a turn.
 #[test]
 fn s7_a_large_restore_is_stepped_a_piece_a_turn_beside_a_busy_resource() {
     let dir = Scratch::new();
     let hosts = vec![port()];
     let halts: Halts = Arc::default();
     let stop = Arc::new(AtomicBool::new(false));
-    let write = |s: &Server, resource: &str, stream: u64, window: usize, count: u64| {
-        let o = load::Opts { window, ..load::Opts::new(PROJECT, &hosts, resource, stream) };
+    let write = |resource: &str, stream: u64, (window, bytes): (usize, usize), count: u64| {
+        let o = load::Opts { window, bytes, ..load::Opts::new(PROJECT, &hosts, resource, stream) };
         let st = Arc::clone(&stop);
-        let w = thread::spawn(move || Load::new(o).run(count, &st, true).map(drop));
+        thread::spawn(move || Load::new(o).run(count, &st, true).map(drop))
+    };
+    let ended = |s: &Server, w: thread::JoinHandle<Result<(), String>>| {
         assert!(turn_until(s, 20_000, |_| w.is_finished()), "load ends");
         w.join().unwrap().unwrap();
     };
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
-    write(&s, NAME, 0x5eed, 1, 1500);
+    ended(&s, write(NAME, 0x5eed, (1, 10_000), 1500));
     assert!(s.stop());
 
     // The second life: a row a piece.
@@ -376,10 +378,14 @@ fn s7_a_large_restore_is_stepped_a_piece_a_turn_beside_a_busy_resource() {
     o.journal.piece = 1;
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: "other".into(), options: vec![8, 0] });
-    write(&s, "other", 0x5eee, 8, 50);
-    let before = s.stats().restores.load(Ordering::Acquire);
+    assert!(turn_until(&s, 10_000, leads), "this server leads the small one");
+    let asks = |s: &Server| s.stats().asks.load(Ordering::Acquire);
+    let (before, idle) = (s.stats().restores.load(Ordering::Acquire), asks(&s));
+    let w = write("other", 0x5eee, (8, 0), 3000);
+    assert!(turn_until(&s, 10_000, |s| asks(s) > idle + 100), "the client writes");
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    write(&s, "other", 0x5eef, 8, 1500);
+    ended(&s, w);
+    let (most, owed) = (s.stats().pieces.load(Ordering::Acquire), s.stats().owed.load(Ordering::Acquire));
     assert!(s.stats().restores.load(Ordering::Acquire) > before, "the open asked a restore");
     let (folder, epoch, member) = (s.folder().to_path_buf(), s.epoch(), s.member());
     assert!(s.stop());
@@ -402,6 +408,8 @@ fn s7_a_large_restore_is_stepped_a_piece_a_turn_beside_a_busy_resource() {
     }
     assert!(pieces > 1000, "a large restore: {pieces} pieces");
     assert!(between > 0, "no ask was stepped between {pieces} pieces");
+    assert_eq!(most, 1, "the most pieces in one pass of the loop");
+    assert_eq!(owed, 0, "parks with a piece still to step");
 }
 
 /// RT1's off form (spec/SHELL.md 5.5, "RT1"): with `tape_off` the server
