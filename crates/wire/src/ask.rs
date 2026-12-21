@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | 14 | the change | a kind byte as SHAPES 5.2 field 2, then the change as 5.1; for a bare mark, the kind byte, then the output slot as a `u16` |
 //! | 15 | the guard | a `u8` kind, then its operand; a bare mark has none |
-//! | 16 | the op | not drafted: slice 4 |
+//! | 16 | the op | with more-flags bit 5 only ([`MORE_OP`]): a `u8` kind, then for the bounded add its bounds ([`crate::op`]) |
 //! | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
 //!
 //! The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value;
@@ -26,10 +26,14 @@
 //! taken unguarded.
 //!
 //! The write's kind byte holds the change's type and its `at` and mark
-//! bits. Its record kind is 0, a data change, and its bit 7 is clear: an
-//! ask's more flags have no fields drawn yet (slice 4). So a kind byte with
-//! another record kind or with bit 7 set is refused ([`Refused::BadKind`]),
-//! and change type 3 must be understood ([`Refused::MustUnderstand`]), as
+//! bits. Its record kind is 0, a data change. Its bit 7 says a more-flags
+//! byte follows it, as in a record (SHAPES 5.2 field 3); since slice 4's
+//! step A2 that byte's one bit drawn for an ask is bit 5, an op after the
+//! guard ([`MORE_OP`], [`crate::op`]), on an update with no `at` (else
+//! [`Refused::BadOp`]). A kind byte with another record kind, or a
+//! more-flags byte of 0 or with another bit, is refused
+//! ([`Refused::BadKind`]): the other bits wait for their fields (slice 4's
+//! A3). Change type 3 must be understood ([`Refused::MustUnderstand`]), as
 //! must a value tag past the base set, 11 and up (SHAPES 11.2).
 //!
 //! **Marks** (SHAPES 7.5 field 14; the deriver's design, 3). A deriver's
@@ -51,6 +55,8 @@ use alloc::vec::Vec;
 use crate::change::{put_change, Change, Step, Type};
 use crate::num::put_u16;
 use crate::num::Reader;
+pub use crate::op::MORE_OP;
+use crate::op::{put_op, Op};
 use crate::record::{record_kind, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, KIND_MARK, MARK_STREAM};
 use crate::text::put_text;
 use crate::value::Keys;
@@ -134,6 +140,30 @@ pub fn put_ask_write(
     put_write(out, 0, ty, rows, path, at, value, guard);
 }
 
+/// Appends one write with an op (SHAPES 7.5 fields 14 to 16): the kind
+/// byte of an update with bit 7, and with bit 6 when `marked`, the
+/// more-flags byte with bit 5, the change with `operand` as its value, the
+/// guard, then the op.
+///
+/// It writes what it is given, legal or not; the strict read is the check.
+#[allow(clippy::too_many_arguments)]
+pub fn put_ask_op_write(
+    out: &mut Vec<u8>,
+    marked: bool,
+    rows: &[Step<'_>],
+    path: &[Step<'_>],
+    operand: &[u8],
+    guard: Guard<'_>,
+    op: Op<'_>,
+) {
+    let mark = if marked { HAS_MARK } else { 0 };
+    out.push(Type::Update.code() | (KIND_CHANGE << 2) | HAS_MORE | mark);
+    out.push(MORE_OP);
+    put_change(out, rows, path, None, Some(operand));
+    put_guard(out, guard);
+    put_op(out, op);
+}
+
 /// Appends one write of a deriver's ask, as [`put_ask_write`] with bit 6
 /// set in its kind byte: the ask's stream must be a deriver reader's, bit
 /// 63 set, and its number the mark ([`check_mark`]).
@@ -201,10 +231,18 @@ pub struct Write<'a> {
     /// Bit 6 of field 14's kind byte: a deriver's write, whose stream and
     /// number are its reader's and its mark.
     pub marked: bool,
+    /// Field 16, with more-flags bit 5: the op whose operand is the
+    /// change's value (since slice 4's step A2).
+    pub op: Option<Op<'a>>,
 }
 
-/// One item of an ask (SHAPES 7.5 fields 14 and 15), read strictly: a write
+/// One item of an ask (SHAPES 7.5 fields 14 to 16), read strictly: a write
 /// or a bare mark.
+///
+/// A write is far larger than a mark since it took an op (slice 4's A2).
+/// The item stays `Copy` and unboxed all the same: the reader is `no_std`
+/// with no heap, and a judge holds one item at a time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item<'a> {
     /// A write: record kind 0.
@@ -280,27 +318,46 @@ impl<'a> Reader<'a> {
         Ok(guard)
     }
 
-    /// One write of an ask: SHAPES 7.5 fields 14 and 15, the op (16) not
-    /// drafted, so none. `keys` is the room the values keep a wide object's
-    /// keys in ([`Keys`]).
+    /// One write of an ask: SHAPES 7.5 fields 14 and 15, and field 16 when
+    /// its more-flags byte says an op follows. `keys` is the room the
+    /// values keep a wide object's keys in ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadKind`] for a kind byte whose record kind is not 0 or
-    /// whose bit 7 is set, [`Refused::MustUnderstand`] for change type 3,
-    /// and as [`Reader::change`] and [`Reader::guard`].
+    /// [`Refused::BadKind`] for a kind byte whose record kind is not 0, and
+    /// for a more-flags byte that is 0 or has a bit other than 5;
+    /// [`Refused::BadOp`] for an op on a change that is not an update with
+    /// no `at`; [`Refused::MustUnderstand`] for change type 3; and as
+    /// [`Reader::change`], [`Reader::guard`] and [`Reader::op`].
     pub fn ask_write(&mut self, keys: &mut Keys) -> Result<Write<'a>, Refused> {
         let mut r = *self;
         let kind = r.u8()?;
         // Change type 3 wins over any other fault in the byte, as in a
         // record (SHAPES 11.11 rule 3): a must-understand code first.
         let ty = Type::from_code(kind)?;
-        if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
-            return Err(Refused::BadKind);
-        }
+        let has_op = r.write_head(kind, ty)?;
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
+        let op = if has_op { Some(r.op(keys)?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0 })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op })
+    }
+
+    /// The rest of a write's head after its kind byte `kind` of type `ty`:
+    /// the more-flags byte when bit 7 is set. Gives whether an op follows.
+    fn write_head(&mut self, kind: u8, ty: Type) -> Result<bool, Refused> {
+        if record_kind(kind) != KIND_CHANGE {
+            return Err(Refused::BadKind);
+        }
+        if kind & HAS_MORE == 0 {
+            return Ok(false);
+        }
+        if self.u8()? != MORE_OP {
+            return Err(Refused::BadKind);
+        }
+        if ty != Type::Update || kind & HAS_AT != 0 {
+            return Err(Refused::BadOp);
+        }
+        Ok(true)
     }
 
     /// One item of an ask: a write, as [`Reader::ask_write`] reads it, or a
@@ -364,13 +421,12 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let kind = r.u8()?;
         let ty = Type::from_code(kind)?;
-        if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
-            return Err(Refused::BadKind);
-        }
+        let has_op = r.write_head(kind, ty)?;
         let change = r.change_as(ty, kind & HAS_AT != 0, crate::value::Check::Structure)?;
         let guard = r.guard_by_structure()?;
+        let op = if has_op { Some(r.op_by_structure()?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0 })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op })
     }
 }
 
@@ -498,9 +554,16 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
         Item::Write(w) => {
             let at = if w.change.at().is_some() { HAS_AT } else { 0 };
             let mark = if w.marked { HAS_MARK } else { 0 };
-            out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark);
+            let more = if w.op.is_some() { HAS_MORE } else { 0 };
+            out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark | more);
+            if w.op.is_some() {
+                out.push(MORE_OP);
+            }
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);
+            if let Some(op) = w.op {
+                put_op(out, op);
+            }
         }
         Item::Mark(slot) => put_ask_mark(out, *slot),
     }
