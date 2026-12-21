@@ -296,7 +296,7 @@ Keep(f, m) ==
   /\ "term" \notin Fix \/ m.b.t = TermAt(f, m.k)                \* @rule line:repaired-term
   /\ pend' = [pend EXCEPT ![f] = @ \cup {<<m.k, m.b>>}]         \* @rule par-repair.5 write
   /\ done' = [done EXCEPT ![f] = @ \cup {m.k}]                  \* @rule par-repair.5 kept
-  /\ nb' = [nb EXCEPT ![f] = @ \ {m.k}]                         \* env
+  /\ nb' = [nb EXCEPT ![f] = IF m.b.ok THEN @ \ {m.k} ELSE @ \cup {m.k}]   \* env
   /\ ways' = IF ~Track THEN ways                                \* env
              ELSE IF m.fr \notin cfg \/ m.fr \in lrn THEN ways \cup {"across", "outside"}
              ELSE IF out # 0 THEN ways \cup {"across"} ELSE ways
