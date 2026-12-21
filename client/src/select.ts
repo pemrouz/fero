@@ -618,6 +618,15 @@ export class Selections {
     return false
   }
 
+  /** Whether a `connect()` link is open: held by a selection of any resource, not ended (spec/SHELL.md 2.12, "An open `connect()` holds its process until it ends"). */
+  watching(): boolean {
+    for (const reads of this.#reads.values()) {
+      if (reads.whole !== null && reads.whole.links.size > 0) return true
+      for (const p of reads.parts.values()) if (p.links.size > 0) return true
+    }
+    return false
+  }
+
   // ---- Sending (pick 6) ----
 
   /** Whether a subscription is due to go. */

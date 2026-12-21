@@ -64,6 +64,7 @@ const say = (s: string): void => { process.stdout.write(`${s}\n`) }
 const started = performance.now()
 const server = await fero.server({ project: 'shop', hosts, me: n, dir })
 const main = currentMain()
+if (main === null) throw new Error('perf: no main thread after the server started')
 say(`up ${Math.round(performance.now() - started)} ms pid ${process.pid}`)
 
 interface At { set(v: unknown): unknown }

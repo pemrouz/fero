@@ -1,0 +1,79 @@
+// The version's text is the same byte for byte after E-62's cut round (client/DESIGN.md 5.5): the live
+// functions are held to a frozen copy of them as they were at `1ab66c7c`, over a spread of epochs and
+// sequences, the text made, the text read back, and the refusals of a text that is not one version's.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readVersionText, versionText, type Parts } from '../src/codec/version.ts'
+import { frozenReadVersionText, frozenVersionText } from './version-frozen.ts'
+import { lcg } from './bytes.ts'
+
+const SEQ_TOP = 2 ** 47 - 1
+
+/** A refusal's name, or null: what a call gave, for a comparison. */
+const gave = <T>(f: () => T): { ok: T } | { why: string } => {
+  try {
+    return { ok: f() }
+  } catch (e) {
+    return { why: String((e as { why?: string }).why ?? e) }
+  }
+}
+
+const epochs = (): number[] => {
+  const out = Array.from({ length: 64 }, (_, i) => i)
+  const next = lcg(0x6e62)
+  for (let i = 0; i < 400; i++) out.push(64 + (next() % (65536 - 64)))
+  out.push(255, 256, 1000, 4095, 4096, 65534, 65535)
+  return out
+}
+
+const seqs = (): number[] => {
+  const out = [0, 1, 2, 31, 32, 33, SEQ_TOP, SEQ_TOP - 1]
+  // The edges of each digit count of the low nine and of the number as a whole, and one either side.
+  for (let bits = 1; bits <= 47; bits++) for (const d of [-1, 0, 1]) out.push(Math.min(SEQ_TOP, Math.max(0, 2 ** bits + d)))
+  for (const e of [20, 25, 45]) for (const d of [-1, 0, 1]) out.push(2 ** e + d)
+  const next = lcg(0x4762)
+  for (let i = 0; i < 600; i++) {
+    const width = 1 + (next() % 47)
+    out.push(Math.floor((next() / 2 ** 32) * 2 ** width) % (SEQ_TOP + 1))
+  }
+  return out
+}
+
+test('a version\'s text made is the frozen text byte for byte, over every spread epoch and many sequences', () => {
+  const ss = seqs()
+  let n = 0
+  for (const e of epochs()) {
+    for (const s of ss) {
+      assert.equal(versionText(e, s), frozenVersionText(e, s), `epoch ${e}, sequence ${s}`)
+      n++
+    }
+  }
+  assert.ok(n > 100_000, `${n} versions compared`)
+})
+
+test('a version\'s text read back is the frozen read, parts and refusals alike', () => {
+  const out: Parts = { epoch: 0, seq: 0 }
+  const was: Parts = { epoch: 0, seq: 0 }
+  const ss = seqs()
+  for (const e of epochs()) {
+    for (const s of ss) {
+      const t = frozenVersionText(e, s)
+      readVersionText(t, out)
+      frozenReadVersionText(t, was)
+      assert.deepEqual(out, was, t)
+      assert.deepEqual(out, { epoch: e, seq: s }, t)
+    }
+  }
+  // Texts that are not one version's, and numbers past 2^63: each is refused by the same name.
+  const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const bad: string[] = ['', '0', '1', '10', '2', '21', 'Z', 'ZZ', '3000', '1U', '1I', '1L', '1O', '1a', '1\u00e9', 'D0000000000000', 'E0000000000000', 'DZZZZZZZZZZZZ', 'DZZZZZZZZZZZZZ']
+  const next = lcg(0x5eed)
+  for (let i = 0; i < 4000; i++) {
+    const len = 1 + (next() % 16)
+    let t = ''
+    for (let j = 0; j < len; j++) t += alphabet[next() % 32]
+    // Half the draws carry the length digit that fits their length, so the read goes past its first check.
+    bad.push(i & 1 ? alphabet[(len - 1) % 32] + t.slice(1) : t)
+  }
+  for (const t of bad) assert.deepEqual(gave(() => readVersionText(t, { epoch: 0, seq: 0 })), gave(() => frozenReadVersionText(t, { epoch: 0, seq: 0 })), JSON.stringify(t))
+})

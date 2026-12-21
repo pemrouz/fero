@@ -8,7 +8,7 @@
 // each link it asks for is dialed, each socket's bytes are cut into frames by the length in
 // their header, and it is ticked every 10 ms on the steady clock (its lease's renews and its
 // deadlines). The tick holds nothing; while app code waits on the client (an open, a write, a
-// call, a held `done`, a `get()`), the client holds the process with `hold()`, read after each
+// call, a held `done`, a `get()`) or a `connect()` link is open, the client holds the process with `hold()`, read after each
 // drain and each tick, and lets go once nothing waits (spec/SHELL.md 2.12, "A client started
 // before its servers"). `stopClient()` closes every link, stops the tick and lets go.
 import { Client } from './client.ts'
