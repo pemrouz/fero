@@ -76,6 +76,17 @@ fn merged() -> (List, Calls) {
     merged_of(true)
 }
 
+/// The same as [`notices`], of the resource `id`.
+fn notices_of(items: &mut Vec<u8>, cuts: &mut Vec<u64>, id: [u8; 16], g: u16, entries: &[&[u8]]) {
+    let mut one = Vec::new();
+    let mut starts = Vec::new();
+    notices(&mut one, &mut starts, 7, g, entries);
+    one[5..21].copy_from_slice(&id);
+    let base = u64::try_from(items.len()).unwrap();
+    items.extend_from_slice(&one);
+    cuts.extend(starts.iter().map(|c| c + base));
+}
+
 /// The three gathers merged, group 0's root call among them when
 /// `with_call`.
 fn merged_of(with_call: bool) -> (List, Calls) {
@@ -160,6 +171,59 @@ fn row_12_the_merge_orders_two_resources_parts_by_number_then_group() {
         "answer-2-1",
     ];
     assert_eq!(got, want, "by kind, then resource number, then group");
+}
+
+/// S3 (spec/SHARED.md section 4): two threads that each hold one group of
+/// each of two resources, crossed. Each resource's notices lie side by
+/// side, group 0's first, each entry's start carried along, though no
+/// thread's part holds both. Red with kinds 7 and 8 laid out part by part.
+#[test]
+fn s3_a_resource_s_notices_lie_side_by_side_when_threads_hold_groups_of_two() {
+    let (mut a, mut ca) = (Vec::new(), Vec::new());
+    notices_of(&mut a, &mut ca, ID, 0, &[b"o0a", b"o0b"]);
+    notices_of(&mut a, &mut ca, OTHER_ID, 1, &[b"c1a"]);
+    a.extend_from_slice(&item(9, b"answer-a"));
+    let (mut b, mut cb) = (Vec::new(), Vec::new());
+    notices_of(&mut b, &mut cb, ID, 1, &[b"o1a"]);
+    notices_of(&mut b, &mut cb, OTHER_ID, 0, &[b"c0a", b"c0b"]);
+    b.extend_from_slice(&item(9, b"answer-b"));
+    let mut parts = [
+        Gathered { thread: 2, from: Some((1, 1)), items: &b, cuts: &cb },
+        Gathered { thread: 1, from: Some((1, 0)), items: &a, cuts: &ca },
+    ];
+    let mut list = List::default();
+    merge(&mut parts, &mut list, &mut Calls::new());
+    let got: Vec<(u8, u8, u8)> =
+        walk(&list.items).iter().filter(|(k, _)| *k == 7).map(|(k, b)| (*k, b[0], b[16])).collect();
+    assert_eq!(got, [(7, 3, 0), (7, 3, 1), (7, 4, 0), (7, 4, 1)], "resource by resource, group by group");
+    let entries: Vec<&[u8]> = list
+        .cuts
+        .iter()
+        .map(|&c| {
+            let at = usize::try_from(c).unwrap();
+            &list.items[at..at + 3]
+        })
+        .collect();
+    let want: [&[u8]; 6] = [b"o0a", b"o0b", b"o1a", b"c0a", b"c0b", b"c1a"];
+    assert_eq!(entries, want, "each entry's start, rising with the items");
+}
+
+/// S4 (spec/SHARED.md section 4): a thread that holds groups of two
+/// resources gives a root call of each. The hub keeps each under the
+/// resource its own `ASK` names, so a close of one leaves the other's end
+/// its way. Red with a call's resource read from the part it came in.
+#[test]
+fn s4_a_close_leaves_the_root_calls_of_the_thread_s_other_resource() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    r.open(2, OTHER_ID, "carts", [3, 4]);
+    let items = [call_item(1, &call_ask(5, "orders", None)), call_item(1, &call_ask(6, "carts", None))].concat();
+    let mut parts = [Gathered { thread: 3, from: Some((1, 0)), items: &items, cuts: &[] }];
+    r.merge(&mut parts, &mut List::default());
+    r.close(1);
+    let mut to = |ask| r.split_hand_in(&root_end(1, ask)).keys().copied().collect::<Vec<_>>();
+    assert_eq!(to(6), [3], "`carts`' call still ends on its thread");
+    assert_eq!(to(5), [FRONT], "`orders`' went with its close");
 }
 
 #[test]

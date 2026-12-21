@@ -213,8 +213,10 @@ impl Node {
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is
             // coming is held, unjudged, until form 7 (`client-sessions.5`;
-            // spec/SHELL.md 2.15 item 3). Under `one` none is held.
-            if parts.is_some() && self.lapse.holds(a.stream) {
+            // spec/SHELL.md 2.15 item 3). Under `one` none is held. One on
+            // `#sessions` itself never is: a lapse is fed to every other
+            // resource's groups, and a thread may hold both (spec/SHARED.md).
+            if parts.is_some() && self.lapse.holds(a.stream) && !self.sessions.is(number) {
                 self.lapse.held.push((number, link, flags, body.to_vec()));
                 return;
             }

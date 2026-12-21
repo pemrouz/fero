@@ -535,6 +535,9 @@ impl T {
 /// `io` carries them.
 struct World {
     ts: Vec<T>,
+    /// Whether threads are shared (spec/SHARED.md): forms 2 and 7 go to
+    /// every thread but the sender.
+    shared: bool,
 }
 
 impl World {
@@ -560,8 +563,11 @@ impl World {
                     }
                     HandTo::Others { resource, group } => {
                         assert!(self.ts[from].holds.contains(&(resource, group)), "form 2 and 7 name the sender");
-                        for t in self.ts.iter_mut().filter(|t| !t.holds.iter().any(|h| h.0 == resource)) {
-                            t.hand(&body);
+                        let shared = self.shared;
+                        for (i, t) in self.ts.iter_mut().enumerate() {
+                            if i != from && (shared || !t.holds.iter().any(|h| h.0 == resource)) {
+                                t.hand(&body);
+                            }
                         }
                     }
                 }
@@ -788,7 +794,7 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
 #[test]
 fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     let (a, b) = two();
-    let mut w = World { ts: vec![a, b] };
+    let mut w = World { ts: vec![a, b], shared: false };
     w.ts[0].gain(ORDERS, 0);
     // Group 1's thread takes a call before its copy is held: it leads and
     // has applied, but form 5 has not reached the home thread yet.
@@ -876,7 +882,7 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
 #[test]
 fn row_12_two_threads_gathers_merge_in_pick_16_s_order() {
     let (a, b) = two();
-    let mut w = World { ts: vec![a, b] };
+    let mut w = World { ts: vec![a, b], shared: false };
     w.ts[0].gain(ORDERS, 0);
     w.ts[1].gain(ORDERS, 1);
     w.carry();
@@ -951,7 +957,7 @@ fn row_12_two_threads_gathers_merge_in_pick_16_s_order() {
 #[test]
 fn form_1_field_12_names_the_other_group_s_leader() {
     let (a, b) = two();
-    let mut w = World { ts: vec![a, b] };
+    let mut w = World { ts: vec![a, b], shared: false };
     w.carry();
     for t in &mut w.ts {
         t.client(LINK);
@@ -1011,7 +1017,7 @@ impl T {
 #[test]
 fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     let (a, b) = two();
-    let mut w = World { ts: vec![a, b] };
+    let mut w = World { ts: vec![a, b], shared: false };
     w.ts[0].follows(ORDERS, 0, 1);
     w.ts[1].follows(ORDERS, 1, 1);
     w.carry();
@@ -1223,7 +1229,7 @@ fn lapse_world_with(dials: kernel::Dials) -> World {
     let mut o = T::new(3);
     o.open(ORDERS_NO, 0, ORDERS);
     let f = T::new(0);
-    let mut w = World { ts: vec![f, s0, s1, o] };
+    let mut w = World { ts: vec![f, s0, s1, o], shared: false };
     w.ts[1].gain(SESSIONS, 0);
     w.ts[2].gain(SESSIONS, 1);
     w.ts[3].gain(ORDERS, 0);
@@ -1640,6 +1646,211 @@ fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
 #[test]
 fn client_sessions_5_off_at_the_two_phases_bites() {
     bites("client-sessions.5", "forms_2_3_4_and_7_a_lapse_in_two_phases");
+}
+
+// Shared threads (spec/SHARED.md): a thread holds groups of several
+// resources.
+
+/// `ORDERS` and `ITEMS` crossed on two threads: thread 1 holds group 0 of
+/// `ORDERS` and group 1 of `ITEMS`, thread 2 the other two, each leading.
+fn crossed() -> World {
+    let mut a = T::new(1);
+    a.open(ORDERS_NO, 0, ORDERS);
+    a.open(ITEMS_NO, 1, ITEMS);
+    let mut b = T::new(2);
+    b.open(ORDERS_NO, 1, ORDERS);
+    b.open(ITEMS_NO, 0, ITEMS);
+    a.gain(ORDERS, 0);
+    a.gain(ITEMS, 1);
+    b.gain(ORDERS, 1);
+    b.gain(ITEMS, 0);
+    World { ts: vec![a, b], shared: true }
+}
+
+/// The numbers of the resources a gather's kinds 10 name, each with its
+/// row count.
+fn opens(bytes: &[u8]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    for (_, body) in items(bytes).into_iter().filter(|i| i.0 == OPENED) {
+        let mut r = wire::Reader::new(&body);
+        let number = r.varint().unwrap();
+        r.take16().unwrap();
+        for _ in 0..r.varint().unwrap() {
+            r.u16().unwrap();
+            r.varint().unwrap();
+            r.u16().unwrap();
+            r.take(4).unwrap();
+        }
+        out.push((number, r.varint().unwrap()));
+    }
+    out
+}
+
+/// S2 and S3: two resources crossed on two threads. Each opens once, from
+/// its own home thread, with both halves; and a take over both threads
+/// has each resource's notices side by side, though each thread gave
+/// notices of both. A group's row numbers are its own, 2p + g, whatever
+/// else its thread holds.
+#[test]
+fn s2_two_resources_crossed_on_two_threads_each_open_once_and_take_side_by_side() {
+    let mut w = crossed();
+    w.carry();
+    for t in &mut w.ts {
+        t.client(LINK);
+    }
+    for (i, name, g) in [(0usize, ORDERS, 0u16), (0, ITEMS, 1), (1, ORDERS, 1), (1, ITEMS, 0)] {
+        let t = &mut w.ts[i];
+        let rows: Vec<u8> = (1..=2u64).flat_map(|k| write(k, name, &[&part(g), &format!("r{k}")], 5, k)).collect();
+        t.send(LINK, &rows);
+        t.commit(name, g);
+        assert_eq!(t.said(), [(LINK, 1, DONE), (LINK, 2, DONE)]);
+    }
+    let (ia, ca) = w.ts[0].gather();
+    let (ib, cb) = w.ts[1].gather();
+    assert_eq!(opens(&ia), [(ORDERS_NO, 2)], "`ORDERS` from thread 1, its home, group 1's half held no row yet");
+    assert_eq!(opens(&ib), [(ITEMS_NO, 2)], "`ITEMS` from thread 2");
+    let mut parts = [
+        Gathered { thread: 2, from: Some((ORDERS_NO, 1)), items: &ib, cuts: &cb },
+        Gathered { thread: 1, from: Some((ORDERS_NO, 0)), items: &ia, cuts: &ca },
+    ];
+    let mut list = List::default();
+    merge(&mut parts, &mut list, &mut Calls::new());
+    let told: Vec<([u8; 16], u16)> = items(&list.items)
+        .iter()
+        .filter(|i| i.0 == NOTICES)
+        .map(|i| (i.1[..16].try_into().unwrap(), u16::from_le_bytes([i.1[16], i.1[17]])))
+        .collect();
+    assert_eq!(told, [key_of(ORDERS, 0), key_of(ORDERS, 1), key_of(ITEMS, 0), key_of(ITEMS, 1)]);
+    assert_eq!(numbers(&ia, &ca), [(0, 0), (0, 2), (1, 1), (1, 3)], "each group from its own place 0");
+    assert_eq!(numbers(&ib, &cb), [(1, 1), (1, 3), (0, 0), (0, 2)]);
+    // Later gathers open nothing again.
+    w.carry();
+    for t in &mut w.ts {
+        assert_eq!(opens(&t.gather().0), []);
+        t.done();
+    }
+}
+
+/// S5: `#sessions`' group 0 shares thread 1 with `ORDERS`' group 0, and
+/// its group 1 shares thread 2 with `ITEMS`' group 0. A lapse in group 0:
+/// - goes, coming, to every other thread, `#sessions`' other thread too,
+///   whose `ITEMS` holds the session's attempt with no end before the
+///   apply;
+/// - holds no attempt on `#sessions` itself;
+/// - is fed, in the step that applies it, to `ORDERS` on its own thread;
+/// - is known to a resource opened later on a thread already running, with
+///   no form 4: held while it waits, `lapsed` once applied.
+#[test]
+fn s5_a_lapse_reaches_every_resource_a_shared_thread_holds() {
+    const CARTS_NO: u64 = 4;
+    const LATE_NO: u64 = 5;
+    let mut s0 = T::new(1);
+    s0.open(SESSIONS_NO, 0, SESSIONS);
+    s0.open(ORDERS_NO, 0, ORDERS);
+    let mut s1 = T::new(2);
+    s1.open(SESSIONS_NO, 1, SESSIONS);
+    s1.open(ITEMS_NO, 0, ITEMS);
+    let mut w = World { ts: vec![T::new(0), s0, s1], shared: true };
+    w.ts[1].gain(SESSIONS, 0);
+    w.ts[1].gain(ORDERS, 0);
+    w.ts[2].gain(SESSIONS, 1);
+    w.ts[2].gain(ITEMS, 0);
+    for t in &mut w.ts {
+        t.client(LINK);
+    }
+    w.carry();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    lapse_proposed(&mut w, s);
+    let p = part(0);
+    w.ts[1].commit(SESSIONS, 0);
+    let held = w.carry();
+    let form_3 = bytes(&Hand::Held { resource: SESSIONS_NO, sessions: &list });
+    assert_eq!(held, [form_3.clone(), form_3], "the front and `#sessions`' other thread acknowledge");
+    // Its thread holds the session's attempt on `ITEMS`, unjudged, and on
+    // a resource opened on it now, but not one on `#sessions` itself.
+    w.ts[2].open(CARTS_NO, 0, "carts");
+    w.ts[2].gain("carts", 0);
+    w.ts[2].send(LINK, &write(1, ITEMS, &[&p, "r"], s, 1));
+    w.ts[2].send(LINK, &write(2, "carts", &[&p, "r"], s, 1));
+    assert_eq!((w.ts[2].proposed(ITEMS, 0), w.ts[2].proposed("carts", 0)), (0, 0), "held: no end before the apply");
+    let row = lease(session(1, 1));
+    w.ts[2].send(LINK, &write(3, SESSIONS, &[&row], s, 1));
+    w.ts[2].commit(SESSIONS, 1);
+    assert_eq!(w.ts[2].said(), [(LINK, 3, DONE)], "an attempt on `#sessions` is judged as it comes");
+    // Until the apply the lapse's own thread takes the session's attempts.
+    w.ts[1].send(LINK, &write(4, ORDERS, &[&p, "r"], s, 1));
+    w.ts[1].commit(ORDERS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 4, DONE)]);
+    // The apply: `ORDERS` is fed in that step, `ITEMS` and `carts` by form 7.
+    w.ts[1].hand(&held[0]);
+    w.ts[1].send(LINK, &write(5, ORDERS, &[&p, "r"], s, 2));
+    w.ts[1].commit(ORDERS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 5, LAPSED)]);
+    w.carry();
+    w.ts[2].commit(ITEMS, 0);
+    w.ts[2].commit("carts", 0);
+    assert_eq!(w.ts[2].said(), [(LINK, 1, LAPSED), (LINK, 2, LAPSED)]);
+    // A resource opened after it, on either thread, with no form 4.
+    for i in [1usize, 2] {
+        let t = &mut w.ts[i];
+        let name = if i == 1 { "late" } else { "later" };
+        t.open(LATE_NO, 0, name);
+        t.gain(name, 0);
+        t.send(LINK, &write(6, name, &[&p, "r"], s, 1));
+        t.commit(name, 0);
+        assert_eq!(t.said(), [(LINK, 6, LAPSED)]);
+    }
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// S6, the kernel's half: a thread that holds two groups numbers both
+/// groups' rows in one run, and a reopen of one asks its restore by how
+/// many rows that group handed out, not by the thread's last: the reader
+/// counts the group's rows. The copy comes back as it was, with the other
+/// group untouched. Red with the restore's last the thread's own number.
+#[test]
+fn s6_a_restore_counts_its_own_group_s_rows() {
+    let mut w = crossed();
+    let t = &mut w.ts[0];
+    let mut s = Stream::default();
+    t.client(LINK);
+    s.take(1, t);
+    for n in 1..=3u64 {
+        for (name, g) in [(ORDERS, 0u16), (ITEMS, 1)] {
+            t.send(LINK, &write(n, name, &[&part(g), &format!("r{n}")], 5, n));
+            t.commit(name, g);
+        }
+        s.take(1, t);
+    }
+    t.durable();
+    let of = |s: &Stream, name: &str, g: u16| -> Vec<u64> {
+        let key = key_of(name, g);
+        s.rows.iter().filter(|r| (r.group.resource, r.group.group) == key).map(|r| r.chain).collect()
+    };
+    let mine = of(&s, ORDERS, 0);
+    let count = wire::num::len64(&mine);
+    assert!(count > 3 && count < t.peers.last_chain(), "the thread's rows are of two groups");
+    let (before, beside) = (t.view(key_of(ORDERS, 0)), t.view(key_of(ITEMS, 1)));
+    t.form(&Hand::Close { resource: ORDERS_NO });
+    t.open(ORDERS_NO + 10, 0, ORDERS);
+    assert_eq!(t.out.restores, [kernel::Restore { resource: id(ORDERS), last: count, group: Some(0) }]);
+    for (first, last, end, rows) in &s.pieces(ORDERS, 0, *mine.last().unwrap(), 3) {
+        t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+    }
+    let after = t.view(key_of(ORDERS, 0));
+    assert_eq!((after.term, after.commit, after.applied), (before.term, before.commit, before.applied));
+    // The other group, untouched: its next write follows on.
+    let now = t.view(key_of(ITEMS, 1));
+    assert_eq!((now.term, now.commit), (beside.term, beside.commit));
+    t.said();
+    t.send(LINK, &write(9, ITEMS, &[&part(1), "r9"], 5, 4));
+    t.commit(ITEMS, 1);
+    assert_eq!(t.said(), [(LINK, 9, DONE)]);
+    t.done();
 }
 
 // Row 13 (spec/SHELL.md 2.15, as built at HT2).

@@ -1232,8 +1232,7 @@ mod room {
 /// batch at most, the buffer Raft keeps; each steady line here is a call
 /// past it, a miss for the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
-    ("mod.rs", "BTreeMap", 9, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back"),
-    ("mod.rs", "BTreeSet", 3, false, "the resources whose copies handed out a row this life: grown at a resource's first row"),
+    ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
     ("mod.rs", "Vec::new", 13, false, "the drive's lists, made once (11), each kept with its room since the cuts before H4c's switch; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
     ("mod.rs", "collect(", 6, false, "the copies' keys at a tick (2), a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),

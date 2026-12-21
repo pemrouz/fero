@@ -346,7 +346,9 @@ pub enum HandTo {
         group: u16,
     },
     /// Every thread but the other group of resource `resource`'s, `group`
-    /// being the sender's (forms 2 and 7).
+    /// being the sender's (forms 2 and 7). Where threads are shared, that
+    /// group's thread too, since it may hold another resource's group: every
+    /// thread but the sender (spec/SHARED.md).
     Others {
         /// The resource's number.
         resource: u64,

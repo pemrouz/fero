@@ -19,7 +19,7 @@ pub(crate) mod log;
 pub(crate) mod ping;
 pub(crate) mod verbs;
 
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
@@ -259,16 +259,19 @@ pub struct CopyView {
 /// answer is tape kind 6's pieces, in chain order.
 ///
 /// Under `Threads::Group` (spec/SHELL.md 2.15, as built at HT2, picks 4
-/// and 5) it names the one group the thread holds, and `last` is the
-/// thread's own number of its last row: the reader gives the group's rows
-/// to the chain number of that row, the n-th row of the group in the
-/// life being the thread's own row n, in pieces that tile chain numbers.
+/// and 5) it names the one group of the resource the thread holds, and
+/// `last` is how many rows that group handed out in this life: the reader
+/// gives the group's rows to the chain number of its row `last`, in pieces
+/// that tile chain numbers. For a thread that holds one group that is the
+/// thread's own number of its last row; a thread that holds more numbers
+/// the others' rows too (spec/SHARED.md), and its caller asks the reader
+/// once every row the thread handed out before the restore is durable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restore {
     /// The resource whose copies the rows restore.
     pub resource: [u8; 16],
     /// The last row to read: a chain number under `Threads::One`, the
-    /// thread's own number under `Threads::Group`.
+    /// group's own count of its rows in this life under `Threads::Group`.
     pub last: u64,
     /// The group whose rows a thread restores under `Threads::Group`;
     /// none under `Threads::One`, whose restore reads every row.
@@ -470,9 +473,11 @@ pub(crate) struct Drive {
     pub(crate) pings: ping::Pings,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
-    /// Each resource whose copies handed out a row in this life: its
-    /// reopen restores them from the journal.
-    wrote: BTreeSet<[u8; 16]>,
+    /// Each resource whose copies handed out a row in this life, with how
+    /// many: its reopen restores them from the journal, and under
+    /// `Threads::Group`, where a resource has one copy here, the count is
+    /// its restore's last ([`Restore`]).
+    wrote: BTreeMap<[u8; 16], u64>,
     /// The restores under way, in the order asked.
     restoring: VecDeque<Restoring>,
     /// The restores asked since Node last took them.
@@ -553,7 +558,7 @@ impl Drive {
             rd: raft::Ready::default(),
             pings: ping::Pings::default(),
             backs: Vec::new(),
-            wrote: BTreeSet::new(),
+            wrote: BTreeMap::new(),
             restoring: VecDeque::new(),
             restores: Vec::new(),
             #[cfg(feature = "tally")]
@@ -678,8 +683,9 @@ impl Drive {
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         let journal = self.dials.restore_at_open && self.dials.held;
-        if journal || self.wrote.contains(&resource) {
-            let last = self.next - 1;
+        if journal || self.wrote.contains_key(&resource) {
+            let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
+            let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];
             self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held, group });
             self.restores.push(Restore { resource, last, group });
@@ -752,7 +758,7 @@ impl Drive {
             "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
              2.6)",
         );
-        // Under `Threads::Group` the restore's last is an own number, which
+        // Under `Threads::Group` the restore's last is a group's own count, which
         // no piece's chain number is held to (HT2, pick 5).
         let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
         assert!(
@@ -1278,7 +1284,7 @@ impl Drive {
             self.next += 1;
         }
         if self.next > before {
-            self.wrote.insert(key.0);
+            *self.wrote.entry(key.0).or_default() += self.next - before;
         }
         if must_sync && self.next > before {
             self.needs = self.next - 1;
