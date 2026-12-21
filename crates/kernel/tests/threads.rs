@@ -1320,6 +1320,73 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     w.ts[1].done();
 }
 
+/// A root call of `ORDERS`, ask `ask`, with a check that passes: a call
+/// with no row key.
+fn root_call(ask: u64) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 0,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 0,
+    };
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(&mut m, "m", &v);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// Call 1's buffer: one hand-in of group "none", the end of root call
+/// `ask` on `link`, its value 8.
+fn root_end(link: u32, ask: u64) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(8));
+    let mut b = Vec::new();
+    wire::hand::put_hand_in(&mut b, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    let len = u32::try_from(b.len()).unwrap().to_le_bytes();
+    [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
+}
+
+/// HT1's review fixes, pick 2, Node's half: under `group` a root call of a
+/// link that went down goes at the down, and its end, which the hub sends
+/// to the front once it has let the link's calls go, is dropped with
+/// nothing done, on the front and on the home thread alike. An end on a
+/// link still up is answered as before.
+#[test]
+fn a_root_call_s_end_after_its_link_went_down_is_dropped() {
+    let (mut a, _) = two();
+    a.gain(ORDERS, 0);
+    a.client(LINK);
+    a.send(LINK, &root_call(1));
+    assert_eq!(a.said(), [], "taken: no answer until its end");
+    a.step(NodeIn::LinkDown { link: LINK });
+    a.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK, 1))));
+    assert_eq!(a.out.line, 1, "the entry is taken");
+    assert!(a.out.frames.is_empty(), "and dropped: no answer, no fault");
+    let mut f = T::new(0);
+    f.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK, 1))));
+    assert!(f.out.frames.is_empty(), "the front drops it too");
+    // A link up: the end is answered at once.
+    a.client(LINK + 1);
+    a.send(LINK + 1, &root_call(1));
+    a.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK + 1, 1))));
+    assert_eq!(a.said(), [(LINK + 1, 1, DONE)]);
+    a.done();
+    f.done();
+}
+
 /// HT1's review fixes, pick 1: a `#sessions` copy that keeps its lapse's
 /// entry K, with K + 1 appended after it, then loses its lead and gains
 /// it again before form 3, folds the kept entry ahead of Raft's tail,

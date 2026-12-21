@@ -144,21 +144,25 @@ pub struct Gathered<'a> {
     pub cuts: &'a [u64],
 }
 
-/// Each call a merge laid out as kind 2, by its link and ask number: the
-/// thread that brought it up, where its end goes when it is a root call's
-/// (a hand-in of group "none").
-pub type Calls = BTreeMap<(u32, u64), u64>;
+/// Each root call a merge laid out as kind 2 (a call with no row key), by
+/// its link and ask number: the thread that brought it up, where its end,
+/// a hand-in of group "none", goes, and its resource's number. A path
+/// call is not kept: its end names its group (HT1's review fixes, pick
+/// 2).
+pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 
 /// Lays the parts out into `list`, which it empties first: every kind 3,
 /// then kinds 7 and 8, then 9, 12, 1 and 11, 10, and 2; within a kind by
 /// the giving thread's resource number and group, the front first, each
 /// part's items in its own order. It reads only each item's head, but a
-/// kind 2 item's link and ask number, which it keeps in `calls`.
+/// kind 2 item's `ASK`, whose link and ask number it keeps in `calls` when
+/// it is a root call's.
 ///
 /// # Panics
 /// A part whose items do not walk by their heads: the giver's fault.
 pub fn merge(parts: &mut [Gathered<'_>], list: &mut List, calls: &mut Calls) {
     list.clear();
+    let mut keys = Keys::new();
     parts.sort_by_key(|p| p.from);
     for r in 0..7 {
         for p in parts.iter() {
@@ -174,7 +178,9 @@ pub fn merge(parts: &mut [Gathered<'_>], list: &mut List, calls: &mut Calls) {
                     let hi = p.cuts.partition_point(|&c| c < end);
                     list.cuts.extend(p.cuts[lo..hi].iter().map(|&c| c - at + base));
                     if kind == CALL {
-                        calls.insert(call_of(&p.items[ix64(at + HEAD)..ix64(end)]), p.thread);
+                        if let Some(call) = root_call(&p.items[ix64(at + HEAD)..ix64(end)], &mut keys) {
+                            calls.insert(call, (p.thread, p.from.map_or(0, |f| f.0)));
+                        }
                     }
                 }
                 at = end;
@@ -183,14 +189,20 @@ pub fn merge(parts: &mut [Gathered<'_>], list: &mut List, calls: &mut Calls) {
     }
 }
 
-/// A kind 2 item's link and ask number: its `u32` link, then the whole
-/// `ASK` message, whose body starts with field 1.
-fn call_of(body: &[u8]) -> (u32, u64) {
-    let bad = "kernel: a kind 2 item holds a link and a whole ASK (SHAPES 10.3)";
+/// A kind 2 item's link and ask number, when it is a root call's: its
+/// `u32` link, then the whole `ASK` message (its verb, flags and length,
+/// then its body), read strictly, a call with no row key.
+///
+/// # Panics
+/// An item that does not hold a link and a whole `ASK` that reads: the
+/// giver's fault.
+fn root_call(body: &[u8], keys: &mut Keys) -> Option<(u32, u64)> {
+    let bad = "kernel: a kind 2 item holds a link and a whole ASK that reads (SHAPES 10.3)";
     let mut r = Reader::new(body);
     let link = r.u32().expect(bad);
-    r.take(6).expect(bad);
-    (link, r.varint().expect(bad))
+    let (_, flags, len) = (r.u8().expect(bad), r.u8().expect(bad), r.u32().expect(bad));
+    let a = read_ask(flags, r.take(u64::from(len)).expect(bad), keys).expect(bad);
+    (a.kind == AskKind::Call && a.rows.left() == 0).then_some((link, a.ask))
 }
 
 /// Call 2, a take, from `list` into `buf` (SHAPES 10.3, as picked at H4c):
@@ -306,8 +318,8 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
-    /// Each call a take handed up, by its link and ask number: the thread
-    /// that brought it ([`merge`]).
+    /// Each root call a take handed up, by its link and ask number: the
+    /// thread that brought it and its resource ([`merge`]).
     pub calls: Calls,
     keys: Keys,
 }
@@ -335,12 +347,14 @@ impl Router {
         self.open.insert(number, Open { id, name: String::from(name), threads });
     }
 
-    /// Resource `number` closes: out of the table first.
+    /// Resource `number` closes: out of the table first, with its root
+    /// calls.
     pub fn close(&mut self, number: u64) {
         if let Some(o) = self.open.remove(&number) {
             self.ids.remove(&o.id);
             self.names.remove(&o.name);
         }
+        self.calls.retain(|_, c| c.1 != number);
     }
 
     /// The threads of resource `number`'s groups, when it is open.
@@ -349,9 +363,10 @@ impl Router {
         self.open.get(&number).map(|o| o.threads)
     }
 
-    /// A link went down: its subs go.
+    /// A link went down: its subs and its root calls go.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
+        self.calls.retain(|&(l, _), _| l != link);
     }
 
     /// The thread of group `group` of the resource `id` names.
@@ -459,7 +474,7 @@ impl Router {
         }
         let Ok(h) = wire::hand::read(body, &mut self.keys) else { return FRONT };
         let head = h.head();
-        self.calls.remove(&(head.link, head.ask)).unwrap_or(FRONT)
+        self.calls.remove(&(head.link, head.ask)).map_or(FRONT, |c| c.0)
     }
 }
 

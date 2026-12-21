@@ -34,22 +34,22 @@ fn notices(items: &mut Vec<u8>, cuts: &mut Vec<u64>, kind: u8, g: u16, entries: 
     cuts.extend(starts.into_iter().map(|s| u64::try_from(s).unwrap()));
 }
 
-/// A kind 2 item: link 0 and an `ASK` message whose body starts with ask
-/// number `ask`.
+/// A kind 2 item: link 0 and a root call's `ASK`, ask number `ask`.
 fn call(ask: u8) -> Vec<u8> {
-    let mut body = 0u32.to_le_bytes().to_vec();
-    body.extend_from_slice(&[ASK, 0, 2, 0, 0, 0, ask, 3]);
-    item(2, &body)
+    call_item(0, &call_ask(u64::from(ask), "orders", None))
 }
 
-/// Group 0's and group 1's gathers of resource 1, and the front's.
-fn gathers() -> [(Vec<u8>, Vec<u64>); 3] {
+/// Group 0's and group 1's gathers of resource 1, and the front's; group
+/// 0's with a root call last when `with_call`.
+fn gathers(with_call: bool) -> [(Vec<u8>, Vec<u64>); 3] {
     let (mut g0, mut c0) = (Vec::new(), Vec::new());
     g0.extend_from_slice(&item(3, b"lead-0"));
     notices(&mut g0, &mut c0, 7, 0, &[b"n0a", b"n0b"]);
     g0.extend_from_slice(&item(9, b"answer-0"));
     g0.extend_from_slice(&item(10, b"opened"));
-    g0.extend_from_slice(&call(7));
+    if with_call {
+        g0.extend_from_slice(&call(7));
+    }
     let (mut g1, mut c1) = (Vec::new(), Vec::new());
     g1.extend_from_slice(&item(3, b"lead-1"));
     notices(&mut g1, &mut c1, 8, 1, &[b"a1a"]);
@@ -73,7 +73,13 @@ fn walk(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 }
 
 fn merged() -> (List, Calls) {
-    let g = gathers();
+    merged_of(true)
+}
+
+/// The three gathers merged, group 0's root call among them when
+/// `with_call`.
+fn merged_of(with_call: bool) -> (List, Calls) {
+    let g = gathers(with_call);
     let mut parts = [
         Gathered { thread: 2, from: Some((1, 1)), items: &g[1].0, cuts: &g[1].1 },
         Gathered { thread: 0, from: None, items: &g[2].0, cuts: &g[2].1 },
@@ -115,18 +121,20 @@ fn row_12_the_merge_lays_every_kind_out_in_pick_16_s_order_both_groups_side_by_s
     }
     let want: Vec<&[u8]> = vec![b"n0a", b"n0b", b"a1a", b"n1a", b"n1b", b"n1c"];
     assert_eq!(entries, want);
-    // The call laid out is kept by its link and ask number, with its thread.
-    assert_eq!(calls.get(&(0, 7)), Some(&1));
+    // The root call laid out is kept by its link and ask number, with its
+    // thread and its resource.
+    assert_eq!(calls.get(&(0, 7)), Some(&(1, 1)));
 }
 
 #[test]
 fn row_12_the_take_fills_the_room_with_kind_13_and_loses_nothing() {
-    let (mut list, _) = merged();
-    let whole = walk(&list.items);
+    let (mut list, _) = merged_of(false);
     // Every room from the least a notice's entry needs up: the takes, kind
-    // 13 between them and parts joined again, give back the list.
-    for room in [31usize, 32, 40, 64, 1000] {
-        let (mut l, _) = merged();
+    // 13 between them and parts joined again, give back the list; with the
+    // root call last, from the least it needs.
+    for (with_call, room) in [(false, 31usize), (false, 32), (false, 40), (false, 64), (true, 70), (true, 1000)] {
+        let (mut l, _) = merged_of(with_call);
+        let whole = walk(&l.items);
         let mut got: Vec<(u8, Vec<u8>)> = Vec::new();
         let mut takes = 0;
         loop {
@@ -292,4 +300,100 @@ fn row_2_call_6_splits_form_1_by_slot_and_form_2_by_its_lowest_bit() {
     assert_eq!(read(&s.groups[0]), [6, 0]);
     assert_eq!(read(&s.groups[1]), [7, (1 << 32) - 3]);
     assert!(split_read(3, &[]).is_none());
+}
+
+/// A call `ASK` of method `m` on ask `ask`, its check naming `name`: a
+/// root call with no row key for `g` of `None`, else a path call on
+/// `["<a partition of g>", "r"]`.
+fn call_ask(ask: u64, name: &str, g: Option<u16>) -> Vec<u8> {
+    let mut path = Vec::new();
+    match g {
+        Some(g) => wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]),
+        None => path.extend_from_slice(NO_PATH),
+    }
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: u64::from(g.is_some()),
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: &path,
+        count: 0,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    wire::ask::put_call(&mut out, "m", &v);
+    end_message(&mut out, at, 0).unwrap();
+    out
+}
+
+/// A kind 2 item: link `link`, then the whole `ASK` message `ask`.
+fn call_item(link: u32, ask: &[u8]) -> Vec<u8> {
+    let mut body = link.to_le_bytes().to_vec();
+    body.extend_from_slice(ask);
+    item(2, &body)
+}
+
+/// Thread `thread`, which holds group `g` of resource `number`, gathered
+/// `items`, merged by the router's hub.
+fn gathered(r: &mut Router, thread: u64, number: u64, g: u16, items: &[u8]) {
+    let mut parts = [Gathered { thread, from: Some((number, g)), items, cuts: &[] }];
+    merge(&mut parts, &mut List::default(), &mut r.calls);
+}
+
+/// Call 1's entry of local link 0: a hand-in of group "none", the end of
+/// root call `ask` on `link`, its value 7.
+fn root_end(link: u32, ask: u64) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    let mut body = Vec::new();
+    wire::hand::put_hand_in(&mut body, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    let mut e = 0u32.to_le_bytes().to_vec();
+    e.extend_from_slice(&[0, 0]);
+    e.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    e.extend_from_slice(&body);
+    e
+}
+
+/// HT1's review fixes, pick 2: the hub keeps only root calls, and a
+/// link's leave at its down, so a stale pair never sends a root call's
+/// end to a thread that holds no such call. Red on HT1's code, which kept
+/// every call for ever: a path call laid out later on a link number used
+/// again took the first root call's end.
+#[test]
+fn the_hub_keeps_root_calls_alone_and_drops_a_link_s_at_its_down() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    r.open(2, OTHER_ID, "carts", [5, 6]);
+    // A root call of `orders`, link 1 ask 5, from its home thread.
+    gathered(&mut r, 3, 1, 0, &call_item(1, &call_ask(5, "orders", None)));
+    // Link 1 goes down; a link numbered 1 again brings a path call of
+    // `carts`' group 1, ask 5.
+    r.down(1);
+    gathered(&mut r, 6, 2, 1, &call_item(1, &call_ask(5, "carts", Some(1))));
+    // The first root call's end goes to the front, never to thread 6.
+    let split = r.split_hand_in(&root_end(1, 5));
+    assert_eq!(split.keys().copied().collect::<Vec<_>>(), [FRONT], "a stale pair names no thread");
+    // A path call is never kept: its end names its group.
+    for ask in 10..20 {
+        gathered(&mut r, 4, 1, 1, &call_item(2, &call_ask(ask, "orders", Some(1))));
+    }
+    assert!(r.calls.is_empty(), "no path call is kept: {:?}", r.calls);
+    // A root call's end goes to its thread, once.
+    gathered(&mut r, 5, 2, 0, &call_item(2, &call_ask(30, "carts", None)));
+    assert_eq!(r.split_hand_in(&root_end(2, 30)).keys().copied().collect::<Vec<_>>(), [5]);
+    assert_eq!(r.split_hand_in(&root_end(2, 30)).keys().copied().collect::<Vec<_>>(), [FRONT]);
+    // A close drops its resource's root calls.
+    gathered(&mut r, 5, 2, 0, &call_item(2, &call_ask(31, "carts", None)));
+    r.close(2);
+    assert!(r.calls.is_empty(), "a close drops its root calls");
 }

@@ -386,12 +386,17 @@ impl Node {
         });
         self.keys = keys;
         let (link, ask) = (h.head().link, h.head().ask);
-        let (number, owed) = self.roots.remove(&(link, ask)).unwrap_or_else(|| {
-            panic!(
+        let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
+            // Under `Threads::Group` the call's link went down, or its
+            // resource closed: no answer could reach it, so the end is
+            // dropped (spec/SHELL.md 2.15, HT1's review fixes, pick 2).
+            assert!(
+                self.thread.is_some(),
                 "kernel: the end of root call {ask} on link {link}, which Node does not keep, is the caller's fault \
                  (server/DESIGN.md 2.9, as built at S7b)"
-            )
-        });
+            );
+            return;
+        };
         self.going.retain(|g| (g.1, g.2) != (link, ask));
         let answer = match h.outcome() {
             Outcome::Refused { code, reason: value } => Said { reason: Some(reason(value)), ..said(ask, code) },

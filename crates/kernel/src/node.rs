@@ -835,6 +835,12 @@ impl Node {
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
                 self.gone(*link);
+                // Under `Threads::Group` a root call of a link gone goes:
+                // the hub no longer routes its end here (spec/SHELL.md
+                // 2.15, HT1's review fixes, pick 2).
+                if self.thread.is_some() {
+                    self.roots.retain(|&(l, _), _| l != *link);
+                }
                 self.drive.as_mut().expect(IN).pings.gone(*link);
             }
             NodeIn::Frame { link, bytes } => {
