@@ -124,11 +124,52 @@ The two-group bounds raise the resource's version alone (`Raise = {"rv"}`): with
 
 ## The runs
 
-*(After the reading; added with the results.)*
+One TLC worker, `-Xmx2g`, TLC 2026.12.16, on a shared cloud box; times are wall clock *(measured)*. The small set is one `./run.sh` (`results/runs-small.txt`); the two big bounds were run by name, `./run.sh two` and `./run.sh deep` (`results/runs-big.txt`). `./run.sh big` runs them all.
+
+| cfg | Result | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `roll` | holds *(checked)* | 5,790 | 22 | 5 s |
+| `after` | holds *(checked)* | 2,875 | 18 | 2 s |
+| `lead` | holds *(checked)* | 3,863 | 16 | 3 s |
+| `alter` | holds *(checked)* | 5,028 | 17 | 5 s |
+| `differs` | holds *(checked)* | 14 | 5 | 1 s |
+| `split` | holds *(checked)* | 52,790 | 21 | 14 s |
+| `after2` | holds *(checked)* | 198,176 | 25 | 231 s |
+| `full` | holds *(checked)* | 529,769 | 30 | 234 s |
+| `two` | holds *(checked)* | 3,287,682 | 28 | 749 s |
+| `deep` | holds *(checked)* | 5,355,100 | 35 | 830 s |
+| `asis-live` | fails `RaiseWhenAble`, 8 states *(checked)* | 627 | 8 | 1 s |
+| `asis-last` | fails `RaiseWhenAble`, 11 states *(checked)* | 2,232 | 11 | 2 s |
+| `asis-old` | fails `WritableOnOthers`, 11 states *(checked)* | 1,742 | 11 | 1 s |
+| `vote-only` | fails `WritableOnOthers`, 10 states *(checked)* | 2,256 | 10 | 3 s |
+| `no-stand` | fails `Settles`, a loop after 11 states *(checked)* | 4,536 | 16 | 2 s |
+| `no-rtake` | fails `NoServeUnable`, 8 states *(checked)* | 3,675 | 8 | 2 s |
+| `asis-stale` | holds `NotStaleBack` *(checked)* | 4,212 | 17 | 1 s |
+| `reach-raised` | reached, 12 states *(checked)* | 1,536 | 12 | 1 s |
+| `reach-old` | reached, 5 states *(checked)* | 93 | 5 | 1 s |
+| `reach-back` | reached, 15 states *(checked)* | 3,375 | 15 | 1 s |
+| `reach-stale` | reached, 6 states *(checked)* | 79 | 6 | 1 s |
+| `reach-split` | reached, 7 states *(checked)* | 449 | 7 | 1 s |
+
+A "fails" or "reached" run stops at its first trace, so its count is what TLC had seen by then. Each trace is in `results/traces/`.
 
 ## The mutants
 
-*(After the reading; added with the results.)*
+The tool's last line (`results/mutants-last-lines.txt`; the whole run in `results/mutants/`):
+
+```
+ok mutants Format: rules 23, made 30, equivalent 0, frame-dead 0, caught 30 of 30 (100.0 %), bar 85 %; flips and swaps 7 of 7 (100.0 %)
+```
+
+The bar is met *(checked)*: 30 of 30 on the whole, strict. Flips and swaps alone: 7 of 7, all flips (no update here has an ordered list to swap). The 23 drops are caught by construction. The 7 flips are the comparisons of the settings take-up (`<=` and `<`), the answer (`>=`), the resource take-up (`<=` and `<`) and the two raises' "only upward" (`>`). Each was caught: by `NoStuck` (a take-up or an answer that waits for good), by `TakeAfterHome` (a take-up made twice) or by `NoLower` (a raise to the version in force).
+
+The tool printed no notes. The 29 sites, by class:
+
+- **Rules, caught** (23): the take-ups, the answer, `TakeRv`'s four lines and both of `StepDown`'s, the roll's refusal of a build that folds differently, the open's check, both raises' three lines, the fold's version, its build check and its update, and the candidate's check. Each property that caught a drop is in `results/mutants/mutants.md`; every property but `SameRows`, `LeadUp` and `NoServeUnable` caught at least one.
+- **Not rules, said so in the reading** (5): `AlterAdd`'s entry (survived: no property asks that an alter be made); `AnswerAlter`'s `~answered` (equivalent: a second answer changes nothing); `Write`'s two checks (equivalent: in the fixed model no leader that cannot run or speak its group's versions ever wins, so the judge's own check never refuses; it is a second wall); `Elect`'s voter's check (equivalent: the fixed variant has none).
+- **Not a rule, not foreseen** (1): `Fold`'s "only what is committed and held" (`fold-all.1`). Dropped, the fold reads past the log's end and TLC stops with an error, so the tool counts it ill-formed (choice 1). The line is a rule in the plain sense, but its loss cannot be run here.
+
+The 36 `env` lines were not mutated; the reading lists each and why.
 
 ## What the model found
 
