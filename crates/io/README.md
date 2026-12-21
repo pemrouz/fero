@@ -62,6 +62,9 @@ its start check alone, which refuses to start a server with
 | `src/line.rs` | H8 | the addon's safe half (SHELL 2.8, "As built at H8"): `Settings`, one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, else `config`; `Shell`, one server for a Node process, every dial the shell's; `step(kind, input, buf)`, each call read from its tape kind and its bytes by `wire`'s tape reader, whole, kind 15 (the drain) refused; the take room kept for the process, filled in place when the caller's buffer is that room, and a read room, grown to the largest size asked, through which reads, health and any other take are copied |
 | `src/room.rs` | H8 | a room lent with the size the caller asked, which the tape records and Node fills at most; `Room::kept`, a room never freed, so the addon's one external buffer over it cannot outlive its memory |
 | `src/kthread.rs`, `src/server.rs` | H8 | the wake a function (`Wake`) the kernel thread calls where it unparked a thread; `Call::Health`, call 4, with a room as a take and a read have |
+| `src/journal.rs` | HT2 | chain numbers given here (SHELL 2.15, "As built at HT2"): each `Buffer` names its kernel thread, and its rows take the next chain numbers in the order the buffers come (`journal.1`'s second site; thread 0's own numbers must be the chain numbers, any other thread's run from 1 each life); after a flush, each thread whose rows it newly covers is told `Mark { thread, own, chain }`, its own last row written before the flush began and the stream's mark (`journal.2`) |
+| `src/reader.rs` | HT2 | a restore under `group` asked by the thread's own last row and its group (its own row n is the n-th row of its group in the life), its pieces tiling chain numbers with the group's rows alone; the restores queued together read in one pass, each segment once (`restores`, `passed`) |
+| `src/kthread.rs` | HT2 | `Durable` stepped with the thread's own mark; a restore held until that mark reaches its last, then asked with the stream's mark |
 
 ## Its gates
 
@@ -159,6 +162,15 @@ its start check alone, which refuses to start a server with
   takes in place and copied, call 4 until both groups lead, a read, each
   refusal before an input, the wake called, a stop that frees the dir for
   a second life). The addon itself is [crates/node](../node/README.md).
+- Since HT2 (SHELL 2.15, "HT2 is built"), the journal table holds a row
+  with two threads' buffers queued behind a held flush
+  (`two_threads_rows_take_chain_numbers_as_they_come`, `journal.1`'s
+  second site in `tests/plants.rs`), and `tests/restore.rs` row 13's
+  reader part (`a_resource_s_two_restores_read_the_journal_once`) and its
+  part with Node: two threads of a resource, each a Node under `group`
+  over one journal, closed and opened again, their restores read in one
+  pass and each tape replayed `same` through `sim`'s map
+  (`two_threads_restore_by_own_numbers_and_replay_through_the_map`).
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
