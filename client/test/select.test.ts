@@ -997,6 +997,9 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
   const root = await fails(f.data.get({ version: true }))
   assert.equal(root.code, 'bad-arg')
   assert.match(root.hint, /a row's lens/)
+  // Not built yet on the root, in 2.11's words: the hint makes no rule of it (AV's review).
+  assert.match(root.hint, /on the root it is not built yet\.$/)
+  assert.doesNotMatch(root.hint, /has none/)
   assert.equal(s.subs.length, subs, 'no SUB')
   assert.equal(s.drains.length, drains, 'nothing sent')
   assert.deepEqual(await f.data[K].get(undefined), { n: 1 }, 'undefined is no argument, as before')

@@ -32,15 +32,15 @@ const versionOnly = (o: unknown): boolean => {
 
 /**
  * `get()`'s arguments (spec/SURFACE.md 5.5 pick 3): none, or `{ version: true }` alone on a row's
- * or a field's lens (`get.3`); anything else is `bad-arg` (2.11). On the root (`root`) a version
- * is refused: a version is one row's, and a whole resource has none. Off, `{ version: true }` is
- * read as no argument: the value alone.
+ * or a field's lens (`get.3`); anything else is `bad-arg` (2.11). On the root (`root`) it is
+ * refused too, as not built yet: what it answers there is open (spec/SURFACE.md 7.2 item 12).
+ * Off, `{ version: true }` is read as no argument: the value alone.
  */
 export const getArgs = (resource: string, args: readonly unknown[], root: boolean): GetOpts | FeroError => {
   const given = args.filter((a) => a !== undefined)
   if (given.length === 0) return { version: false }
   if (given.length === 1 && versionOnly(args[0])) {
-    if (root) return refused('bad-arg', resource, { detail: 'get({ version: true }) of every row', hint: 'Call get({ version: true }) on a row\'s lens: a version is one row\'s, and a whole resource has none.' })
+    if (root) return refused('bad-arg', resource, { detail: 'get({ version: true }) of every row', hint: 'Call get({ version: true }) on a row\'s lens: on the root it is not built yet.' })
     return { version: rule('get.3', () => true, false) }
   }
   return refused('bad-arg', resource, { detail: 'an argument to get()', hint: 'Call get() with nothing, or with { version: true }: its other options are not built yet.' })
