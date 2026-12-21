@@ -18,6 +18,8 @@
 #                                   flush ten times back to back, ten minutes' rest, once more
 #   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
 #                                   most bytes a Ready hands out, each value in turn, three rounds
+#   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
+#                                   turn, its per-writer half metered, then the kernel step again
 #   sh perf/laptop/run.sh status    the steps done so far
 #
 # SP (default ~/fero-laptop) holds the tools, the scratch files and the sheet ($SP/sheet).
@@ -310,6 +312,39 @@ dials() {
   done
 }
 
+# PERF-09's look on the laptop (5.5, "PERF-09's look on the laptop"): PERF-09 six times, plain and
+# with the meter on in turn, plain first; PERF-09's per-writer half three times with the meter on;
+# then the rows on the addon's kernel step again, since a picture is built across steps. Each run
+# after the full idle check; a metered run's servers' output and thread readings kept in its folder.
+look() {
+  d=$OUT/meter
+  mkdir -p "$d"
+  say "PERF-09's look: io's binaries built first, untimed"
+  cargo build -q --release -p io --bins
+  for run in perf09-plain-1 perf09-meter-1 perf09-plain-2 perf09-meter-2 perf09-plain-3 perf09-meter-3 \
+    perf09-writer-meter-1 perf09-writer-meter-2 perf09-writer-meter-3; do
+    marked "meter.$run" && continue
+    case $run in perf09-writer-*) pin=perf09-writer ;; *) pin=perf09 ;; esac
+    case $run in *-meter-*) m=1 k=$d/$run ;; *) m= k= ;; esac
+    rm -rf "$SP/pins-work" "$d/$run"
+    timed "meter-$run" "$d/$run.txt" env PINS_DIR="$SP/pins-work" PINS_METER="$m" PINS_KEEP="$k" sh "$ROOT/perf/pins/run.sh" "$pin"
+    rm -rf "$SP/pins-work"
+    tail -n 1 "$d/$run.txt.part" | grep -q '^ended ' || die "PERF-09's look's run $run did not end (exit $rc): see $d/$run.txt.part"
+    mv "$d/$run.txt.part" "$d/$run.txt"
+    mark "meter.$run"
+  done
+  marked meter.kernel-step && return 0
+  data_pin
+  say "the kernel step again: the addon's test build first, untimed"
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  rm -rf "$SP/addon-work"
+  timed "meter-kernel-step" "$d/kernel-step.txt" env ADDON_DIR="$SP/addon-work" sh "$ROOT/perf/addon/run.sh" kernel-step
+  rm -rf "$SP/addon-work"
+  tail -n 1 "$d/kernel-step.txt.part" | grep -q '^ended ' || die "the kernel step again did not end (exit $rc): see $d/kernel-step.txt.part"
+  mv "$d/kernel-step.txt.part" "$d/kernel-step.txt"
+  mark meter.kernel-step
+}
+
 # P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
 # own file is copied out of the clone's results folder, which then goes back to the commit's, so a
 # stop leaves the clone clean; judge reads the laptop's files, put back in first.
@@ -588,6 +623,7 @@ step() {
     tls) pins tls ;;
     disk) disk ;;
     dials) dials ;;
+    meter) look ;;
     *) die "no step $1" ;;
   esac
 }
@@ -617,12 +653,12 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials)
+  disk | dials | meter)
     ready
     rm -f "$OUT/stopped"
     step env
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,24p' "$0"; exit 2 ;;
+  *) sed -n '2,26p' "$0"; exit 2 ;;
 esac

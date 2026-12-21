@@ -359,6 +359,53 @@ def dials(d, warn):
     return out
 
 
+LOOK_RUNS = ('perf09-plain-1', 'perf09-meter-1', 'perf09-plain-2', 'perf09-meter-2', 'perf09-plain-3', 'perf09-meter-3',
+             'perf09-writer-meter-1', 'perf09-writer-meter-2', 'perf09-writer-meter-3')
+LOOK_KEEP = re.compile(r'^(meter server \d|threads|meter: |FAIL)', re.M)
+
+
+def look(d, warn):
+    """PERF-09's look on the laptop (5.5, "PERF-09's look on the laptop"): recorded, never judged; nothing if the step has not run."""
+    got = [(r, read(os.path.join(d, r + '.txt'))) for r in LOOK_RUNS]
+    ks = read(os.path.join(d, 'kernel-step.txt'))
+    if not any(t for _, t in got) and not ks:
+        return []
+    out = ['## PERF-09\'s look, on the laptop (after part 2)', warn,
+           'PERF-09 six times, plain and with the meter on in turn, plain first; then PERF-09\'s per-writer half three times with the meter on; each run after the full idle check. Read as the look reads (rule 1: a thread of server 1 with work for at least 90 % of the window; rule 2 if none). Recorded beside the cloud box\'s reading, never judged. Each run\'s file holds every server\'s two `meter` lines; its folder beside it holds each server\'s output and the thread readings.', '',
+           '| Run | Meter | Answered a second | Sessions | Held | Blocks | Tape lost |', '|---|---|---|---|---|---|---|']
+    plain, metered = [], []
+    for r, t in got:
+        if not t:
+            out.append('| %s | | (not run) | | | | |' % r)
+            continue
+        m = RATE.search(t)
+        h = HELD.search(t)
+        stops = STOPPED.findall(t)
+        blocks = sum(int(b) for _, _, b, _, _ in stops if b.isdigit())
+        lost = sum(int(x) for *_, x in stops if x.isdigit())
+        on = '-meter-' in r
+        if m and r.startswith('perf09-plain'):
+            plain.append(int(m.group(5)))
+        if m and r.startswith('perf09-meter'):
+            metered.append(int(m.group(5)))
+        out.append('| %s | %s | %s | %s | %s | %d | %d |' % (
+            r, 'on' if on else 'off', m.group(5) if m else '-', ('%s of %s' % (m.group(6), m.group(7))) if m else '-',
+            h.group(1) if h else '-', blocks, lost))
+    out.append('')
+    if len(plain) == 3 and len(metered) == 3:
+        out += ['PERF-09\'s middle: %d a second plain, %d with the meter on.' % (sorted(plain)[1], sorted(metered)[1]), '']
+    for r, t in got:
+        if t and '-meter-' in r:
+            out += ['### ' + r, '', '```'] + [ln for ln in t.split('\n') if LOOK_KEEP.match(ln)] + ['```', '']
+    out += ['### The kernel step again', '',
+            'The rows on the addon\'s `kernel-step` again, since a picture is built across steps: the pictures that came whole, and the kernel step\'s p99 while they go. Recorded.', '']
+    if ks:
+        out += ['```'] + [ln for ln in ks.split('\n') if ADDON_KEEP.match(ln)] + ['```', '']
+    else:
+        out += ['(not run)', '']
+    return out
+
+
 def addon(d):
     """The rows on the addon (5.5, "The rows on the addon"): each row's reading lines, as its run wrote them."""
     out = []
@@ -478,6 +525,7 @@ def main(d):
         out += ['## TLS both ways (part 2)', warn]
         out += tls(os.path.join(d, 'pins'))
         out += dials(os.path.join(d, 'dials'), warn)
+        out += look(os.path.join(d, 'meter'), warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)
