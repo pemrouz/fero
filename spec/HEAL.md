@@ -459,6 +459,157 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 - **Each record says where its code lives**: the kernel, `directory`, `io`, or the TypeScript, as 1.1 maps them.
 - **Each record that can be switched off has a named test that turns red** (T4, BUILD 4.3), at 85 % for the slice.
 
+**The table** (made at G0, 2026-12-21). One row a slice-2 record, 142, in section order. *Section* is the part of section 2 that designs it, as 1.1 maps it. *Step* is the step of section 6 that puts its marker in. GW holds none: it draws bytes, and each record's marker goes in where its rule is judged. *Code* is where the marker sits: the kernel, `directory`, `io` or the TypeScript; a record built in two places names both. *Switched off* names the monitor, configuration or table row that turns red when the record's switch is off (5.1's monitors, the world's configurations, and each step's tables); each is written and seen red on its plant at its step's frame, before the code, so a name here may be sharpened there, never dropped.
+
+| Id | Section | Step | Code | Switched off, what turns red |
+|---|---|---|---|---|
+| `raft-config.15` | 2.1 | G4 | kernel (`members.rs`); io (`names.rs`) | `wipe`; its plant at G4 |
+| `disk-incarnation.2` | 2.1 | G4 | io (`dir.rs`, `boot.rs`) | `wipe`: a wiped dir drawn the same disk id comes back as its old peer |
+| `dir-lease.19` | 2.1 | G4 | io (`boot.rs`, `dir.rs`) | the lease table: a dir of another project opened, not refused naming both |
+| `home-records.1` | 2.2 | G5 | kernel (`home.rs`) | `homeless` with `record`: a copy with no home copy keeps no records |
+| `home-records.2` | 2.2 | G5 | kernel (`home.rs`) | `homeless` with the home group down: a client's check goes unanswered; `directory` |
+| `meta-directory.1` | 2.2 | G5 | kernel (`home.rs`, `heal.rs`) | `record` |
+| `meta-directory.4` | 2.2 | G5 | kernel (`home.rs`); io (the delete) | `heal` with F-02: a copy deletes its files before the record drops it |
+| `genesis-conditional-create.1` | 2.3 | G5 | io (`store.rs`) | the store's table: two creates of one name both succeed; `one-id` |
+| `genesis-conditional-create.2` | 2.3 | G5 | io (`store.rs`, `dir.rs`) | the store's table under the power-cut sweep: an id stored that no dir holds; `one-id` |
+| `genesis-conditional-create.3` | 2.3 | G5 | io (`store.rs`); kernel (Node takes the answer) | `one-id` |
+| `genesis-conditional-create.4` | 2.3 | G5 | kernel (`home.rs`) | `grow`: a founded resource whose first entry lacks a record; model 2 |
+| `genesis-conditional-create.5` | 2.3 | G5 | io (`store.rs`) | `one-id`; the store's table: an id of another project or name adopted |
+| `genesis-conditional-create.6` | 2.3 | G5 | io (`store.rs`, `dir.rs`); kernel (the join) | `one-id`: a dir that holds an id adopts another |
+| `genesis-conditional-create.7` | 2.3 | G5 and G7 | io (`store.rs`) | `boxes`: the joining box founds the name again |
+| `genesis-conditional-create.8` | 2.3 | G5 | kernel (`home.rs`) | `grow` with F-04: a group opens a slot that is not its own, or applies a seed row twice |
+| `store-calls.1` | 2.3 | G5 | io (`store.rs`) | the store's table: a create that is not one atomic step, or one served across boxes |
+| `growth.1` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` |
+| `growth.2` | 2.4 | G5 | kernel (`heal.rs`) | `voters` (`NoChurn`) and `promote-now` in `grow` |
+| `growth.3` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` with a machine killed at two voters |
+| `growth.4` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` with a learner killed |
+| `growth.5` | 2.4 | G5 | kernel (`home.rs`) | `handback`'s spread |
+| `learners.3` | 2.4 | G5 | kernel (`heal.rs`) | `promote-now` |
+| `healing-self.1` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal`; E-52's properties |
+| `healing-self.2` | 2.5 | G8 | kernel (`heal.rs`) | `voters` and `promote-now` in `heal`: a voter that joins unheld |
+| `healing-self.3` | 2.5 | G8 | kernel (`heal.rs`) | `promote-now` |
+| `healing-self.4` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal` |
+| `healing-self.5` | 2.5 | G8 | kernel (`heal.rs`) | no switch: structure, Raft changes its voters only by a config entry |
+| `healing-self.6` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal` |
+| `healing-self.7` | 2.5 | G8 | kernel (`heal.rs`) | `voters` (`NoChurn`) in `heal`, a live voter removed |
+| `healing-self.8` | 2.5 | G8 | kernel (`heal.rs`) | F-02 in `heal`: a removal from three voters loses a write |
+| `healing-self.9` | 2.5 | G8 | kernel (`heal.rs`) | no switch: as `.5` |
+| `healing-self.10` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal` |
+| `healing-self.11` | 2.5 | G8 | kernel (`heal.rs`) | `voters`: once calm, the config is not the placement |
+| `healing-self.12` | 2.5 | G8 | kernel (`heal.rs`) | F-02 in `heal`; E-52's properties |
+| `healing-self.13` | 2.5 | G8 | kernel (`heal.rs`) | no switch: as `.5` |
+| `healing-self.14` | 2.5 | G8 | kernel (`heal.rs`) | `promote-now` |
+| `healing-self.15` | 2.5 | G8 | kernel (`heal.rs`) | `voters` and `one-change` in `heal`: an add before its placement |
+| `healing-self.16` | 2.5 | G8 | kernel (`heal.rs`) | `heal` with a spare the leader cannot reach: the group never heals |
+| `healing-self.17` | 2.5 | G8 | kernel (`heal.rs`); io (`links.rs`, the dial) | `heal` with spares known only by the directory: the group never heals |
+| `healing-self.18` | 2.10 | G6 | kernel (`snap.rs`; the front thread's count) | `trim` whole: a third snapshot at a time taken, not refused |
+| `healing-self.19` | 2.5 | G8 | kernel (`heal.rs`) | a table row of G8's: a pick among machines with one copy and five takes the one with five |
+| `healing-self.20` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal` on a resource of two groups: a standby kept |
+| `link-pings.2` | 2.5 | G4 | kernel (`members.rs`) | the links table: a peer that sends appends but no ping is gone |
+| `link-pings.3` | 2.5 | G4 | kernel (`members.rs`) | `heal`: a dead voter is never replaced |
+| `link-pings.4` | 2.5 | G4 | kernel (`members.rs`) | `voters` (`NoChurn`) in `heal` with a link cut and healed |
+| `meta-members.1` | 2.5 | G10 | kernel (the leave) | `leave` with `voters`: healing picks the leaver before it says it is retiring |
+| `meta-members.2` | 2.5 | G8 | kernel (`heal.rs`) | `leave` and `heal`: a retiring machine placed or promoted |
+| `planner-hints.1` | 2.5 | G8 | kernel (`heal.rs`) | `hints`: a stale gone hint removes a live voter (`voters`) |
+| `planner-hints.2` | 2.5 | G8 | kernel (`heal.rs`) | `hints`: a gone hint healed only after `evict.after` |
+| `planner-hints.5` | 2.5 | G8 | kernel (`heal.rs`) | `hints` with `voters`: the placement is not the hint's |
+| `handback.1` | 2.6 | G9 | kernel (`heal.rs`) | `handback` |
+| `handback.2` | 2.6 | G9 | kernel (`heal.rs`) | `handback`: leadership sent to a learner |
+| `handback.3` | 2.6 | G9 | kernel (`heal.rs`; the front thread's count) | `handback`: more than the cap in flight |
+| `handback.4` | 2.6 | G9 | kernel (`heal.rs`) | `handback`: a lost transfer holds its place and hand-backs stop |
+| `handback.5` | 2.6 | G5 | kernel (`home.rs`) | `hints`: a lead hint undone; `handback`'s spread |
+| `handback.6` | 2.6 | G5 | kernel (`home.rs`) | `handback`'s spread |
+| `planner-hints.3` | 2.6 | G9 | kernel (`heal.rs`) | `hints`: a lead hint undone by the hand-back |
+| `planner-hints.4` | 2.6 | G9 | kernel (`heal.rs`) | `hints`: a lead hint that waits for the hand-back |
+| `planner-hints.6` | 2.6 | G9 and G10 | kernel (`heal.rs`, the drain) | `drain` and `hints`: a draining machine wins a group (model 5's finding) |
+| `clean-stop.1` | 2.7 | G10 | kernel (the leave) | `leave` with `voters`: a retiring voter removed with no spare |
+| `clean-stop.2` | 2.7 | G10 | kernel (the leave) | `leave` with F-02; model 4 |
+| `clean-stop.3` | 2.7 | G10 | kernel (the leave) | `leave` with `stop-calls` |
+| `clean-stop.4` | 2.7 | G10 | kernel (the leave) | `leave` on a group of one voter, with F-02 |
+| `clean-stop.5` | 2.7 | G10 | kernel (the leave) | `leave` with a dead voter: the leave never ends |
+| `clean-stop.6` | 2.7 | G10 | kernel (the leave) | F-04 in `leave` |
+| `clean-stop.7` | 2.7 | G10 | kernel (the drain) | `drain` with `stop-calls` |
+| `open.7` | 2.7 | G16 | TypeScript (`server/`) | the example's check: Ctrl-C ends `ok`; a server test that a signal runs the clean stop |
+| `watchdog.1` | 2.8 | G12 | kernel (`watch.rs`) | `watchdog` in `stall` |
+| `watchdog.2` | 2.8 | G12 | kernel (`watch.rs`) | `watchdog` in `stall` |
+| `watchdog.3` | 2.8 | G12 | kernel (`watch.rs`) | `watchdog` in `stall`, the stalled server a follower |
+| `watchdog.4` | 2.8 | G12 | kernel (`watch.rs`) | F-04 in `stall` |
+| `error-shape.4` | 2.8 | G12 and G16 | TypeScript (`client/`); kernel (`watch.rs`) | a client test: every server stalled answers a call `busy` |
+| `quiet-groups.1` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`; model 8 |
+| `quiet-groups.2` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`; model 8 |
+| `quiet-groups.3` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet` |
+| `quiet-groups.4` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet` (`NoStuck`) |
+| `quiet-groups.5` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`: a write judged before its group wakes |
+| `quiet-groups.6` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet` with a leader cut off (`NoDeafLeader`) |
+| `quiet-groups.7` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet` with links cut and back (`NoStuck`) |
+| `raft-prevote-checkquorum.7` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`'s plant, a leader that keeps a dead voter active |
+| `small-project-timers.1` | 2.9 | G11 | kernel (`quiet.rs`) | G11's frame: a sleeping project takes writes within 1.5 s of waking |
+| `row-store.5` | 2.10 | G2 | kernel (`snap.rs`) | no switch: structure, the kernel has no other path to the rows; `snapshot-equal` holds it |
+| `judging-state.1` | 2.10 | G2 | kernel (`snap.rs`) | `snapshot-equal`: tables left out of a snapshot |
+| `journal.9` | 2.10 | G2 | io (`groupseg.rs`) | the segment table under the power-cut sweep; `boot-same` |
+| `journal.10` | 2.10 | G2 | io (`journal.rs`) | `boot-same` under the power-cut sweep |
+| `tier.8` | 2.10 | G2 | kernel (`snap.rs`, the trim floor) | `trim-safe` with a history setting: a reader inside it answered `expired` |
+| `tier.10` | 2.10 | G2 | io (the delete); kernel (what names a file) | `trim-safe` |
+| `input-recorder.4` | 2.10 | G2 | io (`journal.rs`) | `trim` with the recorder on: a window's replay after the journal's cut |
+| `bulk-rate-cap.1` | 2.10 | G6 | io (`rate.rs`) | the rate table: a catch-up's bytes a second above the cap |
+| `subscribe.8` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a reader below the trim skipped ahead |
+| `subscribe.9` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a follower answers `expired` |
+| `subscribe.21` | 2.10 | none named | TypeScript (`client/`, `server/derive/`) | none named: no step puts its marker in the client or the deriver |
+| `subscribe.22` | 2.10 | none named | TypeScript (`client/`, `server/derive/`) | none named: as `.21` |
+| `raft-snapshot.1` | 2.10 | G2 | kernel (`snap.rs`) | `snapshot-equal`: a cut at an index not yet applied |
+| `raft-snapshot.4` | 2.10 | G2 | kernel (`snap.rs`); io (`snapfile.rs`) | `trim-safe` under the power-cut sweep |
+| `raft-snapshot.5` | 2.10 | G2 | kernel (`snap.rs`) | `trim-safe` |
+| `raft-snapshot.8` | 2.10 | G6 | kernel (`snap.rs`); io (`snapfile.rs`) | `trim` whole with a power cut mid-send: a part loaded |
+| `journal.13` | 2.11 | G3 | io (`segment.rs`, `journal.rs`) | the reserve's table: a data row written into the reserve |
+| `journal.14` | 2.11 | G3 | io (`segment.rs`) | the reserve's table: a segment from the reserve not marked |
+| `journal.15` | 2.11 | G3 and G13 | io (free space); kernel (the refusal) | the reserve's table and `full`: writes taken below the reserve, or not taken again once space is freed |
+| `journal.19` | 2.11 | G3 | io (free space); TypeScript (`server/`, the line) | a health test at 80 % of a disk |
+| `disk-incarnation.1` | 2.12 | G13 | kernel (`repair.rs`); io (the `bad` file) | `bad-batch` in `repair` |
+| `par-repair.1` | 2.12 | G13 | kernel (`repair.rs`) | `bad-batch` |
+| `par-repair.2` | 2.12 | G13 | kernel (`repair.rs`) | `bad-batch` |
+| `par-repair.3` | 2.12 | G13 | kernel (`repair.rs`) | `repair` with F-02; model 7 |
+| `par-repair.4` | 2.12 | G13 | kernel (`repair.rs`) | `repair` with F-02: a bad copy repaired from a bad one |
+| `par-repair.5` | 2.12 | G13 | kernel (`repair.rs`) | `repair` with `REPAIRED` late and doubled, F-02 |
+| `par-repair.6` | 2.12 | G13 | kernel (`repair.rs`); io (the write) | `bad-batch` under the power-cut sweep |
+| `soft-directory.1` | 2.13 | G7 | kernel (the announcements) | `directory`: a live copy not found |
+| `soft-directory.2` | 2.13 | G7 | kernel (the announcements) | `heal` with spares known only by the directory: no spare found |
+| `soft-directory.3` | 2.13 | G7 | kernel (the announcements) | `dirhost`: a new host's table stays empty |
+| `soft-directory.4` | 2.13 | G7 | `directory` | the crate's table: an entry kept past its link or 20 silent beats |
+| `soft-directory.5` | 2.13 | G7 | kernel (the announcements) | `directory`: a client given a copy no longer held |
+| `soft-directory.6` | 2.13 | G7 | io (`dirhost.rs`) | `dirhost` |
+| `soft-directory.7` | 2.13 | G7 | kernel (the announcements); io (`links.rs`) | `boxes`: a seed that knows no copy on the other box |
+| `soft-directory.8` | 2.13 | G7 | TypeScript (`client/`) | `directory` (E-51's D1) |
+| `soft-directory.9` | 2.13 | G7 | TypeScript (`client/`) | `directory` with members killed one by one |
+| `soft-directory.10` | 2.13 | G7 | TypeScript (`client/`); kernel (an opener's ask across boxes) | `boxes`: a lookup given up |
+| `soft-directory.11` | 2.13 | G7 | `directory` | the crate's table: an old announcer's link drops the new entry |
+| `soft-directory.12` | 2.13 | G7 | `directory` | the crate's table: a clean leave leaves a dead address |
+| `soft-directory.13` | 2.13 | G7 | TypeScript (`client/`) | `directory`: a link of another id taken |
+| `meta-catalog.1` | 2.14 | G10 | kernel (`home.rs`); TypeScript (`server/`, the open) | `roll`: an open with other options taken |
+| `meta-catalog.2` | 2.14 | G10 | kernel (`home.rs`) | `roll` with F-02: the old hash removed first |
+| `meta-catalog.3` | 2.14 | G10 | kernel (`heal.rs`) | `roll` and `heal`: a machine with no allowed hash made a copy |
+| `meta-catalog.4` | 2.14 | G10 | kernel (`home.rs`) | a table row of G10's: a write taken while the gate is read-only |
+| `meta-catalog.5` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
+| `cluster-version.2` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
+| `cluster-version.3` | 2.14 | G10 | kernel (`home.rs`) | `roll`: an old kernel made a copy |
+| `cluster-version.5` | 2.14 | G10 | kernel (`home.rs`) | a table row of G10's: a version lowered |
+| `fold-version.1` | 2.14 | G10 | kernel (`home.rs`) | `roll` with F-04 |
+| `fold-version.3` | 2.14 | G10 | kernel; TypeScript | no switch: it says what the version names; `.4` to `.7` hold it |
+| `fold-version.4` | 2.14 | G10 | kernel | F-04 in `roll` |
+| `fold-version.5` | 2.14 | G10 | kernel | `roll`; model 10 |
+| `fold-version.6` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
+| `fold-version.7` | 2.14 | G10 | TypeScript (`server/`); kernel | a server test of G10's: a copy that would fold differently taken |
+| `recover.1` | 2.15 | G14 | kernel; TypeScript (`server/`, `recover`) | recover's table: a change made before the listing |
+| `recover.2` | 2.15 | G14 | kernel | recover's table: a recovery while a dropped voter answers; `recover` |
+| `recover.3` | 2.15 | G14 | kernel | `recover` with F-02; model 9 |
+| `meta-directory.2` | 2.15 | G14 | kernel (`home.rs`) | `incarnation` in `recover` |
+| `meta-directory.3` | 2.15 | G14 | kernel (`home.rs`) | `incarnation` in `recover` |
+| `meta-directory.7` | 2.15 | G14 | kernel (`home.rs`) | `incarnation` (`EndsOnReach`) |
+| `row-store.8` | 2.16 | G12 | kernel; TypeScript (`server/`) | `stall` with F-04: a main thread that missed notices and was not told |
+
+Of the 142: 135 can be switched off, each with a named test; 5 cannot, since they say what a structure is (`healing-self.5`, `.9`, `.13`, `row-store.5`, `fold-version.3`); and 2 have no step (`subscribe.21`, `.22`). T4's 85 % is then at least 115 of the 135 caught, the rest listed on the map with a reason.
+
+**Two records with no step** (G0's finding; no step is made up for them). `subscribe.21` and `.22` are a reader's: a subscription is expired only on a server's answer, and expired ends it. Slice 1's client and deriver already read `END` and `expired` (2.10), but no step of section 6 puts their markers into `client/` or `server/derive/`, and G16's TypeScript names founding's open, finding, Ctrl-C and `busy`, not them. A step must take them, or a card move them (the first bullet above).
+
 ## 5. Tests
 
 ### 5.1 The world
