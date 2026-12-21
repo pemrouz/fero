@@ -30,6 +30,8 @@
 //!   halves, one kind 12); 9 (a sub dropped with no `END`); kind 24 on the
 //!   front alone; kind 25 (a thread takes only the messages its list
 //!   names); and a forward's ask number tagged with its thread.
+//! - Who pings (as built at HT3, pick 16): each thread once at a member
+//!   link's up, then the front alone, every `ping_ms`.
 //!
 //! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
 //! lapse's two phases are each switched off in a copy of this binary,
@@ -1204,6 +1206,42 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     b.by_peer(1, &m);
     assert_eq!(b.said(), [(LINK, 40, DONE)]);
     b.done();
+}
+
+// Who pings (2.15 item 3, "Pings"; as built at HT3, pick 16).
+
+/// Under `Threads::Group` each thread's first frame on a member link is a
+/// `PING`, and after it the front alone pings the link, every `ping_ms`,
+/// whatever else went on it; no other thread does, its group held or not.
+/// Red on a build where every thread pings as `Threads::One`'s Node does:
+/// its front, which holds no group, never pings, and its group's thread
+/// does.
+#[test]
+fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
+    const PEER_LINK: u32 = 7;
+    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..inside::DIALS };
+    for idle in [false, true] {
+        let dials = kernel::Dials { ping_idle: idle, ..dials };
+        let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
+        b.open(ORDERS_NO, 1, ORDERS);
+        for t in [&mut front, &mut b] {
+            t.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
+            assert_eq!(t.verbs(PEER_LINK), [frame::PING], "each thread's first frame on the link");
+        }
+        for ms in 2..=301 {
+            // The front answers an ask that names no open resource now and
+            // then, so the link is never quiet for `ping_ms`.
+            if ms % 50 == 0 {
+                front.send(PEER_LINK, &write(ms, "nowhere", &["a", "r"], 5, ms));
+                assert_eq!(front.verbs(PEER_LINK), [ANSWER]);
+            }
+            front.tick(ms);
+            let want: &[u8] = if ms % 100 == 1 { &[frame::PING] } else { &[] };
+            assert_eq!(front.verbs(PEER_LINK), want, "the front at {ms} ms, ping_idle {idle}");
+            b.tick(ms);
+            assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at {ms} ms, ping_idle {idle}");
+        }
+    }
 }
 
 // Forms 2, 3, 4 and 7: a session's lapse in two phases.
