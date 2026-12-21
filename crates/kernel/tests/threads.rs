@@ -782,7 +782,9 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
 /// Row 10: the home thread gives kind 10 once, with both halves' rows,
 /// only after group 1's half (form 5); group 1's thread gives none, and
 /// hands up no kind 2 of the open before form 8, so no take carries a call
-/// before its resource's kind 10.
+/// before its resource's kind 10. At a reopen with rows in both groups,
+/// its row count is group 0's and group 1's together (HT1's review fixes,
+/// pick 8).
 #[test]
 fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     let (a, b) = two();
@@ -827,6 +829,38 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     w.carry();
     let (home, _) = w.ts[0].gather();
     assert!(!kinds(&home).contains(&OPENED), "kind 10 comes once");
+    // Two rows of group 0 and three of group 1, then both groups opened
+    // again, numbered `ORDERS_NO` + 10: the reopen's one kind 10 counts
+    // all five, group 1's by its form 5.
+    let rows = |g: u16, n: u64| -> Vec<u8> {
+        (1..=n).flat_map(|i| write(i, ORDERS, &[&part(g), &format!("r{i}")], 5 + u64::from(g), i)).collect()
+    };
+    w.ts[0].client(LINK);
+    w.ts[0].send(LINK, &rows(0, 2));
+    w.ts[0].commit(ORDERS, 0);
+    w.ts[1].send(9, &rows(1, 3));
+    w.ts[1].commit(ORDERS, 1);
+    let done = |said: Vec<(u32, u64, u8)>| said.iter().filter(|s| s.2 == DONE).count();
+    assert_eq!((done(w.ts[0].said()), done(w.ts[1].said())), (2, 3), "every write done");
+    w.ts[0].reopen(ORDERS_NO, 0, ORDERS);
+    w.ts[1].reopen(ORDERS_NO, 1, ORDERS);
+    w.ts[0].gain(ORDERS, 0);
+    w.ts[1].gain(ORDERS, 1);
+    w.carry();
+    let (home, _) = w.ts[0].gather();
+    let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
+    assert_eq!(opened.len(), 1, "one kind 10 for the reopen");
+    let mut r = wire::Reader::new(&opened[0]);
+    assert_eq!(r.varint().unwrap(), ORDERS_NO + 10);
+    assert_eq!(r.take16().unwrap(), id(ORDERS));
+    for _ in 0..r.varint().unwrap() {
+        r.u16().unwrap();
+        r.varint().unwrap();
+        r.u16().unwrap();
+        r.take(4).unwrap();
+    }
+    assert_eq!(r.varint().unwrap(), 2 + 3, "kind 10's rows: group 0's two and group 1's three");
+    assert!(r.is_done());
     for t in &w.ts {
         t.done();
     }

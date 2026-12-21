@@ -200,8 +200,8 @@ impl Node {
 
     /// At each step's end under `Threads::Group`: form 1 for each group
     /// whose term or leader known moved since its last form 1, form 5 once
-    /// group 1 is held and applied; then every hand-off of the step goes
-    /// out.
+    /// group 1 is held and applied, with the rows applied then; then every
+    /// hand-off of the step goes out.
     pub(crate) fn handed_off(&mut self, out: &mut NodeOut) {
         if self.thread.is_none() {
             return;
@@ -221,9 +221,12 @@ impl Node {
                     hand(&mut self.handing, to, &Hand::Leader { resource: number, group: g, term: now.0, leader });
                 }
                 let applied = h.commit.is_some_and(|c| h.g.applied() >= c);
+                // Group 1's rows applied now, not as the last take left
+                // them: a boot makes form 5 before any take (HT1's review
+                // fixes, pick 5).
                 if group == 1 && !other && applied {
                     let mut rows = 0u64;
-                    h.g.read_pass(&r.chunks, &mut |_, _, _, _| rows += 1);
+                    h.g.rows(&r.chunks, &mut |_, _, _| rows += 1);
                     half = Some((h.leader.map_or(0, |l| u64::from(l) + 1), rows));
                 }
             }
