@@ -68,6 +68,10 @@
 //! - `sock`: a link's socket, plain or, under the test feature
 //!   `tls-timing` alone, wrapped in `rustls`.
 //!
+//! For PERF-09's look (SHELL 5.5, "PERF-09's look"):
+//! - `meter`: where a server's time goes, counted on the kernel thread and
+//!   the journal thread; a test's switch of `bare`.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
@@ -101,6 +105,8 @@ pub mod link;
 pub mod links;
 #[cfg(target_os = "linux")]
 pub mod load;
+#[cfg(target_os = "linux")]
+pub mod meter;
 #[cfg(target_os = "linux")]
 pub mod names;
 #[cfg(target_os = "linux")]
