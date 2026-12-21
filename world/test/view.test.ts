@@ -38,7 +38,7 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk'
 }
 
 test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
   const sim = new Sim(module)
   const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0 }
   try {
@@ -73,7 +73,7 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
 // Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: no tape holds a Raft fact, so the
 // appended, commit and apply hops come from the replay's sent view, and the check holds the same.
 test('TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
   const sim = new Sim(module)
   let done = 0, appended = 0, commits = 0
   try {
@@ -96,7 +96,7 @@ test('TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is fo
 })
 
 test('the check\'s rows: each fault planted in what the viewer found is red by its name', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
   const sim = new Sim(module)
   let tr: Trace
   try {
@@ -172,7 +172,7 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
 })
 
 test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\'s record and its answer', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
   const sim = new Sim(module)
   let tr: Trace
   try {
@@ -198,7 +198,7 @@ test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\
 
 test('the lines, the page, --write and the command', async (t) => {
   const dir = scratch(t)
-  const r = new Runner(module, readArgs(['--keep', dir], {}))
+  const r = new Runner(module, readArgs(['--keep', dir, '--threads', 'one'], {}))
   const sim = new Sim(module)
   let tr: Trace, line: string, trace: SeedTrace
   try {

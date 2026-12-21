@@ -15,7 +15,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, resourceId } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10),
@@ -127,7 +127,7 @@ export class Endpoint {
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
     // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
     this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
-    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
+    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, config === 'base' && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
   }
 
   /**

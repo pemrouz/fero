@@ -8,18 +8,20 @@
 // lines; and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed)
 // and its reach lines summed over its shards, each count still at 0 named.
 //
-//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--out <dir>] [--resume]
+//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group] [--out <dir>] [--resume]
 //       ends `ok sweep: <n> configurations, <m> seeds green`, or `FAIL sweep: ...`.
-//       `--out` is `target/world/sweep/` when none is named.
+//       `--out` is `target/world/sweep/` when none is named; `--threads` is the runner's
+//       (a kernel thread a group when none is named), and names each shard's files.
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CONFIGS, ROOT, SEEDED, modulePath } from './wasm.ts'
+import { CONFIGS, DEFAULT_THREADS, ROOT, SEEDED, THREADS, modulePath } from './wasm.ts'
+import type { Threads } from './wasm.ts'
 
-interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, out: string, resume: boolean }
+interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, threads: Threads, out: string, resume: boolean }
 
 const readArgs = (argv: readonly string[]): Args => {
-  const a: Args = { configs: [...SEEDED], from: 1, to: 1000, shards: 10, jobs: 2, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
+  const a: Args = { configs: [...SEEDED], from: 1, to: 1000, shards: 10, jobs: 2, threads: DEFAULT_THREADS, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
   for (let k = 0; k < argv.length; k += 2) {
     const v = argv[k + 1] ?? ''
     if (argv[k] === '--resume') {
@@ -36,6 +38,10 @@ const readArgs = (argv: readonly string[]): Args => {
     } else if (argv[k] === '--shards' || argv[k] === '--jobs') {
       if (!/^[1-9]\d{0,3}$/.test(v)) throw new Error(`${argv[k]} is a number above 0`)
       a[argv[k] === '--shards' ? 'shards' : 'jobs'] = Number(v)
+    } else if (argv[k] === '--threads') {
+      const t = THREADS.find((x) => x === v)
+      if (t === undefined) throw new Error(`--threads is ${THREADS.join(' or ')}`)
+      a.threads = t
     } else if (argv[k] === '--out' && v !== '') a.out = path.resolve(v)
     else throw new Error(`no option ${argv[k] ?? ''}`)
   }
@@ -44,7 +50,7 @@ const readArgs = (argv: readonly string[]): Args => {
 
 /** A shard's files. */
 const files = (a: Args, config: string, i: number): { out: string, err: string } => {
-  const base = path.join(a.out, 'shards', `${config}.${i}of${a.shards}`)
+  const base = path.join(a.out, 'shards', `${config}.${a.threads}.${i}of${a.shards}`)
   return { out: `${base}.out`, err: `${base}.err` }
 }
 
@@ -59,7 +65,7 @@ const runShard = (a: Args, wasm: string, config: string, i: number): Promise<num
   const out = openSync(f.out, 'w'), err = openSync(f.err, 'w')
   const t0 = Date.now()
   const p = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(ROOT, 'world', 'run.ts'),
-    '--config', config, '--seeds', `${a.from}..${a.to}`, '--shard', `${i}/${a.shards}`], {
+    '--config', config, '--seeds', `${a.from}..${a.to}`, '--shard', `${i}/${a.shards}`, '--threads', a.threads], {
     env: { ...process.env, FERO_WASM: wasm }, stdio: ['ignore', out, err],
   })
   p.on('close', (code) => {
@@ -70,8 +76,8 @@ const runShard = (a: Args, wasm: string, config: string, i: number): Promise<num
   })
 })
 
-/** Reach lines (`reach`, `client reach`, `fresh`, `lapse`, `lease`, since S6 `outputs`): `<what> <config>: <words> <n>, ...`. */
-const REACH = /^(reach|client reach|fresh|lapse|lease|outputs) (\S+): (.*)$/
+/** Reach lines (`reach`, `client reach`, `fresh`, `lapse`, `lease`, since S6 `outputs`, since slice 1b's HT3 `refused` and `handoffs`): `<what> <config>: <words> <n>, ...`. */
+const REACH = /^(reach|client reach|fresh|lapse|lease|outputs|refused|handoffs) (\S+): (.*)$/
 
 /** One configuration's shards read together: its file, its summary lines and whether it is green. */
 const gather = (a: Args, config: string): { green: boolean, lines: string[] } => {
