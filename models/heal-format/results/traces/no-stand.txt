@@ -1,0 +1,182 @@
+Error: Temporal property Settles was violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ has = (0 :> <<1, 1, 1>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 1)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1>>, <<1>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 0
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 2: <RaiseFv(0,2) line 240, col 3 to line 246, col 94 of module Format>
+/\ has = (0 :> <<1, 1, 1>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 1)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1>>, <<1>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 0
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 3: <Copy(0,2) line 297, col 3 to line 303, col 89 of module Format>
+/\ has = (0 :> <<1, 2, 1>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = FALSE
+/\ used = (0 :> <<<<1>>, <<1>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 0
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 4: <Crash(3) line 309, col 3 to line 318, col 60 of module Format>
+/\ has = (0 :> <<1, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 0)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, FALSE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 5: <Fold(0,2,2) line 251, col 3 to line 256, col 93 of module Format>
+/\ has = (0 :> <<1, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 0)
+/\ code = <<2, 2, 2>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, FALSE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 6: <Start(3,1) line 217, col 3 to line 224, col 82 of module Format>
+/\ has = (0 :> <<1, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 0)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 7: <Elect(0,3) line 274, col 3 to line 282, col 84 of module Format>
+/\ has = (0 :> <<1, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 8: <Copy(0,1) line 297, col 3 to line 303, col 89 of module Format>
+/\ has = (0 :> <<2, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1, 2>>, <<>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 9: <Fold(0,3,1) line 251, col 3 to line 256, col 93 of module Format>
+/\ has = (0 :> <<2, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1>>, <<1, 2>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 10: <Fold(0,1,2) line 251, col 3 to line 256, col 93 of module Format>
+/\ has = (0 :> <<2, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 3)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1, 2>>, <<1, 2>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+State 11: <StepDown(0) line 197, col 3 to line 202, col 89 of module Format>
+/\ has = (0 :> <<2, 2, 2>>)
+/\ nw = 0
+/\ log = (0 :> <<[k |-> "set", v |-> 2], [k |-> "fv", v |-> 2]>>)
+/\ ldr = (0 :> 0)
+/\ code = <<2, 2, 1>>
+/\ nstop = 0
+/\ cmt = (0 :> 2)
+/\ gap = TRUE
+/\ used = (0 :> <<<<1, 2>>, <<1, 2>>, <<1>>>>)
+/\ stale = FALSE
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ ndown = 1
+/\ answered = TRUE
+/\ roll = TRUE
+
+Back to state 10: <Elect(0,3) line 274, col 3 to line 282, col 84 of module Format>
+

@@ -1,0 +1,20 @@
+ok roll: pass (want pass); 18241 generated, 5790 distinct; depth 22; 5 s
+ok after: pass (want pass); 8875 generated, 2875 distinct; depth 18; 2 s
+ok lead: pass (want pass); 11225 generated, 3863 distinct; depth 16; 3 s
+ok alter: pass (want pass); 22360 generated, 5028 distinct; depth 17; 5 s
+ok differs: pass (want pass); 20 generated, 14 distinct; depth 5; 1 s
+ok split: pass (want pass); 230430 generated, 52790 distinct; depth 21; 14 s
+ok after2: pass (want pass); 1012687 generated, 198176 distinct; depth 25; 231 s
+ok full: pass (want pass); 2198025 generated, 529769 distinct; depth 30; 234 s
+ok asis-live: violated (want violated); 1657 generated, 627 distinct; depth 8; 1 s; fails: Action property RaiseWhenAble, 8 states in the trace
+ok asis-last: violated (want violated); 7910 generated, 2232 distinct; depth 11; 2 s; fails: Action property RaiseWhenAble, 11 states in the trace
+ok asis-old: violated (want violated); 5279 generated, 1742 distinct; depth 11; 1 s; fails: Invariant WritableOnOthers, 11 states in the trace
+ok vote-only: violated (want violated); 6243 generated, 2256 distinct; depth 10; 3 s; fails: Invariant WritableOnOthers, 10 states in the trace
+ok no-stand: violated (want violated); 15036 generated, 4536 distinct; depth 16; 2 s; fails: Temporal property Settles, 11 states in the trace
+ok no-rtake: violated (want violated); 8194 generated, 3675 distinct; depth 8; 2 s; fails: Action property NoServeUnable, 8 states in the trace
+ok asis-stale: pass (want pass); 19024 generated, 4212 distinct; depth 17; 1 s
+ok reach-raised: violated (want violated); 4282 generated, 1536 distinct; depth 12; 1 s; fails: Invariant NotRaised, 12 states in the trace
+ok reach-old: violated (want violated); 141 generated, 93 distinct; depth 5; 1 s; fails: Invariant NotOldRefused, 5 states in the trace
+ok reach-back: violated (want violated); 9186 generated, 3375 distinct; depth 15; 1 s; fails: Invariant NotBackServes, 15 states in the trace
+ok reach-stale: violated (want violated); 136 generated, 79 distinct; depth 6; 1 s; fails: Invariant NotStaleBack, 6 states in the trace
+ok reach-split: violated (want violated); 956 generated, 449 distinct; depth 7; 1 s; fails: Invariant NotUnableLeads, 7 states in the trace
