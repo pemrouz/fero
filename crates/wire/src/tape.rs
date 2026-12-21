@@ -1455,6 +1455,36 @@ fn pointed_parts<'a>(b: &mut Reader<'a>) -> Result<(u64, &'a [u8], &'a [u8]), Ba
     Ok((count, rows, frame))
 }
 
+/// How many messages the frame of a [`Event::PartPointed`] holds, walked as
+/// it stands: a message on `list` that is an `APPEND` by its entries and its
+/// context (its batches are not there), any other by its length. `None`
+/// where the walk cannot go on.
+fn pointed_messages(frame: &[u8], list: &[u8]) -> Option<u64> {
+    let mut named = Named::Listed(rising(list).peekable());
+    let mut r = Reader::new(frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..)?);
+    let mut place = 0;
+    while !r.is_done() {
+        let verb = r.u8().ok()?;
+        let flags = r.u8().ok()?;
+        let len = u64::from(r.u32().ok()?);
+        if named.names(place) && verb == crate::frame::APPEND {
+            r.take(APPEND_FIELDS).ok()?;
+            for _ in 0..r.varint().ok()? {
+                r.take(8).ok()?;
+                r.u8().ok()?;
+            }
+            if flags & crate::raft::CONTEXT != 0 {
+                let c = r.varint().ok()?;
+                r.take(c).ok()?;
+            }
+        } else {
+            r.take(len).ok()?;
+        }
+        place += 1;
+    }
+    Some(place)
+}
+
 /// How many whole messages a frame holds, walked by their lengths from
 /// its header; where the walk cannot go on, it stops.
 #[must_use]
@@ -1839,6 +1869,15 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             if link & POINTED != 0 {
                 let list = rising_list(b, 1, None, Bad::Part)?;
                 let (count, rows, frame) = pointed_parts(b)?;
+                // The list is held to what the plain form's is (SHAPES 10.4):
+                // each place below the frame's count of messages, and not
+                // every message. The frame has its batches left out, so its
+                // messages are counted by walking it as it stands.
+                let n = pointed_messages(frame, list).ok_or(Bad::NotOneFrame)?;
+                let last = rising(list).last();
+                if last.is_none_or(|l| l >= n) || rising(list).count() as u64 == n {
+                    return Err(Bad::Part);
+                }
                 return Ok(Event::PartPointed { link: link & !POINTED, list, count, rows, frame });
             }
             let mut ahead = *b;

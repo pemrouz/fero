@@ -76,6 +76,19 @@ const TWO_PINGS: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
+/// `tape-part-pointed`'s frame: two messages, an `APPEND` of two type 1
+/// entries whose batches are left out (message 0, on the list) and a
+/// `PING` (message 1, whole). Its header says the whole frame's length,
+/// 207, which the left-out batches (two empty ones, 55 bytes each) make up.
+const PART_POINTED_FRAME: &[u8] = &[
+    0xf5, 0x01, 0x00, 0x00, 0xcf, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0x12, 0x00, 0xc3, 0x00, 0x00, 0x00, 0x01,
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x01, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x05,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
 /// A pointer that names no batch.
 const NONE: Pointer = Pointer { first: 0, count: 0 };
 
@@ -265,6 +278,19 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-part-past", BadEvent(Bad::Part)),
     ("bad-tape-part-falls", BadEvent(Bad::Part)),
     ("bad-tape-part-frame-short", BadEvent(Bad::NotOneFrame)),
+    (
+        "tape-part-pointed",
+        Case::Event(Event::PartPointed {
+            link: 7,
+            list: &[1, 0],
+            count: 2,
+            rows: &[0x28, 0, 0, 0, 0, 0, 0, 0, 3],
+            frame: PART_POINTED_FRAME,
+        }),
+    ),
+    ("bad-tape-part-pointed-past", BadEvent(Bad::Part)),
+    ("bad-tape-part-pointed-every", BadEvent(Bad::Part)),
+    ("bad-tape-part-pointed-walk", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-length-long", BadEvent(Bad::Field(Refused::LongVarint))),
     (
@@ -681,10 +707,10 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Part { link: tape::POINTED - 1, list: &[1, 0], frame: TWO_PINGS },
         Event::PartPointed {
             link: 7,
-            list: &[2, 0, 3],
+            list: &[1, 0],
             count: 2,
             rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3],
-            frame: POINTED_FRAME,
+            frame: PART_POINTED_FRAME,
         },
     ]
 }
@@ -1049,7 +1075,14 @@ fn a_frame_in_part_leaves_out_only_its_listed_messages_batches() {
         let e = Event::PartPointed { link: 4, list: &list, count, rows: &rows, frame: &left };
         let mut out = Vec::new();
         put_event(&mut out, &e);
-        assert_eq!(Reader::new(&out).tape_event(), Ok(e));
+        // A list that names every message is kind 1's, and kind 25 refuses
+        // it, as in the plain form.
+        let read = Reader::new(&out).tape_event();
+        if places.len() == 3 {
+            assert_eq!(read, Err(Bad::Part), "{places:?}");
+        } else {
+            assert_eq!(read, Ok(e), "{places:?}");
+        }
     }
     // The list names every message: the same bytes as kind 1's form.
     let mut list = Vec::new();
