@@ -1,0 +1,1 @@
+ok mutants Recover: rules 22, made 29, equivalent 2, frame-dead 0, caught 27 of 27 (100.0 %), bar 85 %; flips and swaps 5 of 5 (100.0 %)
