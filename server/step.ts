@@ -2,6 +2,8 @@
 // partition as a step. The handler reads the newest judged rows of its partition and its own
 // writes. Its writes are kept back until it returns, then go down as one list with the versions
 // of all it read. The kernel answers at once: taken, a clash (the handler runs again), or late.
+// The steps of one turn share a round: each reads what the ones before it wrote, and all go down in
+// one line call, each judged on its own, so one that clashes takes with it only those that read it.
 // A handler that has not settled one macrotask after it began waits for something outside: the
 // step is refused. Steps of one partition run one after the other when the dial says so.
 import { type LensHost, isLens, lens } from '../client/src/lens.ts'
@@ -15,7 +17,7 @@ import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import { line } from './line.ts'
 import { type Ctx, type Handler, type Place, THREW, UNENCODABLE, encode, reasonOf, text } from './run.ts'
-import { type Dials, frozen, readPart, readRows, tally, valueAt, withAt } from './sketch.ts'
+import { type Dials, frozen, holdPart, readPart, readRows, tally, valueAt, withAt } from './sketch.ts'
 import { DEEP } from '../client/src/write.ts'
 
 /** Writes numbered from here answer nothing by themselves. */
@@ -23,10 +25,26 @@ const QUIET = 2 ** 40
 const TRIES = 8
 const CONFLICT = 50
 const STEP = 1
-const CLASH = 2
+/** A round's most steps, its longest time to gather them, and a turn's longest time in rounds, ms. */
+const ROUND = 48, GATHER_MS = 2, TURN_MS = 8
+const LATE = 2 ** 50
 
-interface Row { here: boolean, value: unknown }
+/** Where a row's value in a round came from: its version at the read, or a step of the round. */
+type From = { v: Parts } | { by: number }
+interface Row { readonly here: boolean, readonly value: unknown, readonly from: From | null }
+interface Part { readonly moved: number, readonly rows: Map<Step, Row> }
 type End = { ok: true, value: unknown } | { ok: false, error: unknown }
+
+/** What the steps of one line call share. */
+class Round {
+  most = ROUND
+  readonly at = performance.now()
+  readonly rows = new Map<string, Row>()
+  readonly parts = new Map<string, Part>()
+  /** Each slot of a resource: how many steps of the round changed it, and the last. */
+  readonly slots = new Map<string, { n: number, last: number }>()
+  readonly list: { readonly run: StepRun, readonly bytes: Uint8Array }[] = []
+}
 
 /** One call as a step. */
 export class StepRun {
@@ -34,52 +52,52 @@ export class StepRun {
   readonly #handler: Handler
   readonly #arg: unknown
   readonly #path: readonly Step[]
-  readonly #dials: Dials
+  readonly dials: Dials
   readonly part: Step
+  readonly #slot: number
   readonly #deep: boolean
   /** What its run now knows of its partition's rows, its own writes in them. */
   #rows = new Map<Step, Row>()
   #whole = false
   #checks: ((w: Writer) => void)[] = []
   #writes: Uint8Array[] = []
+  #wrote = new Set<Step>()
+  #round: Round | null = null
   /** Rises with each run of the handler, so an old run's lens writes nothing. */
   #run = 0
-  #tries = 0
+  tries = 0
   #settled = true
-  over = false
-  readonly #next: () => void
+  readonly #done: (run: StepRun) => void
   readonly #tally: Tally = { encodes: 0, frames: 0 }
 
-  constructor(place: Place, handler: Handler, arg: unknown, path: readonly Step[], dials: Dials, next: () => void) {
+  constructor(place: Place, handler: Handler, arg: unknown, path: readonly Step[], dials: Dials, done: (run: StepRun) => void) {
     this.place = place
     this.#handler = handler
     this.#arg = arg
     this.#path = path
-    this.#dials = dials
+    this.dials = dials
     this.part = path[0] as Step
+    this.#slot = slotOfStep(this.part)
     this.#deep = DEEP.has(place.name)
-    this.#next = next
+    this.#done = done
   }
 
-  /** Whether its handler ever began. */
-  get began(): boolean { return this.#run > 0 }
-
-  /** Whether its handler began and has not settled. */
-  get waits(): boolean { return !this.#settled && !this.over }
-
   /** Runs the handler, from the start each time. */
-  go(): void {
+  go(round: Round): void {
     const run = ++this.#run
-    this.#tries++
+    this.tries++
     tally.runs++
+    this.#round = round
     this.#settled = false
     this.#rows.clear()
+    this.#wrote.clear()
     this.#whole = false
     this.#checks = []
     this.#writes = []
+    if (this.dials.hold > 0 && this.tries >= this.dials.hold) holdPart(this.place.number, this.part)
     const host = this.#host(run)
     const ctx: Ctx = Object.freeze({ at: lens(host, this.#path.map(String)), data: lens(host, []), batch: () => { throw this.#no('batch()', 'Write each row: a step lands whole.') } })
-    const settle = (end: End): void => { if (run === this.#run && !this.over) this.#settle(end) }
+    const settle = (end: End): void => { if (run === this.#run && !this.#settled) this.#settle(end) }
     let got: unknown
     try {
       got = this.#handler(this.#arg, ctx)
@@ -98,11 +116,11 @@ export class StepRun {
     tally.waited++
     this.#checks = []
     this.#writes = []
+    this.#wrote.clear()
     this.#settle({ ok: false, error: this.#no('a wait for something outside', 'Do the outside work in a root method first, then call this one with its answer; or write what is wanted in a row and let an outbox worker do it.') })
   }
 
-  lose(): void { this.over = true }
-
+  /** Its end goes in its round's line call, and what it wrote is there for the round's next steps. */
   #settle(end: End): void {
     this.#settled = true
     let o: HandOutcome
@@ -113,24 +131,32 @@ export class StepRun {
       const code = end.error instanceof FeroError ? codeNumber(end.error.code) : -1
       o = { kind: 'refused', code: code > 0 && code !== THREW && code !== UNKNOWN ? code : THREW, reason: text(reasonOf(end.error)) }
     }
+    const r = this.#round as Round
     // A refusal writes nothing, and is judged on what it read as an answer is.
-    const verdict = this.#hand(o, o.kind === 'ended' ? this.#writes : [], this.#dials.check ? this.#checks : [])
-    if (verdict === CLASH) {
-      tally.clashes++
-      if (this.#tries < TRIES) {
-        if (this.#dials.reads === 'newest') this.go()
-        else void this.place.nextTake().then(() => { if (!this.over) this.go() })
-        return
+    const takes = o.kind === 'ended'
+    if (takes && this.#wrote.size > 0) {
+      const by = r.list.length
+      const known = r.parts.get(this.#partKey)
+      for (const id of this.#wrote) {
+        const now = this.#rows.get(id) as Row
+        const row = { here: now.here, value: now.value, from: { by } }
+        r.rows.set(this.#rowKey(id), row)
+        known?.rows.set(id, row)
       }
-      tally.gaveUp++
-      this.#hand({ kind: 'refused', code: CONFLICT, reason: text(`what it read changed ${TRIES} times`) }, [], [])
+      const s = r.slots.get(this.#slotKey) ?? { n: 0, last: 0 }
+      r.slots.set(this.#slotKey, { n: s.n + 1, last: by })
     }
-    // Late: the group was lost, and the kernel answers for it.
-    this.over = true
-    this.#next()
+    r.list.push({ run: this, bytes: this.#bytes(o, takes ? this.#writes : [], this.dials.check ? this.#checks : []) })
+    this.#done(this)
   }
 
-  #hand(o: HandOutcome, writes: readonly Uint8Array[], checks: readonly ((w: Writer) => void)[]): number {
+  /** The refusal of a step that clashed too often. */
+  gaveUp(): Uint8Array {
+    tally.gaveUp++
+    return this.#bytes({ kind: 'refused', code: CONFLICT, reason: text(`what it read changed ${TRIES} times`) }, [], [])
+  }
+
+  #bytes(o: HandOutcome, writes: readonly Uint8Array[], checks: readonly ((w: Writer) => void)[]): Uint8Array {
     tally.steps++
     const p = this.place
     const c = new Writer(64)
@@ -148,39 +174,56 @@ export class StepRun {
     w.u32(cb.length)
     w.raw(cb)
     w.raw(hb)
-    return line().handIn(w.b, w.n)
+    return w.copy()
   }
 
   /** A misuse an author must see: its words ride back as the call's reason. */
   #no(what: string, hint: string): Error { return new Error(`${what} in a step of ${this.place.name}. ${hint}`) }
 
+  get #partKey(): string { return `${this.place.number}\n${String(this.part)}` }
+  get #slotKey(): string { return `${this.place.number}\n${this.#slot}` }
+  #rowKey(id: Step): string { return `${this.place.number}\n${String(this.part)}\n${String(id)}` }
   #key(id: Step): Step[] { return this.#deep ? [this.part, id] : [this.part] }
 
   /** Its row `id` as this run sees it. */
   #row(id: Step): Row {
     let row = this.#rows.get(id)
     if (row !== undefined) return row
-    if (this.#whole) return { here: false, value: undefined }
+    if (this.#whole) return { here: false, value: undefined, from: null }
+    const r = this.#round as Round
     const key = this.#key(id)
-    const [r] = readRows(this.place.number, [key], this.#dials.reads === 'newest')
-    if (r === undefined) throw new Error('fero: a read gave no row')
-    this.#sees(key, r.version)
-    row = { here: r.here, value: r.value }
+    row = r.rows.get(this.#rowKey(id))
+    if (row === undefined) {
+      const [got] = readRows(this.place.number, [key], this.dials.reads === 'newest')
+      if (got === undefined) throw new Error('fero: a read gave no row')
+      row = { here: got.here, value: got.value, from: { v: got.version } }
+      r.rows.set(this.#rowKey(id), row)
+    }
+    const from = row.from as From
+    this.#checks.push('by' in from
+      ? (w) => { w.u8(3); putSteps(w, key); w.varint(from.by) }
+      : (w) => { w.u8(1); putSteps(w, key); putPosition(w, from.v.epoch, from.v.seq) })
     this.#rows.set(id, row)
     return row
-  }
-
-  #sees(key: readonly Step[], v: Parts): void {
-    this.#checks.push((w) => { w.u8(1); putSteps(w, key); putPosition(w, v.epoch, v.seq) })
   }
 
   /** The whole partition, its own writes in it. */
   #part(): unknown {
     if (!this.#whole) {
-      const { moved, rows } = readPart(this.place.number, this.part, this.#dials.reads === 'newest')
-      const slot = slotOfStep(this.part)
-      this.#checks.push((w) => { w.u8(2); w.u16(slot); w.varint(moved) })
-      for (const [id, r] of rows) if (!this.#rows.has(id)) this.#rows.set(id, { here: true, value: r.value })
+      const r = this.#round as Round
+      let part = r.parts.get(this.#partKey)
+      if (part === undefined) {
+        const { moved, rows } = readPart(this.place.number, this.part, this.dials.reads === 'newest')
+        part = { moved, rows: new Map([...rows].map(([id, x]) => [id, { here: true, value: x.value, from: { v: x.version } }])) }
+        // What the round's steps wrote before this first read of the whole.
+        const at = `${this.#partKey}\n`
+        for (const [k, row] of r.rows) if (k.startsWith(at) && 'by' in (row.from as From)) part.rows.set(k.slice(at.length), row)
+        r.parts.set(this.#partKey, part)
+      }
+      const slot = this.#slot, moved = part.moved
+      const { n, last } = r.slots.get(this.#slotKey) ?? { n: 0, last: 0 }
+      this.#checks.push((w) => { w.u8(2); w.u16(slot); w.varint(moved); w.varint(n); w.varint(last) })
+      for (const [id, x] of part.rows) if (!this.#rows.has(id)) this.#rows.set(id, x)
       this.#whole = true
     }
     const out: Record<string, unknown> = {}
@@ -191,7 +234,7 @@ export class StepRun {
   #host(run: number): LensHost {
     const name = this.place.name
     const mine = (steps: readonly unknown[]): void => {
-      if (run !== this.#run || this.over || this.#settled) throw this.#no('a lens used after its step ended', 'Await everything before returning.')
+      if (run !== this.#run || this.#settled) throw this.#no('a lens used after its step ended', 'Await everything before returning.')
       if (steps.length === 0 || String(steps[0]) !== String(this.part)) {
         throw this.#no(`reaching for ${steps.length === 0 ? 'the root' : String(steps[0])} while on ${String(this.part)}`, 'A step reads and writes only what it was called on.')
       }
@@ -215,15 +258,18 @@ export class StepRun {
         const body = encodeWrite(name, key, { type: gone ? 'remove' : 'update', rows: key.rows, path: key.path, at: null, value: gone ? undefined : value }, { kind: 'none' }, false, this.#tally)
         if (body instanceof FeroError) throw body
         const id = (this.#deep ? key.rows[1] : this.part) as Step
-        const whole = key.path.length === 0
-        const now = whole ? { here: !gone, value: gone ? undefined : frozen(structuredClone(value)) } : this.#row(id)
-        if (!whole) {
+        const ack = assign ? undefined : ended(name, true, new Ack(key.text, undefined, false, null))
+        if (key.path.length === 0) this.#rows.set(id, { here: !gone, value: gone ? undefined : frozen(structuredClone(value)), from: null })
+        else {
+          const now = this.#row(id)
           // A remove of a field of no row changes nothing.
-          if (gone && !now.here) return assign ? undefined : ended(name, true, new Ack(key.text, undefined, false, null))
-          this.#rows.set(id, { here: true, value: frozen(withAt(now.value, key.path, gone ? undefined : structuredClone(value), gone)) })
-        } else this.#rows.set(id, now)
+          if (gone && !now.here) return ack
+          if (!now.here) throw this.#no(`a write to a field of ${String(id)}, a row that is not there`, 'Set the whole row first.')
+          this.#rows.set(id, { here: true, value: frozen(withAt(now.value, key.path, gone ? undefined : structuredClone(value), gone)), from: null })
+        }
         this.#writes.push(body.bytes)
-        return assign ? undefined : ended(name, true, new Ack(key.text, undefined, false, null))
+        this.#wrote.add(id)
+        return ack
       },
       call: (_s, method) => { throw this.#no(`a call of ${method}`, 'A step calls no other method: call it from a root method.') },
       connect: () => { throw this.#no('connect()', 'Read with get().') },
@@ -231,42 +277,120 @@ export class StepRun {
   }
 }
 
-/** The steps of one life's main thread, in line by partition. */
+/** The steps of one life's main thread: in line by partition, and gathered in rounds. */
 export class Steps {
+  /** Asks for one more step of the main thread. */
+  readonly #poke: () => void
   readonly #lines = new Map<string, StepRun[]>()
+  readonly #keys = new WeakMap<StepRun, string>()
+  readonly #busy = new Set<string>()
+  readonly #active = new Set<StepRun>()
+  #round: Round | null = null
   #lone = 0
+  #starting = false
+  #turn = 0
 
-  add(place: Place, handler: Handler, arg: unknown, path: readonly Step[], dials: Dials): StepRun {
-    const k = dials.line ? `${place.name}\n${String(path[0])}` : `${++this.#lone}`
-    const run: StepRun = new StepRun(place, handler, arg, path, dials, () => {
-      const l = this.#lines.get(k)
-      if (l === undefined) return
-      l.shift()
-      while (l[0]?.over === true) l.shift()
-      if (l.length === 0) this.#lines.delete(k)
-      // The next begins as this one's hand-in came back, in a microtask of its own.
-      else queueMicrotask(() => { l[0]?.go() })
-    })
-    const l = this.#lines.get(k)
-    if (l === undefined) this.#lines.set(k, [run])
-    else l.push(run)
+  constructor(poke: () => void) { this.#poke = poke }
+
+  add(place: Place, handler: Handler, arg: unknown, path: readonly Step[], dials: Dials): void {
+    const run = new StepRun(place, handler, arg, path, dials, (r) => { this.#settled(r) })
+    const k = dials.line ? `${place.number}\n${String(path[0])}` : `${++this.#lone}`
+    this.#keys.set(run, k)
+    this.#wait(run, false)
     tally.calls++
-    return run
   }
 
-  /** Begins the first of each line that has not begun: after a take. */
+  #wait(run: StepRun, first: boolean): void {
+    const k = this.#keys.get(run) as string
+    const l = this.#lines.get(k)
+    if (l === undefined) this.#lines.set(k, [run])
+    else if (first) l.unshift(run)
+    else l.push(run)
+  }
+
+  get #full(): boolean {
+    const r = this.#round
+    // A step that clashed goes again with fewer others, so what it read has less time to change.
+    return r !== null && (r.list.length + this.#active.size >= r.most || performance.now() - r.at > GATHER_MS)
+  }
+
+  /** Begins what may begin: at a main thread's step, after its take. */
   begin(): void {
-    for (const [k, l] of [...this.#lines]) {
-      while (l[0]?.over === true) l.shift()
-      if (l[0] === undefined) this.#lines.delete(k)
-      else if (!l[0].began) l[0].go()
+    this.#turn = performance.now()
+    this.#start()
+  }
+
+  #start(): void {
+    if (this.#starting) return
+    this.#starting = true
+    for (let again = true; again;) {
+      again = false
+      for (const [k, l] of [...this.#lines]) {
+        if (this.#full) break
+        if (this.#busy.has(k)) continue
+        const run = l.shift()
+        if (l.length === 0) this.#lines.delete(k)
+        if (run === undefined) continue
+        this.#busy.add(k)
+        this.#active.add(run)
+        this.#round ??= new Round()
+        this.#round.most = Math.min(this.#round.most, Math.max(1, ROUND >> (2 * run.tries)))
+        run.go(this.#round)
+        again = true
+      }
+      // None runs, and the round can take no more or no more waits: it goes down.
+      if (this.#active.size === 0 && this.#round !== null && (this.#full || this.#lines.size === 0)) {
+        this.#flush()
+        again = this.#lines.size > 0
+        if (again && performance.now() - this.#turn > TURN_MS) {
+          this.#poke()
+          break
+        }
+      }
+    }
+    this.#starting = false
+  }
+
+  #settled(run: StepRun): void {
+    this.#active.delete(run)
+    this.#busy.delete(this.#keys.get(run) as string)
+    this.#start()
+  }
+
+  #flush(): void {
+    const r = this.#round as Round
+    this.#round = null
+    const missed = this.#hand(r.list.map((x) => x.bytes))
+    if (missed === 0) return
+    // Late: a group was lost, and the kernel answers for its calls.
+    const again: StepRun[] = []
+    const over: Uint8Array[] = []
+    r.list.forEach(({ run }, i) => {
+      if (Math.floor(missed / 2 ** i) % 2 === 0) return
+      if (missed >= LATE && run.tries >= 2) return
+      tally.clashes++
+      if (run.tries >= TRIES) over.push(run.gaveUp())
+      else again.push(run)
+    })
+    if (over.length > 0) this.#hand(over)
+    // In their old order, before those that came after.
+    for (const run of again.reverse()) {
+      if (run.dials.reads === 'newest') this.#wait(run, true)
+      else void run.place.nextTake().then(() => { this.#wait(run, true); this.begin() })
     }
   }
 
-  /** One macrotask after the turn: a handler still running waits for something outside. */
+  #hand(list: readonly Uint8Array[]): number {
+    const w = new Writer(list.reduce((n, b) => n + b.length, 0))
+    for (const b of list) w.raw(b)
+    tally.rounds++
+    return line().handIn(w.b, w.n)
+  }
+
+  /** One macrotask after the main thread's step: a handler still running waits for something outside. */
   end(): boolean {
-    let any = false
-    for (const l of [...this.#lines.values()]) if (l[0]?.waits === true) { any = true; l[0].stuck() }
-    return any
+    const l = [...this.#active]
+    for (const run of l) run.stuck()
+    return l.length > 0
   }
 }

@@ -157,7 +157,7 @@ impl Group {
             Input::Asks(asks) => self.asks(c, asks, false, held, fx),
             Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
-            Input::Step { checks, hand, alone } => self.step_in(c, checks, hand, alone, held, fx),
+            Input::Step { checks, hand, at } => self.step_in(c, checks, hand, at, held, fx),
             Input::Seal { clock } => self.seal(clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),

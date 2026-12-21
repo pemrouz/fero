@@ -160,7 +160,7 @@ pub enum Input<'a> {
     /// The two-methods sketch (`step.rs`): a hand-in taken whole or not at
     /// all, after `checks`, what it read. `alone`: it acts as if alone (form
     /// A); else it is form B's batch.
-    Step { checks: &'a [u8], hand: &'a [u8], alone: bool },
+    Step { checks: &'a [u8], hand: &'a [u8], at: Option<(u64, u64)> },
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },
     /// E5: the batch just sealed is in the log at this index and term.

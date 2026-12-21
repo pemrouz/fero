@@ -1418,7 +1418,7 @@ impl<'a> Reader<'a> {
                     self.row_key()?;
                 }
             }
-            7 | 8 => self.row_key()?,
+            7 | 8 | 10 => self.row_key()?,
             _ => return Err(Bad::Form),
         }
         Ok(self.since(from))

@@ -287,6 +287,7 @@ impl Node {
         let mut rd = Reader::new(buf);
         let mut judge = Vec::new();
         let mut count = 0;
+        let (mut steps, mut missed) = (0, 0);
         while !rd.is_done() {
             let link = rd.u32().expect(bad);
             assert!(
@@ -303,11 +304,22 @@ impl Node {
                 let bytes = rd.take(u64::from(len)).expect(bad);
                 self.judge(&judge, out);
                 judge.clear();
-                let verdict = self.hand_step(bytes, verb == 1, out);
                 if verb == 1 {
-                    assert!(count == 0 && rd.is_done(), "sketch: a step comes alone");
-                    return u64::from(verdict);
+                    // A line call of steps alone gives a bit for each not taken, and bit 50 for one late.
+                    assert!(count == 0 && steps < 50, "sketch: steps come alone, 50 at most");
+                    if steps == 0 {
+                        self.rounds += 1;
+                        self.unsealed = true;
+                    }
+                    let verdict = self.hand_step(bytes, Some((self.rounds, steps)), out);
+                    missed |= u64::from(verdict != 1) << steps | u64::from(verdict == 3) << 50;
+                    steps += 1;
+                    if rd.is_done() {
+                        return missed;
+                    }
+                    continue;
                 }
+                self.hand_step(bytes, None, out);
                 count += 1;
                 continue;
             }
@@ -375,7 +387,7 @@ impl Node {
 
     /// The sketch: one step or batch, its checks' length, its checks, then
     /// a hand-in's bytes.
-    fn hand_step(&mut self, bytes: &[u8], alone: bool, out: &mut NodeOut) -> u8 {
+    fn hand_step(&mut self, bytes: &[u8], at: Option<(u64, u64)>, out: &mut NodeOut) -> u8 {
         let mut rd = Reader::new(bytes);
         let bad = "sketch: a step does not read";
         let n = rd.u32().expect(bad);
@@ -385,7 +397,7 @@ impl Node {
         let group = u16::from_le_bytes(hand[16..18].try_into().expect(bad));
         let number = *self.ids.get(&id).expect(bad);
         loop {
-            self.step_judged(number, group, Input::Step { checks, hand, alone }, bad);
+            self.step_judged(number, group, Input::Step { checks, hand, at }, bad);
             let (full, verdict) = (self.fx.full, self.fx.step);
             self.answers(number, out);
             if full.is_none() {
@@ -419,7 +431,10 @@ impl Node {
                 None => &none,
             };
             let group = &mut r.groups[ix(u32::from(g))].as_mut().expect(bad).g;
-            if form == 6 {
+            if form == 10 {
+                group.sketch.hold = Some(slot);
+                o.push(1);
+            } else if form == 6 {
                 group.put_end(&r.chunks, key.bytes(), held, &mut o);
             } else if form == 9 {
                 group.put_taken(&r.chunks, key.bytes(), &mut o);

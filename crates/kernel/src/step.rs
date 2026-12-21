@@ -10,6 +10,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use wire::ask::{Guard, Write};
+use wire::change::{Step, Type};
 use wire::edit::{leaf_at, Leaf};
 use wire::hand::{read, Outcome};
 use wire::num::{ix, len64, put_varint};
@@ -44,6 +45,15 @@ pub(crate) struct Sketch {
     /// Per slot, the sequence of its last change at the log end (a call's
     /// take moves the slot's sequence, and never this).
     moved: Vec<u64>,
+    /// The hand-in the maps below are of, and in it: each slot's last change before its first move,
+    /// the steps that changed each slot (how many, and the last), and each row's last step.
+    round: u64,
+    start: BTreeMap<u16, u64>,
+    slots: BTreeMap<u16, (u64, u64)>,
+    rows: BTreeMap<Vec<u8>, u64>,
+    /// The slot held for a step that has clashed often: others' writes to it come again later,
+    /// until the group's next step or take.
+    pub(crate) hold: Option<u16>,
     /// Results of ops taken and not yet answered, by link, ask and number.
     ops: BTreeMap<(u32, u64, u64), Vec<u8>>,
 }
@@ -54,7 +64,30 @@ impl Sketch {
     }
 
     pub(crate) fn moved(&mut self, slot: u16, seq: u64) {
-        self.moved[ix(u32::from(slot))] = seq;
+        let m = &mut self.moved[ix(u32::from(slot))];
+        if self.round > 0 {
+            self.start.entry(slot).or_insert(*m);
+        }
+        *m = seq;
+    }
+
+    /// A step of hand-in `round` comes: its first clears what the last held.
+    fn turn(&mut self, round: u64) {
+        if self.round != round {
+            self.round = round;
+            self.start.clear();
+            self.slots.clear();
+            self.rows.clear();
+        }
+    }
+
+    /// Step `at` was taken: its row `key` in `slot` is its own now.
+    fn wrote(&mut self, key: &[u8], slot: u16, at: u64) {
+        self.rows.insert(key.to_vec(), at);
+        let s = self.slots.entry(slot).or_insert((0, u64::MAX));
+        if s.1 != at {
+            *s = (s.0 + 1, at);
+        }
     }
 
     /// A gain or a drop: each slot counts as changed at its last sequence.
@@ -263,10 +296,26 @@ impl Group {
         match self.op(c, w, held)? {
             Op::Crossed => Some((Vec::new(), Vec::new(), true)),
             Op::Value(v) => {
+                let key = w.change.rows().bytes();
                 let mut b = Vec::new();
-                b.extend_from_slice(w.change.rows().bytes());
-                b.extend_from_slice(w.change.path().bytes());
-                b.extend_from_slice(&v);
+                b.extend_from_slice(key);
+                if self.end_now(c, key).here {
+                    b.extend_from_slice(w.change.path().bytes());
+                    b.extend_from_slice(&v);
+                } else {
+                    // The row is made, its fields down the path to the result.
+                    let mut now = Reader::new(&v).value_tree().ok()?;
+                    let mut path = w.change.path();
+                    let mut names = Vec::new();
+                    while let Some(Step::Text(t)) = path.next() {
+                        names.push(t);
+                    }
+                    for n in names.into_iter().rev() {
+                        now = Value::Object(alloc::vec![(n.into(), now)]);
+                    }
+                    put_varint(&mut b, 0);
+                    put_value(&mut b, &now);
+                }
                 Some((b, v, false))
             }
         }
@@ -281,7 +330,11 @@ impl Group {
     }
 
     /// One step (`alone`, form A) or one batch (form B), all or none.
-    pub(crate) fn step_in(&mut self, c: &mut Chunks, checks: &[u8], hand: &[u8], alone: bool, held: &dyn Held, fx: &mut Effects) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_in(&mut self, c: &mut Chunks, checks: &[u8], hand: &[u8], at: Option<(u64, u64)>, held: &dyn Held, fx: &mut Effects) {
+        let alone = at.is_some();
+        self.sketch.hold = None;
+        self.sketch.turn(at.map_or(0, |a| a.0));
         let mut keys = core::mem::take(&mut self.room.keys);
         let h = read(hand, &mut keys);
         self.room.keys = keys;
@@ -317,21 +370,39 @@ impl Group {
                     let v = rd.position().expect(bad);
                     clash |= self.end_now(c, key.bytes()).version != v;
                 }
+                // The partition as it was before this hand-in, and then as the steps before made it.
                 2 => {
                     let slot = rd.u16().expect(bad);
                     let seq = rd.varint().expect(bad);
-                    clash |= self.sketch.moved[ix(u32::from(slot))] != seq;
+                    let (n, last) = (rd.varint().expect(bad), rd.varint().expect(bad));
+                    let was = self.sketch.start.get(&slot).copied().unwrap_or(self.sketch.moved[ix(u32::from(slot))]);
+                    let by = self.sketch.slots.get(&slot).copied().unwrap_or((0, 0));
+                    clash |= was != seq || by != (n, last);
+                }
+                // A row as an earlier step of this hand-in made it.
+                3 => {
+                    let key = rd.steps().expect(bad);
+                    let by = rd.varint().expect(bad);
+                    clash |= self.sketch.rows.get(key.bytes()) != Some(&by);
                 }
                 k => panic!("{bad}: kind {k}"),
             }
         }
         // Form B's guards and ops, each before any write of the batch lands.
+        let mut made: Vec<&[u8]> = Vec::new();
         for w in h.writes() {
             let w = &w.write;
             let key = w.change.rows().bytes();
             let end = self.end_now(c, key);
             clash |= !self.guard_holds(c, &end, w, held);
-            clash |= matches!(self.op(c, w, held), Some(Op::Crossed));
+            let op = self.op(c, w, held);
+            clash |= matches!(op, Some(Op::Crossed));
+            // A field write to a row not there is refused, but an op starts from nothing.
+            let (whole, remove) = (w.change.path().left() == 0, w.change.ty() == Type::Remove);
+            clash |= !whole && !remove && op.is_none() && !end.here && !made.contains(&key);
+            if (whole || op.is_some()) && !remove {
+                made.push(key);
+            }
         }
         if clash {
             fx.step = CLASH;
@@ -353,6 +424,13 @@ impl Group {
             self.hand_write(c, reply, run, w.number, &w2, held, fx);
         }
         fx.step = TAKEN;
+        if let Some((_, at)) = at {
+            for w in h.writes() {
+                let key = w.write.change.rows();
+                let slot = key.slot(4095).expect(bad);
+                self.sketch.wrote(key.bytes(), slot, at);
+            }
+        }
         // What it read may not have committed yet, so its answer waits for the log end it was
         // judged on, writes or none.
         if let (true, Some(on)) = (alone, self.tail.end_mark(self.open.count)) {

@@ -38,7 +38,7 @@ import { line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
-import { dialsOf } from './sketch.ts'
+import { dialsOf, tally } from './sketch.ts'
 import { Steps } from './step.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono, randomBytes } from '../client/src/world.ts'
@@ -191,7 +191,9 @@ export class Main {
   /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
   #takers: (() => void)[] = []
   /** The sketch's steps (form A). */
-  readonly #steps = new Steps()
+  readonly #steps = new Steps(() => { this.#pumps = true; this.#poke?.() })
+  #pumps = false
+  #sealed = 0
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
   readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
@@ -250,6 +252,7 @@ export class Main {
   begin(): void {
     const now = mono()
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
+    if (this.#pumps) { this.#pumps = false; this.#steps.begin() }
   }
 
   /** How many tickers tick at each step's start. */
@@ -310,6 +313,9 @@ export class Main {
       this.#out.n = 0
       this.#asks = 0
     }
+    // The sketch: the steps' batch is sealed by the next line call that is not a step.
+    else if (tally.rounds > this.#sealed) line().handIn(this.#out.b, 0)
+    this.#sealed = tally.rounds
     // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
     this.#reacting = false

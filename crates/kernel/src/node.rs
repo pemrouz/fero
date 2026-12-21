@@ -601,6 +601,10 @@ pub struct Node {
     /// while a step's end steps what the copies said ([`Node::settle`],
     /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
     pub(crate) drive: Option<Drive>,
+    /// The sketch: whether this step leaves the open batches open.
+    pub(crate) unsealed: bool,
+    /// The sketch: line calls of steps so far.
+    pub(crate) rounds: u64,
     /// Each member's last clock reading (since H4b).
     pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
@@ -692,6 +696,8 @@ impl Node {
             ended: Vec::new(),
             fresh_ms: o.fresh_ms,
             drive,
+            unsealed: false,
+            rounds: 0,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
             thread: match o.threads {
@@ -905,7 +911,10 @@ impl Node {
             }
         }
         let clock = self.writer_clock();
-        self.seal(clock, out);
+        // The sketch: a step's hand-in leaves its batch open for the next.
+        if !core::mem::take(&mut self.unsealed) {
+            self.seal(clock, out);
+        }
         self.settle(clock, out);
         self.lost_lead(out);
         self.flush(out);

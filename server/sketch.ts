@@ -18,14 +18,16 @@ export interface Dials {
   readonly reads: 'newest' | 'committed'
   /** A: whether what was read is checked at the log end; false is the "line only" control. */
   readonly check: boolean
+  /** A: the try from which a step's partition is held for it; 0 never. */
+  readonly hold: number
 }
 
-const PLAIN: Dials = { form: 'plain', line: false, reads: 'committed', check: false }
+const PLAIN: Dials = { form: 'plain', line: false, reads: 'committed', check: false, hold: 0 }
 const dials = new Map<string, Dials>()
 
 /** Sets how `name`'s methods run, before its open. */
 export const methodsRun = (name: string, d: Partial<Dials>): void => {
-  dials.set(name, { ...PLAIN, line: true, reads: 'newest', check: true, ...d })
+  dials.set(name, { ...PLAIN, line: true, reads: 'newest', check: true, hold: 4, ...d })
 }
 export const dialsOf = (name: string): Dials => dials.get(name) ?? PLAIN
 
@@ -43,7 +45,7 @@ export interface RowRead { readonly here: boolean, readonly version: Parts, read
 
 let room = new Uint8Array(1 << 16)
 /** How many line reads and step hand-ins were made. */
-export const tally = { reads: 0, steps: 0, clashes: 0, gaveUp: 0, runs: 0, calls: 0, waited: 0, tries: 0 }
+export const tally = { reads: 0, steps: 0, clashes: 0, gaveUp: 0, runs: 0, calls: 0, waited: 0, tries: 0, rounds: 0, holds: 0 }
 
 const NEWEST = { rows: 'end', part: 'endPart' } as const
 const TAKEN = { rows: 'taken', part: 'takenPart' } as const
@@ -84,6 +86,9 @@ export const readPart = (res: number, part: Step, newest: boolean): { moved: num
   }
   return { moved, rows }
 }
+
+/** Holds a partition for one step: others' writes to it are told to come again until its hand-in. */
+export const holdPart = (res: number, part: Step): void => { tally.holds++; filled(res, { form: 'hold', part: key([part]) }) }
 
 const filled = (res: number, q: Parameters<ReturnType<typeof line>['read']>[1]): Reader => {
   for (;;) {

@@ -18,6 +18,7 @@
 // sockets in world.ts from slice 1b; a test passes its own.
 import { rule } from './rule.ts'
 import { type Client, type OpenEvent, type Resource } from './client.ts'
+import type { Stream } from './session.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, ended, pastCap } from './write.ts'
@@ -105,6 +106,12 @@ const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
   Array.isArray(path) ? path : refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' })
 
 /** A resource's handle on `c`. */
+let lanes: Stream[] | null = null
+let ids = BigInt(Date.now()) << 20n
+const newId = (): bigint => ids += 1n + BigInt(Math.floor(Math.random() * 1000))
+/** The sketch: from now on each call in flight goes in a stream of its own. */
+export const ownStreams = (): void => { lanes ??= [] }
+
 const handleOf = (c: Client, res: Resource): Opened => {
   const name = res.name
   const holder = c.hold(res)
@@ -117,8 +124,13 @@ const handleOf = (c: Client, res: Resource): Opened => {
       return ended(name, false, r)
     },
     call: (steps, method, arg) => {
-      const r = c.call(holder, steps, method, arg)
-      return r instanceof FeroError ? ended(name, false, r) : r
+      // The sketch: calls of one stream to one partition run one at a time, 50 ms apart, so a load
+      // gives each call in flight a stream of its own, as callers in processes of their own have.
+      const own = lanes === null ? undefined : lanes.pop() ?? c.stream(newId(), false)
+      const r = c.call(holder, steps, method, arg, own)
+      if (r instanceof FeroError) return ended(name, false, r)
+      if (own !== undefined) r.then(() => { lanes?.push(own) }, () => { lanes?.push(own) })
+      return r
     },
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),

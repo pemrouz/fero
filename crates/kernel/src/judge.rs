@@ -225,6 +225,13 @@ impl Group {
             // hand-in's writes were reckoned together (`hand.rs`), so only
             // one that could never fit is told here.
             let fit = self.fit(most(ask));
+            // The sketch: a slot held for one step takes no one else's write meanwhile.
+            if !own && self.sketch.hold.is_some() && key_of(ask).and_then(|k| wire::Reader::new(k).steps().ok()?.slot(4095)) == self.sketch.hold {
+                fx.answers.push(answer(ask, RETRY, None, None, false));
+                judged(fx, Verdict::Retry, None, 0);
+                k += 1;
+                continue;
+            }
             if !own {
                 match fit {
                     Fit::Full => {
@@ -414,6 +421,20 @@ impl Group {
         fx: &mut Effects,
     ) {
         let p = &ask.parts;
+        // The sketch: another writer's op becomes a plain set of its result.
+        let worked = if own { None } else { self.worked(c, w, held) };
+        let mut op_keys = wire::value::Keys::default();
+        let w = &match &worked {
+            None => *w,
+            Some((_, _, true)) => {
+                let never = Version::new(wire::version::EPOCH_MAX, wire::version::SEQ_MAX);
+                Write { guard: Guard::Version(never.expect("sketch: a version")), ..*w }
+            }
+            Some((bytes, _, false)) => {
+                let change = wire::Reader::new(bytes).change(Type::Update, false, &mut op_keys);
+                Write { change: change.expect("sketch: an op's change reads"), ..*w }
+            }
+        };
         let ch = w.change;
         let sent = Sent {
             reply: ask.reply,
