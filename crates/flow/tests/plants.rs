@@ -25,6 +25,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.7", "log_feed_out_of_order_retries"),
     ("subscribe.27", "end_drops_the_subscription"),
     ("subscribe.31", "full_queue_ends_backpressure_and_closes"),
+    ("subscribe.31", "picture_past_the_cap_is_served_whole"),
     ("subscribe.32", "records_part_built_once"),
     ("subscribe.32", "partition_part_built_once"),
     ("subscribe.37", "big_picture_goes_in_parts"),

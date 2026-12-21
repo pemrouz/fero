@@ -11,19 +11,13 @@ use wire::Refused;
 use super::rows::Seeds;
 use super::*;
 
-/// A value of `n` bytes, each `fill`: the bytes value, tag 10.
-fn bytes_value(n: u64, fill: u8) -> Vec<u8> {
-    let mut v = vec![0x0a];
-    put_varint(&mut v, n);
-    v.resize(v.len() + usize::try_from(n).unwrap(), fill);
-    v
-}
-
 /// A picture of these rows: key, sequence and value's bytes.
 fn picture_of(l: &mut Links, sub: u64, rows: &[(Vec<u8>, u64, Vec<u8>)]) -> Result<(), String> {
     let mut p = l.picture(L1, sub).ok_or("no picture waits")?;
     for (k, seq, v) in rows {
-        p.row(k, Version::new(0, *seq).unwrap(), v);
+        if p.row(k, Version::new(0, *seq).unwrap(), v) == Took::Wait {
+            return Err("a row waited for room".into());
+        }
     }
     p.end();
     Ok(())

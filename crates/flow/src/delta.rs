@@ -83,6 +83,9 @@ impl Links {
         if batch.is_empty() {
             return;
         }
+        if checked.is_none() {
+            self.counts.reads += 1;
+        }
         let b = match checked.map_or_else(|| read(batch, &mut self.keys), |c| open(batch, c)) {
             Ok(b) => b,
             Err(why) => {
@@ -201,7 +204,7 @@ impl Links {
     /// moved past it, and past any batch before it still waiting.
     pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, gets: bool, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        if s.state != State::Live || s.group != no {
+        if !owed_runs(s) || s.group != no {
             return;
         }
         if link.local {
@@ -217,16 +220,30 @@ impl Links {
     /// ring just dropped keeps it, in its queue, as the run it gets of it,
     /// and its place moves past it. A batch that is no run for it (one that
     /// touched no slot, or that holds no record of its partition) is only
-    /// passed.
+    /// passed. One whose picture is being written keeps the run for after
+    /// its last part, counted in its link's queue all the same.
     fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let Some(g) = self.groups.get(&s.group) else { return };
-        if link.local || s.state != State::Live || s.next != d.n {
+        if link.local || !owed_runs(s) || s.next != d.n {
             return;
         }
         s.next = d.n + 1;
-        if let Some(run) = Run::of(s, d, g) {
+        let Some(run) = Run::of(s, d, g) else { return };
+        if s.state == State::Live {
             self.enqueue(link, sub, Item::Run(run));
+            return;
+        }
+        let item = Item::Run(run);
+        let cost = item.cost();
+        if !self.charge(link, cost) {
+            return;
+        }
+        if let Some(p) = self.subs.get_mut(&(link, sub)).and_then(|s| s.pic.as_mut()) {
+            p.owed.push(item);
+        }
+        if let Some(l) = self.links.get_mut(&link) {
+            l.kept = l.kept.saturating_add(cost);
         }
     }
 
@@ -295,6 +312,13 @@ impl Links {
         let _ = end_message(&mut fx.bytes, at, shared);
         fx.cut(from);
     }
+}
+
+/// Whether a subscription is owed each batch its group applies, from its
+/// place in the ring: a live one, and one whose picture is being written
+/// but a one-time read's, which ends after its picture.
+fn owed_runs(s: &crate::Sub) -> bool {
+    s.state == State::Live || (s.state == State::Picture && s.pic.is_some() && s.selector != wire::flow::ONE_READ)
 }
 
 /// A run's time step: its writer time less the last one sent on the

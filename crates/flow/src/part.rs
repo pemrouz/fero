@@ -241,6 +241,7 @@ mod tests {
             next: 0,
             queue: VecDeque::new(),
             feed: None,
+            pic: None,
         };
         let e = l.groups.get(&G).and_then(|g| g.ring.get(0)).unwrap();
         let g = l.groups.get(&G).unwrap();

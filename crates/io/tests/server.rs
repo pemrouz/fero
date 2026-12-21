@@ -78,6 +78,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         tape_off: false,
         split: false,
         tls: None,
+        meter: None,
     }
 }
 
@@ -381,6 +382,48 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
     assert_eq!(events, 0, "no tape event with the tape off");
     let made = Made::read(&RealDisk, &folder, epoch).unwrap();
     assert_eq!(made.project, PROJECT, "node-<E> is still written");
+}
+
+/// The meter (spec/SHELL.md 5.5, "PERF-09's look"): with it on, the
+/// kernel thread counts each write's frame, its asks, the steps by input
+/// and their time, the rows and entries it hands the journal and the
+/// entries applied, and the journal thread its rounds and flushes; the
+/// server answers as without it.
+#[test]
+fn a_server_with_its_meter_on_counts_where_its_time_goes() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let m = Arc::new(::io::meter::Meter::default());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.meter = Some(Arc::clone(&m));
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
+    let (asks0, applied0) = (r(&m.asks), r(&m.applied));
+    let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
+    });
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    let client = ::io::split::Input::Client as usize;
+    let line = ::io::split::Input::Line as usize;
+    assert_eq!(r(&m.asks) - asks0, 50, "each write's ask counted once");
+    assert!(r(&m.frames) >= 1 && r(&m.steps[client]) >= r(&m.frames), "each client frame a client step");
+    assert!(r(&m.step_ns[client]) > 0 && r(&m.effect_ns[client]) > 0, "a client step's time and its effects'");
+    assert!(r(&m.steps[line]) >= 1, "the open and the takes are line steps");
+    assert!(r(&m.entries) >= 1 && r(&m.entry_bytes) > 0 && r(&m.rows) >= r(&m.entries), "entries to the journal");
+    assert!(r(&m.applying) >= 1 && r(&m.applied) >= r(&m.applying), "entries applied, in steps that applied");
+    assert!(r(&m.sent) >= 1 && r(&m.tape) > 0 && r(&m.passes) >= 1, "frames out, the tape, the passes");
+    assert!(r(&m.rounds) >= 1 && r(&m.flushes) >= 1 && r(&m.jrows) >= r(&m.entries), "the journal's rounds");
+    assert!(r(&m.write_ns) > 0 && r(&m.flush_ns) > 0 && r(&m.jbytes) > 0, "its writes' and flushes' time");
+    assert_eq!(s.stats().blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(s.stop(), "a clean stop");
 }
 
 /// The asks' timing (spec/SHELL.md 5.5, "The server pins"): nothing is
@@ -1458,6 +1501,54 @@ fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
     assert!(answered, "the call is answered");
     assert_eq!(*got.lock().unwrap(), Some(Some(21)), "forbidden is code 21 in SHAPES 11.7");
     assert_eq!(s.links().map(|l| l.forbidden()), Some(1), "the link thread counted the ask it marked");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
+/// A picture's walk that stops at a step's bound goes on at once, not at
+/// the next input (client/DESIGN.md 2.10, "A picture across steps", pick 7
+/// as amended at the review fixes; SHELL 2.2's loop). The loop's tick is
+/// made 1 s, so on a quiet server of one the next input is a second away:
+/// a picture of about 1 MB, 16 times the bound of 64 KiB a step and in one
+/// part, came only after some 16 ticks on the code before. Now the loop
+/// steps a `Tick` at once after a step whose walk stopped at the bound, and
+/// both pictures are whole within 4 s.
+#[test]
+fn a_walk_stopped_at_the_bound_goes_on_at_once() {
+    use ::io::load::watch;
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.run = Loop { tick_ns: 1_000_000_000, ..Loop::SHELL };
+    let s = Server::start(o).unwrap();
+    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    assert!(turn_until(&s, 20_000, leads), "this server leads both groups");
+    let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
+    o.window = 64;
+    o.rows = 1000;
+    o.spread = true;
+    o.fill = true;
+    o.bytes = 1000;
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut l = Load::new(o);
+    let shown = l.shown();
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || l.run(1000, &st, true));
+    assert!(turn_until(&s, 30_000, |_| shown.filled.load(Ordering::Acquire)), "the fill ends");
+    assert!(turn_until(&s, 30_000, |_| writer.is_finished()), "load ends");
+    writer.join().unwrap().unwrap();
+    // A quiet second, so the watch's frame finds no step under way.
+    let _ = turn_until(&s, 1_000, |_| false);
+    let o = watch::Opts { project: PROJECT.into(), host: hosts[0].clone(), resource: NAME.into(), links: 1, tls: None };
+    let start = Instant::now();
+    let (w, _threads) = watch::start(&o).unwrap();
+    let whole = turn_until(&s, 30_000, |_| w.pictured.load(Ordering::Acquire) == 1);
+    let took = start.elapsed();
+    assert!(whole, "both pictures came");
+    assert_eq!(w.rows.load(Ordering::Acquire), 1000, "every row in the pictures");
+    assert_eq!(w.ended.load(Ordering::Acquire), 0, "no END");
+    assert!(took < Duration::from_secs(4), "the pictures took {took:?}, a tick of 1 s each 64 KiB");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
 }

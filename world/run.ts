@@ -28,7 +28,9 @@
 //       encoded once, and one SUB a group, as checks of the seed; since C9c (its 2.21 picks 2
 //       and 3) CL3's lane() calls and commit objects a run and CL6's trips for a held row too,
 //       from the client's own counts. And CL5 (C9c's pick 9): no link's queue in `flow` past its
-//       cap, from `flow`'s own count; each prints `queue <config>: peak <n> bytes, ...`.
+//       cap, from `flow`'s own count; each prints `queue <config>: peak <n> bytes, ...`, and since
+//       V5-63 question 3 the pictures that waited for their link's room (the client's 2.10, "A
+//       picture across steps", pick 9): a `churn` run of 200 seeds or more with none fails.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -368,6 +370,8 @@ export class Runner {
   reach: Reach | null = null
   /** CL5's count (C9c's pick 9): the most bytes any link's queue in `flow` held on the last seed. */
   peak = 0
+  /** The pictures that waited for their link's room in `flow` on the last seed (client DESIGN 2.10, "A picture across steps", pick 9). */
+  waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
   rowMost = 0
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 } }
@@ -727,6 +731,7 @@ export class Runner {
     // CL5 (client DESIGN 5.5; 2.21, C9c's pick 9): no link's queue in `flow` held more than its
     // cap, on any life of any server; the count is `flow`'s own, given out through the module.
     this.peak = c(11)
+    this.waited = c(12)
     const cap = this.sim.flowDial(config, 2)
     if (this.peak > cap) throw new Red('at its end', `monitor: CL5: a link's queue in flow held ${this.peak} bytes, past its cap of ${cap}`)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
@@ -1297,7 +1302,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     const sum: Reach | null = CONFIG[config].derivers.length > 0 && o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0 } : null
     const clientSum: ClientReach | null = o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0 } : null
     const peaks: number[] = []
-    let rowMost = 0, largest7 = 0
+    let rowMost = 0, largest7 = 0, waited = 0
     for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
       const seed = run.seed
       try {
@@ -1314,6 +1319,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         const cr = r.clientReach
         if (clientSum !== null && cr !== null) for (const k of Object.keys(clientSum) as (keyof ClientReach)[]) clientSum[k] += cr[k]
         peaks.push(r.peak)
+        waited += r.waited
         rowMost = Math.max(rowMost, r.rowMost)
         largest7 = Math.max(largest7, r.largest7)
         console.log(line)
@@ -1332,7 +1338,13 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     }
     measure(config, times, performance.now() - started, r.counts, before)
     // CL5's count beside its cap (C9c's pick 9): the most any link's queue held, its seeds' most and median.
-    process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${r.sim.flowDial(config, 2)}; a picture's row up to ${rowMost} bytes, part cap ${r.sim.flowDial(config, 1)}\n`)
+    process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${r.sim.flowDial(config, 2)}; a picture's row up to ${rowMost} bytes, part cap ${r.sim.flowDial(config, 1)}; pictures that waited for room ${waited}\n`)
+    // A picture across steps (client DESIGN 2.10, pick 9): `churn`'s cap holds a whole's second picture back, so its run counts one that waited.
+    if (config === 'churn' && !red && green >= 200 && waited === 0) {
+      console.log(`FAIL world churn: no picture waited for its link's room in ${green} seeds`)
+      red = true
+      code = 1
+    }
     // CL7 cannot pass by reading nothing (C8's pick 4): a `methods` run counts a still call.
     if (config === 'methods' && o.clients === 'typescript' && !red && green > 0 && r.counts.still === before.still) {
       console.log(`FAIL world methods: CL7 counts no still call in ${green} seeds`)

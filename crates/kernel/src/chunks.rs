@@ -202,6 +202,17 @@ impl Share {
     pub fn row(&self, k: u32) -> Option<u32> {
         (k < self.given).then(|| Chunks::row(self.mine[ix(k >> CHUNK_BITS)], k))
     }
+
+    /// The place of row number `row`, counted from 0 in the order given:
+    /// the inverse of [`Share::row`], none for a row whose place the region
+    /// has not given. The region's chunks rise, since a resource gives its
+    /// chunks in order, so the walk is a search.
+    #[must_use]
+    pub fn number(&self, row: u32) -> Option<u32> {
+        let k = u32::try_from(self.mine.binary_search(&(row >> CHUNK_BITS)).ok()?).ok()?;
+        let n = k.checked_mul(CHUNK)? + (row & (CHUNK - 1));
+        (n < self.given).then_some(n)
+    }
 }
 
 /// The fault of a row number whose chunk was never taken.

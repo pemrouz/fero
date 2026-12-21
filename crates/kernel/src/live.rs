@@ -9,16 +9,20 @@
 //! A `SUB` or `END` comes on a link or by call 3, on the local link; what
 //! `flow` gives back is read here: a batch or an end for a local reader
 //! becomes an item of kind 1 or 11 (`subscribe.6`'s half), a picture is
-//! walked from the group's rows, and a reader below the ring gets a feed
+//! walked from the group's rows across steps, as its link takes bytes and
+//! within a bound a step, each row as it stood at the picture's start
+//! (client/DESIGN.md 2.10, "A picture across steps"), and a reader below
+//! the ring gets a feed
 //! of the log, which comes from outside the kernel as `NodeIn::Log`. At the
 //! step's end `flow`'s frames go after Node's own messages, and its
 //! `Close` closes a link `backpressure` (`subscribe.31`'s half, held by a
 //! row with no switch).
 
-use alloc::collections::VecDeque;
+use alloc::collections::btree_map::Entry as Slot;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId};
+use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
 use wire::flow::{put_end, BACKPRESSURE};
@@ -29,6 +33,59 @@ use wire::Version;
 use crate::link;
 use crate::node::{LogRead, Node, NodeOut, SLOTS};
 use crate::view::TableItem;
+
+/// The most places a step's walks of pictures visit, and the most bytes of
+/// rows they write, the row or piece that reaches it written whole
+/// (client/DESIGN.md 2.10, "A picture across steps", pick 6): the
+/// builder's guesses, about a tenth of a millisecond of walk on the cloud
+/// box, provisional.
+pub const WALK_PLACES: u32 = 4096;
+pub const WALK_BYTES: u64 = 64 << 10;
+
+/// What keeping one copy of a row costs beside its key's and value's
+/// bytes, as a hold's copies count in its link's queue (client/DESIGN.md
+/// 2.10, "A picture across steps", pick 2 as amended at the step's
+/// review): a fixed charge, the builder's, about what a 64-bit build lays
+/// out for a copy in its map with the allocator's 16 bytes for each of its
+/// two blocks, rounded up.
+pub const COPY: u64 = 128;
+
+/// A picture walked across steps: its group, the next place its walk
+/// reads, how many places the group had given at its start (a place at or
+/// past it was made since, and is not walked), and the rows saved before
+/// an apply changed them, by place, with what they cost as `flow` counts
+/// them in the link's queue.
+#[derive(Debug)]
+pub(crate) struct Hold {
+    group: GroupNo,
+    next: u32,
+    to: u32,
+    saved: BTreeMap<u32, Saved>,
+    bytes: u64,
+}
+
+impl Hold {
+    /// How many rows the hold has saved.
+    pub(crate) fn saved(&self) -> u32 {
+        u32::try_from(self.saved.len()).unwrap_or(u32::MAX)
+    }
+}
+
+/// A row as it stood at a picture's start, saved before an apply changed
+/// it: its key, and its version and value, or none when it was not there.
+#[derive(Debug)]
+struct Saved {
+    key: Vec<u8>,
+    row: Option<(Version, Vec<u8>)>,
+}
+
+impl Saved {
+    /// What it costs in its link's queue: its key's and value's bytes and
+    /// the fixed charge.
+    fn cost(&self) -> u64 {
+        len64(&self.key).saturating_add(self.row.as_ref().map_or(0, |r| len64(&r.1))).saturating_add(COPY)
+    }
+}
 
 /// SHAPES 10.3's item kinds of a local reader: its batches, and its end.
 const BATCHES: u8 = 1;
@@ -115,10 +172,21 @@ impl Node {
         }
     }
 
-    /// At a close: the feeds of its groups end. `flow`'s groups stay, since
-    /// `flow` has no input that drops one (server/DESIGN.md 7.2).
+    /// At a close: the feeds of its groups end, and the pictures held of
+    /// them are let go. `flow`'s groups stay, since `flow` has no input
+    /// that drops one, and so does a picture's subscription, unended
+    /// (server/DESIGN.md 7.2).
     pub(crate) fn flow_close(&mut self, number: u64) {
         self.feeds.retain(|_, f| f.resource != number);
+        let flow = &mut self.flow;
+        self.holds.retain(|&(link, sub), h| {
+            let keep = u64::from(h.group.res) != number;
+            if !keep {
+                // Its copies go with it, from its link's queue too.
+                flow.copies(link, sub, 0);
+            }
+            keep
+        });
     }
 
     /// `Loaded`, once a life, when the group has applied the index the
@@ -302,20 +370,144 @@ impl Node {
         self.resources.get(&u64::from(group.res)).expect("kernel: flow names a group of an open resource").id
     }
 
-    /// A picture: the group's rows walked into `flow`'s writer in this
-    /// step, until it takes no more. A partition's and a one-time read's
-    /// walk the whole group, and `flow` keeps the partition's rows.
+    /// A picture: Node holds a place in the group's places given now, from
+    /// the first, and walks it at once, within what is left of the step's
+    /// bound. A partition's and a one-time read's walk the whole group, and
+    /// `flow` keeps the partition's rows. A hold its sub number had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
-        let h = &r.groups[ix(u32::from(group.group))];
-        let Some(mut p) = self.flow.picture(link, sub) else { return };
-        let mut open = true;
-        h.g.rows(&r.chunks, &mut |key, version, value| {
-            if open {
-                open = p.row(key, version, value);
+        let to = r.groups[ix(u32::from(group.group))].g.places();
+        self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new(), bytes: 0 });
+        self.walk((link, sub));
+    }
+
+    /// Walks a held picture from its place, while the step's bound has
+    /// room and `flow` takes its rows; a row a place's copy holds is read
+    /// from it, else as it stands. The hold goes once the walk has passed
+    /// its last place, the last part then `flow`'s, or `flow` no longer
+    /// waits for it.
+    fn walk(&mut self, at: (LinkId, u64)) {
+        let Node { holds, resources, flow, walked, .. } = self;
+        let Some(h) = holds.get_mut(&at) else { return };
+        let Some(r) = resources.get(&u64::from(h.group.res)) else { return };
+        let g = &r.groups[ix(u32::from(h.group.group))].g;
+        let Some(mut p) = flow.picture(at.0, at.1) else {
+            holds.remove(&at);
+            return;
+        };
+        p.limit(WALK_BYTES.saturating_sub(walked.1));
+        let (mut key, mut value) = (Vec::new(), Vec::new());
+        let took = loop {
+            if h.next >= h.to {
+                break None;
             }
-        });
-        p.end();
+            if walked.0 >= WALK_PLACES || walked.1.saturating_add(p.spent()) >= WALK_BYTES {
+                break Some(Took::Wait);
+            }
+            let k = h.next;
+            let row = match h.saved.get(&k) {
+                Some(s) => s.row.as_ref().map(|(v, b)| (s.key.as_slice(), *v, b.as_slice())),
+                None => g.place_at(&r.chunks, k, &mut key, &mut value).and_then(|(kb, v, b)| Some((kb, v, b?))),
+            };
+            let took = row.map_or(Took::Row, |(kb, v, b)| p.row(kb, v, b));
+            if took != Took::Row {
+                break Some(took);
+            }
+            walked.0 += 1;
+            // A copy goes as the walk passes its place, and its bytes from
+            // its link's queue.
+            if let Some(s) = h.saved.remove(&k) {
+                h.bytes = h.bytes.saturating_sub(s.cost());
+                p.copies(h.bytes);
+            }
+            h.next += 1;
+        };
+        walked.1 = walked.1.saturating_add(p.spent());
+        match took {
+            Some(Took::Wait) => p.pause(),
+            None => {
+                p.end();
+                holds.remove(&at);
+            }
+            Some(Took::Gone | Took::Row) => {
+                drop(p);
+                holds.remove(&at);
+            }
+        }
+    }
+
+    /// At the step's end, before the seal: the holds `flow` no longer waits
+    /// for go (an `END`, a new `SUB` with the number, a link gone,
+    /// `backpressure`, a fault), then the others are walked in turn, from
+    /// the one after the picture walked last, while the step's bound has
+    /// room.
+    fn walk_held(&mut self) {
+        if self.holds.is_empty() {
+            return;
+        }
+        let flow = &self.flow;
+        self.holds.retain(|&(link, sub), _| flow.walking(link, sub));
+        let mut order: Vec<(LinkId, u64)> = self.holds.keys().copied().collect();
+        if let Some(after) = self.walk_after {
+            let k = order.partition_point(|&at| at <= after);
+            order.rotate_left(k);
+        }
+        for at in order {
+            if self.walked.0 >= WALK_PLACES || self.walked.1 >= WALK_BYTES {
+                break;
+            }
+            self.walk(at);
+            self.walk_after = Some(at);
+        }
+    }
+
+    /// Before group `group` of resource `number` applies an entry: for
+    /// each picture of the group held, a copy of each row the entry's
+    /// changes reach whose place is at or past the walk's and below the
+    /// places given at its start, saved once, so the walk reads every row
+    /// as it stood at the start. The copies count in each hold's link's
+    /// queue: copies that take a link past its cap cut it `backpressure`,
+    /// and its hold goes at once. The entry is opened by the mark of the
+    /// link's strict read, else read strictly here, and the mark is given
+    /// back for the group and `flow` to open it by (`batch-checksum.1`:
+    /// each receiver runs the checksum once). Bytes that do not read save
+    /// nothing: the apply or `flow` faults on them, and the picture ends.
+    pub(crate) fn hold_copies(
+        &mut self,
+        number: u64,
+        group: u16,
+        data: &[u8],
+        mark: Option<Checked>,
+    ) -> Option<Checked> {
+        let no = group_no(number, group);
+        if data.is_empty() || !self.holds.values().any(|h| h.group == no) {
+            return mark;
+        }
+        let Node { holds, resources, keys, flow, .. } = self;
+        let read = match mark {
+            Some(m) => wire::batch::open(data, m),
+            None => wire::batch::read(data, keys),
+        };
+        let Ok(b) = read else { return mark };
+        let Some(r) = resources.get(&number) else { return mark };
+        let g = &r.groups[ix(u32::from(group))].g;
+        let (mut key, mut value) = (Vec::new(), Vec::new());
+        for rec in b.records() {
+            let Some((row, _, Some(_))) = crate::apply::parts(&rec.body) else { continue };
+            let Some(k) = g.place_of(&r.chunks, row.bytes()) else { continue };
+            for h in holds.values_mut().filter(|h| h.group == no && k >= h.next && k < h.to) {
+                let Slot::Vacant(slot) = h.saved.entry(k) else { continue };
+                if let Some((kb, v, b)) = g.place_at(&r.chunks, k, &mut key, &mut value) {
+                    let s = Saved { key: kb.to_vec(), row: b.map(|b| (v, b.to_vec())) };
+                    h.bytes = h.bytes.saturating_add(s.cost());
+                    slot.insert(s);
+                }
+            }
+        }
+        // `flow` counts each hold's copies in its link's queue; a hold
+        // whose link they cut, or that `flow` no longer waits for, goes.
+        holds.retain(|&(link, sub), h| h.group != no || flow.copies(link, sub, h.bytes));
+        Some(b.checked())
     }
 
     /// The items a take gathers after the notices: each local reader's
@@ -361,8 +553,9 @@ impl Node {
         }
     }
 
-    /// At the step's end: `flow` is told of this step's closes and seals its
-    /// round; every frame goes out, `flow`'s messages after Node's own in a
+    /// At the step's end: `flow` is told of this step's closes, the held
+    /// pictures are walked, and `flow` seals its round; every frame goes
+    /// out, `flow`'s messages after Node's own in a
     /// link's frame, or in one of their own past the cap, each sealed with
     /// their splices and its shared parts copied in; then `flow`'s closes.
     pub(crate) fn flush(&mut self, out: &mut NodeOut) {
@@ -370,6 +563,7 @@ impl Node {
             let link = out.closed[ix64(k)].0;
             self.gone(link);
         }
+        self.walk_held();
         self.flow.seal(&mut self.ffx);
         let fx = core::mem::take(&mut self.ffx);
         // Each frame that holds `flow`'s bytes: its place in `out.frames`,

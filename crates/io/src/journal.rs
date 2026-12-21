@@ -40,9 +40,11 @@ use rule::rule;
 use wire::journal::{kind, last_offset, put_entry, put_row, Entry, Row as WireRow, ENTRY_HEAD, ROW_HEAD};
 use wire::tape::Group;
 
+use crate::clock;
 use crate::dir::Files;
 use crate::disk::Handle;
 use crate::lease::Look;
+use crate::meter::{self, Meter};
 use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
 use crate::segment::{self, Made, Maker};
 use crate::Refused;
@@ -283,6 +285,7 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
 pub struct Journal {
     tx: Option<SyncSender<Buffer>>,
     bell: Arc<OnceLock<Bell>>,
+    meter: Arc<OnceLock<Arc<Meter>>>,
     said: Option<Receiver<Said>>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -305,15 +308,17 @@ impl Journal {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let (said_tx, said) = mpsc::channel();
         let bell: Arc<OnceLock<Bell>> = Arc::default();
+        let gauge: Arc<OnceLock<Arc<Meter>>> = Arc::default();
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
         let slot = Arc::new(OnceLock::new());
         let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
-        let (st, w, b) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell));
+        let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
             let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
             w.bell = b;
+            w.meter = g;
             w.run();
         });
         let jt = match spawned {
@@ -327,7 +332,16 @@ impl Journal {
         // here covers what it made before.
         let _ = slot.set(jt.thread().clone());
         jt.thread().unpark();
-        Ok(Journal { tx: Some(tx), bell, said: Some(said), stop, waits, thread: Some(jt), maker: Some(maker) })
+        Ok(Journal {
+            tx: Some(tx),
+            bell,
+            meter: gauge,
+            said: Some(said),
+            stop,
+            waits,
+            thread: Some(jt),
+            maker: Some(maker),
+        })
     }
 
     /// Hands the journal a step's buffer, for the tables: a `try_send`
@@ -370,6 +384,14 @@ impl Journal {
     /// gives; a second bell changes nothing.
     pub fn tell(&self, bell: Bell) {
         let _ = self.bell.set(bell);
+    }
+
+    /// The meter (SHELL 5.5, "PERF-09's look"), a test's switch: the
+    /// journal thread counts its rounds, flushes, rows and bytes and times
+    /// its writes and flushes from its next round; a second meter changes
+    /// nothing.
+    pub fn meter(&self, m: Arc<Meter>) {
+        let _ = self.meter.set(m);
     }
 
     /// What the journal gave since, if anything; never waits.
@@ -448,6 +470,8 @@ struct Writer {
     said: Sender<Said>,
     /// The kernel thread's bell, once it is known.
     bell: Arc<OnceLock<Bell>>,
+    /// The meter, once it is given (a test's switch).
+    meter: Arc<OnceLock<Arc<Meter>>>,
     ends: Ends,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -484,6 +508,7 @@ impl Writer {
             rx,
             said,
             bell: Arc::default(),
+            meter: Arc::default(),
             ends,
             stop,
             waits,
@@ -571,7 +596,14 @@ impl Writer {
             }
             self.switch()?;
         }
+        let first = self.next;
         let (bytes, flush, taken) = self.take_round();
+        let m = self.meter.get().cloned();
+        if let Some(m) = &m {
+            meter::add(&m.rounds, 1);
+            meter::add(&m.jrows, self.next - first);
+            meter::add(&m.jbytes, taken);
+        }
         let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
         let at = seg.end;
         // `.1`: one write a round, in the order the rows came.
@@ -580,8 +612,12 @@ impl Writer {
             (vec![(at, bytes)], flush, taken),
             off = self.two_rounds_swapped(at, bytes, flush, taken)
         );
+        let t0 = m.as_ref().map(|_| clock::steady_ns());
         for (at, bytes) in &writes {
             self.write(*at, bytes)?;
+        }
+        if let (Some(m), Some(t0)) = (&m, t0) {
+            meter::add(&m.write_ns, clock::steady_ns().saturating_sub(t0));
         }
         if let Some(seg) = self.seg.as_mut() {
             seg.end += taken;
@@ -672,11 +708,16 @@ impl Writer {
     fn flush(&mut self) -> Result<(), Stop> {
         let Some(seg) = self.seg.as_ref() else { return Err(Stop::Condemned("no segment is open".into())) };
         let d = self.files.disk();
+        let t0 = self.meter.get().map(|_| clock::steady_ns());
         let r = rule!(
             "journal.12",
             d.sync_data(&seg.handle),
             off = (0..3).map(|_| d.sync_data(&seg.handle)).find(Result::is_ok).unwrap_or(Ok(()))
         );
+        if let (Some(m), Some(t0)) = (self.meter.get(), t0) {
+            meter::add(&m.flushes, 1);
+            meter::add(&m.flush_ns, clock::steady_ns().saturating_sub(t0));
+        }
         if let Err(e) = r {
             return Err(self.condemn(&format!("a journal flush failed: {e}")));
         }

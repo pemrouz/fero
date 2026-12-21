@@ -65,6 +65,13 @@
 //! `tls-timing` (spec/SHELL.md 2.11, "`tls-timing`: the picks"): every
 //! link under TLS, with the folder's `ca.pem`, `server.pem` and
 //! `server.key`; a build without the feature stops with status 2;
+//! `FERO_BARE_METER=1`, the meter (spec/SHELL.md 5.5, "PERF-09's look"):
+//! the kernel thread and the journal thread count where their time goes
+//! (`io::meter`), and each line `meter` on the standard input prints the
+//! counts so far as one line, `meter at=<steady ns> <name>=<count> ...`,
+//! then the published applied indexes and commits, `applied0=`,
+//! `commit0=`, `applied1=` and `commit1=`; without the switch a `meter`
+//! line prints nothing;
 //! `FERO_BARE_DIALS=<name>=<value>,...`, the dials' runs (spec/SHELL.md
 //! 5.5, "The dials: the picks"): `threads=<n>`, the link threads, 1, 2
 //! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
@@ -99,6 +106,7 @@ mod linux {
     use ::io::clock;
     use ::io::disk::{Disk, RealDisk, SlowFlush};
     use ::io::kthread::{self, Call, Loop};
+    use ::io::meter::Meter;
     use ::io::room::Room;
     use ::io::server::{self, Hop, Opts, Server};
     use ::io::split::{self, Sums};
@@ -202,6 +210,7 @@ mod linux {
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
         let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
+        let meter = switch("FERO_BARE_METER").is_some().then(|| Arc::new(Meter::default()));
         let tape_off = match switch("FERO_BARE_TAPE").as_deref() {
             None => false,
             Some("off") => true,
@@ -264,6 +273,7 @@ mod linux {
             tape_off,
             split,
             tls,
+            meter: meter.clone(),
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -275,6 +285,7 @@ mod linux {
         let main = thread::current();
         let st = Arc::clone(&stop);
         let timer = asks.clone();
+        let stats = Arc::clone(s.stats());
         thread::spawn(move || {
             // Read in small pieces, a line kept to its first 16 bytes, so
             // input with no line end costs no room.
@@ -290,6 +301,17 @@ mod linux {
                             if let Some(t) = &timer {
                                 t.start();
                                 say("timing");
+                            }
+                        }
+                        if line.trim_ascii() == b"meter" {
+                            if let Some(m) = &meter {
+                                let mut l = m.line(clock::steady_ns());
+                                for g in 0..2 {
+                                    let applied = stats.applied[g].load(Ordering::Acquire);
+                                    let commit = stats.commit[g].load(Ordering::Acquire);
+                                    l.push_str(&format!(" applied{g}={applied} commit{g}={commit}"));
+                                }
+                                say(&l);
                             }
                         }
                         line.clear();

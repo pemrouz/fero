@@ -31,7 +31,8 @@
 //!   0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader
 //!   gains, as the native seed line prints them; 11 the most bytes any
 //!   link's queue held in `flow` this seed, over every life (CL5, since
-//!   the client's C9c). `full_open_asks() -> n`:
+//!   the client's C9c); 12 the pictures that waited for their link's room
+//!   this seed (since V5-63 question 3). `full_open_asks() -> n`:
 //!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
@@ -521,7 +522,9 @@ pub extern "C" fn full_hash_hi() -> u32 {
 /// a marked record past its commit, 6 `Past`s of `orders` given to local readers;
 /// and since S5c the fresh points, 7 asked, 8 reached, 9 not reached, and
 /// 10 read states dropped as another life's; and since the client's C9c,
-/// 11, the most bytes any link's queue held in `flow` (CL5).
+/// 11, the most bytes any link's queue held in `flow` (CL5); and since
+/// V5-63 question 3, 12, the pictures that waited for their link's room
+/// (the client's page 2.10, "A picture across steps", pick 9).
 // SAFETY: the name `full_count` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -541,6 +544,7 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             9 => c.fresh_not,
             10 => c.fresh_stale,
             11 => f.one().exec.world().flow_peak(),
+            12 => f.one().exec.world().flow_waited(),
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")

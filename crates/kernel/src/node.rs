@@ -32,7 +32,7 @@ use crate::index::Key;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
-use crate::live::{Feed, FlowFault, Out};
+use crate::live::{Feed, FlowFault, Hold, Out, WALK_BYTES, WALK_PLACES};
 use crate::relay::Relays;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
@@ -440,6 +440,14 @@ pub struct Node {
     pub(crate) feeds: BTreeMap<(u32, u64), Feed>,
     /// The faults `flow` gave.
     pub(crate) faults: Vec<FlowFault>,
+    /// The pictures walked across steps, by link and sub number; the
+    /// places this step's walks have visited and the bytes of rows they
+    /// wrote, against the bound; and the picture walked last, after which
+    /// a step's end starts (client/DESIGN.md 2.10, "A picture across
+    /// steps").
+    pub(crate) holds: BTreeMap<(flow::LinkId, u64), Hold>,
+    pub(crate) walked: (u32, u64),
+    pub(crate) walk_after: Option<(flow::LinkId, u64)>,
     /// The items of kinds 1 and 11 waiting for a take, in the order made.
     pub(crate) local: Vec<u8>,
     /// The kind 9 items waiting for a take, the answers to own asks, in the
@@ -547,6 +555,9 @@ impl Node {
             ffx: flow::Effects::new(),
             feeds: BTreeMap::new(),
             faults: Vec::new(),
+            holds: BTreeMap::new(),
+            walked: (0, 0),
+            walk_after: None,
             local: Vec::new(),
             answered: Vec::new(),
             hand_marks: Vec::new(),
@@ -686,6 +697,7 @@ impl Node {
     /// out and the wake.
     fn run(&mut self, input: &mut NodeIn<'_>, out: &mut NodeOut) {
         self.links.clear();
+        self.walked = (0, 0);
         let mut take = false;
         match input {
             NodeIn::LinkUp { link, hello } => {
@@ -768,6 +780,12 @@ impl Node {
         // The drive holds copies of open resources alone, and closes them
         // with their resource.
         let number = *self.ids.get(id).expect("kernel: a copy's word names an open resource");
+        // A picture of the group held: the rows the entry changes are saved
+        // first, and the entry is read once here (`live.rs`).
+        let mark = match *fact {
+            Fact::Apply { entry, .. } => self.hold_copies(number, group, entry.data, mark),
+            _ => mark,
+        };
         let me = self.me;
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = &mut r.groups[ix(u32::from(group))];
@@ -831,8 +849,9 @@ impl Node {
         match *fact {
             Fact::Apply { entry, .. } => {
                 // `flow` opens the batch by the mark of the apply's read or
-                // open; from tail rows there is none, and it reads them.
-                let checked = self.fx.checked;
+                // open; from tail rows there is none, and it reads them,
+                // unless a held picture's copies read them first.
+                let checked = self.fx.checked.or(mark);
                 self.applied(number, group, entry.data, entry.index, checked);
                 self.reach(number, group);
                 lapsed = self.sessions_applied(number, group, entry.data);
@@ -1153,6 +1172,34 @@ impl Node {
     /// A view.
     pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
         self.feeds.values()
+    }
+
+    /// The pictures held across steps, and the rows their holds have
+    /// saved before an apply changed them (client/DESIGN.md 2.10, "A
+    /// picture across steps"). A view, for tests.
+    #[must_use]
+    pub fn pictures(&self) -> (u32, u32) {
+        let saved = self.holds.values().map(|h| h.saved()).sum();
+        (u32::try_from(self.holds.len()).unwrap_or(u32::MAX), saved)
+    }
+
+    /// The places the last step's walks of pictures visited and the bytes
+    /// of rows they wrote, against the bound (client/DESIGN.md 2.10, "A
+    /// picture across steps", pick 6). A view, for tests.
+    #[must_use]
+    pub fn walked(&self) -> (u32, u64) {
+        self.walked
+    }
+
+    /// Whether a held picture's walk stopped at the last step's bound and
+    /// goes on at the next step: the shell then steps at once, in place of
+    /// waiting for its next input (client/DESIGN.md 2.10, "A picture across
+    /// steps", pick 7 as amended at the review fixes). A walk that waits
+    /// for room asks for no step: the bytes on its link's way bring a
+    /// `Sent`. A view of Node's state, so no tape byte moves.
+    #[must_use]
+    pub fn walk_owed(&self) -> bool {
+        !self.holds.is_empty() && (self.walked.0 >= WALK_PLACES || self.walked.1 >= WALK_BYTES)
     }
 
     /// The faults `flow` gave in this life, in order. A view.

@@ -46,13 +46,14 @@ use std::sync::Arc;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, Tape};
+use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
 
 use crate::clock;
 use crate::journal::{Buffer, Said, Stop};
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
+use crate::meter::{self, Meter};
 use crate::port::{Bell, PortBack, PortIn, PortOut};
 use crate::reader::{ReadAnswer, ReadAsk};
 use crate::room::Room;
@@ -324,6 +325,10 @@ pub struct Kit {
     /// with it each step is timed, by its input, and each line call's
     /// answer tells how its wait was spent. Off in the product.
     pub split: Option<Arc<StepTimes>>,
+    /// The meter (SHELL 5.5, "PERF-09's look"), a test's switch: with it
+    /// the loop counts its steps, their time and their effects, its spin
+    /// and its parks. Off in the product.
+    pub meter: Option<Arc<Meter>>,
 }
 
 impl std::fmt::Debug for Kit {
@@ -375,6 +380,8 @@ struct Run {
     faulted: bool,
     /// The split's marks, when it is on.
     marks: Option<Marks>,
+    /// With the meter on: each group's applied index after the last step.
+    applied: [u64; 2],
 }
 
 /// How many of the last steps the split keeps: more than any line call
@@ -450,6 +457,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         done: false,
         faulted: false,
         marks,
+        applied: [0; 2],
     };
     r.k.stats.mark.store(mark, Ordering::Release);
     if let Err(p) = panic::catch_unwind(AssertUnwindSafe(|| r.go())) {
@@ -469,6 +477,9 @@ impl Run {
                 return;
             }
             self.k.stats.passes.fetch_add(1, Ordering::Relaxed);
+            if let Some(m) = &self.k.meter {
+                meter::add(&m.passes, 1);
+            }
             // What was sent before the pass: while paused, an ask counted
             // in it waits for the pause's end, and is no reason not to park.
             let seen = self.k.bell.sent();
@@ -650,6 +661,10 @@ impl Run {
             Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
             Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
             Arrived::Frame { link, frame, mut parts } => {
+                if let (Input::Client, Some(m)) = (input, &self.k.meter) {
+                    meter::add(&m.frames, 1);
+                    meter::add(&m.asks, parts.messages.iter().filter(|p| p.ask.is_some()).count() as u64);
+                }
                 self.guarded(input, |node, tape, out| node.step_frame(link, &frame, &mut parts, tape, out));
             }
         }
@@ -715,14 +730,69 @@ impl Run {
             return;
         }
         let from = self.marks.as_ref().map(|_| clock::steady_ns());
+        let metered = self.k.meter.as_ref().map(|_| (clock::steady_ns(), self.k.tape.buf.len()));
         let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
         match panic::catch_unwind(AssertUnwindSafe(|| f(node, tape, out))) {
-            Ok(()) => self.after(),
+            Ok(()) => match metered {
+                None => self.after(),
+                Some((t0, len)) => self.after_metered(kind, t0, len),
+            },
             Err(p) => self.fault(&*p),
         }
         if let (Some(from), Some(m)) = (from, self.marks.as_mut()) {
             m.stepped(kind, from, clock::steady_ns());
         }
+    }
+
+    /// With the meter on: the step from `t0` counted, its effects counted
+    /// and timed, and the entries applied (SHELL 5.5, "PERF-09's look").
+    /// `len` is the tape's length before the step.
+    fn after_metered(&mut self, kind: Input, t0: u64, len: usize) {
+        let t1 = clock::steady_ns();
+        self.count_out(len);
+        let t2 = clock::steady_ns();
+        self.after();
+        let t3 = clock::steady_ns();
+        let Some(m) = self.k.meter.clone() else { return };
+        m.stepped(kind, t1.saturating_sub(t0), t3.saturating_sub(t2));
+        if self.faulted || self.done {
+            return;
+        }
+        let mut now = self.applied;
+        let mut first = None;
+        for ((resource, group), v) in self.node.copies() {
+            if first.is_none_or(|f| f == resource) && group < 2 {
+                first = Some(resource);
+                now[usize::from(group)] = v.applied;
+            }
+        }
+        let rise = now[0].saturating_sub(self.applied[0]) + now[1].saturating_sub(self.applied[1]);
+        if rise > 0 {
+            meter::add(&m.applied, rise);
+            meter::add(&m.applying, 1);
+        }
+        self.applied = now;
+    }
+
+    /// With the meter on: what a step hands out, counted before its
+    /// effects take it.
+    fn count_out(&self, len: usize) {
+        let Some(m) = &self.k.meter else { return };
+        let o = &self.out;
+        meter::add(&m.tape, u64::try_from(self.k.tape.buf.len().saturating_sub(len)).unwrap_or(0));
+        if !o.rows.is_empty() || o.flush {
+            meter::add(&m.buffers, 1);
+            meter::add(&m.flush_asks, u64::from(o.flush));
+            meter::add(&m.rows, o.rows.len() as u64);
+            for r in &o.rows {
+                if let RowBody::Entry { batch, .. } = &r.body {
+                    meter::add(&m.entries, 1);
+                    meter::add(&m.entry_bytes, batch.len() as u64);
+                }
+            }
+        }
+        meter::add(&m.sent, o.frames.len() as u64);
+        meter::add(&m.sent_bytes, o.frames.iter().map(|(_, f)| f.len() as u64).sum());
     }
 
     /// A kernel fault (`input-recorder.5`): the buffer that holds the
@@ -814,6 +884,12 @@ impl Run {
             }
         }
         self.owed |= self.out.wake;
+        // A held picture's walk stopped at the step's bound: a tick is due
+        // at once, so the walk goes on at this pass and not at the next
+        // input (client/DESIGN.md 2.10, pick 7 as amended; SHELL 2.2).
+        if self.node.walk_owed() {
+            self.tick_at = 0;
+        }
         if gone {
             self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
         }
@@ -897,10 +973,12 @@ impl Run {
         let until = (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns);
         while clock::steady_ns() < until {
             if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
+                self.spun(from);
                 return;
             }
             std::hint::spin_loop();
         }
+        self.spun(from);
         let sent = self.k.bell.sent();
         if sent > after {
             return;
@@ -912,6 +990,10 @@ impl Run {
         if let Some(m) = self.marks.as_mut() {
             m.park = (now, clock::steady_ns());
         }
+        if let Some(m) = &self.k.meter {
+            meter::add(&m.parks, 1);
+            meter::add(&m.park_ns, clock::steady_ns().saturating_sub(now));
+        }
         // A park that ran its whole length while items came: each must
         // have its wake, given or about to be (a sender counts and then
         // unparks, a link thread wakes at the end of its pass, and this
@@ -922,6 +1004,13 @@ impl Run {
         if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
             let at = clock::steady_ns();
             self.late = Some(self.late.map_or((came, at), |(c, a)| (c.max(came), a)));
+        }
+    }
+
+    /// With the meter on: the spin begun at `from` is over.
+    fn spun(&self, from: u64) {
+        if let Some(m) = &self.k.meter {
+            meter::add(&m.spin_ns, clock::steady_ns().saturating_sub(from));
         }
     }
 
