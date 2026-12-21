@@ -47,36 +47,22 @@ let room = new Uint8Array(1 << 16)
 /** How many line reads and step hand-ins were made. */
 export const tally = { reads: 0, steps: 0, clashes: 0, gaveUp: 0, runs: 0, calls: 0, waited: 0, tries: 0, rounds: 0, holds: 0 }
 
-const NEWEST = { rows: 'end', part: 'endPart' } as const
-const TAKEN = { rows: 'taken', part: 'takenPart' } as const
+/** What one read asks: a row at the log end, as of the last take fit for a check, or as of it to show; a partition; a hold. */
+export type Form = 'end' | 'taken' | 'key' | 'endPart' | 'takenPart' | 'hold'
+export interface Rows { readonly moved: number, readonly rows: Map<Step, RowRead> }
 
 const key = (steps: readonly Step[]): Uint8Array => { const w = new Writer(32); putSteps(w, steps); return w.copy() }
 
-/** Reads rows by key: at the log end, or as of the last take (its version then fit for a check, not to show). */
-export const readRows = (res: number, keys: readonly (readonly Step[])[], newest: boolean): RowRead[] => {
-  tally.reads++
-  const r = filled(res, { form: (newest ? NEWEST : TAKEN).rows, keys: keys.map(key) })
-  return keys.map(() => {
-    const here = r.u8() === 1
-    const version = readPosition(r)
-    return { here, version, value: here ? frozen(readValue(r)) : undefined }
-  })
+const row = (r: Reader, form: Form): RowRead => {
+  const here = r.u8() === 1
+  // A read to show gives no version of a row that is not there.
+  const version = here || form !== 'key' ? readPosition(r) : { epoch: 0, seq: 0 }
+  return { here, version, value: here ? frozen(readValue(r)) : undefined }
 }
 
-/** Reads one row as of the last take, with the version an author may use. */
-export const readTaken = (res: number, steps: readonly Step[]): RowRead => {
-  tally.reads++
-  const r = filled(res, { form: 'key', keys: [key(steps)] })
-  if (r.u8() === 0) return { here: false, version: { epoch: 0, seq: 0 }, value: undefined }
-  r.varint()
-  const version = readPosition(r)
-  return { here: true, version, value: frozen(readValue(r)) }
-}
-
-/** Reads a partition's rows: its slot's last change (0: something newer waits), then each row by its second step. */
-export const readPart = (res: number, part: Step, newest: boolean): { moved: number, rows: Map<Step, RowRead> } => {
-  tally.reads++
-  const r = filled(res, { form: (newest ? NEWEST : TAKEN).part, part: key([part]) })
+const answer = (r: Reader, form: Form): RowRead | Rows => {
+  if (form !== 'endPart' && form !== 'takenPart') return row(r, form)
+  // The slot's last change (0: something newer waits), then each row by its second step.
   const moved = r.varint()
   const rows = new Map<Step, RowRead>()
   while (r.u8() === 1) {
@@ -85,6 +71,36 @@ export const readPart = (res: number, part: Step, newest: boolean): { moved: num
     rows.set(k[1] as Step, { here: true, version, value: frozen(readValue(r)) })
   }
   return { moved, rows }
+}
+
+/** One read in a line call of its own. */
+export const readNow = (res: number, form: Form, steps: readonly Step[]): RowRead | Rows => {
+  tally.reads++
+  return answer(filled(res, { form: 'many', list: [{ form, key: key(steps) }] }), form)
+}
+
+/** Reads asked and not yet made, by resource. */
+let asked = new Map<number, { readonly form: Form, readonly key: Uint8Array, readonly got: (r: RowRead | Rows) => void }[]>()
+
+/** One read, made with every other that this microtask's code asks: one line call a resource. */
+export const readSoon = (res: number, form: Form, steps: readonly Step[], got: (r: RowRead | Rows) => void): void => {
+  if (asked.size === 0) queueMicrotask(flush)
+  const l = asked.get(res)
+  const x = { form, key: key(steps), got }
+  if (l === undefined) asked.set(res, [x])
+  else l.push(x)
+}
+
+const flush = (): void => {
+  const all = asked
+  asked = new Map()
+  for (const [res, list] of all) {
+    tally.reads++
+    const r = filled(res, { form: 'many', list })
+    // Read whole first: what a caller does next may ask again.
+    const got = list.map((x) => answer(r, x.form))
+    list.forEach((x, i) => { x.got(got[i] as RowRead | Rows) })
+  }
 }
 
 /** Holds a partition for one step: others' writes to it are told to come again until its hand-in. */

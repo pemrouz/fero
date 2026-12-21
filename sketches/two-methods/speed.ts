@@ -20,7 +20,7 @@ const shapes: [string, number, number, Parameters<typeof run>[3]][] = [
   ['paced', 1, MS, { rate: 500 }], ['others', 1, MS, { others: 500 }],
 ]
 for (const [shape, n, ms, o] of shapes) {
-  const keys = await make(shape[0] as string, n)
+  const keys = await make(`${shape}-`, n)
   await sleep(300)
   const was = c.tally()
   const r = await run(l, keys, ms, o)

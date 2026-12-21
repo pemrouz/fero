@@ -419,8 +419,10 @@ impl Node {
         let mut o = Vec::new();
         let mut rd = Reader::new(operands);
         let r = self.resources.get_mut(&number).expect(bad);
-        let count = if form == 6 || form == 9 { rd.varint().expect(bad) } else { 1 };
+        // Form 11: many reads in one, each its form, then its key.
+        let count = if form == 6 || form == 9 || form == 11 { rd.varint().expect(bad) } else { 1 };
         for _ in 0..count {
+            let form = if form == 11 { rd.u8().expect(bad) } else { form };
             let key = rd.steps().expect(bad);
             let slot = key.slot(MASK).expect(bad);
             let g = u16::from(u32::from(slot) >= SPLIT);
@@ -431,15 +433,15 @@ impl Node {
                 None => &none,
             };
             let group = &mut r.groups[ix(u32::from(g))].as_mut().expect(bad).g;
-            if form == 10 {
-                group.sketch.hold = Some(slot);
-                o.push(1);
-            } else if form == 6 {
-                group.put_end(&r.chunks, key.bytes(), held, &mut o);
-            } else if form == 9 {
-                group.put_taken(&r.chunks, key.bytes(), &mut o);
-            } else {
-                group.put_part(&r.chunks, &key.bytes()[ix(varint_len(1))..], slot, form == 8, held, &mut o);
+            match form {
+                10 => {
+                    group.sketch.hold = Some(slot);
+                    o.push(1);
+                }
+                6 => group.put_end(&r.chunks, key.bytes(), held, &mut o),
+                9 => group.put_taken(&r.chunks, key.bytes(), &mut o),
+                1 => group.put_row(&r.chunks, key.bytes(), &mut o),
+                _ => group.put_part(&r.chunks, &key.bytes()[ix(varint_len(1))..], slot, form == 8, held, &mut o),
             }
         }
         if len64(&o) > len64(buf) {

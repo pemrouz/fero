@@ -23,7 +23,7 @@ export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drain
 export type LineStep = (kind: number, input: Uint8Array, buf: Uint8Array | null) => number
 
 /** The forms of a read (SHAPES 10.1 call 6). */
-const FORM = { key: 1, number: 2, pass: 3, count: 4, marks: 5, end: 6, endPart: 7, takenPart: 8, taken: 9, hold: 10 } as const
+const FORM = { key: 1, number: 2, pass: 3, count: 4, marks: 5, end: 6, endPart: 7, takenPart: 8, taken: 9, hold: 10, many: 11 } as const
 
 /** SHAPES 7.2: the verbs a local subscription carries. */
 const SUB = 0x30, END = 0x33
@@ -111,6 +111,10 @@ export const readInput = (res: number, q: ReadQuery, room: number): Uint8Array =
     case 'takenPart':
     case 'hold':
       out.raw(q.part)
+      break
+    case 'many':
+      out.varint(q.list.length)
+      for (const x of q.list) out.u8(FORM[x.form]).raw(x.key)
       break
     case 'end':
     case 'taken':

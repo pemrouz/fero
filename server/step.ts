@@ -17,7 +17,7 @@ import { type Parts, putPosition } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import { line } from './line.ts'
 import { type Ctx, type Handler, type Place, THREW, UNENCODABLE, encode, reasonOf, text } from './run.ts'
-import { type Dials, frozen, holdPart, readPart, readRows, tally, valueAt, withAt } from './sketch.ts'
+import { type Dials, type RowRead, type Rows, frozen, holdPart, readNow, readSoon, tally, valueAt, withAt } from './sketch.ts'
 import { DEEP } from '../client/src/write.ts'
 
 /** Writes numbered from here answer nothing by themselves. */
@@ -185,21 +185,18 @@ export class StepRun {
   #rowKey(id: Step): string { return `${this.place.number}\n${String(this.part)}\n${String(id)}` }
   #key(id: Step): Step[] { return this.#deep ? [this.part, id] : [this.part] }
 
-  /** Its row `id` as this run sees it. */
-  #row(id: Step): Row {
-    let row = this.#rows.get(id)
-    if (row !== undefined) return row
+  /** Its row `id` as this run or an earlier step of its round left it, if either knows it. */
+  #known(id: Step): Row | undefined {
+    const mine = this.#rows.get(id)
+    if (mine !== undefined) return mine
     if (this.#whole) return { here: false, value: undefined, from: null }
-    const r = this.#round as Round
-    const key = this.#key(id)
-    row = r.rows.get(this.#rowKey(id))
-    if (row === undefined) {
-      const [got] = readRows(this.place.number, [key], this.dials.reads === 'newest')
-      if (got === undefined) throw new Error('fero: a read gave no row')
-      row = { here: got.here, value: got.value, from: { v: got.version } }
-      r.rows.set(this.#rowKey(id), row)
-    }
-    const from = row.from as From
+    const row = (this.#round as Round).rows.get(this.#rowKey(id))
+    return row === undefined ? undefined : this.#sees(id, row)
+  }
+
+  /** Notes that this run read `row`: its check, and its value from now on. */
+  #sees(id: Step, row: Row): Row {
+    const key = this.#key(id), from = row.from as From
     this.#checks.push('by' in from
       ? (w) => { w.u8(3); putSteps(w, key); w.varint(from.by) }
       : (w) => { w.u8(1); putSteps(w, key); putPosition(w, from.v.epoch, from.v.seq) })
@@ -207,19 +204,28 @@ export class StepRun {
     return row
   }
 
-  /** The whole partition, its own writes in it. */
+  /** Row `id` as a line read gave it, kept for the round; another run may have brought or made it meanwhile. */
+  #brought(id: Step, got: RowRead): Row {
+    const known = this.#known(id)
+    if (known !== undefined) return known
+    const row = { here: got.here, value: got.value, from: { v: got.version } }
+    ;(this.#round as Round).rows.set(this.#rowKey(id), row)
+    return this.#sees(id, row)
+  }
+
+  get #form(): 'end' | 'taken' { return this.dials.reads === 'newest' ? 'end' : 'taken' }
+
+  /** Its row `id`, read at once if no one knows it: for a field write that no read came before. */
+  #row(id: Step): Row {
+    return this.#known(id) ?? this.#brought(id, readNow(this.place.number, this.#form, this.#key(id)) as RowRead)
+  }
+
+  /** The whole partition as the round knows it, its own writes in it, or undefined. */
   #part(): unknown {
     if (!this.#whole) {
       const r = this.#round as Round
-      let part = r.parts.get(this.#partKey)
-      if (part === undefined) {
-        const { moved, rows } = readPart(this.place.number, this.part, this.dials.reads === 'newest')
-        part = { moved, rows: new Map([...rows].map(([id, x]) => [id, { here: true, value: x.value, from: { v: x.version } }])) }
-        // What the round's steps wrote before this first read of the whole.
-        const at = `${this.#partKey}\n`
-        for (const [k, row] of r.rows) if (k.startsWith(at) && 'by' in (row.from as From)) part.rows.set(k.slice(at.length), row)
-        r.parts.set(this.#partKey, part)
-      }
+      const part = r.parts.get(this.#partKey)
+      if (part === undefined) return undefined
       const slot = this.#slot, moved = part.moved
       const { n, last } = r.slots.get(this.#slotKey) ?? { n: 0, last: 0 }
       this.#checks.push((w) => { w.u8(2); w.u16(slot); w.varint(moved); w.varint(n); w.varint(last) })
@@ -229,6 +235,17 @@ export class StepRun {
     const out: Record<string, unknown> = {}
     for (const [id, r] of this.#rows) if (r.here) out[String(id)] = r.value
     return Object.freeze(out)
+  }
+
+  /** The partition as a line read gave it, kept for the round. */
+  #broughtPart(got: Rows): void {
+    const r = this.#round as Round
+    if (r.parts.has(this.#partKey)) return
+    const rows = new Map<Step, Row>([...got.rows].map(([id, x]) => [id, { here: true, value: x.value, from: { v: x.version } }]))
+    // What the round's steps wrote before this first read of the whole.
+    const at = `${this.#partKey}\n`
+    for (const [k, row] of r.rows) if (k.startsWith(at) && 'by' in (row.from as From)) rows.set(k.slice(at.length), row)
+    r.parts.set(this.#partKey, { moved: got.moved, rows })
   }
 
   #host(run: number): LensHost {
@@ -243,10 +260,26 @@ export class StepRun {
       name,
       get: (steps) => {
         mine(steps)
-        if (this.#deep && steps.length === 1) return ended(name, true, this.#part())
-        const depth = this.#deep ? 2 : 1
-        const row = this.#row((this.#deep ? steps[1] : this.part) as Step)
-        return ended(name, true, row.here ? valueAt(row.value, steps.slice(depth) as Step[]) : undefined)
+        const res = this.place.number
+        if (this.#deep && steps.length === 1) {
+          const now = this.#part()
+          if (now !== undefined) return ended(name, true, now)
+          const out = new Handle<unknown>(name)
+          readSoon(res, this.dials.reads === 'newest' ? 'endPart' : 'takenPart', [this.part], (got) => {
+            if (run !== this.#run) return
+            this.#broughtPart(got as Rows)
+            out.end(true, this.#part())
+          })
+          return out
+        }
+        const path = steps.slice(this.#deep ? 2 : 1) as Step[]
+        const id = (this.#deep ? steps[1] : this.part) as Step
+        const show = (row: Row): unknown => row.here ? valueAt(row.value, path) : undefined
+        const row = this.#known(id)
+        if (row !== undefined) return ended(name, true, show(row))
+        const out = new Handle<unknown>(name)
+        readSoon(res, this.#form, this.#key(id), (got) => { if (run === this.#run) out.end(true, show(this.#brought(id, got as RowRead))) })
+        return out
       },
       write: (steps, verb, value, opts, assign) => {
         mine(steps)

@@ -1419,6 +1419,13 @@ impl<'a> Reader<'a> {
                 }
             }
             7 | 8 | 10 => self.row_key()?,
+            // 11: many reads, each its form and its key.
+            11 => {
+                for _ in 0..self.varint()? {
+                    self.u8()?;
+                    self.row_key()?;
+                }
+            }
             _ => return Err(Bad::Form),
         }
         Ok(self.since(from))

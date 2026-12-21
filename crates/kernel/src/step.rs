@@ -198,6 +198,19 @@ impl Group {
         }
     }
 
+    /// A read of `key` as of the last take: 1 with its version and value, or 0.
+    pub(crate) fn put_row(&self, c: &Chunks, key: &[u8], out: &mut Vec<u8>) {
+        let mut room = Vec::new();
+        match self.read(c, key, &mut room) {
+            Some((v, bytes)) => {
+                out.push(1);
+                put_position(out, v);
+                out.extend_from_slice(bytes);
+            }
+            None => out.push(0),
+        }
+    }
+
     /// The rows of one partition, at the log end or (`taken`) as of the last take: the slot's last
     /// change first, then for each row 1, its key, version and value; 0 ends it.
     pub(crate) fn put_part(&mut self, c: &Chunks, part: &[u8], slot: u16, taken: bool, held: &dyn Held, out: &mut Vec<u8>) {

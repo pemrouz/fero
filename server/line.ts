@@ -45,6 +45,8 @@ export type ReadQuery =
   | { form: 'end' | 'taken', keys: readonly RowKey[] }
   /** The sketch's 7 and 8: one partition, at the log end or as of the last take. */
   | { form: 'endPart' | 'takenPart' | 'hold', part: RowKey }
+  /** The sketch's 11: many of these in one call; 'key' gives no row number here. */
+  | { form: 'many', list: readonly { readonly form: 'key' | 'end' | 'taken' | 'endPart' | 'takenPart' | 'hold', readonly key: RowKey }[] }
 
 /** The line: SHAPES 10.1's calls, as a server's JavaScript makes them. */
 export interface Line {

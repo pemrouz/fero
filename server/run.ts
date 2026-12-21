@@ -38,7 +38,7 @@ import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText, versionText } from '../client/src/codec/version.ts'
 import { DEEP } from '../client/src/write.ts'
-import { readPart, readTaken, tally, valueAt } from './sketch.ts'
+import { type RowRead, type Rows, readSoon, tally, valueAt } from './sketch.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client, Resource } from '../client/src/client.ts'
 import type { Stream } from '../client/src/session.ts'
@@ -208,30 +208,36 @@ export class Run {
   }
 
   /** A read of committed rows, as of the last take: a row, a field, or a deep resource's partition. */
-  #read(steps: readonly unknown[]): { value: unknown, version?: string, parts?: Parts } {
+  #read(steps: readonly unknown[], got: (r: { value: unknown, version?: string, parts?: Parts }) => void): void {
     const p = this.place
     const path = steps.map((s) => typeof s === 'number' ? s : String(s))
     if (path.length === 0) throw refused('bad-path', p.name, { detail: 'get() at the root in a handler', hint: 'Read a row: the sketch reads no whole resource.' })
     const deep = DEEP.has(p.name)
     if (deep && path.length === 1) {
-      const out: Record<string, unknown> = {}
-      for (const [id, r] of readPart(p.number, path[0] as Step, false).rows) out[String(id)] = r.value
-      return { value: Object.freeze(out) }
+      readSoon(p.number, 'takenPart', path, (r) => {
+        const out: Record<string, unknown> = {}
+        for (const [id, x] of (r as Rows).rows) out[String(id)] = x.value
+        got({ value: Object.freeze(out) })
+      })
+      return
     }
     const depth = deep ? 2 : 1
-    const r = readTaken(p.number, path.slice(0, depth))
-    return { value: r.here ? valueAt(r.value, path.slice(depth)) : undefined, ...(r.here ? { version: versionText(r.version.epoch, r.version.seq) } : {}), parts: r.version }
+    readSoon(p.number, 'key', path.slice(0, depth), (x) => {
+      const r = x as RowRead
+      got({ value: r.here ? valueAt(r.value, path.slice(depth)) : undefined, ...(r.here ? { version: versionText(r.version.epoch, r.version.seq) } : {}), parts: r.version })
+    })
   }
 
   #get(steps: readonly unknown[], opts: unknown): Handle<unknown> {
     const name = this.place.name
+    const out = new Handle<unknown>(name)
+    const both = opts !== null && typeof opts === 'object' && (opts as { version?: unknown }).version === true
     try {
-      const { value, version } = this.#read(steps)
-      const both = opts !== null && typeof opts === 'object' && (opts as { version?: unknown }).version === true
-      return ended(name, true, both ? { value, version } : value)
+      this.#read(steps, ({ value, version }) => { out.end(true, both ? { value, version } : value) })
     } catch (e) {
-      return ended(name, false, e)
+      out.end(false, e)
     }
+    return out
   }
 
   /** `set(fn)`: reads, calls `fn`, writes if unchanged; again after the version a refusal named, 8 tries. */
@@ -241,34 +247,35 @@ export class Run {
     const field = steps.length > (DEEP.has(name) ? 2 : 1)
     this.#asks.push(out)
     let tries = 0
+    /** The version a refusal named: a read older than it waits for the next take. */
+    let until: Parts | null = null
     const go = (): void => {
-      tries++
-      tally.tries++
-      let cond: unknown, next: unknown
-      try {
-        const now = this.#read(steps)
-        cond = now.value === undefined ? { absent: true } : field ? { equals: now.value } : { version: now.version }
-        next = fn(now.value)
-      } catch (e) { out.end(false, e); return }
-      if (next === undefined) { out.end(true, undefined); return }
-      const h = this.#write(steps, 'update', next, { if: cond }, true)
-      if (!(h instanceof Handle)) { out.end(false, h); return }
-      h.then((ack) => { out.end(true, ack) }, (e: unknown) => {
-        const current = e instanceof FeroError && e.code === 'conflict' ? e.current : undefined
-        if (current === undefined) { out.end(false, e); return }
-        tally.clashes++
-        if (tries >= 8) { tally.gaveUp++; out.end(false, e); return }
-        const until = readVersionText(current)
-        const wait = (): void => {
-          if (this.#over) { out.end(false, refused('unknown', name, { detail: 'the call\'s server lost its group' })); return }
-          const v = this.#read(steps).parts as Parts
-          if (v.epoch === 0 && v.seq === 0 || v.epoch > until.epoch || (v.epoch === until.epoch && v.seq >= until.seq)) go()
-          else void this.place.nextTake().then(wait)
+      if (this.#over) { out.end(false, refused('unknown', name, { detail: 'the call\'s server lost its group' })); return }
+      this.#read(steps, (now) => {
+        const v = now.parts as Parts
+        if (until !== null && !(v.epoch === 0 && v.seq === 0) && (v.epoch < until.epoch || (v.epoch === until.epoch && v.seq < until.seq))) {
+          void this.place.nextTake().then(go)
+          return
         }
-        wait()
+        tries++
+        tally.tries++
+        const cond = now.value === undefined ? { absent: true } : field ? { equals: now.value } : { version: now.version }
+        let next: unknown
+        try { next = fn(now.value) } catch (e) { out.end(false, e); return }
+        if (next === undefined) { out.end(true, undefined); return }
+        const h = this.#write(steps, 'update', next, { if: cond }, true)
+        if (!(h instanceof Handle)) { out.end(false, h); return }
+        h.then((ack) => { out.end(true, ack) }, (e: unknown) => {
+          const current = e instanceof FeroError && e.code === 'conflict' ? e.current : undefined
+          if (current === undefined) { out.end(false, e); return }
+          tally.clashes++
+          if (tries >= 8) { tally.gaveUp++; out.end(false, e); return }
+          until = readVersionText(current)
+          go()
+        })
       })
     }
-    go()
+    try { go() } catch (e) { out.end(false, e) }
     return out
   }
 
