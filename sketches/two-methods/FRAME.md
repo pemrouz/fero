@@ -98,3 +98,12 @@ A is not safe, or leaves callers hanging, B stays.
   check of any of its runs finds one: 64 callers on one partition for 3 seconds with 500 other
   writes a second, and the same with the leader killed. A method that does not work (it answers
   calls it should take with errors, or never) is counted apart and shown beside.
+
+## Added while the authors' races ran, with 33 of 80 done and none broken
+
+This one is asked after a look at results, so it is **not part of the decision above** and is shown
+apart. The plain guide tells its authors outright how to keep a rule over many rows. Eight more
+authors, the same model, get the same guide without that one paragraph
+(`authors/guide-plain-short.md`) and the `rooms` part of the task alone. Counted as before: how many
+of the eight let bookings overlap. It asks how much of the plain form's safety rests on its reader
+having been told.

@@ -94,7 +94,9 @@ const claim: App = {
 }
 
 // rooms ----------------------------------------------------------------------------------------
-const rows = { fill: async (list: any[], ctx: any) => { for (const [id, v] of list) ctx.at[id].set(v) }, audit: (_: unknown, ctx: any) => ctx.at.get() }
+const rows = { fill: async (list: any[], ctx: any) => { for (const [id, v] of list) ctx.at[id].set(v) }, audit: (_: unknown, ctx: any) => ctx.at.get(),
+  // Rows with their versions; run as a plain method in both forms (outsider.ts).
+  seen: async (ids: string[], ctx: any) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await ctx.at[id].get({ version: true })]))) }
 const booked = (all: Record<string, any>): any[] => Object.entries(all).filter(([k]) => k.startsWith('b')).map(([, v]) => v)
 const rooms: App = {
   resource: 'rooms', deep: true,

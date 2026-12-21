@@ -19,15 +19,18 @@ export interface Load {
 /** Makes a call; gives what it said and its value. */
 export type Call = (f: () => PromiseLike<any>) => Promise<{ said: Said, value: any }>
 
-const app = (reason: unknown): Said => (['sold out', 'taken', 'not yours'].includes(String(reason)) || String(reason).startsWith('bad line') ? 'refused' : 'busy')
+/** What a caller was told that is no answer of the app's own, and how often. */
+export const why = new Map<string, number>()
+const note = (what: string): Said => { why.set(what, (why.get(what) ?? 0) + 1); return 'busy' }
+const app = (reason: unknown): Said => (['sold out', 'taken', 'not yours'].includes(String(reason)) || String(reason).startsWith('bad line') ? 'refused' : note(`threw: ${String(reason)}`))
 /** What an error says: the app's own refusal, a give-up, or that nobody knows. */
 export const saidOf = (e: unknown): Said => {
   if (!(e instanceof FeroError)) throw e
   if (e.code === 'threw') return app(e.reason)
-  if (e.code === 'conflict') return 'busy'
+  if (e.code === 'conflict') return note('conflict')
   if (e.outcome === 'unknown' || e.code === 'timeout') return 'unknown'
   if (e.code === 'no-leader' || e.code === 'retry') return 'unknown'
-  return 'busy'
+  return note(e.code)
 }
 const rand = (n: number): number => Math.floor(Math.random() * n)
 const get = async (f: () => PromiseLike<any>): Promise<any> => {
@@ -153,7 +156,7 @@ const rooms = (data: any, fill: number): Load => {
       const meet = (a: Held, b: Held): boolean => { const x = slots.get(a.what) as Slot, y = slots.get(b.what) as Slot; return x.from < y.to && y.from < x.to }
       const over = twice(list.filter((b) => b.sure).map((b) => b.held), meet)
       if (over > 0) out.push(`${p}: ${over} pairs of bookings held at once that overlap`)
-      const kept = Object.entries(all).filter(([k]) => k.startsWith('b') && !k.startsWith('bf')).map(([, v]) => v as Slot).sort((a, b) => a.from - b.from)
+      const kept = Object.entries(all).filter(([k]) => /^b[0-9a-f-]{13}$/.test(k)).map(([, v]) => v as Slot).sort((a, b) => a.from - b.from)
       let bad = 0
       for (let i = 1; i < kept.length; i++) if ((kept[i] as Slot).from < (kept[i - 1] as Slot).to) bad++
       if (bad > 0) out.push(`${p}: ${bad} stored bookings overlap the one before`)
