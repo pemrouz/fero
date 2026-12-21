@@ -23,7 +23,9 @@
 //! - [`Router::split_hand_in`] and [`split_read`]: call 1's entries, and
 //!   call 6's form 1 keys and form 2 numbers, by group;
 //! - [`tag`]: a forward's ask number, its thread times 2^40 plus its count
-//!   on its link from 1.
+//!   on its link from 1;
+//! - [`Seats`]: which thread each group runs on, with a limit on the
+//!   threads made or none (spec/SHARED.md).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -33,6 +35,10 @@ use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{ANSWER, ASK, END, PING, SUB};
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::{Keys, Reader};
+
+mod seats;
+
+pub use seats::{Seat, Seats};
 
 /// The front thread's number: thread 0, which holds no group.
 pub const FRONT: u64 = 0;
