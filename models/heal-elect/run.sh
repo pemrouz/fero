@@ -41,7 +41,7 @@ if [ "${1:-}" = "mutants" ]; then
 fi
 
 SMALL="crash:pass down:pass drain:pass stall:pass wire:pass vote:pass hint:pass both:pass
-asis-leave:violated asis-late:violated
+asis-leave:violated asis-late:violated asis-crash:violated
 reach-elect:violated reach-pref:violated reach-cap:violated reach-away:violated
 reach-loss:violated reach-vote:violated reach-lag:violated"
 BIG="three:pass three-stall:pass three-wire:pass four:pass"

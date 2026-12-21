@@ -8,7 +8,13 @@ Many groups elect at once after a crash. Does each group get one leader a term? 
 
 ## In short
 
-(Filled in after the runs.)
+As HEAL writes it, the design fails two properties; with a fix for each, it holds on every bound.
+
+1. A machine that starts to drain while a hand-back's TIMEOUT-NOW is on its way to it wins the group (HEAL 2.6, `planner-hints.6`). Fix: a copy that says draining drops TIMEOUT-NOW, as a stalled one does.
+2. A hand-back ask or TIMEOUT-NOW that lands after its place was given back, late on the wire or sent by a life that then crashed, wins with no place, so a member pulls past its cap (HEAL 2.5 and 2.6, `handback.3`, `.4`). Fix: a hand-back's TIMEOUT-NOW says it is one, and a thread that holds no place for the group drops it.
+3. Small: in the gap before the front's verdict reaches a group's thread, a copy whose main thread is judged stalled can still win, and hands the group away at once (HEAL 2.8, `watchdog.2`).
+
+With the fixes: one leader a group a term; the cap by one count across the groups; busiest first; no transfer toward a stalled or draining machine; a stalled copy still votes; and every fair run comes to rest with each group led by its preferred member. The mutant tool: 62 of 62 caught, bar 85 %; 25 of the 82 lines are not rules on these bounds (below).
 
 ## The world
 
@@ -113,7 +119,7 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 | `three-wire` | `three`; the crash; one frame lost and one late | the wire across three groups |
 | `four` | `four`; the crash; `Spec`, safety and the rest checks only | four groups, HEAL 2.2's spread |
 
-**The variants** run beside them, each with the answer it must give: `asis-leave` (no fix, on `drain`'s world: violated, finding 1), `asis-late` (no fix, the crash and one late frame, `CapPulls` alone: violated, finding 2). The reach checks are in the table above.
+**The variants** run beside them, each with the answer it must give: `asis-leave` (no fix, on `drain`'s world: violated, finding 1), `asis-late` (no fix, the crash and one late frame, `CapPulls` alone: violated, finding 2). A third, `asis-crash` (`down` without `placedrop`: violated, finding 2), was added after the mutant run, which showed the path; it adds a check and changes nothing above. The reach checks are in the table above.
 
 **The frame was changed before this reading, each time by a run** *(measured)*:
 
@@ -158,16 +164,76 @@ Each is listed after the run with its class.
 
 ## The runs
 
-(Filled in after the runs.)
+`results/runs.txt` (`./run.sh big`; `asis-crash`, added after it, is in `results/runs-small.txt`, `./run.sh`), one TLC worker, `-Xmx2g`. Every line *(checked)*; the times *(measured)* on this box while other runs shared it.
+
+| cfg | Spec | Result | Distinct states | Depth | Time |
+|---|---|---|---|---|---|
+| `crash` | fair | pass | 427 | 19 | 1 s |
+| `down` | fair | pass | 17,056 | 34 | 11 s |
+| `drain` | fair | pass | 9,128 | 26 | 6 s |
+| `stall` | fair | pass | 20,094 | 30 | 13 s |
+| `wire` | fair | pass | 28,475 | 29 | 21 s |
+| `vote` | fair | pass | 29,923 | 33 | 20 s |
+| `hint` | fair | pass | 34,337 | 28 | 22 s |
+| `both` | fair | pass | 50,236 | 43 | 30 s |
+| `three` | fair | pass | 30,582 | 27 | 28 s |
+| `three-stall` | fair | pass | 134,336 | 38 | 124 s |
+| `three-wire` | fair | pass | 635,883 | 37 | 657 s |
+| `four` | `Spec` | pass | 2,228,340 | 35 | 1,088 s |
+| `asis-leave` | fair | `NoBadWin` violated, 10 states | 2,817 | | 2 s |
+| `asis-late` | fair | `CapPulls` violated, 15 states | 1,277 | | 0 s |
+| `asis-crash` | fair | `PullsUnderCap` violated, 12 states | 4,728 | | 3 s |
+
+Each reach check is reached: `reach-elect` in 4 states, `reach-pref` 16, `reach-cap` 10, `reach-away` 9, `reach-loss` 15, `reach-vote` 4, `reach-lag` 5. The traces of every failing run are in `results/traces/`. In a trace, a step named `Calm` is a delivery: its line is the `TakeAsk` or `TakeTN` disjunct of `Calm`.
 
 ## The mutants
 
-(Filled in after the run.)
+The tool's last line *(checked)*:
+
+`ok mutants HealElect: rules 57, made 63, equivalent 1, frame-dead 0, caught 62 of 62 (100.0 %), bar 85 %; flips and swaps 5 of 5 (100.0 %)`
+
+The tool made no notes. Every mutant ended: none ill-formed, unbounded, timed out or failed in TLC. The run took about three hours and a quarter on one worker. `results/mutants/mutants.md` has every site and mutant with the bound and property that caught it, and `mutants.json` every run.
+
+**What caught what.** `OneLeader` caught the votes and the majority (`s002`, `s003`, `s014`, all on `down`) and the win's terms; `NoDisrupt` the stand under a live leader; `NoBadWin` a stalled copy's stand and TIMEOUT-NOW; `TransferSound` the transfer's targets (`s030`, `s069`, `s070`, `s071`, `s077`); `CountRight`, `CapHeld` and `TypeOK` the count; `BusiestFirst` the order; `NoLateApply` the late result; `NoStuck`, `HintKept` and `Settles` the steps that stall or loop; `TermRoom` a win that does not take (`s005`). The two fix lines are rules: `leavedrop` on `drain` (`NoBadWin`) and `placedrop` on `down` (`PullsUnderCap`), with no late frame at all (finding 2).
+
+**The sites that are not rules here: 25 of 82**, 18 that survived their drop and 7 equivalent on every bound. The reading named 18; 17 of them are among the 25. `s007` was caught: a hint's transfer whose TIMEOUT-NOW was not yet sent, left to a new leader, is never sent and never given up (`hint`, `NoStuck`). The 25, each with its reason:
+
+- `s006` (raft-config.3): the model holds no log, so "not caught up" only waits for the next `Beat`.
+- `s028`, `s068` (`line:one-transfer`) and `s032`, `s072` (the transfer's record): once one transfer is won, any other TIMEOUT-NOW is of an older term and is dropped. Raft itself lets a new transfer replace an old one.
+- `s038`, `s049` (the asker caught up, at the ask and at the grant): the leader drops such an ask, and the place comes back.
+- `s041` (the thread's "waiting"): the front's list is a set.
+- `s044`, `s053` (a grant only for a waiting ask, and the ask taken off the list): with a cap of 1, a group that holds its place fills the cap, so no second grant can come. With the design's 4 a second grant to the same group would count twice *(reasoned)*: these are rules there, hidden here by the scaled cap. Not named in the reading.
+- `s047`, `s067` (the preferred member, at the grant and at the leader): only a hint changes it, and the hand-back that follows undoes a stale one.
+- `s050`, `s051` (the grant's stalled and draining checks): the leader's checks and the target's drop stop the same ask later.
+- `s078` (TIMEOUT-NOW marked sent): sending it again changes nothing a property reads.
+- `s079`, `s111` (a hint's TIMEOUT-NOW and its transfer): the hand-back still brings the hinted member, later; the model has no clock to see "at once" (planner-hints.4).
+- `s082` (`line:older-term-dropped`): a stale TIMEOUT-NOW still needs a majority below its new term.
+- Equivalent: `s088` (the target's majority: no bound has a TIMEOUT-NOW reach a copy whose two peers are both down); `s031` and `s108` (no draining target for a hand-over or a hint: no bound has a draining machine with a stalled leader or a hint; not named in the reading); `s037` (a leader's own entry is never "caught up", so it never asks); `s048` (a waiting group's leader is never none or the asker at its grant on these bounds); `s091` (a place is handed back at the win, so a leader never holds one); `s123` (a deposed leader's term always moves in the win that deposes it, since every copy that is up hears the win; with cut links it would not).
+
+So 30 % of the design's lines here guard nothing a property reads on these bounds. Most are a check made twice, at the asker and at the leader, or at the sender and at the target; with finding 1's fix the target's drop makes the senders' "not draining" checks a saving of a wasted transfer rather than the guard. Five are hidden by the bounds (`s031`, `s108`, `s088`) or by the scaled cap (`s044`, `s053`).
 
 ## What the model found
 
-(Filled in after the runs.)
+**Finding 1: a drain can win a hand-back that was already on its way** (HEAL 2.6, the paragraph on lead hints, `planner-hints.6`; and 2.7). The leader checks that the asker does not say draining when it takes the ask. But TIMEOUT-NOW is then on its way, and the target may start to drain before it lands. Nothing on the target's side drops it, so the draining machine wins the group (`asis-leave`, 10 states, `results/traces/asis-leave.txt`): machine 1 crashes and comes back, asks for group 1, gets a place, the leader takes the ask and sends TIMEOUT-NOW, machine 1 says draining, then takes TIMEOUT-NOW and leads group 1. The drain must then hand it away again, a second transfer and a second pause of the group's writes. A hand-over and a lead hint check only at the sender too, so the same race holds for them *(reasoned)*.
+
+*Fix (the `leavedrop` line):* a copy that says draining or retiring drops a TIMEOUT-NOW that reaches it, as a stalled one does (HEAL 2.8). The leader's transfer then ends at Raft's abort (`raft-leader-transfer.6`). With it every bound passes. HEAL 2.6 or 2.7 would say so in one sentence; the rule stays `planner-hints.6`.
+
+**Finding 2: a late hand-back can win past the cap** (HEAL 2.5, "Caps across a process's groups", and 2.6; `handback.3`, `handback.4`). A hand-back not won within `election.ms` gives its place back (`.4`), and the front grants it to the next group. But the first group's ask, or its TIMEOUT-NOW, may still be late on the wire. When it lands, the leader hands the group over and the member wins it with no place. Then it has pulled back two groups with a cap of one (`asis-late`, 15 states, `results/traces/asis-late.txt`): machine 1 comes back, gets a place for group 1, gives it up at the timer while the ask is late, gets the place again for group 2, and wins both. Each late frame can put one more over the cap *(reasoned)*. A crash does it too, with no late frame (`asis-crash`, 12 states, `results/traces/asis-crash.txt`, added after the mutant tool's drop of the fix line was caught on `down`): machine 1 gets a place for group 1 and sends its ask, then crashes; the ask outlives the life that sent it; after the return the leader takes it, and the new life, which holds no place, wins the group (`PullsUnderCap`). Its place count is then wrong for the rest of the life, so the cap can be passed this way too *(reasoned)*.
+
+*Fix (the `placedrop` line):* a hand-back's TIMEOUT-NOW says it is one, and the taker drops it when its thread holds no place for that group. The leader's transfer then ends at Raft's abort. With it every bound passes. This needs a bit in TIMEOUT-NOW, beside `APPENDED`'s health bit (HEAL 3.3; SHAPES 7.4), since a hand-over's or a hint's TIMEOUT-NOW must still be taken. Without the bit the thread cannot tell them apart.
+
+**Finding 3, small: the hand-off's lag** (HEAL 2.8, "Where it runs"; `watchdog.2`). The front judges the main thread once a process and hands the change to each group's thread, which steps it in its own time. In that gap a copy whose front already judged its main thread stalled can stand and win (`reach-lag`, 5 states): machine 1 crashes, machine 2's main thread stalls and its front judges it so, and group 1's thread, not told yet, stands and wins. `watchdog.2` says the server refuses every leadership. The harm is small: the thread is told next, and hands the group away at once (`watchdog.1`); `StallLeadsNone` holds at rest on every bound. HEAL 2.8 could either let each group's thread read the front's verdict at the moment it stands or takes TIMEOUT-NOW (one shared word), or say that the refusal starts when the thread is told.
+
+**What holds.** On every bound, with the two fixes: one leader a group a term, with a majority behind each win; no win by a stalled or draining machine; no stand while a leader lives; no transfer toward a machine that cannot take it; the cap, by one count, across the groups, with asks and TIMEOUT-NOWs lost, late and doubled; busiest first; a late result dropped by a deposed leader; and every fair run comes to rest with every place back and each group led by its preferred member, or by the hinted one. A stalled copy still votes, and a group whose other copies are down or stalled elects with its vote (`reach-vote`).
 
 ## What it leaves out
 
-(Filled in after the runs.)
+- Learners and voter changes: every member is a voter, so `handback.2` (only to a voter) holds by the frame. The preferred member is never picked again from the placement, so `handback.5` and `.6` are not checked.
+- Time: there is no clock. `settle.ms`, `election.ms` and "at once" are orders of steps. So a hint's transfer and the hand-back that would come later look alike (`planner-hints.4`).
+- The log: a copy holds the leader's whole log or not. Commit, check quorum and the pre-vote's log test are not here.
+- Links cut both ways, and partitions: frames are lost one at a time, and a leader that is deposed always knows it at once (one leader a group).
+- The busy measure is fixed (a higher group is busier); writes are not modelled.
+- The cap is 1 for two to four groups, not the design's 4. Four groups run without the liveness check.
+- A drain's own end (drained, `leave.ms`) and a leave's config changes are the clean-stop model's; here a machine only starts to say draining.
+- Snapshots under the same front count (`healing-self.18`) are the founding and repair models' parts, not checked here.
+

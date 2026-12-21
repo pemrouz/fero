@@ -1,0 +1,366 @@
+Error: Action property PullsUnderCap is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "ok", "ok">>, <<"no", "ok", "ok">>>>
+/\ ldr = <<1, 1>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 0,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<1, 1, 1>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 2: <Crash(1) line 409, col 3 to line 427, col 33 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "no">>, <<"no", "no", "no">>>>
+/\ ldr = <<0, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<FALSE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<1, 1, 1>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 3: <Stand(1,2) line 141, col 3 to line 147, col 61 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "no">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<FALSE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<1, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 4: <Restart(1) line 430, col 3 to line 432, col 64 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "no">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<1, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 5: <Beat(1) line 154, col 3 to line 157, col 62 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"ok", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 6: <AskPlace(1,1) line 203, col 3 to line 212, col 61 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"ok", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"wait", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{1}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 7: <Grant(1,1) line 220, col 3 to line 233, col 57 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"ok", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = { [ g |-> 1,
+    k |-> "ask",
+    f |-> 1,
+    d |-> 2,
+    n |-> 2,
+    x |-> "hb",
+    h |-> 0,
+    c |-> 0 ] }
+/\ cnt = <<1, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 1,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"held", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 8: <Crash(1) line 409, col 3 to line 427, col 33 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = { [ g |-> 1,
+    k |-> "ask",
+    f |-> 1,
+    d |-> 2,
+    n |-> 2,
+    x |-> "hb",
+    h |-> 0,
+    c |-> 0 ] }
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 2,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<FALSE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 9: <Restart(1) line 430, col 3 to line 432, col 64 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = { [ g |-> 1,
+    k |-> "ask",
+    f |-> 1,
+    d |-> 2,
+    n |-> 2,
+    x |-> "hb",
+    h |-> 0,
+    c |-> 0 ] }
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 2,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 10: <Beat(1) line 154, col 3 to line 157, col 62 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"ok", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = { [ g |-> 1,
+    k |-> "ask",
+    f |-> 1,
+    d |-> 2,
+    n |-> 2,
+    x |-> "hb",
+    h |-> 0,
+    c |-> 0 ] }
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 2,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 11: <Calm line 525, col 6 to line 525, col 31 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"ok", "no", "ok">>, <<"no", "no", "no">>>>
+/\ ldr = <<2, 0>>
+/\ xfer = <<[t |-> 1, k |-> "hb", s |-> TRUE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {[g |-> 1, k |-> "tn", f |-> 2, d |-> 1, n |-> 2, x |-> "hb", h |-> 0, c |-> 0]}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 2,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<2, 2, 2>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
+State 12: <Calm line 526, col 6 to line 526, col 30 of module HealElect>
+/\ pref = <<1, 1>>
+/\ cu = <<<<"no", "no", "no">>, <<"no", "no", "no">>>>
+/\ ldr = <<1, 0>>
+/\ xfer = <<[t |-> 0, k |-> "none", s |-> FALSE], [t |-> 0, k |-> "none", s |-> FALSE]>>
+/\ rr = <<0, 0, 0>>
+/\ main = <<TRUE, TRUE, TRUE>>
+/\ msgs = {}
+/\ cnt = <<0, 0, 0>>
+/\ bud = [ call |-> 0,
+  late |-> 0,
+  lose |-> 0,
+  crash |-> 2,
+  stall |-> 0,
+  leave |-> 0,
+  dup |-> 0,
+  hint |-> 0 ]
+/\ gu = {}
+/\ ts = <<<<"idle", "idle", "idle">>, <<"idle", "idle", "idle">>>>
+/\ hn = <<0, 0>>
+/\ up = <<TRUE, TRUE, TRUE>>
+/\ thr = <<<<TRUE, TRUE, TRUE>>, <<TRUE, TRUE, TRUE>>>>
+/\ term = <<<<3, 3, 3>>, <<1, 1, 1>>>>
+/\ leaving = <<FALSE, FALSE, FALSE>>
+/\ judged = <<TRUE, TRUE, TRUE>>
+/\ wq = <<{}, {}, {}>>
+/\ call = [g |-> 0, n |-> 0, l |-> 0, st |-> "none"]
+
