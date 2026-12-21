@@ -315,10 +315,11 @@ pub fn a_last_part_that_waits_goes_at_a_later_seal() -> Result<(), String> {
     apply(&mut l, &u1(2, T));
     let (mut seq, mut run) = (3, 0);
     while run == 0 || l.waiting(L1) + run <= cap {
+        hold(seq < 1000, "the kept runs never grew")?;
         let before = l.waiting(L1);
         apply(&mut l, &u1(seq, T));
         seq += 1;
-        run = l.waiting(L1) - before;
+        run = l.waiting(L1).saturating_sub(before);
     }
     let p = l.picture(L1, 1).ok_or("no picture waits")?;
     p.end();
