@@ -106,14 +106,14 @@ export interface Folder {
 }
 
 /**
- * One store write of a run or a picture: its records, each with its version, the version's text
- * and its place (an epoch and a sequence), none for a picture's remove.
+ * One store write of a run or a picture: its records, each with its version as `lane()` takes it,
+ * 0 for a picture's remove, which names none ((0, 0) is no record's: SHAPES 3.1).
  */
-interface Write { recs: Rec[], versions: number[], texts: (string | undefined)[], places: (Parts | undefined)[] }
+interface Write { recs: Rec[], versions: number[] }
 
 /** A run's changes as a store write. Throws Unfoldable before anything is applied. */
 export const runWrite = (taken: readonly Taken[]): Write => {
-  const w: Write = { recs: [], versions: [], texts: [], places: [] }
+  const w: Write = { recs: [], versions: [] }
   for (const t of taken) {
     const c = t.change
     checkKey(c.rows, c.path)
@@ -123,53 +123,44 @@ export const runWrite = (taken: readonly Taken[]): Write => {
       : { type: typeCode(c.type), key: [...c.rows, ...c.path], value: c.value, at: c.at }
     w.recs.push(rec)
     w.versions.push(version)
-    w.texts.push(versionText(t.version.epoch, t.version.seq))
-    w.places.push(t.version)
   }
   // Off, a field write is dropped: only whole-row records reach the store.
   if (!rule('fold-all.1', () => true, false)) {
     const keep = w.recs.map((r) => r.key.length === 1)
-    return {
-      recs: w.recs.filter((_, i) => keep[i]), versions: w.versions.filter((_, i) => keep[i]),
-      texts: w.texts.filter((_, i) => keep[i]), places: w.places.filter((_, i) => keep[i]),
-    }
+    return { recs: w.recs.filter((_, i) => keep[i]), versions: w.versions.filter((_, i) => keep[i]) }
   }
   return w
 }
 
 /** A picture's change as a store write: its removes, then its puts. Throws Unfoldable before anything is applied. */
 export const pictureWrite = (removes: readonly string[], puts: readonly { key: string, version: Parts, value: unknown }[]): Write => {
-  const w: Write = { recs: [], versions: [], texts: [], places: [] }
+  const w: Write = { recs: [], versions: [] }
   for (const key of removes) {
     w.recs.push({ type: typeCode('remove'), key: [key] })
     w.versions.push(0)
-    w.texts.push(undefined)
-    w.places.push(undefined)
   }
   for (const p of puts) {
     w.versions.push(versionNo(p.version))
     w.recs.push({ type: typeCode('update'), key: [p.key], value: p.value })
-    w.texts.push(versionText(p.version.epoch, p.version.seq))
-    w.places.push(p.version)
   }
   return w
 }
 
 /**
- * Applies one write in one `lane()` call, and gives one entry per row it changed. With `places`,
- * pushes each entry's place there, at the entry's index: the place of the row's last record in
- * the write, none for a picture's remove (a commit's `c.version`, made when read; `connect.9`).
+ * Applies one write in one `lane()` call, and gives one entry per row it changed, its version the
+ * row's after the commit as `data`'s diff gives it (`data-sink.4`): the version column's for a row
+ * there, the version its remove named for a row removed, none for a picture's remove. With
+ * `places`, pushes each entry's place there, at the entry's index, the same version as an epoch
+ * and a sequence (a commit's `c.version`, made when read; `connect.9`).
  */
 export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry[] => {
   if (w.recs.length === 0) return []
   // Each touched row, read once before the call: its prev (`data-store.5`: by reference).
   const prev = new Map<string, unknown>()
-  const last = new Map<string, number>()
-  w.recs.forEach((r, i) => {
+  for (const r of w.recs) {
     const key = r.key[0] as string
     if (!prev.has(key)) prev.set(key, f.store.row(key))
-    last.set(key, i)
-  })
+  }
   f.tally.runs++
   // Off, the run is folded twice.
   const times = rule('subscribe.15', () => 1, 2)
@@ -186,6 +177,8 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
       f.store.apply(w.recs, w.versions, false)
     }
   }
+  // Each changed row's version after the commit, from `data`'s diff.
+  const versions = f.store.changed()
   const entries: Entry[] = []
   for (const [key, before] of prev) {
     const row = f.store.row(key)
@@ -193,9 +186,11 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
     const type = before === undefined ? 'add' : row === undefined ? 'remove' : 'update'
     // Off, prev is the row after the commit.
     const was = rule('commit-object.2', () => before, row)
-    const i = last.get(key) as number
-    entries.push(Object.freeze({ type, key, partition: key, row: freeze(row), prev: freeze(was), version: w.texts[i] }))
-    places?.push(w.places[i])
+    // A picture's remove named 0, no record's version: its entry has none.
+    const v = versions.get(key)
+    const at = v === undefined || v === 0 ? undefined : partsOf(v)
+    entries.push(Object.freeze({ type, key, partition: key, row: freeze(row), prev: freeze(was), version: at === undefined ? undefined : versionText(at.epoch, at.seq) }))
+    places?.push(at)
   }
   return entries
 }

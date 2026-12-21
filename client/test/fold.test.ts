@@ -426,3 +426,26 @@ test('C4: a fresh picture\'s commit on a ready partition\'s link: c.version is t
   assert.equal(c.version, c.diff[0].version)
   assert.equal(s.faults.length, 0)
 })
+
+test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, the diff\'s half)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } })] }])
+  // (a) A row there: a field write at 2, then a nested insert at 3, which data refuses.
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], path: ['n'], value: 2 }), rec(3, { rows: [K], type: 'insert', path: ['x'], value: 1 })] }])
+  assert.equal(s.faults.length, 1, 'data\'s refusal, named')
+  const c = k.got.at(-1)!.c
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 2)]], 'the entry: the record applied')
+  assert.equal(c.version, versionText(0, 2), 'c.version: the same')
+  const got = await f.data[K].get({ version: true })
+  assert.deepEqual(got, { value: { n: 2 }, version: versionText(0, 2) }, 'get({ version: true }) agrees')
+  // (b) A row removed: its remove at 4, then a field write at 5, which data refuses (the row is gone).
+  await delta(s, [{ step: 1, records: [rec(4, { rows: [K], type: 'remove' }), rec(5, { rows: [K], path: ['n'], value: 3 })] }])
+  assert.equal(s.faults.length, 2, 'data\'s refusal, named')
+  const r = k.got.at(-1)!.c
+  assert.deepEqual(r.diff.map((e: Any) => [e.type, e.key, e.version]), [['remove', K, versionText(0, 4)]], 'the entry: the remove\'s version')
+  assert.equal(r.version, versionText(0, 4), 'c.version: the same')
+  assert.equal(await f.data[K].get({ version: true }), undefined)
+})
