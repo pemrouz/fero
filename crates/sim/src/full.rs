@@ -2347,7 +2347,7 @@ fn room_for(len: u64) -> u64 {
 /// (spec/SHELL.md 5.1, as built at H4c). A replay makes each life's so.
 #[must_use]
 pub fn inside_dials(first_chain: u64) -> kernel::Dials {
-    kernel::Dials { tick_ms: 1, first_chain, restore_at_open: true, ..kernel::Dials::default() }
+    kernel::Dials { tick_ms: 1, first_chain, held: first_chain > 1, restore_at_open: true, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.

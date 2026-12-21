@@ -776,12 +776,19 @@ impl Node {
             );
         }
         if let NodeIn::Boot { first, last, rows, .. } = &input {
+            // Under `Threads::Group` a restore's piece holds only the
+            // thread's group's rows in its range of chain numbers (spec/
+            // SHELL.md 2.15, as built at HT2, pick 5): rising, inside it.
+            let whole = if self.thread.is_none() {
+                wire::num::len64(rows) == last - first + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
+            } else {
+                rows.windows(2).all(|w| w[0].chain < w[1].chain)
+                    && rows.iter().all(|r| (*first..=*last).contains(&r.chain))
+            };
             assert!(
-                first <= last
-                    && wire::num::len64(rows) == last - first + 1
-                    && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c),
-                "kernel: a boot's piece whose rows are not every chain number from its first to its last is the \
-                 caller's fault (spec/SHELL.md 2.6)"
+                first <= last && whole,
+                "kernel: a boot's piece whose rows are not every chain number from its first to its last, or under \
+                 `group` not its group's rows rising inside them, is the caller's fault (spec/SHELL.md 2.6)"
             );
         }
         if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
@@ -804,13 +811,18 @@ impl Node {
         if !early {
             record(&input, tape);
         }
-        if let NodeIn::Frame { link, bytes } = &input {
+        if let NodeIn::Frame { link, .. } | NodeIn::Part { link, .. } = &input {
             if self.links.role(*link) == Some(wire::link::Role::Member) {
                 // `input-recorder.3`, its third site: a member frame's
-                // batches by the rows the step wrote (R12). Off, the frame
-                // stays whole.
+                // batches by the rows the step wrote (R12), and since HT2
+                // those of a frame taken in part, kind 25's, by the own
+                // numbers of the rows written. Off, the frame stays whole.
                 if rule!("input-recorder.3", true, off = false) {
-                    tape.point(*link, bytes, &out.rows);
+                    match &input {
+                        NodeIn::Part { list, bytes, .. } => tape.point_part(*link, list, bytes, &out.rows),
+                        NodeIn::Frame { bytes, .. } => tape.point(*link, bytes, &out.rows),
+                        _ => {}
+                    }
                 }
             }
         }

@@ -119,7 +119,7 @@ impl Run {
             fresh_ms: 20,
             session_ms: 1_500,
             election_ms: 10,
-            consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain, ..Dials::default() }),
+            consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() }),
             threads: kernel::Threads::One,
         };
         let mut r = Run {
@@ -248,7 +248,7 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
 
     run.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     run.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    let r = Restore { resource: id(), last };
+    let r = Restore { resource: id(), last, group: None };
     assert_eq!(run.restores, core::slice::from_ref(&r));
     assert_eq!(run.node.kept(2, 0), None, "no copy before the restore's last piece");
 
@@ -288,7 +288,7 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
 fn a_restore_past_the_mark_is_the_caller_s_fault() {
     let mut m = Machine::new();
     let (_o, reader, run, _) = this_life(&mut m);
-    let _ = reader.restore(&Restore { resource: id(), last: run.mark + 1 }, run.mark);
+    let _ = reader.restore(&Restore { resource: id(), last: run.mark + 1, group: None }, run.mark);
 }
 
 /// The buffer of no rows asking a flush, through Node: a hard state that
@@ -365,7 +365,7 @@ fn a_restore_reads_only_to_its_last() {
     assert!(old[0] + 1 < old[1] - 1, "the first retired segment holds rows after its second");
     let lasts = [old[0] + 1, b.start.next, new[0] + 1, new[1]];
     for last in lasts {
-        let r = Restore { resource: GA.resource, last };
+        let r = Restore { resource: GA.resource, last, group: None };
         let pieces = reader.restore(&r, mark).unwrap_or_else(|e| panic!("a restore to {last}: {e}"));
         let rows: Vec<Row> = pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect();
         assert_eq!(rows, all[..usize::try_from(last).unwrap()], "a restore to {last}");
@@ -387,7 +387,7 @@ fn a_restore_checks_each_batch() {
     let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
     let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let (rows, mark) = three_resources(&j, &mut Rows::from(b.start.next), 2);
-    let r = Restore { resource: GA.resource, last: rows[1].chain };
+    let r = Restore { resource: GA.resource, last: rows[1].chain, group: None };
     assert!(reader.restore(&r, mark).is_ok(), "the restore before the flip");
     let seg = life.folder().join(format!("journal-{}-{}", life.epoch(), rows[0].chain));
     let mut bytes = std::fs::read(&seg).unwrap();
