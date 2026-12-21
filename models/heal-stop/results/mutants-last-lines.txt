@@ -1,0 +1,2 @@
+ok mutants Drain: rules 24, made 24, equivalent 0, frame-dead 0, caught 24 of 24 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)
+ok mutants Leave: rules 46, made 51, equivalent 0, frame-dead 0, caught 50 of 51 (98.0 %), bar 85 %; flips and swaps 4 of 5 (80.0 %)
