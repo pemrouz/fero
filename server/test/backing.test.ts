@@ -7,7 +7,7 @@
 // row read twice is two objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { node, value, type Teller } from 'data'
+import { node, value, type RowNumber, type Teller } from 'data'
 import { Backing, lifeData, type Data, type ResLine, type Told } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
@@ -33,8 +33,12 @@ interface Place { readonly key: readonly Step[], readonly group: number, there: 
 class Rows {
   readonly places = new Map<number, Place>()
   readonly #byKey = new Map<string, number>()
-  readonly #next = [0, 1024]
+  readonly #next: number[]
   #seq = 0
+  /** Each group's first place number: group 1's from 1,024 unless a row names another. */
+  constructor(next: readonly [number, number] = [0, 1024]) {
+    this.#next = [...next]
+  }
   /** Rows per pass call: a pass goes on from its cursor. */
   perPass = 2
 
@@ -329,6 +333,34 @@ test('a listened take is told as one commit over both groups: bit 2 and field 5,
     assert.equal(m.told, 1)
     assert.deepEqual(sets, [{ p0: 1, p1: 2, p2: 3 }, { p0: 11, p1: 2, p3: 4 }], 'one commit')
     assert.deepEqual(Object.keys(d[value] as object), ['p0', 'p1', 'p3'], 'text key order')
+  })
+})
+
+test('a row number of 2^32 - 3, the most the line carries under `group`, is read whole by the turn, the backing and data (SHELL 2.15 row 2)', async () => {
+  // Under a thread a group, group 1's place 2^31 - 2 goes up the line as 2p + 1.
+  const top = 2 ** 32 - 3
+  const rows = new Rows([0, top])
+  await withData(({ line, m }) => {
+    line.answer = (_res, q) => rows.answer(q)
+    assert.equal(rows.put('p0', 1), top, 'p0 is in group 1')
+    open(line, m)
+    const d = m.data('orders')
+    const { sets, obj } = mirror()
+    d.connect(obj, 'v')
+    assert.deepEqual(sets, [{ p0: 1 }])
+    const items = rows.items([['p0', 10]], 'listened')
+    const taken = take(...items)
+    const notices = readItems(taken, taken.length).find((i) => i.kind === NOTICES)
+    assert.ok(notices !== undefined && notices.kind === NOTICES)
+    const r = new Reader(notices.notices)
+    r.u8()
+    assert.equal(r.varint(), top, 'the notice names the row by its whole number')
+    line.takes.push(take(...items))
+    m.turn()
+    assert.deepEqual(sets, [{ p0: 1 }, { p0: 10 }], 'data took the row by its whole number')
+    const k = new Backing('orders', io(rows))
+    assert.equal(k.numOf('p0'), top)
+    assert.equal(k.keyOf(top as RowNumber), 'p0')
   })
 })
 

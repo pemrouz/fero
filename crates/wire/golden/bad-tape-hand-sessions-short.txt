@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"Field(PastEnd)"}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0b                       # SHAPES 10.4 field 2 length: varint, 11 bytes of body
+02                       # SHAPES 10.4 body: form u8: 2, a lapse coming
+01                       # SHAPES 10.4 body: the #sessions open's resource number varint, 1
+02                       # SHAPES 10.4 body: the sessions: a varint count, 2
+05 00 00 00 00 00 00 00  # SHAPES 10.4 body: the sessions: a session u64, 5; the second is missing

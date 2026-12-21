@@ -85,6 +85,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], consensus: Consensus) -
         session_ms: 1_500,
         election_ms: 10,
         consensus,
+        threads: kernel::Threads::One,
     }
 }
 

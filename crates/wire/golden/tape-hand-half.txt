@@ -1,0 +1,11 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"half","resource":"3","first":"2048","len":"2048","group":"1","leader":"3","rows":"300"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0f                       # SHAPES 10.4 field 2 length: varint, 15 bytes of body
+05                       # SHAPES 10.4 body: form u8: 5, a group's half of an open
+03                       # SHAPES 10.4 body: the resource number varint, 3
+00 08                    # SHAPES 10.4 body: the run, SHAPES 7.5 field 12: first slot u16, 2048
+80 10                    # SHAPES 10.4 body: the run: length varint, 2048
+01 00                    # SHAPES 10.4 body: the run: group number u16, 1
+00 00 00 00              # SHAPES 10.4 body: the run: the slot's version, four zero bytes
+03                       # SHAPES 10.4 body: the leader varint: server 2, plus one
+ac 02                    # SHAPES 10.4 body: the row count varint, 300

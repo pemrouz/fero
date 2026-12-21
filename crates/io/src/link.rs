@@ -329,6 +329,7 @@ mod tests {
                 session_ms: 1_500,
                 election_ms: 10,
                 consensus: Consensus::Inside(kernel::Dials::default()),
+                threads: kernel::Threads::One,
             });
             for link in [1, 2, 77, (1 << 31) - 1] {
                 let (mut a, mut b) = (Vec::new(), Vec::new());

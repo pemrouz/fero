@@ -1,0 +1,11 @@
+= {"form":"tape-event","refused":"HandOff"}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0e                       # SHAPES 10.4 field 2 length: varint, 14 bytes of body
+05                       # SHAPES 10.4 body: form u8: 5, a group's half of an open
+03                       # SHAPES 10.4 body: the resource number varint, 3
+00 00                    # SHAPES 10.4 body: the run: first slot u16, 0
+80 10                    # SHAPES 10.4 body: the run: length varint, 2048
+00 00                    # SHAPES 10.4 body: the run: group number u16, 0
+00 00 01 00              # SHAPES 10.4 body: the run: the slot's version, not four zero bytes; refused
+00                       # SHAPES 10.4 body: the leader varint, 0
+00                       # SHAPES 10.4 body: the row count varint, 0

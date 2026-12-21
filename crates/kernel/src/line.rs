@@ -50,14 +50,14 @@ use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
-use wire::tape::Event;
+use wire::tape::{Event, Hand};
 use wire::version::put_position;
 use wire::{Reader, Version};
 
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, resource_id, Node, NodeOut, Resource, LOCAL, SPLIT};
+use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL, SPLIT};
 use crate::route::{reason, said, LAYOUT};
 
 /// SHAPES 10.3's item kinds Node makes at S3b, kind 9 since S5a and kind
@@ -68,19 +68,12 @@ const NOTICES: u8 = 7;
 const AGAIN: u8 = 8;
 pub(crate) const ANSWERS: u8 = 9;
 const OPENED: u8 = 10;
-/// Kind 13, "more", with no body: the last item of a take that left items
-/// behind (SHAPES 10.3; spec/SHELL.md 2.8, cut 4).
-const MORE: u8 = 13;
 
 /// SHAPES 10.5's row kinds, of slice 1's least: a group, a link, the
 /// journal.
 const HEALTH_GROUP: u8 = 1;
 const HEALTH_LINK: u8 = 2;
 const HEALTH_JOURNAL: u8 = 3;
-/// An item's head, its kind and its body's length, and a group as SHAPES
-/// 10.4 writes it, which kinds 7 and 8 begin with.
-const HEAD: u64 = 5;
-const GROUP: u64 = 18;
 
 /// The one local link call 1 serves in slice 1, as call 3 does.
 const LINE_LINK: u32 = 0;
@@ -204,6 +197,15 @@ impl LineCall<'_> {
 impl Node {
     /// Takes a call, after its record.
     pub(crate) fn call(&mut self, call: &mut LineCall<'_>, out: &mut NodeOut) {
+        assert!(
+            self.thread.is_none()
+                || !matches!(
+                    call,
+                    LineCall::Take(_) | LineCall::Open { .. } | LineCall::Close { .. } | LineCall::Fresh { .. }
+                ),
+            "kernel: a take, an open, a close or a fresh point on a thread of `Threads::Group` is the caller's fault: \
+             the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15, as built at HT1, pick 1)"
+        );
         match call {
             LineCall::Drain { .. } => out.line = 0,
             LineCall::HandIn(b) => out.line = self.hand_in(b, out),
@@ -384,12 +386,17 @@ impl Node {
         });
         self.keys = keys;
         let (link, ask) = (h.head().link, h.head().ask);
-        let (number, owed) = self.roots.remove(&(link, ask)).unwrap_or_else(|| {
-            panic!(
+        let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
+            // Under `Threads::Group` the call's link went down, or its
+            // resource closed: no answer could reach it, so the end is
+            // dropped (spec/SHELL.md 2.15, HT1's review fixes, pick 2).
+            assert!(
+                self.thread.is_some(),
                 "kernel: the end of root call {ask} on link {link}, which Node does not keep, is the caller's fault \
                  (server/DESIGN.md 2.9, as built at S7b)"
-            )
-        });
+            );
+            return;
+        };
         self.going.retain(|g| (g.1, g.2) != (link, ask));
         let answer = match h.outcome() {
             Outcome::Refused { code, reason: value } => Said { reason: Some(reason(value)), ..said(ask, code) },
@@ -403,6 +410,11 @@ impl Node {
     /// name is opened, with its id and its two groups over one `Chunks`.
     /// Node reads nothing in the options at S3b.
     fn open(&mut self, name: &str) -> u64 {
+        assert!(
+            self.thread.is_none(),
+            "kernel: call 8 on a thread of `Threads::Group` is the caller's fault: the hub hands form 10 (spec/SHELL.md \
+             2.15)"
+        );
         if let Some(&number) = self.names.get(name) {
             return number;
         }
@@ -410,21 +422,60 @@ impl Node {
         assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
         let number = self.next;
         self.next += 1;
-        let groups = [made(id, 0, &self.index_key), made(id, 1, &self.index_key)];
-        let r = Resource { id, name: String::from(name), chunks: Chunks::new(), groups, opened: false };
+        let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
+        let r = Resource {
+            id,
+            name: String::from(name),
+            chunks: Chunks::new(),
+            groups,
+            opened: false,
+            other: crate::node::Other::default(),
+        };
         self.resources.insert(number, r);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.flow_open(number);
         self.sessions_opened(number, name);
         // A copy of each group starts (spec/SHELL.md 2.6, as built at H4b).
-        self.drive.as_mut().expect(crate::node::IN).open(id);
+        self.drive.as_mut().expect(crate::node::IN).open(id, [true, true]);
         number
     }
 
+    /// Form 10's open (spec/SHELL.md 2.15, as built at HT1, pick 1): group
+    /// `group` of `name`, numbered `number` by the hub, held alone, over a
+    /// chunk list and a key index of its own. A number this thread holds
+    /// already, or a name, is the hub's fault.
+    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str) {
+        assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
+        assert!(
+            !self.resources.contains_key(&number) && !self.names.contains_key(name),
+            "kernel: form 10 opens resource {number} on a thread that holds it (spec/SHELL.md 2.15)"
+        );
+        let id = resource_id(&self.project, name);
+        let mut groups = [None, None];
+        groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
+        let r = Resource {
+            id,
+            name: String::from(name),
+            chunks: Chunks::new(),
+            groups,
+            opened: false,
+            other: crate::node::Other::default(),
+        };
+        self.resources.insert(number, r);
+        self.ids.insert(id, number);
+        self.names.insert(String::from(name), number);
+        self.next = self.next.max(number + 1);
+        self.flow_open(number);
+        self.sessions_opened(number, name);
+        let mut held = [false, false];
+        held[ix(u32::from(group))] = true;
+        self.drive.as_mut().expect(crate::node::IN).open(id, held);
+    }
+
     /// Call 8, a close: the resource and its groups go, with what waits on
-    /// them.
-    fn close(&mut self, number: u64) {
+    /// them. Under `Threads::Group`, form 10's close.
+    pub(crate) fn close(&mut self, number: u64) {
         let r = self
             .resources
             .remove(&number)
@@ -439,6 +490,7 @@ impl Node {
         self.drop_hand_answers(number);
         self.fresh_closed(number);
         self.flow_close(number);
+        self.lapse_closed(number);
         self.sessions_closed(number);
         self.drive.as_mut().expect(crate::node::IN).close(r.id);
     }
@@ -449,7 +501,7 @@ impl Node {
             .resources
             .get_mut(&number)
             .expect("kernel: a listen to a resource not open is the caller's fault (server/DESIGN.md 2.5)");
-        for h in &mut r.groups {
+        for h in r.groups.iter_mut().flatten() {
             h.g.step(&mut r.chunks, Input::Listen(on), &mut self.fx);
         }
     }
@@ -458,6 +510,7 @@ impl Node {
     /// as the marks stand; the bytes it filled in `buf`, or 0 when they do
     /// not fit.
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let two = self.thread.is_some();
         let r = self
             .resources
             .get(&number)
@@ -473,11 +526,15 @@ impl Node {
                 for _ in 0..rd.varint().expect(bad) {
                     let key = rd.steps().expect(bad);
                     let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
-                    let h = &r.groups[ix(u32::from(u32::from(slot) >= SPLIT))];
+                    let g = u16::from(u32::from(slot) >= SPLIT);
+                    let h = r.groups[ix(u32::from(g))].as_ref().expect(
+                        "kernel: a read of a key of the other group's on a thread is the caller's fault: the hub \
+                         splits form 1 by slot (spec/SHELL.md 2.15)",
+                    );
                     match h.g.read_row(&r.chunks, key.bytes(), &mut room) {
                         Some((row, version, bytes)) => {
                             o.push(1);
-                            put_varint(&mut o, u64::from(row));
+                            put_varint(&mut o, up(two, row, g));
                             put_position(&mut o, version);
                             o.extend_from_slice(bytes);
                         }
@@ -490,10 +547,18 @@ impl Node {
             2 => {
                 let mut key = Vec::new();
                 for _ in 0..rd.varint().expect(bad) {
-                    // A number past a `u32` names no place.
-                    let row = u32::try_from(rd.varint().expect(bad)).ok();
+                    // A number past a `u32` names no place. Under `group` a
+                    // number n is group n mod 2's place n / 2, and one of
+                    // the other group's names no place here.
+                    let n = rd.varint().expect(bad);
+                    let (row, held) = if two {
+                        let g = ix64(n & 1);
+                        (u32::try_from(n >> 1).ok(), &r.groups[g..=g])
+                    } else {
+                        (u32::try_from(n).ok(), &r.groups[..])
+                    };
                     let mut found = None;
-                    for h in row.map_or(&r.groups[..0], |_| &r.groups[..]) {
+                    for h in row.map_or(&held[..0], |_| held).iter().flatten() {
                         if let Some(k) = h.g.key_at(&r.chunks, row.unwrap_or_default(), &mut key_room) {
                             key.clear();
                             key.extend_from_slice(k);
@@ -543,6 +608,7 @@ impl Node {
                     None => (&[][..], len64(&r.groups), from >> 32, from & u64::from(u32::MAX)),
                 };
                 let mut gave = false;
+                let at_group = core::cell::Cell::new(0u16);
                 let mut visit = |row: u32, key: &[u8], version: Version, bytes: &[u8]| {
                     let mut k = Reader::new(key);
                     let count = k.varint().expect("kernel: a row's key reads");
@@ -552,7 +618,7 @@ impl Node {
                     let at = o.len();
                     o.push(1);
                     o.extend_from_slice(key);
-                    put_varint(&mut o, u64::from(row));
+                    put_varint(&mut o, up(two, row, at_group.get()));
                     put_position(&mut o, version);
                     o.extend_from_slice(bytes);
                     if len64(&o) + PASS_END > len64(buf) {
@@ -568,7 +634,11 @@ impl Node {
                 let mut place = u32::try_from(start).ok();
                 let mut next = None;
                 while let Some(k) = place.filter(|_| g < last) {
-                    next = r.groups[ix64(g)].g.read_pass_from(&r.chunks, k, &mut visit).map(|k| (g, k));
+                    at_group.set(u16::try_from(g).unwrap_or_default());
+                    next = match &r.groups[ix64(g)] {
+                        Some(h) => h.g.read_pass_from(&r.chunks, k, &mut visit).map(|k| (g, k)),
+                        None => None,
+                    };
                     g += 1;
                     place = next.is_none().then_some(0);
                 }
@@ -583,13 +653,13 @@ impl Node {
                 }
             }
             // A count: the rows there as of the last take, both groups'.
-            4 => put_varint(&mut o, r.groups.iter().map(|h| h.g.count()).sum()),
+            4 => put_varint(&mut o, r.groups.iter().flatten().map(|h| h.g.count()).sum()),
             // Marks: per stream of the name part with an applied mark, its
             // output slot, the stream and the mark, as they stand now.
             5 => {
                 let name = rd.u64().expect(bad);
                 assert!(name < 1 << 51, "kernel: a name part of {name}, past 51 bits, is the caller's fault");
-                for h in &r.groups {
+                for h in r.groups.iter().flatten() {
                     h.g.marks(name, &mut |slot, stream, mark| {
                         put_u16(&mut o, slot);
                         put_u64(&mut o, stream);
@@ -610,91 +680,15 @@ impl Node {
         filled
     }
 
-    /// Call 2, a take: whole items, in order, each while kind 13's five
-    /// bytes still fit after it, or while it fits at all when it is the
-    /// last item there is; then kind 13 when items remain (SHAPES 10.3,
-    /// as picked at H4c: spec/SHELL.md 5.1). So kind 13 never comes
-    /// alone. A first item that does not fit so, a resource's notices,
-    /// is given in parts ([`Node::take_part`]). The bytes it filled. With
-    /// none left from an earlier take it gathers first.
+    /// Call 2, a take: [`crate::hub::take`] over Node's gathered list
+    /// (spec/SHELL.md 2.15, as built at HT1: Node's take and its part moved
+    /// out whole, the same bytes). With none left from an earlier take it
+    /// gathers first.
     fn take(&mut self, buf: &mut [u8]) -> u64 {
-        if self.handed >= len64(&self.items) {
+        if self.list.is_empty() {
             self.gather();
         }
-        let (start, end) = (self.handed, len64(&self.items));
-        let room = len64(buf);
-        let mut at = start;
-        while at < end {
-            let next = at + 5 + u64::from(self.item_len(at));
-            let need = if next == end { next - start } else { next - start + 5 };
-            if need > room {
-                break;
-            }
-            at = next;
-        }
-        if at == start && start < end {
-            return self.take_part(buf);
-        }
-        let n = ix64(at - start);
-        buf[..n].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
-        self.handed = at;
-        if at == end {
-            return at - start;
-        }
-        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
-        at - start + 5
-    }
-
-    /// A take whose first item does not fit with kind 13's 5 bytes after
-    /// it, unless it is the last there is (spec/SHELL.md 2.8, "A
-    /// resource's notices told in parts"). A kind 7 or kind 8 item gives
-    /// its first part: an item of its kind and group with the most of its
-    /// entries, whole and in order, that fit with kind 13 after them; then
-    /// kind 13. The rest stays the next item: its head and group are
-    /// written just before its first entry, over bytes already handed.
-    ///
-    /// # Panics
-    /// The caller's fault, as at H4c: a first item of another kind, or one
-    /// whose first entry does not fit with its head, its group and kind 13
-    /// after it.
-    fn take_part(&mut self, buf: &mut [u8]) -> u64 {
-        let start = self.handed;
-        let kind = self.items[ix64(start)];
-        let stop = start + HEAD + u64::from(self.item_len(start));
-        let room = len64(buf);
-        // The entries after the first: where a part may end.
-        let lo = self.cuts.partition_point(|&e| e <= start + HEAD + GROUP);
-        let hi = self.cuts.partition_point(|&e| e < stop);
-        let cut = (kind == NOTICES || kind == AGAIN)
-            .then(|| self.cuts[lo..hi].iter().rev().find(|&&e| e - start + 5 <= room).copied())
-            .flatten();
-        let Some(e) = cut else {
-            panic!(
-                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, of kind {kind}, with kind \
-                 13's 5 bytes after it unless it is the last, nor, for a resource's notices, its first entry: the \
-                 caller's fault (server/DESIGN.md 2.5; SHAPES 10.3; spec/SHELL.md 2.8)",
-                stop - start
-            );
-        };
-        let (s, n) = (ix64(start), ix64(e - start));
-        buf[..n].copy_from_slice(&self.items[s..ix64(e)]);
-        let body = u32::try_from(e - start - HEAD).expect("kernel: a part is shorter than its item");
-        buf[1..5].copy_from_slice(&body.to_le_bytes());
-        buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
-        // The rest: its group, then its head, just before its first entry.
-        let h = ix64(e - HEAD - GROUP);
-        self.items.copy_within(s + ix64(HEAD)..s + ix64(HEAD + GROUP), h + ix64(HEAD));
-        let rest = u32::try_from(stop - e + GROUP).expect("kernel: the rest is shorter than its item");
-        self.items[h] = kind;
-        self.items[h + 1..h + 5].copy_from_slice(&rest.to_le_bytes());
-        self.handed = e - HEAD - GROUP;
-        e - start + 5
-    }
-
-    /// The body length of the item gathered at `at`.
-    fn item_len(&self, at: u64) -> u32 {
-        let k = ix64(at);
-        u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]])
+        crate::hub::take(&mut self.list, buf)
     }
 
     /// Gathers the items a take hands (pick 16's order, as amended at S7a):
@@ -703,12 +697,11 @@ impl Node {
     /// then each local reader's batches and ends, in the order made, then
     /// each resource held and applied since, then the calls taken, each
     /// once its resource's kind 10 has gone.
-    fn gather(&mut self) {
-        let mut items = core::mem::take(&mut self.items);
-        items.clear();
-        let mut cuts = core::mem::take(&mut self.cuts);
-        cuts.clear();
-        self.handed = 0;
+    pub(crate) fn gather(&mut self) {
+        let two = self.thread.is_some();
+        self.list.clear();
+        let mut items = core::mem::take(&mut self.list.items);
+        let mut cuts = core::mem::take(&mut self.list.cuts);
         for l in core::mem::take(&mut self.leads) {
             let Some(r) = self.resources.get(&l.resource) else { continue };
             item(&mut items, LEADERSHIP, |b| {
@@ -718,7 +711,7 @@ impl Node {
             });
         }
         for (&number, r) in &mut self.resources {
-            for h in &mut r.groups {
+            for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
                 h.made = false;
                 for c in &self.fx.calls {
@@ -740,7 +733,7 @@ impl Node {
                         put_group(b, &r.id, group);
                         for a in &fx.again {
                             cuts.push(len64(b));
-                            put_varint(b, u64::from(a.row));
+                            put_varint(b, up(two, a.row, group));
                             match a.before {
                                 Some((version, s)) => {
                                     b.push(1);
@@ -761,7 +754,7 @@ impl Node {
                     for n in &fx.notices {
                         cuts.push(len64(b));
                         b.push(n.flags);
-                        put_varint(b, u64::from(n.row));
+                        put_varint(b, up(two, n.row, group));
                         put_position(b, n.version);
                         if let Some(s) = n.bytes {
                             b.extend_from_slice(span(s));
@@ -795,9 +788,19 @@ impl Node {
                 continue;
             }
             r.opened = true;
-            let mut rows = 0u64;
-            for h in &r.groups {
+            // Under `group`, group 1's rows come with its half (form 5),
+            // and group 1's thread hands up no kind 2 of this open before
+            // form 8 says this kind 10 went.
+            let mut rows = r.other.half.map_or(0, |h| h.1);
+            for h in r.groups.iter().flatten() {
                 h.g.read_pass(&r.chunks, &mut |_, _, _, _| rows += 1);
+            }
+            if two {
+                crate::handoff::hand(
+                    &mut self.handing,
+                    HandTo::Group { resource: number, group: 1 },
+                    &Hand::Gone { resource: number },
+                );
             }
             item(&mut items, OPENED, |b| {
                 put_varint(b, number);
@@ -826,8 +829,20 @@ impl Node {
             false
         });
         self.going = going;
-        self.items = items;
-        self.cuts = cuts;
+        self.list.items = items;
+        self.list.cuts = cuts;
+    }
+}
+
+/// A row number as it goes up the line: under `Threads::Group` the
+/// group's place `place` made 2p + g, unique across the resource with its
+/// group in its lowest bit (spec/SHELL.md 2.15 item 2); under `one` the
+/// place's number as before.
+pub(crate) fn up(two: bool, place: u32, group: u16) -> u64 {
+    if two {
+        2 * u64::from(place) + u64::from(group)
+    } else {
+        u64::from(place)
     }
 }
 
@@ -847,4 +862,21 @@ pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>))
 fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
     out.extend_from_slice(id);
     put_u16(out, group);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::up;
+    use crate::index::ID_MAX;
+
+    /// Row 2's top (spec/SHELL.md 2.15 item 2): group 1's last place goes
+    /// up the line as 2^32 - 3, the most a number on the line reaches, and
+    /// group 0's as 2^32 - 4; under `one` a place is its own number.
+    #[test]
+    fn a_group_s_last_place_is_2_to_the_32_less_3_on_the_line() {
+        assert_eq!(up(true, ID_MAX, 1), (1 << 32) - 3);
+        assert_eq!(up(true, ID_MAX, 0), (1 << 32) - 4);
+        assert_eq!(up(true, 0, 1), 1);
+        assert_eq!(up(false, ID_MAX, 1), u64::from(ID_MAX));
+    }
 }

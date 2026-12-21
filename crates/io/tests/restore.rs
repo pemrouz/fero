@@ -120,6 +120,7 @@ impl Run {
             session_ms: 1_500,
             election_ms: 10,
             consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain, ..Dials::default() }),
+            threads: kernel::Threads::One,
         };
         let mut r = Run {
             node: Node::new(&opts),

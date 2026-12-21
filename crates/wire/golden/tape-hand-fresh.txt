@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"fresh","resource":"3","point":"300"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+0b                       # SHAPES 10.4 body: form u8: 11, a fresh point asked
+03                       # SHAPES 10.4 body: the resource number varint, 3
+ac 02                    # SHAPES 10.4 body: the point's number varint, 300

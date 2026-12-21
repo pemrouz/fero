@@ -1,0 +1,1643 @@
+//! Node over a set of groups (spec/SHELL.md 2.15, as built at HT1): Nodes
+//! of one server under `Threads::Group`, each a kernel thread that holds one
+//! group of a resource, or none (the front, thread 0), each driving its own
+//! Raft through the harness of `tests/common/inside.rs`. Every hand-off
+//! between them (tape kind 23) is carried by hand, as `io` will carry it,
+//! and the hub's pure part (`kernel::hub`) merges and takes their gathers.
+//!
+//! - Row 1: a resource's two groups are never on one thread. Each Node
+//!   holds the one group its form 10 names; a second group of the resource
+//!   on a thread, and call 8 on one, are the caller's fault. Red on a build
+//!   whose form 10 opens both groups.
+//! - Row 2: each group's row numbers are its own places p, 2p + g on the
+//!   line, unique across the resource past a chunk a group, and call 6's
+//!   form 2 reads each back on its group's thread alone. Red on a build
+//!   whose groups share one number space (p on the line).
+//! - Row 10: one kind 10 a resource, from the home thread once group 1's
+//!   half came (form 5), and group 1's thread hands up no kind 2 before
+//!   form 8 says that kind 10 went. Red on a build with no form 8, whose
+//!   group 1 hands its calls up at once.
+//! - Row 12's merge half: two threads' gathers (form 12) merged by the hub
+//!   in pick 16's order, both groups' notices side by side before any
+//!   other item, and taken in small rooms with nothing lost. Red on a hub
+//!   that lays the parts end to end.
+//! - Each form between Nodes: 1 (field 12 names the other group's leader,
+//!   and a form of an open the thread does not hold is dropped); 2, 3, 4
+//!   and 7 (the lapse's two phases: an attempt held, no end before the
+//!   apply, the held attempts judged after it, a thread opened while a
+//!   lapse waits holding it, form 7's 0, and the held attempts let go at
+//!   a lost lead and dropped at a close); 6 and 11 (a fresh point's
+//!   halves, one kind 12); 9 (a sub dropped with no `END`); kind 24 on the
+//!   front alone; kind 25 (a thread takes only the messages its list
+//!   names); and a forward's ask number tagged with its thread.
+//!
+//! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
+//! lapse's two phases are each switched off in a copy of this binary,
+//! which must fail (gate 10).
+
+#[allow(dead_code)]
+mod common;
+
+extern crate alloc;
+
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
+
+use common::inside::{self, Key, Peers, Raft};
+use kernel::hub::{self, merge, tag, Calls, Gathered, List};
+use kernel::{resource_id, Consensus, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use wire::answer::{Member, DONE, LAPSED};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
+use wire::link::{put_hello, Hello, Role};
+use wire::raft::Kind;
+use wire::tape::{self, put_sessions, read_hand, Hand, Header};
+use wire::value::{put_value, Value};
+use wire::Keys;
+
+/// Set in a copy of this test binary to the rule id the copy switches off.
+#[cfg(feature = "switch")]
+const OFF: &str = "KERNEL_THREADS_TEST_OFF";
+
+/// The cluster: this server is number 0, third by peer id.
+const MEMBERS: [Member<'static>; 3] = [
+    Member { peer: 30, id: [1; 16], address: "me:1" },
+    Member { peer: 10, id: PEER, address: "peer:2" },
+    Member { peer: 20, id: [8; 16], address: "other:3" },
+];
+const PEER: [u8; 16] = [9; 16];
+
+const SESSION_MS: u64 = 1_500;
+const ELECTION_MS: u64 = 10;
+
+const SESSIONS: &str = "#sessions";
+const ORDERS: &str = "orders";
+const ITEMS: &str = "items";
+
+/// The resource numbers the hub gives in these rows.
+const SESSIONS_NO: u64 = 1;
+const ORDERS_NO: u64 = 2;
+const ITEMS_NO: u64 = 3;
+
+/// The client link every row's asks come on.
+const LINK: u32 = 1;
+
+/// `no-leader`'s code (`kernel/src/lead.rs`).
+const NO_LEADER: u8 = 140;
+
+/// Field 12's hints: this server is third by peer id; 255, none known.
+const ME: u8 = 2;
+const NONE: u8 = 255;
+
+/// SHAPES 10.3's item kinds these rows read.
+const CALL: u8 = 2;
+const LEADERSHIP: u8 = 3;
+const NOTICES: u8 = 7;
+const AGAIN: u8 = 8;
+const OPENED: u8 = 10;
+const FRESH: u8 = 12;
+const MORE: u8 = 13;
+
+/// Every rule on, then, in a copy of this binary, the one its caller names
+/// off.
+fn start() {
+    common::arm();
+    #[cfg(feature = "switch")]
+    if let Some(id) = std::env::var_os(OFF) {
+        rule::switch_off(id.to_str().unwrap());
+    }
+}
+
+fn id(name: &str) -> [u8; 16] {
+    resource_id("shop", name)
+}
+
+/// A group of `name` by its resource id and number.
+fn key_of(name: &str, g: u16) -> Key {
+    (id(name), g)
+}
+
+/// The group of a resource a key's first step falls in.
+fn group_of(k: &str) -> u16 {
+    u16::from(wire::slot::slot_of(k.as_bytes(), 4095) >= 2048)
+}
+
+/// A partition of group `g`.
+fn part(g: u16) -> String {
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| group_of(p) == g).unwrap()
+}
+
+/// A lease row's key: a session's id in 16 lower-case hex digits.
+fn lease(session: u64) -> String {
+    format!("{session:016x}")
+}
+
+/// The first session from `from` whose lease row falls in group `g`.
+fn session(g: u16, from: u64) -> u64 {
+    (from..).find(|&s| group_of(&lease(s)) == g).unwrap()
+}
+
+/// A write to `name`'s row `rows`, ask `ask`, number `number` in `stream`:
+/// an update to the int 1, or a remove; with no check, field 3 naming the
+/// resource.
+fn write(ask: u64, name: &str, rows: &[&str], stream: u64, number: u64) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Write,
+        resource: id(name),
+        check: None,
+        stream,
+        number,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: number - 1,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &head);
+    let steps: Vec<Step<'_>> = rows.iter().map(|r| Step::Text(r)).collect();
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    put_ask_write(&mut m, Type::Update, &steps, &[], None, Some(&v), Guard::None);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// A hint for `ORDERS`, ask `ask`, with a check that passes: its answer
+/// carries field 12.
+fn hint(ask: u64) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Hint,
+        resource: [0; 16],
+        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 0,
+        floor: 0,
+        copy: 0,
+        call_id: 0,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 0,
+    };
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &head);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// A path call of method `m` on `["<a partition of g>", "r"]` of `ORDERS`,
+/// ask `ask`, number 1 in stream 5, with a check that passes.
+fn call(ask: u64, g: u16) -> Vec<u8> {
+    let p = part(g);
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: &path,
+        count: 0,
+    };
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(&mut m, "m", &v);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// One whole frame of version 1 holding `messages`.
+fn framed(messages: &[u8]) -> Vec<u8> {
+    let mut f = Vec::new();
+    frame::begin(&mut f);
+    f.extend_from_slice(messages);
+    frame::seal(&mut f, 1, &[]).unwrap();
+    f
+}
+
+/// A `HELLO` body.
+fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
+    let mut m = Vec::new();
+    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+    m[6..].to_vec()
+}
+
+/// A list's items, each its kind and body.
+fn items(mut b: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+        out.push((b[0], b[5..5 + len].to_vec()));
+        b = &b[5 + len..];
+    }
+    out
+}
+
+fn kinds(b: &[u8]) -> Vec<u8> {
+    items(b).into_iter().map(|i| i.0).collect()
+}
+
+/// A gather's notices (kind 7), each its group and the row number it
+/// carries on the line, read at each entry's start the cuts name.
+fn numbers(items: &[u8], cuts: &[u64]) -> Vec<(u16, u64)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    let mut cuts = cuts.iter().map(|&c| usize::try_from(c).unwrap()).peekable();
+    while at < items.len() {
+        let len = usize::try_from(u32::from_le_bytes(items[at + 1..at + 5].try_into().unwrap())).unwrap();
+        let end = at + 5 + len;
+        let g = u16::from_le_bytes(items[at + 5 + 16..at + 5 + 18].try_into().unwrap_or([0, 0]));
+        while let Some(c) = cuts.next_if(|&c| c < end) {
+            assert_eq!(items[at], NOTICES, "a cut falls in a kind 7 item");
+            let mut r = wire::Reader::new(&items[c + 1..]);
+            out.push((g, r.varint().unwrap()));
+        }
+        at = end;
+    }
+    out
+}
+
+/// A Node of `Threads::Group`, its tape and effects, the harness's peers,
+/// and what the rows read of it.
+struct T {
+    node: Node,
+    tape: Tape,
+    out: NodeOut,
+    peers: Peers,
+    /// The hand-offs its steps made that no row has carried yet.
+    hands: Vec<(HandTo, Vec<u8>)>,
+    /// The resource numbers and groups it holds, as its forms 10 opened.
+    holds: Vec<(u64, u16)>,
+    /// The answers on client links, each its link, ask number and code.
+    said: Vec<(u32, u64, u8)>,
+    /// The batches appended and not yet committed, each its group, index
+    /// and bytes.
+    pending: Vec<(Key, u64, Vec<u8>)>,
+}
+
+impl Raft for T {
+    fn node(&self) -> &Node {
+        &self.node
+    }
+    fn out(&self) -> &NodeOut {
+        &self.out
+    }
+    fn peers(&mut self) -> &mut Peers {
+        &mut self.peers
+    }
+    fn input(&mut self, input: NodeIn<'_>) {
+        self.step(input);
+    }
+}
+
+impl T {
+    /// Kernel thread `thread` of a server of life seed 7, with a first tick
+    /// at 1 ms.
+    fn new(thread: u64) -> T {
+        T::with(thread, inside::DIALS)
+    }
+
+    /// The same, its Raft on `dials`.
+    fn with(thread: u64, dials: kernel::Dials) -> T {
+        start();
+        let o = NodeOpts {
+            project: "shop",
+            member: [1; 16],
+            seed: [7; 16],
+            index_key: kernel::index::Key::FIXED,
+            members: &MEMBERS,
+            dials: flow::Dials::default(),
+            fresh_ms: 20,
+            session_ms: SESSION_MS,
+            election_ms: ELECTION_MS,
+            consensus: Consensus::Inside(dials),
+            threads: Threads::Group { thread },
+        };
+        let mut t = T {
+            node: Node::new(&o),
+            tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1),
+            out: NodeOut::default(),
+            peers: Peers::new("shop", &MEMBERS, [1; 16], [7; 16]),
+            hands: Vec::new(),
+            holds: Vec::new(),
+            said: Vec::new(),
+            pending: Vec::new(),
+        };
+        t.tick(1);
+        t
+    }
+
+    /// Steps on one input, and keeps its hand-offs, its batches and the
+    /// answers on client links.
+    fn step(&mut self, i: NodeIn<'_>) {
+        self.node.step(i, &mut self.tape, &mut self.out);
+        self.peers.saw(&self.out);
+        self.hands.extend(self.out.hands.iter().cloned());
+        for r in &self.out.rows {
+            let key = (r.group.resource, r.group.group);
+            match &r.body {
+                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
+                    self.pending.push((key, *index, batch.clone()));
+                }
+                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
+                _ => {}
+            }
+        }
+        let commits: Vec<(Key, u64)> = self.node.copies().map(|(k, v)| (k, v.commit)).collect();
+        self.pending.retain(|p| !commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1));
+        let mut keys = Keys::new();
+        for (link, f) in &self.out.frames {
+            if *link >= inside::LINK {
+                continue;
+            }
+            let read = frame::read(f, frame::CAP).unwrap();
+            for m in read.messages().filter(|m| m.verb == ANSWER) {
+                let a = wire::answer::answer(m.flags, m.body, &mut keys).unwrap();
+                self.said.push((*link, a.ask, a.code));
+            }
+        }
+    }
+
+    /// A tick at `ms` on the steady clock.
+    fn tick(&mut self, ms: u64) {
+        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+    }
+
+    /// One hand-off, from its kind 23 body.
+    fn hand(&mut self, body: &[u8]) {
+        let mut keys = Keys::new();
+        let h = read_hand(body, &mut keys).expect("a hand-off a Node made reads");
+        self.step(NodeIn::Hand(h));
+    }
+
+    /// One hand-off, as the hub or `io` makes it.
+    fn form(&mut self, h: &Hand<'_>) {
+        self.step(NodeIn::Hand(*h));
+    }
+
+    /// Form 10: group `group` of `name`, numbered `number`.
+    fn open(&mut self, number: u64, group: u16, name: &str) {
+        self.form(&Hand::Open { resource: number, group, name, options: &[8, 0] });
+        self.holds.push((number, group));
+    }
+
+    /// Form 12: what this thread gathered, its items and its kind 7 and 8
+    /// entries' starts.
+    fn gather(&mut self) -> (Vec<u8>, Vec<u64>) {
+        self.form(&Hand::Gather);
+        (self.out.items.clone(), self.out.cuts.clone())
+    }
+
+    /// Form 10's close of resource `number`, every row handed out marked
+    /// durable first, then group `g` of `name` opened again as resource
+    /// `number` + 10, restored from the journal as the open asks.
+    fn reopen(&mut self, number: u64, g: u16, name: &str) {
+        self.durable();
+        self.form(&Hand::Close { resource: number });
+        self.open(number + 10, g, name);
+        assert_eq!(self.out.restores.len(), 1, "a reopen asks the journal");
+        let rows: Vec<kernel::Row> = self.peers.journal.values().cloned().collect();
+        let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+        self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+    }
+
+    /// This copy leads group `g` of `name` in the term after its own.
+    fn gain(&mut self, name: &str, g: u16) {
+        let key = key_of(name, g);
+        let term = self.view(key).term + 1;
+        self.elect(key, term);
+    }
+
+    /// Server `leader` leads group `g` of `name` in term 1, by its
+    /// heartbeat.
+    fn follows(&mut self, name: &str, g: u16, leader: u32) {
+        self.heartbeat(key_of(name, g), 1, leader);
+    }
+
+    /// Every batch appended for group `g` of `name` committed and applied,
+    /// as its leader.
+    fn commit(&mut self, name: &str, g: u16) {
+        let key = key_of(name, g);
+        while self.pending.iter().any(|p| p.0 == key) {
+            let before = self.pending.len();
+            self.ack(key);
+            assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
+        }
+    }
+
+    /// The helper's `APPENDED` up to entry `index` of group `g` of `name`,
+    /// every row marked durable first: the entries up to it commit.
+    fn ack_to(&mut self, name: &str, g: u16, index: u64) {
+        let key = key_of(name, g);
+        self.durable();
+        let p = self.peers.helper();
+        let (from, me) = (self.peers.id(p), self.peers.me_id());
+        let term = self.view(key).term;
+        self.by_peer(p, &inside::appended(key, (from, me, term), index, Kind::Entries, None));
+    }
+
+    /// The index of the first batch appended for group `g` of `name` and
+    /// not yet committed.
+    fn first_pending(&self, name: &str, g: u16) -> u64 {
+        let key = key_of(name, g);
+        self.pending.iter().find(|p| p.0 == key).expect("a batch appended and not committed").1
+    }
+
+    /// The batches appended for group `g` of `name` and not yet committed.
+    fn proposed(&self, name: &str, g: u16) -> usize {
+        let key = key_of(name, g);
+        self.pending.iter().filter(|p| p.0 == key).count()
+    }
+
+    /// A client's link `link` comes up.
+    fn client(&mut self, link: u32) {
+        self.step(NodeIn::LinkUp { link, hello: &hello(Role::Client, [0; 16]) });
+        assert_eq!(self.out.closed, []);
+    }
+
+    /// One frame of `messages` on `link`.
+    fn send(&mut self, link: u32, messages: &[u8]) {
+        self.step(NodeIn::Frame { link, bytes: &framed(messages) });
+        assert_eq!(self.out.closed, [], "a row's frame closes no link");
+    }
+
+    /// The answers on client links since the last call.
+    fn said(&mut self) -> Vec<(u32, u64, u8)> {
+        core::mem::take(&mut self.said)
+    }
+
+    /// The hand-offs made since the last call.
+    fn handed(&mut self) -> Vec<(HandTo, Vec<u8>)> {
+        core::mem::take(&mut self.hands)
+    }
+
+    /// The last step's messages on `link`, each its verb.
+    fn verbs(&self, link: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (l, f) in &self.out.frames {
+            if *l == link {
+                out.extend(frame::read(f, frame::CAP).unwrap().messages().map(|m| m.verb));
+            }
+        }
+        out
+    }
+
+    /// Field 12's leader hints of `ORDERS`, by a hint's answer on `LINK`.
+    fn hints(&mut self) -> [u8; 2] {
+        self.send(LINK, &hint(0));
+        let mut keys = Keys::new();
+        for (l, f) in &self.out.frames {
+            if *l != LINK {
+                continue;
+            }
+            if let Some(m) = frame::read(f, frame::CAP).unwrap().messages().find(|m| m.verb == ANSWER) {
+                let a = wire::answer::answer(m.flags, m.body, &mut keys).unwrap();
+                let c = a.check.expect("a hint's answer carries field 12");
+                let h: Vec<u8> = c.groups.map(|g| g.leader).collect();
+                self.said.clear();
+                return [h[0], h[1]];
+            }
+        }
+        panic!("no answer to the hint");
+    }
+
+    /// The tape reads whole: every row's tape must.
+    fn done(&self) {
+        let read = tape::read(&self.tape.buf).unwrap_or_else(|r| panic!("the tape does not read: {r:?}"));
+        assert_eq!(read.torn, 0);
+    }
+
+    /// The tape's events, each read whole, its digests passed over.
+    fn events(&self) -> Vec<tape::Event<'_>> {
+        tape::read(&self.tape.buf).unwrap().iter().filter(|e| !matches!(e, tape::Event::Digest { .. })).collect()
+    }
+}
+
+/// The threads of one server, and the hand-offs carried between them as
+/// `io` carries them.
+struct World {
+    ts: Vec<T>,
+}
+
+impl World {
+    /// Every hand-off made and not yet carried, carried to the threads it
+    /// names, again until none is left: what went to `io` itself.
+    fn carry(&mut self) -> Vec<Vec<u8>> {
+        let mut io = Vec::new();
+        loop {
+            let mut moving = Vec::new();
+            for (i, t) in self.ts.iter_mut().enumerate() {
+                moving.extend(t.handed().into_iter().map(|h| (i, h)));
+            }
+            if moving.is_empty() {
+                return io;
+            }
+            for (from, (to, body)) in moving {
+                match to {
+                    HandTo::Io => io.push(body),
+                    HandTo::Group { resource, group } => {
+                        for t in self.ts.iter_mut().filter(|t| t.holds.contains(&(resource, group))) {
+                            t.hand(&body);
+                        }
+                    }
+                    HandTo::Others { resource, group } => {
+                        assert!(self.ts[from].holds.contains(&(resource, group)), "form 2 and 7 name the sender");
+                        for t in self.ts.iter_mut().filter(|t| !t.holds.iter().any(|h| h.0 == resource)) {
+                            t.hand(&body);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `ORDERS` open on two threads: thread 1 holds group 0, thread 2 group 1.
+fn two() -> (T, T) {
+    let mut a = T::new(1);
+    a.open(ORDERS_NO, 0, ORDERS);
+    let mut b = T::new(2);
+    b.open(ORDERS_NO, 1, ORDERS);
+    (a, b)
+}
+
+/// The groups a Node's Raft holds a copy of.
+fn copies(t: &T) -> Vec<Key> {
+    t.node.copies().map(|(k, _)| k).collect()
+}
+
+/// Runs `test` in a copy of this binary with `id` off: it must fail.
+#[cfg(feature = "switch")]
+fn bites(id: &str, test: &str) {
+    if std::env::var_os(OFF).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--test-threads", "1"])
+        .env(OFF, id)
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
+}
+
+// Row 1.
+
+/// Row 1: each thread holds the one group its form 10 names, its Raft a
+/// copy of that group alone; a second group of the resource on a thread,
+/// and call 8 on any thread, are the caller's fault, each a panic after
+/// its record.
+#[test]
+fn row_1_a_resource_s_two_groups_are_never_on_one_thread() {
+    let (mut a, mut b) = two();
+    assert_eq!(copies(&a), [key_of(ORDERS, 0)]);
+    assert_eq!(copies(&b), [key_of(ORDERS, 1)]);
+    assert!(a.node.group(ORDERS_NO, 0).is_some() && a.node.group(ORDERS_NO, 1).is_none());
+    assert!(b.node.group(ORDERS_NO, 1).is_some() && b.node.group(ORDERS_NO, 0).is_none());
+    // The other group on a thread that holds one.
+    let o = Hand::Open { resource: ORDERS_NO, group: 1, name: ORDERS, options: &[8, 0] };
+    let again = catch_unwind(AssertUnwindSafe(|| a.node.step(NodeIn::Hand(o), &mut a.tape, &mut a.out)));
+    assert!(again.is_err(), "a thread that holds group 0 takes group 1 of the same resource");
+    assert!(matches!(a.events().last(), Some(tape::Event::Hand(Hand::Open { group: 1, .. }))));
+    // Call 8 on a thread: the hub hands form 10 in its place.
+    let open = LineCall::Open { name: ITEMS, options: &[8, 0] };
+    let called = catch_unwind(AssertUnwindSafe(|| b.node.step(NodeIn::Line(open), &mut b.tape, &mut b.out)));
+    assert!(called.is_err(), "call 8 on a thread of `Threads::Group`");
+    assert!(matches!(b.events().last(), Some(tape::Event::Open { .. })));
+    b.done();
+}
+
+// Row 2.
+
+/// Row 2: past a chunk of places a group (1,024), every number on the
+/// line is 2p + g, its group its lowest bit, none shared between the
+/// groups, and call 6's form 2 reads each back on its own group's thread,
+/// a number of the other group's naming no place there.
+#[test]
+fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
+    let (mut a, mut b) = two();
+    a.gain(ORDERS, 0);
+    b.gain(ORDERS, 1);
+    a.client(LINK);
+    b.client(LINK);
+    let n = u64::from(kernel::chunks::CHUNK) + 6;
+    for (t, g) in [(&mut a, 0u16), (&mut b, 1)] {
+        let p = part(g);
+        let stream = 5 + u64::from(g);
+        let mut k = 1;
+        while k <= n {
+            let mut m = Vec::new();
+            for i in k..(k + 200).min(n + 1) {
+                m.extend_from_slice(&write(i, ORDERS, &[&p, &format!("r{i}")], stream, i));
+            }
+            t.send(LINK, &m);
+            t.commit(ORDERS, g);
+            k += 200;
+        }
+        let said = t.said();
+        assert_eq!(said.len(), usize::try_from(n).unwrap());
+        assert!(said.iter().all(|s| s.2 == DONE), "every write done: {said:?}");
+    }
+    let (ia, ca) = a.gather();
+    let (ib, cb) = b.gather();
+    let na = numbers(&ia, &ca);
+    let nb = numbers(&ib, &cb);
+    assert_eq!(na.len(), usize::try_from(n).unwrap());
+    assert_eq!(nb.len(), usize::try_from(n).unwrap());
+    assert!(na.iter().all(|&(g, x)| g == 0 && x % 2 == 0), "group 0's numbers are even");
+    assert!(nb.iter().all(|&(g, x)| g == 1 && x % 2 == 1), "group 1's numbers are odd");
+    let mut all: Vec<u64> = na.iter().chain(&nb).map(|x| x.1).collect();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), na.len() + nb.len(), "no number is both groups'");
+    let top = |v: &[(u16, u64)]| v.iter().map(|x| x.1 / 2).max().unwrap();
+    assert!(top(&na) >= u64::from(kernel::chunks::CHUNK) && top(&nb) >= u64::from(kernel::chunks::CHUNK));
+    // Form 2 by number: each thread reads its own group's back, and names
+    // no place for the other's.
+    let last = (na.last().unwrap().1, nb.last().unwrap().1);
+    let mut ops = Vec::new();
+    wire::num::put_varint(&mut ops, 2);
+    wire::num::put_varint(&mut ops, last.0);
+    wire::num::put_varint(&mut ops, last.1);
+    for (t, g) in [(&mut a, 0u16), (&mut b, 1)] {
+        let mut buf = vec![0; 1 << 12];
+        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 2, operands: &ops, buf: &mut buf }));
+        let got = &buf[..usize::try_from(t.out.line).unwrap()];
+        let mut r = wire::Reader::new(got);
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            let key = r.steps().unwrap();
+            if key.left() == 0 {
+                found.push(None);
+                continue;
+            }
+            let steps: Vec<String> = key
+                .map(|s| match s {
+                    Step::Text(t) => t.to_string(),
+                    Step::Number(n) => n.to_string(),
+                })
+                .collect();
+            assert_eq!(r.u8().unwrap(), 1, "the row is there");
+            r.position().unwrap();
+            r.skip_value().unwrap();
+            found.push(Some(steps));
+        }
+        assert!(r.is_done());
+        let want = Some(vec![part(g), format!("r{n}")]);
+        if g == 0 {
+            assert_eq!(found, [want, None], "thread 1 reads group 0's number alone");
+        } else {
+            assert_eq!(found, [None, want], "thread 2 reads group 1's number alone");
+        }
+    }
+    // The numbers every other way out gives are the same 2p + g numbers
+    // (HT1's review fixes, pick 8): form 1 by key, form 3's pass, and kind
+    // 8 after listening went off and on.
+    for (t, g, told) in [(&mut a, 0u16, &na), (&mut b, 1, &nb)] {
+        let p = part(g);
+        let told: Vec<u64> = told.iter().map(|x| x.1).collect();
+        // Form 1: the last row by its key.
+        let mut ops = Vec::new();
+        wire::num::put_varint(&mut ops, 1);
+        wire::change::put_steps(&mut ops, &[Step::Text(&p), Step::Text(&format!("r{n}"))]);
+        let mut buf = vec![0; 1 << 12];
+        t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 1, operands: &ops, buf: &mut buf }));
+        let mut r = wire::Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);
+        assert_eq!(r.u8().unwrap(), 1, "the row is there");
+        assert_eq!(r.varint().unwrap(), *told.last().unwrap(), "form 1 gives group {g}'s number");
+        // Form 3: a pass over the group's partition, place by place.
+        let mut passed = Vec::new();
+        let mut from = 0;
+        loop {
+            let mut ops = Vec::new();
+            wire::num::put_varint(&mut ops, from);
+            ops.push(1);
+            wire::change::put_steps(&mut ops, &[Step::Text(&p)]);
+            let mut buf = vec![0; 1 << 16];
+            t.step(NodeIn::Line(LineCall::Read { resource: ORDERS_NO, form: 3, operands: &ops, buf: &mut buf }));
+            let mut r = wire::Reader::new(&buf[..usize::try_from(t.out.line).unwrap()]);
+            while r.u8().unwrap() == 1 {
+                r.steps().unwrap();
+                passed.push(r.varint().unwrap());
+                r.position().unwrap();
+                r.skip_value().unwrap();
+            }
+            from = r.varint().unwrap();
+            if from == 0 {
+                break;
+            }
+        }
+        passed.sort_unstable();
+        let mut want = told.clone();
+        want.sort_unstable();
+        assert_eq!(passed, want, "form 3 gives group {g}'s numbers");
+        // Kind 8: listening off and on, three rows written again.
+        let listen = |t: &mut T, on: bool| {
+            t.step(NodeIn::Line(LineCall::Listen { resource: ORDERS_NO, on, fields: &[0] }));
+        };
+        listen(t, true);
+        t.gather();
+        listen(t, false);
+        listen(t, true);
+        let stream = 5 + u64::from(g);
+        let mut m = Vec::new();
+        for i in 1..=3 {
+            m.extend_from_slice(&write(n + i, ORDERS, &[&p, &format!("r{i}")], stream, n + i));
+        }
+        t.send(LINK, &m);
+        t.commit(ORDERS, g);
+        assert_eq!(t.said().len(), 3);
+        let (items, cuts) = t.gather();
+        assert_eq!(kinds(&items), [AGAIN], "one kind 8 in place of the notices");
+        let again: Vec<u64> =
+            cuts.iter().map(|&c| wire::Reader::new(&items[usize::try_from(c).unwrap()..]).varint().unwrap()).collect();
+        assert_eq!(again, told[..3], "kind 8 gives group {g}'s numbers");
+    }
+    a.done();
+    b.done();
+}
+
+// Row 10.
+
+/// Row 10: the home thread gives kind 10 once, with both halves' rows,
+/// only after group 1's half (form 5); group 1's thread gives none, and
+/// hands up no kind 2 of the open before form 8, so no take carries a call
+/// before its resource's kind 10. At a reopen with rows in both groups,
+/// its row count is group 0's and group 1's together (HT1's review fixes,
+/// pick 8).
+#[test]
+fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
+    let (a, b) = two();
+    let mut w = World { ts: vec![a, b] };
+    w.ts[0].gain(ORDERS, 0);
+    // Group 1's thread takes a call before its copy is held: it leads and
+    // has applied, but form 5 has not reached the home thread yet.
+    w.ts[1].gain(ORDERS, 1);
+    w.ts[1].client(9);
+    let c = call(0, 1);
+    w.ts[1].send(9, &c);
+    w.ts[1].commit(ORDERS, 1);
+    // Form 5 and the forms 1 wait; the home thread gives no kind 10.
+    let (home, _) = w.ts[0].gather();
+    assert!(!kinds(&home).contains(&OPENED), "no kind 10 before group 1's half");
+    let (one, _) = w.ts[1].gather();
+    assert!(!kinds(&one).contains(&CALL), "group 1 holds its call before form 8");
+    assert!(!kinds(&one).contains(&OPENED), "group 1's thread gives no kind 10");
+    // Group 1's half reaches the home thread: kind 10, with both halves.
+    let halves = w.ts[1].handed();
+    assert!(halves.iter().any(|(to, b)| *to == HandTo::Group { resource: ORDERS_NO, group: 0 } && b[0] == 5));
+    for (_, body) in &halves {
+        w.ts[0].hand(body);
+    }
+    let (home, _) = w.ts[0].gather();
+    let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
+    assert_eq!(opened.len(), 1, "one kind 10");
+    let mut r = wire::Reader::new(&opened[0]);
+    assert_eq!(r.varint().unwrap(), ORDERS_NO);
+    // Form 8 went with it, to group 1's thread alone.
+    let gone = w.ts[0].handed();
+    let eights: Vec<_> = gone.iter().filter(|h| h.1[0] == 8).collect();
+    assert_eq!(eights.len(), 1);
+    assert_eq!(eights[0].0, HandTo::Group { resource: ORDERS_NO, group: 1 });
+    // Group 1's thread, gathered before form 8: still no call.
+    let (one, _) = w.ts[1].gather();
+    assert!(!kinds(&one).contains(&CALL), "no kind 2 before form 8");
+    w.ts[1].hand(&eights[0].1);
+    let (one, _) = w.ts[1].gather();
+    assert_eq!(items(&one).into_iter().filter(|i| i.0 == CALL).count(), 1, "the call goes up after form 8");
+    // Later gathers: no kind 10 again.
+    w.carry();
+    let (home, _) = w.ts[0].gather();
+    assert!(!kinds(&home).contains(&OPENED), "kind 10 comes once");
+    // Two rows of group 0 and three of group 1, then both groups opened
+    // again, numbered `ORDERS_NO` + 10: the reopen's one kind 10 counts
+    // all five, group 1's by its form 5.
+    let rows = |g: u16, n: u64| -> Vec<u8> {
+        (1..=n).flat_map(|i| write(i, ORDERS, &[&part(g), &format!("r{i}")], 5 + u64::from(g), i)).collect()
+    };
+    w.ts[0].client(LINK);
+    w.ts[0].send(LINK, &rows(0, 2));
+    w.ts[0].commit(ORDERS, 0);
+    w.ts[1].send(9, &rows(1, 3));
+    w.ts[1].commit(ORDERS, 1);
+    let done = |said: Vec<(u32, u64, u8)>| said.iter().filter(|s| s.2 == DONE).count();
+    assert_eq!((done(w.ts[0].said()), done(w.ts[1].said())), (2, 3), "every write done");
+    w.ts[0].reopen(ORDERS_NO, 0, ORDERS);
+    w.ts[1].reopen(ORDERS_NO, 1, ORDERS);
+    w.ts[0].gain(ORDERS, 0);
+    w.ts[1].gain(ORDERS, 1);
+    w.carry();
+    let (home, _) = w.ts[0].gather();
+    let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
+    assert_eq!(opened.len(), 1, "one kind 10 for the reopen");
+    let mut r = wire::Reader::new(&opened[0]);
+    assert_eq!(r.varint().unwrap(), ORDERS_NO + 10);
+    assert_eq!(r.take16().unwrap(), id(ORDERS));
+    for _ in 0..r.varint().unwrap() {
+        r.u16().unwrap();
+        r.varint().unwrap();
+        r.u16().unwrap();
+        r.take(4).unwrap();
+    }
+    assert_eq!(r.varint().unwrap(), 2 + 3, "kind 10's rows: group 0's two and group 1's three");
+    assert!(r.is_done());
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+// Row 12, the merge half.
+
+/// Row 12's merge half: two threads' gathers, merged by the hub, are one
+/// list in pick 16's order with the resource's two groups' leaderships
+/// and notices side by side (group 0's first), before kind 10; taken in
+/// small rooms, every item comes out whole and in that order, with kind
+/// 13 after each room but the last.
+#[test]
+fn row_12_two_threads_gathers_merge_in_pick_16_s_order() {
+    let (a, b) = two();
+    let mut w = World { ts: vec![a, b] };
+    w.ts[0].gain(ORDERS, 0);
+    w.ts[1].gain(ORDERS, 1);
+    w.carry();
+    for (i, g) in [(0usize, 0u16), (1, 1)] {
+        let t = &mut w.ts[i];
+        t.client(LINK);
+        let p = part(g);
+        let mut m = Vec::new();
+        for k in 1..=3 {
+            m.extend_from_slice(&write(k, ORDERS, &[&p, &format!("r{k}")], 5, k));
+        }
+        t.send(LINK, &m);
+        t.commit(ORDERS, g);
+    }
+    let (ia, ca) = w.ts[0].gather();
+    let (ib, cb) = w.ts[1].gather();
+    assert_eq!(kinds(&ia), [LEADERSHIP, NOTICES, OPENED]);
+    assert_eq!(kinds(&ib), [LEADERSHIP, NOTICES]);
+    let mut parts = [
+        Gathered { thread: 2, from: Some((ORDERS_NO, 1)), items: &ib, cuts: &cb },
+        Gathered { thread: 1, from: Some((ORDERS_NO, 0)), items: &ia, cuts: &ca },
+    ];
+    let mut list = List::default();
+    let mut calls = Calls::new();
+    merge(&mut parts, &mut list, &mut calls);
+    let merged = list.items.clone();
+    assert_eq!(kinds(&merged), [LEADERSHIP, LEADERSHIP, NOTICES, NOTICES, OPENED], "by kind, both groups side by side");
+    let groups: Vec<u16> = items(&merged)
+        .iter()
+        .filter(|i| i.0 == NOTICES)
+        .map(|i| u16::from_le_bytes(i.1[16..18].try_into().unwrap()))
+        .collect();
+    assert_eq!(groups, [0, 1], "group 0's notices first");
+    // Taken in rooms too small for the whole list: nothing lost, the
+    // notices cut at their entries' starts.
+    let mut got = Vec::new();
+    let mut takes = 0;
+    while !list.is_empty() {
+        let mut buf = vec![0; 64];
+        let n = hub::take(&mut list, &mut buf);
+        let room = &buf[..usize::try_from(n).unwrap()];
+        let k = kinds(room);
+        assert!(k.iter().all(|&x| x != MORE) || (k.last() == Some(&MORE) && !list.is_empty()), "kind 13 last: {k:?}");
+        got.extend(items(room).into_iter().filter(|i| i.0 != MORE));
+        takes += 1;
+    }
+    assert!(takes > 2, "the rooms are small: {takes} takes");
+    let entries = |v: &[(u8, Vec<u8>)]| -> Vec<(u8, Vec<u8>)> {
+        // A notices item given in parts: each part its group and entries.
+        let mut out: Vec<(u8, Vec<u8>)> = Vec::new();
+        for (k, body) in v {
+            match out.last_mut() {
+                Some((lk, lb)) if *k == NOTICES && *lk == NOTICES && lb[..18] == body[..18] => {
+                    lb.extend_from_slice(&body[18..]);
+                }
+                _ => out.push((*k, body.clone())),
+            }
+        }
+        out
+    };
+    assert_eq!(entries(&got), entries(&items(&merged)), "every item whole, in the merged order");
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+// Form 1, and a form of an open not held.
+
+/// Form 1: each group's thread hands its term and leader known to the
+/// other group's thread at each change, and field 12 there names it; a
+/// form 1 of a resource number the thread does not hold is dropped.
+#[test]
+fn form_1_field_12_names_the_other_group_s_leader() {
+    let (a, b) = two();
+    let mut w = World { ts: vec![a, b] };
+    w.carry();
+    for t in &mut w.ts {
+        t.client(LINK);
+    }
+    assert_eq!(w.ts[1].hints(), [NONE, NONE]);
+    w.ts[0].gain(ORDERS, 0);
+    assert_eq!(w.ts[1].hints(), [NONE, NONE], "not before the hand-off");
+    w.carry();
+    assert_eq!(w.ts[1].hints(), [ME, NONE], "group 0's leader, by form 1");
+    w.ts[1].follows(ORDERS, 1, 1);
+    w.carry();
+    assert_eq!(w.ts[0].hints(), [ME, 0], "group 1's leader, the peer first by id");
+    // Group 0 loses with no leader known: group 1's thread hears it.
+    w.ts[0].unseat(key_of(ORDERS, 0));
+    w.carry();
+    assert_eq!(w.ts[1].hints(), [NONE, 0]);
+    // A form of another open: dropped.
+    let g = tape::Group { resource: id(ORDERS), group: 0 };
+    w.ts[1].form(&Hand::Leader { resource: 9, group: g, term: 7, leader: 1 });
+    assert_eq!(w.ts[1].hints(), [NONE, 0], "resource 9 is no open here");
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+// Forms 6 and 11: a fresh point.
+
+impl T {
+    /// Read index `index` for point `point` of group `g` of `ORDERS`, as its
+    /// leader, server 1, answers this follower.
+    fn read_index(&mut self, g: u16, index: u64, point: u64) {
+        let key = key_of(ORDERS, g);
+        let v = self.view(key);
+        let ctx = self.peers.context(point);
+        let (from, me) = (self.peers.id(1), self.peers.me_id());
+        let m = inside::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
+        self.by_peer(1, &m);
+    }
+
+    /// The kind 12 items a gather gives: each point and whether it was
+    /// reached.
+    fn fresh_ended(&mut self) -> Vec<(u64, bool)> {
+        items(&self.gather().0)
+            .into_iter()
+            .filter(|i| i.0 == FRESH)
+            .map(|(_, b)| {
+                let mut r = wire::Reader::new(&b);
+                (r.varint().unwrap(), r.u8().unwrap() == 0)
+            })
+            .collect()
+    }
+}
+
+/// Forms 11 and 6: each thread asks its own group's read index; group 1's
+/// thread hands its half to the home thread, which gives the one kind 12,
+/// reached only when both halves are.
+#[test]
+fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
+    let (a, b) = two();
+    let mut w = World { ts: vec![a, b] };
+    w.ts[0].follows(ORDERS, 0, 1);
+    w.ts[1].follows(ORDERS, 1, 1);
+    w.carry();
+    let fresh = Hand::Fresh { resource: ORDERS_NO, point: 1 };
+    w.ts[0].form(&fresh);
+    w.ts[1].form(&fresh);
+    // Group 1 reaches first: its half goes home; nothing ends yet.
+    w.ts[1].read_index(1, 0, 1);
+    let half = w.ts[1].handed();
+    assert_eq!(half.len(), 1);
+    assert_eq!(half[0].0, HandTo::Group { resource: ORDERS_NO, group: 0 });
+    assert_eq!(half[0].1[0], 6);
+    w.ts[0].hand(&half[0].1);
+    assert_eq!(w.ts[0].fresh_ended(), [], "group 0 has not reached");
+    w.ts[0].read_index(0, 1, 1);
+    w.ts[0].feed(key_of(ORDERS, 0), 1, &[&[]], true);
+    assert_eq!(w.ts[0].fresh_ended(), [(1, true)], "both halves reached");
+    assert_eq!(w.ts[1].fresh_ended(), [], "group 1's thread gives no kind 12");
+    // Point 2: group 1 knows no leader, so its half ends at once.
+    w.ts[1].vote_in(key_of(ORDERS, 1), 2);
+    let fresh = Hand::Fresh { resource: ORDERS_NO, point: 2 };
+    w.ts[0].form(&fresh);
+    w.ts[1].form(&fresh);
+    w.ts[0].read_index(0, 1, 2);
+    assert_eq!(w.ts[0].fresh_ended(), [], "group 1's half has not come");
+    w.carry();
+    assert_eq!(w.ts[0].fresh_ended(), [(2, false)], "one half ended first: not reached");
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// HT1's review fixes, pick 6: the home thread keeps a fresh point's
+/// halves with its resource's number, and a close drops them with its
+/// points. Red on HT1's code, whose halves outlived the close.
+#[test]
+fn a_close_drops_a_fresh_point_s_halves() {
+    let (mut a, _) = two();
+    a.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    assert_eq!(a.node.halves(), 1, "group 0's half, ended at once with no leader known, waits for group 1's");
+    a.form(&Hand::Close { resource: ORDERS_NO });
+    assert_eq!(a.node.halves(), 0, "the close drops it");
+    assert_eq!(a.fresh_ended(), []);
+    a.done();
+}
+
+// Form 9: a sub dropped.
+
+/// Form 9: `flow` drops the sub with no `END` and no later `DELTA`, and
+/// `io` gets the form back as it came; the sub's number then starts a new
+/// sub.
+#[test]
+fn form_9_a_sub_dropped_with_no_end() {
+    let (mut a, _) = two();
+    a.gain(ORDERS, 0);
+    a.client(LINK);
+    let mut sub = Vec::new();
+    wire::flow::put_sub(&mut sub, 5, &id(ORDERS), wire::flow::WHOLE, wire::flow::STATE, 0, &[], None).unwrap();
+    a.send(LINK, &sub);
+    assert!(a.verbs(LINK).contains(&SNAP), "the sub's picture");
+    let p = part(0);
+    a.send(LINK, &write(1, ORDERS, &[&p, "r"], 5, 1));
+    a.commit(ORDERS, 0);
+    assert!(a.verbs(LINK).contains(&DELTA), "the sub's delta");
+    a.handed();
+    a.form(&Hand::Dropped { link: LINK, sub: 5 });
+    assert!(!a.verbs(LINK).contains(&END), "no END for a sub dropped");
+    let io = a.handed();
+    let mut want = Vec::new();
+    tape::put_hand(&mut want, &Hand::Dropped { link: LINK, sub: 5 });
+    assert_eq!(io, [(HandTo::Io, want)], "form 9 back to io as it came");
+    a.send(LINK, &write(2, ORDERS, &[&p, "r"], 5, 2));
+    a.commit(ORDERS, 0);
+    assert!(!a.verbs(LINK).contains(&DELTA), "no delta for a sub dropped");
+    a.send(LINK, &sub);
+    assert!(a.verbs(LINK).contains(&SNAP), "the number starts a new sub");
+    a.done();
+}
+
+// Kind 24 and kind 25.
+
+/// Kind 24: the front steps a line call's record and nothing more; any
+/// other thread is the caller's fault, after its record.
+#[test]
+fn kind_24_the_front_records_a_line_call_and_nothing_more() {
+    let mut f = T::new(0);
+    let mut threads = Vec::new();
+    tape::put_rising(&mut threads, &[1, 2]);
+    let mut room = Vec::new();
+    wire::num::put_varint(&mut room, 1 << 16);
+    f.step(NodeIn::Called { call: 2, input: &room, threads: &threads });
+    assert!(f.out.frames.is_empty() && f.out.hands.is_empty() && f.out.items.is_empty() && !f.out.wake);
+    assert!(matches!(f.events().last(), Some(tape::Event::Called { call: 2, .. })));
+    f.done();
+    let (mut a, _) = two();
+    let called = catch_unwind(AssertUnwindSafe(|| {
+        a.node.step(NodeIn::Called { call: 2, input: &room, threads: &threads }, &mut a.tape, &mut a.out);
+    }));
+    assert!(called.is_err());
+    assert!(matches!(a.events().last(), Some(tape::Event::Called { .. })));
+}
+
+/// Kind 25: one client frame with a write for each group goes whole to
+/// both threads, each with the list of its own message, and each judges
+/// only its own; the tape keeps the list beside the whole frame
+/// (`input-recorder.2`).
+#[test]
+fn kind_25_each_thread_takes_only_its_listed_messages() {
+    let (mut a, mut b) = two();
+    a.gain(ORDERS, 0);
+    b.gain(ORDERS, 1);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    let mut m = write(1, ORDERS, &[&p1, "r"], 6, 1);
+    m.extend_from_slice(&write(2, ORDERS, &[&p0, "r"], 5, 1));
+    let f = framed(&m);
+    for (t, place, g) in [(&mut a, 1u64, 0u16), (&mut b, 0, 1)] {
+        let mut list = Vec::new();
+        tape::put_rising(&mut list, &[place]);
+        t.step(NodeIn::Part { link: LINK, list: &list, bytes: &f });
+        assert_eq!(t.out.closed, []);
+        assert_eq!(t.proposed(ORDERS, g), 1, "one batch, of its own group");
+        t.commit(ORDERS, g);
+        let ask = if g == 0 { 2 } else { 1 };
+        assert_eq!(t.said(), [(LINK, ask, DONE)], "only its own ask answered");
+        let parts: Vec<_> = t
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                tape::Event::Part { link, list, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), frame.to_vec()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts, [(LINK, vec![place], f.clone())], "kind 25: the list and the whole frame");
+        t.done();
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn input_recorder_2_off_at_kind_25_bites() {
+    bites("input-recorder.2", "kind_25_each_thread_takes_only_its_listed_messages");
+}
+
+// The forward's tag.
+
+/// A forward under `Threads::Group` carries the ask number `tag(thread,
+/// n)`, n its count on that member link from 1, and the leader's answer
+/// under that number comes back to the client under its own.
+#[test]
+fn a_forward_s_ask_number_is_its_thread_s_tag() {
+    let (_, mut b) = two();
+    b.follows(ORDERS, 1, 1);
+    b.client(LINK);
+    let p = part(1);
+    let mut asks = Vec::new();
+    for (k, ask) in [(1u64, 40u64), (2, 41)] {
+        b.send(LINK, &write(ask, ORDERS, &[&p, "r"], 5, k));
+        let link = b.peers.links[&1].0;
+        let mut keys = Keys::new();
+        for (l, f) in &b.out.frames {
+            for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == ASK) {
+                assert_eq!(*l, link, "forwarded on the leader's member link");
+                asks.push(wire::ask::ask(m.flags, m.body, &mut keys).unwrap().ask);
+            }
+        }
+    }
+    assert_eq!(asks, [tag(2, 1), tag(2, 2)], "thread 2's tag of its count from 1");
+    assert_eq!(hub::tagged(asks[0]), 2);
+    // The leader's answer under the tagged number: the client's own back.
+    let said = wire::answer::Answer {
+        ask: asks[0],
+        stage: 0,
+        code: DONE,
+        version: Some(wire::Version::new(0, 1).unwrap()),
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+    };
+    let mut m = Vec::new();
+    wire::answer::put_answer(&mut m, &said).unwrap();
+    b.by_peer(1, &m);
+    assert_eq!(b.said(), [(LINK, 40, DONE)]);
+    b.done();
+}
+
+// Forms 2, 3, 4 and 7: a session's lapse in two phases.
+
+/// `#sessions` on threads 1 and 2, `ORDERS`' group 0 on thread 3, and the
+/// front, thread 0: each leading its group, a client on `LINK` of each.
+fn lapse_world() -> World {
+    lapse_world_with(inside::DIALS)
+}
+
+/// The same, `#sessions`' group 0 thread's Raft on `dials`.
+fn lapse_world_with(dials: kernel::Dials) -> World {
+    let mut s0 = T::with(1, dials);
+    s0.open(SESSIONS_NO, 0, SESSIONS);
+    let mut s1 = T::new(2);
+    s1.open(SESSIONS_NO, 1, SESSIONS);
+    let mut o = T::new(3);
+    o.open(ORDERS_NO, 0, ORDERS);
+    let f = T::new(0);
+    let mut w = World { ts: vec![f, s0, s1, o] };
+    w.ts[1].gain(SESSIONS, 0);
+    w.ts[2].gain(SESSIONS, 1);
+    w.ts[3].gain(ORDERS, 0);
+    for t in &mut w.ts {
+        t.client(LINK);
+    }
+    w.carry();
+    w
+}
+
+/// Session `s`'s lease row written on `#sessions`' group 0 thread, at its
+/// tick, then its lapse proposed there once past its end: its remove
+/// waits for its commit.
+fn lapse_proposed(w: &mut World, s: u64) {
+    let k = lease(s);
+    w.ts[1].send(LINK, &write(0, SESSIONS, &[&k], s, 1));
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 0, DONE)]);
+    w.ts[1].tick(2 + SESSION_MS);
+    assert_eq!(w.ts[1].proposed(SESSIONS, 0), 1, "the lapse's remove");
+}
+
+/// Hand-off `h`'s kind 23 body.
+fn bytes(h: &Hand<'_>) -> Vec<u8> {
+    let mut b = Vec::new();
+    tape::put_hand(&mut b, h);
+    b
+}
+
+/// The lapse's two phases: the `#sessions` thread keeps the entry that
+/// lapses a session unapplied and hands form 2 to every other thread but
+/// its resource's other group's; each holds that session's attempts,
+/// unjudged, and acknowledges; at form 3 the entry applies and form 7
+/// goes out in that step, and each thread then judges its held attempts:
+/// the session's end at the first, `lapsed` once it commits. No end comes
+/// before the apply. A thread opened while the lapse waits holds it from
+/// form 4.
+#[test]
+fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    let p = part(0);
+    // Before the commit: the session's attempt is taken.
+    w.ts[3].send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, DONE)]);
+    // The commit: the entry is kept unapplied, form 2 goes out.
+    w.ts[1].commit(SESSIONS, 0);
+    let coming = w.ts[1].hands.clone();
+    assert_eq!(coming.len(), 1, "{coming:?}");
+    assert_eq!(coming[0].0, HandTo::Others { resource: SESSIONS_NO, group: 0 });
+    let mut want = Vec::new();
+    put_sessions(&mut want, &[s]);
+    let form_2 = bytes(&Hand::Coming { resource: SESSIONS_NO, sessions: &want });
+    assert_eq!(coming[0].1, form_2, "form 2: the `#sessions` open's number and the sessions it lapses");
+    let held = w.carry();
+    assert_eq!(held.len(), 2, "each thread form 2 reached acknowledges: the front and `ORDERS`'");
+    let form_3 = bytes(&Hand::Held { resource: SESSIONS_NO, sessions: &want });
+    assert!(held.iter().all(|h| *h == form_3), "form 3: the number and the sessions");
+    assert!(w.ts[2].tape.buf.len() < w.ts[3].tape.buf.len(), "`#sessions`' other group got no form 2");
+    // A thread opened while the lapse waits: form 4 after its open.
+    let mut late = T::new(4);
+    late.open(ITEMS_NO, 0, ITEMS);
+    late.form(&Hand::Lapses { lapsed: &[0], waiting: &want });
+    late.gain(ITEMS, 0);
+    late.client(LINK);
+    assert!(late.handed().iter().all(|h| h.1[0] == 1), "form 4 owes no acknowledgement");
+    w.ts.push(late);
+    // Each thread holds the session's next attempt, unjudged.
+    w.ts[3].send(LINK, &write(2, ORDERS, &[&p, "r"], s, 2));
+    w.ts[4].send(LINK, &write(3, ITEMS, &[&p, "r"], s, 1));
+    for i in [3, 4] {
+        assert_eq!(w.ts[i].said(), [], "held: no answer");
+        assert_eq!(w.ts[i].pending.len(), 0, "held: no end before the apply");
+    }
+    // Another session goes by.
+    let other = session(0, s + 1);
+    w.ts[3].send(LINK, &write(4, ORDERS, &[&p, "r"], other, 1));
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 4, DONE)]);
+    // Form 3: the entry applies, form 7 (1) goes out in that step.
+    w.ts[1].hand(&held[0]);
+    let applied = w.ts[1].hands.clone();
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert_eq!(applied[0].0, HandTo::Others { resource: SESSIONS_NO, group: 0 });
+    assert_eq!(applied[0].1[0], 7);
+    assert_eq!(*applied[0].1.last().unwrap(), 1, "applied");
+    w.carry();
+    // Each held attempt is judged: the session's end, then `lapsed`.
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 2, LAPSED)]);
+    w.ts[4].commit(ITEMS, 0);
+    assert_eq!(w.ts[4].said(), [(LINK, 3, LAPSED)]);
+    // Later attempts are `lapsed` at once, fed by form 7.
+    w.ts[3].send(LINK, &write(5, ORDERS, &[&p, "r"], s, 3));
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 5, LAPSED)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// Form 7 with 0: a lapse never applied in this life lets each held
+/// attempt go as if form 2 had not come; and form 4's lapsed sessions are
+/// fed at once.
+#[test]
+fn form_7_never_applied_releases_the_holds_and_form_4_feeds() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let p = part(0);
+    w.ts[3].form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
+    w.ts[3].send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(w.ts[3].said(), [], "held");
+    w.ts[3].form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, DONE)], "judged as if no lapse came");
+    // Form 4's lapsed sessions: fed at the open.
+    let mut late = T::new(4);
+    late.open(ITEMS_NO, 0, ITEMS);
+    late.form(&Hand::Lapses { lapsed: &list, waiting: &[0] });
+    late.gain(ITEMS, 0);
+    late.client(LINK);
+    late.send(LINK, &write(2, ITEMS, &[&p, "r"], s, 1));
+    late.commit(ITEMS, 0);
+    assert_eq!(late.said(), [(LINK, 2, LAPSED)]);
+    late.done();
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// A lost lead: a thread whose copy stops leading lets that resource's
+/// held attempts go in the same step, as any ask of a copy that does not
+/// lead, forwarded on the new leader's member link or answered
+/// `no-leader`; the attempts held of a resource it still leads stay held
+/// until form 7.
+#[test]
+fn a_lost_lead_lets_its_held_attempts_go_as_now() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let p = part(0);
+    let t = &mut w.ts[3];
+    t.open(ITEMS_NO, 0, ITEMS);
+    t.gain(ITEMS, 0);
+    t.form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
+    t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    t.send(LINK, &write(2, ITEMS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [], "both held");
+    // `ORDERS`' copy follows server 1 in a later term: its attempt is
+    // forwarded on server 1's link, in that step.
+    let key = key_of(ORDERS, 0);
+    let term = t.view(key).term + 1;
+    t.heartbeat(key, term, 1);
+    let link = t.peers.links[&1].0;
+    let mut keys = Keys::new();
+    let mut forwarded = Vec::new();
+    for (l, f) in &t.out.frames {
+        for m in frame::read(f, frame::CAP).unwrap().messages().filter(|m| m.verb == ASK) {
+            assert_eq!(*l, link, "forwarded on the leader's member link");
+            let a = wire::ask::ask(m.flags, m.body, &mut keys).unwrap();
+            forwarded.push((a.ask, a.resource));
+        }
+    }
+    assert_eq!(forwarded, [(tag(3, 1), id(ORDERS))], "`ORDERS`' attempt went, `ITEMS`' stayed");
+    assert_eq!(t.said(), []);
+    // `ITEMS`' copy steps down with no leader known: its attempt is
+    // answered `no-leader` at once, with no form 7.
+    t.unseat(key_of(ITEMS, 0));
+    assert_eq!(t.said(), [(LINK, 2, NO_LEADER)]);
+    // Form 7 finds nothing held.
+    t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
+    assert_eq!(t.said(), []);
+    assert_eq!(t.pending.len(), 0);
+    t.done();
+}
+
+/// A close: the attempts held of a resource closed go with no answer, as
+/// its close drops its asks, and none reaches its reopen; on `#sessions`'
+/// thread the entries kept for a lapse go too, never applied in this life,
+/// so its reopen's restored lapse waits behind a form 2 of its own.
+#[test]
+fn a_close_drops_its_held_attempts_and_its_kept_entries() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    let p = part(0);
+    let t = &mut w.ts[3];
+    t.form(&Hand::Coming { resource: SESSIONS_NO, sessions: &list });
+    t.send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(t.said(), [], "held");
+    t.reopen(ORDERS_NO, 0, ORDERS);
+    t.form(&Hand::Lapses { lapsed: &[0], waiting: &list });
+    t.gain(ORDERS, 0);
+    t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
+    assert_eq!(t.proposed(ORDERS, 0), 0, "nothing of the first open reaches the reopen");
+    assert_eq!(t.said(), []);
+    t.done();
+    // `#sessions`' thread closes with the lapse's entry kept, and opens
+    // again: its restored entries hand form 2 again.
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    assert!(w.ts[1].handed().iter().any(|h| h.1[0] == 2), "form 2: the entry kept");
+    w.ts[1].reopen(SESSIONS_NO, 0, SESSIONS);
+    w.ts[1].gain(SESSIONS, 0);
+    let coming: Vec<_> = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 2).collect();
+    assert_eq!(coming.len(), 1, "a form 2 of its own: {coming:?}");
+    let form_2 = bytes(&Hand::Coming { resource: SESSIONS_NO + 10, sessions: &list });
+    assert_eq!(coming[0].1, form_2, "the reopen's number and the restored lapse's session");
+    w.ts[1].done();
+}
+
+/// HT1's review fixes, pick 4: forms 2, 3 and 7 carry the `#sessions`
+/// open's number. `#sessions` closes with its lapse's entry kept, its
+/// form 3 and form 7 (0) still on their way, and opens again: its restored
+/// entry is kept behind a form 2 of the reopen's number, which `ORDERS`'
+/// thread keeps with the session it holds. The old open's form 3 applies
+/// nothing on the reopen, a form 3 of the reopen naming other sessions
+/// applies nothing, and the old open's form 7 lets no hold of the reopen
+/// go; the reopen's own form 3 applies, and its form 7 releases. Red on
+/// HT1's code, whose stale form 3 applied the reopen's kept entry and
+/// whose stale form 7 let its hold go.
+#[test]
+fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    let mut list = Vec::new();
+    put_sessions(&mut list, &[s]);
+    lapse_proposed(&mut w, s);
+    w.ts[1].commit(SESSIONS, 0);
+    let old = w.carry();
+    assert_eq!(old[0], bytes(&Hand::Held { resource: SESSIONS_NO, sessions: &list }));
+    // The reopen, numbered `SESSIONS_NO` + 10: form 2 again, carried.
+    w.ts[1].reopen(SESSIONS_NO, 0, SESSIONS);
+    w.ts[1].gain(SESSIONS, 0);
+    let now = w.carry();
+    let reopen = SESSIONS_NO + 10;
+    assert!(now.contains(&bytes(&Hand::Held { resource: reopen, sessions: &list })), "{now:?}");
+    let p = part(0);
+    w.ts[3].send(LINK, &write(1, ORDERS, &[&p, "r"], s, 1));
+    assert_eq!(w.ts[3].said(), [], "held");
+    // The old open's form 3, and the reopen's naming other sessions.
+    w.ts[1].hand(&old[0]);
+    let mut others = Vec::new();
+    put_sessions(&mut others, &[s + 1]);
+    w.ts[1].form(&Hand::Held { resource: reopen, sessions: &others });
+    let applied = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 7).count();
+    // The old open's form 7 (0), late.
+    w.ts[3].form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(
+        (applied, w.ts[3].said()),
+        (0, vec![]),
+        "a stale form 3 applied nothing and a stale form 7 let no hold go"
+    );
+    // The reopen's form 3: its form 7 (1) releases the hold.
+    w.ts[1].form(&Hand::Held { resource: reopen, sessions: &list });
+    let form_7 = bytes(&Hand::Applied { resource: reopen, sessions: &list, applied: true });
+    assert_eq!(w.ts[1].hands.iter().filter(|h| h.1 == form_7).count(), 1, "{:?}", w.ts[1].hands);
+    w.carry();
+    w.ts[3].commit(ORDERS, 0);
+    assert_eq!(w.ts[3].said(), [(LINK, 1, LAPSED)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// A root call of `ORDERS`, ask `ask`, with a check that passes: a call
+/// with no row key.
+fn root_call(ask: u64) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name: ORDERS, version: 1, incarnation: 0 }),
+        stream: 5,
+        number: 0,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 0,
+    };
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(&mut m, "m", &v);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// Call 1's buffer: one hand-in of group "none", the end of root call
+/// `ask` on `link`, its value 8.
+fn root_end(link: u32, ask: u64) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(8));
+    let mut b = Vec::new();
+    wire::hand::put_hand_in(&mut b, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    let len = u32::try_from(b.len()).unwrap().to_le_bytes();
+    [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
+}
+
+/// HT1's review fixes, pick 2, Node's half: under `group` a root call of a
+/// link that went down goes at the down, and its end, which the hub sends
+/// to the front once it has let the link's calls go, is dropped with
+/// nothing done, on the front and on the home thread alike. An end on a
+/// link still up is answered as before.
+#[test]
+fn a_root_call_s_end_after_its_link_went_down_is_dropped() {
+    let (mut a, _) = two();
+    a.gain(ORDERS, 0);
+    a.client(LINK);
+    a.send(LINK, &root_call(1));
+    assert_eq!(a.said(), [], "taken: no answer until its end");
+    a.step(NodeIn::LinkDown { link: LINK });
+    a.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK, 1))));
+    assert_eq!(a.out.line, 1, "the entry is taken");
+    assert!(a.out.frames.is_empty(), "and dropped: no answer, no fault");
+    let mut f = T::new(0);
+    f.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK, 1))));
+    assert!(f.out.frames.is_empty(), "the front drops it too");
+    // A link up: the end is answered at once.
+    a.client(LINK + 1);
+    a.send(LINK + 1, &root_call(1));
+    a.step(NodeIn::Line(LineCall::HandIn(&root_end(LINK + 1, 1))));
+    assert_eq!(a.said(), [(LINK + 1, 1, DONE)]);
+    a.done();
+    f.done();
+}
+
+/// HT1's review fixes, pick 1: a `#sessions` copy that keeps its lapse's
+/// entry K, with K + 1 appended after it, then loses its lead and gains
+/// it again before form 3, folds the kept entry ahead of Raft's tail,
+/// whose applied index counts K as given: its log end is built through
+/// every entry its log holds. At form 3 the kept entries apply in order,
+/// form 7 goes out, and the copy goes on leading. Red on HT1's code,
+/// whose gain's tail started at K + 1 and failed its log end's check.
+#[test]
+fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
+    let mut w = lapse_world();
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    let k = w.ts[1].first_pending(SESSIONS, 0);
+    // A second write, K + 1, appended behind the lapse's remove.
+    let other = session(0, s + 1);
+    w.ts[1].send(LINK, &write(1, SESSIONS, &[&lease(other)], other, 1));
+    assert_eq!(w.ts[1].proposed(SESSIONS, 0), 2);
+    // K commits alone: kept unapplied, form 2 out.
+    w.ts[1].ack_to(SESSIONS, 0, k);
+    assert!(w.ts[1].hands.iter().any(|h| h.1[0] == 2), "form 2: entry {k} kept");
+    let held = w.carry();
+    assert_eq!(held.len(), 2, "the front's and `ORDERS`' acknowledgements");
+    // Unseated, then the lead again, before form 3.
+    let key = key_of(SESSIONS, 0);
+    w.ts[1].unseat(key);
+    assert_eq!(w.ts[1].said(), [(LINK, 1, 91)], "the second write's answer goes `unknown` at the loss");
+    w.ts[1].gain(SESSIONS, 0);
+    assert!(w.ts[1].view(key).leads);
+    // Form 3: K and every entry after it apply, form 7 goes out.
+    w.ts[1].hand(&held[0]);
+    let applied: Vec<_> = w.ts[1].handed().into_iter().filter(|h| h.1[0] == 7).collect();
+    assert_eq!(applied.len(), 1, "form 7, once");
+    // The copy goes on leading: a write is taken and committed.
+    let third = session(0, other + 1);
+    w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 2, DONE)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+/// Its twin at a drop: the copy keeps K, appends K + 1, and Raft drops
+/// the next batch (its bytes past the dial's uncommitted cap). The drop's
+/// tail starts past K, as the gain's does; the kept entry is folded ahead
+/// of it, the batch dropped is answered `no-leader`, and at form 3 K
+/// applies, then K + 1 commits and applies. Red on HT1's code.
+#[test]
+fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
+    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..inside::DIALS });
+    let s = session(0, 1);
+    lapse_proposed(&mut w, s);
+    let k = w.ts[1].first_pending(SESSIONS, 0);
+    w.ts[1].ack_to(SESSIONS, 0, k);
+    assert!(w.ts[1].hands.iter().any(|h| h.1[0] == 2), "form 2: entry {k} kept");
+    let held = w.carry();
+    // K + 1 appended; the next batch dropped while it waits.
+    let other = session(0, s + 1);
+    w.ts[1].send(LINK, &write(1, SESSIONS, &[&lease(other)], other, 1));
+    assert_eq!(w.ts[1].proposed(SESSIONS, 0), 1, "K + 1");
+    let third = session(0, other + 1);
+    w.ts[1].send(LINK, &write(2, SESSIONS, &[&lease(third)], third, 1));
+    assert_eq!(w.ts[1].said(), [(LINK, 2, NO_LEADER)], "the batch dropped");
+    // Form 3: K applies and form 7 goes out; then K + 1 commits.
+    w.ts[1].hand(&held[0]);
+    assert_eq!(w.ts[1].handed().iter().filter(|h| h.1[0] == 7).count(), 1, "form 7, once");
+    w.ts[1].commit(SESSIONS, 0);
+    assert_eq!(w.ts[1].said(), [(LINK, 1, DONE)]);
+    for t in &w.ts {
+        t.done();
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn client_sessions_5_off_at_the_two_phases_bites() {
+    bites("client-sessions.5", "forms_2_3_4_and_7_a_lapse_in_two_phases");
+}

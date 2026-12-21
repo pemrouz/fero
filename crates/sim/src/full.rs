@@ -871,6 +871,7 @@ impl FullWorld {
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
             consensus,
+            threads: kernel::Threads::One,
         };
         let mut node = Node::new(&opts);
         // What each step did in its order, for `after-lapse` (spec/SHELL.md
@@ -2372,6 +2373,9 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Sub { .. } => 19,
             LineCall::Fresh { .. } => 22,
         },
+        NodeIn::Hand(_) => 23,
+        NodeIn::Called { .. } => 24,
+        NodeIn::Part { .. } => 25,
     }
 }
 

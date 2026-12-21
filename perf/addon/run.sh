@@ -53,6 +53,14 @@
 # three loopback ports (47511), and ADDON_SHORT=1 makes a short check of the
 # runner, not a reading: 100,000 rows, 10 s at 5,000 a second, one run a
 # case. It needs `data` linked (node tools/data.mjs) and Node 22.18 or later.
+#
+# For a kernel thread a group (spec/SHELL.md 5.5, "The look at a thread a
+# group: what `perf/` reads, the picks"): ADDON_THREADS=one|group goes to
+# each server as FERO_PINS_THREADS, and each stop checks that every
+# `node-<E>-<k>` file in the servers' dirs names it (perf/pins/ran.sh), or
+# the run ends FAIL; with none given it says what the files name.
+# ADDON_BUILD names a folder `perf/pins/keep.sh` made: its addon runs in
+# place of the tree's, with the tree's TypeScript and `load`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -82,9 +90,26 @@ if [ ! -e node_modules/data ]; then
 fi
 cargo build -q --release -p io --bins
 bin=${CARGO_TARGET_DIR:-$root/target}/release
-# The test build, in a target of its own: the plain addon is never built over.
-CARGO_TARGET_DIR="$root/target/pins" cargo build -q --release -p node --features pins
-addon=$root/target/pins/release/libfero_node.so
+abuild=${ADDON_BUILD:-}
+if [ -n "$abuild" ]; then
+  if ! [ -f "$abuild/libfero_node.so" ] || ! [ -f "$abuild/build.txt" ]; then
+    echo "FAIL addon: ADDON_BUILD names no folder perf/pins/keep.sh made (libfero_node.so and build.txt)" && exit 2
+  fi
+  abuild=$(cd "$abuild" && pwd)
+  addon=$abuild/libfero_node.so
+  echo "build: kept, $(head -1 "$abuild/build.txt"); load and the TypeScript the tree's"
+else
+  # The test build, in a target of its own: the plain addon is never built over.
+  CARGO_TARGET_DIR="$root/target/pins" cargo build -q --release -p node --features pins
+  addon=$root/target/pins/release/libfero_node.so
+  echo "build: the tree's"
+fi
+kthreads=${ADDON_THREADS:-}
+case $kthreads in
+'') unset FERO_PINS_THREADS ;;
+one | group) export FERO_PINS_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
+*) echo "FAIL addon: ADDON_THREADS is one or group" && exit 2 ;;
+esac
 base=${ADDON_DIR:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
 work=$(mktemp -d "$base/addon.XXXXXX")
@@ -169,6 +194,7 @@ start() {
 
 # Stops the three by closing their inputs; reads each `stopped` line and
 # each report's. Sets `clean` to yes or to why not.
+said_ran=
 stop() {
   exec 3>&- 4>&- 5>&-
   # shellcheck disable=SC2154
@@ -187,6 +213,17 @@ stop() {
     [ "$4" = 0 ] || clean="server $i blocked $4 times"
     [ "$8" = 0 ] || clean="server $i's tape lost $8 bytes"
   done
+  # What the servers ran, said at the first stop; a server that ran
+  # anything but the setting asked ends the run at any stop.
+  if sh "$root/perf/pins/ran.sh" "${kthreads:--}" "$work/s0" "$work/s1" "$work/s2" >"$work/ran"; then
+    if [ -z "$said_ran" ]; then
+      cat "$work/ran"
+      said_ran=yes
+    fi
+  else
+    cat "$work/ran"
+    exit 1
+  fi
 }
 
 # A fresh run's first life: new dirs, the fill, the stop.

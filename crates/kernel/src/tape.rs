@@ -120,6 +120,24 @@ impl Tape {
         }
     }
 
+    /// Puts a frame received in part on `link` on the tape (kind 25, since
+    /// the shell's step HT1): the places of the messages this thread takes,
+    /// then the frame whole.
+    pub(crate) fn part(&mut self, link: u32, list: &[u8], bytes: &[u8]) {
+        if !self.on {
+            return;
+        }
+        self.whole = None;
+        // `input-recorder.2`, kind 25's site: the list beside the frame
+        // whole. Off, the frame goes on as a whole frame's off form does,
+        // with no list, so a replay takes every message of it.
+        if rule!("input-recorder.2", true, off = false) {
+            put_event(&mut self.buf, &Event::Part { link, list, frame: bytes });
+        } else {
+            self.frame(link, bytes);
+        }
+    }
+
     /// R12's pointer form (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As
     /// built at H4c"): the frame `bytes` on member link `link`, put on whole
     /// at this step's start, goes in its pointer form in its place when the

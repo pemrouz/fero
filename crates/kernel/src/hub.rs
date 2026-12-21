@@ -1,0 +1,560 @@
+//! The line's hub, its pure part (spec/SHELL.md 2.15, as built at HT1).
+//!
+//! Under `group` each group of a process has a kernel thread of its own,
+//! and thread 0, the front's, holds none. Whatever spans threads crosses
+//! as an effect of one thread's step and an input of another's; the hub,
+//! on the main thread's side of the line, is no kernel thread. This is
+//! the part of it that holds no I/O, so the world runs it too:
+//!
+//! - [`merge`]: the woken threads' gathered items laid out in pick 16's
+//!   order, kind by kind, a kind's parts by the giving thread's resource
+//!   number and group (the front first), each part's items in its own
+//!   order, and each kind 7 and 8 entry's start carried along;
+//! - [`take`]: Node's take and its part, moved out whole, over any such
+//!   list: under `one` Node runs it over its own gathered list;
+//! - [`Router`]: for each message of a frame, its thread, every thread or
+//!   the front, from the routing table and each link's sub numbers, and
+//!   whether a `SUB` reuses a number live at another thread (form 9 owed
+//!   first);
+//! - [`Router::split_hand_in`] and [`split_read`]: call 1's entries, and
+//!   call 6's form 1 keys and form 2 numbers, by group;
+//! - [`tag`]: a forward's ask number, its thread times 2^40 plus its count
+//!   on its link from 1.
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use wire::ask::{ask as read_ask, AskKind, Item};
+use wire::frame::{ANSWER, ASK, END, PING, SUB};
+use wire::num::{ix, ix64, len64, put_varint};
+use wire::{Keys, Reader};
+
+/// The front thread's number: thread 0, which holds no group.
+pub const FRONT: u64 = 0;
+
+/// Where a forward's ask number keeps its thread: bits 40 up.
+pub const THREAD_SHIFT: u32 = 40;
+
+/// The item kinds as SHAPES 10.3 numbers them, as the take reads them.
+const NOTICES: u8 = 7;
+const AGAIN: u8 = 8;
+const CALL: u8 = 2;
+const MORE: u8 = 13;
+/// An item's head (its kind and its body's length) and a group (its
+/// resource id and number).
+const HEAD: u64 = 5;
+const GROUP: u64 = 18;
+
+/// Where a slot's group splits (server/DESIGN.md 2.4) and the mask a slot
+/// is read with.
+const SPLIT: u16 = 2048;
+const MASK: u16 = 4095;
+
+/// Verb 0 of call 1: a hand-in (SHAPES 10.1).
+const HAND_IN: u8 = 0;
+
+/// Pick 16's order (server/DESIGN.md 2.5, as amended at S7a): an item
+/// kind's place in a take.
+///
+/// # Panics
+/// A kind a gather never gives: the giver's fault.
+#[must_use]
+pub fn rank(kind: u8) -> u8 {
+    match kind {
+        3 => 0,
+        7 | 8 => 1,
+        9 => 2,
+        12 => 3,
+        1 | 11 => 4,
+        10 => 5,
+        2 => 6,
+        k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
+    }
+}
+
+/// A forward's ask number under `group` (SHAPES 7.5 field 1, on member
+/// links): its thread times 2^40, plus `n`, its count on that link from 1.
+///
+/// # Panics
+/// A count of 0 or past 2^40, or a thread past 2^24: the caller's fault.
+#[must_use]
+pub fn tag(thread: u64, n: u64) -> u64 {
+    assert!(n > 0 && n < 1 << THREAD_SHIFT, "kernel: a forward's count of {n} is from 1 and under 2^40");
+    assert!(thread < 1 << 24, "kernel: thread {thread} is past 2^24");
+    (thread << THREAD_SHIFT) | n
+}
+
+/// The thread a forward's ask number names.
+#[must_use]
+pub fn tagged(ask: u64) -> u64 {
+    ask >> THREAD_SHIFT
+}
+
+/// A gathered list: the items not yet handed to the main thread, where
+/// each kind 7 and 8 entry starts in them, and how many bytes went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct List {
+    /// The items, back to back (SHAPES 10.3).
+    pub items: Vec<u8>,
+    /// Where each entry of a kind 7 or kind 8 item starts in `items`, in
+    /// rising order, so a take whose first item is one of them and does
+    /// not fit can give it in parts (spec/SHELL.md 2.8).
+    pub cuts: Vec<u64>,
+    /// How many of `items`' bytes the takes handed.
+    pub handed: u64,
+}
+
+impl List {
+    /// Whether every item went: the next take gathers.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.handed >= len64(&self.items)
+    }
+
+    /// Empties the list and keeps its room.
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.cuts.clear();
+        self.handed = 0;
+    }
+
+    /// The body length of the item at `at`.
+    fn item_len(&self, at: u64) -> u64 {
+        body_len(&self.items, at)
+    }
+}
+
+/// The body length of the item at `at` of `items`.
+fn body_len(items: &[u8], at: u64) -> u64 {
+    let k = ix64(at);
+    u64::from(u32::from_le_bytes([items[k + 1], items[k + 2], items[k + 3], items[k + 4]]))
+}
+
+/// One thread's gather, as its step handed it out.
+#[derive(Clone, Copy, Debug)]
+pub struct Gathered<'a> {
+    /// The giving thread.
+    pub thread: u64,
+    /// The resource number and group it holds; `None` for the front.
+    pub from: Option<(u64, u16)>,
+    /// Its items, in its own pick 16 order.
+    pub items: &'a [u8],
+    /// Where each of its kind 7 and 8 entries starts in `items`.
+    pub cuts: &'a [u64],
+}
+
+/// Each root call a merge laid out as kind 2 (a call with no row key), by
+/// its link and ask number: the thread that brought it up, where its end,
+/// a hand-in of group "none", goes, and its resource's number. A path
+/// call is not kept: its end names its group (HT1's review fixes, pick
+/// 2).
+pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
+
+/// Lays the parts out into `list`, which it empties first: every kind 3,
+/// then kinds 7 and 8, then 9, 12, 1 and 11, 10, and 2; within a kind by
+/// the giving thread's resource number and group, the front first, each
+/// part's items in its own order. It reads only each item's head, but a
+/// kind 2 item's `ASK`, whose link and ask number it keeps in `calls` when
+/// it is a root call's.
+///
+/// # Panics
+/// A part whose items do not walk by their heads: the giver's fault.
+pub fn merge(parts: &mut [Gathered<'_>], list: &mut List, calls: &mut Calls) {
+    list.clear();
+    let mut keys = Keys::new();
+    parts.sort_by_key(|p| p.from);
+    for r in 0..7 {
+        for p in parts.iter() {
+            let mut at = 0;
+            while at < len64(p.items) {
+                let end = at + HEAD + body_len(p.items, at);
+                assert!(end <= len64(p.items), "kernel: a gathered item runs past its part");
+                let kind = p.items[ix64(at)];
+                if rank(kind) == r {
+                    let base = len64(&list.items);
+                    list.items.extend_from_slice(&p.items[ix64(at)..ix64(end)]);
+                    let lo = p.cuts.partition_point(|&c| c < at);
+                    let hi = p.cuts.partition_point(|&c| c < end);
+                    list.cuts.extend(p.cuts[lo..hi].iter().map(|&c| c - at + base));
+                    if kind == CALL {
+                        if let Some(call) = root_call(&p.items[ix64(at + HEAD)..ix64(end)], &mut keys) {
+                            calls.insert(call, (p.thread, p.from.map_or(0, |f| f.0)));
+                        }
+                    }
+                }
+                at = end;
+            }
+        }
+    }
+}
+
+/// A kind 2 item's link and ask number, when it is a root call's: its
+/// `u32` link, then the whole `ASK` message (its verb, flags and length,
+/// then its body), read strictly, a call with no row key.
+///
+/// # Panics
+/// An item that does not hold a link and a whole `ASK` that reads: the
+/// giver's fault.
+fn root_call(body: &[u8], keys: &mut Keys) -> Option<(u32, u64)> {
+    let bad = "kernel: a kind 2 item holds a link and a whole ASK that reads (SHAPES 10.3)";
+    let mut r = Reader::new(body);
+    let link = r.u32().expect(bad);
+    let (_, flags, len) = (r.u8().expect(bad), r.u8().expect(bad), r.u32().expect(bad));
+    let a = read_ask(flags, r.take(u64::from(len)).expect(bad), keys).expect(bad);
+    (a.kind == AskKind::Call && a.rows.left() == 0).then_some((link, a.ask))
+}
+
+/// Call 2, a take, from `list` into `buf` (SHAPES 10.3, as picked at H4c):
+/// whole items, in order, each while kind 13's five bytes still fit after
+/// it, or while it fits at all when it is the last item there is; then
+/// kind 13 when items remain. So kind 13 never comes alone. A first item
+/// that does not fit so, a resource's notices, is given in parts
+/// ([`take_part`]). The bytes it filled; with the list empty, none.
+pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
+    let (start, end) = (list.handed, len64(&list.items));
+    let room = len64(buf);
+    let mut at = start;
+    while at < end {
+        let next = at + HEAD + list.item_len(at);
+        let need = if next == end { next - start } else { next - start + 5 };
+        if need > room {
+            break;
+        }
+        at = next;
+    }
+    if at == start && start < end {
+        return take_part(list, buf);
+    }
+    let n = ix64(at - start);
+    buf[..n].copy_from_slice(&list.items[ix64(start)..ix64(at)]);
+    list.handed = at;
+    if at == end {
+        return at - start;
+    }
+    buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+    at - start + 5
+}
+
+/// A take whose first item does not fit with kind 13's 5 bytes after it,
+/// unless it is the last there is (spec/SHELL.md 2.8, "A resource's
+/// notices told in parts"). A kind 7 or kind 8 item gives its first part:
+/// an item of its kind and group with the most of its entries, whole and
+/// in order, that fit with kind 13 after them; then kind 13. The rest
+/// stays the next item: its head and group are written just before its
+/// first entry, over bytes already handed.
+///
+/// # Panics
+/// The caller's fault, as at H4c: a first item of another kind, or one
+/// whose first entry does not fit with its head, its group and kind 13
+/// after it.
+fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
+    let start = list.handed;
+    let kind = list.items[ix64(start)];
+    let stop = start + HEAD + list.item_len(start);
+    let room = len64(buf);
+    // The entries after the first: where a part may end.
+    let lo = list.cuts.partition_point(|&e| e <= start + HEAD + GROUP);
+    let hi = list.cuts.partition_point(|&e| e < stop);
+    let cut = (kind == NOTICES || kind == AGAIN)
+        .then(|| list.cuts[lo..hi].iter().rev().find(|&&e| e - start + 5 <= room).copied())
+        .flatten();
+    let Some(e) = cut else {
+        panic!(
+            "kernel: a take of {room} bytes cannot hold the next item, {} bytes long, of kind {kind}, with kind 13's \
+             5 bytes after it unless it is the last, nor, for a resource's notices, its first entry: the caller's \
+             fault (server/DESIGN.md 2.5; SHAPES 10.3; spec/SHELL.md 2.8)",
+            stop - start
+        );
+    };
+    let (s, n) = (ix64(start), ix64(e - start));
+    buf[..n].copy_from_slice(&list.items[s..ix64(e)]);
+    let body = u32::try_from(e - start - HEAD).expect("kernel: a part is shorter than its item");
+    buf[1..5].copy_from_slice(&body.to_le_bytes());
+    buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+    // The rest: its group, then its head, just before its first entry.
+    let h = ix64(e - HEAD - GROUP);
+    list.items.copy_within(s + ix64(HEAD)..s + ix64(HEAD + GROUP), h + ix64(HEAD));
+    let rest = u32::try_from(stop - e + GROUP).expect("kernel: the rest is shorter than its item");
+    list.items[h] = kind;
+    list.items[h + 1..h + 5].copy_from_slice(&rest.to_le_bytes());
+    list.handed = e - HEAD - GROUP;
+    e - start + 5
+}
+
+/// Where a message goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Routed {
+    /// To one thread: the front's is [`FRONT`].
+    To(u64),
+    /// To every thread.
+    Every,
+    /// A `SUB` whose number is live on its link at thread `held`: form 9
+    /// goes to `held` first, and the `SUB` to thread `to` once `held`'s
+    /// answer has come back.
+    Again {
+        /// The thread that holds the old sub.
+        held: u64,
+        /// The thread the new `SUB` goes to.
+        to: u64,
+    },
+}
+
+/// One open resource in the routing table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Open {
+    id: [u8; 16],
+    name: String,
+    threads: [u64; 2],
+}
+
+/// The routing table and each link's sub numbers (spec/SHELL.md 2.15 item
+/// 3, "Routing, on the link threads"). The line's hub writes the table at
+/// each open and close.
+#[derive(Debug, Default)]
+pub struct Router {
+    open: BTreeMap<u64, Open>,
+    ids: BTreeMap<[u8; 16], u64>,
+    names: BTreeMap<String, u64>,
+    /// Each live sub by its link and number: the thread that holds it.
+    subs: BTreeMap<(u32, u64), u64>,
+    /// The member links up ([`Router::up`]).
+    members: BTreeSet<u32>,
+    /// Each thread the table names, with the count of groups it holds.
+    held: BTreeMap<u64, u32>,
+    /// Each root call a take handed up, by its link and ask number: the
+    /// thread that brought it and its resource ([`merge`]).
+    pub calls: Calls,
+    keys: Keys,
+}
+
+impl Router {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Router {
+        Router::default()
+    }
+
+    /// Resource `number` opens as `name`, its id `id`, group 0 on thread
+    /// `threads[0]` and group 1 on `threads[1]`.
+    ///
+    /// # Panics
+    /// A number, name or id open already: the caller's fault.
+    pub fn open(&mut self, number: u64, id: [u8; 16], name: &str, threads: [u64; 2]) {
+        assert!(threads[0] != threads[1], "kernel: a resource's two groups are on two threads");
+        assert!(
+            !self.open.contains_key(&number) && !self.ids.contains_key(&id) && !self.names.contains_key(name),
+            "kernel: resource {number} opens twice in the table"
+        );
+        self.ids.insert(id, number);
+        self.names.insert(String::from(name), number);
+        self.open.insert(number, Open { id, name: String::from(name), threads });
+        for t in threads {
+            *self.held.entry(t).or_default() += 1;
+        }
+    }
+
+    /// Resource `number` closes: out of the table first, with its root
+    /// calls.
+    pub fn close(&mut self, number: u64) {
+        if let Some(o) = self.open.remove(&number) {
+            self.ids.remove(&o.id);
+            self.names.remove(&o.name);
+            for t in o.threads {
+                if let Some(n) = self.held.get_mut(&t) {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.held.remove(&t);
+                    }
+                }
+            }
+        }
+        self.calls.retain(|_, c| c.1 != number);
+    }
+
+    /// The threads of resource `number`'s groups, when it is open.
+    #[must_use]
+    pub fn threads(&self, number: u64) -> Option<[u64; 2]> {
+        self.open.get(&number).map(|o| o.threads)
+    }
+
+    /// Link `link` came up, a member's when `member` (its `HELLO`'s role).
+    pub fn up(&mut self, link: u32, member: bool) {
+        if member {
+            self.members.insert(link);
+        }
+    }
+
+    /// A link went down: its subs and its root calls go, and it is a
+    /// member's no more.
+    pub fn down(&mut self, link: u32) {
+        self.subs.retain(|&(l, _), _| l != link);
+        self.calls.retain(|&(l, _), _| l != link);
+        self.members.remove(&link);
+    }
+
+    /// The thread of group `group` of the resource `id` names.
+    fn by_id(&self, id: &[u8; 16], group: u16) -> Option<u64> {
+        let number = self.ids.get(id)?;
+        self.open[number].threads.get(ix(u32::from(group))).copied()
+    }
+
+    /// Where one message of a frame on `link` goes: its verb, flags and
+    /// legal body, as the link thread's parts give them.
+    pub fn route(&mut self, link: u32, verb: u8, flags: u8, body: &[u8]) -> Routed {
+        match verb {
+            PING => Routed::Every,
+            ASK => Routed::To(self.ask(flags, body)),
+            // A member's answer to a relayed ask: by the thread its ask
+            // number carries, when the link is a member's and the table
+            // names that thread; any other goes to the front.
+            ANSWER => {
+                let t = Reader::new(body).varint().map_or(FRONT, tagged);
+                Routed::To(if self.members.contains(&link) && self.held.contains_key(&t) { t } else { FRONT })
+            }
+            SUB => {
+                let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
+                let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
+                match self.subs.insert((link, s.sub), to) {
+                    Some(held) if held != to => Routed::Again { held, to },
+                    _ => Routed::To(to),
+                }
+            }
+            END => {
+                let sub = Reader::new(body).varint().ok();
+                Routed::To(sub.and_then(|s| self.subs.remove(&(link, s))).unwrap_or(FRONT))
+            }
+            v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
+            _ => Routed::To(FRONT),
+        }
+    }
+
+    /// A Raft verb: by the group its field 1 names, the first 18 bytes.
+    fn verb(&self, body: &[u8]) -> u64 {
+        let mut r = Reader::new(body);
+        let (Ok(id), Ok(group)) = (r.take16(), r.u16()) else { return FRONT };
+        self.by_id(&id, group).unwrap_or(FRONT)
+    }
+
+    /// An `ASK`: by its check's name or field 3's id, then its slot's
+    /// group, as Node's route reads it (`route.rs`, steps 1 to 4). A hint,
+    /// a root call and an ask whose item does not read go to the home
+    /// thread; one that names no open resource, or does not read, to the
+    /// front, which answers it as Node does.
+    fn ask(&mut self, flags: u8, body: &[u8]) -> u64 {
+        let Ok(a) = read_ask(flags, body, &mut self.keys) else { return FRONT };
+        let number = match a.check {
+            Some(c) => self.names.get(c.name),
+            None => self.ids.get(&a.resource),
+        };
+        let Some(o) = number.and_then(|n| self.open.get(n)) else { return FRONT };
+        let home = o.threads[0];
+        let slot = match (a.kind, a.parts()) {
+            (AskKind::Hint, _) => return home,
+            (AskKind::Call, _) => match a.rows.slot(MASK) {
+                Some(slot) => slot,
+                None => return home,
+            },
+            (_, Some(p)) => match &p.item {
+                Item::Write(w) => w.change.slot(MASK),
+                Item::Mark(slot) => *slot,
+            },
+            (_, None) => return home,
+        };
+        o.threads[ix(u32::from(slot >= SPLIT))]
+    }
+
+    /// Call 1's buffer split by entry (spec/SHELL.md 2.15 item 3, "1, hand
+    /// in"): a hand-in by the group it names, one of group "none" (a root
+    /// call's end) to the thread whose kind 2 brought that call up, an own
+    /// ask by its slot as a link's ask; one that names no open resource to
+    /// the front. Each thread's entries, in the buffer's order and its
+    /// shape.
+    ///
+    /// # Panics
+    /// A buffer that does not walk by its entries' heads: the caller's
+    /// fault.
+    pub fn split_hand_in(&mut self, buf: &[u8]) -> BTreeMap<u64, Vec<u8>> {
+        let bad = "kernel: a hand-in that does not read as entries, each a local link, then a message, is the \
+                   caller's fault (SHAPES 10.1 call 1)";
+        let mut out: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        let mut rd = Reader::new(buf);
+        while !rd.is_done() {
+            let from = rd;
+            let _link = rd.u32().expect(bad);
+            let verb = rd.u8().expect(bad);
+            let flags = rd.u8().expect(bad);
+            let len = rd.u32().expect(bad);
+            let body = rd.take(u64::from(len)).expect(bad);
+            let to = if verb == HAND_IN { self.hand(body) } else { self.ask(flags, body) };
+            out.entry(to).or_default().extend_from_slice(rd.since(from));
+        }
+        out
+    }
+
+    /// A hand-in's thread: by the group its first 18 bytes name, or, for
+    /// group "none", by the call its head names.
+    fn hand(&mut self, body: &[u8]) -> u64 {
+        let mut r = Reader::new(body);
+        let (Ok(id), Ok(group)) = (r.take16(), r.u16()) else { return FRONT };
+        if id != [0; 16] || group != 0 {
+            return self.by_id(&id, group).unwrap_or(FRONT);
+        }
+        let Ok(h) = wire::hand::read(body, &mut self.keys) else { return FRONT };
+        let head = h.head();
+        self.calls.remove(&(head.link, head.ask)).map_or(FRONT, |c| c.0)
+    }
+}
+
+/// Call 6's form 1 or form 2 split by group: each group's operands, and
+/// each entry's group in the caller's order, by which the answers go back
+/// in that order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SplitRead {
+    /// Each group's operands, in the form's own shape.
+    pub groups: [Vec<u8>; 2],
+    /// Each entry's group, in the caller's order.
+    pub order: Vec<u8>,
+}
+
+/// Call 6's form 1 keys by each key's slot, and form 2 numbers by each
+/// number's lowest bit, its group (spec/SHELL.md 2.15 item 2). None for
+/// another form.
+///
+/// # Panics
+/// Operands that do not read: the caller's fault.
+#[must_use]
+pub fn split_read(form: u8, operands: &[u8]) -> Option<SplitRead> {
+    let bad = "kernel: a read's operands that do not read are the caller's fault";
+    let mut rd = Reader::new(operands);
+    let mut entries: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+    let mut order = Vec::new();
+    match form {
+        1 => {
+            for _ in 0..rd.varint().expect(bad) {
+                let key = rd.steps().expect(bad);
+                let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
+                let g = u8::from(slot >= SPLIT);
+                entries[ix(u32::from(g))].extend_from_slice(key.bytes());
+                order.push(g);
+            }
+        }
+        2 => {
+            for _ in 0..rd.varint().expect(bad) {
+                let n = rd.varint().expect(bad);
+                let g = u8::try_from(n & 1).expect("one bit");
+                put_varint(&mut entries[ix(u32::from(g))], n);
+                order.push(g);
+            }
+        }
+        _ => return None,
+    }
+    assert!(rd.is_done(), "{bad}");
+    let count = |g: u8| len64(&order.iter().filter(|&&o| o == g).collect::<Vec<_>>());
+    let mut groups: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+    for (g, e) in (0u8..).zip(entries) {
+        put_varint(&mut groups[ix(u32::from(g))], count(g));
+        groups[ix(u32::from(g))].extend_from_slice(&e);
+    }
+    Some(SplitRead { groups, order })
+}

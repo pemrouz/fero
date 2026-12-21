@@ -1,0 +1,390 @@
+//! Node's side of a kernel thread a group (spec/SHELL.md 2.15, as built at
+//! HT1): the hand-offs a thread makes and steps, tape kind 23.
+//!
+//! Under `Threads::Group` a Node holds one group of each resource it holds,
+//! or none (the front thread). Whatever spans a resource's two groups, or
+//! every thread, crosses as a hand-off: an effect of the sender's step
+//! (`NodeOut::hands`) and an input of the receiver's, on its tape before
+//! its step. So each thread's tape alone replays its Node. Under
+//! `Threads::One` no hand-off is made and none is taken.
+//!
+//! The forms (SHAPES 10.4, kind 23), as this file steps them:
+//! 1. a group's leader known, kept beside the resource for field 12;
+//! 2. a lapse coming: each attempt of those sessions that reaches this
+//!    thread's judge is held, unjudged, and `io` is told (form 3);
+//! 3. a lapse held everywhere: the `#sessions` thread applies the entry it
+//!    kept, and every entry after it, and hands form 7; a form 3 of
+//!    another open, or of other sessions, is dropped;
+//! 4. a thread's lapses at its open: the lapsed sessions are fed, and the
+//!    waiting ones held as form 2 holds them;
+//! 5. group 1's half of an open, which the home thread's kind 10 waits on;
+//! 6. group 1's half of a fresh point, which the home thread's kind 12
+//!    waits on;
+//! 7. a lapse applied (1) or never applied in this life (0): the sessions
+//!    are fed (1), and every attempt held is stepped again as it came;
+//!    a session held by a form 2 of another open stays held;
+//! 8. kind 10 gone: group 1's thread may hand up its calls of that open;
+//! 9. a sub dropped: `flow` ends it with no `END`, and `io` is told;
+//! 10. a group's open or close; 11. a fresh point asked; 12. a gather.
+//!
+//! A form that names an open this thread does not hold, by its number, is
+//! dropped with nothing else done, so nothing of an earlier open reaches a
+//! reopen (`open.2`). Forms 2, 3 and 7 name the `#sessions` open, which
+//! only one thread holds: the others keep its number with each session
+//! they hold (HT1's review fixes, pick 4).
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::batch::Checked;
+use wire::tape::{put_hand, sessions, Hand};
+
+use crate::input::Entry;
+use crate::node::{Fact, HandTo, Node, NodeOut};
+use crate::route::LAYOUT;
+
+/// Puts hand-off `h`, for `to`, on `handing`.
+pub(crate) fn hand(handing: &mut Vec<(HandTo, Vec<u8>)>, to: HandTo, h: &Hand<'_>) {
+    let mut body = Vec::new();
+    put_hand(&mut body, h);
+    handing.push((to, body));
+}
+
+/// The lapse's two phases on one thread (spec/SHELL.md 2.15 item 3, "A
+/// session's lapse"; as built at HT1, pick 8).
+#[derive(Debug, Default)]
+pub(crate) struct Lapse {
+    /// The sessions whose lapse is coming (forms 2 and 4): their attempts
+    /// are held. Each with the number of the `#sessions` open whose form 2
+    /// holds it, or none, held by form 4.
+    pub(crate) waiting: BTreeMap<u64, Option<u64>>,
+    /// The attempts held, each its resource's number, its link, its flags
+    /// and its `ASK` body, copied out of its frame, in the order they came.
+    pub(crate) held: Vec<(u64, u32, u8, Vec<u8>)>,
+    /// The resources whose copy here stopped leading this step with
+    /// attempts held: those attempts go at the step's settle (the race "A
+    /// lost lead").
+    pub(crate) lost: Vec<u64>,
+    /// On a `#sessions` thread: the entries kept unapplied since the one
+    /// that lapses `coming`.
+    pub(crate) kept: Vec<Kept>,
+    /// The sessions the first kept entry lapses, as its form 2 names them.
+    pub(crate) coming: Vec<u64>,
+    /// Whether the kept entries are being applied now, at form 3.
+    pub(crate) applying: bool,
+}
+
+/// A gain's or a drop's tail with the entries `kept` for a lapse ahead of
+/// it (HT1's review fixes, pick 1). Raft counts a kept entry as applied,
+/// so its tail starts past them, while the group never applied them: its
+/// log end is built from its applied state through every entry its log
+/// holds. With none kept, the tail as Raft gave it.
+pub(crate) fn ahead<'a>(kept: &'a [Kept], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
+    if kept.is_empty() {
+        return tail;
+    }
+    let mut all: Vec<Entry<'a>> = kept.iter().map(|k| Entry { index: k.index, term: k.term, data: &k.data }).collect();
+    let last = all.last().map_or(0, |e| e.index);
+    assert!(
+        tail.first().is_none_or(|e| e.index == last + 1),
+        "kernel: Raft's tail starts at the entry after the last kept for a lapse"
+    );
+    all.extend(tail);
+    all
+}
+
+/// An entry of `#sessions` kept unapplied while its lapse waits: its
+/// group, index, term, bytes and the mark of its strict read.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    group: u16,
+    index: u64,
+    term: u64,
+    data: Vec<u8>,
+    mark: Option<Checked>,
+}
+
+impl Lapse {
+    /// Whether an attempt of `session` is held. `client-sessions.5`'s
+    /// marker covers the hold; off, none is.
+    pub(crate) fn holds(&self, session: u64) -> bool {
+        rule!("client-sessions.5", self.waiting.contains_key(&session), off = false)
+    }
+}
+
+impl Node {
+    /// One hand-off, stepped (tape kind 23).
+    pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
+        assert!(
+            self.thread.is_some(),
+            "kernel: a hand-off on a Node of `Threads::One` is the caller's fault (spec/SHELL.md 2.15)"
+        );
+        match *h {
+            Hand::Leader { resource, group, term, leader } => {
+                let Some(r) = self.resources.get_mut(&resource) else { return };
+                if r.id == group.resource && group.group < 2 && !r.holds(group.group) {
+                    let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
+                    r.other.leader = Some((term, leader));
+                }
+            }
+            Hand::Coming { resource, sessions: s } => {
+                self.lapse.waiting.extend(sessions(s).map(|session| (session, Some(resource))));
+                hand(&mut self.handing, HandTo::Io, &Hand::Held { resource, sessions: s });
+            }
+            Hand::Held { resource, sessions: s } => {
+                if self.sessions.resource == Some(resource) && sessions(s).eq(self.lapse.coming.iter().copied()) {
+                    self.apply_kept(out);
+                }
+            }
+            Hand::Lapses { lapsed, waiting } => {
+                for session in sessions(lapsed) {
+                    self.feed(session);
+                }
+                for session in sessions(waiting) {
+                    self.lapse.waiting.entry(session).or_insert(None);
+                }
+            }
+            Hand::Half { resource, leader, rows, .. } => {
+                let Some(r) = self.resources.get_mut(&resource) else { return };
+                if r.holds(0) && !r.holds(1) {
+                    let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
+                    r.other.half = Some((leader, rows));
+                }
+            }
+            Hand::FreshHalf { resource, point, ended } => {
+                if self.resources.get(&resource).is_some_and(|r| r.holds(0)) {
+                    self.halves.entry(point).or_insert((resource, [None; 2])).1[1] = Some(!ended);
+                    self.fresh_joined(resource, point);
+                }
+            }
+            Hand::Applied { resource, sessions: s, applied } => {
+                for session in sessions(s) {
+                    if applied {
+                        self.feed(session);
+                    }
+                    if self.lapse.waiting.get(&session).is_some_and(|n| n.is_none_or(|n| n == resource)) {
+                        self.lapse.waiting.remove(&session);
+                    }
+                }
+                self.release(out);
+            }
+            Hand::Gone { resource } => {
+                if let Some(r) = self.resources.get_mut(&resource) {
+                    r.opened = true;
+                }
+            }
+            Hand::Dropped { link, sub } => {
+                self.drop_sub(link, sub);
+                hand(&mut self.handing, HandTo::Io, h);
+            }
+            Hand::Open { resource, group, name, .. } => self.open_group(resource, group, name),
+            Hand::Close { resource } => {
+                if self.resources.contains_key(&resource) {
+                    self.close(resource);
+                }
+            }
+            Hand::Fresh { resource, point } => {
+                if self.resources.contains_key(&resource) {
+                    self.fresh_group(resource, point, out);
+                }
+            }
+            Hand::Gather => {
+                self.gather();
+                core::mem::swap(&mut out.items, &mut self.list.items);
+                core::mem::swap(&mut out.cuts, &mut self.list.cuts);
+                self.list.clear();
+            }
+        }
+    }
+
+    /// At each step's end under `Threads::Group`: form 1 for each group
+    /// whose term or leader known moved since its last form 1, form 5 once
+    /// group 1 is held and applied, with the rows applied then; then every
+    /// hand-off of the step goes out.
+    pub(crate) fn handed_off(&mut self, out: &mut NodeOut) {
+        if self.thread.is_none() {
+            return;
+        }
+        for (&number, r) in &mut self.resources {
+            let id = r.id;
+            let other = r.other.halved;
+            let mut half = None;
+            for h in r.groups.iter_mut().flatten() {
+                let group = h.g.opts().group;
+                let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
+                if h.told != Some(now) {
+                    h.told = Some(now);
+                    let leader = now.1.map_or(0, |l| u64::from(l) + 1);
+                    let to = HandTo::Group { resource: number, group: 1 - group };
+                    let g = wire::tape::Group { resource: id, group };
+                    hand(&mut self.handing, to, &Hand::Leader { resource: number, group: g, term: now.0, leader });
+                }
+                let applied = h.commit.is_some_and(|c| h.g.applied() >= c);
+                // Group 1's rows applied now, not as the last take left
+                // them: a boot makes form 5 before any take (HT1's review
+                // fixes, pick 5).
+                if group == 1 && !other && applied {
+                    let mut rows = 0u64;
+                    h.g.rows(&r.chunks, &mut |_, _, _| rows += 1);
+                    half = Some((h.leader.map_or(0, |l| u64::from(l) + 1), rows));
+                }
+            }
+            if let Some((leader, rows)) = half {
+                r.other.halved = true;
+                let run = &LAYOUT[1];
+                let h = Hand::Half { resource: number, first: run.first, len: run.len, group: 1, leader, rows };
+                hand(&mut self.handing, HandTo::Group { resource: number, group: 0 }, &h);
+            }
+        }
+        out.hands.append(&mut self.handing);
+    }
+
+    /// Before an entry of `#sessions` is applied under `Threads::Group`:
+    /// one that removes leases, and every entry after it, is kept
+    /// unapplied, and form 2 goes to every other thread but the resource's
+    /// other group's. Whether it was kept. `client-sessions.5`'s marker
+    /// covers the wait; off, nothing is kept.
+    pub(crate) fn keep_for_lapse(&mut self, number: u64, group: u16, entry: Entry<'_>, mark: Option<Checked>) -> bool {
+        if self.thread.is_none() || self.lapse.applying || !self.sessions.is(number) {
+            return false;
+        }
+        if !rule!("client-sessions.5", true, off = false) {
+            return false;
+        }
+        if self.lapse.kept.is_empty() {
+            let coming = self.lapses_in(number, entry.data);
+            if coming.is_empty() {
+                return false;
+            }
+            let mut s = Vec::new();
+            wire::tape::put_sessions(&mut s, &coming);
+            let to = HandTo::Others { resource: number, group };
+            hand(&mut self.handing, to, &Hand::Coming { resource: number, sessions: &s });
+            self.lapse.coming = coming;
+        }
+        let (index, term, data) = (entry.index, entry.term, entry.data.to_vec());
+        self.lapse.kept.push(Kept { group, index, term, data, mark });
+        true
+    }
+
+    /// The entries kept for a lapse of group `group` of the resource `id`
+    /// names, taken out while a gain's or a drop's tail is folded (HT1's
+    /// review fixes, pick 1); none on any other group, and none under
+    /// `Threads::One`.
+    pub(crate) fn kept_of(&mut self, id: &[u8; 16], group: u16) -> Vec<Kept> {
+        if self.lapse.kept.first().is_none_or(|k| k.group != group)
+            || !self.ids.get(id).is_some_and(|&n| self.sessions.is(n))
+        {
+            return Vec::new();
+        }
+        core::mem::take(&mut self.lapse.kept)
+    }
+
+    /// The kept entries put back, ahead of any kept meanwhile.
+    pub(crate) fn kept_back(&mut self, mut kept: Vec<Kept>) {
+        if kept.is_empty() {
+            return;
+        }
+        kept.append(&mut self.lapse.kept);
+        self.lapse.kept = kept;
+    }
+
+    /// Form 3, of this thread's open and the sessions its form 2 named:
+    /// the kept entries applied in order, form 7 (1) handed in the same
+    /// step. A later kept entry that removes leases waits again behind a
+    /// form 2 of its own.
+    fn apply_kept(&mut self, out: &mut NodeOut) {
+        let kept = core::mem::take(&mut self.lapse.kept);
+        let coming = core::mem::take(&mut self.lapse.coming);
+        let Some(number) = self.sessions.resource else { return };
+        let Some(id) = self.resources.get(&number).map(|r| r.id) else { return };
+        let mut rest = kept.into_iter();
+        let mut first = true;
+        for Kept { group, index, term, data, mark } in rest.by_ref() {
+            let entry = Entry { index, term, data: &data };
+            if !first && self.keep_for_lapse(number, group, entry, mark) {
+                break;
+            }
+            self.lapse.applying = true;
+            self.fact_marked(&id, group, &Fact::Apply { entry }, mark, out);
+            self.lapse.applying = false;
+            if first {
+                let mut s = Vec::new();
+                wire::tape::put_sessions(&mut s, &coming);
+                let to = HandTo::Others { resource: number, group };
+                hand(&mut self.handing, to, &Hand::Applied { resource: number, sessions: &s, applied: true });
+                first = false;
+            }
+        }
+        // Behind a lapse kept again, the entries after it stay kept.
+        if !self.lapse.kept.is_empty() {
+            self.lapse.kept.extend(rest);
+        }
+    }
+
+    /// The sessions entry `data` of `#sessions` lapses: each lease row it
+    /// removes whole (as `sessions_applied` reads them).
+    fn lapses_in(&mut self, number: u64, data: &[u8]) -> Vec<u64> {
+        if data.is_empty() {
+            return Vec::new();
+        }
+        self.sessions_removed(number, data)
+    }
+
+    /// Form 7: every attempt held is stepped again as it came, but those
+    /// of a session still waiting.
+    fn release(&mut self, out: &mut NodeOut) {
+        let held = core::mem::take(&mut self.lapse.held);
+        self.step_again(&held, out);
+    }
+
+    /// After a step's settle under `Threads::Group`: the attempts held of
+    /// each resource whose copy here stopped leading in it go as any ask
+    /// of a copy that does not lead, forwarded or answered as now; those
+    /// of the other resources stay held (spec/SHELL.md 2.15 item 3, "A
+    /// lost lead").
+    pub(crate) fn lost_lead(&mut self, out: &mut NodeOut) {
+        if self.lapse.lost.is_empty() {
+            return;
+        }
+        let lost = core::mem::take(&mut self.lapse.lost);
+        let (going, kept): (Vec<_>, Vec<_>) =
+            core::mem::take(&mut self.lapse.held).into_iter().partition(|h| lost.contains(&h.0));
+        self.lapse.held = kept;
+        self.step_again(&going, out);
+    }
+
+    /// A close under `Threads::Group`: the attempts held of resource
+    /// `number` go with no answer, as its close drops its asks; on its
+    /// `#sessions` thread the entries kept go too, never applied in this
+    /// life (spec/SHELL.md 2.15 item 3, "A close").
+    pub(crate) fn lapse_closed(&mut self, number: u64) {
+        self.lapse.held.retain(|h| h.0 != number);
+        self.lapse.lost.retain(|&n| n != number);
+        if self.sessions.is(number) {
+            self.lapse.kept.clear();
+            self.lapse.coming.clear();
+        }
+    }
+
+    /// Each attempt of `held` stepped again as it came: a copy that leads
+    /// holds again those of a session still waiting.
+    fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
+        let mut judge = Vec::new();
+        for (_, link, flags, body) in held {
+            let mut keys = core::mem::take(&mut self.keys);
+            let read = wire::ask::ask(*flags, body, &mut keys);
+            self.keys = keys;
+            let a = read.expect("kernel: an attempt held reads, as it did");
+            self.ask(*link, *flags, body, &a, &mut judge, out);
+        }
+        self.judge(&judge, out);
+    }
+
+    /// Form 9: sub `sub` on `link` ends in `flow` with no `END`, as a `SUB`
+    /// of a live number ends the old one.
+    fn drop_sub(&mut self, link: u32, sub: u64) {
+        self.end_remote(link, sub);
+    }
+}

@@ -145,6 +145,8 @@ mod fold;
 mod fresh;
 pub mod group;
 mod hand;
+mod handoff;
+pub mod hub;
 pub mod index;
 pub mod input;
 pub mod judge;
@@ -188,7 +190,7 @@ pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
-pub use node::{resource_id, LogRead, Node, NodeIn, NodeOpts, NodeOut};
+pub use node::{resource_id, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;

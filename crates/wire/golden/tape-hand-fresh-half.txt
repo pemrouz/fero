@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"fresh-half","resource":"3","point":"7","ended":true}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+06                       # SHAPES 10.4 body: form u8: 6, a group's half of a fresh point
+03                       # SHAPES 10.4 body: the resource number varint, 3
+07                       # SHAPES 10.4 body: the point's number varint, 7
+01                       # SHAPES 10.4 body: u8 1: ended first

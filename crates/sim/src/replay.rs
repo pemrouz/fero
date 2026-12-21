@@ -370,6 +370,7 @@ fn replay_life(
         session_ms: SESSION_MS,
         election_ms: ELECTION_MS,
         consensus,
+        threads: kernel::Threads::One,
     };
     replay_with(&Made { opts, every: o.every, plant: o.plant }, life, t, rows, at, view)
 }
@@ -456,6 +457,10 @@ fn replay_with(
             Event::Health { room: size } => NodeIn::Line(LineCall::Health(grown(&mut room, size))),
             Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
             Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
+            // Kinds 23 to 25, a thread a group's (spec/SHELL.md 2.15).
+            Event::Hand(h) => NodeIn::Hand(h),
+            Event::Called { call, input, threads } => NodeIn::Called { call, input, threads },
+            Event::Part { link, list, frame } => NodeIn::Part { link, list, bytes: frame },
             Event::LogFrom { link, sub, first, cut: c } => {
                 cut.clear();
                 cut.extend(tape::cut(c));

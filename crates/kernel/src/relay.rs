@@ -114,7 +114,12 @@ impl Node {
             return false;
         }
         let id = self.resources[&resource].id;
-        let n = self.relays.next.get(&to).copied().unwrap_or(0);
+        let c = self.relays.next.get(&to).copied().unwrap_or(0);
+        // Under `Threads::Group` a forward's ask number is its thread's tag
+        // of its count on the link from 1, so the leader's link thread
+        // routes the answer back by it (SHAPES 7.5 field 1; spec/SHELL.md
+        // 2.15, as built at HT1, pick 7). Under `one`, the count as before.
+        let n = self.thread.map_or(c, |t| crate::hub::tag(t, c + 1));
         self.msg.clear();
         let head = AskHead {
             ask: n,
@@ -143,7 +148,7 @@ impl Node {
         if !fits(&self.msg) {
             return false;
         }
-        self.relays.next.insert(to, n + 1);
+        self.relays.next.insert(to, c + 1);
         let msg = core::mem::take(&mut self.msg);
         self.send(to, &msg, out);
         self.msg = msg;
@@ -189,7 +194,8 @@ impl Node {
     /// N4's off form: forwards `e`'s copy again, to the leader known, or on
     /// `link` when none is known or its link is down.
     fn again(&mut self, link: u32, e: Relay, out: &mut NodeOut) {
-        let leader = self.resources[&e.resource].groups[wire::num::ix(u32::from(e.group))].leader;
+        let leader =
+            self.resources[&e.resource].groups[wire::num::ix(u32::from(e.group))].as_ref().and_then(|h| h.leader);
         let to = leader
             .filter(|&l| l != self.me)
             .and_then(|l| self.links.member(&self.cluster[wire::num::ix(l)].id))

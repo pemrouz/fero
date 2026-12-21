@@ -1001,6 +1001,7 @@ mod room {
                         session_ms: 1_500,
                         election_ms: 10,
                         consensus: Consensus::Inside(Dials { tick_ms: 1, ..Dials::default() }),
+                        threads: kernel::Threads::One,
                     };
                     nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));
                 }

@@ -650,6 +650,7 @@ impl Made {
             session_ms: self.session_ms,
             election_ms: self.election_ms,
             consensus: Consensus::Inside(self.raft),
+            threads: kernel::Threads::One,
         }
     }
 }

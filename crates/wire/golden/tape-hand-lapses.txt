@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"lapses","lapsed":"010700000000000000","waiting":"00"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0b                       # SHAPES 10.4 field 2 length: varint, 11 bytes of body
+04                       # SHAPES 10.4 body: form u8: 4, a thread's lapses
+01                       # SHAPES 10.4 body: the lapsed sessions: a varint count, 1
+07 00 00 00 00 00 00 00  # SHAPES 10.4 body: the lapsed sessions: a session u64, 7
+00                       # SHAPES 10.4 body: the sessions whose lapse waits: a varint count, 0

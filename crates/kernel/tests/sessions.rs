@@ -220,6 +220,7 @@ impl T {
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
             consensus: Consensus::Inside(inside::DIALS),
+            threads: kernel::Threads::One,
         };
         let mut t = T {
             node: Node::new(&o),

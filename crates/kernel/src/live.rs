@@ -165,7 +165,9 @@ impl Node {
     /// loaded if it is.
     pub(crate) fn flow_open(&mut self, number: u64) {
         let id = self.resources.get(&number).expect("kernel: a resource just opened is open").id;
-        for group in 0..2 {
+        let r = &self.resources[&number];
+        let held = [r.holds(0), r.holds(1)];
+        for group in (0..2).filter(|&g| held[ix(u32::from(g))]) {
             let opts = FlowOpts { resource: id, slots: SLOTS };
             self.flow.group(group_no(number, group), opts).expect("kernel: 4,096 slots are a power of two");
             self.load(number, group);
@@ -193,7 +195,7 @@ impl Node {
     /// life's first `Committed` named: its slots and each one's sequence.
     pub(crate) fn load(&mut self, number: u64, group: u16) {
         let Some(r) = self.resources.get_mut(&number) else { return };
-        let h = &mut r.groups[ix(u32::from(group))];
+        let Some(h) = r.groups[ix(u32::from(group))].as_mut() else { return };
         if h.loaded {
             return;
         }
@@ -249,6 +251,13 @@ impl Node {
             let e = wire::flow::end(body).expect(kept);
             self.flow.step(FlowIn::End { link: remote(link), sub: e.sub }, &mut self.ffx);
         }
+        self.flowed(None, false);
+    }
+
+    /// Form 9 (spec/SHELL.md 2.15): sub `sub` on `link` ends in `flow`
+    /// with no `END` sent, as a client's `END` ends it.
+    pub(crate) fn end_remote(&mut self, link: u32, sub: u64) {
+        self.flow.step(FlowIn::End { link: remote(link), sub }, &mut self.ffx);
         self.flowed(None, false);
     }
 
@@ -376,7 +385,7 @@ impl Node {
     /// `flow` keeps the partition's rows. A hold its sub number had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
-        let to = r.groups[ix(u32::from(group.group))].g.places();
+        let to = r.groups[ix(u32::from(group.group))].as_ref().expect(crate::node::HELD).g.places();
         self.holds.insert((link, sub), Hold { group, next: 0, to, saved: BTreeMap::new(), bytes: 0 });
         self.walk((link, sub));
     }
@@ -390,7 +399,7 @@ impl Node {
         let Node { holds, resources, flow, walked, .. } = self;
         let Some(h) = holds.get_mut(&at) else { return };
         let Some(r) = resources.get(&u64::from(h.group.res)) else { return };
-        let g = &r.groups[ix(u32::from(h.group.group))].g;
+        let g = &r.groups[ix(u32::from(h.group.group))].as_ref().expect(crate::node::HELD).g;
         let Some(mut p) = flow.picture(at.0, at.1) else {
             holds.remove(&at);
             return;
@@ -490,7 +499,7 @@ impl Node {
         };
         let Ok(b) = read else { return mark };
         let Some(r) = resources.get(&number) else { return mark };
-        let g = &r.groups[ix(u32::from(group))].g;
+        let g = &r.groups[ix(u32::from(group))].as_ref().expect(crate::node::HELD).g;
         let (mut key, mut value) = (Vec::new(), Vec::new());
         for rec in b.records() {
             let Some((row, _, Some(_))) = crate::apply::parts(&rec.body) else { continue };

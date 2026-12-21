@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"Trailing"}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+02                       # SHAPES 10.4 field 2 length: varint, 2 bytes of body
+0c                       # SHAPES 10.4 body: form u8: 12, a gather, no body
+00                       # SHAPES 10.4 body: a byte after the body; refused

@@ -743,3 +743,18 @@ REJECTED: question 1, B (slices 2 and 4 start code now with PERF-09 owed) and C 
 Consequences:
 - BUILD 3.4's kill line stands until PERF-09 is read again on the laptop after the cut round. No bar, budget or byte shape moves.
 - The open bug on a picture larger than a link's queue cap closes with its build and rows; the client's hold (spec/SHELL.md 2.12) widens to an open `connect()`.
+
+## V5-67 — A kernel thread for each group, built next; the link-thread dial read again (2026-12-21; card 0022; the owner's answer, the recommended option on each question)
+
+Context: V5-63 sent PERF-09's miss (BUILD 3.4's kill line) to a look at where one server's time goes, with the cause and the change it needs to come to the owner if no cut round could reach the bar. The look found one kernel thread doing all of a process's groups' work, and that the most every cut could take leaves it 43.5 % lighter where 46 % is needed (spec/SHELL.md 5.5, "PERF-09's look: what it found", and 7.3 item 20). The laptop's third sitting ([perf/laptop/results/2026-12-21](../perf/laptop/results/2026-12-21/README.md)) confirmed it: server 1's kernel thread had work 90 to 99 % of the window and waited for a processor under 1 %, at 3.6 to 3.9 µs a write, the cloud box's split; PERF-09 read 243,859 plain and 266,496 metered against 500,000. The same sitting read the link-thread dial: one thread read above two on every valid run, but two void PERF-11 runs kept the code's two by the page's rule.
+
+Decision:
+1. **A kernel thread for each group, built next** (question 1, A). Each group of a process gets its own kernel thread, with its own Node over its groups and its own tape; the link threads hand each ask and each member's Raft message to its group's thread, and the journal thread takes rows from each. What spans groups today gets a home or a hand-off, written on the shell's page before its code. It is built as a step of its own before slice 2's code and slice 4's slice-1 steps, then PERF-09 is read again on the laptop.
+2. **The link-thread dial is read again** (question 2, A), at the laptop's next sitting: the two void PERF-11 runs are looked into first, then the dial runs again under the same rule. If one thread passes, it becomes the default.
+
+REJECTED: question 1, B (the same change built beside slice 2's code) and C (one thread kept with the smaller cuts, about 490,000 at best, and PERF-09's bar lowered or read for a machine with more processes); question 2, B (two kept with the gain unread).
+
+Consequences:
+- BUILD 3.4's kill line stands until PERF-09 is read again on the laptop after the change. Slice 2's code and slice 4's slice-1 steps wait; their pages and models go on. No bar, budget or byte shape moves.
+- The change is about the size of the step that put Raft into the kernel *(a guess)*: `io`, the kernel's Node, `sim`'s full-stack world and the recorder's pages move. The world's server becomes several Nodes, so seed lines and golden files may move, each move said in its commit.
+- The healing page's cross-group parts (spec/HEAL.md 7.1, item 7) are looked at again against the new shape before slice 2's code.

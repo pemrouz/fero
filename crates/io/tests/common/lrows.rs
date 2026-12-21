@@ -858,6 +858,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
         session_ms: 1_500,
         election_ms: 10,
         consensus: Consensus::Inside(kernel::Dials::default()),
+        threads: kernel::Threads::One,
     });
     let mut tape = Tape::new(&Header { epoch: 1, member: cluster.mine().name }, 1);
     let mut out = NodeOut::default();

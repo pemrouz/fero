@@ -21,7 +21,8 @@ use wire::num::{ix, put_varint};
 use wire::tape::MOST_TARGET;
 
 use crate::line::item;
-use crate::node::{Node, NodeOut};
+use crate::node::{HandTo, Node, NodeOut};
+use wire::tape::Hand;
 
 /// SHAPES 10.3's kind 12, a fresh point ended.
 pub(crate) const FRESH_ENDED: u8 = 12;
@@ -38,6 +39,8 @@ pub(crate) struct Point {
     index: [Option<u64>; 2],
     /// Whether each group's copy has applied up to its read index.
     reached: [bool; 2],
+    /// The groups this Node holds: both under `Threads::One`.
+    held: [bool; 2],
 }
 
 impl Node {
@@ -53,12 +56,13 @@ impl Node {
             "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
         );
         self.point_next += 1;
-        if r.groups.iter().any(|h| h.leader.is_none()) {
+        if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
             self.ended.push((number, point, false));
             return point;
         }
         let at = self.ticked.then_some(self.now);
-        self.points.insert(point, Point { resource: number, at, index: [None; 2], reached: [false; 2] });
+        let held = [true, true];
+        self.points.insert(point, Point { resource: number, at, index: [None; 2], reached: [false; 2], held });
         for g in 0..2u16 {
             out.reads.push((r.id, g, point));
         }
@@ -84,7 +88,8 @@ impl Node {
     pub(crate) fn reach(&mut self, number: u64, group: u16) {
         let g = ix(u32::from(group));
         let Some(r) = self.resources.get(&number) else { return };
-        let applied = r.groups[g].g.applied();
+        let Some(h) = r.groups[g].as_ref() else { return };
+        let applied = h.g.applied();
         let mut done = Vec::new();
         for (&n, p) in &mut self.points {
             if p.resource != number {
@@ -93,13 +98,13 @@ impl Node {
             if p.index[g].is_some_and(|i| applied >= i) {
                 p.reached[g] = true;
             }
-            if p.reached == [true, true] {
+            if p.reached.iter().zip(p.held).all(|(r, h)| *r || !h) {
                 done.push(n);
             }
         }
         for n in done {
             self.points.remove(&n);
-            self.ended.push((number, n, true));
+            self.point_ended(number, n, true);
         }
     }
 
@@ -118,16 +123,59 @@ impl Node {
             .collect();
         for n in due {
             if let Some(p) = self.points.remove(&n) {
-                self.ended.push((p.resource, n, false));
+                self.point_ended(p.resource, n, false);
             }
         }
     }
 
+    /// Form 11 (spec/SHELL.md 2.15, as built at HT1): point `point` of
+    /// resource `number`, numbered by the hub, on this thread's group.
+    pub(crate) fn fresh_group(&mut self, number: u64, point: u64, out: &mut NodeOut) {
+        let r = &self.resources[&number];
+        let held = [r.holds(0), r.holds(1)];
+        if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
+            self.point_ended(number, point, false);
+            return;
+        }
+        let id = r.id;
+        let at = self.ticked.then_some(self.now);
+        self.points.insert(point, Point { resource: number, at, index: [None; 2], reached: [false; 2], held });
+        for g in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
+            out.reads.push((id, g, point));
+        }
+    }
+
+    /// A point's own half ended: under `Threads::One` the point ended;
+    /// under `Threads::Group` group 1's thread hands its half to the home
+    /// thread (form 6), and the home thread waits for it.
+    fn point_ended(&mut self, number: u64, point: u64, reached: bool) {
+        let Some(r) = self.resources.get(&number) else { return };
+        if self.thread.is_none() {
+            self.ended.push((number, point, reached));
+        } else if r.holds(0) {
+            self.halves.entry(point).or_insert((number, [None; 2])).1[0] = Some(reached);
+            self.fresh_joined(number, point);
+        } else {
+            let h = Hand::FreshHalf { resource: number, point, ended: !reached };
+            crate::handoff::hand(&mut self.handing, HandTo::Group { resource: number, group: 0 }, &h);
+        }
+    }
+
+    /// On the home thread: once both halves of point `point` ended, its
+    /// kind 12, reached when both were.
+    pub(crate) fn fresh_joined(&mut self, number: u64, point: u64) {
+        if let Some((_, [Some(a), Some(b)])) = self.halves.get(&point).copied() {
+            self.halves.remove(&point);
+            self.ended.push((number, point, a && b));
+        }
+    }
+
     /// A close: the resource's points go, with no item, those ended but
-    /// not yet gathered too (SHAPES 10.3, kind 12).
+    /// not yet gathered too (SHAPES 10.3, kind 12), and their halves.
     pub(crate) fn fresh_closed(&mut self, number: u64) {
         self.points.retain(|_, p| p.resource != number);
         self.ended.retain(|&(r, _, _)| r != number);
+        self.halves.retain(|_, h| h.0 != number);
     }
 }
 
