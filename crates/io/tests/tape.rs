@@ -35,8 +35,8 @@ fn buffer(from: u64, n: u64) -> Vec<u8> {
 fn writer(dials: Dials) -> (Machine, Arc<FaultDisk>, Opened, TapeWriter, TapeEnd) {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let mut w = TapeWriter::start(o.life.files(), dials).unwrap();
-    let end = w.end(1 << 20).unwrap();
+    let w = TapeWriter::start(o.life.files(), dials).unwrap();
+    let end = w.end(0, 1 << 20).unwrap();
     (m, d, o, w, end)
 }
 
@@ -63,7 +63,7 @@ fn tapes(folder: &Path, epoch: u64) -> Vec<(u64, Vec<u8>)> {
         .unwrap()
         .filter_map(|e| {
             let name = e.unwrap().file_name().into_string().unwrap();
-            let n = name.strip_prefix(&format!("tape-{epoch}-"))?.parse().unwrap();
+            let n = name.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().unwrap();
             Some((n, fs::read(folder.join(&name)).unwrap()))
         })
         .collect();
@@ -223,8 +223,8 @@ fn a_failed_write_ends_the_tape_and_the_buffers_still_come_back() {
 fn a_stalled_writer_fills_the_outbox_past_its_cap() {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let mut w = TapeWriter::start(o.life.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
-    let mut end = w.end(2_000).unwrap();
+    let w = TapeWriter::start(o.life.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
+    let mut end = w.end(0, 2_000).unwrap();
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     give(&mut end, buffer(0, 50));
     assert!(pause.arrived(), "the writer never came to its write");
@@ -290,6 +290,9 @@ fn made() -> Made {
         session_ms: 1500,
         election_ms: 500,
         project: "shop".into(),
+        thread: 0,
+        group: "all".into(),
+        threads: ::io::tape::Threads::One,
     }
 }
 
@@ -324,7 +327,7 @@ fn a_hole_between_two_tape_files_is_refused() {
     let ok = Trace::read(&RealDisk, dir_of(&o)).unwrap();
     assert_eq!((ok.lives.len(), ok.lives[0].from), (1, 0), "a whole tape reads from event 0");
     let gone = files[1].0;
-    fs::remove_file(o.life.folder().join(format!("tape-{}-{gone}", o.life.epoch()))).unwrap();
+    fs::remove_file(o.life.folder().join(format!("tape-{}-0-{gone}", o.life.epoch()))).unwrap();
     let err = Trace::read(&RealDisk, dir_of(&o)).unwrap_err().to_string();
     assert!(err.contains("begins at event"), "{err}");
 }
@@ -408,7 +411,7 @@ fn a_file_the_window_finds_gone_does_not_end_the_tape() {
     }
     let epoch = o.life.epoch();
     let oldest = tapes(o.life.folder(), epoch)[0].0;
-    fs::remove_file(o.life.folder().join(format!("tape-{epoch}-{oldest}"))).unwrap();
+    fs::remove_file(o.life.folder().join(format!("tape-{epoch}-0-{oldest}"))).unwrap();
     for _ in 0..60 {
         give(&mut end, buffer(from, 30));
         from += 30;

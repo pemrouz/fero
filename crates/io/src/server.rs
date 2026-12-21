@@ -48,7 +48,7 @@ use crate::reader::{JournalReader, ReaderThread};
 use crate::room::Room;
 use crate::sock;
 use crate::split::{Parts, StepTimes, Sums};
-use crate::tape::{self, Counts, Made, TapeWriter};
+use crate::tape::{self, Counts, Made, TapeWriter, Threads};
 use crate::timing::AskTimes;
 
 /// The digest's spacing on a live tape (RECORDER, event 9).
@@ -149,14 +149,18 @@ pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
     })
 }
 
-/// The kernel thread's name.
-pub const KERNEL_THREAD: &str = "fero-kernel";
+/// Kernel thread `k`'s name, `fero-kernel-<k>` (spec/SHELL.md 2.15, as
+/// built at HT4, pick 2).
+#[must_use]
+pub fn kernel_thread(k: u64) -> String {
+    format!("fero-kernel-{k}")
+}
 
 /// Whether a panic on the thread named `name` stops the process at once:
-/// on any thread but the kernel thread, whose panics unwind to its catch.
+/// on any thread but a kernel thread, whose panics unwind to its catch.
 #[must_use]
 pub fn aborts(name: Option<&str>) -> bool {
-    name != Some(KERNEL_THREAD)
+    !name.and_then(|n| n.strip_prefix("fero-kernel-")).is_some_and(|k| k.parse::<u64>().is_ok())
 }
 
 /// Puts in the binary's panic hook (SHELL 2.9, "As built at H7"): every
@@ -302,10 +306,13 @@ impl Server {
             session_ms: 10_000,
             election_ms,
             project: o.project.clone(),
+            thread: 0,
+            group: "all".into(),
+            threads: Threads::One,
         };
         made.write(&life.files())?;
-        let mut writer = TapeWriter::start(life.files(), o.tape)?;
-        let tape_end = writer.end(o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
+        let writer = TapeWriter::start(life.files(), o.tape)?;
+        let tape_end = writer.end(0, o.run.outbox).ok_or_else(|| std::io::Error::other("the tape writer's port"))?;
         let tape_counts = Arc::clone(writer.counts());
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
@@ -350,7 +357,7 @@ impl Server {
             split: steps.clone(),
             meter: o.meter,
         };
-        let kthread = thread::Builder::new().name(KERNEL_THREAD.into()).spawn(move || kthread::run(make, kit))?;
+        let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;
         bell.bind(kthread.thread().clone());
         bell.wake();
         Ok(Server {
