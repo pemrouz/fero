@@ -33,7 +33,7 @@ CONSTANTS
   MaxW,       \* writes, at any group
   MaxCut,     \* link cuts (each may heal)
   MaxCrash,   \* crashes of machines other than the leaver
-  Fix         \* the fixes on: "goindex", "deadask"
+  Fix         \* the fixes on: "goindex", "deadask", "majhold"
 
 M == 1..N
 \* "one": one group on machines 1 to 3. "two": two groups, on 1 to 3 and on
@@ -101,8 +101,12 @@ Mine == {g \in Grp : Lv \in V0[g] \cup L0[g]}
 LOwn(g) == IF Hold(g, Lv) = 0 THEN {} ELSE CfgAt(g, Hold(g, Lv)).v
 \* The voters the leaver hears now, in group g, by its own copy.
 Hear(g) == {v \in LOwn(g) \ {Lv} : Ans(Lv, v)}
-\* The least that the voters left hold.
-LeftHold(g) == MinOf({Hold(g, v) : v \in Vot(g) \ {Lv}})
+\* The voters left whose holds the leader's yes reads: each of them as
+\* written; with "majhold", those that answer leader l (which the yes
+\* needs to be a majority).
+Left(g, l) == IF "majhold" \in Fix THEN {v \in Vot(g) \ {Lv} : Ans(l, v)} ELSE Vot(g) \ {Lv}
+\* The least that they hold.
+LeftHold(g, l) == MinOf({Hold(g, v) : v \in Left(g, l)})
 
 \* A machine goes down: the groups it leads lose their leader, and every
 \* message to or from it is lost.
@@ -122,11 +126,13 @@ Carry(g) ==
   /\ Maj(Hear(g) \cup {Lv}, LOwn(g))                         \* @rule clean-stop.3 a live majority
   /\ \E v \in Hear(g) : ~Ret(Lv, v)                          \* @rule clean-stop.3 one could stand in
 
-\* In leader l's view, healing still has to swap the leaver out of g: the
-\* placement already leaves it out, or a machine not placed, that says
-\* nothing and answers l, could take its seat (HEAL 2.5).
+\* In leader l's view, a spare can still replace the leaver in g (HEAL
+\* 2.5): a machine the placement names that is not yet a voter answers l,
+\* or a machine not placed, that says nothing, answers l and could be
+\* picked. (Second reading: the first form waited whenever the placement
+\* left the leaver out, also once the spare it names had died.)
 Heals(g, l) ==
-  \/ Lv \notin Plc(g)                                        \* @rule healing-self.15 placed elsewhere
+  \/ \E s \in Plc(g) \ Vot(g) : Ans(l, s)                      \* @rule healing-self.15 placed, and live
   \/ \E s \in M \ Plc(g) : ~Ret(l, s) /\ Ans(l, s)            \* @rule healing-self.16 a spare it reaches
 
 \* HEAL 2.5 steps 1 to 3: a placed machine said it is retiring, or is gone
@@ -273,9 +279,9 @@ GoAnswer(x) ==
   /\ Lv \in saw[x.d]                                          \* env: the retiring ping, sent first on the link, came first
   /\ ~Pending(x.g)                                           \* @rule clean-stop.2 the new config
   /\ Maj({v \in Vot(x.g) \ {Lv} : Ans(x.d, v)}, Vot(x.g))    \* @rule clean-stop.2 can commit without it
-  /\ \A v \in Vot(x.g) \ {Lv} : Hold(x.g, v) >= cmt[x.g]     \* @rule clean-stop.2 hold every committed entry
+  /\ \A v \in Left(x.g, x.d) : Hold(x.g, v) >= cmt[x.g]       \* @rule clean-stop.2 hold every committed entry
   /\ Lv \notin Vot(x.g) \/ ~Heals(x.g, x.d)                   \* @rule clean-stop.1 healed, or no spare
-  /\ msgs' = (msgs \ {x}) \cup {[t |-> "ok", g |-> x.g, s |-> x.d, d |-> Lv, i |-> LeftHold(x.g)]}   \* @rule clean-stop.2 answers
+  /\ msgs' = (msgs \ {x}) \cup {[t |-> "ok", g |-> x.g, s |-> x.d, d |-> Lv, i |-> LeftHold(x.g, x.d)]}   \* @rule clean-stop.2 answers
   /\ UNCHANGED <<ph, begun, cut, saw, lms, log, has, cmt, ldr, xfer, gok, nw, ncut, ncrash>>
 
 \* The leaver takes the yes and keeps the index it names.
@@ -325,14 +331,23 @@ CrashStop(g) ==
 
 \* The voters of the newest config in m's own copy.
 Own(g, m) == IF has[g][m] = 0 THEN {} ELSE CfgAt(g, has[g][m]).v
-\* An election: c, a voter of the newest config in its own copy, wins with
-\* a majority of that config's voters that answer it and hold no more than
-\* it does. Entries past c's copy are dropped from the log (they were never
-\* committed, unless a property below fails).
+\* m's copy ends with a config entry, not yet committed, that removes m:
+\* m is still a voter until that entry commits, as in the port, where a
+\* config takes effect once applied (second reading; see the README).
+Leaving(g, m) ==
+  /\ has[g][m] > 0
+  /\ Last(g, has[g][m], "c") > cmt[g]
+  /\ Last(g, has[g][m], "c") > 1
+  /\ m \in CfgAt(g, Last(g, has[g][m], "c") - 1).v
+\* An election: c, a voter of the newest config in its own copy (or one
+\* whose removal there is not committed), wins with a majority of that
+\* config's voters that answer it and hold no more than it does. Entries
+\* past c's copy are dropped from the log (they were never committed,
+\* unless a property below fails).
 Elect(g, c) ==
   /\ ldr[g] = 0
   /\ Up(c)
-  /\ c \in Own(g, c)
+  /\ c \in Own(g, c) \/ Leaving(g, c)
   /\ Maj({v \in Own(g, c) : Ans(c, v) /\ has[g][v] <= has[g][c]}, Own(g, c))
   /\ ldr' = [ldr EXCEPT ![g] = c]
   /\ log' = [log EXCEPT ![g] = SubSeq(@, 1, has[g][c])]
@@ -582,6 +597,25 @@ NoPickRetiring == [][\A g \in Grp :
 \* planner-hints.6: no hand-over goes to a machine its leader heard say
 \* retiring.
 NoXferToRetiring == \A g \in Grp : xfer[g] # 0 => xfer[g] \notin saw[ldr[g]] \cup {Lv}
+
+\* Second reading. The healing steps a leave rides on (HEAL 2.5): a config
+\* entry adds only machines the stored placement names and that answer the
+\* leader (healing-self.15, .16); it makes a voter only of a learner
+\* (healing-self.3), from three voters to four, or from one to two for an
+\* only voter (healing-self.4, clean-stop.4), and only one that holds the
+\* commit index and answers the leader now (learners.3, healing-self.14).
+HealSteps == [][\A g \in Grp :
+  (Len(log'[g]) > Len(log[g]) /\ ldr[g] # 0 /\ log'[g][Len(log'[g])].t = "c") =>
+    LET e == log'[g][Len(log'[g])]
+        c == CfgAt(g, Len(log[g]))
+        p == log[g][Last(g, Len(log[g]), "p")].v
+        l == ldr[g] IN
+      /\ \A m \in (e.v \cup e.l) \ (c.v \cup c.l) : m \in p /\ Ans(l, m)
+      /\ \A m \in e.v \ c.v :
+           /\ m \in c.l
+           /\ Cardinality(c.v) \in {1, 3}
+           /\ Hold(g, m) >= cmt[g]
+           /\ Ans(l, m)]_vars
 
 \* clean-stop.6: a leader that has appended its own removal takes no write.
 NoWriteAfterOwnRemoval == [][\A g \in Grp :

@@ -54,7 +54,7 @@ Each rule line in the specs ends `\* @rule <id>` with the ledger's id, or `line:
 | `PromoteOnly`, `RemoveTwo` | an only voter that retires promotes a caught-up learner; once handed over, the leaver is removed from two voters | `clean-stop.4` |
 | `HandOver` | the leaver hands each group it leads to a voter that does not say retiring and answers | `handback.2`, `planner-hints.6`, `meta-members.1` |
 | `Write` | a write reaches a leader; refused in a hand-over (slice 1's `moved`), by a stopping leader (2.7), and by a leader that appended its own removal | `clean-stop.6`, `line:stop-takes-no-ask` |
-| `GoAsk`, `GoAnswer`, `GoTake` | the leaver asks each group's leader; the leader says yes once, in its view, nothing is in flight, the voters left that answer it are a majority, they hold every committed entry, and the leaver is out of the config or no spare can replace it; the yes names the least index the voters left hold | `clean-stop.1`, `.2` |
+| `GoAsk`, `GoAnswer`, `GoTake` | the leaver asks each group's leader; the leader says yes once, in its view, nothing is in flight, the voters left that answer it are a majority, they hold every committed entry, and the leaver is out of the config or no spare can replace it (`Heals`: no placed newcomer and no unplaced spare answers the leader); the yes names the least index the voters left hold | `clean-stop.1`, `.2` |
 | `Exit` | the leaver exits once every group it is in said yes, and it leads none | `clean-stop.2` |
 | `CrashStop` | at `leave.ms`, a voter whose own copy shows a group it cannot be carried without (no live majority it hears, or no one it hears that could stand in) stops as a crash | `clean-stop.3` |
 
@@ -64,6 +64,7 @@ Each rule line in the specs ends `\* @rule <id>` with the ledger's id, or `line:
 |---|---|---|
 | `goindex` | `line:fix-go-index` (`GoAgain`, and a guard of `Exit`) | the leaver exits only while its own copy holds no more than the index its yes named; otherwise it drops the yes and asks again |
 | `deadask` | `line:fix-dead-on-ask` (a guard of `RemoveDead`) | the leader removes a dead voter for a leave only while the leaver's ask waits at it unanswered |
+| `majhold` | `Left` (read by `GoAnswer`'s hold guard and the yes's index) | "the voters left hold every committed entry" is read over the voters left that answer the leader, which the yes already needs to be a majority, and not over each voter left (second reading) |
 
 ### Drain.tla
 
@@ -95,6 +96,7 @@ Each rule line in the specs ends `\* @rule <id>` with the ledger's id, or `line:
 | `NoPickRetiring` (action) | a leader that heard the leaver say retiring never newly places, adds or promotes it | `meta-members.2` |
 | `NoWriteAfterOwnRemoval` (action) | a leader that appended its own removal takes no write | `clean-stop.6` |
 | `NoXferToRetiring` | no hand-over goes to the leaver, or to a machine its leader heard say retiring | `planner-hints.6` |
+| `HealSteps` (action; second reading) | a config entry adds only machines the placement names that answer the leader, and makes a voter only of a learner, from three voters to four or from one to two, that holds the commit index and answers now | `healing-self.3`, `.4`, `.14` to `.16`, `learners.3`, `clean-stop.4` |
 | `LeadUp` | a leader is up | Raft's frame |
 | `NoStuck` | at rest (no calm step can run) with every machine up, or left, or down for good, and every link whole: the leave has ended, every group that has a live majority has a leader, nothing in flight, its log committed, and the leaver is still a voter only if no spare could take its seat | every rule whose loss leaves the leave or the heal waiting (`clean-stop.1` to `.5`, healing) |
 | `Settles` | every fair run comes to rest | every rule whose loss loops |
@@ -108,6 +110,7 @@ Each rule line in the specs ends `\* @rule <id>` with the ledger's id, or `line:
 | `NoXferToDraining` (action) | no hand-over starts to a machine its leader heard say draining | `planner-hints.6` |
 | `NoXferWithCalls` (action) | a hand-over starts only once the group's calls at its leader have ended | `line:hand-over-after-calls` |
 | `DrainedTrue` | a server that says drained has no ask out and no call running | `line:drained-*` |
+| `ExitHandsOver` (action; second reading) | a drain that exits before `leave.ms` leads no group that still has a voter that does not stop | `clean-stop.7`, `line:no-one-to-hand-to` |
 | `LeadLive` | a leader has not exited and is a voter | the exit's frame |
 | `NoStuck` | at rest with every link whole, once every machine in `Stop` has begun its drain: every drain has ended and every call a client sent has its answer; `leave.ms` is a world step that need not come, so a drain that waits for it fails here | `clean-stop.7`, 2.7's "does not wait for one", the drained flag, `line:no-one-to-hand-to` |
 | `Settles` | every fair run comes to rest | every rule whose loss loops |
@@ -133,7 +136,7 @@ Each says a goal is never reached; TLC must find it violated.
 
 Written and committed before any mutant run (V5-62). It may get stricter after a run, never looser.
 
-**The bounds.** Every property bound runs the fixed variant (`Fix = {"goindex", "deadask"}` in Leave, `{"keepmajority"}` in Drain). One TLC worker, `-Xmx2g`.
+**The bounds.** Every property bound runs the fixed variant (`Fix = {"goindex", "deadask"}` in Leave, `{"goindex", "deadask", "majhold"}` since the second reading; `{"keepmajority"}` in Drain). One TLC worker, `-Xmx2g`.
 
 | cfg | Spec | The world | Why |
 |---|---|---|---|
@@ -142,6 +145,7 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 | `absent` | Leave | 3 machines, no spare; one write; one cut | `clean-stop.1`, `.2`, `.3`: the leaver stays absent |
 | `lead` | Leave | as `absent`, the leaver leads | the hand-over, `.6` |
 | `spare` | Leave | 4 machines, one a spare; no write, no cut | the swap, small (a mutant bound) |
+| `spare-crash` | Leave | as `spare`, with one crash for good of a machine other than the leaver | a fault while healing runs (second reading) |
 | `swap` | Leave | as `spare`, one cut | the swap behind a cut |
 | `late` | Leave | 4 machines, the spare starts late; one cut | `.1`: absent until a spare shows up |
 | `crash` | Leave | 3 machines; one crash and any restart (the leaver's too); one write; one cut | a stop as a crash and its restart, a crash beside a cut |
@@ -157,7 +161,7 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 | `d-cross` | Drain | `cross`, all three stop in any order; one call | a whole project of three, two groups; safety and `NoStuck` only |
 | `d-tog` | Drain | as `d-cross`, all in one step | the same with only the pings lagging; safety and `NoStuck` only |
 
-**The variants** run beside them, each with the answer it must give: `lv-asis` (`absent`, no fix), `lv-nogoindex` (`absent` without `goindex`), `lv-nodeadask` (`dead` without `deadask`), `d-asis-roll`, `d-asis-rollf`, `d-asis-pair`, `d-asis-pairtog`, `d-asis-whole`, `d-asis-cross` (each Drain bound with no fix). The reach checks are in the table above; each runs `Spec` with no fairness.
+**The variants** run beside them, each with the answer it must give: `lv-asis` (`absent`, no fix), `lv-nogoindex` (`absent` without `goindex`), `lv-nodeadask` (`dead` without `deadask`), `lv-nomajhold` (`spare-crash` without `majhold`; second reading), `d-asis-roll`, `d-asis-rollf`, `d-asis-pair`, `d-asis-pairtog`, `d-asis-whole`, `d-asis-cross` (each Drain bound with no fix). The reach checks are in the table above; each runs `Spec` with no fairness.
 
 **The scored models** are the fixed variants. The mutant tool runs Drain on `d-m1` then `d-m2`, and Leave on `solo`, `dead`, `absent` and `spare`, in that order: each takes seconds, and the tool runs TLC once a site and once a mutant on each bound, with graph dumps for the equivalence check. The bigger bounds are for the properties.
 
@@ -172,6 +176,12 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 **What is not mutated, and why.** `FollowerFree` (Drain) is a definition of disjunctions outside the region: the tool mutates `/\` bullets only, and its whole is one guard of `Exit` (`line:follower-stays`), whose drop is a site. Raft, the pings and the world are outside the regions.
 
 **Sites that cannot be rules here, said before the run.** With one leaver, the only machine that says retiring is the leaver, so Leave's `HandOver` guard `~Ret(l, t)` and `Carry`'s "one could stand in" should come out equivalent *(reasoned)*; Leave's mutant bounds have no late machine and no restart. Each such site is listed after the run with its class.
+
+**The second reading** (written after the first mutant runs, before the second; stricter, never looser). The first run of Drain ended `ok` at 23 of 23 (`results/first-reading/mutants-drain/`), but `Exit`'s guard `line:no-one-to-hand-to` survived its drop: a stopping leader that exits without handing its group to a voter that stays broke no property, since a group with no leader costs nothing in this frame. The first run of Leave was stopped after 29 of its 101 sites (`results/first-reading/leave-ablation-stopped.txt`): healing's own rules there (`healing-self.4`, `.15`'s "adds the placed", `.16`, `learners.3`) survived their drops, since no property read them. And a stricter bound written for them, `spare` with a crash while healing runs, showed two errors in the model's own frame and one gap in the design, before any mutant ran on it:
+- *The frame*: the leader's "a spare can replace the leaver" (`Heals`) held while the placement left the leaver out, also once the spare it names had died, so the leave waited for ever; it now holds only while a placed newcomer or an unplaced spare answers the leader. And a copy whose newest config entry removes it, not yet committed, could not stand for election, so with the leader dead before that entry committed no one could win; it now may, as in the port, where a config takes effect once applied.
+- *The design*: with a voter of the new config dead after the leaver's removal, "the voters left ... hold every committed entry", read over each voter left, never holds again, and neither `.3` nor `.5` ends the leave (`lv-nomajhold`, "What the model found", 4). The fix `majhold` joins the fixed variant.
+
+So the second reading adds `HealSteps` (Leave, an action property: a config entry adds only placed machines that answer the leader; it makes a voter only of a learner, from three voters to four or from one to two, that holds the commit index and answers now; `healing-self.3`, `.4`, `.14` to `.16`, `learners.3`, `clean-stop.4`) and `ExitHandsOver` (Drain, an action property: a drain that exits before `leave.ms` leads no group that still has a voter that does not stop; `clean-stop.7`) to every bound and variant, adds the bound `spare-crash` (`spare` with one crash for good, 21,860 states, 35 s *(measured)*) and the variant `lv-nomajhold`, and keeps everything else: the mutant bounds and their order, the cap, the limit, one worker, `-Xmx2g`, the bar and the choices. `spare-crash` is not a mutant bound: at 35 s a run it would make the Leave run several hours. The second runs go to `results/mutants-drain/` and `results/mutants-leave/`, and the bar is read on them.
 
 ## The runs
 
@@ -190,7 +200,7 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 - **One leaver.** A second leave at once, and a leave beside a retire hint and a crash together (LAYERS 8.9's owed bound), are not run: with one leaver the retiring checks on other machines cannot bite *(reasoned)*.
 - **The leave's calls.** HEAL 2.7's call rules hold for a leave as for a drain; Drain.tla checks them on drains, and Leave.tla has only the stopping leader's refusal of a new write. A leaver's exit also waits for its calls (2.7); that wait is the same line as the drain's *(reasoned)*.
 - **Raft's terms and messages.** One leader at a time, one log, an exchange as one step (Leave); no election, no log (Drain). Split votes, two leaders in two terms, and appends that arrive late are not modelled.
-- **Gone.** A machine is gone to a leader only once it left for good; `RemoveDead`'s "dead" is a voter that does not answer the leader now.
+- **Gone.** A machine is gone to a leader only once it left for good; a machine that crashed for good is never gone, so healing never replaces a dead voter here (that is the heal model's, HEAL 5.2 items 3 and 5). `RemoveDead`'s "dead" is a voter that does not answer the leader now.
 - **The exit is one step.** A server decides and exits at once, and its link closes at once. Two servers deciding in the same instant, each on the other's last ping, are not modelled.
 - **Pings reach every linked machine at once** (Drain), so two receivers never hear one sender differently while their links are whole.
 - **Writes by number, holes and the client's resend** (`stream-numbers.14`): the client's side, models/call-stream's.

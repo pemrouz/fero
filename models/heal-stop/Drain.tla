@@ -355,6 +355,12 @@ NoXferToDraining == [][\A g \in Grp :
 NoXferWithCalls == [][\A g \in Grp :
   (xfer'[g] # 0 /\ xfer[g] = 0 /\ ldr'[g] = ldr[g]) => ~RunsIn(ldr[g], g)]_vars
 
+\* Second reading. clean-stop.7: a drain that exits before leave.ms leads
+\* no group that still has a voter that does not stop: it handed each away.
+ExitHandsOver == [][\A s \in M :
+  (ph[s] = "drain" /\ ph'[s] = "gone" /\ ~lms) =>
+    \A g \in Grp : ldr[g] = s => \A v \in V[g] \ {s} : ph[v] # "run"]_vars
+
 \* A server that says drained has no ask out and no call running.
 DrainedTrue == \A s \in M : dd[s] /\ ph[s] # "gone" => ~AskOut(s) /\ ~Running(s)
 

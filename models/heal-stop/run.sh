@@ -43,8 +43,8 @@ if [ "${1:-}" = "mutants" ]; then
   exit $bad
 fi
 
-SMALL="solo:L:pass dead:L:pass absent:L:pass lead:L:pass spare:L:pass
-lv-asis:L:violated lv-nogoindex:L:violated lv-nodeadask:L:violated
+SMALL="solo:L:pass dead:L:pass absent:L:pass lead:L:pass spare:L:pass spare-crash:L:pass
+lv-asis:L:violated lv-nogoindex:L:violated lv-nodeadask:L:violated lv-nomajhold:L:violated
 reach-left:L:violated reach-absent:L:violated reach-swap:L:violated reach-late:L:violated
 reach-dead:L:violated reach-behind:L:violated reach-part:L:violated
 d-m1:D:pass d-m2:D:pass d-roll:D:pass d-rollf:D:pass d-pair:D:pass d-pairtog:D:pass
