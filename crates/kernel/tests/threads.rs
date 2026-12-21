@@ -2010,7 +2010,14 @@ impl hub::Door for Hubbed {
     fn threads(&mut self) -> Vec<u64> {
         (0..).zip(&self.w.ts).map(|(i, _)| i).collect()
     }
+    /// Two threads at the one name's first open, the same two at a reopen.
     fn place(&mut self, number: u64, _name: &str) -> [u64; 2] {
+        if self.w.ts.len() > 1 {
+            for g in 0..2u16 {
+                self.w.ts[usize::from(g) + 1].holds.push((number, g));
+            }
+            return [1, 2];
+        }
         let at = u64::try_from(self.w.ts.len()).unwrap();
         for g in 0..2 {
             let mut t = T::new(at + u64::from(g));
@@ -2251,6 +2258,56 @@ fn the_hub_s_health_is_one_server_s_rows() {
         let end = *ends.iter().rev().find(|&&e| e <= room).unwrap();
         assert_eq!(read(room), whole[..end], "health in {room} bytes");
     }
+}
+
+/// Call 4 while a resource opened again waits for its journal: a group no
+/// thread holds a copy of yet is left out, as it is under one thread, and
+/// every row after it stays. Red on a merge that takes a row no thread gave
+/// for one that did not fit, and ends there: then the whole health of a
+/// server is its journal row while any one group is being restored.
+#[test]
+fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
+    let (mut line, mut door) = hubbed(1);
+    for t in &mut door.w.ts {
+        t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
+        t.durable();
+    }
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 2);
+    let kinds = |line: &mut hub::Line, door: &mut Hubbed| {
+        let read = |line: &mut hub::Line, door: &mut Hubbed, size: usize| {
+            let mut buf = vec![0; size];
+            let n = usize::try_from(line.call(4, &room(&buf), &mut buf, door)).unwrap();
+            buf.truncate(n);
+            buf
+        };
+        let whole = read(line, door, 1 << 10);
+        let (mut r, mut rows, mut ends) = (wire::Reader::new(&whole), Vec::new(), vec![0]);
+        while !r.is_done() {
+            let kind = r.u8().unwrap();
+            let len = r.varint().unwrap();
+            let body = r.take(len).unwrap();
+            rows.push(if kind == 1 { (kind, body[16]) } else { (kind, 0) });
+            ends.push(ends.last().unwrap() + 2 + body.len());
+        }
+        for size in 0..whole.len() {
+            let end = *ends.iter().rev().find(|&&e| e <= size).unwrap();
+            assert_eq!(read(line, door, size), whole[..end], "health in {size} bytes");
+        }
+        rows
+    };
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (2, 0)], "no copy on either thread");
+    // Group 1's journal first, then group 0's.
+    let boot = |door: &mut Hubbed, t: usize| {
+        let t = &mut door.w.ts[t];
+        let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
+        let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+        t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+    };
+    boot(&mut door, 2);
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0)], "group 1's row, with group 0 being restored");
+    boot(&mut door, 1);
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0)]);
 }
 
 /// The line's other calls through the hub: a name open already keeps its

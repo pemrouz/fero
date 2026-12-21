@@ -40,6 +40,10 @@ const HEALTH_GROUP: u8 = 1;
 const HEALTH_LINK: u8 = 2;
 const HEALTH_JOURNAL: u8 = 3;
 
+/// What a thread is lent past the caller's room for its health rows: its own
+/// journal row at its longest, 12 bytes, and a group row at its longest, 61.
+const HEALTH_PAST: u64 = 73;
+
 /// One part of a call: the thread that takes it, and what it takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
@@ -297,13 +301,17 @@ impl Line {
     /// Call 4: every thread's rows as one server's (SHAPES 10.5): the
     /// journal row with the journal thread's mark, each open group's row by
     /// resource id and group, the front's link rows; whole rows, until the
-    /// first that does not fit. A thread leaves out a row only when its
-    /// own rows before it left no room, so neither would these: the merge
-    /// ends at a group row no thread gave.
+    /// first that does not fit. A group no thread gives a row of has no
+    /// copy yet (opened again, its journal being read), and is left out as
+    /// one thread leaves it out. Each thread is lent [`HEALTH_PAST`] bytes
+    /// more than the caller's room, so a row it left out for want of room
+    /// would start past that room here too, where no row goes.
     fn health(&mut self, buf: &mut [u8], door: &mut impl Door) -> u64 {
         let room = len64(buf);
         let threads = door.threads();
-        let got = door.step(threads.iter().map(|&thread| Part { thread, ask: Ask::Health { room } }).collect());
+        let got = door.step(
+            threads.iter().map(|&thread| Part { thread, ask: Ask::Health { room: room + HEALTH_PAST } }).collect(),
+        );
         let mut out = vec![HEALTH_JOURNAL];
         let mut mark = Vec::new();
         put_varint(&mut mark, door.durable());
@@ -329,18 +337,12 @@ impl Line {
             }
         }
         let mut rows: Vec<&[u8]> = Vec::new();
-        let mut whole = true;
         for (id, group) in self.router.groups() {
-            let row = groups.iter().find(|(k, _)| k[..16] == id && k[16..] == group.to_le_bytes());
-            let Some((_, row)) = row else {
-                whole = false;
-                break;
-            };
-            rows.push(row);
+            rows.extend(
+                groups.iter().find(|(k, _)| k[..16] == id && k[16..] == group.to_le_bytes()).map(|(_, row)| *row),
+            );
         }
-        if whole {
-            rows.append(&mut links);
-        }
+        rows.append(&mut links);
         if len64(&out) > room {
             return 0;
         }
