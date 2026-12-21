@@ -11,12 +11,25 @@ laptop"): the readings `perf/pins/run.sh` takes when PINS_METER=1.
       time a write, and with two snaps, its time on a processor less the
       spin a write (the look's rule 3)
 
+  python3 -I perf/pins/look.py split <one dir>... -- <group dir>...
+      (a) to (c) of the look at a thread a group (spec/SHELL.md 2.15
+      item 8), from the folders PINS_KEEP kept for the metered runs of
+      `one` and of `group`
+
 A thread's share of a core is its user and system time over the window;
 on a processor and waiting are its `schedstat` times over the window. A
 label that is a number is a server, each of its threads named; any other
 label (the `load` processes) is given as one sum. The meter's window is
 the time between its two lines; the kernel thread's busy time is its
 steps' time and their effects', its spin and parks left out.
+
+Under a thread a group (spec/SHELL.md 5.5, "The look at a thread a
+group: what `perf/` reads, the picks") each kernel thread prints its own
+`meter thread=<k> group=<g> ...` line and is named `fero-kernel-<k>`; a
+line with no `thread=` is thread 0 of group `all`, and `fero-kernel` is
+thread 0. A kernel thread's work is its time on a processor between the
+two snaps less its own spin, scaled from its meter's window to the
+snaps'.
 """
 import json
 import os
@@ -103,51 +116,257 @@ def threads(before, after):
     return out
 
 
-def kernel_on_ns(before, after, server):
+def kernel_comm(k):
+    """The names thread k of a server may have: `fero-kernel` is thread 0."""
+    return ('fero-kernel', 'fero-kernel-0') if k == 0 else ('fero-kernel-%d' % k,)
+
+
+def kernel_on_ns(before, after, server, k=0):
     a = json.load(open(before))
     b = json.load(open(after))
-    pick = lambda snap: [r for r in snap['procs'].get(server, []) if r['comm'] == 'fero-kernel']
+    names = kernel_comm(k)
+    pick = lambda snap: [r for r in snap['procs'].get(server, []) if r['comm'] in names]
     ka, kb = pick(a), pick(b)
     if len(ka) != 1 or len(kb) != 1 or ka[0]['run_ns'] is None or kb[0]['run_ns'] is None:
         return None
     return kb[0]['run_ns'] - ka[0]['run_ns'], b['at'] - a['at']
 
 
-def meter(path, server, writes, snaps=None):
-    label = 'server %s' % server
-    lines = [ln for ln in open(path, errors='replace').read().split('\n') if ln.startswith('meter at=')]
-    if len(lines) != 2:
-        return ['meter %s: %d meter lines, not 2: no split' % (label, len(lines))]
-    a, b = ({k: int(v) for k, v in (x.split('=', 1) for x in ln.split()[1:])} for ln in lines)
-    d = {k: b[k] - a[k] for k in b if k in a}
+def meter_lines(path):
+    """Each kernel thread's `meter` lines, in order: {k: (group, [counts...])}."""
+    threads = {}
+    for ln in open(path, errors='replace').read().split('\n'):
+        if not ln.startswith('meter '):
+            continue
+        counts = {}
+        group = 'all'
+        k = 0
+        ok = True
+        for x in ln.split()[1:]:
+            key, _, v = x.partition('=')
+            if key == 'group':
+                group = v
+            elif key == 'thread' and v.isdigit():
+                k = int(v)
+            elif v.isdigit():
+                counts[key] = int(v)
+            else:
+                ok = False
+        if not ok or 'at' not in counts:
+            continue
+        threads.setdefault(k, [group, []])[1].append(counts)
+    return {k: (g, ls) for k, (g, ls) in threads.items()}
+
+
+def window(ls):
+    a, b = ls
+    return {k: b[k] - a[k] for k in b if k in a}
+
+
+def meter_thread(label, d, journal):
     w = d['at']
-    if w <= 0:
-        return ['meter %s: no window' % label]
-    steps = sum(d['step_ns.' + i] for i in INPUTS)
-    effects = sum(d['effect_ns.' + i] for i in INPUTS)
-    by = lambda i: d['step_ns.' + i] + d['effect_ns.' + i]
+    steps = sum(d.get('step_ns.' + i, 0) for i in INPUTS)
+    effects = sum(d.get('effect_ns.' + i, 0) for i in INPUTS)
+    by = lambda i: d.get('step_ns.' + i, 0) + d.get('effect_ns.' + i, 0)
     rest = sum(by(i) for i in INPUTS if i not in ('client', 'mark', 'member'))
     s = w / 1e9
     out = ['meter %s: window %.2f s; the kernel thread busy %s (steps %s, effects %s), spin %s, %.0f parks a second' % (
-        label, s, pct(steps + effects, w), pct(steps, w), pct(effects, w), pct(d['spin_ns'], w), d['parks'] / s)]
+        label, s, pct(steps + effects, w), pct(steps, w), pct(effects, w), pct(d.get('spin_ns', 0), w), d.get('parks', 0) / s)]
     out.append('meter %s: by input, client frames %s, marks %s, member frames %s, the rest %s' % (
         label, pct(by('client'), w), pct(by('mark'), w), pct(by('member'), w), pct(rest, w)))
-    entry = '%.1f asks and %.0f bytes an entry' % (d['asks'] / d['entries'], d['entry_bytes'] / d['entries']) if d['entries'] and d['asks'] else 'no asks or no entry'
-    applying = '%.1f entries an applying step' % (d['applied'] / d['applying']) if d['applying'] else 'no step applied'
+    asks, entries = d.get('asks', 0), d.get('entries', 0)
+    entry = '%.1f asks and %.0f bytes an entry' % (asks / entries, d.get('entry_bytes', 0) / entries) if entries and asks else 'no asks or no entry'
+    applying = '%.1f entries an applying step' % (d.get('applied', 0) / d['applying']) if d.get('applying') else 'no step applied'
     out.append('meter %s: %.0f asks a second in %.0f client frames; %.0f entries applied a second, %s; %s' % (
-        label, d['asks'] / s, d['frames'] / s, d['applied'] / s, entry, applying))
-    flush = '%.0f us a flush' % (d['flush_ns'] / d['flushes'] / 1000) if d['flushes'] else 'no flush'
-    out.append('meter %s: the journal %.0f rounds and %.0f flushes a second, %s, its writes and flushes %s of the window' % (
-        label, d['rounds'] / s, d['flushes'] / s, flush, pct(d['write_ns'] + d['flush_ns'], w)))
-    if writes:
-        out.append('meter %s: %.2f us of the kernel thread\'s busy time a write answered (%d answered)' % (
-            label, (steps + effects) / writes / 1000, writes))
-        on = kernel_on_ns(snaps[0], snaps[1], server) if snaps else None
-        if on is not None:
-            # The spin over the snaps' window, scaled from the meter's.
-            spin = d['spin_ns'] * on[1] / w
-            out.append('meter %s: %.2f us on a processor less the spin a write answered' % (
-                label, (on[0] - spin) / writes / 1000))
+        label, asks / s, d.get('frames', 0) / s, d.get('applied', 0) / s, entry, applying))
+    if 'records' in d:
+        out.append('meter %s: %.0f records applied a second' % (label, d['records'] / s))
+    if journal:
+        flushes = d.get('flushes', 0)
+        flush = '%.0f us a flush' % (d.get('flush_ns', 0) / flushes / 1000) if flushes else 'no flush'
+        out.append('meter %s: the journal %.0f rounds and %.0f flushes a second, %s, its writes and flushes %s of the window' % (
+            label, d.get('rounds', 0) / s, flushes / s, flush, pct(d.get('write_ns', 0) + d.get('flush_ns', 0), w)))
+    return out, steps + effects
+
+
+def meter(path, server, writes, snaps=None):
+    label = 'server %s' % server
+    threads = meter_lines(path)
+    if not threads:
+        return ['meter %s: 0 meter lines, not 2: no split' % label]
+    # Under one kernel thread (and on a build before a thread a group), the
+    # lines read as they always have.
+    alone = len(threads) == 1 and 0 in threads and threads[0][0] == 'all'
+    out = []
+    works = []
+    for k in sorted(threads):
+        group, ls = threads[k]
+        name = label if alone else '%s thread %d (group %s)' % (label, k, group)
+        if len(ls) != 2:
+            out.append('meter %s: %d meter lines, not 2: no split' % (name, len(ls)))
+            works.append(None)
+            continue
+        d = window(ls)
+        if d['at'] <= 0:
+            out.append('meter %s: no window' % name)
+            works.append(None)
+            continue
+        lines, busy = meter_thread(name, d, k == 0)
+        out += lines
+        if writes:
+            out.append('meter %s: %.2f us of the kernel thread\'s busy time a write answered (%d answered)' % (
+                name, busy / writes / 1000, writes))
+            on = kernel_on_ns(snaps[0], snaps[1], server, k) if snaps else None
+            if on is not None:
+                # The spin over the snaps' window, scaled from the meter's.
+                work = on[0] - d.get('spin_ns', 0) * on[1] / d['at']
+                works.append(work)
+                out.append('meter %s: %.2f us on a processor less the spin a write answered' % (name, work / writes / 1000))
+            else:
+                works.append(None)
+    if not alone and writes and snaps:
+        if any(x is None for x in works):
+            out.append('meter %s: a kernel thread was not read, so no sum' % label)
+        else:
+            out.append('meter %s: the %d kernel threads\' work summed %.2f us a write answered; the busiest %.2f us' % (
+                label, len(works), sum(works) / writes / 1000, max(works) / writes / 1000))
+    return out
+
+
+def run_work(folder, server):
+    """One kept run's kernel threads on one server: (writes, {k: (group, work_ns, records)}) or a reason."""
+    try:
+        writes = int(open(os.path.join(folder, 'writes')).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 'no writes count'
+    if writes <= 0:
+        return 'no write answered'
+    before, after = os.path.join(folder, 'threads-3'), os.path.join(folder, 'threads-13')
+    if not (os.path.exists(before) and os.path.exists(after)):
+        return 'no snaps'
+    try:
+        threads = meter_lines(os.path.join(folder, 'out%s' % server))
+    except OSError:
+        return 'no output'
+    if not threads:
+        return 'no meter lines'
+    got = {}
+    for k, (group, ls) in threads.items():
+        if len(ls) != 2:
+            return 'thread %d: %d meter lines, not 2' % (k, len(ls))
+        d = window(ls)
+        on = kernel_on_ns(before, after, server, k)
+        if d['at'] <= 0 or on is None:
+            return 'thread %d: not read' % k
+        got[k] = (group, on[0] - d.get('spin_ns', 0) * on[1] / d['at'], d.get('records'))
+    return writes, got
+
+
+def shares(folder, server):
+    """Each thread's share of a core, on a processor and waiting, by name; and the box's busy share."""
+    a = json.load(open(os.path.join(folder, 'threads-3')))
+    b = json.load(open(os.path.join(folder, 'threads-13')))
+    w = b['at'] - a['at']
+    busy = lambda c: sum(c) - c[3] - (c[4] if len(c) > 4 else 0)
+    total = sum(b['cpu']) - sum(a['cpu'])
+    box = 100.0 * (busy(b['cpu']) - busy(a['cpu'])) / total if total > 0 else None
+    before = {r['tid']: r for r in a['procs'].get(server, [])}
+    by = {}
+    for r in b['procs'].get(server, []):
+        p = before.get(r['tid'])
+        if p is None or w <= 0:
+            continue
+        x = by.setdefault(r['comm'], [0, 0, 0])
+        x[0] += r['cpu_ns'] - p['cpu_ns']
+        if r['run_ns'] is not None and p['run_ns'] is not None:
+            x[1] += r['run_ns'] - p['run_ns']
+        if r['wait_ns'] is not None and p['wait_ns'] is not None:
+            x[2] += r['wait_ns'] - p['wait_ns']
+    return {c: [100.0 * v / w for v in x] for c, x in by.items()}, box
+
+
+def middle(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def split(ones, groups):
+    """(a) to (c) of spec/SHELL.md 2.15 item 8, for each server."""
+    out = ['split: %d runs of one, %d of group' % (len(ones), len(groups))]
+    for server in ('0', '1', '2'):
+        label = 'split server %s' % server
+        one_w = []
+        bad = []
+        for f in ones:
+            r = run_work(f, server)
+            if isinstance(r, str):
+                bad.append('%s: %s' % (os.path.basename(f.rstrip('/')), r))
+                continue
+            writes, got = r
+            if len(got) != 1:
+                bad.append('%s: %d kernel threads in a run of one' % (os.path.basename(f.rstrip('/')), len(got)))
+                continue
+            one_w.append(next(iter(got.values()))[1] / writes)
+        a_by = {}
+        b_w = []
+        c_w = []
+        for f in groups:
+            r = run_work(f, server)
+            if isinstance(r, str):
+                bad.append('%s: %s' % (os.path.basename(f.rstrip('/')), r))
+                continue
+            writes, got = r
+            pair = {g: rec for g, _, rec in got.values() if g not in ('none', 'all')}
+            if len(pair) != 2 or any(v is None for v in pair.values()):
+                bad.append('%s: not two group threads with records' % os.path.basename(f.rstrip('/')))
+                continue
+            whole = sum(pair.values())
+            for g, rec in pair.items():
+                a_by.setdefault(g, []).append(100.0 * rec / whole if whole else 0.0)
+            works = [w for _, w, _ in got.values()]
+            b_w.append(max(works) / writes)
+            c_w.append(sum(works) / writes)
+        for why in bad:
+            out.append('%s: left out, %s' % (label, why))
+        if len(one_w) != 3 or len(b_w) != 3:
+            out.append('%s: not judged: %d of 3 runs of one and %d of 3 of group read' % (label, len(one_w), len(b_w)))
+            continue
+        one = middle(one_w)
+        out.append('%s: one\'s kernel thread %.2f us a write (middle of %s)' % (
+            label, one / 1000, ', '.join('%.2f' % (x / 1000) for x in one_w)))
+        a_mid = {g: middle(v) for g, v in a_by.items()}
+        ok_a = len(a_mid) == 2 and all(35.0 <= v <= 65.0 for v in a_mid.values()) and all(len(v) == 3 for v in a_by.values())
+        out.append('%s: (a) %s: %s' % (label, 'holds' if ok_a else 'misses', '; '.join(
+            'group %s answers %.1f %% (middle of %s)' % (g, a_mid[g], ', '.join('%.1f' % x for x in a_by[g])) for g in sorted(a_by))
+            + ', within 35 to 65 %'))
+        b = middle(b_w)
+        out.append('%s: (b) %s: the busiest kernel thread %.2f us a write, %.1f %% of one\'s, at most 60 %% (middle of %s)' % (
+            label, 'holds' if b <= 0.6 * one else 'misses', b / 1000, 100.0 * b / one, ', '.join('%.2f' % (x / 1000) for x in b_w)))
+        c = middle(c_w)
+        out.append('%s: (c) %s: the kernel threads summed %.2f us a write, %.2f times one\'s, at most 1.3 (middle of %s)' % (
+            label, 'holds' if c <= 1.3 * one else 'misses', c / 1000, c / one, ', '.join('%.2f' % (x / 1000) for x in c_w)))
+    for name, folders in (('one', ones), ('group', groups)):
+        per = {}
+        boxes = []
+        for f in folders:
+            try:
+                for server in ('0', '1', '2'):
+                    by, box = shares(f, server)
+                    for comm, v in by.items():
+                        per.setdefault((server, comm), []).append(v)
+                boxes.append(box)
+            except (OSError, ValueError, KeyError):
+                continue
+        boxes = [x for x in boxes if x is not None]
+        if boxes:
+            out.append('split beside, %s: the box %.1f %% busy (middle of %d)' % (name, middle(boxes), len(boxes)))
+        for (server, comm), vs in sorted(per.items()):
+            m = [middle([v[i] for v in vs]) for i in range(3)]
+            if m[0] < 1.0 and m[2] < 1.0:
+                continue
+            out.append('split beside, %s: server %s %s: a core %.1f %%, on a processor %.1f %%, waiting %.1f %% (middle of %d)' % (
+                name, server, comm, m[0], m[1], m[2], len(vs)))
     return out
 
 
@@ -157,6 +376,10 @@ def main(argv):
         return 0
     if len(argv) == 3 and argv[0] == 'threads':
         print('\n'.join(threads(argv[1], argv[2])))
+        return 0
+    if len(argv) >= 2 and argv[0] == 'split' and '--' in argv:
+        i = argv.index('--')
+        print('\n'.join(split(argv[1:i], argv[i + 1:])))
         return 0
     if len(argv) in (3, 4, 6) and argv[0] == 'meter':
         writes = int(argv[3]) if len(argv) >= 4 and argv[3].isdigit() else 0

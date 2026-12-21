@@ -355,7 +355,9 @@ for want in "## PERF-09's look, on the laptop (after part 2)" \
   grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-09 look lacks: $want"; exit 1; }
 done
 rm -rf "$fake"
+# perf/pins's readers of the look at a thread a group, and its turns.
+sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { echo "FAIL laptop-check: perf/pins/selftest.sh"; exit 1; }
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials and PERF-09's look"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look and perf/pins's readers"
