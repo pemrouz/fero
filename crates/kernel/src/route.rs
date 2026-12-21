@@ -107,6 +107,7 @@ impl Node {
     /// `shape-rule.2` and `shape-rule.3` (DESIGN 2.5, "How the judge reads
     /// the log end for `shape-rule.2`"): a handle to each, no byte copied.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
+        self.touch(number);
         let r = self.resources.get_mut(&number).expect(open);
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
@@ -284,6 +285,7 @@ impl Node {
         // A call that does not fit what is left of the open batch waits for
         // the seal, and is stepped again (`links.4`).
         loop {
+            self.touch(number);
             let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
             r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g.step(
                 &mut r.chunks,

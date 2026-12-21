@@ -542,6 +542,13 @@ pub struct Node {
     /// in parts (spec/SHELL.md 2.8, "A resource's notices told in parts").
     /// Kept with its room.
     pub(crate) list: crate::hub::List,
+    /// The numbers of the open resources the step touched: only these can
+    /// owe a seal or a hand-off at its end. And of those touched since the
+    /// last gather: only these can owe the main thread an item. Each rises
+    /// and holds a number once, and keeps its room, so a step's end and a
+    /// take cost nothing for a resource left alone ([`Node::touch`]).
+    pub(crate) touched: Vec<u64>,
+    pub(crate) owing: Vec<u64>,
     /// Whether the main thread has taken since the last wake.
     pub(crate) taken: bool,
     /// Room for one message, and for a check's answer.
@@ -670,6 +677,8 @@ impl Node {
             sending: BTreeMap::new(),
             leads: Vec::new(),
             list: crate::hub::List::default(),
+            touched: Vec::new(),
+            owing: Vec::new(),
             taken: true,
             msg: Vec::new(),
             check: Vec::new(),
@@ -923,6 +932,49 @@ impl Node {
         self.relays.ended(&self.links);
         self.handed_off(out);
         self.wake(take, out);
+        #[cfg(feature = "tally")]
+        self.none_missed();
+        self.touched.clear();
+    }
+
+    /// Notes that something of resource `number` may have moved: every way
+    /// into a group's state calls it, and so do the hand-offs and calls
+    /// that move what [`Resource::ready`] reads. The step's end and the
+    /// next gather look at the resources noted and no others.
+    pub(crate) fn touch(&mut self, number: u64) {
+        for list in [&mut self.touched, &mut self.owing] {
+            if let Err(at) = list.binary_search(&number) {
+                list.insert(at, number);
+            }
+        }
+    }
+
+    /// With the tally: a resource the step did not touch owes nothing at
+    /// its end, and one not touched since the last gather owes the main
+    /// thread nothing. The world and the tests run it at every step.
+    #[cfg(feature = "tally")]
+    fn none_missed(&self) {
+        for (n, r) in &self.resources {
+            for h in r.groups.iter().flatten() {
+                if self.touched.binary_search(n).is_err() {
+                    let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
+                    let half = h.g.opts().group == 1 && !r.other.halved && h.commit.is_some_and(|c| h.g.applied() >= c);
+                    assert!(
+                        h.term.is_none() || h.waits || h.g.unsealed() == 0,
+                        "kernel: resource {n} has records to seal, and the step did not note it"
+                    );
+                    assert!(
+                        self.thread.is_none() || (h.told == Some(now) && !half),
+                        "kernel: resource {n} owes a hand-off, and the step did not note it"
+                    );
+                }
+                let owes = h.made || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
+                assert!(
+                    !owes || self.owing.binary_search(n).is_ok(),
+                    "kernel: resource {n} owes the main thread an item, and no step since the last take noted it"
+                );
+            }
+        }
     }
 
     /// What a copy said, as a fact into its group (server/DESIGN.md 2.5,
@@ -960,6 +1012,7 @@ impl Node {
             _ => mark,
         };
         let me = self.me;
+        self.touch(number);
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = r.groups[ix(u32::from(group))].as_mut().expect(HELD);
         let fx = &mut self.fx;
@@ -1057,9 +1110,11 @@ impl Node {
     /// At the step's end, each group this copy leads whose sealed batch
     /// does not wait for its place seals its open batch, stamped with
     /// `clock`, the writer time ([`Node::writer_clock`]); a batch goes to
-    /// Raft.
+    /// Raft. Only a group the step touched can have one to seal: any other
+    /// sealed at the end of the step that wrote it, or still waits.
     fn seal(&mut self, clock: u64, out: &mut NodeOut) {
-        for r in self.resources.values_mut() {
+        for number in &self.touched {
+            let Some(r) = self.resources.get_mut(number) else { continue };
             for h in r.groups.iter_mut().flatten() {
                 if h.term.is_none() || h.waits {
                     continue;
@@ -1212,6 +1267,7 @@ impl Node {
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
             Said::Leader { term, leader } => {
+                // `fact` below notes the resource touched.
                 let r = self.ids.get(resource).and_then(|n| self.resources.get_mut(n));
                 if let Some(h) = r.and_then(|r| r.groups[ix(u32::from(group))].as_mut()) {
                     h.heard = *term;
@@ -1303,7 +1359,7 @@ impl Node {
             || !self.ended.is_empty()
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
-            || self.resources.iter().any(|(n, r)| {
+            || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready()
                     || r.groups.iter().flatten().any(|h| h.made)
                     || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))

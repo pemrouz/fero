@@ -2113,3 +2113,44 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
 fn input_recorder_3_off_at_kind_25_bites() {
     bites("input-recorder.3", "kind_25_s_pointer_form_names_its_own_rows_alone");
 }
+
+/// A step's cost beside quiet groups (spec/SHARED.md 4): one busy group
+/// and `QUIET` others on one thread, 200 writes to the busy one and then
+/// 200 ticks. It is not run in the suite: the page's reading counts the
+/// instructions of `Node::step` under each of the two functions below, by
+/// callgrind, for a few values of `QUIET`. That no group is missed is
+/// checked at every step with the feature `tally` (`Node::none_missed`).
+#[test]
+#[ignore = "a reading, by callgrind (spec/SHARED.md 4)"]
+fn a_step_s_cost_beside_quiet_groups() {
+    let quiet: u64 = std::env::var("QUIET").ok().and_then(|q| q.parse().ok()).unwrap_or(0);
+    let mut t = T::new(1);
+    t.open(1, 0, "busy");
+    t.gain("busy", 0);
+    for (k, group) in (0..quiet).zip([0u16, 1].into_iter().cycle()) {
+        let name = format!("quiet{k}");
+        t.open(2 + k, group, &name);
+        t.follows(&name, group, 1);
+    }
+    t.client(LINK);
+    t.gather();
+    cost_of_writes(&mut t);
+    cost_of_ticks(&mut t);
+}
+
+#[inline(never)]
+fn cost_of_writes(t: &mut T) {
+    let p = part(0);
+    for n in 1..=200 {
+        t.send(LINK, &write(n, "busy", &[&p, &format!("r{}", n % 50)], 5, n));
+        t.commit("busy", 0);
+        t.gather();
+    }
+}
+
+#[inline(never)]
+fn cost_of_ticks(t: &mut T) {
+    for k in 0..200 {
+        t.tick(10 + 5 * k);
+    }
+}

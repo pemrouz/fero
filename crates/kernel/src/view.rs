@@ -126,6 +126,13 @@ impl Group {
         self.calls.fresh()
     }
 
+    /// How many records the open batch holds, for Node's own check that a
+    /// step's end missed no group.
+    #[cfg(feature = "tally")]
+    pub(crate) fn unsealed(&self) -> u32 {
+        self.open.count
+    }
+
     /// Each row there, applied: its key's bytes (SHAPES 5.1's row-key
     /// list, its count first), its version and its value's bytes. Rows
     /// come in the order their places were given. Cold code: it unpacks

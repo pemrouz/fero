@@ -382,6 +382,8 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
+    /// Whether it is in [`Drive::stirred`]: its floor may have moved.
+    stirred: bool,
     /// While it leads: each voter's last match index, kept while the
     /// voter is down, by Raft id.
     matches: BTreeMap<u64, u64>,
@@ -466,6 +468,10 @@ pub(crate) struct Drive {
     /// The copies whose answers the durable mark released, kept with its
     /// room.
     touched: Vec<Key>,
+    /// The copies drained, or given a read-back, since the last floors:
+    /// only their floors can move ([`Drive::floors`]). Each is here once
+    /// ([`Copy`]'s `stirred`); the list keeps its room.
+    stirred: Vec<Key>,
     /// The `Ready` each copy's `ready_into` fills in turn: its lists keep
     /// their room (CP1's cuts).
     rd: raft::Ready,
@@ -505,6 +511,14 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 }
 
 impl Copy {
+    /// Puts this copy, `key`, among the stirred, once.
+    fn stir(&mut self, key: Key, stirred: &mut Vec<Key>) {
+        if !self.stirred {
+            self.stirred = true;
+            stirred.push(key);
+        }
+    }
+
     /// While a pin stands: each pinned voter Raft counts recently active
     /// was heard at this count of Raft ticks (2.6, "A pin's release,
     /// fixed").
@@ -555,6 +569,7 @@ impl Drive {
             stepping: Vec::new(),
             work: Vec::new(),
             touched: Vec::new(),
+            stirred: Vec::new(),
             rd: raft::Ready::default(),
             pings: ping::Pings::default(),
             backs: Vec::new(),
@@ -598,6 +613,7 @@ impl Drive {
             + cap(&self.stepping)
             + cap(&self.work)
             + cap(&self.touched)
+            + cap(&self.stirred)
             + cap(&self.backs)
             + cap(&self.restores)
             + cap(&rd.messages)
@@ -728,6 +744,7 @@ impl Drive {
             commit: st.hard_state.get_commit(),
             applied,
             proposed: false,
+            stirred: false,
             matches: BTreeMap::new(),
             pins: BTreeMap::new(),
             ticks: 0,
@@ -883,12 +900,21 @@ impl Drive {
     /// of Raft ticks: the first floor after the check at which Raft itself
     /// counts it not active (2.6, "A pin's release, fixed"). A copy that
     /// stops leading lets every pin go.
+    ///
+    /// Only the copies stirred since the last floors are looked at, in key
+    /// order: all a floor reads moves in a drain, which every message,
+    /// proposal and Raft tick ends in, or in a read-back's answer. So a
+    /// quiet copy costs this nothing between two Raft ticks.
     fn floors(&mut self) {
         let me = self.id();
         let cap = self.dials.memory_cap;
-        let keys: Vec<Key> = self.copies.keys().copied().collect();
-        for key in keys {
+        let mut keys = core::mem::take(&mut self.stirred);
+        // A copy closed and opened again since may be here twice.
+        keys.sort_unstable();
+        keys.dedup();
+        for &key in &keys {
             let Some(c) = self.copies.get_mut(&key) else { continue };
+            c.stirred = false;
             let applied = c.node.basic_status().applied;
             let mut progress = Vec::new();
             if c.lt.is_some() {
@@ -945,6 +971,8 @@ impl Drive {
                 self.backs.push(Back { group, voter, first, last: floor });
             }
         }
+        keys.clear();
+        self.stirred = keys;
     }
 
     /// A read-back's answer: the entries of `key` from `first` on. It ends
@@ -960,6 +988,7 @@ impl Drive {
         let Some(head) = entries.first() else { return };
         let last = first + len64(entries) - 1;
         c.asked.retain(|_, l| *l != last);
+        c.stir(key, &mut self.stirred);
         let floor = c.log.first() - 1;
         let base = if first == 1 { (0, 0) } else { (first, head.term) };
         if base.0 >= floor || last < floor {
@@ -1146,6 +1175,7 @@ impl Drive {
     /// One `Ready` of a copy, if it has one, in the door's order of facts.
     fn ready(&mut self, key: Key) -> bool {
         let Some(c) = self.copies.get_mut(&key) else { return false };
+        c.stir(key, &mut self.stirred);
         if !c.node.has_ready() {
             return false;
         }

@@ -56,4 +56,14 @@ Fixed before any run. These are this branch's own checks; the comparison with `g
 
 *A step's cost*: Node on one thread, one busy group and q quiet ones, q from 0 to 255, counted in instructions. The busy group's write must cost at most 1.1 times as much with 63 quiet groups beside it as with 1.
 
+Read (instructions of `Node::step` for one write, its commit and its take, by callgrind on `a_step_s_cost_beside_quiet_groups` in the kernel's `tests/threads.rs`):
+
+| quiet groups | a write before | a write after | a tick before | a tick after |
+|---|---|---|---|---|
+| 1 | 66,090 | 64,842 | | 2,657 |
+| 63 | 139,143 | 64,407 | 63,784 | 3,328 |
+| 255 | | 65,014 | | 3,922 |
+
+Before, the rule failed at 2.1 times. After, it holds at 1.0, with 255 quiet groups too. The loops that went over every group were the seal, the hand-offs, the wake and the take in Node, and each copy's floor at a tick. The ticks here are the shell's, every 5 ms; a Raft tick, every 50 ms, still steps every copy, as it must until quiet groups are built. With the feature `tally`, which the test world turns on, Node checks at every step's end that no group it passed over owed anything.
+
 *Under `one` and `group` nothing moves*: their rows, golden files and world lines as before.

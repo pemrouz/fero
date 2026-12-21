@@ -432,6 +432,7 @@ impl Node {
             other: crate::node::Other::default(),
         };
         self.resources.insert(number, r);
+        self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.flow_open(number);
@@ -463,6 +464,7 @@ impl Node {
             other: crate::node::Other::default(),
         };
         self.resources.insert(number, r);
+        self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.next = self.next.max(number + 1);
@@ -495,6 +497,7 @@ impl Node {
 
     /// Call 7, a listen: both groups' notices switch at the next take.
     fn listen(&mut self, number: u64, on: bool) {
+        self.touch(number);
         let r = self
             .resources
             .get_mut(&number)
@@ -708,7 +711,11 @@ impl Node {
                 put_varint(b, l.term);
             });
         }
-        for (&number, r) in &mut self.resources {
+        // Only a resource touched since the last gather has something to
+        // take: a take of a group left alone since the last changes nothing.
+        let mut owing = core::mem::take(&mut self.owing);
+        for &number in &owing {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
             for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
                 h.made = false;
@@ -781,7 +788,8 @@ impl Node {
             crate::fresh::ended_item(&mut items, point, reached);
         }
         self.gather_local(&mut items);
-        for (&number, r) in &mut self.resources {
+        for &number in &owing {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
             if !r.ready() {
                 continue;
             }
@@ -827,6 +835,8 @@ impl Node {
             false
         });
         self.going = going;
+        owing.clear();
+        self.owing = owing;
         self.list.items = items;
         self.list.cuts = cuts;
     }
