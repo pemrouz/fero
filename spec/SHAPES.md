@@ -42,7 +42,7 @@ Each shape below says which slice first builds it. A shape that slice 1 does not
 
 **One caution.** The record settles what most fields mean. It settles almost no sizes: it was written about rules, and the bytes were left for this page *(checked: BUILD 1.1, READY section 3)*. So most rows are P, and each P is a proposal for slice 1 to test. The thin path is the test of the shapes *(checked: BUILD 3.1)*.
 
-**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-21, after the shell's step HT's draft edits, spec/SHELL.md 2.15 item 6)*: 271 rows. 30 are S, 127 are P, 76 are N, and 38 are O. So 233 rows have a value to build against, and 38 wait on a question of section 12. Of the 4 rows more than at the count of 2026-12-16, 1 came with the node settings file (6.1, the shell's H7) and 3 with the step HT's three tape kinds (10.4). Of the 9 rows more than at the count of 2026-12-14, 3 came with the server's fresh point (10.1 call 9, 10.3 kind 12, 10.4's fresh point) and 6 with slice 1b's draft edits (five files of 6.1 and 10.3's kind 13).
+**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-21, after slice 2's draft edits, spec/HEAL.md 3)*: 322 rows. 30 are S, 149 are P, 119 are N, and 24 are O. So 298 rows have a value to build against, and 24 wait on a question of section 12. The 51 rows more than at the count after the shell's step HT's draft edits (271: 30 S, 127 P, 76 N, 38 O) all came with slice 2's draft edits: 34 in section 6 (6.1's new files and the local snapshot's name, which had no letter, and 6.7 and 6.9 to 6.12), 10 in 7.3, 1 each in 7.4 and 7.5, 3 in section 8 and 2 in section 9; 14 rows left O for P or N as their questions closed. Of the 4 rows more than at the count of 2026-12-16, 1 came with the node settings file (6.1, the shell's H7) and 3 with the step HT's three tape kinds (10.4). Of the 9 rows more than at the count of 2026-12-14, 3 came with the server's fresh point (10.1 call 9, 10.3 kind 12, 10.4's fresh point) and 6 with slice 1b's draft edits (five files of 6.1 and 10.3's kind 13).
 
 ## 1. The basic encodings
 
@@ -74,10 +74,10 @@ Why "only the shortest form": a client's record bytes become part of a batch onl
 | resource id | `id16` | Made once when the resource is founded. A founder first holds a candidate id, then the adopted one | P, question 5 |
 | group number | `u16` | A group inside one resource. The home group is 0 | P, question 6 |
 | group name | resource id, then group number: 18 bytes | Names one group on a journal row and in a Raft message | P, question 6 |
-| group incarnation | `varint` | Rises when a group is made again. Names old segments and snapshots in the store | S (field), P (encoding) |
+| group incarnation | `varint` | Rises when a group is made again. Names old segments and snapshots in the store. *Slice 2's draft (HEAL 2.15, 3.3):* 0 when a group is founded; an operator's recovery raises it by one (`meta-directory.2`) | S (field), P (encoding) |
 | slot | `u16`, 0 to 4,095 | A fixed hash bucket of partitions. A partition's slot comes from its hash, so a position never says it. The hash is below | S (count, A-16 in LAYERS 0.1), P (encoding and hash) |
 | member id | `id16` | One server process's dir. It is the disk incarnation: a new or wiped disk can never repeat one | S (128 bits, DESIGN-V5 4.1), question 5 for its use as the member's name |
-| peer id | `u64` | The id the ported Raft uses for a voter or learner, as etcd's does | O, question 5 |
+| peer id | `u64` | The id the ported Raft uses for a voter or learner, as etcd's does. *Slice 2's draft (HEAL 2.1, 3.1, 3.3):* FNV-1a 64 (as the slot's hash, below) over the member name's 16 bytes (7.3 `HELLO` field 5), then the disk id's 16 bytes (6.2 field 6), read as a whole number. So a wiped dir comes back as a new peer (`raft-config.15`, `disk-incarnation.2`). 0 is Raft's "none", so a peer id of 0 is refused `config`, as slice 1's is (a chance of one in 2^64) | P (question 5, closed for the peer id) |
 | session id | `u64` | One client process's life. A restarted process takes a new one | O, question 5 |
 | call id | `varint` | A writer's count of its attempts under one stream id (7.5 field 5) in its life, from 1. It only rises. The `ASK` carries it (7.5 field 19, V5-49 item 2) | S (field), P (encoding) |
 | attempt id | the stream id, then the call id | Names one attempt, a write's, a bare mark's or a call's, for people: a `FeroError`'s text is the stream id in hex, a dash, then the call id (question 29). Stream numbers, not it, keep a copy from being applied twice (`stream-numbers.7`) | S (V5-49 item 2) |
@@ -233,12 +233,12 @@ A batch is the records one leader appends together. It is encoded once. The same
 | 4 | not used | | Was the Raft index of this batch as one Raft entry. Left out: the leader makes a batch's bytes when it seals it, before Raft gives the entry an index, and Raft names each entry's index itself (question 4, closed for the batch). The number is not reused | dropped |
 | 5 | base offset | `u64` | The offset of the first record. Record i has offset base + i. A group's offsets count its records from 1: the first record its log holds has offset 1. So 0 names no record, as Raft's index 0 names no entry, and a last offset of 0 (6.5, 10.5) means the log holds none | S (field), P (size; the first offset) |
 | 6 | writer time | `u64`, milliseconds since 1970 | The time of every record in the batch. It never goes back, across a handover too | S (field), P (size and unit) |
-| 7 | entry kind | `u8` | 0 records, 1 a member change. A new leader's first entry is Raft's own empty entry, with no bytes, so it holds no batch and an apply skips it; a leader seals no batch of no record, so a group's log holds no batch with a count of 0 | N |
+| 7 | entry kind | `u8` | 0 records. 1 was a member change: *slice 2's draft (HEAL 3.3)* takes it out of use, and the number is not reused, since a member change is Raft's own entry of type 2 and never a batch (6.3, 7.4); a batch of kind 1 does not decode. A new leader's first entry is Raft's own empty entry, with no bytes, so it holds no batch and an apply skips it; a leader seals no batch of no record, so a group's log holds no batch with a count of 0 | N |
 | 8 | count | `u32` | How many records follow. Fixed size, so it can be filled in last | P |
-| 9 | records | as 5.2, or one member change | The content | S |
+| 9 | records | as 5.2 | The content | S |
 | 10 | checksum | `crc` over fields 1 to 9 | Finds damage. A copy with a bad batch marks it, grants no vote and repairs from a peer | S (V5-9 pick 2) |
 
-A member change's body is the ported Raft's own (etcd's ConfChangeV2: voters and learners to add or drop). Its bytes are OPEN until slice 0's port lands (question 11).
+A member change is not a batch. *Slice 2's draft (HEAL 3.3):* Raft must know an entry is a member change to apply it, so it rides as Raft's own entry of the config change type, entry type 2 in a journal row (6.3) and in an `APPEND` (7.4), with the bytes 7.4 draws, and never inside a batch.
 
 **Sizes** *(counted)*. The head, fields 1 to 8, is 51 bytes, so a batch takes 55 bytes with its checksum beside its records. A leader seals no batch of no record (field 7); the bytes of one still read, 55 long (`wire`'s golden `batch-empty.txt`). A batch is one Raft entry (question 4), so a reader takes one entry's bytes: the length is their count, and the `count` records end where the checksum starts.
 
@@ -265,10 +265,14 @@ Every file name carries the lease epoch of the process that wrote it, but `lock`
 | spare segment | `spare-<epoch>-<n>` | The next journal segment, made ahead at full size with its header, flushed, and not yet named; renamed to its segment's name when the journal reaches it (spec/SHELL.md 2.3) | S (made ahead, `journal.18`), P (name) |
 | condemned file | `condemned-<epoch>` | Written, if it can be, when a flush failed (`journal.12`). A boot that finds one in any retired folder refuses the dir | S (field, `journal.12`), P (name) |
 | retired folder | `retired-<epoch>/` | The old holder's files, read-only, never past the end the boot record names (6.2, field 3, a bound) | S |
-| resource id | `resource-<name hash>-<epoch>` | Per resource: nothing, a candidate id, an adopted id, or the id of a copy held | S (content), O question 16 |
-| group segment | not named yet | A group's entries with indexes by offset, slot and partition | O, question 3 |
-| reserve segment | not named yet | At least 1 MiB kept for removes, votes, member changes, handovers and retention marks | S (size, E-29), O question 3 |
-| local snapshot | not named yet | Section 9 | slice 2 |
+| resource id | `resource-<name hash>-<epoch>`. *Slice 2's draft (HEAL 1.3, 3.1):* inside the live folder `e<epoch>/`, so a paused old holder cannot write it after the rename; `<name hash>` is slice 1's `kernel::resource_id` over the project and the name (section 2's two FNV-1a 64 hashes), as 32 lowercase hex digits, which is no longer the resource's id in slice 2 (HEAL 2.3) | Per resource: nothing, a candidate id, an adopted id, or the id of a copy held. In bytes, 6.10 | S (content), P (name and bytes; question 16, closed for it) |
+| group folder | `groups/<resource id>-<group>/`, inside the live folder: the resource id as 32 lowercase hex digits, the group number in decimal | *Slice 2's draft (HEAL 1.3):* one folder a group copy, holding its group segments, its snapshots, its part files and its marks | P |
+| group segment | `seg-<epoch>-<incarnation>-<first>`, in the group's folder: the group's incarnation (section 2) and the Raft index of its first entry, in decimal | *Slice 2's draft (HEAL 2.10, 3.1):* a group's own journal rows, copied out of flushed journal rows, with an index by entry (6.9). Indexes by slot and partition are not drawn: no slice-2 reader asks for one | S (field, `journal.9`), P (name and bytes; question 3, closed) |
+| reserve segment | `reserve-<epoch>` | At least 1 MiB kept for removes, votes, member changes, handovers and retention marks. *Slice 2's draft (HEAL 2.11, 3.1):* a journal segment (6.6) made as the spare is, at full size with its header and flushed before it is named; when the journal opens it, it is renamed to its segment's name with field 3 set to 1 (`journal.14`) | S (size, E-29), P (name; question 3, closed) |
+| local snapshot | `snap-<epoch>-<incarnation>-<index>`, in the group's folder: the incarnation and the Raft index it stands at, in decimal | Section 9. *Slice 2's draft (HEAL 1.3, 3.1)* | P (name) |
+| part file | `part-<epoch>-<n>`, in the group's folder, `n` counting from 1 in a life | *Slice 2's draft (HEAL 1.3):* a snapshot or a group segment still being written or received, in the bytes of the file it will be named as. It is flushed, closed and only then renamed to its own name, and the folder flushed (a sealed file, HEAL 1.3); boot never reads one, and the next boot unlinks it. Its header's file kind is that of the file it becomes (4 or 5), so the rename makes it that file with no write: it has no kind of its own, which is how this page reads HEAL 3.1's "each gets a file kind" for it | P |
+| bad marks | `bad-<epoch>`, in the group's folder | *Slice 2's draft (HEAL 2.12, 3.1):* this copy's bad batches (`disk-incarnation.1`), 6.11. Written sealed, as a part file renamed over the last; unlinked once no mark is left | P |
+| unsure mark | `unsure-<epoch>`, in the group's folder | *Slice 2's draft (HEAL 2.12, 3.1):* the copy is unsure: boot cut a bad row at the journal's very end, so it grants no vote and does not stand until a leader's append has given it the leader's whole log. 6.11. Its being there is the mark; it is unlinked when the mark clears | P |
 | recorder tape | `tape-<epoch>-<first event number>`. *Since the shell's step HT* (a draft edit of slice 1b, the builder's, spec/SHELL.md 2.15 item 4; `io` follows at HT4): one tape a kernel thread, `tape-<epoch>-<thread>-<first event number>`, the thread's number in the life from 0, the front thread's 0 (under the test setting `one`, the one kernel thread's 0) | Section 10 | P |
 | node settings | `node-<epoch>` | What this life's Node was made with, so a replay of its tapes makes the same Node (spec/SHELL.md 2.9, "As built at H7"). One line of text, written once before the life's first step, never flushed: `fero-node 2` (`fero-node 1` until the kernel's step HK added `key`; a reader refuses the older head), then `<key>=<value>` fields with one space between: `every` (the tape's digest spacing), `me` (this server's place in `hosts`), `hosts` (the addresses, a comma between), `seed` (`NodeOpts.seed`, 32 hex digits), `key` (`NodeOpts.index_key`, 32 hex digits: the life's key for its groups' key indexes, crates/kernel/DESIGN.md 2.2, "The key index's hash, keyed"), `first` (the life's first chain number), Node's Raft dials (`tick-ms`, `committed`, `inflight`, `uncommitted`, `memory`, `ping-ms`, `ping-most-ms`, `restore-at-open` and `ping-idle` as 0 or 1, `transfer` as `none` or `<group>:<server>`), `flow`'s dials (`ring`, `queue`, `part`, `frame`, `past`), `fresh-ms`, `session-ms`, `election-ms`, and last `project`, its name's bytes in hex The key is in this file only, beside the tapes and not on them: no tape file and no tape event holds it. *In words (a draft edit of slice 1b, the builder's, spec/SHELL.md 2.9 and crates/kernel/DESIGN.md 2.2, "HK's review fixes"):* the head `fero-node 2` and the `key` field are a draft edit of this file, made before SHAPES is fixed at slice 1's end; this shape is no user's to read, so no card is owed. *Since the shell's step HT* (a draft edit of slice 1b, the builder's, spec/SHELL.md 2.15 item 4; `io` follows at HT4): one file a kernel thread, `node-<epoch>-<thread>`, head `fero-node 3` (a reader refuses `fero-node 2` and older); `seed` stays the life's, from which every `HELLO`'s nonce is made as before; `first` is the number the thread's own rows start at (the life's first chain number under `one`, 1 under `group`); and four fields join after `key`: `held`, 1 when the journal held rows at boot and else 0 (which the first chain number told before); `thread`, the thread's number; `group`, the group its Node holds as `<resource id in 32 hex digits>:<group number>`, `none` for the front thread, whose Node holds no group, and `all` under `one`, whose one Node holds every group; and `threads`, `one` or `group`. No tape byte moves with it | N (fields), P (name) |
 
@@ -293,7 +297,7 @@ The boot record is the header, then:
 | 1 | project | `text` | A dir of another project is refused `wrong-project` | S (field) |
 | 2 | retired folder's epoch | `u64`, 0 for none | The folder the new holder renamed before it read it | S (field), P (encoding) |
 | 3 | end | `u64` | A bound in the retired folder that this holder never reads past, named before it reads the folder. In words (slice 1b, spec/SHELL.md 2.5): the bytes of the folder's journal segments laid end to end in chain order, as they stood at the rename. With segments made at full size it is not where the rows end: that comes from the next folder's first chain number, as a segment's end comes from the next segment's name (`journal.4`). Whether `dir-lease.16`'s and `dir-lease.17`'s text says so is the owner's (spec/SHELL.md 7.3 item 9) | S (field), P (encoding) |
-| 4 | peer id | `u64` | This copy's Raft id | O, question 5 |
+| 4 | peer id | `u64` | This copy's Raft id. *Slice 2's draft (HEAL 2.1, 3.1):* made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer. Slice 1 writes the member name's first 8 bytes here | P (question 5, closed for the dir) |
 | 5 | checksum | `crc` over fields 1 to 4 | | N |
 
 ### 6.3 One journal row
@@ -304,14 +308,14 @@ One journal per process holds every group's rows. Writes go through one stream i
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | kind | `u8` | 1 an entry, 2 a term and vote, 3 a cut (section 11.5) | S (three kinds), P (codes) |
+| 1 | kind | `u8` | 1 an entry, 2 a term and vote, 3 a cut (section 11.5). *Slice 2's draft (HEAL 2.10, 2.12, 3.1):* 4 a repair, 5 an install (6.7) | S (three kinds), P (codes; 4 and 5, slice 2's) |
 | 2 | reserved | 3 bytes | Zero | N |
 | 3 | body length | `u32` | Bytes of the body | N |
 | 4 | chain number | `u64` | One more than the row before it, for the whole journal. *Since the shell's step HT* (in words, spec/SHELL.md 2.15 item 3, "Journal rows, marks and restores"): the journal thread gives each row its number as it takes each kernel thread's rows, in the order they reach it, so the one chain spans every thread; the bytes do not move | S (field), P (size) |
 | 5 | group | 18, as section 2 | Which group the row belongs to | S (field), P (encoding) |
 | 6 | reserved | 2 bytes | Zero. It brings the header to 40 bytes | N |
-| 7 | header checksum | `crc` | Over fields 1 to 6. For kinds 2 and 3 it also covers the body; for kind 1, the entry's index, term and type (17 bytes), but not the batch, which has its own | S (its own small checksum), O question 14 for size and reach |
-| 8 | body | by kind | Kind 1, an entry: its index `u64`, its term `u64` and its type `u8` (0 Raft's own empty entry, 1 a batch), then, for type 1, the batch whole as 5.3, with its own checksum. Kind 2: 6.4. Kind 3: 6.5 | S (a batch with its own checksum), N (an entry's index, term and type) |
+| 7 | header checksum | `crc` | Over fields 1 to 6. For kinds 2 and 3 it also covers the body; for kind 1, the entry's index, term and type (17 bytes), but not the batch, which has its own. *Slice 2's draft:* for kind 1 of type 2, the whole body (26 bytes); for kind 4, the index and term (16 bytes) but not the batch; for kind 5, the whole body | S (its own small checksum), O question 14 for size and reach |
+| 8 | body | by kind | Kind 1, an entry: its index `u64`, its term `u64` and its type `u8` (0 Raft's own empty entry, 1 a batch), then, for type 1, the batch whole as 5.3, with its own checksum. *Slice 2's draft (HEAL 3.3):* type 2, a member change, then its change as 7.4 draws it (9 bytes). Kind 2: 6.4. Kind 3: 6.5. Kinds 4 and 5: 6.7 | S (a batch with its own checksum), N (an entry's index, term and type) |
 
 So every byte that boot, repair or the disk check trusts sits under a checksum *(checked: `batch-checksum`)*.
 
@@ -349,7 +353,96 @@ A follower writes a cut before the entries that replace its tail. Boot replays c
 
 Segments are made ahead of use *(checked: LAYERS 1.2)*. Their size is question 15.
 
-Rules that depend on section 6: `journal`, `batch-checksum`, `dir-lease`, `disk-incarnation`, `par-repair`, `raft-term-vote`, `raft-log`, `input-recorder`, `genesis-conditional-create`, `cluster-version`.
+### 6.7 The bodies of a repair row and an install row
+
+Shape state: **draft**, slice 2's (HEAL 2.10, 2.12, 3.1).
+
+**A repair row** (kind 4). A repaired batch is a row of its own at the journal's end, since files are never cut in place (`dir-lease.18`). Boot takes it in place of the row of kind 1 that holds the same group, index and term, and reads the chain through it (`journal.8`); that bad row's taint (`journal.16`) does not apply. A repair row whose index and term name no entry row of its group is skipped as a whole row.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | index | `u64` | The Raft index of the entry it replaces, from the bad row's head, never from the bad bytes (`par-repair.5`) | N |
+| 2 | term | `u64` | That entry's term, from the same head | N |
+| 3 | batch | 5.3, whole, with its own checksum | The good batch, as the peer's `REPAIRED` brought it and its checksum passed | N |
+
+**An install row** (kind 5). Written and flushed before Node tells Raft the snapshot is stored. Boot reads it as "the group's log starts at this snapshot" (`raft-snapshot.9`).
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | index | `u64` | The snapshot's last index | N |
+| 2 | term | `u64` | Its term | N |
+| 3 | log kept | `u8` | 1 when the log after the snapshot is kept (it held the snapshot's last entry with the same index and term), 0 when the whole log goes. Any other value does not decode | N |
+
+Both rows are copied into the group's segments as they are, like any other row.
+
+### 6.8 A local snapshot's file
+
+A snapshot file is the file header (6.2, file kind 4), then section 9 from its field 2 on. Its name says its incarnation and index (6.1).
+
+### 6.9 A group segment
+
+Shape state: **draft**, slice 2's (HEAL 2.10, 3.1; `journal.9`).
+
+A group's own journal rows, copied as they are, out of journal rows a flush has covered, into the group's own file. Each new segment starts with the group's newest hard state row as of its first row, so a segment never needs an older one for its term and vote. Replaying a group's segments in order is the same as replaying its rows in the journal. A segment is written as a part file and renamed when whole (6.1), so it is never read short.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | file header | 6.2, file kind 5 | | N |
+| 2 | group | 18, as section 2 | Whose rows. Every row's own group field (6.3 field 5) must match it, or the file is refused | N |
+| 3 | rows | 6.3, one after another | The group's rows of every kind in journal order: its hard state row first, then its entries, cuts, hard states, repairs and installs. Each keeps its journal chain number, the head's hard state row (a copy of an earlier row) that row's, so boot can tell which journal rows a segment covers | N |
+| 4 | index | a `u32` an entry | For each Raft index from the first, the place, in bytes from the file's start, of the row that holds its entry in the log as it stands at the segment's end: a later entry row or repair row for an index replaces an earlier one, and a cut drops what is above it. A cut row that would drop an entry below the first index is not copied here: it ends this segment and is the next one's first row after its hard state row | N |
+| 5 | entries | `u32` | How many places field 4 holds | N |
+| 6 | first index | `u64` | The Raft index of field 4's first entry, the `<first>` of the name | N |
+| 7 | rows' end | `u64` | Where field 3 ends and field 4 starts | N |
+| 8 | checksum | `crc` over fields 2 and 4 to 7 | The index's own check; each row keeps its own. Fields 5 to 8 are a fixed 24 bytes at the file's end, so a reader finds the index without walking the rows | N |
+
+A group segment holds at most 4 GiB, by its `u32` places *(the builder's: a segment is cut long before it)*.
+
+### 6.10 The resource id file
+
+Shape state: **draft**, slice 2's (HEAL 2.3, 3.1). The file 6.1 names `resource-<name hash>-<epoch>`, written sealed (6.1, part file), and carried into each new life by a hard link (HEAL 1.3).
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | file header | 6.2, file kind 6 | | N |
+| 2 | state | `u8` | 1 a candidate this dir drew and has not yet seen stored; 2 the resource's id, founded or adopted. Any other value does not decode | N |
+| 3 | id | `id16` | The candidate, or the id | N |
+| 4 | name | `text` | The resource's name. A file under the name's hash that holds another name is a collision of the hash, and the open is refused; that refusal's name is not drawn, since 11.7 has none that fits and names are the API's | N |
+| 5 | checksum | `crc` over fields 2 to 4 | | N |
+
+The project is the boot record's (6.2), so it is not repeated. A candidate becomes the id by the file written again, sealed: a part file renamed over it, never a write in place.
+
+### 6.11 The bad marks and the unsure mark
+
+Shape state: **draft**, slice 2's (HEAL 2.12, 3.1; `disk-incarnation.1`, `par-repair.6`).
+
+**The bad marks** (`bad-<epoch>`). Rewritten sealed whole at each change, and unlinked once no mark is left. A mark is cleared only after the good batch is written and flushed.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | file header | 6.2, file kind 7 | | N |
+| 2 | group | 18, as section 2 | Whose marks | N |
+| 3 | count | `varint` | How many marks, 1 or more | N |
+| 4 | marks | for each, its index `u64` and its term `u64`, the index rising | Each bad batch, named as the row's head names it | N |
+| 5 | checksum | `crc` over fields 2 to 4 | | N |
+
+**The unsure mark** (`unsure-<epoch>`). The file header (6.2, file kind 8), the group (18, as section 2), and a `crc` over the group. Its being there is the mark; a file whose checksum fails is still the mark, since a copy that cannot tell must stay unsure.
+
+### 6.12 The store's id object
+
+Shape state: **draft**, slice 2's (HEAL 2.3, 3.1; `store-calls.1`, `genesis-conditional-create.1`). On one box, the store is a folder, the `object` setting (`.fero/<project>/objects` by default). One file a name, `id-<name hash>`, the hash as 6.1's for the resource id file.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | file header | 6.2, file kind 9, with the lease epoch and the member id of the dir that made it | Who stored it, for the operator; no reader refuses another dir's | N |
+| 2 | project | `text` | The project. A file of another project is refused `wrong-project` | N |
+| 3 | name | `text` | The resource's name. A file that holds another name is a collision of the hash, refused as 6.10's | N |
+| 4 | id | `id16` | The resource's id | N |
+| 5 | checksum | `crc` over fields 2 to 4 | | N |
+
+The create is exclusive, as HEAL 2.3 asks, and the file is written whole before it is named, as HEAL 3.1 asks: the store thread writes it under a side name `id-<name hash>.<epoch>.<n>`, flushes it, hard-links it onto `id-<name hash>` (which fails when the name is taken: the store then answers with the id stored there), unlinks the side name, and flushes the folder. So no reader ever finds the name with part of a file.
+
+Rules that depend on section 6: `journal`, `batch-checksum`, `dir-lease`, `disk-incarnation`, `par-repair`, `raft-term-vote`, `raft-log`, `raft-snapshot`, `input-recorder`, `genesis-conditional-create`, `store-calls`, `cluster-version`.
 
 ## 7. The wire
 
@@ -372,7 +465,7 @@ One link joins a pair of machines and serves every group and resource they share
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | verb | `u8` | Section 11.1 | S (20 verbs), P (codes) |
+| 1 | verb | `u8` | Section 11.1 | S (20 verbs; slice 2's draft adds 5), P (codes) |
 | 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names none in slice 1; a `SNAP` names bits 0 to 3 (7.6 field 3) | P |
 | 3 | length | `u32` | Bytes of the body. Fixed size, so it can be filled in last | P |
 | 4 | body | by verb | Sections 7.3 to 7.6 | |
@@ -388,20 +481,42 @@ A receiver that meets a verb it does not know ends the link *(reasoned: fail clo
 | 1 | project | `text` | A peer of another project is refused `wrong-project` | S |
 | 2 | protocol version | `u8` | The sender's version, as in every frame header | S |
 | 3 | lowest version | `u8` | The oldest protocol the sender can still speak, for a roll | N |
-| 4 | role | `u8` | 1 a member, 2 a client | N |
-| 5 | member id | `id16`; zero from a client | Who is calling. In words (a draft edit of slice 1b, spec/SHELL.md 2.7): in slice 1 a member's `HELLO` carries its member name here, two FNV-1a 64 hashes over the project and the member's address in `hosts`, made as a resource's id is made from its project and its name; the first of the two is its Raft peer id. It is not the disk incarnation, which 6.2's field 6 calls the member id. A client's stays zero. No byte changes | N, question 5 |
+| 4 | role | `u8` | 1 a member, 2 a client. *Slice 2's draft (HEAL 2.13, 3.2):* 3 a directory link, from a server or a client to a directory at a `rendezvous` address; such a link carries only the directory's verbs below and `PING` | N |
+| 5 | member id | `id16`; zero from a client | Who is calling. In words (a draft edit of slice 1b, spec/SHELL.md 2.7): in slice 1 a member's `HELLO` carries its member name here, two FNV-1a 64 hashes over the project and the member's address in `hosts`, made as a resource's id is made from its project and its name; the first of the two is its Raft peer id. It is not the disk incarnation, which 6.2's field 6 calls the member id. A client's stays zero. No byte changes. *Slice 2's draft (HEAL 2.1):* the peer id is no longer its first half but section 2's, made from it and field 7 | N, question 5 |
 | 6 | nonce | 16 random bytes, fresh for each link | What the door's proof covers, from both sides, so a proof cannot be replayed (`cluster-credentials.1`, `cluster-credentials.2`). Sent from slice 1, so the shape does not change when the door turns on in slice 7 | S (field), P (size) |
+| 7 | disk id | `id16`; zero from a client and on a directory link from a client | *Slice 2's draft (HEAL 2.1, 3.2):* the sender's disk incarnation, 6.2 field 6, so a peer can make its peer id (section 2) and tell a wiped dir from the one it knew (`disk-incarnation.2`). In the bytes it comes after field 5 | N |
+| 8 | code hashes | `varint` count, then 16 bytes each | *Slice 2's draft (HEAL 2.14, 3.2):* the code this machine can run (`meta-catalog.3`), checked when a machine joins and by healing. Count 0 from a client. What a hash covers is the owner's (HEAL 7.3 item 4), so only its size is drawn | N |
+
+In the bytes, since slice 2's draft: fields 1 to 5, then 7, then 6, then 8.
 
 **`PING`**, when no other frame went that way for `ping.ms`. Any frame is a sign of life. Slice 1.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | clock | `u64`, milliseconds since 1970 | The sender's clock, for writer time | S (field), P (size and unit) |
-| 2 | says of itself | the message's flags (7.2 field 2), no body byte: bit 0 draining, bit 1 retiring | What the sender says of itself | S (field), P (encoding) |
+| 2 | says of itself | the message's flags (7.2 field 2), no body byte: bit 0 draining, bit 1 retiring. *Slice 2's draft (HEAL 2.1, 2.7, 2.11, 3.2):* bit 2 disk full, bit 3 drained | What the sender says of itself | S (field), P (encoding) |
 
 **`DOOR`** carries the handshake's proofs: each side's proof covers both nonces the two `HELLO`s carried, so it cannot be replayed or sent back *(checked: `cluster-credentials.1`, `cluster-credentials.2`)*. The nonces ride `HELLO`, not `DOOR`, as in v4's door, which saves a round trip on every new link. **`DIAG`** serves the debugger. Both are built in slice 7. Their other fields are O (question 28).
 
-Rules that depend on it: `link-pings`, `writer-time`, `cluster-version`, `cluster-credentials`, `soft-directory`.
+**The directory's verbs** *(slice 2's draft, HEAL 2.13, 3.2; `soft-directory.1` to `.13`)*. They ride a member's link to a directory and a client's link to a `rendezvous` address, both of role 3, and no other link: met elsewhere, the link ends. The project is the link's, from its `HELLO`, so no message names it. Their flags are zero. A kind byte other than those named does not decode.
+
+| Verb | Fields | State |
+|---|---|---|
+| `ANNOUNCE` | kind `u8`. Kind 1, a resource held: its name `text`, its id `id16`, the address to dial for it `text`. Kind 2, the sender as a machine: its peer id `u64`, its member address `text`, the copies it holds `varint`, its room `u8` (the share of its disk free, in 256ths), its code hashes as `HELLO` field 8. Sent again on every new link to a directory (`.3`); a second kind 2 on one link replaces the first | N |
+| `WITHDRAW` | kind `u8`. Kind 1: the name `text` of a resource no longer held (`.5`). Kind 2: the machine itself, no more | N |
+| `LOOKUP` | a lookup number `varint`, the asker's, echoed by the answer; kind `u8`. Kind 1: a resource's name `text`. Kind 2: the machines, no more | N |
+| `LISTING` | the lookup number `varint`; kind `u8`, as the lookup's; a `varint` count; then for kind 1 each address `text`, and for kind 2 each machine as `ANNOUNCE`'s kind 2 body. A count of 0 is "none found" (`.10` asks again after a growing delay) | N |
+
+**`HINT`** *(slice 2's draft, HEAL 2.6, 3.2; `planner-hints.1` to `.6`)*, a planner hint a server routes to the leaders of the groups it names. It rides member links only. Its flags are zero.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | kind | `u8` | 1 gone, 2 lead, 3 place. Any other does not decode | N |
+| 2 | resource | `id16` | Whose groups | N |
+| 3 | groups | `varint` count, then a `u16` each, rising | The groups it names, 1 or more | N |
+| 4 | machines | `varint` count, then a peer id `u64` each | Gone and lead name exactly one; place names one or more, in placement order | N |
+
+Rules that depend on it: `link-pings`, `writer-time`, `cluster-version`, `cluster-credentials`, `soft-directory`, `planner-hints`.
 
 ### 7.4 The Raft family (L1)
 
@@ -413,6 +528,9 @@ Every Raft message starts with the same fields. They are the ported Raft's messa
 | 2 | from | `u64` | The sender's peer id | S (etcd), question 5 |
 | 3 | to | `u64` | The receiver's peer id | S (etcd), question 5 |
 | 4 | term | `u64` | The sender's term | S (etcd), P (size) |
+| 5 | incarnation | `varint` | *Slice 2's draft (HEAL 2.15, 3.3):* the group's incarnation (section 2) as the sender holds it. A message of another incarnation than the receiver's is dropped, never stepped: a copy of an earlier life of a recovered group cannot vote in or append to the new one (`meta-directory.2`). Slice 1 sends 0. In the bytes it comes after field 1 | N |
+
+In the bytes, since slice 2's draft: fields 1, 5, 2, 3, 4. The peer ids in fields 2 and 3 are section 2's (question 5, closed for them).
 
 Then, by verb:
 
@@ -420,13 +538,13 @@ Then, by verb:
 |---|---|---|---|
 | `VOTE` | 1 | last log term `u64`; last log index `u64`. Flag bit 0: this is a pre-vote. Flag bit 1: sent for a leader transfer | S (pre-vote is a `VOTE` with a flag), P (bytes) |
 | `VOTED` | 1 | Flag bit 0: answers a pre-vote. Flag bit 1: refused | S (etcd), P (bytes) |
-| `APPEND` | 1 | previous log term `u64`; previous log index `u64`; commit `u64`; a `varint` count of entries; each entry its term `u64` and its type `u8` (0 Raft's own empty entry, 1 a batch, as 6.3), and for type 1 its batch exactly as 5.3. An entry's index is the previous index plus its place, counted from 1. Flag bit 0: a heartbeat, with no entry. Flag bit 1: a batch here holds a `replicated` write (built second). Flag bit 3: asks for a read index (etcd's `MsgReadIndex`), with no entry. Flag bit 4: a context follows the verb's fields: a `varint` length, then its bytes (a heartbeat's, and a read index's) | S (carries a batch with its one checksum; the `replicated` flag, LAYERS 7), P (entries, and bits 0, 3 and 4; question 11) |
-| `APPENDED` | 1 | index `u64`; hint index `u64`; hint term `u64`. Flag bit 0: refused. Flag bit 1: answers a heartbeat. Flag bit 2: an early report, "handed to the operating system" (built second). Flag bit 3: gives a read index, the index in its index field (etcd's `MsgReadIndexResp`). Flag bit 4: a context follows the verb's fields: a `varint` length, then its bytes (a heartbeat's answer's, and a read index's) | S (etcd), P (bits 3 and 4; question 11), O question 11 for the early report |
-| `SNAPSHOT` | 2 | The snapshot's last index and term, the members at that index, then the snapshot's bytes in chunks (section 9) | O, question 22 |
-| `TIMEOUT-NOW` | 1 | None. It serves hand-overs, the hand-back and lead hints. In slice 1 it serves only a leadership transfer that a test setting starts (a draft edit of slice 1b, spec/SHELL.md 2.6 and 3.2; its rules, `raft-leader-transfer.3` and `.4`, were slice 1's already) | S (LAYERS 7), P |
-| `QUIET` | 2 | index `u64`: "quiet at i" | O, question 11 |
-| `REPAIR` | 2 | offset `u64` of the bad batch | O, question 11 |
-| `REPAIRED` | 2 | the batch, exactly as 5.3 | O, question 11 |
+| `APPEND` | 1 | previous log term `u64`; previous log index `u64`; commit `u64`; a `varint` count of entries; each entry its term `u64` and its type `u8` (0 Raft's own empty entry, 1 a batch, 2 a member change, as 6.3), and for type 1 its batch exactly as 5.3; *slice 2's draft (HEAL 3.3)*, for type 2 its change: the change's kind `u8` (etcd's numbers: 0 add a voter, which is how a learner is promoted, 1 remove, 3 add a learner; 2, etcd's update, does not decode) and the peer id `u64` it names. An entry's index is the previous index plus its place, counted from 1. Flag bit 0: a heartbeat, with no entry. Flag bit 1: a batch here holds a `replicated` write (built second). Flag bit 3: asks for a read index (etcd's `MsgReadIndex`), with no entry. Flag bit 4: a context follows the verb's fields: a `varint` length, then its bytes (a heartbeat's, and a read index's) | S (carries a batch with its one checksum; the `replicated` flag, LAYERS 7), P (entries, and bits 0, 3 and 4; question 11) |
+| `APPENDED` | 1 | index `u64`; hint index `u64`; hint term `u64`. Flag bit 0: refused. Flag bit 1: answers a heartbeat. Flag bit 2: an early report, "handed to the operating system" (built second). Flag bit 3: gives a read index, the index in its index field (etcd's `MsgReadIndexResp`). Flag bit 4: a context follows the verb's fields: a `varint` length, then its bytes (a heartbeat's answer's, and a read index's). *Slice 2's draft (HEAL 2.8, 3.3):* flag bit 5: the sender's main thread is not healthy (`watchdog.3`), on any answer; Raft's own fields are unchanged | S (etcd), P (bits 3, 4 and 5; question 11), O question 11 for the early report |
+| `SNAPSHOT` | 2 | *Slice 2's draft (HEAL 2.10, 3.3):* one chunk a message. Flag bit 0: the first chunk, with the head before it: the snapshot's last index `u64` and term `u64`, the members at that index as section 9 field 5, and the size in bytes `u64` of what the chunks carry. Flag bit 1: the last chunk. Then each chunk: its place `u64` in what the chunks carry, and its bytes as `bytes`, at most 64 KiB. The chunks carry the snapshot file from section 9's field 2 on; the receiver writes its own file header (6.2) before them, in a part file (6.1). Flag bit 2, sent back by the receiver with no head and no chunk: it refuses a third snapshot at a time (`healing-self.18`); the answer's name is the owner's (HEAL 7.3 item 9) | P (question 22, closed for the verb) |
+| `TIMEOUT-NOW` | 1 | None. It serves hand-overs, the hand-back and lead hints. In slice 1 it serves only a leadership transfer that a test setting starts (a draft edit of slice 1b, spec/SHELL.md 2.6 and 3.2; its rules, `raft-leader-transfer.3` and `.4`, were slice 1's already). *Slice 2's draft (HEAL 2.6, 3.3):* flag bit 0: a hand-back's (`handback.3`, `.4`). A hand-over's or a hint's has it clear and is taken as before; a hand-back's is dropped by a group's thread that holds no place for its group. The preferred member's ask to its leader that comes before a hand-back (HEAL 2.6) has no message in HEAL 3, so none is drawn here | S (LAYERS 7), P (bit 0, slice 2's) |
+| `QUIET` | 2 | *Slice 2's draft (HEAL 2.9, 3.3):* a kind `u8`, then by kind. 1 "quiet at i" (`quiet-groups.3`): index `u64`. 2 a follower's ask to wake the group (`.4`): nothing more. 3 the log's end of the header's group on the sender, sent for each group two servers share when a link comes back (`.7`): last index `u64` and its term `u64`. Any other kind does not decode | P (question 11, closed for it) |
+| `REPAIR` | 2 | *Slice 2's draft (HEAL 2.12, 3.3):* the bad batch's index `u64` and term `u64`, from its row's head, never from the bad bytes (`par-repair.5`) | P (question 11, closed for it) |
+| `REPAIRED` | 2 | *Slice 2's draft (HEAL 2.12, 3.3):* the index `u64` and term `u64` the `REPAIR` named, then the batch exactly as 5.3. A copy keeps it only if the term is the one its row's head names and the batch's checksum passes. A peer that cannot answer sends nothing; the asker asks another | P (question 11, closed for it) |
 
 An `APPEND` is written as a small header and then the batch's own bytes, untouched *(checked: LAYERS 1.4)*. Since slice 1b's draft edit each entry's term and type come before its batch; they are not batch bytes, so the frame's checksum covers them (7.1 field 5). `wire`'s Raft verbs and their golden files are built at step H4a (spec/SHELL.md 3.2, "As built at H4a"), with three draft edits in words. A reader finds the batches the frame's checksum leaves out by walking each `APPEND`'s fields, each batch by its own length; where an `APPEND` cannot be walked so, the checksum covers the rest of that message, so it is still checked before the messages are read. A context (flag bit 4) goes only with a heartbeat or a read index, or their answers, and holds at least one byte: no context is bit 4 clear. Refused (`APPENDED`'s bit 0) goes only on a plain answer. No byte of a legal message changes.
 
@@ -479,9 +597,10 @@ A room write, a deriver's bump and the admin asks take their fields in their own
 | 9 | reason | `text`; with `rule`, `invalid`, `schema`, `threw`, and only with them | The author's own words | S (field), P (encoding) |
 | 10 | result | a value; with flag bit 2, on a done answer to a call | What the method returned | S (field), question 2 |
 | 11 | method table version | `varint`, in every answer; 0 until `methods.6` (slice 4) | A newer number tells the client to fetch the table again | S (a reading of LAYERS 7), O question 26 |
-| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none. The layout is the whole map, in one legal form: its runs start at slot 0, each where the last ended, and end at exactly 4,096; two touching runs never name one group; and every run's group is in (6), whose group numbers rise strictly. It names the home group's slots too, though section 2 says the home group is 0, since a map that could name them or leave them out would have two forms for one meaning. In each group, the members rise strictly by peer id, so a group has one form and its leader hint one index | Answers field 4 of the ask, on the answer to a hint or to a write that carried the check, whatever the write's code but `wrong-cluster`. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2) | N (slice 1's form; question 26, closed for slice 1) |
+| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none. The layout is the whole map, in one legal form: its runs start at slot 0, each where the last ended, and end at exactly 4,096; two touching runs never name one group; and every run's group is in (6), whose group numbers rise strictly. It names the home group's slots too, though section 2 says the home group is 0, since a map that could name them or leave them out would have two forms for one meaning. In each group, the members rise strictly by peer id, so a group has one form and its leader hint one index | Answers field 4 of the ask, on the answer to a hint or to a write that carried the check, whatever the write's code but `wrong-cluster`. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2). *Slice 2's draft (HEAL 2.2, 3.2), no byte moves:* a group's members in (6) are its voters and learners, each with its member name and address from the home log's members record (section 8); the placement and the preferred member are not sent, and (6) keeps its form as drawn here though section 8's group record in the log names its members by peer id alone | N (slice 1's form; question 26, closed for slice 1) |
+| 13 | home incarnation | `varint`; with `wrong-cluster`, and only with it | *Slice 2's draft (HEAL 2.15, 3.2):* the incarnation of the answering server's home group for the checked name, 0 when it holds no copy, so a client holding an older incarnation learns the resource was recovered | N |
 
-**The answer's flags and order** (a draft, for slice 1's codec). The bytes say which fields follow, so a reader needs no memory of the ask. Bit 0: skipped (field 5). Bit 1: the resource check's answer follows (field 12). Bit 2: a result follows (field 10). Bit 3: a version follows (field 4). Fields 1 to 3 and 11 are in every answer; the others follow in the table's order when their bit or code says so. One legal form: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`, since a failed check is answered with it clear. A check that passed puts field 12 on the ask's answer whatever its code: a write that carried the check and met `conflict` still tells the client the layout.
+**The answer's flags and order** (a draft, for slice 1's codec). The bytes say which fields follow, so a reader needs no memory of the ask. Bit 0: skipped (field 5). Bit 1: the resource check's answer follows (field 12). Bit 2: a result follows (field 10). Bit 3: a version follows (field 4). Fields 1 to 3 and 11 are in every answer; the others follow in the table's order when their bit or code says so. One legal form: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`, since a failed check is answered with it clear; *since slice 2's draft,* field 13 instead. A check that passed puts field 12 on the ask's answer whatever its code: a write that carried the check and met `conflict` still tells the client the layout.
 
 Rules that depend on it: `stream-numbers`, `client-sessions`, `caller-keys`, `writer-judging`, `slot-table`, `route-smart`, `route-forward`, `srchi-marks`, `fence-tokens`, `ack-stages` (later), `cluster-version`, `soft-directory`, `restore-mark` (later).
 
@@ -553,13 +672,32 @@ A system record is a record of kind 4 (11.3); its first body byte says which (11
 
 | Record | Log | Fields | Slice | State |
 |---|---|---|---|---|
-| settings | home | The first open's options as a value; the allowed code hashes; the write gate, open or read-only | 2 | S (fields), O question 13 for the bytes |
-| settings version taken up | every group | The settings version this group takes up from this offset (`meta-catalog.5`) | 2 | S (field), O question 13 |
-| slot table | home | Runs of: first slot `u16`, run length `varint`, group number `u16`, then the slot's version: epoch, move name, writer incarnation, step. Nothing at all while every slot is in the home group | 2 (fixed), 3 (moves) | S (run-length coded; 56 to 196 B, E-36), O question 13 |
-| group record | home | Per group: its members (peer id, member id, address), its leader as a hint, its incarnation | 2 | S (fields), P (bytes) |
+| members | home | *Slice 2's draft (HEAL 2.1, 3.4):* every member the resource has had: its peer id, member name, disk id and address, and whether it is gone. A removed member stays, marked gone, so a peer id is never read as two machines | 2 | P (bytes below) |
+| settings | home | The first open's options as a value; the allowed code hashes; the write gate, open or read-only | 2 | S (fields), P (bytes below) |
+| settings version taken up | every group | The settings version this group takes up from this offset (`meta-catalog.5`) | 2 | S (field), P (bytes below) |
+| slot table | home | Runs of: first slot `u16`, run length `varint`, group number `u16`, then the slot's version: epoch, move name, writer incarnation, step. Nothing at all while every slot is in the home group | 2 (fixed), 3 (moves) | S (run-length coded; 56 to 196 B, E-36), P (slice 2's bytes below), O question 13 for the slot's version |
+| group record | home | Per group: its members (its config, as peer ids), its leader as a hint, its incarnation. *Slice 2's draft (HEAL 2.2, 3.4):* and its placement and preferred member, or none | 2 | S (fields), P (bytes; placement and preferred member, slice 2's draft) |
 | version | home | The protocol version the resource's entries and frames use | 2 | S (field), P (`u8`) |
-| fold version | every group | `data`'s schedule version and fero's L2 version in force from this offset (`fold-version.1`) | 2 | S (field, OPS-12), O question 13 |
+| resource version taken up | every group | *Slice 2's draft (HEAL 2.14, 3.4):* the resource's version this group takes up from this offset | 2 | P (bytes below) |
+| fold version | every group | `data`'s schedule version and fero's L2 version in force from this offset (`fold-version.1`) | 2 | S (field, OPS-12), P (bytes below) |
+| recover | the recovered group's | *Slice 2's draft (HEAL 2.15, 3.4):* the operator's command as taken: the group, its new incarnation, the copies it kept | 2 | P (bytes below) |
 | move entries | the source's and the target's | The early copy, the fence, the final copy with its `END`, an abort, a reopen; the carried set. The slot's row stays in the home log's slot table | 3 | O, question 13 |
+
+**In bytes** *(slice 2's draft, HEAL 3.4)*. A system record is 5.2's fields 1, 2 and 4: field 2 with change type 0, record kind 4, and bits 5 to 7 clear, so no `at`, no mark and no more flags; field 4, the slot sequence, 0, since a system record is in no slot and a reader's cursor does not move for it. Fields 5 to 7 are absent. Then the body code `u8` (11.11), then the body. A reader that knows the code and finds bytes past its body skips them, by the record's length (11.11 rule 1).
+
+| Code | Record | Body |
+|---|---|---|
+| 1 | slot table | a `varint` count of runs, then each run as 7.5 `ANSWER` field 12's (5) draws it, with the slot's version as four zero bytes until question 13 settles it. A count of 0: every slot is in the home group. Otherwise the runs start at slot 0, each where the last ended, and end at exactly 4,096 |
+| 2 | group record | group `u16`; incarnation `varint`; voters: a `varint` count, then a peer id `u64` each, rising; learners: the same; the leader hint, a peer id `u64`, 0 for none; the placement: a `varint` count, then a peer id `u64` each, in its order; the preferred member, a peer id `u64`, 0 for none. A group leader's proposal (HEAL 2.2) sends its placement with no order and no pick; the home group's apply orders it and picks, so a copy reads the placement and the pick from its applied table, never from a proposal's bytes |
+| 3 | version | the version `u8` |
+| 4 | fold version | `data`'s schedule version `varint`, then fero's fold version `varint` |
+| 5 | members | the whole table, each time: a `varint` count, then each member, rising by peer id: its peer id `u64`, member name `id16`, disk id `id16`, address `text`, state `u8` (0 a member, 1 gone; any other does not decode) |
+| 6 | resource version taken up | the version `u8` |
+| 128 | settings | the settings version `varint`; the options as a value (section 4); the allowed code hashes, a `varint` count then 16 bytes each, as `HELLO` field 8; the write gate `u8` (0 open, 1 read-only, then its reason `text`) |
+| 129 | settings version taken up | the settings version `varint` |
+| 131 | recover | group `u16`; the new incarnation `varint`; the copies kept: a `varint` count, then a peer id `u64` each, rising |
+
+Codes 5 and 6 are must-understand, as 1 to 4 are: a client that does not know the members cannot follow the group's addresses, and a resource version it has not taken up may change the bytes that follow. Recover is may skip: a client learns its effect from the new incarnation (7.5 field 13). The group record's two new fields, the placement and the preferred member, go at its body's end, after the fields the record settled (its members, leader hint and incarnation), as 11.11 rule 1 asks.
 
 Rules that depend on it: `slot-table`, `slot-move`, `move-policy`, `meta-members`, `meta-catalog`, `meta-directory`, `cluster-version`, `fold-version`, `genesis-conditional-create`.
 
@@ -573,10 +711,14 @@ Shape state: **draft**. A picture on the wire (7.6) is built in slice 1. A local
 | 2 | format | `u16` | Section 11.9 | S (field), P (size) |
 | 3 | group | 18 | Whose rows | S (field), P (encoding) |
 | 4 | last index and term | `u64`, `u64` | The log place the snapshot stands at, for Raft | S (etcd), P (bytes) |
-| 5 | members | the member change body of 5.3 | The group's voters and learners at that place | S (etcd), O question 11 |
-| 6 | cursor | as 3.3 fields 4 to 6 | One position per slot held | S |
-| 7 | rows | in blocks: `varint` count, then per row its key, version and bytes as 7.6 fields 6 to 8, then a `crc` per block | The folded rows | S (key, version, bytes), N (blocks) |
-| 8 | L2's tables | not drafted | What sits beside the rows: the stream tables (high marks, kept answers and floors), the highest fence tokens, the last writer time | S (they ride a snapshot), O question 22 |
+| 5 | members | the member change body of 5.3. *Slice 2's draft (HEAL 3.3, 3.5):* the voters, a `varint` count then a peer id `u64` each, rising; then the learners, the same. A joint config is not drawn: slice 2 makes one change at a time | The group's voters and learners at that place (etcd's config state) | S (etcd), P (question 11, closed for it) |
+| 6 | cursor | as 3.3 fields 4 to 6 | One position per slot held. It is also each slot's sequence, so field 8 does not repeat it | S |
+| 7 | rows | in blocks: `varint` count, then per row its key, version and bytes as 7.6 fields 6 to 8, then a `crc` per block. *Slice 2's draft (HEAL 3.5):* a block of count 0, with its `crc`, ends the rows. The rows are in slot order, rising, and within a slot in the order of their keys' encoded bytes, so two copies' snapshots of one index are byte for byte equal (the `snapshot-equal` monitor) | The folded rows | S (key, version, bytes), N (blocks) |
+| 8 | L2's tables | *Slice 2's draft (HEAL 2.10, 3.5; `judging-state.1`):* four tables, each in blocks as field 7's, a block of count 0 ending each. (1) The streams: per stream its slot `u16`, stream `u64`, high mark `varint`, floor `varint`, then its kept answers, a `varint` count and each, by number rising: its number `varint`, the Raft index `u64` of the entry that holds its record, its code `u8` (11.7), its flags `u8` (bit 0 skipped; bit 1 the version follows, as `ANSWER` field 4; bit 2 the current version follows, as field 8; not both; others zero) and the position (3.1) bit 1 or 2 names; the streams in slot order, then stream order. (2) The fence table: per lock its slot `u16`, name `text` and highest token as a position; empty until slice 4. (3) The caller keys: per slot `u16`, a once name `text` and its answer's code `u8`; empty until slice 6. (4) The last writer time: one entry, `u64` milliseconds since 1970 | What sits beside the rows: the stream tables (high marks, kept answers and floors), the highest fence tokens, the last writer time. Each slot's sequence is field 6's | S (they ride a snapshot), P (question 22, closed for slice 2's tables) |
+| 9 | digest | `u64` | *Slice 2's draft (HEAL 2.10, 3.5):* FNV-1a 64 over field 7's bytes, blocks and checksums included, for the history window's snapshot (`past-reader.1` reads it later). Written last, in place in the part file before it is sealed | N |
+| 10 | head checksum | `crc` over fields 2 to 6 and 9 | *Slice 2's draft:* the head's own check; the rows and tables keep theirs. Written last with field 9 | N |
+
+*Slice 2's draft:* in the bytes, fields 9 and 10 follow field 6, before the rows, so a reader checks the head before it reads a row; the writer leaves their 12 bytes and fills them once the rows are written. On the wire (`SNAPSHOT`, 7.4) the chunks carry fields 2 to 10 as the file holds them; a picture (7.6) is not changed by this draft.
 
 Rules that depend on it: `raft-snapshot`, `subscribe`, `stream-numbers`, `client-sessions`, `srchi-marks`, `fence-tokens`, `tier`, `fold-version`, `forks` (later).
 
@@ -607,6 +749,8 @@ Shape state: **draft**. Built in slice 1. The list is short and lives in one che
 **Call 6's output in bytes** (a draft; forms 1 and 2 as built at the server page's S3, form 3 over one partition and form 5 at the deriver's R4a, form 3 over the whole resource and form 4 at the server page's S6). Form 1, per key in the order asked: `u8` 1, then the row number `varint`, the version (3.1) and the row's bytes (section 4); or `u8` 0 for no row. Form 2, per row number in the order asked: the place's key as 5.1's row-key list, a count of 0 when the number names no place as of the last take; then `u8` 1, the version and the bytes, or `u8` 0 when no row is there. Form 3 over one partition: from the place the cursor names (0 for the first), in the order places were given, each row of the partition there as of the last take, as `u8` 1, the row's key as 5.1's row-key list, the row number `varint`, the version (3.1) and the row's bytes (section 4); then `u8` 0 and the cursor `varint` to go on from: the place of the next row not given, or 0 once the pass is done. A pass gives as many whole rows as fit with room left for the longest end (6 bytes), at least one, and fills nothing when its first row does not fit; a cursor past its group's places ends a pass over one partition at once. Form 5: each stream of the name part with an applied mark, group 0's then group 1's, each in the order its group first held it, as the output slot `u16`, the stream `u64` and the applied mark `varint`, to the end of the bytes; nothing for a name part with none. Form 3 over the whole resource: as over one partition, each row of the resource there as of the last take, group 0's places in the order given, then group 1's; the cursor names a place by its index in its group's order of places, plus 2^32 for a place of group 1, so it is below 2^33 and its `varint` fits the 6 bytes kept for the end. A cursor past its group's places goes on at the next group's first place, so one past group 0's places gives group 1's rows from its first; one past group 1's places, or a group number of 2 or more, ends the pass at once. Form 4: the count of the resource's rows there as of the last take, both groups', as a `varint`.
 
 A **row number** is a row's place in a server's row store (`row-store.1`). It is not one of the 4,096 slots, and it never leaves the process: no frame, record or snapshot carries it. Only the recorder's tape does (10.4), for a replay of that same run, where the kernel places rows the same way. A key removed and added again within one take keeps its row number, so one take never names one key at two numbers (`data` 5's B6); in slice 1 a removed row keeps its place and key for good (spec/ROWSTORE.md part 6). *Since the shell's step HT* (a draft edit of slice 1b, the builder's, spec/SHELL.md 2.15 item 2): each group's region has a number space of its own, its places numbered from 0 in its own list of chunks, and the row number the line carries for a group's place p is 2p + g, g the group's number, still a `varint`: unique across the resource, its group its lowest bit. Node makes it wherever a number goes up the line (kinds 7 and 8, call 6's answers) and reads it back at call 6's form 2. So a number may reach 2^32 − 3, five bytes as a `varint` from 2^28 as before, and a reader takes it as a whole number, never through a 32-bit operator. Under the test setting `one` (2.15 item 1) the one list and its numbers stay as before.
+
+**Slice 2's calls are not drawn** (HEAL 3.6). `hint` (HEAL 2.6), `recover` (HEAL 2.15) and `stop` with a leave flag (HEAL 2.7) are drawn at the step that builds each, once the owner has named them, since users and the platform call them (HEAL 7.3 items 2 and 3). G0 leaves them out on purpose.
 
 ### 10.2 A write app code made, going down
 
@@ -704,13 +848,15 @@ A tape file is a file header (6.2), file kind 3 and format version 1 in slice 1,
 
 **The shell's step HT's draft edits** (spec/SHELL.md 2.15 item 6, made at its step HT0). Kinds 23, 24 and 25 are new, each under `group` alone; kinds 4 and 6 say whose numbers they carry; kinds 1, 11, 14 and 22 keep their bytes; and under the test setting `one` no event's bytes move. `wire` and the kernel take the three new kinds at HT1, with golden files; `io` and the world make them from HT3 and HT4 (2.15 item 9).
 
+**Slice 2's tape kinds** (HEAL 3.6). Each new input slice 2 makes is a tape kind, drawn at the step that first makes it, from 26 on in 11.10: a dial's answer, a snapshot written, a snapshot chunk received, a snapshot send ended, a snapshot piece loaded, free space and a directory message. A store's answer is kind 5, store call done, as drawn. Kind 7, bad batch found, will name the batch by the index and term from its row's head in place of an offset, as `REPAIR` does (HEAL 2.12), at the step that builds repair. A snapshot's cut makes effects, folded into the digest, not inputs. The front thread's counts for the two-snapshots cap and the hand-back's cap (HEAL 2.5) take kind 23 forms from 15, numbered at G6 and G9, and the watchdog's judgement handed to each group's thread (HEAL 2.8) its own form at G12; forms 13 and 14 are slice 4's.
+
 **One legal form** (a draft, for slice 1's reader). An event's body is exactly its length. A kind the reader does not know is refused, never skipped, since a replay must take every input. A journal pointer's count is at least 1, but inside a log read's entry (kind 21), and a Raft fact's until kind 18 retired at H4c, where a count of 0 has a first chain number of 0; a log read's entry names one batch or none, so its count is 1 or 0. In slice 1a no frame received carries a batch (Raft sits outside the kernel, and a Raft verb closes the link), so a frame is recorded whole: its 12 bytes of header and the body its length gives, which is all a reader checks, since a frame with a bad magic or checksum is still an input. A journal pointer as an event of its own comes in slice 1b, with the frames that carry batches. A boot piece's first chain number is at most its last (since step H4b; a boot that reads no row hands Node no piece).
 
 In slice 1 the tape has no checksum of its own: a torn last event at a file's end, one that ends inside its kind, its length or its body, is cut on read and the cut reported, as a torn journal row is (`journal.5`); a whole event whose body does not read is refused. Its window is a size in bytes, a dial of the shell, with no config key in slice 1 (question 23, closed for slice 1). The kernel's effects are not on the tape, but their digest is (the effects digest): a replay makes them again and compares.
 
 ### 10.5 Health
 
-Shape state: **draft**. Slice 1 builds the least of it; health is whole in slice 2 (OPS-02).
+Shape state: **draft**. Slice 1 builds the least of it; health is whole in slice 2 (OPS-02). *Slice 2's rows* (HEAL 2.1 to 2.17, 3.6) are not drawn at G0: each step adds its rows' fields at a row's end, or a row kind after these, as the paragraph on slice 1's least allows, and question 25 closes at HEAL's G15, health in full; the rows' names are the owner's (HEAL 7.3 item 9).
 
 What users see is settled *(checked: API 6)*: `cluster.value` with `writable`, `me`, `members`, `groups`, `links` and `health`, where a health row is `{ kind, severity, since, message, fix }` and severity is `info`, `warn` or `down`. The text of `message` and `fix` is made in JavaScript. Rust hands up plain numbers.
 
@@ -770,6 +916,11 @@ Every number here is a draft pick (P). Every name is from the record unless mark
 | `0x02` | `DOOR` | link | L0 | 7 |
 | `0x03` | `PING` | link | L0 | 1 |
 | `0x04` | `DIAG` | link | L0 | 7 |
+| `0x05` | `ANNOUNCE` | link | L0 | 2 (draft, HEAL 3.2) |
+| `0x06` | `WITHDRAW` | link | L0 | 2 (draft, HEAL 3.2) |
+| `0x07` | `LOOKUP` | link | L0 | 2 (draft, HEAL 3.2) |
+| `0x08` | `LISTING` | link | L0 | 2 (draft, HEAL 3.2) |
+| `0x09` | `HINT` | link | L1 | 2 (draft, HEAL 3.2) |
 | `0x10` | `VOTE` | Raft | L1 | 1 |
 | `0x11` | `VOTED` | Raft | L1 | 1 |
 | `0x12` | `APPEND` | Raft | L1 | 1 |
@@ -787,7 +938,7 @@ Every number here is a draft pick (P). Every name is from the record unless mark
 | `0x33` | `END` | flow | L3 | 1 |
 | `0x34` | `CREDIT` | flow | L3 | 4 |
 
-20 verbs *(checked: LAYERS 7)*. Up to four more are open: a follower's early report, and the directory's announce, take back and look up (questions 11, 12). `SYNC` and `PAGE` ride the flow family and are not verbs of their own; they come in slice 5.
+20 verbs *(checked: LAYERS 7)*. *Slice 2's draft* (HEAL 3.2) adds five in the link block: the directory's four (question 12, closed for them) and `HINT`, a planner hint between servers, which rides member links but is a link verb since it names a resource and groups, not one group's Raft. 25 verbs. One more is open: a follower's early report (question 11). `SYNC` and `PAGE` ride the flow family and are not verbs of their own; they come in slice 5.
 
 ### 11.2 Value tags
 
@@ -811,11 +962,13 @@ Change types: 0 update, 1 insert, 2 remove. All three are must-understand, and s
 
 ### 11.4 File kinds
 
-1 boot record, 2 journal segment, 3 recorder tape, 4 local snapshot, 5 group segment, 6 resource id.
+1 boot record, 2 journal segment, 3 recorder tape, 4 local snapshot, 5 group segment, 6 resource id. *Slice 2's draft* (HEAL 3.1): 7 bad marks, 8 unsure mark, 9 the store's id object. A part file has no kind of its own: its header holds the kind of the file it becomes (6.1).
 
 ### 11.5 Journal row kinds
 
-1 an entry (a batch, or Raft's own empty entry, 6.3), 2 a term and vote, 3 a cut.
+1 an entry (a batch, or Raft's own empty entry, 6.3), 2 a term and vote, 3 a cut. *Slice 2's draft* (HEAL 3.1): 4 a repair, 5 an install (6.7).
+
+An entry's type (6.3 field 8, and each entry of an `APPEND`): 0 Raft's own empty entry, 1 a batch, and *slice 2's draft* (HEAL 3.3) 2 a member change.
 
 ### 11.6 Answer stages
 
@@ -868,7 +1021,7 @@ Modes: 1 `state`, 2 `log`.
 
 ### 11.10 Tape event kinds
 
-1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (a stand-in of slice 1a; retired in slice 1b at step H4c, and the number is not used again; it stays in this list so no later kind takes it), 19 a local subscription, 20 bytes sent on a link, 21 a log read, 22 a fresh point, 23 a hand-off, 24 a line call recorded, 25 a frame received in part (23 to 25 since the shell's step HT, spec/SHELL.md 2.15 item 6).
+1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (a stand-in of slice 1a; retired in slice 1b at step H4c, and the number is not used again; it stays in this list so no later kind takes it), 19 a local subscription, 20 bytes sent on a link, 21 a log read, 22 a fresh point, 23 a hand-off, 24 a line call recorded, 25 a frame received in part (23 to 25 since the shell's step HT, spec/SHELL.md 2.15 item 6). Slice 2's kinds take 26 on, each at the step that first makes its input (10.4); kind 23's forms 13 and 14 are slice 4's, and slice 2's front-thread counts take forms from 15.
 
 ### 11.11 How the bytes clients read grow
 
@@ -891,11 +1044,14 @@ A value tag past the base set carries its own length (11.2), so the server's sid
 | 2 | group record | home | must understand | Members, leader hints and incarnations |
 | 3 | version | home | must understand | A raised version may change the bytes that follow |
 | 4 | fold version | every group | must understand | A client folds rows too; a fold version it cannot run would fold them wrong |
-| 5 to 127 | free | | must understand | |
+| 5 | members | home | must understand | *Slice 2's draft* (HEAL 3.4): a client follows the group's addresses by it |
+| 6 | resource version taken up | every group | must understand | *Slice 2's draft* (HEAL 3.4): a raised version may change the bytes that follow, as code 3's |
+| 7 to 127 | free | | must understand | |
 | 128 | settings | home | may skip | Servers judge by it; a client learns its effects from answers |
 | 129 | settings version taken up | every group | may skip | The same |
 | 130 | move entry, with its own kind byte (question 13) | the source's and the target's | may skip | A client follows a moved slot by `END`, `moved` and the slot table |
-| 131 to 255 | free | | may skip | |
+| 131 | recover | the recovered group's | may skip | *Slice 2's draft* (HEAL 3.4): a client learns its effect from the new incarnation |
+| 132 to 255 | free | | may skip | |
 
 ## 12. The open questions
 
@@ -905,26 +1061,26 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 |---|---|---|---|
 | 1 | Is the base encoding least-significant-byte-first with shortest-form varints? | Yes | Slice 1's codec guard between the Rust kernel and the TypeScript client |
 | 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? Does a field set to `undefined` come back? | **Closed: tagged binary, keys in JavaScript's own order, `undefined` kept** (section 4). The encoding by probe P4-perf's timing; it changes no value a user can store. The other two parts are the builder's since V5-43 item 4: by its reading fixed before the run, the probe [probes/p4-perf/values/](../probes/p4-perf/values/README.md) found no clear winner on either, so the draft picks stand. `undefined` is kept with `data` 5's two laws: a field write of it to a field the row lacks writes nothing, and a remove of a field that holds it removes nothing | Closed 2026-11-30. Under V5-40 it opens again only on new evidence, such as apps that write one resource's rows in many key orders |
-| 3 | One shared log per process, or a journal plus group segments (V5-9 put it off; as drafted every entry is written twice)? Does slice 1 write group segments at all? | Slice 1 writes the journal only and never cuts it; segments are drafted in slice 2 | An owner's card before slice 2, with slice 1's write timings |
+| 3 | One shared log per process, or a journal plus group segments (V5-9 put it off; as drafted every entry is written twice)? Does slice 1 write group segments at all? | Slice 1 writes the journal only and never cuts it; segments are drafted in slice 2 | An owner's card before slice 2, with slice 1's write timings. *Closed by slice 2's draft (2026-12-21, HEAL 2.10 and 3.1): a journal plus group segments, slice 2's since V5-62 moved `journal.9` there; the group segment, the reserve and the snapshot are named in 6.1 and drawn in 6.9* |
 | 4 | Is a batch one Raft entry with its own index, with offsets counting records apart? Or is each record an entry? | **Closed for the batch: one entry per batch, offsets counting records apart, and the batch carries its base offset but not its index** (5.3 field 4, dropped). The leader makes a batch's bytes when it seals it, before Raft gives the entry an index, and Raft names each entry's index itself: an `APPEND` names the index before its entries (7.4) *(reasoned)*. models/leader-path's world proposes each batch to the Raft port as one entry *(checked: `crates/sim/src/lead.rs`)* | Closed 2026-12-03 for the batch, for slice 1's kernel. **The journal's half closed 2026-12-16** by a draft edit of slice 1b (spec/SHELL.md 3.1). Before it, neither a batch nor its journal row held an index, so boot had to find each batch's index from its place among its group's rows since the last cut, or from a field the row added. Now a row of kind 1 is an entry and carries its index, term and type (6.3), so boot reads each batch's index from its row; and a cut row keeps its index (6.5 field 2), which boot cuts by. `wire` follows at step H3 |
-| 5 | How long are the ids: resource, member, peer, session? Who makes a session id, the client or the `#sessions` registry? How is a Raft peer id tied to a disk incarnation? | 16 random bytes for a resource and a member; 8 random bytes for a peer and a session; the registry refuses a session id already taken. A session's id keeps bit 63 clear, which marks a deriver reader's stream, and is never 0, the id of a slot leader's own stream (5.2 field 5). In slice 1 (a draft edit of slice 1b, spec/SHELL.md 2.7) a member's peer id is not random: it is the first half of the member name a member's `HELLO` carries (7.3 field 5), worked out from `hosts`. The disk incarnation is drawn once a dir (6.2 field 6), and nothing ties the two before slice 2 | The founding model; a model of sessions; slice 1. Still open after slice 1b's draft edit, for the disk incarnation and for sessions *Found at HK's review (2026-12-18): while a client may pick its session id, the kernel's stream table, which starts its probe by an unkeyed mix of the stream and the slot, can be crowded into one place by ids picked for it; the answer to who makes a session id closes it, before SHAPES is fixed at slice 1's end, or the table's start is keyed (crates/kernel/DESIGN.md 7.2, "The stream table's `start` is unkeyed").* *Answered on 2026-12-20 (V5-61 item 3): the table's start is keyed, under the group's own key, whoever makes a session id (crates/kernel/DESIGN.md 2.2, "The stream table's start, keyed").* |
+| 5 | How long are the ids: resource, member, peer, session? Who makes a session id, the client or the `#sessions` registry? How is a Raft peer id tied to a disk incarnation? | 16 random bytes for a resource and a member; 8 random bytes for a peer and a session; the registry refuses a session id already taken. A session's id keeps bit 63 clear, which marks a deriver reader's stream, and is never 0, the id of a slot leader's own stream (5.2 field 5). In slice 1 (a draft edit of slice 1b, spec/SHELL.md 2.7) a member's peer id is not random: it is the first half of the member name a member's `HELLO` carries (7.3 field 5), worked out from `hosts`. The disk incarnation is drawn once a dir (6.2 field 6), and nothing ties the two before slice 2 | The founding model; a model of sessions; slice 1. Still open after slice 1b's draft edit, for the disk incarnation and for sessions *Found at HK's review (2026-12-18): while a client may pick its session id, the kernel's stream table, which starts its probe by an unkeyed mix of the stream and the slot, can be crowded into one place by ids picked for it; the answer to who makes a session id closes it, before SHAPES is fixed at slice 1's end, or the table's start is keyed (crates/kernel/DESIGN.md 7.2, "The stream table's `start` is unkeyed").* *Answered on 2026-12-20 (V5-61 item 3): the table's start is keyed, under the group's own key, whoever makes a session id (crates/kernel/DESIGN.md 2.2, "The stream table's start, keyed").* *Closed for the peer id by slice 2's draft (2026-12-21, HEAL 2.1, 3.1 and 3.3): a peer id is a hash of the member name and the disk id (section 2), in the boot record, `HELLO` and every Raft verb. Still open: who makes a session id* |
 | 6 | Does a journal row or a Raft message name its group in full (18 bytes), or by a short number agreed per process or per link? | In full | Slice 1's counted pin on bytes per record |
 | 7 | How are a version's 63 bits split between epoch and sequence? (The alphabet is settled: Crockford's base 32, CONNECT 3.) `data` 5 keeps a row's version in a 64-bit float column, exact only up to 2^53; with 16 and 47, a version passes 2^53 once a slot's epoch reaches 64. So either the split keeps versions under 2^53, or `data` keeps two 32-bit columns, or a bigint form | 16 and 47 | **Slice 1**: a timed pin ([slices.json](slices.json)) reads a version's text for a slot at epoch 0 and at a raised one, and the split stands unless it misses. E-62 missed its 50 ns bar once a slot had moved, when a move raised the epoch, and came back near it with the epoch's digits made once per slot. Now only a recovery, a lost give-up (`slot-table.11`) and a restore raise the epoch *(reasoned)*, and 47 bits keep a mark's 2^45 room (3.2) |
 | 8 | Where does a slot's epoch ride: in every record, once per batch, or only in the slot's open entry and once per slot in a `DELTA`? | The open entry and the `DELTA` | The slot move's model (slice 3); it is on the list of fields open past slice 1 |
 | 9 | Write numbering: one number per stream, or the five high marks (P5)? Which fields does a record and an `ASK` carry for it? | **One number per stream: settled by P5 (V5-30).** A write carries its stream, its number, the number before it and the floor (`stream-numbers.2`, `stream-numbers.9`). **Closed for slice 1.** A record carries its stream `u64`, its number `varint` and the floor `varint` (5.2 fields 5 to 7). An `ASK` carries its stream `u64`, its number `varint`, the floor `varint` and the number before `varint` (7.5 fields 5, 6, 7 and 10), as the leader-path model's ask does. The number before is judged at the leader and not logged | Closed 2026-12-03 for slice 1's kernel: a record, then the ask, before the ask's golden files. Closed 2026-12-07 for a deriver reader's stream: bit 63, the name part, the source slot (5.2 field 5). Drafted 2026-12-07 at the kernel's stage D for a slot leader's own stream: the id 0, and a floor of the record's own number (5.2 fields 5 and 7), the leader-path model's picks. Still owed: how a run's stream gets its `u64` (5.2 field 5), by the server's build; the name the link refuses an outside ask in stream 0 by (11.7; slice 1b); and how an ask of more than one write takes its numbers (7.5) |
 | 10 | Does the frame's checksum cover message bodies that hold no batch? | Yes: everything but batch bytes, which have their own. A `DELTA`'s records are not a batch (7.6), so the frame's checksum covers them. Slice 1 builds on this reading | Slice 1's link timing; the decoder's fuzz test |
-| 11 | How do etcd's message types map onto the seven Raft verbs (heartbeat, its answer, read index, snapshot status)? Is the follower's early report a flag on `APPENDED` or a verb? What are a member change's bytes? What do `QUIET`, `REPAIR` and `REPAIRED` carry? | Flags on `APPEND` and `APPENDED`; etcd's own member change. **Closed for slice 1 for the flags** (a draft edit of slice 1b, spec/SHELL.md 3.2): a heartbeat is `APPEND`'s bit 0 and its answer `APPENDED`'s bit 1; a read index is asked by `APPEND`'s bit 3 and given by `APPENDED`'s bit 3; bit 4 on either says a context follows (7.4). Still open: snapshot status, with `SNAPSHOT` (slice 2); the early report; a member change's bytes, since slice 1 writes no member change; and what `QUIET`, `REPAIR` and `REPAIRED` carry | Closed 2026-12-16 for slice 1's flags. The rest: P1's port; the repair model with lost and doubled messages (slice 2); the answer-stage step |
-| 12 | Do the directory's announce, take back and look up need verbs of their own? | Not drafted | The model of founding and the directory together (slice 2) |
-| 13 | The bytes of the home log's records: settings, the slot table's version, the fold version, the move entries and the carried set. Do a move's order and its `ready` need a verb? | Not drafted beyond section 8 | The one-commit slot move's model (READY M6), slice 3 |
+| 11 | How do etcd's message types map onto the seven Raft verbs (heartbeat, its answer, read index, snapshot status)? Is the follower's early report a flag on `APPENDED` or a verb? What are a member change's bytes? What do `QUIET`, `REPAIR` and `REPAIRED` carry? | Flags on `APPEND` and `APPENDED`; etcd's own member change. **Closed for slice 1 for the flags** (a draft edit of slice 1b, spec/SHELL.md 3.2): a heartbeat is `APPEND`'s bit 0 and its answer `APPENDED`'s bit 1; a read index is asked by `APPEND`'s bit 3 and given by `APPENDED`'s bit 3; bit 4 on either says a context follows (7.4). Still open: snapshot status, with `SNAPSHOT` (slice 2); the early report; a member change's bytes, since slice 1 writes no member change; and what `QUIET`, `REPAIR` and `REPAIRED` carry | Closed 2026-12-16 for slice 1's flags. The rest: P1's port; the repair model with lost and doubled messages (slice 2); the answer-stage step. *Closed but the early report by slice 2's draft (2026-12-21, HEAL 3.3): a member change is Raft's own entry of type 2 with etcd's change (7.4), never a batch; `QUIET` takes a kind byte, `REPAIR` and `REPAIRED` name the batch by index and term; snapshot status is the receiver's `APPENDED` after its install, as etcd's, or a `SNAPSHOT` sent back with its refused bit (7.4). Still open: the early report* |
+| 12 | Do the directory's announce, take back and look up need verbs of their own? | Not drafted. *Slice 2's draft (HEAL 2.13, 3.2): four verbs of their own in the link block, `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING` (7.3, 11.1), on links of role 3* | The model of founding and the directory together (slice 2). *Closed by slice 2's draft (2026-12-21)* |
+| 13 | The bytes of the home log's records: settings, the slot table's version, the fold version, the move entries and the carried set. Do a move's order and its `ready` need a verb? | Not drafted beyond section 8. *Slice 2's draft (HEAL 3.4): section 8's bytes for every record but the move entries* | The one-commit slot move's model (READY M6), slice 3. *Closed but the move entries, the carried set and the slot's version by slice 2's draft (2026-12-21); those stay slice 3's* |
 | 14 | How big is the journal row's own checksum, and does it also cover a small body? Does a term and vote row keep etcd's commit index? | 4 bytes, the same algorithm; yes; yes | Slice 1; the power-cut test |
 | 15 | How big is a journal segment, how many are made ahead, and what does its name carry? | 64 MiB *(a guess)*; one ahead; the epoch and the first chain number | P7 on real disks |
-| 16 | Are the lock file, the boot record and the resource id file text or binary? | The lock is one line of text, as v4's; the others are binary with a checksum | Slice 1 (the lock's rules are v4's code and tests) |
+| 16 | Are the lock file, the boot record and the resource id file text or binary? | The lock is one line of text, as v4's; the others are binary with a checksum | Slice 1 (the lock's rules are v4's code and tests). *Closed for the resource id file by slice 2's draft (2026-12-21, HEAL 3.1): binary with a checksum (6.10). The lock's encoding stays as slice 1 leaves it* |
 | 17 | Does a `DELTA` carry the log's record bytes untouched, session and call ids included, or a form made for readers? | Untouched; old clients cope by 11.11 | **The bytes: slice 1**, by PERF-11's pin. **The privacy half stays open past slice 3**, plainly because no reader is untrusted before the door: v5 runs on a trusted network until slice 7 (V5-24 item 2), and the door's model is owed there. If it finds a reader must not learn a writer's stream, the likely fix is a rule that ties a stream to the link that made it, not a byte change *(reasoned)* |
 | 18 | Which code cuts a slow link in slice 1, before credits exist? `busy` has two meanings in the record | **Closed for slice 1: `backpressure`**, on an `END` for each of the link's subscriptions, then the link closes (`subscribe.31`) | Closed 2026-12-07 for slice 1 (client/DESIGN.md 3.2). `busy`'s two meanings stay an owner's card |
 | 19 | Does a refusal travel as a number or as its name? Which codes never travel? | A number, one byte. Slice 1 builds on this reading (client/DESIGN.md 3.2) | Slice 1's codec guard |
 | 20 | How is an op encoded? Slice 1 builds no op: its one conditional write is the `version` guard (7.5 field 15) | Not drafted | Slice 4, with `judged-writes.2` |
 | 21 | Where do a row's expiry time and `while: 'session'` ride in a record? | **Closed here**: more-flags bits 0 and 1; the expiry time is a field after the change (5.2 field 12), and `while: 'session'` needs none | **Slice 1**: fixed for the build with the record; slice 4 builds them |
-| 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted | Slice 2; each table's own model |
+| 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted. *Slice 2's draft (HEAL 3.5): each table in blocks as the rows; a snapshot sent in chunks of 64 KiB or less, each with its place, inside a frame's checksum* | Slice 2; each table's own model. *Closed for slice 2's tables and the `SNAPSHOT` verb by slice 2's draft (2026-12-21; section 9, 7.4). The fence table's and the caller keys' entries are drawn empty, and fill in slices 4 and 6* |
 | 23 | Does the tape checksum its events? How long is its window, and which config key sets it? | **Closed for slice 1: no checksum of its own**; a torn last event at a file's end is cut on read, as a torn journal row is (`journal.5`). The window is a size in bytes, a dial of the shell, with no config key in slice 1 (10.4) | Closed 2026-12-07 for slice 1 (spec/RECORDER.md, its pick 19). Slice 1's two recorder pins time the window; a checksum or a config key comes back only on their evidence |
 | 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | **Closed by V5-42 and probe P4-perf.** On a server the fold is the kernel's: notices cross (10.6), lean while nothing listens, and an ask to run crosses, with its row only for a write with a synchronous app rule, from slice 4 (10.3); committed batches cross only for a log reader in this process. The kernel stamps writer time (`writer-time.2`, `writer-time.3`), so no clock reading crosses | Closed 2026-11-30 |
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 | Slice 1 (the least), slice 2 (whole, OPS-02) |
@@ -942,6 +1098,6 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 
 - No byte on this page has been through a write. That is slice 1's job.
 - No golden byte file exists yet. Each frame and journal batch gets one when it is fixed for the build.
-- The store's objects are not drafted. The resource id object comes with slice 2 (`genesis-conditional-create.1`). Old segments, snapshot layers and the restore mark come after the first build ([later.json](later.json)).
+- The store's objects are not drafted but one: the resource id object, drawn in 6.12 as slice 2's draft (`genesis-conditional-create.1`; HEAL 3.1). Old segments, snapshot layers and the restore mark come after the first build ([later.json](later.json)).
 - The fields of served views, pages, scans, the merger's feed, sagas, locks, queues and forks are not drafted. They come with their slices.
 - The mechanism names under each shape are the ledger's. A name marked (later) is not in the first build: its rules are in [later.json](later.json), or not written yet, and the shape only keeps room for it. A rule id in backticks, such as `journal.3`, is checked against the ledger by `tools/ledger-gate.mjs`. The ledger's `touches` field is the checked form of the same links.

@@ -81,7 +81,7 @@ No new outside crate. One new crate, `directory`. Each other change lands in a c
 
 | Crate | What slice 2 adds |
 |---|---|
-| `wire` | The bytes of section 3: the home log's records, the member change body, `SNAPSHOT`, `QUIET`, `REPAIR`, `REPAIRED`, the directory's messages, the snapshot file, the group segment, the boot record's disk id, the store's id object. Golden files by hand, as before. |
+| `wire` | The bytes of section 3, as G0 drew them in SHAPES: the home log's records (SHAPES 8), the member change as an entry of type 2 (6.3, 7.4), the incarnation in every Raft verb, `SNAPSHOT`, `QUIET`, `REPAIR`, `REPAIRED`, the `APPENDED` and `TIMEOUT-NOW` bits, `HELLO`'s disk id and code hashes, `PING`'s two flags, the directory's four verbs and `HINT` (7.3), `ANSWER`'s home incarnation (7.5 field 13), the repair and install rows (6.7), the snapshot file (9), the group segment (6.9), the resource id file (6.10), the bad and unsure marks (6.11), the boot record's peer id, the store's id object (6.12). Golden files by hand, as before. |
 | `raft` | No change. Everything slice 2 needs is the port's own calls, used from Node *(checked: crates/raft/src/rawnode.rs)*: `propose_conf_change` and `apply_conf_change` (simple changes), `transfer_leader`, `report_snapshot` (rawnode.rs:363), `tick_quiesced` (rawnode.rs:78, which moves the election count and never campaigns), and `step` for the heartbeat answers a quiet group's pings stand for (2.9). The storage's `snapshot()` answers a snapshot's head; its bytes move outside the port (2.10). Any change inside the port is an owner point, since the port's mutant score rests on the port as etcd wrote it (7.3 item 6). |
 | `kernel` | Node gains: the members (2.1); the home records and each group's record (2.2); founding's steps on Node's side (2.3); growth and healing as the leader's step (2.4, 2.5); the hand-back and hints (2.6); drain and leave (2.7); the watchdog (2.8); quiet copies (2.9); the snapshot cut and load, the install row, the trim floor (2.10); a copy born from a leader's frame (2.5); bad marks and repair (2.12); settings, version and fold version records (2.14); recover's kernel half (2.15); the read-again item (2.16). New files under `src/`: `members.rs`, `home.rs`, `heal.rs`, `snap.rs`, `repair.rs`, `quiet.rs`, `watch.rs`. The kernel stays `no_std`, with no I/O and no `unsafe`. |
 | `directory` (new) | The soft directory's table and its rules, `no_std`, no I/O, on `wire` and `rule` only: announcements in, lookups answered, entries dropped with their links (2.13). |
@@ -106,6 +106,7 @@ A server is still one process with one dir, and serves one project (V5-64: one p
       snap-<epoch>-<incarnation>-<index>  a snapshot at <index> (SHAPES 9)
       part-<epoch>-<n>                    a snapshot or segment still being written or received; never read
       bad-<epoch>                         this copy's bad marks (2.12)
+      unsure-<epoch>                      the unsure mark (2.12)
   retired-<epoch>/                        an earlier life's folder, as slice 1
 ```
 
