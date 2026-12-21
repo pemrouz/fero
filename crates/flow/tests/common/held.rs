@@ -243,3 +243,48 @@ pub fn picture_row_says_when_to_wait() -> Result<(), String> {
     same("after the end", l.waiting(L1), 0)?;
     same("frames", frames(&seal(&mut l)).len(), 0)
 }
+
+/// `subscribe.31`: the runs kept for a waiting picture count in its
+/// link's queue, but they go only after its last part, so they are no
+/// bytes on their way. A picture whose link holds only them still moves:
+/// two rows walked, then `n` batches the ring drops at once, then the
+/// rest of the walk. While what it owes and its last part fit the cap, it
+/// is served whole with each batch once after it; past the cap it ends
+/// `backpressure`. Before, a picture owed 259 or 296 bytes under a cap of
+/// 300 waited for room that nothing would make, and never went.
+pub fn a_picture_owed_kept_runs_still_moves() -> Result<(), String> {
+    let cap = 300;
+    let mut served = Vec::new();
+    for (n, rest) in (0..=10u64).flat_map(|n| [(n, 0), (n, 10)]) {
+        let mut l = links_with(Dials { queue_cap: cap, part_cap: 64, ring_cap: 1, ..Dials::default() });
+        let a = slot("u1");
+        load(&mut l, &[(a, 1)]);
+        sub(&mut l, L1, 1, &[]);
+        let rows = rows_of(2 + rest);
+        let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+        for (k, seq, v) in &rows[..2] {
+            same("took", p.row(k, Version::new(0, *seq).unwrap(), v), Took::Row)?;
+        }
+        p.pause();
+        for i in 0..n {
+            apply(&mut l, &u1(2 + i, T));
+        }
+        let owed = l.waiting(L1);
+        let tail: Rows = rows[2..].to_vec();
+        let (msgs, _) =
+            walk_across(&mut l, L1, &[(1, &tail)], &mut none).map_err(|e| format!("{n} batches, {owed} owed: {e}"))?;
+        let ends = ends_in(&msgs);
+        if ends.is_empty() {
+            same("rows", joined(&msgs, 1)?, (rows, Some(vec![(a, 1)])))?;
+            let last = msgs.iter().position(|m| matches!(m, Msg::Snap { last: true, .. })).ok_or("no last part")?;
+            same("runs after the last part", seqs_of(&msgs[last..], 1), (2..2 + n).collect())?;
+            served.push((n, rest));
+        } else {
+            same(&format!("{n} batches, {owed} owed"), ends, vec![(1, wire::flow::BACKPRESSURE)])?;
+        }
+        hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))?;
+    }
+    // Owed up to 8 batches, the picture and its runs fit the cap, with
+    // the rest of the walk or with none.
+    same("served", served, (0..=8u64).flat_map(|n| [(n, 0), (n, 10)]).collect())
+}

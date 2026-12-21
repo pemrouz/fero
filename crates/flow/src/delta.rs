@@ -232,11 +232,15 @@ impl Links {
             return;
         }
         let item = Item::Run(run);
-        if !self.charge(link, item.cost()) {
+        let cost = item.cost();
+        if !self.charge(link, cost) {
             return;
         }
         if let Some(p) = self.subs.get_mut(&(link, sub)).and_then(|s| s.pic.as_mut()) {
             p.owed.push(item);
+        }
+        if let Some(l) = self.links.get_mut(&link) {
+            l.kept = l.kept.saturating_add(cost);
         }
     }
 

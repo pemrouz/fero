@@ -345,12 +345,14 @@ impl Picture<'_> {
     /// being written: what it holds, queued and framed but not yet taken,
     /// the part, them, the heads of the part and of one more (of the last
     /// part alone with `last`) and the place stay within its cap. A link
-    /// that holds nothing has room for the last part, and for a row when no
-    /// part is being written either, so a picture always moves.
+    /// with nothing on its way has room for the last part, and for a row
+    /// when no part is being written either, so a picture always moves:
+    /// the bytes kept for pictures that wait count against the cap, but no
+    /// seal frames them, so they would never make room.
     fn room(&self, more: u64, last: bool) -> bool {
-        let held = self.links.links.get(&self.link).map_or(0, Link::held);
+        let (held, going) = self.links.links.get(&self.link).map_or((0, 0), |l| (l.held(), l.going()));
         let rows = len64(&self.pic.rows);
-        let free = held == 0 && (last || rows == 0);
+        let free = going == 0 && (last || rows == 0);
         let heads = if last { PART_HEAD } else { 2 * PART_HEAD };
         let past =
             held.saturating_add(rows).saturating_add(more).saturating_add(heads).saturating_add(self.pic.place_len)
@@ -360,11 +362,11 @@ impl Picture<'_> {
         !rule!("subscribe.31", !free && past, off = false)
     }
 
-    /// The link has no room for what comes next: when it holds nothing,
-    /// the part being written goes as it is, since nothing else would make
-    /// room. The first wait of a picture is counted.
+    /// The link has no room for what comes next: when nothing is on its
+    /// way, the part being written goes as it is, since nothing else would
+    /// make room. The first wait of a picture is counted.
     fn wait(&mut self) -> Took {
-        if !self.pic.rows.is_empty() && self.links.links.get(&self.link).map_or(0, Link::held) == 0 {
+        if !self.pic.rows.is_empty() && self.links.links.get(&self.link).map_or(0, Link::going) == 0 {
             self.part(false, false);
         }
         if !self.pic.waited {
@@ -437,9 +439,14 @@ impl Picture<'_> {
             self.links.queue_end(link, sub, ENDED, None);
         } else if s.state == State::Picture {
             // The runs kept since the start go after the last part; their
-            // bytes are counted in the link's queue already.
+            // bytes are counted in the link's queue already, and are on
+            // their way now.
+            let cost: u64 = owed.iter().map(Item::cost).sum();
             s.state = State::Live;
             s.queue.extend(owed);
+            if let Some(l) = self.links.links.get_mut(&link) {
+                l.kept = l.kept.saturating_sub(cost);
+            }
         }
     }
 

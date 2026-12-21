@@ -731,6 +731,7 @@ impl Links {
         if let Some(l) = self.links.get_mut(&link) {
             let owed = s.pic.as_ref().map_or(0, snap::Pic::owed_cost);
             l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum::<u64>() + owed);
+            l.kept = l.kept.saturating_sub(owed);
         }
     }
 

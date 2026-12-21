@@ -78,6 +78,11 @@ pub(crate) struct Link {
     pub(crate) queued: u64,
     /// Bytes framed that the network has not taken yet.
     pub(crate) sent: u64,
+    /// Of `queued`, the bytes kept for pictures that wait: the runs kept
+    /// for after a last part. They count against the cap, but no seal
+    /// frames them while their picture waits, so they are not on their way
+    /// (client DESIGN 2.10, "A picture across steps", pick 5).
+    pub(crate) kept: u64,
     /// Past its cap: it closes after its next frame.
     pub(crate) closing: bool,
     /// The last subscription that went in its last frame: the next frame
@@ -89,6 +94,14 @@ impl Link {
     /// The bytes the link holds: waiting, and framed but not taken.
     pub(crate) fn held(&self) -> u64 {
         self.queued.saturating_add(self.sent)
+    }
+
+    /// The bytes the link holds that are on their way: waiting to be
+    /// framed, or framed but not taken; not the bytes kept for pictures
+    /// that wait. When none are, nothing will make room but a picture's
+    /// own next part.
+    pub(crate) fn going(&self) -> u64 {
+        self.held().saturating_sub(self.kept)
     }
 }
 
@@ -171,6 +184,7 @@ impl Links {
         }
         let l = self.links.entry(link).or_default();
         l.queued = queued;
+        l.kept = 0;
         l.closing = true;
     }
 
