@@ -14,7 +14,18 @@ So: is a committed batch ever lost or changed? Does every copy that applies an i
 
 ## In short
 
-*To be written with the runs.*
+As HEAL 2.12 writes it, a committed batch can be lost, a copy's log can mix two histories, and a group with a good copy can be stuck for good. Six findings, F1 to F5 *(checked)* and F6 *(reasoned)*:
+
+1. **F1: a bad end is cut, and a committed batch is lost** (`journal.5`, `disk-incarnation.1`, `par-repair.1`, `.2`). A batch a flush covered, at the journal's end, that goes bad later is cut at boot as a torn end; the copy votes with a shorter log and a leader without the batch is elected (`asis`, 9 states). This is E-37's `cut1-obs` on fero's rows.
+2. **F2: the checksum does not tie the batch to the row** (`par-repair.5`, SHAPES 7.4). A `REPAIRED` of another term passes its checksum, and Raft's log matching breaks (`no-term`, 17 states).
+3. **F3: a leader that marks its own batch goes on leading** (`par-repair.2`), and the group is stuck (`no-step`, 5 states).
+4. **F4: "commit covers it" refuses the one good copy** (`par-repair.3`): two copies bad, the third good but not yet sure the batch committed, and no leader can ever be elected (`no-known`, 11 states).
+5. **F5: the edge.** When no copy alive holds a batch good and the copies that hold it bad block every majority, the group cannot elect. That is safe, but HEAL 2.12 does not say what then; healing needs a leader, and the recover command does not fit. It is reached with two bad copies of three (`reach-edge`) and through a voter change: a voter lost for good and the one other copy bad (`results/traces/voter-first.txt`).
+6. **F6: where a repaired batch lands in the one journal is not said**, and boot's chain check would trip on it *(reasoned)*.
+
+Four changes close F1 to F4: **`end`** (a cut bad end marks the copy unsure: no vote, no stand, until a leader's append gives it the whole log), **`term`** (keep a `REPAIRED` only if its term is the row head's), **`step`** (a marked leader steps down) and **`known`** (`REPAIR` names the index and the term, and a peer answers when its commit covers the index or its entry there has that term). With all four, every property holds on every bound *(checked)*: no committed batch is lost or changed, every copy applies the committed batch at each index it applies, Raft's log matching holds on the disks, a bad copy never passes as good (a damaged head included), and at rest with the machines up the group has a leader, the client's batch is committed and no mark is left, through a voter change too, unless it is at the edge. Each goal is reached: a repair, a repair while healing replaces a voter and one from a learner, a damaged `REPAIRED` refused, a late or doubled one ignored, a crash between the write and the flush that keeps the mark.
+
+The mutant tool's line is `FAIL`: of the 28 lines it may drop, 12 are rules and each drop is caught (12 of 12), 11 are not rules, and 5 drops did not end within the reading's 600 s a run (each lets a step repeat with no end, so the state space has no bound). The lines that are not rules say the design has more than it needs for safety here: with the row's head keeping the index and the term, and boot reading every batch again, the `bad` file and `par-repair.1`, `.3` and `.4` add nothing on these bounds ("The mutants").
 
 ## The world
 
@@ -106,7 +117,7 @@ Written and committed before any mutant run (V5-62). It may get stricter after a
 **The frame was changed five times before this reading, each by a run** *(measured)*:
 
 1. The first voter bound let healing change the config in one step, with no Raft entry. It lost a committed batch in 14 states: the leader promoted a learner that held only what the leader's stale commit covered, and removed the one other good copy. Raft forbids that: a change is an entry, and the leader starts one only when the last is committed in its own term. The model's healing now does the same.
-2. The first edge run failed `NoStuck` in 12 states: a batch two copies of three held, never committed, went bad on both, and no copy held it good. `NoStuck` had set aside only a committed batch with no good copy. This is the edge itself, in a form the frame had not named, so the frame names it: `Blocked`, a batch no copy holds good, committed or not, held marked by voters too many for a majority without them. The trace is kept, `results/traces/edge-first.txt`, and finding F5 says what the design lacks there.
+2. The first edge run failed `NoStuck` in 12 states: a batch two copies of three held, never committed, went bad on both, and no copy held it good. `NoStuck` had set aside only a committed batch with no good copy. This is the edge itself, in a form the frame had not named, so the frame names it: `Blocked`, a batch no copy holds good, committed or not, held marked by voters too many for a majority without them. The trace is kept, `results/traces/edge-first.txt` (made on the model as it was then, with one ask a peer), and finding F5 says what the design lacks there.
 3. A bound on the messages in flight (a TLC state constraint) made the edge bound small, but `no-known` then passed: the stuck state needs more messages in flight than the bound let in, so TLC never reached it. The bound was dropped. Instead a copy asks all the group's other copies in one step, which cuts the interleavings of single asks.
 4. The voter bound with damage on any of the first three machines and a crash of any did not end in 10 minutes (2 million states, its queue still growing). It was cut to damage on machine 2 and a crash of machine 1, and still grew past 900,000 states in 8 minutes. In the election only the voters that voted took the new term, so each set of voters made a state of its own. Raft moves every voter that hears the ask to its term, whether it votes or not, and the model has no cut links, so every voter that is up now takes it. The bound still grew past 2.4 million states in 17 minutes, its queue growing, so machine 1, once it crashes, now never comes back (`Back`): healing must replace it, which is the voter change this bound is for. It then ends in under 3 minutes.
 5. The voter bound with machine 1 never coming back (`Back = {}`) failed `NoStuck` in 7 states: 1 sends a batch to 2 and is lost for good; 2's copy goes bad. The only good copy is on a machine that never comes back, 3 does not hold the batch, and 2 may not vote, so no leader can be elected and healing cannot start. That is the edge again, reached through a voter change: a good copy on a machine that never comes back is no good copy. So the edge counts only machines alive, and so does `Lost`. The trace is kept, `results/traces/voter-first.txt` (F5).
@@ -140,11 +151,40 @@ Each is listed after the run with its class.
 
 ## The runs
 
-*To be written with the runs.*
+One TLC worker, `-Xmx2g`, on the 4-core cloud box, sharing it with other runs; times are wall-clock *(measured)*. `results/runs.txt` keeps the lines of `./run.sh big`, and `results/traces/` the trace of each run that fails.
+
+| cfg | Result | States (distinct) | Depth | Time |
+|---|---|---|---|---|
+| `calm` | every property holds *(checked)* | 275,663 | 27 | 116 s |
+| `small` | every property holds *(checked)* | 500,464 | 29 | 214 s |
+| `wire` | every property holds *(checked)* | 73,716 | 24 | 30 s |
+| `voter` | every property holds *(checked)* | 336,059 | 35 | 199 s |
+| `edge` | every property holds *(checked)* | 1,256,967 | 39 | 574 s |
+| `boot` | every property holds *(checked)* | 1,100,919 | 29 | 354 s |
+| `loss` | every property holds *(checked)* | 2,549,946 | 29 | 996 s (17 min) |
+| `asis` | `LeaderHasAll` fails, 9 states (F1) | 17,837 | 9 | 3 s |
+| `no-end` | `LeaderHasAll` fails, 9 states (F1) | 17,837 | 9 | 5 s |
+| `no-term` | `LogMatch` fails, 17 states (F2) | 620,787 | 17 | 175 s |
+| `no-step` | `NoStuck` fails, 5 states (F3) | 105 | 5 | 0 s |
+| `no-known` | `NoStuck` fails, 11 states (F4) | 578 | 11 | 2 s |
+
+Every reach check is reached *(checked)*: `reach-repair` in 10 states, `reach-across` 11, `reach-outside` 11 (a learner answers), `reach-checksum` 9, `reach-ignored` 10 (an answer that comes after the copy's boot cut the batch), `reach-crashkept` 11, `reach-taint` 4, `reach-cut` 5, `reach-edge` 10; each in 2 s or less.
 
 ## The mutants
 
-*To be written with the mutant run.*
+`./run.sh mutants`, on `calm`, `small` and `wire`, with the settings of the reading; 4 hours 14 minutes *(measured)*. `results/mutants/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `results/mutants-last-lines.txt` the tool's last line:
+
+`FAIL mutants Repair: rules 12, made 12, equivalent 0, frame-dead 0, caught 12 of 12 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-); ablation unfinished: line 208 (timeout), line 224 (timeout), line 265 (timeout), line 297 (timeout), line 311 (timeout); run them again with more time or memory`
+
+The score on what ended is 12 of 12, but the line is `FAIL`: five drops did not end. By the tool's choice (2) an unfinished drop is not "not a rule", so the line stays `FAIL` until they are run again with more time. They were not run again here: the reading set 600 s a run, and the frame does not move after a result.
+
+- **The rules** (12, each drop caught): the marks at boot (`s11`, `ApplySame`) and at a read-back (`s20`, `NoStuck`); the unsure end (`s13`, `s36` on `small`, `LeaderHasAll`; `s34`, `s57` on `calm`, `NoStuck`); the step-down's update (`s25`); the ask's and the answer's sends (`s61`, `s69`); the checksum (`s75`, on `wire`, `ApplySame`: a damaged `REPAIRED` kept); the term check (`s76`, on `calm`, `LogMatch`: F2 shows on `calm` too); and the clear's "a good batch was kept" (`s83`).
+- **Not rules** (11): the four writes of the `bad` file (`s12`, `s21`, `s56`, `s86`), `par-repair.1` (`s35`), `.3` (`s67`), `line:cut-clears` (`s55`) and `line:wants` (`s74`) survived, as the reading said. `par-repair.4` (`s68`) is equivalent: on these bounds only one row goes bad, so no peer asked for a batch holds it marked. Two the reading did not name survived: `.5`'s "kept" (`s78`) and the clear's mark update (`s85`). With either dropped the mark never clears, so the copy asks, keeps and flushes again and again and never comes to rest; `NoStuck` is checked only at rest, so it does not see a loop. Safety holds in both.
+- **Unfinished** (5, each `timeout` on `calm` and `wire`; `s77` and `s84` held on `small`): the step-down's guard (`s24`; the reading said it would be caught), `par-repair.2` (`s33`), the ask's guard (`s59`), `.5`'s write (`s77`) and `.6`'s "flushed" (`s84`). Each drop lets a step repeat with no end: a leader that resigns at will or a marked copy that stands again and again (terms grow with no bound), asks for batches not marked, a repair that is never written or cleared before its flush (asked and kept again). `s24`'s run on `wire` was read before its folder was cleared: it reached the cap (737,160 states, 10 times the model's) and TLC was still draining its queue when 600 s stopped it *(measured)*; the other four are like it *(reasoned)*.
+- **Flips and swaps**: none made. The two comparisons (`k <= Kept(i)` in `s12`, `cmt[p] >= m.k` in `s67`) are in sites that are not rules, and no update has an ordered list.
+- **Notes**: the tool printed none (`sites`: 0 notes), so there was nothing to decide.
+
+*What this says.* Half the design's lines that the model can drop are not needed on these bounds. The row's head keeps the index and the term, and boot reads every batch again, so the `bad` file, `par-repair.1`, `.3` and `.4` add nothing to safety here; `.2` and the step-down matter for coming to rest, which a check at rest sees only in part. A next reading could bound the terms (a world bound, so the five drops end as unbounded) and add a check that a mark, once its batch has a good copy alive, is cleared in a bounded number of steps. Both would be a new reading, before a new run.
 
 ## What the model found
 
@@ -166,7 +206,7 @@ Each is listed after the run with its class.
 
 *Suggestion*: `REPAIR` names the index and the term from the row's head, and a peer answers when its commit covers the index or when its own entry there has that term (`Fix` `known`; `par-repair.3`). With F2's check, Raft's log matching makes such an entry the same batch, so the answer is safe; every property holds with it on every bound *(checked)*. `.3`'s reason, "so the peer knows the batch committed", is not needed once the term is checked.
 
-**F5. The edge: no good copy anywhere, and HEAL 2.12 does not say what then** *(checked: `reach-edge`, 10 states; the first edge run's trace, `results/traces/edge-first.txt`, 12 states)*. With every fix on, the group still cannot elect when voters too many for a majority hold the same batch marked and no copy holds it good: two copies of three hold the batch bad, and the third does not hold it. It is safe: no marked copy votes or stands, so no leader can lose a committed batch, and nothing commits after it (`edge`, every property holds). But the page does not say what happens next. Healing (2.5) needs a leader. The recover command (2.15) refuses while a voter it would drop still answers (`recover.2`), and restarts from the longest log a copy holds (`recover.3`), which holds the bad batch.
+**F5. The edge: no good copy anywhere, and HEAL 2.12 does not say what then** *(checked: `reach-edge`, 10 states; the first edge run's trace, `results/traces/edge-first.txt`, 12 states)*. With every fix on, the group still cannot elect when voters too many for a majority hold the same batch marked and no copy holds it good: two copies of three hold the batch bad, and the third does not hold it. It is safe: no marked copy votes or stands, so no leader can lose a committed batch, and nothing commits after it (`edge`, 1,256,967 states, every property holds). But the page does not say what happens next. Healing (2.5) needs a leader. The recover command (2.15) refuses while a voter it would drop still answers (`recover.2`), and restarts from the longest log a copy holds (`recover.3`), which holds the bad batch.
 
 *Suggestion*: HEAL 2.12 names the edge. Health names the batch and the copies that hold it bad. Whether the group waits for the operator, or the recover command takes the batch as lost (listed first, `recover.1`) and restarts from the copies cut before it, is the owner's call, since it may lose a write a user was told was done.
 

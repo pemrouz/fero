@@ -1,0 +1,21 @@
+ok calm: pass (want pass); 1470873 generated, 275663 distinct; depth 27; 116 s
+ok small: pass (want pass); 2982410 generated, 500464 distinct; depth 29; 214 s
+ok wire: pass (want pass); 538627 generated, 73716 distinct; depth 24; 30 s
+ok voter: pass (want pass); 1788442 generated, 336059 distinct; depth 35; 199 s
+ok asis: violated (want violated); 46561 generated, 17837 distinct; depth 9; 3 s; fails: Invariant LeaderHasAll, 9 states in the trace
+ok no-end: violated (want violated); 46561 generated, 17837 distinct; depth 9; 5 s; fails: Invariant LeaderHasAll, 9 states in the trace
+ok no-term: violated (want violated); 2668834 generated, 620787 distinct; depth 17; 175 s; fails: Invariant LogMatch, 17 states in the trace
+ok no-step: violated (want violated); 180 generated, 105 distinct; depth 5; 0 s; fails: Invariant NoStuck, 5 states in the trace
+ok no-known: violated (want violated); 1274 generated, 578 distinct; depth 11; 2 s; fails: Invariant NoStuck, 11 states in the trace
+ok reach-repair: violated (want violated); 9154 generated, 4169 distinct; depth 10; 2 s; fails: Invariant NotRepaired, 10 states in the trace
+ok reach-across: violated (want violated); 4181 generated, 1970 distinct; depth 11; 1 s; fails: Invariant NotAcross, 11 states in the trace
+ok reach-outside: violated (want violated); 4207 generated, 1981 distinct; depth 11; 2 s; fails: Invariant NotOutside, 11 states in the trace
+ok reach-checksum: violated (want violated); 573 generated, 264 distinct; depth 9; 0 s; fails: Invariant NotChecksum, 9 states in the trace
+ok reach-ignored: violated (want violated); 9169 generated, 4177 distinct; depth 10; 2 s; fails: Invariant NotIgnored, 10 states in the trace
+ok reach-crashkept: violated (want violated); 16471 generated, 7100 distinct; depth 11; 2 s; fails: Invariant NotCrashKept, 11 states in the trace
+ok reach-taint: violated (want violated); 211 generated, 128 distinct; depth 4; 1 s; fails: Invariant NotTaint, 4 states in the trace
+ok reach-cut: violated (want violated); 614 generated, 324 distinct; depth 5; 1 s; fails: Invariant NotCut, 5 states in the trace
+ok reach-edge: violated (want violated); 1264 generated, 543 distinct; depth 10; 1 s; fails: Invariant NotEdge, 10 states in the trace
+ok edge: pass (want pass); 10775756 generated, 1256967 distinct; depth 39; 574 s
+ok boot: pass (want pass); 6056454 generated, 1100919 distinct; depth 29; 354 s
+ok loss: pass (want pass); 18445085 generated, 2549946 distinct; depth 29; 996 s
