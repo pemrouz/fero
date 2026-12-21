@@ -1991,6 +1991,8 @@ test('waits(): a get() with no answer holds, and lets go once it is answered; a 
     s.deltaOf(whole(s, 0), [s.book().batches.at(-1)!])
     await go(s)
     await w
-    assert.equal(s.client.waits(), false, 'resolved: it lets go')
+    assert.equal(s.client.waits(), true, 'resolved, but the connect() link is open: it holds (2.12, "An open connect() holds its process until it ends")')
+    h.disconnect()
+    assert.equal(s.client.waits(), false, 'the link ended: it lets go')
   }
 })
