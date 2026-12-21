@@ -39,7 +39,7 @@ fi
 
 SMALL="calm:pass small:pass wire:pass voter:pass
 asis:violated no-end:violated no-term:violated no-step:violated no-known:violated
-reach-repair:violated reach-across:violated reach-checksum:violated reach-ignored:violated
+reach-repair:violated reach-across:violated reach-outside:violated reach-checksum:violated reach-ignored:violated
 reach-crashkept:violated reach-taint:violated reach-cut:violated reach-edge:violated"
 BIG="edge:pass boot:pass loss:pass"
 

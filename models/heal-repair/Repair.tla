@@ -42,6 +42,7 @@ CONSTANTS
   MaxDmg,     \* bad rows, in all
   SameRow,    \* TRUE: a second bad row is the same index on another copy
   CrashSet,   \* the machines that may crash
+  Back,       \* the machines that come back after a crash
   MaxCrash,   \* crashes, in all
   MaxLose,    \* REPAIR or REPAIRED messages lost, in all
   MaxGarble,  \* REPAIRED messages damaged on the way, in all
@@ -170,6 +171,7 @@ Note(w) == IF Track THEN ways \cup {w} ELSE ways
 Restart(i) ==
   /\ ~up[i]                                                     \* env
   /\ ~gone[i]                                                   \* env
+  /\ i \in Back                                                 \* env
   /\ ~Taints(i)                                                 \* env
   /\ up' = [up EXCEPT ![i] = TRUE]                              \* env
   /\ log' = [log EXCEPT ![i] = SubSeq(@, 1, Kept(i))]           \* env
@@ -254,14 +256,15 @@ Send(l, f) ==
   /\ uns' = [uns EXCEPT ![f] = IF Upto(l) = Len(log[l]) THEN 0 ELSE @]   \* @rule line:end-clears
   /\ UNCHANGED <<netv, lead, net, cfgv, ghostv>>
 
-\* The copy asks its peers for a batch it holds marked bad (REPAIR), each
-\* peer that is not stopped for good, and again once none of those asks is
-\* on its way. A peer answers when it can, so an ask may wait there.
+\* The copy asks its peers for a batch it holds marked bad (REPAIR): the
+\* group's other copies, voters and learner, but those stopped for good;
+\* and again once none of those asks is on its way. A peer answers when it
+\* can, so an ask may wait there.
 Ask(f, k) ==
   /\ up[f]                                                      \* env
   /\ k \in mark[f]                                              \* @rule line:ask
   /\ ~\E m \in net : m.ty = "Q" /\ m.fr = f /\ m.k = k           \* env
-  /\ net' = net \cup {Req(f, p, k) : p \in {q \in M \ {f} : ~gone[q]}}   \* @rule line:ask
+  /\ net' = net \cup {Req(f, p, k) : p \in {q \in (cfg \cup lrn) \ {f} : ~gone[q]}}   \* @rule line:ask
   /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
 
 \* par-repair.3 and .4: a peer answers (REPAIRED) only for a batch its
@@ -294,8 +297,9 @@ Keep(f, m) ==
   /\ pend' = [pend EXCEPT ![f] = @ \cup {<<m.k, m.b>>}]         \* @rule par-repair.5 write
   /\ done' = [done EXCEPT ![f] = @ \cup {m.k}]                  \* @rule par-repair.5 kept
   /\ nb' = [nb EXCEPT ![f] = @ \ {m.k}]                         \* env
-  /\ ways' = IF Track /\ (m.fr \notin cfg \/ m.fr \in lrn \/ out # 0)   \* env
-             THEN ways \cup {"across"} ELSE ways
+  /\ ways' = IF ~Track THEN ways                                \* env
+             ELSE IF m.fr \notin cfg \/ m.fr \in lrn THEN ways \cup {"across", "outside"}
+             ELSE IF out # 0 THEN ways \cup {"across"} ELSE ways
   /\ UNCHANGED <<netv, raftv, db, dh, mark, mf, uns, net, cfgv, clog, lost, cw>>
 
 \* par-repair.6: the mark clears only once a good batch was kept and its
@@ -549,45 +553,50 @@ LogMatch ==
 
 \* No calm step can run and change anything.
 Quiet == ~ENABLED <<Calm>>_vars
-\* A good copy of the committed batch at k: on a machine not gone, the
+\* A machine that is not stopped for good and is up or will come back.
+Alive(j) == ~gone[j] /\ (up[j] \/ j \in Back)
+\* A good copy of the committed batch at k: on a machine alive, the
 \* committed entry, its bytes good on disk and in memory, not marked.
 Good(j, k) ==
-  /\ ~gone[j]
+  /\ Alive(j)
   /\ k <= Len(log[j])
   /\ log[j][k] = clog[k]
   /\ k \notin db[j] \cup dh[j] \cup nb[j] \cup mark[j]
 \* Some committed batch has no good copy left anywhere (F-12's case).
 Lost == \E k \in 1..Len(clog) : ~\E j \in M : Good(j, k)
-\* No good copy anywhere of the entry i holds marked at k.
+\* No good copy, on a machine alive, of the entry i holds marked at k.
 NoGood(i, k) ==
   k <= Len(log[i]) /\
-  ~\E j \in M : /\ ~gone[j]
+  ~\E j \in M : /\ Alive(j)
                /\ k <= Len(log[j])
                /\ log[j][k] = log[i][k]
                /\ k \notin db[j] \cup dh[j] \cup nb[j] \cup mark[j]
-\* The edge: the voters with a mark are too many for a majority without
-\* them, and one of them holds a batch marked that no copy holds good.
+\* The edge: the voters alive with no mark are too few for a majority, and
+\* a voter holds a batch marked that no copy alive holds good.
 Blocked ==
-  /\ ~Maj({j \in cfg : ~gone[j] /\ mark[j] = {} /\ uns[j] = 0})
-  /\ \E i \in cfg : ~gone[i] /\ \E k \in mark[i] : NoGood(i, k)
-\* At rest with every machine up (but those stopped for good), unless a
-\* committed batch has no good copy anywhere, or the group is at the edge:
-\* the group has a leader among its voters; every client batch is
-\* committed; no copy of the group holds a bad mark; and, with a spare, no
-\* voter is one stopped for good.
+  /\ ~Maj({j \in cfg : Alive(j) /\ mark[j] = {} /\ uns[j] = 0})
+  /\ \E i \in cfg : Alive(i) /\ \E k \in mark[i] : NoGood(i, k)
+\* Every machine is up, but those stopped for good and those that never
+\* come back.
+AllBack == \A i \in M : gone[i] \/ up[i] \/ i \notin Back
+\* At rest with every machine up (but those stopped for good, and those
+\* that never come back), unless a committed batch has no good copy
+\* anywhere or the group is at the edge: the group has a leader among its
+\* voters; every client batch is committed; no copy of the group holds a
+\* bad mark; and, with a spare, every voter is up.
 NoStuck ==
   LET atRest == Quiet IN
-  (atRest /\ (\A i \in M : gone[i] \/ up[i]) /\ ~Lost /\ ~Blocked) =>
+  (atRest /\ AllBack /\ ~Lost /\ ~Blocked) =>
     /\ \E l \in cfg : lead[l] /\ up[l]
     /\ \A v \in Vals : \E x \in 1..Len(clog) : clog[x].v = v
     /\ \A i \in cfg \cup lrn : ~gone[i] => (mark[i] = {} /\ uns[i] = 0)
-    /\ Spare # 0 => \A v \in cfg : ~gone[v]
+    /\ Spare # 0 => \A v \in cfg : up[v] /\ ~gone[v]
 
 \* The edge (HEAL 2.12), reached: at rest with every machine up, no leader,
 \* and the group blocked by marked batches no copy holds good.
 Edge ==
   /\ Quiet
-  /\ \A i \in M : gone[i] \/ up[i]
+  /\ AllBack
   /\ ~HasLeader
   /\ Blocked
 
@@ -601,6 +610,9 @@ NotRepaired == "repair" \notin ways
 \* is not a voter (a learner, or a removed voter), or while healing was
 \* replacing a voter.
 NotAcross == "across" \notin ways
+\* A repair from a machine that is not a voter: a learner, or a voter
+\* healing removed.
+NotOutside == "outside" \notin ways
 \* A REPAIRED damaged on the way is refused by its checksum.
 NotChecksum == "checksum" \notin ways
 \* A doubled or late REPAIRED is ignored.
