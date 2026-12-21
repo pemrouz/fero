@@ -90,6 +90,13 @@ const PLANTS: &[(&str, &str)] = &[
     ("links.5", "an_ask_in_a_long_form_goes_on_written_again"),
     ("links.6", "one_port_on_this_machine_alone"),
     ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
+    // Under `group` (spec/SHELL.md 2.15, as built at HT4): each new `io`
+    // site, on the rows of `common/grows.rs`.
+    ("links.3", "a_call_number_used_again_across_groups_closes_the_link"),
+    ("cluster-version.1", "a_joined_client_frame_is_read_whole"),
+    ("input-recorder.5", "a_fault_on_a_group_thread_stops_with_every_tape_written"),
+    ("input-recorder.6", "every_line_call_is_on_the_front_s_tape_in_order"),
+    ("main-wake.1", "one_wake_until_a_take"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step;
@@ -116,6 +123,7 @@ fn red(heavy: bool) -> Vec<&'static str> {
         .chain(if heavy { common::jrows::HEAVY_ROWS } else { &[] })
         .chain(if heavy { common::lrows::SOCKET_ROWS } else { &[] })
         .chain(if heavy { common::srows::SERVER_ROWS } else { &[] })
+        .chain(if heavy { common::grows::GROUP_ROWS } else { &[] })
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();
@@ -136,6 +144,7 @@ fn each_marker_bites() {
             .iter()
             .chain(common::lrows::SOCKET_ROWS)
             .chain(common::srows::SERVER_ROWS)
+            .chain(common::grows::GROUP_ROWS)
             .any(|(name, _)| *name == row);
         let red = red(heavy);
         rule::switch_all_on();

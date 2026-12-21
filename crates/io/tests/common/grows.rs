@@ -1,0 +1,697 @@
+//! The rows of a kernel thread a group on real queues and sockets
+//! (spec/SHELL.md 2.15 item 7; as built at HT4, pick 17): servers in this
+//! process under `group`, clients on loopback sockets, each row's
+//! number the item's.
+//!
+//! - (3) `asks_for_both_groups_in_one_frame_are_judged_once_a_group`: one
+//!   frame, a write in each group; each is answered once, `done`, and each
+//!   group's thread takes the frame in part (kind 25), its own ask alone.
+//! - (4) `an_ask_before_the_open_is_refused_by_the_front_and_none_after`:
+//!   an ask for a resource not open is answered `wrong-cluster` once; one
+//!   sent once call 8 has returned is answered `done`.
+//! - (5) `a_call_number_used_again_across_groups_closes_the_link`: path
+//!   calls numbered 5 on group 0 and then 5 on group 1, on one link: the
+//!   link thread closes it (`links.3`'s second site).
+//! - (6) `answers_to_two_threads_forwards_on_one_member_link_reach_each`:
+//!   both groups led by server 0 (the transfer's test dial); a client of
+//!   server 1 writes to both groups in one frame, and each of server 1's
+//!   two threads forwards its ask on the one member link to server 0;
+//!   each answer comes back to its own thread, and both are `done`.
+//! - (7) `a_thread_made_after_its_links_are_up_holds_them`: three servers
+//!   link up first, then open: each group's new thread holds the links
+//!   handed over, and both groups elect and answer writes.
+//! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
+//!   threads joined into one frame on the client link, each frame read
+//!   strictly, its header's version checked (`cluster-version.1`'s `io`
+//!   site: off, a joined frame of version 0).
+//! - (16) `a_fault_on_a_group_thread_stops_with_every_tape_written`: a
+//!   planted panic on a group's thread halts the process `Fault`, and at
+//!   the halt every thread's tape holds its events, the others' handed
+//!   (`input-recorder.5`'s second site; off, the halt comes first).
+//! - (17) `one_wake_until_a_take`: writes on both groups wake the main
+//!   thread no more often than it takes (`main-wake.1`'s `io` site).
+//! - (18) `a_sub_number_used_again_across_groups_drops_the_old_sub`: sub
+//!   5 on group 0, then sub 5 again on group 1, on one link: the old sub
+//!   ends with no `END`, and no delta of group 0 follows the new sub's
+//!   first picture (pick 9: form 9 to the old thread first).
+//! - (20) `every_line_call_is_on_the_front_s_tape_in_order`: each call the
+//!   main thread made is a kind 24 record on the front's tape, in order
+//!   (`input-recorder.6`'s `io` site).
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::io::disk::RealDisk;
+use ::io::journal;
+use ::io::kthread::{Call, Loop};
+use ::io::links;
+use ::io::load::{self, Load};
+use ::io::room::Room;
+use ::io::server::{Opts, Server};
+use ::io::tape::{Threads, Trace};
+use kernel::resource_id;
+use wire::answer::{DONE, WRONG_CLUSTER};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
+use wire::link::{put_hello, Hello, Role};
+use wire::tape::{kind, Event};
+use wire::value::{put_value, Value};
+use wire::Keys;
+
+use super::srows::{ports, turn_all, Halts};
+use super::{Row, Scratch, DIALS};
+use crate::check;
+
+/// The rows under `group`.
+pub const GROUP_ROWS: &[(&str, Row)] = &[
+    (
+        "asks_for_both_groups_in_one_frame_are_judged_once_a_group",
+        asks_for_both_groups_in_one_frame_are_judged_once_a_group,
+    ),
+    (
+        "an_ask_before_the_open_is_refused_by_the_front_and_none_after",
+        an_ask_before_the_open_is_refused_by_the_front_and_none_after,
+    ),
+    ("a_call_number_used_again_across_groups_closes_the_link", a_call_number_used_again_across_groups_closes_the_link),
+    (
+        "answers_to_two_threads_forwards_on_one_member_link_reach_each",
+        answers_to_two_threads_forwards_on_one_member_link_reach_each,
+    ),
+    ("a_thread_made_after_its_links_are_up_holds_them", a_thread_made_after_its_links_are_up_holds_them),
+    ("a_joined_client_frame_is_read_whole", a_joined_client_frame_is_read_whole),
+    (
+        "a_fault_on_a_group_thread_stops_with_every_tape_written",
+        a_fault_on_a_group_thread_stops_with_every_tape_written,
+    ),
+    ("one_wake_until_a_take", one_wake_until_a_take),
+    (
+        "a_sub_number_used_again_across_groups_drops_the_old_sub",
+        a_sub_number_used_again_across_groups_drops_the_old_sub,
+    ),
+    ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
+];
+
+/// Server `me` of `hosts` under `group`, the test thread its main.
+fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
+    let h = Arc::clone(halts);
+    let l = Arc::clone(halts);
+    Opts {
+        project: "shop".into(),
+        hosts: hosts.to_vec(),
+        me,
+        dir: dir.path().to_path_buf(),
+        disk: Arc::new(RealDisk),
+        lease: DIALS,
+        journal: journal::Dials::SHELL,
+        links: links::Dials::default(),
+        raft: kernel::Dials::default(),
+        flow: kernel::flow::Dials::default(),
+        run: Loop::SHELL,
+        tape: ::io::tape::Dials::SHELL,
+        wake: Some(::io::kthread::unpark(thread::current())),
+        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
+        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
+        early: false,
+        asks: None,
+        tape_off: false,
+        split: false,
+        tls: None,
+        meter: None,
+        threads: Threads::Group,
+    }
+}
+
+fn leads(s: &Server) -> bool {
+    let st = s.stats();
+    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// A server of one under `group` with `orders` open and led.
+fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, Room), String> {
+    let hosts = ports(1);
+    let s = Server::start(opts(dir, &hosts, 0, halts)).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut room = Room::new(1 << 20);
+    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
+    Ok((s, hosts, room))
+}
+
+/// A partition of `orders` whose slot is in group `g`.
+fn part(g: u16) -> String {
+    (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
+}
+
+fn hello() -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    let h = Hello {
+        project: "shop",
+        version: VERSION,
+        lowest: VERSION,
+        role: Role::Client,
+        member: [0; 16],
+        nonce: [6; 16],
+    };
+    put_hello(&mut f, &h).unwrap();
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8], count: u64) -> AskHead<'a> {
+    AskHead {
+        ask,
+        kind,
+        resource: resource_id("shop", "orders"),
+        check: None,
+        stream,
+        number,
+        floor: number.min(1),
+        copy: 0,
+        call_id: ask,
+        time_left: 5_000,
+        before: number.saturating_sub(1),
+        stage: 0,
+        path,
+        count,
+    }
+}
+
+/// An `ASK` message, ask `n`: write `number` of stream `100 + g`, of
+/// `[<group g's partition>, "r<n>"]` (a stream a group, so each group's
+/// judge sees its numbers rise one by one).
+fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
+    let at = begin_ask(m, &head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
+    let (p, r) = (part(g), format!("r{n}"));
+    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
+    end_message(m, at, 0).unwrap();
+}
+
+/// An `ASK` message: a call of method `m` on `[<group g's partition>,
+/// "r"]`, ask `ask`, numbered `number`.
+fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]);
+    let at = begin_ask(m, &head(ask, AskKind::Call, 200 + u64::from(g), number, &path, 0));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(m, "m", &v);
+    end_message(m, at, 0).unwrap();
+}
+
+fn sealed(messages: &[u8]) -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    f.extend_from_slice(messages);
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+/// A client link reading on a thread of its own: each frame read strictly,
+/// each answer kept by ask with its frame's number, and how it ended.
+struct Client {
+    sock: TcpStream,
+    answers: Arc<Mutex<Vec<(u64, u8, u64)>>>,
+    flows: Arc<Mutex<Vec<Flowed>>>,
+    ended: Arc<Mutex<Option<String>>>,
+    frames: Arc<AtomicU64>,
+}
+
+/// A `SNAP`, `DELTA` or `END` as the client read it: its verb, its sub,
+/// and for a `DELTA` the group of the first slot it touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Flowed {
+    verb: u8,
+    sub: u64,
+    group: Option<u16>,
+}
+
+impl Client {
+    fn new(host: &str) -> Client {
+        let mut sock = TcpStream::connect(host).unwrap();
+        sock.set_nodelay(true).unwrap();
+        sock.write_all(&hello()).unwrap();
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        let flows = Arc::new(Mutex::new(Vec::new()));
+        let ended = Arc::new(Mutex::new(None));
+        let frames = Arc::new(AtomicU64::new(0));
+        let (a, e, n) = (Arc::clone(&answers), Arc::clone(&ended), Arc::clone(&frames));
+        let fl = Arc::clone(&flows);
+        let mut r = sock.try_clone().unwrap();
+        thread::spawn(move || {
+            let mut inb = Vec::new();
+            let mut buf = [0u8; 65536];
+            let why = loop {
+                while inb.len() >= 12 {
+                    let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
+                    if inb.len() < 12 + len {
+                        break;
+                    }
+                    let f: Vec<u8> = inb.drain(..12 + len).collect();
+                    let k = n.fetch_add(1, Ordering::AcqRel);
+                    // The header's version as `cluster-version.1` gives it:
+                    // a frame of another is the link's end.
+                    if f[1] != VERSION {
+                        *e.lock().unwrap() = Some(format!("frame {k} of version {}", f[1]));
+                        return;
+                    }
+                    let Ok(read) = frame::read(&f, CAP) else {
+                        *e.lock().unwrap() = Some(format!("frame {k} does not read"));
+                        return;
+                    };
+                    for m in read.messages() {
+                        if m.verb == ANSWER {
+                            let x = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                            a.lock().unwrap().push((x.ask, x.code, k));
+                        } else if matches!(m.verb, frame::SNAP | frame::DELTA | frame::END) {
+                            let sub = wire::Reader::new(m.body).varint().unwrap();
+                            let group = (m.verb == frame::DELTA).then(|| {
+                                let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
+                                d.touched.next().map_or(0, |(slot, _)| u16::from(slot >= 2048))
+                            });
+                            fl.lock().unwrap().push(Flowed { verb: m.verb, sub, group });
+                        }
+                    }
+                }
+                match r.read(&mut buf) {
+                    Ok(0) => break "ended".to_string(),
+                    Err(err) => break err.to_string(),
+                    Ok(got) => inb.extend_from_slice(&buf[..got]),
+                }
+            };
+            *e.lock().unwrap() = Some(why);
+        });
+        Client { sock, answers, flows, ended, frames }
+    }
+
+    fn flows(&self) -> Vec<Flowed> {
+        self.flows.lock().unwrap().clone()
+    }
+
+    fn send(&mut self, f: &[u8]) {
+        let _ = self.sock.write_all(f);
+    }
+
+    fn codes(&self, ask: u64) -> Vec<u8> {
+        self.answers.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1).collect()
+    }
+
+    fn ended(&self) -> Option<String> {
+        self.ended.lock().unwrap().clone()
+    }
+}
+
+/// One tape event as a row reads it: its kind, its link or call, and
+/// its bytes when the row needs them.
+type Seen = (u8, u32, Vec<u8>);
+
+/// Each kernel thread's events of the dir's last life, by thread.
+fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
+    let trace = Trace::read(&RealDisk, dir).map_err(|e| e.to_string())?;
+    let last = trace.lives.last().ok_or("no life")?.epoch;
+    let mut out = Vec::new();
+    for life in trace.lives.iter().filter(|l| l.epoch == last) {
+        let mut r = wire::Reader::new(&life.tape[usize::try_from(wire::file::HEADER).unwrap()..]);
+        let mut ev = Vec::new();
+        while !r.is_done() {
+            let e = r.tape_event().map_err(|b| format!("thread {}: {b:?}", life.thread))?;
+            ev.push(match e {
+                Event::Frame { link, frame } => (kind::FRAME, link, frame.to_vec()),
+                Event::LinkUp { link, .. } => (kind::LINK_UP, link, Vec::new()),
+                Event::Part { link, list, .. } => (kind::PART, link, list.to_vec()),
+                Event::Called { call, .. } => (kind::CALL, u32::from(call), Vec::new()),
+                e => (e.kind(), 0, Vec::new()),
+            });
+        }
+        out.push((life.thread, ev));
+    }
+    Ok(out)
+}
+
+fn halted(halts: &Halts) -> Vec<String> {
+    halts.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+fn asks_for_both_groups_in_one_frame_are_judged_once_a_group() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() == 2), "both asks answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(c.codes(1) == [DONE] && c.codes(2) == [DONE], "each answered once, done: {:?} {:?}", c.codes(1), c.codes(2));
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    // Each group's thread took the frame in part, its own ask alone.
+    let mut parts = 0;
+    for (t, ev) in threads_events(dir.path())? {
+        let up = ev.iter().find(|e| e.0 == kind::LINK_UP).map(|e| e.1);
+        let whole = ev.iter().filter(|e| e.0 == kind::FRAME && Some(e.1) == up).count();
+        check!(whole == 0, "thread {t} took the client's frame whole");
+        for e in ev.iter().filter(|e| e.0 == kind::PART && Some(e.1) == up) {
+            check!(wire::tape::rising(&e.2).count() == 1, "thread {t} took more than its own ask");
+            parts += 1;
+        }
+    }
+    check!(parts == 2, "{parts} threads took the frame in part, not 2");
+    Ok(())
+}
+
+fn an_ask_before_the_open_is_refused_by_the_front_and_none_after() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let s = Server::start(opts(&dir, &hosts, 0, &halts)).map_err(|e| e.to_string())?;
+    let mut room = Room::new(1 << 20);
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(1).is_empty()), "the ask before the open is answered");
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    // Once call 8 returns, no ask is told the resource is not here.
+    let mut m = Vec::new();
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(2).is_empty()), "the ask after the open is answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(c.codes(1) == [WRONG_CLUSTER], "before the open: {:?}", c.codes(1));
+    check!(c.codes(2) != [WRONG_CLUSTER], "an ask read after call 8 returned was told wrong-cluster");
+    check!(c.codes(2).len() == 1, "after the open: {:?}", c.codes(2));
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_call_number_used_again_across_groups_closes_the_link() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    // Ask 5 on group 0's thread, then ask 5 again on group 1's: each Node
+    // sees its own rise; only the link thread sees both.
+    let mut m = Vec::new();
+    call(&mut m, 5, 1, 0);
+    c.send(&sealed(&m));
+    let mut m = Vec::new();
+    call(&mut m, 5, 1, 1);
+    c.send(&sealed(&m));
+    let closed = turn_all(&[&s], &mut room, 5_000, || c.ended().is_some());
+    check!(s.stop(), "a clean stop");
+    check!(closed, "the link stays up with call 5 twice, once a group");
+    Ok(())
+}
+
+fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        let mut o = opts(dir, &hosts, me, &halts);
+        // Both groups' leaders on server 0, so server 1's two threads
+        // forward on its one member link to it.
+        o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
+        started.push(Server::start(o).map_err(|e| e.to_string())?);
+    }
+    let servers: Vec<&Server> = started.iter().collect();
+    for s in &servers {
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    }
+    let mut room = Room::new(1 << 20);
+    let heard = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) > 0);
+    let ready = || leads(servers[0]) && heard(servers[1]) && !servers[1].stats().leads[0].load(Ordering::Acquire);
+    check!(turn_all(&servers, &mut room, 20_000, ready), "server 0 leads both groups, server 1 follows");
+    let mut c = Client::new(&hosts[1]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    let both = || c.codes(1).len() + c.codes(2).len() == 2;
+    check!(turn_all(&servers, &mut room, 10_000, both), "both forwards answered: {:?} {:?}", c.codes(1), c.codes(2));
+    let _ = turn_all(&servers, &mut room, 300, || false);
+    check!(c.codes(1) == [DONE] && c.codes(2) == [DONE], "each answered once, done: {:?} {:?}", c.codes(1), c.codes(2));
+    let follows = (0..2).all(|g| !servers[1].stats().leads[g].load(Ordering::Acquire));
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    check!(follows, "server 1 led a group: the asks were not forwarded");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
+    }
+    let servers: Vec<&Server> = started.iter().collect();
+    let mut room = Room::new(1 << 20);
+    let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
+    check!(turn_all(&servers, &mut room, 20_000, linked), "the links come up before any open");
+    // Each group's thread is made now, after its links: it holds them by
+    // the hand-over alone.
+    for s in &servers {
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    }
+    let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
+    check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts::new("shop", &hosts, "orders", 0x7a);
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(400, &st, true));
+    check!(turn_all(&servers, &mut room, 30_000, || writer.is_finished()), "the writes end");
+    writer.join().unwrap()?;
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_joined_client_frame_is_read_whole() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    // Many writes of both groups in each frame: their answers come from
+    // two threads at once, and the link thread joins what waits. A join
+    // needs both threads' frames queued at once: rounds until one comes.
+    let mut n = 0;
+    let mut numbers = [0u64; 2];
+    let joined = |c: &Client| {
+        let answers = c.answers.lock().unwrap();
+        answers.iter().any(|a| answers.iter().any(|b| a.2 == b.2 && a.0 % 2 != b.0 % 2))
+    };
+    for _ in 0..20 {
+        for _ in 0..200 {
+            let mut m = Vec::new();
+            for g in [0u16, 1, 0, 1] {
+                n += 1;
+                numbers[usize::from(g)] += 1;
+                write(&mut m, n, numbers[usize::from(g)], g);
+            }
+            c.send(&sealed(&m));
+        }
+        let all = |c: &Client| c.answers.lock().unwrap().len() as u64 >= n;
+        let done = turn_all(&[&s], &mut room, 30_000, || all(&c) || c.ended().is_some());
+        check!(c.ended().is_none(), "the client's link: {:?}", c.ended());
+        check!(done, "{} of {n} asks answered", c.answers.lock().unwrap().len());
+        if joined(&c) {
+            break;
+        }
+    }
+    // A frame that holds answers to asks of both groups was joined.
+    check!(joined(&c), "no frame joined both threads' answers in {} frames", c.frames.load(Ordering::Acquire));
+    let answers = c.answers.lock().unwrap().clone();
+    check!(answers.iter().all(|a| a.1 == DONE), "an ask not done");
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    // The halt reads each thread's tape on disk as it is called.
+    let at_halt: Arc<Mutex<Option<std::collections::BTreeMap<u64, u64>>>> = Arc::default();
+    let (h, a, folder) = (Arc::clone(&halts), Arc::clone(&at_halt), dir.path().to_path_buf());
+    let o = Opts {
+        halt: Box::new(move |x| {
+            *a.lock().unwrap_or_else(PoisonError::into_inner) = Some(tape_bytes(&folder));
+            h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"));
+        }),
+        ..opts(&dir, &hosts, 0, &halts)
+    };
+    let s = Server::start(o).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut room = Room::new(1 << 20);
+    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
+    let views = s.views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    // Group 1's thread panics at its next tick, outside any step.
+    views[2].stats.plant.store(true, Ordering::Release);
+    check!(turn_all(&[&s], &mut room, 10_000, || !halted(&halts).is_empty()), "the process halts");
+    let end = Instant::now() + Duration::from_secs(15);
+    while !s.ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    check!(s.ended(), "the kernel threads end");
+    let h = halted(&halts);
+    check!(h.len() == 1 && h[0].starts_with("Fault("), "one halt, a fault: {h:?}");
+    let then = at_halt.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default();
+    drop(s);
+    let now = tape_bytes(dir.path());
+    // Each thread stepped inputs before the fault: at the halt each one's
+    // tape holds them, and nothing is written after.
+    let header = u64::from(wire::file::HEADER);
+    let held = (0..3).all(|k| then.get(&k).is_some_and(|&n| n > header));
+    check!(held, "at the halt a thread's tape held no event: {then:?}");
+    check!(then == now, "at the halt the tapes held {then:?}, at the end {now:?}: a thread had not handed its tape");
+    Ok(())
+}
+
+/// Every tape file's bytes in the dir's life folders, by kernel thread
+/// (`tape-<E>-<k>-<n>`).
+fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
+    let mut by = std::collections::BTreeMap::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(d) = folders.pop() {
+        for f in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if f.path().is_dir() {
+                folders.push(f.path());
+            } else if let Some(k) = name.strip_prefix("tape-").and_then(|r| r.split('-').nth(1)) {
+                let k: u64 = k.parse().unwrap_or(u64::MAX);
+                *by.entry(k).or_insert(0) += f.metadata().map_or(0, |m| m.len());
+            }
+        }
+    }
+    by
+}
+
+fn one_wake_until_a_take() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    // Calls on both groups: each answer's end is a take's item and a wake
+    // on its group's thread.
+    let mut c = Client::new(&hosts[0]);
+    let wakes = s.stats().wakes.load(Ordering::Acquire);
+    let mut takes = 0;
+    let mut n = 0;
+    for i in 0..100 {
+        let mut m = Vec::new();
+        for g in [0, 1] {
+            n += 1;
+            call(&mut m, n, i + 1, g);
+        }
+        c.send(&sealed(&m));
+    }
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end && (c.answers.lock().unwrap().len() as u64) < n {
+        if s.wait_wake(Duration::from_millis(5)) {
+            takes += s.turn(&mut room, None).takes;
+        }
+    }
+    let given = s.stats().wakes.load(Ordering::Acquire) - wakes;
+    check!(c.answers.lock().unwrap().len() as u64 >= n, "{} of {n} calls answered", c.answers.lock().unwrap().len());
+    check!(given <= takes + 1, "{given} wakes for {takes} takes");
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_sub_number_used_again_across_groups_drops_the_old_sub() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let id = resource_id("shop", "orders");
+    let sub = |g: u16| {
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+        sealed(&m)
+    };
+    let snaps = |c: &Client| c.flows().iter().filter(|f| f.verb == frame::SNAP && f.sub == 5).count();
+    let deltas = |c: &Client| c.flows().iter().filter(|f| f.verb == frame::DELTA).count();
+    c.send(&sub(0));
+    check!(turn_all(&[&s], &mut room, 10_000, || snaps(&c) > 0), "the first sub's picture");
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || deltas(&c) > 0), "the first sub's delta");
+    // Sub 5 again, on group 1: group 0's thread drops its sub 5 first.
+    let before = snaps(&c);
+    c.send(&sub(1));
+    check!(turn_all(&[&s], &mut room, 10_000, || snaps(&c) > before), "the new sub's picture");
+    let mut m = Vec::new();
+    write(&mut m, 2, 2, 0);
+    write(&mut m, 3, 1, 1);
+    c.send(&sealed(&m));
+    let both = || c.codes(2).len() + c.codes(3).len() == 2;
+    check!(turn_all(&[&s], &mut room, 10_000, both), "both writes answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    let f = c.flows();
+    check!(!f.iter().any(|x| x.verb == frame::END && x.sub == 5), "an END for the dropped sub: {f:?}");
+    let new = f.iter().enumerate().filter(|(_, x)| x.verb == frame::SNAP && x.sub == 5).nth(before).map(|(i, _)| i);
+    let after: Vec<&Flowed> = f[new.unwrap_or(0)..].iter().filter(|x| x.verb == frame::DELTA).collect();
+    check!(after.iter().all(|x| x.group == Some(1)), "the old sub's delta after the new sub's first: {f:?}");
+    check!(!after.is_empty(), "no delta for the new sub: {f:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn every_line_call_is_on_the_front_s_tape_in_order() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut made = vec![8];
+    // The whole row: a count of 0 fields.
+    let _ = s.call(Call::Listen { resource: 1, on: true, fields: vec![0] });
+    made.push(7);
+    let _ = s.call(Call::Fresh { resource: 1 });
+    made.push(9);
+    let stop = Arc::new(AtomicBool::new(false));
+    let o = load::Opts::new("shop", &hosts, "orders", 0x20);
+    let st = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(o).run(200, &st, true));
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut takes = 0;
+    while Instant::now() < end && !writer.is_finished() {
+        if s.wait_wake(Duration::from_millis(5)) {
+            let t = s.turn(&mut room, None);
+            takes += t.takes + t.hands;
+        }
+    }
+    writer.join().unwrap()?;
+    let _ = s.call(Call::Close { resource: 1 });
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let events = threads_events(dir.path())?;
+    let front = &events.iter().find(|(t, _)| *t == 0).ok_or("no front's tape")?.1;
+    let calls: Vec<u32> = front.iter().filter(|e| e.0 == kind::CALL).map(|e| e.1).collect();
+    // The leads' turns took before the listen: every call from the open on.
+    let first: Vec<u32> = calls.iter().copied().filter(|&c| c != 2 && c != 1).collect();
+    check!(first.first() == Some(&8), "the open's record is not the first of its kind: {first:?}");
+    check!(first[..3] == [8, 7, 9] && first.last() == Some(&8), "the records out of order: {first:?}");
+    let turns = calls.iter().filter(|&&c| c == 2 || c == 1).count() as u64;
+    check!(turns >= takes, "{turns} records of takes and hand-ins for {takes} made");
+    Ok(())
+}
