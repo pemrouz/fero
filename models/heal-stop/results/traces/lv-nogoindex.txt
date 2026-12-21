@@ -18,7 +18,7 @@ State 1: <Initial predicate>
 /\ ncrash = 0
 /\ begun = FALSE
 
-State 2: <Begin line 406, col 3 to line 410, col 87 of module Leave>
+State 2: <Begin line 421, col 3 to line 425, col 87 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -36,7 +36,7 @@ State 2: <Begin line 406, col 3 to line 410, col 87 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 3: <GoAsk(1,2) line 256, col 3 to line 264, col 92 of module Leave>
+State 3: <GoAsk(1,2) line 262, col 3 to line 270, col 92 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -54,7 +54,7 @@ State 3: <GoAsk(1,2) line 256, col 3 to line 264, col 92 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 4: <Ping(1,2) line 414, col 3 to line 418, col 93 of module Leave>
+State 4: <Ping(1,2) line 429, col 3 to line 433, col 93 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -72,7 +72,7 @@ State 4: <Ping(1,2) line 414, col 3 to line 418, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 5: <Design line 497, col 6 to line 497, col 45 of module Leave>
+State 5: <Design line 512, col 6 to line 512, col 45 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -90,7 +90,7 @@ State 5: <Design line 497, col 6 to line 497, col 45 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 6: <Design line 497, col 6 to line 497, col 45 of module Leave>
+State 6: <Design line 512, col 6 to line 512, col 45 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -108,7 +108,7 @@ State 6: <Design line 497, col 6 to line 497, col 45 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 7: <Write(1,2) line 244, col 3 to line 251, col 89 of module Leave>
+State 7: <Write(1,2) line 250, col 3 to line 257, col 89 of module Leave>
 /\ has = <<<<2, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -127,7 +127,7 @@ State 7: <Write(1,2) line 244, col 3 to line 251, col 89 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 8: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
+State 8: <Replicate(1,1) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<3, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -146,7 +146,7 @@ State 8: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 9: <Exit line 302, col 3 to line 307, col 72 of module Leave>
+State 9: <Exit line 308, col 3 to line 313, col 72 of module Leave>
 /\ has = <<<<3, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -165,7 +165,7 @@ State 9: <Exit line 302, col 3 to line 307, col 72 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 10: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
+State 10: <Commit(1) line 385, col 3 to line 388, col 93 of module Leave>
 /\ has = <<<<3, 2, 2>>>>
 /\ lms = FALSE
 /\ cut = {}

@@ -18,7 +18,7 @@ State 1: <Initial predicate>
 /\ ncrash = 0
 /\ begun = FALSE
 
-State 2: <Begin line 406, col 3 to line 410, col 87 of module Leave>
+State 2: <Begin line 421, col 3 to line 425, col 87 of module Leave>
 /\ has = <<<<2, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -36,7 +36,7 @@ State 2: <Begin line 406, col 3 to line 410, col 87 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 3: <GoAsk(1,2) line 256, col 3 to line 264, col 92 of module Leave>
+State 3: <GoAsk(1,2) line 262, col 3 to line 270, col 92 of module Leave>
 /\ has = <<<<2, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -54,7 +54,7 @@ State 3: <GoAsk(1,2) line 256, col 3 to line 264, col 92 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 4: <Ping(1,2) line 414, col 3 to line 418, col 93 of module Leave>
+State 4: <Ping(1,2) line 429, col 3 to line 433, col 93 of module Leave>
 /\ has = <<<<2, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -72,7 +72,7 @@ State 4: <Ping(1,2) line 414, col 3 to line 418, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 5: <Place(1,2,1,4) line 138, col 3 to line 146, col 93 of module Leave>
+State 5: <Place(1,2,1,4) line 144, col 3 to line 152, col 93 of module Leave>
 /\ has = <<<<2, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -91,7 +91,7 @@ State 5: <Place(1,2,1,4) line 138, col 3 to line 146, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 6: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
+State 6: <Replicate(1,1) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<3, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -110,7 +110,7 @@ State 6: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 7: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
+State 7: <Commit(1) line 385, col 3 to line 388, col 93 of module Leave>
 /\ has = <<<<3, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -129,7 +129,7 @@ State 7: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 8: <AddLearner(1,2,4) line 150, col 3 to line 157, col 93 of module Leave>
+State 8: <AddLearner(1,2,4) line 156, col 3 to line 163, col 93 of module Leave>
 /\ has = <<<<3, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -149,7 +149,7 @@ State 8: <AddLearner(1,2,4) line 150, col 3 to line 157, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 9: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
+State 9: <Replicate(1,1) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<4, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -169,7 +169,7 @@ State 9: <Replicate(1,1) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 10: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
+State 10: <Commit(1) line 385, col 3 to line 388, col 93 of module Leave>
 /\ has = <<<<4, 2, 2, 0>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -189,7 +189,7 @@ State 10: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 11: <Replicate(1,4) line 357, col 3 to line 363, col 93 of module Leave>
+State 11: <Replicate(1,4) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<4, 2, 2, 4>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -209,7 +209,7 @@ State 11: <Replicate(1,4) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 12: <Promote(1,2,4) line 162, col 3 to line 171, col 93 of module Leave>
+State 12: <Promote(1,2,4) line 168, col 3 to line 177, col 93 of module Leave>
 /\ has = <<<<4, 2, 2, 4>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -230,7 +230,7 @@ State 12: <Promote(1,2,4) line 162, col 3 to line 171, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 13: <Replicate(1,3) line 357, col 3 to line 363, col 93 of module Leave>
+State 13: <Replicate(1,3) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<4, 2, 5, 4>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -251,7 +251,7 @@ State 13: <Replicate(1,3) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 14: <Replicate(1,4) line 357, col 3 to line 363, col 93 of module Leave>
+State 14: <Replicate(1,4) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<4, 2, 5, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -272,7 +272,7 @@ State 14: <Replicate(1,4) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 15: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
+State 15: <Commit(1) line 385, col 3 to line 388, col 93 of module Leave>
 /\ has = <<<<4, 2, 5, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -293,7 +293,28 @@ State 15: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 16: <Remove(1,2,1) line 176, col 3 to line 184, col 93 of module Leave>
+State 16: <Design line 512, col 6 to line 512, col 45 of module Leave>
+/\ has = <<<<4, 2, 5, 5>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {2, 3, 4}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
+      [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"stop", "run", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<5>>
+/\ msgs = {[g |-> 1, t |-> "ok", i |-> 5, s |-> 2, d |-> 1]}
+/\ gok = <<0>>
+/\ saw = <<{}, {1}, {}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 17: <Remove(1,2,1) line 182, col 3 to line 190, col 93 of module Leave>
 /\ has = <<<<4, 2, 5, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -309,14 +330,14 @@ State 16: <Remove(1,2,1) line 176, col 3 to line 184, col 93 of module Leave>
 /\ ldr = <<2>>
 /\ xfer = <<0>>
 /\ cmt = <<5>>
-/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
+/\ msgs = {[g |-> 1, t |-> "ok", i |-> 5, s |-> 2, d |-> 1]}
 /\ gok = <<0>>
 /\ saw = <<{}, {1}, {}, {}>>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 17: <Replicate(1,3) line 357, col 3 to line 363, col 93 of module Leave>
-/\ has = <<<<4, 2, 6, 5>>>>
+State 18: <Design line 512, col 6 to line 512, col 45 of module Leave>
+/\ has = <<<<4, 2, 5, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
 /\ nw = 0
@@ -331,13 +352,35 @@ State 17: <Replicate(1,3) line 357, col 3 to line 363, col 93 of module Leave>
 /\ ldr = <<2>>
 /\ xfer = <<0>>
 /\ cmt = <<5>>
-/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
-/\ gok = <<0>>
+/\ msgs = {}
+/\ gok = <<5>>
 /\ saw = <<{}, {1}, {}, {}>>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 18: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
+State 19: <Exit line 308, col 3 to line 313, col 72 of module Leave>
+/\ has = <<<<4, 2, 5, 5>>>>
+/\ lms = FALSE
+/\ cut = {}
+/\ nw = 0
+/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
+      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
+      [v |-> {2, 3, 4}, l |-> {}, t |-> "p"],
+      [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
+      [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"],
+      [v |-> {2, 3, 4}, l |-> {}, t |-> "c"] >> >>
+/\ ph = <<"out", "run", "run", "run">>
+/\ ncut = 0
+/\ ldr = <<2>>
+/\ xfer = <<0>>
+/\ cmt = <<5>>
+/\ msgs = {}
+/\ gok = <<5>>
+/\ saw = <<{}, {1}, {}, {}>>
+/\ ncrash = 0
+/\ begun = TRUE
+
+State 20: <Replicate(1,3) line 372, col 3 to line 378, col 93 of module Leave>
 /\ has = <<<<4, 2, 6, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
@@ -348,85 +391,19 @@ State 18: <Commit(1) line 370, col 3 to line 373, col 93 of module Leave>
       [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
       [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"],
       [v |-> {2, 3, 4}, l |-> {}, t |-> "c"] >> >>
-/\ ph = <<"stop", "run", "run", "run">>
+/\ ph = <<"out", "run", "run", "run">>
 /\ ncut = 0
 /\ ldr = <<2>>
 /\ xfer = <<0>>
-/\ cmt = <<6>>
-/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
-/\ gok = <<0>>
-/\ saw = <<{}, {1}, {}, {}>>
-/\ ncrash = 0
-/\ begun = TRUE
-
-State 19: <Replicate(1,4) line 357, col 3 to line 363, col 93 of module Leave>
-/\ has = <<<<4, 2, 6, 6>>>>
-/\ lms = FALSE
-/\ cut = {}
-/\ nw = 0
-/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
-      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "p"],
-      [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
-      [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "c"] >> >>
-/\ ph = <<"stop", "run", "run", "run">>
-/\ ncut = 0
-/\ ldr = <<2>>
-/\ xfer = <<0>>
-/\ cmt = <<6>>
-/\ msgs = {[g |-> 1, t |-> "ask", i |-> 0, s |-> 1, d |-> 2]}
-/\ gok = <<0>>
-/\ saw = <<{}, {1}, {}, {}>>
-/\ ncrash = 0
-/\ begun = TRUE
-
-State 20: <Design line 497, col 6 to line 497, col 45 of module Leave>
-/\ has = <<<<4, 2, 6, 6>>>>
-/\ lms = FALSE
-/\ cut = {}
-/\ nw = 0
-/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
-      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "p"],
-      [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
-      [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "c"] >> >>
-/\ ph = <<"stop", "run", "run", "run">>
-/\ ncut = 0
-/\ ldr = <<2>>
-/\ xfer = <<0>>
-/\ cmt = <<6>>
-/\ msgs = {[g |-> 1, t |-> "ok", i |-> 6, s |-> 2, d |-> 1]}
-/\ gok = <<0>>
-/\ saw = <<{}, {1}, {}, {}>>
-/\ ncrash = 0
-/\ begun = TRUE
-
-State 21: <Design line 497, col 6 to line 497, col 45 of module Leave>
-/\ has = <<<<4, 2, 6, 6>>>>
-/\ lms = FALSE
-/\ cut = {}
-/\ nw = 0
-/\ log = << << [v |-> {1, 2, 3}, l |-> {}, t |-> "c"],
-      [v |-> {1, 2, 3}, l |-> {}, t |-> "p"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "p"],
-      [v |-> {1, 2, 3}, l |-> {4}, t |-> "c"],
-      [v |-> {1, 2, 3, 4}, l |-> {}, t |-> "c"],
-      [v |-> {2, 3, 4}, l |-> {}, t |-> "c"] >> >>
-/\ ph = <<"stop", "run", "run", "run">>
-/\ ncut = 0
-/\ ldr = <<2>>
-/\ xfer = <<0>>
-/\ cmt = <<6>>
+/\ cmt = <<5>>
 /\ msgs = {}
-/\ gok = <<6>>
+/\ gok = <<5>>
 /\ saw = <<{}, {1}, {}, {}>>
 /\ ncrash = 0
 /\ begun = TRUE
 
-State 22: <Exit line 302, col 3 to line 307, col 72 of module Leave>
-/\ has = <<<<4, 2, 6, 6>>>>
+State 21: <Commit(1) line 385, col 3 to line 388, col 93 of module Leave>
+/\ has = <<<<4, 2, 6, 5>>>>
 /\ lms = FALSE
 /\ cut = {}
 /\ nw = 0
@@ -442,7 +419,7 @@ State 22: <Exit line 302, col 3 to line 307, col 72 of module Leave>
 /\ xfer = <<0>>
 /\ cmt = <<6>>
 /\ msgs = {}
-/\ gok = <<6>>
+/\ gok = <<5>>
 /\ saw = <<{}, {1}, {}, {}>>
 /\ ncrash = 0
 /\ begun = TRUE
