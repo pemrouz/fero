@@ -276,7 +276,7 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and, since A2, on a field, as guard kinds 3 and 4 in its hand-in; equals and a false condition stay bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
+test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and, since A2, on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {
@@ -288,7 +288,7 @@ test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { pres
         void row.remove({ if: { present: true } })
         void row.n!.set(1, { if: { absent: true } })
         void row.n!.remove({ if: { present: true } })
-        const refusedHere = [row.set(1, { if: { absent: false } }), row.n!.set(5, { if: { equals: 4 } })]
+        const refusedHere = [row.set(1, { if: { absent: false } }), row.n!.set(5, { if: { lock: 'x' } })]
         return Promise.all(refusedHere.map((r) => outcome(r).then((x) => { got.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
       },
     })
@@ -298,7 +298,29 @@ test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { pres
     const h = hands[0] as Hand
     assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
       [['update', { kind: 'absent' }], ['remove', { kind: 'present' }], ['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
-    assert.match(got[1] as string, /not built yet/, 'equals waits for its bar')
+    assert.match(got[1] as string, /if: \{ equals: value \}: the other conditions are not built yet/, 'the hint names the four built')
+  })
+})
+
+test('S2 (spec/SURFACE.md 5.11): a handler\'s write takes if: { equals: v } on a row and on a field, as guard kind 2 with v in its hand-in, undefined among them; a v the codec refuses is unencodable', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      guards(_v: unknown, ctx: Ctx) {
+        type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, remove(o?: unknown): PromiseLike<Ack> }
+        const root = ctx.data as Record<string, W & Record<string, W>>
+        const row = root[P0] as W & Record<string, W>
+        void row.set(1, { if: { equals: { b: [1, 'x'], a: null } } })
+        void row.n!.set(5, { if: { equals: 4 } })
+        void row.n!.remove({ if: { equals: undefined } })
+        return outcome(row.n!.set(6, { if: { equals: () => 4 } })).then(code)
+      },
+    })
+    await call(line, m, 3, 'guards', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [[['ended', 'unencodable refused'], [[1, [P0], [], 1], [2, [P0], ['n'], 5], [3, [P0], ['n'], undefined]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
+      [['update', { kind: 'equals', value: { b: [1, 'x'], a: null } }], ['update', { kind: 'equals', value: 4 }], ['remove', { kind: 'equals', value: undefined }]])
   })
 })
 

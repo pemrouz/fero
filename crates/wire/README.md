@@ -11,7 +11,11 @@ value.
 
 It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
-this crate needs no dependency at all.
+this crate needs no dependency at all. Its own unit test build alone
+(`cfg(test)`, never shipped and never seen by another crate) counts the
+bytes every reader steps over, in `src/num.rs`: E3, the crate's one unit
+test, at the end of `src/value.rs`, reads that count around each compare
+of `equals`, so a compare cannot step over bytes it does not count.
 
 The forms come in slice 1a, a few at a time, in the order of the kernel's
 [design](../kernel/DESIGN.md) (section 6, stage A). Built so far:
@@ -79,9 +83,16 @@ for a heap call. In its place the test scans the files these writers
 and readers run through, `value.rs` among them, for any word that makes
 a heap block, the stable sorts and `concat` among them. It leaves out by
 name the few items that make one on purpose: the owned `Value` tree and
-its reader, the room's type and its maker, and the deep compare
-(`equals`, an `Equals` guard's), which keeps a list of one object's keys
-past 16. An item is left out from its first line to the bracket that
+its reader, the room's type and its maker, and `equals(a, b)`, the deep
+compare with a room of its own for a caller with none (since slice 4's
+`equals` step; the judge calls `equals_in`, which keeps its members in
+the caller's room, so a warm compare makes no heap call; a member for each
+key of an object out of step, 16 bytes, and 16 more for its place in the
+order past 16 keys, and none for an array's items, since its review; the
+caller may give those blocks back past a size, `Keys::give_back_past`,
+which no read calls), and the
+crate's one unit test module, E3's, never shipped. An item is
+left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are
 scanned.
 No read makes a room for keys of its own: such a room takes a block at
@@ -495,6 +506,9 @@ simulator's world takes its slot from the same hash, and
   it, and the fold never reads local settings (`fold-all.3`).
 - No `#[path = ...]` on a module: like `include!`, it brings in a file the
   check never reads.
+- A file's unit test module is not shipped and is not scanned. The one
+  there, E3 in `src/value.rs`, takes the test cases it shares with
+  `tests/` by `include!`.
 - No code picked by the target or the build, in any file: a `cfg` reads
   only a feature or `test`. So no `cfg` on `target_pointer_width`,
   `target_arch`, the target's other settings, `unix`, `windows`, `panic`

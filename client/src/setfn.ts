@@ -5,8 +5,8 @@
 // else a one-time read. `fn(now)` gets the frozen row or field, or `undefined` when there is none.
 // `undefined` from `fn` writes nothing and answers `undefined`. Anything else is written as a
 // set's value, `if: { version }` of the row it read, or `if: { absent: true }` when it read none
-// (`write-surface.7`); on a field, the field's absence, since a field that holds a value would
-// need `equals`, not built yet (`write-surface.8`). After a `conflict` the next read is at or past
+// (`write-surface.7`); on a field, `if: { equals: now }` of the value it read, or the field's
+// absence when it read none (`write-surface.8`; spec/SURFACE.md 5.11). After a `conflict` the next read is at or past
 // the refusal's `current`: a one-time read by `positions.2`, since the refusal's `current` is a
 // position seen and every one-time read carries the slot's highest seen as its floor; a held row
 // once its fold has passed it (`write-surface.9`). The eighth `conflict` gives up, as it came. The
@@ -79,7 +79,8 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
   host: SetFnHost, handle: Handle<unknown>, assigned = false): void => {
   // Off, the first conflict gives up.
   const most = rule('write-surface.7', () => TRIES, 1)
-  // A field is guarded by its own absence; off, by its row's version, as a row is.
+  // A field is guarded by what it read of itself: `equals` of its value, or its absence; off, by
+  // its row's version, as a row is.
   const byField = field && rule('write-surface.8', () => true, false)
   let tries = 0
   const end = (ok: boolean, value: unknown): void => {
@@ -108,13 +109,6 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     if (handle.settled) return
     const row = got as { value: unknown, version: string } | undefined
     const now = row?.value
-    if (byField && now !== undefined) {
-      end(false, refused('bad-arg', resource, {
-        key, detail: 'set(fn) on a field that holds a value',
-        hint: 'Set the field, or use set(fn) on its row: on a field that holds a value, set(fn) is not built yet.',
-      }))
-      return
-    }
     let value: unknown
     try {
       value = fn(now)
@@ -138,7 +132,8 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
       end(false, refused('unencodable', resource, { key, detail: 'set(fn) whose fn gave a promise', hint: 'Give back the new value itself, not a promise: fn cannot be async.' }))
       return
     }
-    const cond = byField || row === undefined ? { absent: true } : { version: row.version }
+    // The value read goes back as the guard's operand: frozen, so fn cannot have changed it.
+    const cond = byField ? (now === undefined ? { absent: true } : { equals: now }) : row === undefined ? { absent: true } : { version: row.version }
     tries++
     const refusal = host.write(value, cond, (ok, answer) => {
       if (ok) end(true, answer)

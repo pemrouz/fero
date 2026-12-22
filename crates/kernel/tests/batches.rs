@@ -13,6 +13,7 @@
 //!   (`writer-judging.11`);
 //! - B5: sizes: a batch is reckoned whole and never split;
 //! - B6: `cross-partition` at the judge, and what is left out;
+//! - Q4 (spec/SURFACE.md 5.11): an `equals` guard on a batch's item;
 //! - the waiting lists' buffer keeps its room while the commit lags the
 //!   judging (with `tally`, since the batches' review);
 //! - B8: `writer-judging.6` and `writer-judging.11`, each switched off in a
@@ -76,13 +77,14 @@ fn other_partition() -> &'static str {
     ["q", "r", "s", "t", "u"].into_iter().find(|q| slot_of(q.as_bytes(), 1) != p).expect("a partition")
 }
 
-/// A guard, as a test names it.
+/// A guard, as a test names it; `equals` with an int operand.
 #[derive(Clone, Copy, Debug)]
 enum G {
     None,
     Version(u64),
     Absent,
     Present,
+    Equals(i32),
 }
 
 /// An op, as a test names it.
@@ -150,11 +152,16 @@ impl A {
         let rows = [Step::Text(self.part), Step::Text(&self.row)];
         let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
         let value = self.value.as_ref().map(enc);
+        let equal = match self.guard {
+            G::Equals(n) => enc(&Value::Int(n)),
+            _ => Vec::new(),
+        };
         let guard = match self.guard {
             G::None => Guard::None,
             G::Version(seq) => Guard::Version(v(seq)),
             G::Absent => Guard::Absent,
             G::Present => Guard::Present,
+            G::Equals(_) => Guard::Equals(&equal),
         };
         let (lo, hi) = match &self.op {
             Some(O::Bounded(lo, hi)) => (lo.map(|n| enc(&Value::Int(n))), hi.map(|n| enc(&Value::Int(n)))),
@@ -534,6 +541,26 @@ fn b2_each_item_reads_the_log_end_with_the_items_before_it() {
     assert_eq!(j.value("y"), None);
     assert_eq!(j.value("n"), Some(num(7.0)), "two adds of 1 on 5");
     assert_eq!(j.value("o"), Some(enc(&obj(&[("a", Value::Int(1))]))), "the refused batch left o");
+}
+
+/// Q4 (spec/SURFACE.md 5.11): an `equals` guard on a batch's item reads
+/// the log end with the items before it, on a row and on a field; one that
+/// fails refuses the batch whole, `conflict` with the row's version, and
+/// leaves nothing.
+#[test]
+fn q4_an_equals_guard_on_a_batchs_item() {
+    let (mut j, index) = ready(false);
+    let n = j.batch(&[set("n", &[], Value::Int(6)), set("n", &[], Value::Int(7)).guard(G::Equals(6))]);
+    assert_eq!(j.answer(n, 0).2, 0, "item 2 reads item 1's value");
+    let n = j.batch(&[set("o", &["a"], Value::Int(2)), set("o", &["a"], Value::Int(3)).guard(G::Equals(2))]);
+    assert_eq!(j.answer(n, 0).2, 0, "a field's, too");
+    let before = (j.open(), j.end());
+    let n = j.batch(&[set("n", &[], Value::Int(8)), set("o", &["a"], Value::Int(4)).guard(G::Equals(2))]);
+    assert_eq!(j.answer(n, 0), conflict(n, 7), "item 2's equals fails: the batch is refused");
+    assert_eq!((j.open(), j.end()), before, "nothing of the batch is logged or stays at the log end");
+    j.through(index);
+    assert_eq!(j.value("n"), Some(enc(&Value::Int(7))));
+    assert_eq!(j.value("o"), Some(enc(&obj(&[("a", Value::Int(3))]))));
 }
 
 /// B3: the answer. A batch of an op, a set and a remove is answered once,

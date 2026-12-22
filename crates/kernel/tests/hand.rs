@@ -31,6 +31,9 @@
 //!   with one link and one ask number;
 //! - with the `tally` feature, the judgements, and the room of the values
 //!   kept for ends that wait, which is used again;
+//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard, and
+//!   (since its review) in a hand-in taken whole, where it reads the
+//!   changes before it and one that fails puts the whole back;
 //! - B7 (spec/SURFACE.md 5.8): a hand-in taken whole (`writer-judging.6`),
 //!   all or none, never split, and that id switched off in a copy of this
 //!   binary turning it red; each of its changes answered `unknown` at a
@@ -115,6 +118,9 @@ struct W {
     /// The int set; none for a remove.
     value: Option<i32>,
     guard: Option<u64>,
+    /// An `equals` guard of this int, in place of the version guard
+    /// (spec/SURFACE.md 5.11).
+    equals: Option<i32>,
     /// An add of the int (since slice 4's A2).
     add: bool,
     /// When above 0, the value set is bytes of this length.
@@ -125,7 +131,18 @@ struct W {
 }
 
 fn set(number: u64, row: &'static str, value: i32) -> W {
-    W { number, part: P, row, field: None, value: Some(value), guard: None, add: false, size: 0, merge: None }
+    W {
+        number,
+        part: P,
+        row,
+        field: None,
+        value: Some(value),
+        guard: None,
+        equals: None,
+        add: false,
+        size: 0,
+        merge: None,
+    }
 }
 
 fn merge(number: u64, row: &'static str, fields: &'static [(&'static str, i32)]) -> W {
@@ -146,6 +163,9 @@ impl W {
     }
     fn guard(self, seq: u64) -> W {
         W { guard: Some(seq), ..self }
+    }
+    fn equals(self, n: i32) -> W {
+        W { equals: Some(n), ..self }
     }
     fn part(self, part: &'static str) -> W {
         W { part, ..self }
@@ -171,7 +191,11 @@ fn put_write(out: &mut Vec<u8>, w: &W) {
     let value = w.value.map(|n| if w.size > 0 { bytes(&Value::Bytes(vec![7; w.size])) } else { bytes(&Value::Int(n)) });
     let ty = if w.value.is_some() { Type::Update } else { Type::Remove };
     let path: Vec<Step<'_>> = w.field.iter().map(|f| Step::Text(f)).collect();
-    let guard = w.guard.map_or(Guard::None, |seq| Guard::Version(v(seq)));
+    let equal = w.equals.map(|n| bytes(&Value::Int(n)));
+    let guard = match (&equal, w.guard) {
+        (Some(operand), _) => Guard::Equals(operand),
+        (None, seq) => seq.map_or(Guard::None, |seq| Guard::Version(v(seq))),
+    };
     let rows = [Step::Text(w.part), Step::Text(w.row)];
     if let Some(fields) = w.merge {
         return put_ask_op_write(out, false, &rows, &path, &bytes(&object(fields)), guard, wire::op::Op::Merge);
@@ -684,6 +708,43 @@ fn a_handed_in_merge_is_a_field_record_a_key_numbered_by_its_first() {
     assert!(t.hand(c, End::Goes, &[merge(7, "a", keys)]).is_empty());
     assert_eq!(t.fx.full, Some(0), "it waits for the seal");
     assert_eq!(t.g.open().1, count, "nothing of it is judged");
+}
+
+/// Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard is
+/// judged at the log end, on a row and on a field, as an ask's is; one
+/// that fails is `conflict` with the row's version, and logs nothing; on
+/// a row not there the row reads `undefined`, and a field write is
+/// `absent-row` first.
+#[test]
+fn a_handed_in_changes_equals_guard_is_judged_at_the_log_end() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [
+        set(1, "a", 1),
+        set(2, "a", 2).equals(1),
+        set(3, "a", 3).equals(1),
+        set(4, "b", 4).field("f").equals(0),
+        set(5, "c", 1).equals(0),
+        remove(6, "c").equals(1),
+    ];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let conflict = |seq| (c.0, c.1, 0, CONFLICT, None, Some(seq));
+    let want = [
+        (done(c, 2), 1),
+        (done(c, 3), 2),
+        (conflict(3), 3),
+        (refused(c, ABSENT_ROW), 4),
+        (conflict(0), 5),
+        (conflict(0), 6),
+    ];
+    assert_eq!(t.waiting(), want, "in the order judged");
+    let index = t.seal_append();
+    t.commit(index);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 3, bytes(&Value::Int(2)))]);
+    let ws = [merge(7, "d", &[("g", 5)]), set(8, "d", 6).field("g").equals(5), set(9, "d", 7).field("g").equals(5)];
+    assert!(t.hand(c, End::Goes, &ws).is_empty());
+    assert_eq!(t.waiting(), [(done(c, 4), 7), (done(c, 5), 8), (conflict(5), 9)], "a field's");
 }
 
 #[test]
@@ -1535,6 +1596,35 @@ fn b7_a_whole_hand_in_is_taken_whole_or_not_at_all() {
     assert_eq!(t.fx.full, None);
     let index = t.seal_append();
     assert_eq!(t.commit(index), [done(c, 7), done(c, 8), ended(c, 0)], "whole in the next batch, then the end");
+}
+
+/// B7 and Q4 (spec/SURFACE.md 5.8 and 5.11): in a hand-in taken whole, an
+/// `equals` guard reads what the changes before it set. One that fails
+/// refuses the whole: only that change is answered, at once, `conflict`
+/// with the row's version once the changes before it are put back;
+/// nothing is logged; the log end and the rows are as before.
+#[test]
+fn b7_a_whole_hand_ins_equals_guard_reads_its_own_changes() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &[set(1, "a", 5)]).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 2)]);
+    t.apply(index);
+    let (end, rows) = (t.whole_end(), t.rows());
+    let ws = [set(2, "a", 7), set(3, "a", 8).equals(7), set(4, "a", 9).equals(99)];
+    let conflict = (c.0, c.1, 0, CONFLICT, None, Some(2));
+    assert_eq!(t.whole(c, End::Goes, &ws), [conflict], "only the refused change, at a's version after the put back");
+    assert_eq!(t.hands(), [(0, 4)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    assert_eq!((t.whole_end(), t.rows()), (end, rows), "the log end and the rows are as before");
+    // The first two alone are taken: the second reads the first's 7.
+    let ws = [set(5, "a", 7), set(6, "a", 8).equals(7)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 3), done(c, 4)]);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 4, bytes(&Value::Int(8)))]);
 }
 
 /// B7, the review of A2's batches: a whole hand-in whose changes are not

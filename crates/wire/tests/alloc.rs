@@ -18,8 +18,9 @@
 //!   room's push and its sort included;
 //! - given a buffer with room, the writers keep its block: its place in
 //!   memory and its capacity stay the same. Given a warm room, the reads
-//!   keep its capacity; the room never gives its block back, so a heap call
-//!   by it would show as a larger capacity.
+//!   keep its capacity; no read gives the room's block back (only its
+//!   caller does, by `Keys::give_back_past`, after a compare), so a heap
+//!   call by a read would show as a larger capacity.
 //!
 //! **No read makes a room for keys.** A room made inside a read takes a
 //! block once a wide object fills it, and no caller could keep it warm; the
@@ -113,8 +114,15 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
-        "fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {",
-        "`equals` past 16 keys sorts a list of its own; no read or writer calls it",
+        "mod tests {",
+        "the crate's one unit test, E3, which counts the bytes `equals` reads with the count only its build keeps; \
+         never shipped",
+    ),
+    (
+        "value.rs",
+        "pub fn equals(a: &[u8], b: &[u8]) -> bool {",
+        "a compare with a room of its own, as a caller with none calls it; no read or writer calls it, and \
+         `equals_in` takes the caller's room",
     ),
 ];
 

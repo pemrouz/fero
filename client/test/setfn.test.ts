@@ -143,7 +143,7 @@ test('F3: fn giving undefined writes nothing and answers undefined; a missing ro
   assert.equal(((await o) as Ack).value, 2)
 })
 
-test('F4: on a field, a missing field, or a field of a missing row, goes with if: { absent: true } on the field; a field that holds a value is bad-arg, nothing written (write-surface.8)', async () => {
+test('F4: on a field, a missing field, or a field of a missing row, goes with if: { absent: true } on the field; a field that holds a value goes with if: { equals: now }, the value read (write-surface.8; spec/SURFACE.md 5.11)', async () => {
   const { s, f } = await start()
   const v1 = at(s.put({ [K]: { n: 1 } }))
   void v1
@@ -161,34 +161,49 @@ test('F4: on a field, a missing field, or a field of a missing row, goes with if
   await settle()
   assert.deepEqual(itemOf(writes(s)[1]!).write.guard, { kind: 'absent' }, 'a field of a missing row: the leader refuses it absent-row')
   assert.deepEqual(seen, [undefined])
-  let called = false
-  const c = f.set([K, 'n'], () => {
-    called = true
+  const held: unknown[] = []
+  const c = f.set([K, 'n'], (now: unknown) => {
+    held.push(now)
     return 2
   })
-  const e = await fails(c)
-  assert.ok(e instanceof FeroError)
-  assert.equal(e.code, 'bad-arg')
-  assert.match(e.hint, /not built yet/)
-  assert.equal(called, false, 'fn is not called')
-  assert.equal(writes(s).length, 2, 'nothing written for it')
+  await settle()
+  assert.deepEqual(held, [1], 'fn called with the value the field holds')
+  const w3 = itemOf(writes(s)[2]!)
+  assert.deepEqual([w3.write.change.path, w3.write.change.value], [['n'], 2])
+  assert.deepEqual(w3.write.guard, { kind: 'equals', value: 1 }, 'the value read, not the row\'s version')
   await answer(s, writes(s)[0]!, { code: 0, version: { epoch: 0, seq: 5 } })
   await answer(s, writes(s)[1]!, { code: 0, version: { epoch: 0, seq: 6 } })
+  await answer(s, writes(s)[2]!, { code: 0, version: { epoch: 0, seq: 7 } })
   await a
   await b
+  assert.equal(((await c) as Ack).version, versionText(0, 7))
 })
 
-test('F4: on a retry, a field that now holds a value is bad-arg, and nothing more is written (write-surface.8)', async () => {
+test('F4: after a conflict, set(fn) on a field reads again, calls again and goes with if: { equals: now } of the value it now holds, an object among them (write-surface.8)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
-  const h = f.set([K, 'm'], () => 1)
+  const seen: unknown[] = []
+  const h = f.set([K, 'm'], (now: { c?: number } | undefined) => {
+    seen.push(now)
+    return { c: (now?.c ?? 0) + 1 }
+  })
   await settle()
-  const v2 = at(s.put({ [K]: { n: 1, m: 3 } }))
+  assert.deepEqual(itemOf(writes(s)[0]!).write.guard, { kind: 'absent' })
+  const v2 = at(s.put({ [K]: { n: 1, m: { c: 3, d: [1, 'x'] } } }))
   await answer(s, writes(s)[0]!, { code: CONFLICT, current: v2 })
-  const e = await fails(h)
-  assert.ok(e instanceof FeroError)
-  assert.equal(e.code, 'bad-arg')
-  assert.equal(writes(s).length, 1)
+  await settle()
+  assert.deepEqual(seen, [undefined, { c: 3, d: [1, 'x'] }], 'called again with the field read again')
+  const w = itemOf(writes(s)[1]!)
+  assert.deepEqual([w.write.change.path, w.write.change.value], [['m'], { c: 4 }])
+  assert.deepEqual(w.write.guard, { kind: 'equals', value: { c: 3, d: [1, 'x'] } }, 'the field read, whole')
+  // Changed again under it: conflict once more, and the third try is guarded by the newest.
+  const v3 = at(s.put({ [K]: { n: 1, m: { c: 9 } } }))
+  await answer(s, writes(s)[1]!, { code: CONFLICT, current: v3 })
+  await settle()
+  assert.deepEqual(itemOf(writes(s)[2]!).write.guard, { kind: 'equals', value: { c: 9 } })
+  await answer(s, writes(s)[2]!, { code: 0, version: { epoch: 0, seq: 20 } })
+  assert.equal(((await h) as Ack).version, versionText(0, 20))
+  assert.equal(writes(s).length, 3)
 })
 
 test('F5: held, the retry waits for the fold to pass the conflict\'s current, then reads the store (write-surface.9)', async () => {
@@ -381,8 +396,8 @@ test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and th
   data[K] = () => { throw boom }
   await settle()
   assert.deepEqual(s.printed, [boom], 'the throw, printed')
-  // A field that holds a value ends it bad-arg, before fn is called.
-  data[K].n = () => 2
+  // A fn that gives a function ends it bad-arg, nothing written.
+  data[K].n = () => () => 2
   await settle()
   assert.equal(s.printed.length, 2)
   const e = s.printed[1]

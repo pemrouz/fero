@@ -16,7 +16,12 @@
 //!   half is in `tests/hand.rs`);
 //! - V10: what stays left out;
 //! - V11: each of A2's four ids, switched off in a copy of this binary,
-//!   turns its tests red;
+//!   turns its tests red, and since `equals` (spec/SURFACE.md 5.11)
+//!   `field-guards.1` turns Q2 red and `judged-writes.1` Q1;
+//! - Q1 to Q4 (5.11, "The tests of the guard and the client"): the
+//!   `equals` guard on a row and on a field at the log end, on a row not
+//!   there, and every way a write comes (a batch's item in
+//!   `tests/batches.rs`, a hand-in's change in `tests/hand.rs`);
 //! - since A2's review: a deriver's marked op, its record and its
 //!   refusal at a bound (`srchi-marks.6`).
 //!
@@ -77,14 +82,14 @@ fn float(x: f64) -> Value {
     Value::Float(x.to_bits())
 }
 
-/// A guard, as a test names it.
-#[derive(Clone, Copy, Debug)]
+/// A guard, as a test names it; `equals` with its operand.
+#[derive(Clone, Debug)]
 enum G {
     None,
     Version(u64),
     Absent,
     Present,
-    Equals,
+    Equals(Value),
     Lock,
     Expired,
 }
@@ -160,13 +165,16 @@ impl A {
         let rows = [Step::Text("p"), Step::Text(&self.row)];
         let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
         let value = self.value.as_ref().map(enc);
-        let equal = enc(&Value::Int(1));
+        let equal = match &self.guard {
+            G::Equals(operand) => enc(operand),
+            _ => Vec::new(),
+        };
         let guard = match self.guard {
             G::None => Guard::None,
             G::Version(seq) => Guard::Version(v(seq)),
             G::Absent => Guard::Absent,
             G::Present => Guard::Present,
-            G::Equals => Guard::Equals(&equal),
+            G::Equals(_) => Guard::Equals(&equal),
             G::Lock => Guard::Lock("me", v(1)),
             G::Expired => Guard::Expired,
         };
@@ -493,7 +501,7 @@ fn v1_a_fields_absent_and_present_read_the_field_at_the_log_end() {
 fn v2_field_guards_on_a_row_not_there_and_a_failed_one_is_final() {
     let mut j = J::new();
     for g in [G::Absent, G::Present] {
-        let n = j.ask(set("y", &["a"], Value::Int(1)).guard(g));
+        let n = j.ask(set("y", &["a"], Value::Int(1)).guard(g.clone()));
         assert_eq!(j.answer(n, 0), refused(n, ABSENT_ROW), "{g:?}: absent-row first");
     }
     let n = j.ask(remove("y", &["a"]).guard(G::Present));
@@ -891,19 +899,17 @@ fn an_ops_result_waits_through_a_drop_of_a_later_batch() {
     assert_eq!(j.commit(1), [made(n, 1, num(2.0))]);
 }
 
-/// V10: still left out, changing nothing: `equals` on a row and on a
-/// field, `lock`, `expired`, an op with a text or another operand or
-/// bound that is not a number, and an op on an insert.
+/// V10: still left out, changing nothing: `lock`, `expired`, an op with a
+/// text or another operand or bound that is not a number, and an op on an
+/// insert. `equals` is no longer among them (spec/SURFACE.md 5.11).
 #[test]
 fn v10_what_a2_holds_back_stays_left_out() {
     let mut j = J::new();
     j.ask(set("x", &[], obj(&[("a", Value::Int(1))])));
     let end = j.end_seq("x");
     let asks = [
-        set("x", &[], Value::Int(1)).guard(G::Equals),
-        set("x", &["a"], Value::Int(1)).guard(G::Equals),
-        remove("x", &["a"]).guard(G::Equals),
         set("x", &[], Value::Int(1)).guard(G::Lock),
+        set("x", &["a"], Value::Int(1)).guard(G::Lock),
         set("x", &["a"], Value::Int(1)).guard(G::Expired),
         op("x", &["a"], O::Max, text("b")),
         op("x", &[], O::Min, Value::Null),
@@ -961,6 +967,13 @@ fn bites(id: &str, tests: &[&str]) {
 #[test]
 fn v11_field_guards_1_switched_off_bites() {
     bites("field-guards.1", &["v1_a_fields_absent_and_present_read_the_field_at_the_log_end"]);
+    bites("field-guards.1", &["q2_a_fields_equals_reads_the_field_at_the_log_end"]);
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn v11_judged_writes_1_switched_off_bites() {
+    bites("judged-writes.1", &["q1_a_rows_equals_reads_the_row_at_the_log_end"]);
 }
 
 #[cfg(feature = "switch")]
@@ -982,4 +995,256 @@ fn v11_writer_judging_8_switched_off_bites() {
         "writer-judging.8",
         &["v8_a_field_op_keeps_its_row_within_64_mib", "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large"],
     );
+}
+
+/// `v` with every object's keys in reverse order, at every level.
+fn reversed(v: &Value) -> Value {
+    match v {
+        Value::Object(fields) => Value::Object(fields.iter().rev().map(|(k, v)| (k.clone(), reversed(v))).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(reversed).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A row for Q1 and Q2, with objects below it, and the same row changed
+/// deep inside, its length kept.
+fn q_rows() -> (Value, Value) {
+    let row = |y: i32| {
+        obj(&[
+            ("name", text("user")),
+            ("n", Value::Int(7)),
+            (
+                "deep",
+                obj(&[
+                    ("x", Value::Int(1)),
+                    ("y", Value::Int(y)),
+                    ("list", Value::Array(vec![obj(&[("a", Value::Null), ("b", Value::Bool(true))])])),
+                ]),
+            ),
+            ("u", Value::Undefined),
+        ])
+    };
+    (row(2), row(3))
+}
+
+/// Q1: a row's `equals` reads the row's value at the log end: never
+/// written (only `undefined` passes), written in the open batch, in a
+/// batch sealed and not yet applied (through the door), applied, and
+/// removed in the open batch and applied. The same value with its keys in
+/// another order passes; a changed one is `conflict` with the row's
+/// version, a final refusal: a first send leaves no record, a resend is
+/// logged.
+#[test]
+fn q1_a_rows_equals_reads_the_row_at_the_log_end() {
+    let (row, other) = q_rows();
+    let back = reversed(&row);
+    let mut j = J::new();
+    // Never written: the row reads `undefined`.
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), conflict(n, 0), "never written");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(Value::Undefined)));
+    assert_eq!(j.answer(n, 0), done(n, 1));
+    // Written in the open batch.
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), done(n, 2), "in the open batch, keys in another order");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(reversed(&other))));
+    assert_eq!(j.answer(n, 0), conflict(n, 2), "in the open batch, changed deep inside");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(Value::Undefined)));
+    assert_eq!(j.answer(n, 0), conflict(n, 2), "in the open batch, there");
+    // In a batch sealed and not yet given its place: through the door.
+    j.seal_waits();
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), done(n, 3), "sealed, not applied");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(other.clone())));
+    assert_eq!(j.answer(n, 0), conflict(n, 3), "sealed, not applied, changed");
+    // Applied.
+    j.place(1);
+    j.seal(2);
+    j.commit(2);
+    j.apply(1);
+    j.apply(2);
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), done(n, 4), "applied");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(other.clone())));
+    assert_eq!(j.answer(n, 0), conflict(n, 4), "applied, changed");
+    // Applied, then set again in the open batch: the log end, not the
+    // applied value.
+    j.ask(set("x", &[], other.clone()));
+    let n = j.ask(set("x", &[], other.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), conflict(n, 5), "the applied value is not the log end");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(reversed(&other))));
+    assert_eq!(j.answer(n, 0), done(n, 6), "the open batch's value is");
+    // A failed `equals` is final.
+    let before = j.records();
+    let m = j.ask(set("x", &[], row.clone()).guard(G::Equals(other.clone())));
+    assert_eq!(j.answer(m, 0), conflict(m, 6));
+    assert_eq!(j.records(), before, "a first send's refusal leaves no record");
+    j.ask(set("x", &[], row.clone()).guard(G::Equals(other.clone())).again(m, 1));
+    assert_eq!(j.answer(m, 1), (m, 1, CONFLICT, None, Some(6), None));
+    assert_eq!(j.records(), before + 1, "a resend's refusal is logged");
+    // Removed in the open batch: `undefined` again. Each logged record
+    // takes a sequence, refusals and removes of nothing too, so the
+    // versions below are read from the log end.
+    let n = j.ask(remove("x", &[]).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0).2, 0);
+    let at = j.end_seq("x");
+    let n = j.ask(set("x", &[], row.clone()).guard(G::Equals(back.clone())));
+    assert_eq!(j.answer(n, 0), conflict(n, at), "removed in the open batch");
+    // A remove guarded by `undefined` on a row not there: a remove of
+    // nothing, with the row's version.
+    let n = j.ask(remove("x", &[]).guard(G::Equals(Value::Undefined)));
+    assert_eq!(j.answer(n, 0), done(n, at), "a remove of nothing");
+    // Removed and applied.
+    j.through(3);
+    let at = j.end_seq("x");
+    let n = j.ask(set("x", &[], Value::Int(1)).guard(G::Equals(Value::Null)));
+    assert_eq!(j.answer(n, 0), conflict(n, at), "removed and applied: undefined, not null");
+    let n = j.ask(set("x", &[], Value::Int(1)).guard(G::Equals(Value::Undefined)));
+    assert_eq!(j.answer(n, 0).2, 0, "removed and applied: undefined");
+    // A scalar row by its value: an int is not a float of another number.
+    j.through(4);
+    let at = j.end_seq("x");
+    let n = j.ask(set("x", &[], Value::Int(2)).guard(G::Equals(float(1.5))));
+    assert_eq!(j.answer(n, 0), conflict(n, at));
+    let n = j.ask(set("x", &[], Value::Int(2)).guard(G::Equals(Value::Int(1))));
+    assert_eq!(j.answer(n, 0), done(n, at + 1));
+}
+
+/// Q2: a field's `equals` reads the field at the log end, wherever its
+/// records sit: written in the open batch, sealed and not yet applied,
+/// applied. An object in another key order passes; a sibling written
+/// between does not refuse it; a field the row lacks, and one below a
+/// number, pass only `undefined`; a field holding `undefined` passes
+/// `undefined`; a text's `length` and a byte are compared as numbers; a
+/// name below bytes that reads a prototype's never equals.
+#[test]
+fn q2_a_fields_equals_reads_the_field_at_the_log_end() {
+    let (row, _) = q_rows();
+    let deep = obj(&[
+        ("x", Value::Int(1)),
+        ("y", Value::Int(2)),
+        ("list", Value::Array(vec![obj(&[("a", Value::Null), ("b", Value::Bool(true))])])),
+    ]);
+    let mut j = J::new();
+    j.ask(set("x", &[], row.clone()));
+    // In the open batch.
+    let n = j.ask(set("x", &["n"], Value::Int(8)).guard(G::Equals(Value::Int(7))));
+    assert_eq!(j.answer(n, 0), done(n, 2), "a field in the open batch");
+    let n = j.ask(set("x", &["n"], Value::Int(9)).guard(G::Equals(Value::Int(7))));
+    assert_eq!(j.answer(n, 0), conflict(n, 2), "the field the batch set before");
+    // A sibling written between does not refuse it.
+    j.ask(set("x", &["name"], text("other")));
+    let n = j.ask(set("x", &["deep", "x"], Value::Int(5)).guard(G::Equals(Value::Int(1))));
+    assert_eq!(j.answer(n, 0), done(n, 4), "a sibling written between");
+    let n = j.ask(remove("x", &["deep", "x"]).guard(G::Equals(Value::Int(5))));
+    assert_eq!(j.answer(n, 0), done(n, 5));
+    j.ask(set("x", &["deep", "x"], Value::Int(1)));
+    // Sealed, not applied: an object in another key order.
+    j.seal_waits();
+    let n = j.ask(set("x", &["deep", "z"], Value::Int(1)).guard(G::Absent));
+    assert_eq!(j.answer(n, 0), done(n, 7));
+    let n = j.ask(remove("x", &["deep", "z"]).guard(G::Equals(Value::Int(1))));
+    assert_eq!(j.answer(n, 0), done(n, 8));
+    let n = j.ask(set("x", &["deep"], deep.clone()).guard(G::Equals(reversed(&deep))));
+    assert_eq!(j.answer(n, 0), done(n, 9), "an object in another key order");
+    // Applied.
+    j.place(1);
+    j.seal(2);
+    j.commit(2);
+    j.apply(1);
+    j.apply(2);
+    let mut changed = reversed(&deep);
+    if let Value::Object(f) = &mut changed {
+        f[0].1 = Value::Array(vec![obj(&[("b", Value::Bool(false)), ("a", Value::Null)])]);
+    }
+    let n = j.ask(set("x", &["deep"], deep.clone()).guard(G::Equals(changed)));
+    assert_eq!(j.answer(n, 0), conflict(n, 9), "applied, changed deep inside");
+    let n = j.ask(set("x", &["deep"], deep.clone()).guard(G::Equals(reversed(&deep))));
+    assert_eq!(j.answer(n, 0), done(n, 10), "applied");
+    // A field the row lacks, below a number, holding undefined.
+    for (path, what) in [
+        (&["none"][..], "a field the row lacks"),
+        (&["n", "q"][..], "below a number"),
+        (&["u"][..], "holding undefined"),
+    ] {
+        let at = j.end_seq("x");
+        let n = j.ask(remove("x", path).guard(G::Equals(Value::Null)));
+        assert_eq!(j.answer(n, 0), conflict(n, at), "{what}: only undefined");
+        let n = j.ask(remove("x", path).guard(G::Equals(Value::Undefined)));
+        assert_eq!(j.answer(n, 0).2, 0, "{what}: undefined");
+        j.ask(set("x", &[], row.clone()));
+    }
+    // A text's `length`, compared as a number.
+    let at = j.end_seq("x");
+    let n = j.ask(remove("x", &["name", "length"]).guard(G::Equals(Value::Int(5))));
+    assert_eq!(j.answer(n, 0), conflict(n, at), "\"user\" is 4 long");
+    let n = j.ask(remove("x", &["name", "length"]).guard(G::Equals(text("4"))));
+    assert_eq!(j.answer(n, 0), conflict(n, at), "a length is a number, not a text");
+    let n = j.ask(remove("x", &["name", "0"]).guard(G::Equals(text("u"))));
+    assert_eq!(j.answer(n, 0).2, 0, "a text's unit is a text of one unit");
+    // Bytes: a byte compared as a number; a name below them that is not
+    // an index or `length` reads a prototype's, which never equals.
+    j.ask(set("x", &["raw"], Value::Bytes(vec![9, 2])));
+    let at = j.end_seq("x");
+    for operand in [Value::Undefined, Value::Null, Value::Int(9)] {
+        let n = j.ask(remove("x", &["raw", "foo"]).guard(G::Equals(operand.clone())));
+        assert_eq!(j.answer(n, 0), conflict(n, at), "{operand:?}: a prototype's name never equals");
+    }
+    let n = j.ask(remove("x", &["raw", "0"]).guard(G::Equals(Value::Int(2))));
+    assert_eq!(j.answer(n, 0), conflict(n, at), "the byte at 0 is 9");
+    let n = j.ask(remove("x", &["raw", "0"]).guard(G::Equals(Value::Int(9))));
+    assert_eq!(j.answer(n, 0).2, 0, "a byte is a number");
+}
+
+/// Q3: a row not there. A field write with `equals` is `absent-row`
+/// first, whatever its operand; a field remove with `equals: undefined`
+/// is a remove of nothing, with any other operand `conflict`.
+#[test]
+fn q3_equals_on_a_row_not_there() {
+    let mut j = J::new();
+    for operand in [Value::Undefined, Value::Int(1)] {
+        let n = j.ask(set("y", &["a"], Value::Int(1)).guard(G::Equals(operand.clone())));
+        assert_eq!(j.answer(n, 0), refused(n, ABSENT_ROW), "{operand:?}: absent-row first");
+    }
+    let n = j.ask(remove("y", &["a"]).guard(G::Equals(Value::Null)));
+    assert_eq!(j.answer(n, 0), conflict(n, 0));
+    let n = j.ask(remove("y", &["a"]).guard(G::Equals(Value::Undefined)));
+    assert_eq!(j.answer(n, 0), done(n, 0), "a remove of nothing, with the row's version");
+}
+
+/// Q4: every way a write comes, here an op and a deriver's marked write:
+/// `equals` on an op is judged before it; a deriver's marked write whose
+/// `equals` fails is refused on the row and logged on its first send, with
+/// bit 6 (`srchi-marks.6`). A batch's item is in `tests/batches.rs`, a
+/// hand-in's change in `tests/hand.rs`.
+#[test]
+fn q4_equals_on_an_op_and_on_a_derivers_marked_write() {
+    let mut j = J::new();
+    j.ask(set("x", &[], obj(&[("n", Value::Int(1)), ("m", obj(&[("a", Value::Int(1)), ("b", Value::Int(2))]))])));
+    let n = j.ask(add("x", &["n"], Value::Int(1)).guard(G::Equals(Value::Int(2))));
+    assert_eq!(j.answer(n, 0), conflict(n, 1));
+    let n = j.ask(add("x", &["n"], Value::Int(1)).guard(G::Equals(Value::Int(1))));
+    assert_eq!(j.answer(n, 0), done(n, 2));
+    // Two steps down, at `m.a`: the guard reads the leaf the op's path
+    // names, not the object `m` above it.
+    let n = j.ask(add("x", &["m", "a"], Value::Int(1)).guard(G::Equals(Value::Int(1))));
+    assert_eq!(j.answer(n, 0), done(n, 3));
+    j.through(1);
+    // A deriver's marked write.
+    let record = |j: &J| {
+        let (bytes, count) = j.g.open();
+        assert_eq!(count, 1);
+        let rec = Reader::new(bytes).record(&mut Keys::new()).expect("a record reads strictly");
+        assert_eq!(rec.bytes[1] & HAS_MARK, HAS_MARK, "with bit 6");
+        match rec.body {
+            Body::Outcome { numbers, outcome, .. } => (numbers.stream, numbers.number, outcome),
+            other => panic!("an outcome: {other:?}"),
+        }
+    };
+    let n = j.ask(add("x", &["n"], Value::Int(1)).guard(G::Equals(Value::Int(9))).from(7 * 256 + 1));
+    assert_eq!(j.now(), [], "its refusal waits on its record");
+    assert_eq!(record(&j), (DERIVER, n, Outcome::Refusal(CONFLICT)), "logged on its first send");
+    assert_eq!(j.through(2), [conflict(n, 3)]);
+    let n = j.ask(add("x", &["n"], Value::Int(1)).guard(G::Equals(Value::Int(2))).from(8 * 256 + 1));
+    assert_eq!(j.through(3), [made(n, 5, num(3.0))], "the logged refusal took sequence 4");
 }

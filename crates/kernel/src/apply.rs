@@ -105,7 +105,8 @@ use crate::window::Window;
 #[derive(Debug, Default)]
 pub(crate) struct Room {
     /// Where a strict read keeps a wide object's keys: a batch's here, and
-    /// a hand-in's (`hand.rs`).
+    /// a hand-in's (`hand.rs`); and where the judge's `equals` guard keeps
+    /// the members it compares (spec/SURFACE.md 5.11).
     pub(crate) keys: Keys,
     /// The batch's changes' key hashes, in order.
     hashes: Vec<u32>,
@@ -118,11 +119,12 @@ pub(crate) struct Room {
 }
 
 impl Room {
-    /// Its room in bytes, when the tally is built (CP1).
+    /// Its room in bytes, when the tally is built (CP1): the room for keys
+    /// counts the members an `equals` guard's compare keeps beside a
+    /// read's keys (spec/SURFACE.md 5.11).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        let keys = self.keys.capacity() * size::<(u128, u64, u64)>();
-        keys + crate::tally::cap(&self.hashes) + self.fold.room()
+        self.keys.room() + crate::tally::cap(&self.hashes) + self.fold.room()
     }
 
     /// Reads an entry's bytes as a batch, strictly: the length, the
