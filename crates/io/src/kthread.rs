@@ -373,7 +373,7 @@ pub struct Stats {
     pub applied: [AtomicU64; 2],
     /// The change records this thread's groups applied, as the last tick
     /// saw them (`Group::records`; spec/SHELL.md 2.15, as built at HT4,
-    /// pick 15).
+    /// pick 15), with the meter on; 0 with it off.
     pub records: AtomicU64,
     /// Ticks stepped.
     pub ticks: AtomicU64,
@@ -1022,8 +1022,13 @@ impl Run {
                 s.applied[g].store(v.applied, Ordering::Release);
             }
         }
-        // Each group this thread holds, walked in place: no allocation at a
-        // tick (HT4's review fixes, pick 8).
+        // Read by the meter's line alone: with the meter off, not summed
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 5
+        // (b)). Each group this thread holds, walked in place: no
+        // allocation at a tick (HT4's review fixes, pick 8).
+        if self.k.meter.is_none() {
+            return;
+        }
         let me = self.k.thread;
         let node = &self.node;
         let records = |held: &mut dyn Iterator<Item = (u64, u16)>| -> u64 {
