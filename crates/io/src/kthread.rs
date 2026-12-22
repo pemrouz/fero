@@ -330,6 +330,11 @@ pub struct Stats {
     /// the next tick's look at Node panics on the kernel thread, outside
     /// any step. Never set in the product.
     pub plant: AtomicBool,
+    /// A test's plant (spec/SHELL.md 2.15, HT4's review fixes, pick 3):
+    /// set to 1, the next pass holds between its line read and its inbox
+    /// take, the switch at 2, until the test sets it to 0 (at most 10 s).
+    /// Never set in the product.
+    pub gap: AtomicU64,
     /// The buffers waiting in the tape's outbox, as the last tick saw them
     /// (SHELL 2.9, "H7's review fixes").
     pub tape_out: AtomicU64,
@@ -650,6 +655,9 @@ impl Run {
             self.pressure();
             let mut busy = self.returns();
             busy |= self.line();
+            if self.k.stats.gap.load(Ordering::Relaxed) == 1 {
+                self.gap();
+            }
             let mut n = 0;
             while n < self.k.dials.inputs && !self.done {
                 if !self.input() {
@@ -881,6 +889,16 @@ impl Run {
             if let Some(a) = got {
                 if !member {
                     self.k.stats.asks.fetch_add(1, Ordering::Relaxed);
+                }
+                // Under `group` what the hub queued before the item's
+                // route (a reopen's form 10 among it) is stepped before
+                // the item, though it came after this pass's line read
+                // (spec/SHELL.md 2.15, HT4's review fixes, pick 3).
+                if self.k.group.is_some() {
+                    self.line();
+                    if self.done {
+                        return true;
+                    }
                 }
                 self.arrived(if member { Input::Member } else { Input::Client }, a);
                 return true;
@@ -1324,6 +1342,20 @@ impl Run {
             let at = clock::steady_ns();
             self.late = Some(self.late.map_or((came, at), |(c, a)| (c.max(came), a)));
         }
+    }
+
+    /// The test's gap (`Stats::gap`): a hold between the line read and the
+    /// inbox take, until the test lets it go, the stop comes or 10 s pass.
+    fn gap(&mut self) {
+        let s = Arc::clone(&self.k.stats);
+        if s.gap.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return;
+        }
+        let until = clock::steady_ns().saturating_add(10_000_000_000);
+        while s.gap.load(Ordering::Acquire) == 2 && clock::steady_ns() < until && !self.k.stop.load(Ordering::Acquire) {
+            thread::park_timeout(Duration::from_millis(1));
+        }
+        s.gap.store(0, Ordering::Release);
     }
 
     /// With the meter on: the spin begun at `from` is over.

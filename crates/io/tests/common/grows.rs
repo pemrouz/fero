@@ -28,6 +28,12 @@
 //!   forward the calls, each with its own count, on the one member link.
 //!   No link closes `bad-shape` and every call is answered: the link
 //!   thread keeps a member link's call numbers a peer thread.
+//! - `an_ask_read_after_a_reopen_is_stepped_after_its_open` (HT4's
+//!   review fixes, pick 3): `orders` closed; group 0's thread held, by
+//!   the test's gap, between a line read and its inbox take; the reopen's
+//!   call 8 returns and a write of group 0 is sent; once the thread goes
+//!   on, the write is not told `wrong-cluster`: the thread takes its line
+//!   queue, the reopen's form 10 in it, before it steps the ask it took.
 //! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
 //!   threads joined into one frame on the client link, each frame read
 //!   strictly, its header's version checked (`cluster-version.1`'s `io`
@@ -96,6 +102,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
         "calls_forwarded_from_two_threads_keep_their_member_link",
         calls_forwarded_from_two_threads_keep_their_member_link,
     ),
+    ("an_ask_read_after_a_reopen_is_stepped_after_its_open", an_ask_read_after_a_reopen_is_stepped_after_its_open),
     ("a_joined_client_frame_is_read_whole", a_joined_client_frame_is_read_whole),
     (
         "a_fault_on_a_group_thread_stops_with_every_tape_written",
@@ -544,6 +551,41 @@ fn calls_forwarded_from_two_threads_keep_their_member_link() -> Result<(), Strin
     }
     check!(shape == 0, "{shape} links closed bad-shape: forwards from two threads on one member link");
     check!(ended.is_none(), "the client's link: {ended:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn an_ask_read_after_a_reopen_is_stepped_after_its_open() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let _ = s.call(Call::Close { resource: 1 });
+    // Group 0's thread holds after its next line read, the close stepped.
+    let views = s.views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let gap = &views[1].stats.gap;
+    gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
+    // The reopen: form 10 waits on the held thread's line queue, and the
+    // table is on every link thread once call 8 returns.
+    let number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    c.send(&sealed(&m));
+    // The write reaches the held thread's ask inbox; then it goes on.
+    thread::sleep(Duration::from_millis(200));
+    gap.store(0, Ordering::Release);
+    check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(1).is_empty()), "the write is answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    check!(number == 2, "the reopen's number is {number}, not 2");
+    check!(c.codes(1) != [WRONG_CLUSTER], "a write read after call 8 returned was told wrong-cluster");
+    check!(c.codes(1).len() == 1, "answered {:?}", c.codes(1));
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
