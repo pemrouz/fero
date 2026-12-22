@@ -22,7 +22,7 @@ HEAL's pick 8 keeps every read of the row store on the kernel thread in slice 2,
 
 ## In short
 
-*Written after the runs (below).*
+As ROWSTORE writes it, the mark holds for the main thread, with short rows and long ones: every read gives the value as of the last take, no read touches freed bytes, a read needs at most two saved copies, memory stays bounded, and the kernel never waits for a reader nor a read for the kernel *(checked)*. It holds for the cut reader on short rows too. It fails once a cut meets a long row: a cut reader can be in the middle of copying a long row's old buffer when that buffer, now a window's saved copy, is freed at the window's take (finding 1; `asis-long`, 18 states). Two changes close it, each needed: the cut holds each long row's buffer as it was when the cut opened until the cut closes, and the cut reader loads a long row's buffer pointer before its first look at the bit. With both, every bound holds, up to 8,551,184 states. Each of the three planted mistakes turns the property the reading named red, and so do the cut's twins. HEAL's pick 8 keeps every read on the kernel thread in slice 2, so this gates no slice-2 code; it is the plan for the first other thread, and the plan needs the two changes and the memory orders below. The mutant tool, on the fixed variant, caught 109 of 109 (100 %, bar 85 %), the ten flips among them; two drops it counts as not rules are gaps in this model's frame, said under the mutants.
 
 ## The world
 
@@ -164,16 +164,96 @@ The other sites should be caught, and every flip of a rule. Each is listed after
 
 ## The runs
 
-*Written after the runs.*
+`results/runs.txt` (`./run.sh big`), one TLC worker, `-Xmx2g`, on the 4-core cloud box, shared with other runs. Every line *(checked)*; the times *(measured)*, wall-clock.
+
+| cfg | Result | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `main` | pass | 102,203 | 35 | 7 s |
+| `cut` | pass | 138,889 | 37 | 8 s |
+| `long-main` | pass | 92,318 | 35 | 6 s |
+| `long-cut` | pass | 120,086 | 38 | 7 s |
+| `long` | pass | 482,395 | 38 | 25 s |
+| `both` | pass | 549,330 | 37 | 25 s |
+| `big-main` | pass | 731,430 | 44 | 30 s |
+| `big` | pass | 3,498,373 | 44 | 160 s |
+| `big-cut` | pass | 8,551,184 | 52 | 391 s |
+| `asis-long` | `NoFreedTouch` violated, 18 states | 9,855 | | 3 s |
+| `hold` | `NoFreedTouch` violated, 26 states | 73,621 | | 6 s |
+| `ptrfirst` | `NoFreedTouch` violated, 18 states | 9,836 | | 2 s |
+
+**The planted mistakes.** Each turned red the property the reading named, and only the reading's property was checked on each *(checked)*:
+
+| cfg | Red | Trace |
+|---|---|---|
+| `plant-markafter` | `MainReadRight` | 9 states: the kernel saves place 1 and links it, writes word 1 before the mark; the main thread looks at the mark (still 0), copies the half-written place, looks again (still 0) and returns it |
+| `plant-nolook` | `MainReadRight` | 9 states: the read looks at the mark (0), the kernel sets the mark and writes word 1, the read copies a torn place and returns it |
+| `plant-freeearly` | `NoFreedTouch` | 10 states: an edit in window 1, a wake that frees window 1's saved bytes at its close; the main thread, which has not taken window 1, follows the mark to window 1's copy |
+| `plant-bitafter` | `CutReadRight` | 11 states |
+| `plant-cutnolook` | `CutReadRight` | 11 states |
+
+**The reach checks** are each reached *(checked)*: `reach-closed` in 11 states, `reach-open` 10, `reach-torn` 9, `reach-two` 9, `reach-walk` 12, `reach-freed` 10, `reach-cutedit` 11, `reach-longfreed` 9, `reach-held` 18. The traces of every failing run are in `results/traces/`.
 
 ## The mutants
 
-*Written after the run.*
+`./run.sh mutants`, on `main`, `cut`, `long-main`, `long-cut` and `long`, with the settings of the reading; about one hour *(measured)*. `results/mutants/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `results/mutants-last-line.txt` the tool's last line:
+
+`ok mutants RowMark: rules 99, made 109, equivalent 0, frame-dead 0, caught 109 of 109 (100.0 %), bar 85 %; flips and swaps 10 of 10 (100.0 %)`
+
+- **The ablation.** 138 sites: 99 rules, each drop caught. By bound: 50 on `main`, 34 on `cut`, 10 on `long-main`, 5 on `long-cut`, none left for `long`. By property: `MemBound` 25, `MainReadRight` 14, `NoFreedTouch` 13, `CutReadRight` 9, `NoStuck` 8, `MainGoes` 8, `CutGoes` 8, `KernelGoes` 5, `CutWhole` 5, `TwoCopies` 3, `TypeOK` 1. The 15 caught only on a long-row bound are the long row's own steps (its first save, the new buffer and the pointer swap, the readers' pointer loads) and the fix's hold and pointer-first steps.
+- **The flips.** 10 made, one for each comparison in a rule (the other two comparisons, `s087` and `s113`, are in sites whose drop is equivalent, so not rules). Each caught: the save's `mark[p] < wo` to `<=`, in short and long rows, by `MemBound` (a second save in one window); `Again`'s `>=` to `>` by `KernelGoes`; the wake's `ks >= wo - 1` to `>` by `NoStuck`; the read's `mark[p] <= tk` to `<` and `ent[ms].om <= tk` to `<` by `MainGoes` (a read with no way on); its `mark[p] > tk` to `>=` and `ent[ms].om > tk` to `>=` by `NoFreedTouch` (the walk back goes one copy too far, to a freed one); the cut reader's `ci < NP` to `<=` by `TypeOK` and `ci >= NP` to `>` by `CutGoes`.
+- **Swaps**: none made; no update here has an ordered list.
+- **Notes**: the tool printed none (`sites`: 0 notes).
+
+**The 39 sites that are not rules, against the reading.**
+
+- *Equivalent, as the reading said*: `s031`, `s087`, `s092`, `s103`, `s113` (same graph on all five bounds).
+- *Survived, as the reading said*: `s013` (a short row is edited in place either way) and `s086` (a free in the middle of an edit adds steps but no state).
+- *Ill-formed, 30*: the five `kp' = p` and `mp' = p` drops and 23 "where it is in its work" guards, as the reading said. Two more the reading did not name: `s065` (`W2`'s `kpc' = AfterEdit`) and `s159` (`MDone`'s `mpc' = "idle"`). Each leaves the thread's step where it was while its place goes back to 0, and the next look indexes place 0.
+- *Survived, not said*: `s104`, `CClose`'s `cpc = "done"`. With it dropped a cut can close while its reader is part way through. In this model the close also sets the reader back to its start in the same step, so the reader just stops; it never reads the freed cut bytes, and no property asks that a cut's reader read every place. In a real build an early close would free bytes under a reader. This is a gap in the frame, not a pass of the design: the close must keep the reader's words, or `CutWhole` must say that every cut's reader reached the last place.
+- *Unbounded, not said*: `s158`, `MDone`'s `mpc = "got"`. With it dropped the read's end can run with no read, and only the ghost count `nfin` notices, growing without end. No property says `nfin <= nread`; one in `TypeOK` would catch it.
+
+The two gaps are stated, not closed: the reading is not made looser, and the score stands as the tool gave it.
 
 ## What the model found
 
-*Written after the runs.*
+**Finding 1: a cut reader can copy a long row's buffer after it is freed** (ROWSTORE part 2, "Saved bytes and the mark" and "Long rows", with part 3; `row-store.5`, the cut a snapshot or a picture reads, and `row-store.1`, a long row's bytes kept apart). Part 2 frees a window's saved bytes "once the kernel sees that window taken; by then the main thread no longer reads them". That is true of the main thread, which takes. But a long row's saved copy is its old buffer itself, and a cut reader may be in the middle of copying that buffer: it read the buffer's place before the edit, and nothing ties its pace to the main thread's takes. The trace (`asis-long`, 18 states, `results/traces/asis-long.txt`) *(checked)*:
+
+1. A cut opens. The cut reader reads place 1 and comes to place 2, a long row. It looks at place 2's bit: clear.
+2. The kernel's first edit of place 2 in window 1: buffer 2 becomes window 1's saved copy, the mark is set, the cut's copy is made and the bit is set.
+3. The cut reader loads place 2's buffer pointer: still buffer 2.
+4. The kernel writes the new buffer 4 and points place 2 at it. It wakes the main thread; the main thread takes window 1; the kernel sees the take and frees window 1's saved bytes, buffer 2 among them.
+5. The cut reader's next load is from buffer 2, which is freed.
+
+Its second look would then find the bit set and throw the copy away, but the load has happened. In code that is a read of freed memory. In Rust with no `unsafe` in the kernel the free could not be written that way at all: the buffer would need a count of its readers, or another way to learn that no reader holds it, which is the cost the mark was meant to avoid *(reasoned)*. A short row cannot meet this: its bytes live in its place, and a place is never freed while its region lives.
+
+*The fix: two changes, each needed* (the `hold` and `ptrfirst` switches):
+
+- **The cut holds the buffer each long row has when the cut opens.** That buffer is freed only once both its window has been seen taken and the cut has closed. It is at most one buffer a long row, so the cut still costs at most one copy of each place (part 3).
+- **The cut reader loads a long row's buffer pointer before it first looks at the bit.** Then a clear bit at that look means no edit has begun since the cut opened, so the pointer named the buffer the cut holds.
+
+With both, every bound holds, up to 8,551,184 states *(checked)*, and `reach-held` shows the hold at work: the reader copies a buffer that only the cut still keeps. The hold alone fails (`hold`, 26 states): the reader looks at the bit while it is clear, the kernel's first edit after the cut writes a new buffer, the reader then loads the pointer and gets that new buffer, which the cut does not hold; the next window's first edit makes it a saved copy, and its take frees it while the reader copies it. The pointer first alone fails as the design does (`ptrfirst`, 18 states): nothing holds the buffer the reader loaded.
+
+What ROWSTORE would say: in part 2, after "A window's saved bytes are freed once the kernel sees that window taken", that a long row's buffer that was current when an open cut began is freed only after that cut closes too; in part 3, that for a long row the reader loads the row's buffer before it looks at the bit. Neither changes a rule's text: `row-store.5` is kept by them. A simpler fix, the cut copying every long row's bytes when it opens, would cost the whole region's long rows at each cut.
+
+This gates no slice-2 code: HEAL's pick 8 cuts snapshots on the kernel thread, in bounded pieces a step, so no cut reader runs beside the kernel's edits in slice 2. It is the plan for the first thread other than the kernel's that reads a cut.
+
+**What holds as ROWSTORE writes it** *(checked, on every bound)*. For short rows the mark, the two looks, the walk back, the wake rule and the free hold for the main thread and for the cut reader: every main read gives the value as of its last take, every cut read the value at the cut's position, and no read touches freed bytes. With long rows and no cut, the same holds. A read needs at most two saved copies of a place, one in the closed window and one in the open one, and `reach-walk` shows a read that needed the older of two. Memory stays within the closed window's and the open window's saved bytes, one copy a place each, and the cut's. The kernel never waits for a reader and a read never waits for the kernel: on every state of every bound, a thread in the middle of its work can take its next step. Each of the three planted mistakes is caught, and so are the cut's twins.
+
+**Seen while building, not modelled: the memory orders the plan needs** *(reasoned)*. The model is sequentially consistent. With Rust's atomics the plan is a sequence lock, and it holds only with these orders (the same as a sequence lock's under the C++ model):
+
+- The kernel writes the saved copy and the link before the mark, and stores the mark with `Release`. The mark must also be seen before any byte of the edit: a `Release` store does not hold later stores back, so the kernel needs a `Release` fence after the mark's store and before the byte stores.
+- A reader loads the mark with `Acquire`, copies the bytes as relaxed atomic loads, then makes an `Acquire` fence, then loads the mark again. Without the fence the second look may be read before the copy and miss the edit.
+- The cut's bit, the same way.
+
+The plan's thread-sanitizer audit (BUILD 4.2) would see a missing fence only on a machine whose order is weak; a check on such orders, or a model of them, is owed with that first thread.
 
 ## What it leaves out
 
-*Written after the runs.*
+- **Memory order.** Every thread sees every store in one order (above, "the memory orders the plan needs").
+- **One region and one kernel thread.** Adds and removes are not here: every place exists from the start and only its value changes. So the key index (its tables swapped and the old one freed after the next take), a place given to another key (`row-store.7`, slice 3) and a removed row are left out.
+- **A picture installed** (part 3), whose old region is freed at the main thread's take: an open cut on the old region would meet finding 1's question too *(reasoned)*.
+- **The notices and the read-again item** (part 5, `row-store.8`), and the judge's log-end versions, which no reader reads.
+- **One cut and one reader.** `MaxCut` is 1, so a second cut after the first, and any number of readers sharing a cut, are not run. "A cut with one reader may skip saving the places that reader has passed" (part 3) is tuning, not modelled.
+- **A place's facts** (its versions and lengths) ride with its bytes; the place's words here are the mark, the link, the buffer pointer and two words of bytes.
+- **A long row split into parts** (open, NOTES 44): a long row is one buffer.
+- **Sizes**: two places (three in `big-cut`), up to four edits and windows 1 to 4, two reads and one cut.
