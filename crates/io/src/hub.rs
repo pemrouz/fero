@@ -4,13 +4,13 @@
 //!
 //! The hub keeps the kernel threads: the front, thread 0, made with the
 //! server, and a thread a group, made at the first open of its resource
-//! in the life and kept for the life. Under `shared` (spec/SHARED.md, an
-//! experiment) an open makes threads until there are T, and from then on
-//! its groups go to those; which, `kernel::hub::Seats` says under both. A
-//! new thread is told to each link thread, whose answers
-//! (each link up with its `HELLO`, each member link's last `PING` frame)
-//! go first on its line queue, to the journal, the reader and the tape
-//! writer; and every thread running is told its line queue.
+//! in the life and kept for the life. Under `shared` (spec/SHARED.md) an
+//! open makes threads until there are T, and from then on its groups go
+//! to those; which, `kernel::hub::Seats` says under both. A new thread is
+//! told to each link thread, whose answers (each link up with its `HELLO`,
+//! each member link's last `PING` frame) go first on its line queue, to
+//! the journal, the reader and the tape writer; and each thread whose
+//! hand-offs may go to it is told its line queue.
 //!
 //! Every call goes on the front's line queue first as its record (kind 24,
 //! `input-recorder.6`'s `io` site), in the main thread's order; then its

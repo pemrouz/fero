@@ -47,7 +47,7 @@ pub enum Setting {
     /// A kernel thread a group, and the front's, which holds none.
     Group,
     /// This many kernel threads at most, 2 at least, that groups of every
-    /// resource share, and the front's (spec/SHARED.md, an experiment).
+    /// resource share, and the front's (spec/SHARED.md).
     Shared(u32),
 }
 

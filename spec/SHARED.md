@@ -1,6 +1,6 @@
-# Shared kernel threads: an experiment beside 2.15
+# Shared kernel threads
 
-Shape state: **experiment, not chosen**. V5-67 stands: each group gets a kernel thread of its own ([SHELL.md](SHELL.md) 2.15, step HT). This page and the code on its branch build the other shape, so the two can be measured side by side: a fixed number of kernel threads, which the groups share. Nothing here goes into `v5`, and no other page moves, unless the owner picks it.
+Shape state: **chosen** (the owner's, 2026-12-22). A server runs a fixed number of kernel threads, which its groups share. It was built as an experiment beside V5-67's shape, a kernel thread a group ([SHELL.md](SHELL.md) 2.15, step HT), so the two could be measured side by side, and it takes that shape's place. A thread a group and one thread stay as settings. Sections 1 to 7 are as the experiment wrote them; section 8 is what changed with the choice.
 
 ## 1. The question
 
@@ -153,3 +153,10 @@ Two of the eight plants have no row on real threads: which threads a lapse's for
 - *Who is told of an open* (pick 17). A resource's place in the table goes to its two threads alone, and so does its end at a close; before, every thread was told. A thread's table so holds the open resources it runs a group of, and the front's holds none. A new thread is still told every other thread's line queue under `shared`, not its partner's alone, since any of them may come to hold any group: at most T times, however many resources open.
 - *The stop that ended as a halt.* R7 had met it in 3 runs of 36, three at a time on 4 processors. With the fix, 60 runs of 60 are clean.
 - *Opens and idle time*, by that round's own readings (`crates/io/tests/opens.rs`, `IO_THREADS=shared`; one server, T 4, 4 processors, cloud, provisional). 1,000 resources open in 0.07 s and a write on each group is `done` at 1.05 s; under `one` in the same sitting 0.59 s and 3.87 s. An open puts 5 items on the threads' queues once every thread is made. Idle, with each group's write answered, the server takes 6.4 % of a processor at 4 resources, 8.9 % at 50 and 10.9 % at 100; under `one` 3.7, 6.0 and 8.3 %.
+
+## 8. Chosen: the picks
+
+The two shapes were read side by side on the cloud box by rules fixed before the first run, and the owner chose this one on 2026-12-22. What moves with the choice, each pick written before its code:
+
+32. *What a server runs when nothing is said.* `bare` runs `shared` when `FERO_BARE_THREADS` is unset, with T by pick 1; `group` and `one` are asked for by name, and so `FERO_BARE_CORES` alone sets T. The addon and the line's tests stay on `one` until step HT5 moves them. The test world still runs `group` when nothing is said, since its kept seed lines are of that setting; its move is a step of its own, with the lines made again.
+33. *Two weak spots, open.* The reading found a light resource's p99 at 45 ms while a neighbour of a million rows on its threads was restored, against 4.5 ms with a thread a group: pick 28 gives the restore half of the thread's time. And a thread held still for 2 s stopped 8 resources of 16, against 1. Neither is mended here.

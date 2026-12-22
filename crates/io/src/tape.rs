@@ -536,9 +536,9 @@ pub struct Made {
 }
 
 /// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
-/// kernel thread, or a kernel thread a group beside the front thread, or
-/// (spec/SHARED.md, an experiment) a fixed number of kernel threads that
-/// the groups share, beside the front.
+/// kernel thread, or a kernel thread a group beside the front thread, or a
+/// fixed number of kernel threads that the groups share, beside the front
+/// (spec/SHARED.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threads {
     /// Every group on one kernel thread, thread 0.
