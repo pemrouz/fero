@@ -105,15 +105,19 @@ export interface Fact extends At { readonly group: string, readonly index: numbe
  * A write's records in one batch: the sequence of each (`seqs`), and its position, its last one's,
  * which its answer names; but for a last one that is a remove of nothing (`nothing`), whose answer
  * names the row's version as it stood (`judged-writes.4`). `twice` is the first row or field two of
- * its records name, null for none.
+ * its records name, null for none; `rows` the rows they name, by name (`rowName`), and `part` their
+ * partition, null for a bare mark.
  */
-export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly seqs: readonly number[], readonly nothing: boolean, readonly twice: string | null, readonly key: string, readonly resource: string }
+export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly seqs: readonly number[], readonly nothing: boolean, readonly twice: string | null, readonly rows: readonly string[], readonly part: string | null, readonly key: string, readonly resource: string }
 
-/** A `DELTA` record or a picture's row, sent on a link to a sub. */
+/** A `DELTA` record sent on a link to a sub; or a picture so sent, at its last part and its place on one slot. */
 export interface Carried extends At { readonly link: number, readonly sub: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly resource: string }
 
-/** A `SUB` that arrived on a client's link. */
-export interface Subscription extends At { readonly link: number, readonly sub: number, readonly resource: string, readonly selector: number, readonly group: number, readonly slot: number | null }
+/** A picture whole, from its first part to its last, where it stands (RECORDER 2.10, "A picture holds a write by its place"): its place by slot, and its rows' versions by name. */
+interface Picture extends At { readonly link: number, readonly sub: number, readonly resource: string, readonly of: Subscription | undefined, readonly place: ReadonlyMap<number, Parts>, readonly rows: ReadonlyMap<string, Parts> }
+
+/** A `SUB` that arrived on a client's link; `part` is a partition's own step, by name, null for the whole. */
+export interface Subscription extends At { readonly link: number, readonly sub: number, readonly resource: string, readonly selector: number, readonly group: number, readonly slot: number | null, readonly part: string | null }
 
 /** One history line as the client page's 5.2 writes it. */
 export interface Line { process: number, type: string, f?: string, key?: string, value?: unknown, version?: string | null, stream?: string | null, slot?: number | null, number?: string | null, at: number, positions?: { slot: number, epoch: number, seq: number }[] }
@@ -251,14 +255,20 @@ const recordId = (resource: string, r: LogRecord): { id: string, slot: number } 
   return null
 }
 
-/** A batch as the trace keeps it: its bytes as a key, its resource and term, and its writes, each its id, slot and its records' sequences, the last apart. */
-interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number, seqs: readonly number[], nothing: boolean, twice: string | null }[] }
+/** A change record of a batch, as it leaves its row: a whole set, a whole remove, or a field's change. */
+interface Change { readonly row: string, readonly seq: number, readonly does: 'set' | 'remove' | 'field' }
+
+/** A batch as the trace keeps it: its bytes as a key, its resource and term, its writes, each its id, slot and its records' sequences, the last apart, and its change records in order. */
+interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number, seqs: readonly number[], nothing: boolean, twice: string | null, rows: readonly string[], part: string | null }[], readonly changes: readonly Change[] }
+
+/** A row's name: its key's steps, each as JSON writes it, so the number 1 and the text "1" are two rows. */
+const rowName = (steps: readonly (string | number)[]): string => steps.map((x) => JSON.stringify(x)).join('.')
+
+/** The row a change or an outcome record names; none for a mark. */
+const rowOf = (r: LogRecord): readonly (string | number)[] => (r.body.kind === 'change' ? r.body.change.rows : r.body.kind === 'outcome' ? r.body.rows : [])
 
 /** The row and field a change or an outcome record names, in words. */
-const named = (r: LogRecord): string => {
-  const b = r.body
-  return b.kind === 'change' ? [...b.change.rows, ...b.change.path].map((x) => JSON.stringify(x)).join('.') : b.kind === 'outcome' ? b.rows.map((x) => JSON.stringify(x)).join('.') : ''
-}
+const named = (r: LogRecord): string => rowName(r.body.kind === 'change' ? [...r.body.change.rows, ...r.body.change.path] : rowOf(r))
 
 /** Bytes in base64, with no copy of them made first. */
 const base64 = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('base64')
@@ -377,8 +387,12 @@ export class Trace {
   readonly #appendedAt = new Map<string, Fact[]>()
   /** Each copy's commit facts that raised its commit index, so both their inputs and their indexes rise. */
   readonly #raised = new Map<string, Fact[]>()
-  /** Pictures' rows, by their sub (`subKey`) and slot. */
-  readonly #pictures = new Map<string, Carried[]>()
+  /** Whole pictures, by their sub (`subKey`). */
+  readonly #pictures = new Map<string, Picture[]>()
+  /** The rows so far of a picture whose last part has not been read, by its sub. */
+  readonly #drawing = new Map<string, Map<string, Parts>>()
+  /** Each row's committed change records, and how each leaves it: at a sequence, or not there. */
+  #rowLog: Map<string, { seq: number, at: number | null }[]> | null = null
   /** Marked own writes, by their server, their source's slot and the sequence they mark (`srchi-marks.9`). */
   readonly #marks = new Map<string, Arrival[]>()
   readonly #batches = new Map<string, Read>()
@@ -490,7 +504,7 @@ export class Trace {
             } else if (m.verb === SUB && m.mine) {
               const sb = readSub(m.body)
               const key = sb.key?.[0]
-              push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key) })
+              push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key), part: key === undefined ? null : rowName([key]) })
             }
           }
           if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks, list)
@@ -564,24 +578,29 @@ export class Trace {
     const b = readBatch(bytes)
     const resource = hex(b.head.resource)
     // A client's batch, a merge or a room write is one write of several records, each with its number.
-    const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean, twice: string | null, first: LogRecord, names: Set<string> | null }>()
+    const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean, twice: string | null, rows: string[], part: string | null, first: LogRecord, names: Set<string> | null }>()
+    const changes: Change[] = []
     for (const rec of b.records) {
+      const steps = rowOf(rec)
+      const row = steps.length === 0 ? null : rowName(steps)
+      if (rec.body.kind === 'change' && row !== null) changes.push({ row, seq: rec.seq, does: rec.body.change.path.length > 0 ? 'field' : rec.body.change.type === 'remove' ? 'remove' : 'set' })
       const r = recordId(resource, rec)
       if (r === null) continue
       const w = writes.get(r.id)
       const nothing = rec.body.kind === 'outcome'
-      if (w === undefined) writes.set(r.id, { id: r.id, slot: r.slot, seq: rec.seq, seqs: [rec.seq], nothing, twice: null, first: rec, names: null })
+      if (w === undefined) writes.set(r.id, { id: r.id, slot: r.slot, seq: rec.seq, seqs: [rec.seq], nothing, twice: null, rows: row === null ? [] : [row], part: row === null ? null : rowName(steps.slice(0, 1)), first: rec, names: null })
       else {
         const name = named(rec)
         w.names ??= new Set([named(w.first)])
         if (w.names.has(name)) w.twice ??= name
         w.names.add(name)
+        if (row !== null && !w.rows.includes(row)) w.rows.push(row)
         w.seqs.push(rec.seq)
         w.seq = rec.seq
         w.nothing = nothing
       }
     }
-    const read: Read = { key, resource, term: Number(b.head.term), writes: [...writes.values()].map(({ first: _f, names: _n, ...w }) => w) }
+    const read: Read = { key, resource, term: Number(b.head.term), writes: [...writes.values()].map(({ first: _f, names: _n, ...w }) => w), changes }
     this.#batches.set(key, read)
     return read
   }
@@ -592,7 +611,7 @@ export class Trace {
     const known = this.applies.get(gk)?.some((b) => b.key === key) === true
     push(this.applies, gk, { ...at, group, key, term, index })
     if (known) return
-    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, seqs: w.seqs, nothing: w.nothing, twice: w.twice, key, resource })
+    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, seqs: w.seqs, nothing: w.nothing, twice: w.twice, rows: w.rows, part: w.part, key, resource })
   }
 
   /** One life's effects: each thread's frames, batches and hand-offs, and the life's takes. */
@@ -687,9 +706,15 @@ export class Trace {
         this.heard.push({ at, link, sub: p.sub, verb: 'SNAP' })
         const resource = this.subOf(at, link, p.sub)?.resource ?? ZERO
         const on = subKey(at, link, p.sub)
-        for (const row of p.rows) {
-          const slot = slotOfStep(row.key[0] as string | number)
-          push(this.#pictures, `${on}/${slot}`, { ...at, link, sub: p.sub, slot, epoch: row.version.epoch, seq: row.version.seq, resource })
+        // A part with no first part before it is of no picture.
+        const rows = p.first ? new Map<string, Parts>() : this.#drawing.get(on)
+        if (rows === undefined) continue
+        for (const row of p.rows) rows.set(rowName(row.key), row.version)
+        if (p.head !== null) rows.set(rowName(p.head.key), p.head.version)
+        if (!p.last) this.#drawing.set(on, rows)
+        else {
+          this.#drawing.delete(on)
+          push(this.#pictures, on, { ...at, link, sub: p.sub, resource, of: this.subOf(at, link, p.sub), place: new Map((p.place ?? []).map((x) => [x.slot, x.at])), rows })
         }
       }
     }
@@ -768,8 +793,39 @@ export class Trace {
     return f !== undefined && f.n <= a.n ? f : null
   }
 
-  /** A sub's pictures' rows on a slot. */
-  picturesOf(sb: Subscription, slot: number): readonly Carried[] { return this.#pictures.get(`${subKey(sb, sb.link, sb.sub)}/${slot}`) ?? [] }
+  /** The first picture sent to `SUB` `sb` that holds the write at `p`: its place names the slot at or past it. */
+  pictureOf(sb: Subscription, p: Placed): Picture | undefined {
+    return firstBy((this.#pictures.get(subKey(sb, sb.link, sb.sub)) ?? []).filter((c) => {
+      // A sub number used again, for this resource or another, is another `SUB`.
+      const at = c.of?.n === sb.n ? c.place.get(p.slot) : undefined
+      return at !== undefined && atOrPast(at, p)
+    }))
+  }
+
+  /** How the committed records up to sequence `seq` of its slot leave row `row`: at the sequence of its last change, or null, not there. */
+  rowAt(resource: string, row: string, seq: number): number | null {
+    if (this.#rowLog === null) {
+      this.#rowLog = new Map()
+      const all = new Map<string, Change[]>()
+      for (const [b] of this.applies.values()) {
+        const read = b === undefined ? undefined : this.#batches.get(b.key)
+        for (const c of read?.changes ?? []) push(all, `${read?.resource}/${c.row}`, c)
+      }
+      for (const [k, cs] of all) {
+        let at: number | null = null
+        // A field's change on a row that is not there makes no row (the kernel's fold).
+        this.#rowLog.set(k, cs.sort((x, y) => x.seq - y.seq).map((c) => ({ seq: c.seq, at: at = c.does === 'set' || (c.does === 'field' && at !== null) ? c.seq : null })))
+      }
+    }
+    const log = this.#rowLog.get(`${resource}/${row}`) ?? []
+    let lo = 0, hi = log.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if ((log[mid] as { seq: number }).seq <= seq) lo = mid + 1
+      else hi = mid
+    }
+    return log[lo - 1]?.at ?? null
+  }
 
   /** A deriver's marked writes on server `s` for the record at `p` (`srchi-marks.9`): its source's slot, and its sequence in the number. */
   marksOf(s: number, p: Placed): readonly Arrival[] { return this.#marks.get(`${s}/${p.slot}/${p.seq}`) ?? [] }
@@ -1103,7 +1159,7 @@ export interface Path {
   readonly forwards: { a: Arrival, answers: Answered[] }[]
   readonly carried: Carried[]
   /** Hop 8: each other client (a world's by its process, a real run's by its link) with a `SUB` on the slot. */
-  readonly second: { who: string, why: string | null, sub: Subscription | null, hit: Carried | null, picture: boolean, callback: Line | null }[]
+  readonly second: { who: string, why: string | null, sub: Subscription | null, hit: Carried | null, picture: boolean, wrong: string | null, callback: Line | null }[]
   readonly deriver: string[] | Hop[]
 }
 
@@ -1145,32 +1201,47 @@ const second = (tr: Trace, w: Write, p: Placed | undefined): Path['second'] => {
     if (process === w.process) continue
     const covers = p === undefined ? [] : (resources.get(p.resource) ?? []).filter((sb) => covering(sb, p))
     if (p === undefined || covers.length === 0) {
-      out.push({ who: `client ${process}`, why: p === undefined ? 'the write has no record' : 'no SUB of the resource on the slot', sub: null, hit: null, picture: false, callback: null })
+      out.push({ who: `client ${process}`, why: p === undefined ? 'the write has no record' : 'no SUB of the resource on the slot', sub: null, hit: null, picture: false, wrong: null, callback: null })
       continue
     }
     const found = held(tr, w.id, p, covers)
     const callback = resources.size > 1 ? null : tr.lines.find((x) => x.type === 'commit' && x.process === process && (x.positions ?? []).some((q) => q.slot === p.slot && atOrPast(q, p))) ?? null
-    out.push({ who: `client ${process}`, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback })
+    out.push({ who: `client ${process}`, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, wrong: found?.wrong ?? null, callback })
   }
   return out
 }
 
+/** What a `SUB` was sent that holds a write: a `DELTA`, or a picture and what it says of the write's rows that the log does not. */
+interface Held { readonly sub: Subscription, readonly hit: Carried, readonly picture: boolean, readonly wrong: string | null }
+
+/** What picture `c` holds of the rows the write at `p` named that the committed records up to its place do not say; null when nothing. */
+const wrongIn = (tr: Trace, p: Placed, c: Picture): string | null => {
+  const place = c.place.get(p.slot) as Parts
+  for (const row of p.rows) {
+    const [has, log] = [c.rows.get(row), tr.rowAt(p.resource, row, place.seq)]
+    if (log === null ? has === undefined : has?.seq === log && has.epoch === EPOCH) continue
+    return `one on ${whereOf(c)} link ${c.link}, sub ${c.sub}, at ${p.slot}:${place.seq}, holds ${has === undefined ? `no row ${row}` : `row ${row} at ${has.epoch}.${has.seq}`}, and the log has it ${log === null ? 'removed' : `at ${EPOCH}.${log}`}`
+  }
+  return null
+}
+
 /** Of `SUB`s that cover the record at `p`, the first `DELTA` or picture that holds write `id`. */
-const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[]): { sub: Subscription, hit: Carried, picture: boolean } | null => {
-  let found: { sub: Subscription, hit: Carried, picture: boolean } | null = null
+const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[]): Held | null => {
+  let found: Held | null = null
   for (const sb of covers) {
     const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.k === sb.k && c.link === sb.link && c.sub === sb.sub
     const d = firstBy(tr.carried.get(id)?.filter(on) ?? [])
-    // A thread holds groups of several resources, so a sub number used again may show another's rows.
-    const pic = firstBy(tr.picturesOf(sb, p.slot).filter((c) => c.resource === p.resource && atOrPast(c, p)))
-    const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
+    const pic = tr.pictureOf(sb, p)
+    const hit = d !== undefined && (pic === undefined || d.t <= pic.t)
+      ? { hit: d, picture: false, wrong: null }
+      : pic !== undefined ? { hit: { s: pic.s, l: pic.l, k: pic.k, n: pic.n, e: pic.e, t: pic.t, link: pic.link, sub: pic.sub, slot: p.slot, ...pic.place.get(p.slot) as Parts, resource: pic.resource }, picture: true, wrong: wrongIn(tr, p, pic) } : null
     if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
   }
   return found
 }
 
-/** Whether `SUB` `sb` covers the record at `p`: its resource, and its group or its partition. */
-const covering = (sb: Subscription, p: Placed): boolean => sb.resource === p.resource && ((sb.selector === WHOLE && sb.group === (p.slot < SPLIT ? 0 : 1)) || (sb.selector === PARTITION && sb.slot === p.slot))
+/** Whether `SUB` `sb` covers the record at `p`: its resource, and its group or its own partition, not another's on the same slot. */
+const covering = (sb: Subscription, p: Placed): boolean => sb.resource === p.resource && ((sb.selector === WHOLE && sb.group === (p.slot < SPLIT ? 0 : 1)) || (sb.selector === PARTITION && sb.part === p.part))
 
 /**
  * Hop 8 on a real run (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 3): each client
@@ -1188,7 +1259,7 @@ const secondReal = (tr: Trace, arrivals: readonly Arrival[], p: Placed | undefin
   return [...links].map(([k, covers]) => {
     const found = held(tr, arrivals[0]?.id ?? '', p, covers)
     const [s, l, link] = k.split('/')
-    return { who: `server ${s} life ${l} link ${link}`, why: null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback: null }
+    return { who: `server ${s} life ${l} link ${link}`, why: null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, wrong: found?.wrong ?? null, callback: null }
   })
 }
 
@@ -1393,6 +1464,9 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (!names(answer.version)) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
   if (w.process !== null && !names(told)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
+  // Where a picture holds it, its rows are there as the log has them at the picture's place.
+  const wrong = path.second.find((x) => x.wrong !== null)?.wrong ?? null
+  if (wrong !== null) return red(`its picture: ${wrong}`)
   // In time order: in a real run, a hop by the first Tick after it (`upper`).
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))

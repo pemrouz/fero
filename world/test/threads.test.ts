@@ -4,7 +4,8 @@
 // before a later one of the other; one to every thread (a lapse) that no thread took, and the
 // thread that takes one it never should; an ask of one resource missing beside the other's; one
 // frame a thread takes in two parts; one sub number on two resources; and an ask that makes several
-// records (pick 18). A seed's world makes few of these, and which is its draws', so each is made
+// records (pick 18). And the picture that holds a write (spec/RECORDER.md 2.10, "A picture holds a
+// write by its place"). A seed's world makes few of these, and which is its draws', so each is made
 // here and each planted fault is red by its words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,11 +15,11 @@ import { resourceId } from '../wasm.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { type Ask, type AskItem, putAsk } from '../../client/src/codec/ask.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
-import { STATE, WHOLE, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { PARTITION, STATE, type SnapOut, WHOLE, putDelta, putSnap, putSub } from '../../client/src/codec/flow.ts'
 import { beginFrame, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { putHello } from '../../client/src/codec/link.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { type Body } from '../../client/src/codec/record.ts'
+import { type Body, type LogRecord } from '../../client/src/codec/record.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 
 const FRAME = 1, TICK = 3, LINK_UP = 9, DIGEST = 17, HAND = 23, PART = 25
@@ -206,7 +207,7 @@ test('a sub number used again for another resource of its thread: the other\'s p
     const snap = frame((w) => putSnap(w, { sub: 1, first: true, last: true, place: [{ slot, at: { epoch: 0, seq: 5 } }], rows: [{ key: [key], version: { epoch: 0, seq: 5 }, value: 1 }] }))
     const tr = life([FRONT, [...start(1), up(LINK), up(OTHER), whole(LINK, frame(sub('orders'))), { ...whole(LINK, frame(sub(name))), frames: [{ link: LINK, bytes: snap }] }, whole(OTHER, frame(ask(1, 'orders', 0))), ...ticks(40, 60)], start(2)])
     const w = tr.writes()[0] as ReturnType<Trace['writes']>[number]
-    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, seqs: [1], nothing: false, twice: null, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
+    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, seqs: [1], nothing: false, twice: null, rows: [], part: null, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
     return tr
   }
   const seen = (tr: Trace): boolean[] => follow(tr, tr.writes()[0] as ReturnType<Trace['writes']>[number]).second.map((x) => x.picture)
@@ -260,5 +261,81 @@ test('an ask that makes several records is one write: a batch, a merge, a room w
     const { red, counts } = checkTrace(tr)
     if (want === null) assert.deepEqual([red, counts.done], [null, 1], name)
     else assert.match(red ?? 'green', want, name)
+  }
+})
+
+test('a picture holds a write by its place, whether or not its row is still there, and its row is as the log has it', () => {
+  const key = keyOf(0), slot = slotOfStep(key)
+  // Another partition whose key falls on the same slot.
+  let other = ''
+  for (let i = 0; other === ''; i++) if (slotOfStep(`q${i}`) === slot) other = `q${i}`
+  type Did1 = { readonly row: readonly string[], readonly path?: readonly string[], readonly value?: unknown, readonly and?: Did1 }
+  // From sequence 7, one record a write: `k/a` made, changed at a field, removed, then `k/b` and
+  // `<other>/a` made, and `k/a` changed at a field, which makes no row (the kernel's fold).
+  const log: readonly Did1[] = [{ row: [key, 'a'], value: 1 }, { row: [key, 'a'], path: ['x'], value: 2 }, { row: [key, 'a'] }, { row: [key, 'b'], value: 3 }, { row: [other, 'a'], value: 4 }, { row: [key, 'a'], path: ['x'], value: 5 }]
+  const resource = id('orders')
+  const change = (x: Did1) => ({ type: x.value === undefined ? 'remove' as const : 'update' as const, rows: [...x.row], path: [...x.path ?? []], at: null, value: x.value })
+  type Part = Partial<SnapOut> & { readonly again?: string, readonly delta?: number, readonly at?: number, readonly has?: readonly (readonly [string, string, number])[] }
+  const rowsOf = (has: Part['has'] = []) => has.map(([p, row, seq]) => ({ key: [p, row], version: { epoch: 0, seq }, value: 1 }))
+  // One client writes `did`, all the log unless told; another subscribes and is sent `parts`, a Tick
+  // apart: a picture's part, or a `DELTA` of one record, its sub number used `again` for a partition
+  // before it. `late` gives the applies last first, as a copy restored from a picture and then
+  // another's tape, read after it, may.
+  const seen = (parts: readonly Part[], { part = null, did = log, late = false }: { readonly part?: string | null, readonly did?: readonly Did1[], readonly late?: boolean } = {}): Trace => {
+    let seq = 7
+    const batches = did.map((x, i) => [x, ...(x.and === undefined ? [] : [x.and])].map((c): LogRecord => ({ seq: seq++, more: new Uint8Array(0), body: { kind: 'change', numbers: { stream: 77n, number: i + 1, floor: 1 }, change: change(c) }, tail: new Uint8Array(0) })))
+    const all = (kind: number): Did[] => batches.map((rs, i) => ({ kind, resource, group: 0, index: 3 + i, bytes: written((w) => putBatch(w, { resource, group: 0, term: 2, base: (rs[0] as LogRecord).seq, time: 0 }, rs)) }))
+    const item = (x: Did1): AskItem => ({ kind: 'write', write: { change: change(x), guard: { kind: 'none' } } })
+    const asks = did.map((x, i) => ask(i + 1, 'orders', 0, { item: item(x), ...(x.and === undefined ? {} : { more: [item(x.and)] }) }))
+    const answers = batches.map((rs, i) => (w: Writer): void => putAnswer(w, { ask: i + 1, stage: 0, code: 0, version: { epoch: 0, seq: (rs.at(-1) as LogRecord).seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }))
+    const sub = (of: string | null): Step => whole(OTHER, frame((w) => putSub(w, { sub: 1, resource, selector: of === null ? WHOLE : PARTITION, mode: STATE, group: 0, cursor: [], key: of === null ? null : [of] })))
+    const sent = ({ again: _a, delta, at, has, ...more }: Part) => frame((w) => {
+      const place = (x: number) => [{ slot, at: { epoch: 0, seq: x } }]
+      if (delta === undefined) putSnap(w, { sub: 1, first: true, last: at !== undefined, place: at === undefined ? null : place(at), rows: rowsOf(has), ...more })
+      else putDelta(w, { sub: 1, touched: place(delta), runs: [{ timeStep: 0, records: batches.flat().filter((x) => x.seq === delta) }] })
+    })
+    return life([FRONT, [
+      ...start(1), up(LINK), up(OTHER), sub(part), { ...whole(LINK, frame(...asks)), did: all(SEALED) },
+      { ...tick(40), did: all(APPENDED) }, { ...tick(50), did: [...all(COMMITTED), ...(late ? all(APPLIED).reverse() : all(APPLIED))], frames: [{ link: LINK, bytes: frame(...answers) }] },
+      ...parts.flatMap((x, i) => [...(x.again === undefined ? [] : [sub(x.again)]), { ...tick(60 + 10 * i), frames: [{ link: OTHER, bytes: sent(x) }] }]),
+      ...ticks(60 + 10 * parts.length, 90 + 10 * parts.length),
+    ], start(2)])
+  }
+  /** The time of what holds each write, by the write's place in the log; null for none. */
+  const times = (tr: Trace): (number | null)[] => {
+    const by = new Map(tr.writes().map((w) => [Number(w.number), follow(tr, w).second]))
+    return log.map((_, i) => by.get(i + 1)?.[0]?.hit?.t ?? null)
+  }
+  const [a, b, q] = [(seq: number) => [key, 'a', seq] as const, (seq: number) => [key, 'b', seq] as const, (seq: number) => [other, 'a', seq] as const]
+  const cut = { cut: true, head: { key: [key, 'b'], version: { epoch: 0, seq: 10 }, whole: 9, piece: new Uint8Array(4) } }
+  const rest = { first: false, piece: new Uint8Array(5) }
+  for (const [name, tr, want, held] of [
+    // `k/a` was removed at 9: the first picture holds its three writes, though no row of the slot is in it.
+    ['a row removed before the picture', seen([{ at: 9 }, { at: 11, has: [b(10), q(11)] }]), null, [60, 60, 60, 70, 70, null]],
+    ['the picture of a row as it was made', seen([{ at: 7, has: [a(7)] }]), null, [60, null, null, null, null, null]],
+    ['and as a field of it was changed', seen([{ at: 8, has: [a(8)] }]), null, [60, 60, null, null, null, null]],
+    ['a picture of two parts, held at its last', seen([{ has: [b(10)] }, { first: false, at: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a row cut across them', seen([{ ...cut }, { ...rest, at: 11, has: [q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a picture whose last part never came', seen([{ has: [b(10)] }]), null, [null, null, null, null, null, null]],
+    ['one begun again before its last part', seen([{ has: [a(7)] }, { at: 11, has: [b(10), q(11)] }]), null, [70, 70, 70, 70, 70, null]],
+    ['a field\'s change of a row that is gone makes none', seen([{ at: 12, has: [b(10), q(11)] }]), null, [60, 60, 60, 60, 60, 60]],
+    ['a partition\'s picture', seen([{ at: 11, has: [b(10)] }], { part: key }), null, [60, 60, 60, 60, null, null]],
+    ['the other partition\'s of the slot', seen([{ at: 11, has: [q(11)] }], { part: other }), null, [null, null, null, null, 60, null]],
+    ['a sub number used again, for that one', seen([{ at: 11, has: [b(10)] }, { again: other, at: 11, has: [q(11)] }], { part: key }), null, [60, 60, 60, 60, 70, null]],
+    ['a last part with no first', seen([{ has: [a(7)] }, { first: false, at: 7 }, { first: false, at: 11, has: [b(10), q(11)] }]), null, [70, null, null, null, null, null]],
+    ['a DELTA of a write, then a picture', seen([{ delta: 7 }, { at: 12, has: [b(10), q(11)] }]), null, [60, 70, 70, 70, 70, 70]],
+    ['a picture, then a DELTA of a write in it', seen([{ at: 12, has: [b(10), q(11)] }, { delta: 7 }]), null, [60, 60, 60, 60, 60, 60]],
+    ['the log read last first', seen([{ at: 8, has: [a(8)] }], { late: true }), null, [60, 60, null, null, null, null]],
+    ['a picture that lost a row', seen([{ at: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
+    ['a picture that lost a batch\'s second row', seen([{ at: 8, has: [[key, 'c', 7]] }], { did: [{ row: [key, 'c'], value: 1, and: { row: [key, 'd'], value: 2 } }] }), `holds no row "${key}"."d", and the log has it at 0.8`, null],
+    ['one that kept a removed row', seen([{ at: 9, has: [a(8)] }]), `holds row "${key}"."a" at 0.8, and the log has it removed`, null],
+    ['a row a field\'s change made of nothing', seen([{ at: 12, has: [a(12), b(10), q(11)] }]), `holds row "${key}"."a" at 0.12, and the log has it removed`, null],
+    ['a row at an older version than its place', seen([{ at: 8, has: [a(7)] }]), `holds row "${key}"."a" at 0.7, and the log has it at 0.8`, null],
+    ['a row of its first part lost with a second begun', seen([{ has: [b(10)] }, { at: 11, has: [q(11)] }]), `holds no row "${key}"."b", and the log has it at 0.10`, null],
+  ] as const) {
+    const { red, counts } = checkTrace(tr)
+    if (want === null) assert.deepEqual([red, counts.done], [null, log.length], name)
+    else assert.ok(red?.includes(`: its picture: one on server 0 life 1 thread 1 link ${OTHER}, sub 1, at ${slot}:`) === true && red.endsWith(want), `${name}: ${red ?? 'green'}`)
+    if (held !== null) assert.deepEqual(times(tr), held, name)
   }
 })

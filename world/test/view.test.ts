@@ -40,7 +40,7 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 const runner = (t: { after: (f: () => void) => void }, threads: Threads = 'group', dir = scratch(t)): Runner => new Runner(module, readArgs(['--keep', dir, '--threads', threads], {}))
 
 /** Runs one seed with its history kept beside its tapes, and reads it as the viewer does; gives its line too. */
-const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk' | 'lapse', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
+const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'churn' | 'derive' | 'disk' | 'lapse', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
   const line = await r.seed(config, seed)
   const trace = r.tapes.trace as SeedTrace
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
@@ -146,6 +146,24 @@ for (const threads of THREADS) test(`TEST-08 under Inside: every write answered 
     r.close()
   }
   assert.ok(done > 0 && appended > 0 && commits > 0, `done ${done}, appended ${appended}, commits ${commits}`)
+})
+
+test('TEST-08 where rows are removed: churn seeds whose picture came after a write\'s row was gone', async (t) => {
+  // Red before a picture held a write by its place (spec/RECORDER.md 2.10): the seeds are the first that were.
+  for (const [threads, seeds] of [['group', [30, 52]], ['shared3', [33, 34]]] as const) {
+    const r = runner(t, threads)
+    const sim = new Sim(module)
+    try {
+      await r.load()
+      for (const seed of seeds) {
+        const c = checkTrace((await seedTrace(r, sim, 'churn', seed)).tr)
+        assert.equal(c.red, null, `churn seed ${seed} under ${threads}`)
+        assert.ok(c.counts.done > 0, 'a write done')
+      }
+    } finally {
+      r.close()
+    }
+  }
 })
 
 for (const threads of THREADS) test(`the check's rows: each fault planted in what the viewer found is red by its name, under ${threads}`, async (t) => {
