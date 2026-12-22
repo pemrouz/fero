@@ -1316,9 +1316,7 @@ impl Node {
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.resources.iter().any(|(n, r)| {
-                r.ready()
-                    || r.ungathered()
-                    || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
+                r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
 
