@@ -21,7 +21,8 @@
 //! 4. no `TIMEOUT-NOW` is taken while this server says draining or
 //!    retiring (the model's first fix) or is stalled (`watchdog.2`);
 //! 5. each grant goes to the busiest waiting ask, the earliest of equals
-//!    (`handback.3`);
+//!    (`handback.3`), by its rank fixed when the front took it, so an old
+//!    ask whose count has halved since ranks as that count;
 //! 6. an ask only once the copy's facts said it wants the leadership at
 //!    every step for `settle.ms`, from its last return (`handback.1`), and a
 //!    `TRANSFER` only from a copy that wants it, to the leader it knows:
@@ -34,8 +35,8 @@ use kernel::heal::{Cap, Key, Pull, PullFacts, PullOut, PullState};
 
 use super::{Draw, NOW, OPTS, SETTLE, WON};
 
-/// The cap, and the peer ids: this member, the groups' leader and a
-/// third machine.
+/// The cap of the whole hand-back of ten groups, and the peer ids: this
+/// member, the groups' leader and a third machine.
 const CAP: u32 = 4;
 const ME: u64 = 11;
 const LEADER: u64 = 22;
@@ -75,6 +76,8 @@ enum Frame {
 /// The member and what is on its way.
 struct World {
     now: u64,
+    /// The cap: drawn small in some worlds, so that asks wait together.
+    most: u32,
     leaving: bool,
     stalled: bool,
     cap: Cap,
@@ -83,13 +86,27 @@ struct World {
     grants: Vec<Key>,
     wire: Vec<Frame>,
     /// The asks the front took and has not granted, as this check saw
-    /// them: the key, the writes and their order.
+    /// them: the key, the rank and their order.
     waiting: Vec<(Key, u64, u64)>,
     order: u64,
     /// The grants given, in order.
     granted: Vec<Key>,
     seen: BTreeMap<&'static str, u64>,
     trail: Vec<String>,
+}
+
+/// An ask's rank at the front, by the page's words ("Busiest first, as
+/// time passes"): 0 for no writes, else the time it is taken, plus 1, plus
+/// the log of the writes, base 2, in 1,024ths, 1,024 k for a top bit k
+/// plus the ten bits after it.
+fn rank(writes: u64, now: u64) -> u64 {
+    if writes == 0 {
+        return 0;
+    }
+    let k = 63 - writes.leading_zeros();
+    // The writes over 2^k, in 1,024ths: from 1,024 up to 2,047.
+    let scaled = (u128::from(writes) << 10) >> k;
+    now + 1 + 1_024 * u64::from(k) + u64::try_from(scaled - 1_024).unwrap()
 }
 
 /// Whether a copy with facts `f` wants the leadership, by the page's
@@ -105,12 +122,13 @@ fn wants(f: &PullFacts) -> bool {
 }
 
 impl World {
-    fn new(copies: Vec<Copy>) -> World {
+    fn new(most: u32, copies: Vec<Copy>) -> World {
         World {
             now: NOW,
+            most,
             leaving: false,
             stalled: false,
-            cap: Cap::new(CAP),
+            cap: Cap::new(most),
             copies,
             front: Vec::new(),
             grants: Vec::new(),
@@ -144,6 +162,19 @@ impl World {
 
     fn copy_of(&self, key: Key) -> Option<usize> {
         self.copies.iter().position(|c| c.key == key)
+    }
+
+    /// Time passes `by` ms, and Node steps each open copy whose due it
+    /// reaches.
+    fn pass(&mut self, by: u64) -> Result<(), String> {
+        self.now += by;
+        self.trail.push(format!("time to {}", self.now - NOW));
+        for k in 0..self.copies.len() {
+            if self.copies[k].open && self.copies[k].pull.due() <= self.now {
+                self.step(k)?;
+            }
+        }
+        Ok(())
     }
 
     /// Node's step of copy `i`, at a fact it reads or at its due.
@@ -202,9 +233,9 @@ impl World {
         let at = self.front.iter().position(|h| matches!(*h, Hand::Ask(k, _) | Hand::Return(k) if k == pick)).unwrap();
         match self.front.remove(at) {
             Hand::Ask(key, writes) => {
-                self.waiting.push((key, writes, self.order));
+                self.waiting.push((key, rank(writes, self.now), self.order));
                 self.order += 1;
-                self.cap.ask(key, writes);
+                self.cap.ask(key, writes, self.now);
                 self.trail.push(format!("front takes {}'s ask", key.group));
             }
             Hand::Return(key) => {
@@ -341,7 +372,7 @@ impl World {
     /// Properties 1 and 2.
     fn check(&self) -> Result<(), String> {
         let held = self.cap.held();
-        if held > CAP {
+        if held > self.most {
             return Err(format!("1: the front holds {held} places"));
         }
         let holding =
@@ -370,19 +401,25 @@ impl World {
             0..=2 => self.front(d)?,
             3 | 4 => self.deliver_grant(d)?,
             5..=7 => self.wire(d)?,
-            8..=10 => {
-                self.now += [1, 500, WON / 2, WON, SETTLE / 2, SETTLE][usize::try_from(d.below(6)).unwrap()];
-                self.trail.push(format!("time to {}", self.now - NOW));
-                for k in 0..self.copies.len() {
-                    if self.copies[k].open && self.copies[k].pull.due() <= self.now {
-                        self.step(k)?;
-                    }
-                }
-            }
+            8..=10 => self.pass([1, 500, WON / 2, WON, SETTLE / 2, SETTLE][usize::try_from(d.below(6)).unwrap()])?,
             11 => self.step(i)?,
             12 | 13 => {
-                let (at, n) = (self.now, 1 + d.below(200));
+                // A few writes, or a burst; at times just before a settling
+                // copy asks, so that an old busy ask and a newer one may
+                // wait together.
+                let n = if d.one_in(2) { 1 + d.below(200) } else { 1 << d.below(24) };
+                let due = self.copies[i].pull.due();
+                let settling =
+                    matches!(self.copies[i].pull.state(), PullState::Settling { .. }) && due > self.now && d.one_in(2);
+                if settling {
+                    let lead = 1 + d.below((due - self.now).min(3_000));
+                    self.pass(due - self.now - lead)?;
+                }
+                let at = self.now;
                 self.copies[i].pull.wrote(n, at);
+                if settling {
+                    self.pass(due.saturating_sub(self.now))?;
+                }
             }
             14 => {
                 // The group's leader moves: another machine wins, or none
@@ -449,7 +486,7 @@ impl World {
             20 if d.one_in(4) => {
                 // A crash: the life's state and hand-offs go; the frames
                 // on the wire stay.
-                self.cap = Cap::new(CAP);
+                self.cap = Cap::new(self.most);
                 self.front.clear();
                 self.grants.clear();
                 self.waiting.clear();
@@ -498,7 +535,8 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
         let mut d = Draw(seed);
         for k in 0..worlds {
             let groups = 5 + d.below(5);
-            let mut w = World::new(copies(&mut d, groups));
+            let most = [1, 2, 4, 4][usize::try_from(d.below(4)).unwrap()];
+            let mut w = World::new(most, copies(&mut d, groups));
             for i in 0..w.copies.len() {
                 w.step(i).map_err(|why| format!("seed {seed}, world {k}, a first step: {why}"))?;
             }
@@ -541,7 +579,7 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
 /// wait go busiest first.
 pub fn ten_groups() -> Result<(), String> {
     let mut d = Draw(1);
-    let mut w = World::new(copies(&mut d, 0));
+    let mut w = World::new(CAP, copies(&mut d, 0));
     w.copies = (0..10u16)
         .map(|g| Copy {
             key: Key { resource: 7, group: g },

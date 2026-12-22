@@ -132,6 +132,7 @@ fn a_step_names_no_heap_word() {
         "fn voter(",
         "fn wants(f",
         "fn halved(",
+        "fn busy(",
         "pub fn returned(",
         "pub fn held(",
         "pub fn waiting(",
@@ -337,7 +338,7 @@ fn a_warm_front_takes_no_room_on_a_round_like_the_last() {
     let mut cap = Cap::new(4);
     let round = |cap: &mut Cap| {
         for g in 0..64u16 {
-            cap.ask(Key { resource: u64::from(g % 3), group: g }, u64::from(g % 7));
+            cap.ask(Key { resource: u64::from(g % 3), group: g }, u64::from(g % 7), u64::from(g) * 300);
         }
         let mut given = 0;
         while given < 64 {

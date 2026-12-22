@@ -1468,8 +1468,23 @@ pub struct Key {
     pub group: u16,
 }
 
-/// An ask the front holds: its group, its rank (its recent writes) and
-/// its order. The higher rank comes first, the earlier of equals.
+/// An ask's rank at the front (HEAL 2.6, "Busiest first, as time
+/// passes"), fixed when the front takes it: 0 for no recent writes; else
+/// `now`, plus 1, plus the log of the writes, base 2, in 1,024ths (1,024 k
+/// for a top bit k, plus the ten bits after it). A count halves each
+/// 1,024 ms as the time gains 1,024, so two ranks compare as their counts
+/// would at any later time.
+fn busy(writes: u64, now: u64) -> u64 {
+    if writes == 0 {
+        return 0;
+    }
+    let k = writes.ilog2();
+    let tail = if k >= 10 { writes >> (k - 10) } else { writes << (10 - k) };
+    now.saturating_add(1).saturating_add(u64::from(k) * 1_024 + (tail & 1_023))
+}
+
+/// An ask the front holds: its group, its rank ([`busy`]) and its order.
+/// The higher rank comes first, the earlier of equals.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
     key: Key,
@@ -1519,12 +1534,14 @@ impl Cap {
         Cap { most, held: Vec::new(), waiting: BinaryHeap::new(), seq: 0 }
     }
 
-    /// A copy asks for a place, with its recent writes. An ask made twice
-    /// is kept twice: each grant comes back as a return.
-    pub fn ask(&mut self, key: Key, writes: u64) {
-        // `handback.3`: the busiest first, by recent writes, the earliest
-        // of equals. Off, every ask ranks the same: the earliest first.
-        let rank = rule!("handback.3", writes, off = 0);
+    /// A copy asks for a place, with its recent writes, at `now`, the time
+    /// the front takes it. An ask made twice is kept twice: each grant
+    /// comes back as a return.
+    pub fn ask(&mut self, key: Key, writes: u64, now: u64) {
+        // `handback.3`: the busiest first, by recent writes as time
+        // passes, the earliest of equals. Off, every ask ranks the same:
+        // the earliest first.
+        let rank = rule!("handback.3", busy(writes, now), off = 0);
         self.waiting.push(Asked { key, rank, seq: self.seq });
         self.seq += 1;
     }

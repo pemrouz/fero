@@ -93,6 +93,15 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_front_grants_at_most_four", the_front_grants_at_most_four),
     ("the_busiest_ask_is_granted_first", the_busiest_ask_is_granted_first),
     ("equal_asks_are_granted_earliest_first", equal_asks_are_granted_earliest_first),
+    (
+        "an_old_busy_ask_ranks_below_a_new_one_once_its_count_is_less",
+        an_old_busy_ask_ranks_below_a_new_one_once_its_count_is_less,
+    ),
+    (
+        "an_old_ask_ranks_above_a_new_one_while_its_count_is_more",
+        an_old_ask_ranks_above_a_new_one_while_its_count_is_more,
+    ),
+    ("an_ask_with_no_writes_ranks_last_whenever_it_came", an_ask_with_no_writes_ranks_last_whenever_it_came),
     ("a_return_frees_a_place_for_the_next", a_return_frees_a_place_for_the_next),
     ("a_return_of_a_place_not_held_changes_nothing", a_return_of_a_place_not_held_changes_nothing),
     ("an_ask_made_twice_costs_one_place_for_one_hand_off", an_ask_made_twice_costs_one_place_for_one_hand_off),
@@ -749,18 +758,18 @@ fn grants(cap: &mut Cap) -> Vec<u16> {
 fn the_front_grants_at_most_four() -> Result<(), String> {
     let mut cap = Cap::new(4);
     for g in 0..6 {
-        cap.ask(key(g), 10);
+        cap.ask(key(g), 10, NOW);
     }
     same("the grants", grants(&mut cap), vec![0, 1, 2, 3])?;
     same("held and waiting", (cap.held(), cap.waiting()), (4, 2))?;
-    cap.ask(key(9), 1_000);
+    cap.ask(key(9), 1_000, NOW);
     same("the grants with the cap full", grants(&mut cap), vec![])
 }
 
 fn the_busiest_ask_is_granted_first() -> Result<(), String> {
     let mut cap = Cap::new(2);
     for (g, w) in [(0, 5), (1, 50), (2, 7), (3, 500), (4, 6)] {
-        cap.ask(key(g), w);
+        cap.ask(key(g), w, NOW);
     }
     same("the first two", grants(&mut cap), vec![3, 1])?;
     same("a return", cap.returned(key(3)), true)?;
@@ -773,9 +782,9 @@ fn the_busiest_ask_is_granted_first() -> Result<(), String> {
 fn equal_asks_are_granted_earliest_first() -> Result<(), String> {
     let mut cap = Cap::new(4);
     for g in [5, 2, 9, 1, 7] {
-        cap.ask(key(g), 3);
+        cap.ask(key(g), 3, NOW);
     }
-    cap.ask(Key { resource: 1, group: 0 }, 3);
+    cap.ask(Key { resource: 1, group: 0 }, 3, NOW);
     same("the grants", grants(&mut cap), vec![5, 2, 9, 1])?;
     for g in [5, 2, 9, 1] {
         cap.returned(key(g));
@@ -783,10 +792,60 @@ fn equal_asks_are_granted_earliest_first() -> Result<(), String> {
     same("the rest", grants(&mut cap), vec![7, 0])
 }
 
+/// A group that wrote 1,000 times asks, and waits behind a full cap. A
+/// group that wrote 10 times asks 20 s later, when the first's count has
+/// halved to 0. The newer ask is the busier one now, so it goes first.
+fn an_old_busy_ask_ranks_below_a_new_one_once_its_count_is_less() -> Result<(), String> {
+    let mut cap = Cap::new(1);
+    cap.ask(key(0), 1, NOW);
+    same("the place", grants(&mut cap), vec![0])?;
+    cap.ask(key(1), 1_000, NOW);
+    cap.ask(key(2), 10, NOW + 20_000);
+    same("the return", cap.returned(key(0)), true)?;
+    same("the next", grants(&mut cap), vec![2])
+}
+
+/// The same, 1,024 ms apart: the first count has halved once, to 500,
+/// still more than 10, so the older ask goes first. The ranks compare at
+/// any later time as at the second ask: 500 halving and 10 halving keep
+/// their order.
+fn an_old_ask_ranks_above_a_new_one_while_its_count_is_more() -> Result<(), String> {
+    let mut cap = Cap::new(1);
+    cap.ask(key(0), 1, NOW);
+    same("the place", grants(&mut cap), vec![0])?;
+    cap.ask(key(1), 1_000, NOW);
+    cap.ask(key(2), 10, NOW + 1_024);
+    cap.ask(key(3), 499, NOW + 1_024);
+    cap.ask(key(4), 501, NOW + 1_024);
+    same("the return", cap.returned(key(0)), true)?;
+    same("the next", grants(&mut cap), vec![4])?;
+    same("the return", cap.returned(key(4)), true)?;
+    same("the next", grants(&mut cap), vec![1])?;
+    same("the return", cap.returned(key(1)), true)?;
+    same("the next", grants(&mut cap), vec![3])
+}
+
+/// An ask with no recent writes ranks below every ask with some, however
+/// long before it came; two of them go earliest first.
+fn an_ask_with_no_writes_ranks_last_whenever_it_came() -> Result<(), String> {
+    let mut cap = Cap::new(1);
+    cap.ask(key(0), 1, NOW);
+    same("the place", grants(&mut cap), vec![0])?;
+    cap.ask(key(1), 1, NOW);
+    cap.ask(key(2), 0, NOW + 100_000);
+    cap.ask(key(3), 0, NOW + 1);
+    cap.ask(key(4), 1, NOW + 60_000);
+    for (gave, next) in [(0, 4), (4, 1), (1, 2), (2, 3)] {
+        same("the return", cap.returned(key(gave)), true)?;
+        same("the next", grants(&mut cap), vec![next])?;
+    }
+    Ok(())
+}
+
 fn a_return_frees_a_place_for_the_next() -> Result<(), String> {
     let mut cap = Cap::new(1);
-    cap.ask(key(0), 1);
-    cap.ask(key(1), 1);
+    cap.ask(key(0), 1, NOW);
+    cap.ask(key(1), 1, NOW);
     same("the first", grants(&mut cap), vec![0])?;
     same("none more", grants(&mut cap), vec![])?;
     same("the return", cap.returned(key(0)), true)?;
@@ -796,8 +855,8 @@ fn a_return_frees_a_place_for_the_next() -> Result<(), String> {
 
 fn a_return_of_a_place_not_held_changes_nothing() -> Result<(), String> {
     let mut cap = Cap::new(1);
-    cap.ask(key(0), 1);
-    cap.ask(key(1), 1);
+    cap.ask(key(0), 1, NOW);
+    cap.ask(key(1), 1, NOW);
     same("the first", grants(&mut cap), vec![0])?;
     same("a return of a place not held", cap.returned(key(1)), false)?;
     same("a return of another resource's", cap.returned(Key { resource: 8, group: 0 }), false)?;
@@ -813,10 +872,10 @@ fn a_return_of_a_place_not_held_changes_nothing() -> Result<(), String> {
 fn an_ask_made_twice_costs_one_place_for_one_hand_off() -> Result<(), String> {
     let mut cap = Cap::new(4);
     let mut p = waiting()?;
-    cap.ask(key(0), 0);
+    cap.ask(key(0), 0, NOW);
     same("the old copy closed", p.close(), false)?;
     let mut p = waiting()?;
-    cap.ask(key(0), 0);
+    cap.ask(key(0), 0, NOW);
     same("both grants", grants(&mut cap), vec![0, 0])?;
     same("the first", p.granted(&wants(NOW + 1)), PullOut::Transfer { to: peer(A) })?;
     same("the second", p.granted(&wants(NOW + 1)), PullOut::Return)?;

@@ -742,9 +742,11 @@ fn pull_and_cap() {
     };
     read("hand-back", "a list's index", inputs / 3, || timed(inputs / 3, |_| cycle()) / 3, word(inputs / 3));
     for waiting in [0u32, 100, 4_096] {
+        // Every ask at one time, so its drawn writes alone place it.
+        let at = 1u64 << 30;
         let mut cap = Cap::new(4);
         for g in 0..3 {
-            cap.ask(Key { resource: 1, group: g }, u64::MAX);
+            cap.ask(Key { resource: 1, group: g }, u64::MAX, at);
         }
         while cap.grant().is_some() {}
         let mut d = 1u64;
@@ -753,7 +755,7 @@ fn pull_and_cap() {
             d >> 40
         };
         for g in 0..waiting {
-            cap.ask(Key { resource: 2, group: u16::try_from(g % 4_096).unwrap() }, draw());
+            cap.ask(Key { resource: 2, group: u16::try_from(g % 4_096).unwrap() }, draw(), at);
         }
         assert_eq!((cap.held(), cap.waiting()), (3, waiting));
         let n = if waiting > 100 { 200_000 } else { 2_000_000 };
@@ -765,7 +767,7 @@ fn pull_and_cap() {
             n,
             || {
                 timed(n, |k| {
-                    cap.ask(Key { resource: 3, group: u16::try_from(k % 4_096).unwrap() }, draw());
+                    cap.ask(Key { resource: 3, group: u16::try_from(k % 4_096).unwrap() }, draw(), at);
                     let g = cap.grant().expect("a place free");
                     assert!(cap.returned(g));
                 })
