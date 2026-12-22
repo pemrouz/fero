@@ -515,8 +515,9 @@ fn no_dead_voter_is_removed_once_the_leave_has_its_yes() -> Result<(), String> {
     let mut b = asked(&three_no_spare(), B, LEAVE, dials(false));
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 12)))?;
-    // Time passes: no follower answers any more.
+    // Time passes: only the leaver answers now, `C` does not.
     let later = NOW + 10 * LEAVE;
+    b.heal.answer(peer(B), 12, false, later);
     let got = b.step(later);
     hold(got != Got::Remove(C), "a dead voter removed after the leave's yes")
 }
