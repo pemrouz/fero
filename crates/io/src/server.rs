@@ -511,6 +511,14 @@ impl Server {
         }
     }
 
+    /// Under `group`, the line items the hub has given the kernel threads
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
+    /// check); none under `one`.
+    #[must_use]
+    pub fn given(&self) -> Option<u64> {
+        self.hub.as_ref().map(|h| h.lock().unwrap_or_else(PoisonError::into_inner).given())
+    }
+
     /// Posts a line call from this thread, for a caller that times the
     /// two halves.
     ///

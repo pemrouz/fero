@@ -20,7 +20,7 @@
 //! (`kernel::hub`).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -199,7 +199,15 @@ impl std::fmt::Debug for Template {
 impl Template {
     /// Kernel thread `k`, holding group `g` of resource `id`, started; the
     /// threads running are `peers`.
-    fn make(&self, env: Env<'_>, k: u64, id: [u8; 16], g: u16, peers: Vec<(u64, Lane<Lined>)>) -> Option<Kt> {
+    fn make(
+        &self,
+        env: Env<'_>,
+        k: u64,
+        id: [u8; 16],
+        g: u16,
+        peers: Vec<(u64, Lane<Lined>)>,
+        given: &AtomicU64,
+    ) -> Option<Kt> {
         let bell = Bell::new();
         let (mtx, mrx) = mpsc::sync_channel(self.queue);
         let (atx, arx) = mpsc::sync_channel(self.queue);
@@ -219,6 +227,7 @@ impl Template {
         let lane = Lane::new(ltx, bell.clone());
         for a in before.into_iter().flatten() {
             lane.give(Lined::Arrived(a)).ok()?;
+            given.fetch_add(1, Ordering::Relaxed);
         }
         let mut tape = if self.tape_off { Tape::off() } else { Tape::new(&self.header, DIGEST_EVERY) };
         tape.buf.clear();
@@ -315,6 +324,10 @@ pub struct Hub {
     answers: Receiver<Answer>,
     template: Template,
     project: String,
+    /// The line items given to the kernel threads, every one counted
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
+    /// check).
+    given: AtomicU64,
 }
 
 impl std::fmt::Debug for Hub {
@@ -338,7 +351,20 @@ impl Hub {
             answers,
             template,
             project: project.to_string(),
+            given: AtomicU64::new(0),
         }
+    }
+
+    /// The line items given to the kernel threads so far.
+    #[must_use]
+    pub fn given(&self) -> u64 {
+        self.given.load(Ordering::Relaxed)
+    }
+
+    /// An item on thread `t`'s line queue, counted.
+    fn give(&self, t: u64, item: Lined) {
+        self.given.fetch_add(1, Ordering::Relaxed);
+        let _ = self.threads[ix(t)].lane.give(item);
     }
 
     /// Each kernel thread's view, in number order.
@@ -385,7 +411,7 @@ impl Hub {
                 self.record(&Event::Take { room: room.asked() as u64 }, &gathered);
                 if !gathered.is_empty() {
                     for &t in &gathered {
-                        let _ = self.threads[ix(t)].lane.give(Lined::Gather(thread::current()));
+                        self.give(t, Lined::Gather(thread::current()));
                     }
                     let parts = self.wait(gathered.len());
                     let mut views: Vec<Gathered<'_>> = parts
@@ -438,7 +464,7 @@ impl Hub {
                 let mut b = Vec::new();
                 put_hand(&mut b, &Hand::Fresh { resource, point });
                 for t in ts {
-                    let _ = self.threads[ix(t)].lane.give(Lined::Hand(b.clone()));
+                    self.give(t, Lined::Hand(b.clone()));
                 }
                 Answer { line: point, ..Answer::default() }
             }
@@ -468,7 +494,7 @@ impl Hub {
     /// A part of a call on thread `t`'s line queue; its answer is owed.
     fn post(&self, t: u64, call: Call) {
         let p = Posted { call, from: thread::current(), at: 0, posted_ns: 0 };
-        let _ = self.threads[ix(t)].lane.give(Lined::Call(p));
+        self.give(t, Lined::Call(p));
     }
 
     /// The call's record on the front's line queue, before any part
@@ -483,7 +509,7 @@ impl Hub {
                 put_rising(&mut list, threads);
             }
             let call = kind_call(e.kind()).expect("io: a line call's event is of a line kind");
-            let _ = self.threads[ix(FRONT)].lane.give(Lined::Record { call, input, threads: list });
+            self.give(FRONT, Lined::Record { call, input, threads: list });
         });
     }
 
@@ -519,8 +545,8 @@ impl Hub {
         }
         self.numbers.0 += 1;
         let number = self.numbers.0;
-        for t in &self.threads {
-            let _ = t.lane.give(Lined::Route { resource: number, threads: ts });
+        for t in 0..self.threads.len() as u64 {
+            self.give(t, Lined::Route { resource: number, threads: ts });
         }
         let mut lapses = Vec::new();
         // Form 4's lists empty: `io` holds no lapsed set until HT5.
@@ -528,9 +554,8 @@ impl Hub {
         for (g, &t) in (0u16..).zip(&ts) {
             let mut open = Vec::new();
             put_hand(&mut open, &Hand::Open { resource: number, group: g, name, options });
-            let lane = &self.threads[ix(t)].lane;
-            let _ = lane.give(Lined::Hand(open));
-            let _ = lane.give(Lined::Hand(lapses.clone()));
+            self.give(t, Lined::Hand(open));
+            self.give(t, Lined::Hand(lapses.clone()));
             self.held.insert(t, (number, g));
         }
         self.router.open(number, id, name, ts);
@@ -551,9 +576,9 @@ impl Hub {
     fn made(&mut self, env: Env<'_>, name: &str, id: [u8; 16], g: u16) -> u64 {
         let k = self.threads.len() as u64;
         let peers: Vec<(u64, Lane<Lined>)> = (0u64..).zip(&self.threads).map(|(i, t)| (i, t.lane.clone())).collect();
-        let kt = self.template.make(env, k, id, g, peers).expect("io: the kernel thread has stopped");
-        for t in &self.threads {
-            let _ = t.lane.give(Lined::Peer { thread: k, lane: kt.lane.clone() });
+        let kt = self.template.make(env, k, id, g, peers, &self.given).expect("io: the kernel thread has stopped");
+        for t in 0..self.threads.len() as u64 {
+            self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
         self.keys.insert((name.to_string(), g), k);
@@ -572,7 +597,7 @@ impl Hub {
         let mut b = Vec::new();
         put_hand(&mut b, &Hand::Close { resource });
         for t in ts {
-            let _ = self.threads[ix(t)].lane.give(Lined::Hand(b.clone()));
+            self.give(t, Lined::Hand(b.clone()));
         }
     }
 
