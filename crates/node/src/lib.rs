@@ -9,7 +9,8 @@
 //! - `room()`: one external `ArrayBuffer` over the take room, or `null`
 //!   when V8 refuses it (7.1, risk 9) or it was given already: once a
 //!   process;
-//! - `stop()`: the server stopped cleanly, then the wake let go.
+//! - `stop()`: the server stopped cleanly, every kernel thread ended, then
+//!   the wake let go (`io::line::Shell::stop`).
 //!
 //! The server belongs to the Node environment that started it, the main
 //! thread's or a worker's, named by its `napi_env` ("H8's review fixes",
@@ -34,13 +35,9 @@ mod napi;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use io::kthread::Wake;
-use io::line::{Buf, Settings, Shell};
+use io::line::{Buf, LetGo, Settings, Shell};
 use io::server::Error;
 use io::Refused;
-
-/// What lets a server's wake go, called once, after the server has
-/// stopped: the addon's release of its threadsafe function.
-pub(crate) type LetGo = Box<dyn FnOnce() + Send>;
 
 /// The process's one server, while it runs, and whether the take room's
 /// one view was given.
@@ -55,29 +52,21 @@ struct Process {
 
 static PROCESS: Mutex<Process> = Mutex::new(Process { live: None, view_given: false });
 
+/// The server and the environment that started it; the shell keeps the
+/// wake's release, and lets it go once every kernel thread has ended.
+#[derive(Debug)]
 struct Live {
     shell: Shell,
     /// The Node environment that started it, by its `napi_env`'s address:
     /// the only one whose calls it takes.
     env: usize,
-    /// Lets its wake go, after it stops; kept beside it under one lock, so
-    /// no call sees the one without the other.
-    let_go: LetGo,
-}
-
-impl std::fmt::Debug for Live {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Live").field("shell", &self.shell).field("env", &self.env).finish_non_exhaustive()
-    }
 }
 
 impl Live {
     /// Stops the server, then lets its wake go: no kernel thread is left
     /// to call it. Whether the lock's release found its own record.
     fn stop(self) -> bool {
-        let released = self.shell.stop();
-        (self.let_go)();
-        released
+        self.shell.stop()
     }
 }
 
@@ -133,8 +122,8 @@ pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> R
     }
     let s = Settings::read(settings).map_err(|r| refused(&r))?;
     HOOK.call_once(io::server::panic_hook);
-    let shell = Shell::start(s, wake).map_err(|Error::Refused(r)| refused(&r))?;
-    p.live = Some(Live { shell, env, let_go });
+    let shell = Shell::start(s, wake, let_go).map_err(|Error::Refused(r)| refused(&r))?;
+    p.live = Some(Live { shell, env });
     Ok(())
 }
 

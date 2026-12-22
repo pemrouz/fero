@@ -8,9 +8,16 @@
 //!   me, dir }`, each of its type and no other key, else `config`. Every
 //!   dial is the shell's, as `bare` runs with no switch.
 //! - **A call** (pick 3) is its tape kind and its input in SHAPES 10.1's
-//!   bytes, read as one tape event with `wire`'s reader, whole, so the
-//!   addon reads what the world's line writes. Kind 15, the drain, is
-//!   refused: the shell's tape goes to its writer thread (2.9).
+//!   bytes, read as one tape event with `wire`'s reader, whole and in
+//!   place, so the addon reads what the world's line writes. Kind 15, the
+//!   drain, is refused: the shell's tape goes to its writer thread (2.9).
+//! - **The threads** (2.15, as built at HT5, pick 6): the server runs
+//!   `group`, a kernel thread a group beside the front, and a call goes to
+//!   the hub as its number, its input and the caller's buffer, as they
+//!   came: the hub fills the take room or the caller's own buffer on this
+//!   thread, inside the call, with no read room between. The wake's
+//!   release is the shell's: it lets the wake go once every kernel thread
+//!   has ended.
 //! - **The rooms** (pick 4): the take room, one for the process, made at
 //!   its first start and kept home here between its servers, which
 //!   JavaScript reads through one external buffer and which a take whose
@@ -21,14 +28,14 @@
 //!   reads while a take's items are still being told.
 //! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
 //!   addon"): only with the cargo feature `pins`, which no build that
-//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`
-//!   and `FERO_PINS_REPORT=1` from the environment ([`Pins`]).
+//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`,
+//!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group` from the
+//!   environment ([`Pins`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use wire::num::put_varint;
-use wire::tape::{kind, Event};
+use wire::tape::{called, kind, kind_call, Event};
 use wire::value::Value;
 use wire::Reader;
 
@@ -109,9 +116,10 @@ impl Drop for Held {
 }
 
 /// A test build's switches (spec/SHELL.md 5.5, "The rows on the addon"):
-/// who leads, each kernel step timed, and a report at stop. Read from the
-/// environment only with the cargo feature `pins`; in every other build
-/// they are all off, and the switches' names are not in the binary.
+/// who leads, each kernel step timed, a report at stop, and where the
+/// groups run. Read from the environment only with the cargo feature
+/// `pins`; in every other build they are all off, and the switches' names
+/// are not in the binary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pins {
     /// `FERO_PINS_LEAD=<k>`: every group a copy gains handed to server `k`
@@ -123,33 +131,49 @@ pub struct Pins {
     /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
     /// ([`Pins::report`]).
     pub report: bool,
+    /// `FERO_PINS_THREADS=one|group`: where the groups run; none, `group`
+    /// (spec/SHELL.md 2.15, as built at HT5, pick 6).
+    pub threads: Option<Threads>,
 }
 
 impl Pins {
     /// The switches, from the environment.
+    ///
+    /// # Errors
+    /// `config` when `FERO_PINS_THREADS` is neither `one` nor `group`.
     #[cfg(feature = "pins")]
-    #[must_use]
-    pub fn read() -> Pins {
+    pub fn read() -> Result<Pins, Refused> {
         let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
-        Pins {
+        let threads = match std::env::var("FERO_PINS_THREADS") {
+            Err(_) => None,
+            Ok(w) => Some(
+                Threads::of(&w)
+                    .ok_or_else(|| Refused::config(format!("FERO_PINS_THREADS is `one` or `group`, not `{w}`")))?,
+            ),
+        };
+        Ok(Pins {
             lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
             split: on("FERO_PINS_SPLIT"),
             report: on("FERO_PINS_REPORT"),
-        }
+            threads,
+        })
     }
 
     /// No switch: a build without the feature `pins`.
+    ///
+    /// # Errors
+    /// None.
     #[cfg(not(feature = "pins"))]
-    #[must_use]
-    pub const fn read() -> Pins {
-        Pins { lead: None, split: false, report: false }
+    pub const fn read() -> Result<Pins, Refused> {
+        Ok(Pins { lead: None, split: false, report: false, threads: None })
     }
 
     /// The report's lines, as `bare` says them: each input's steps and all
     /// of them together with their 0.5 us buckets (when the steps were
-    /// timed), the wakes, `flow`'s counts, and the `stopped` line.
+    /// timed), the wakes, `flow`'s counts, and the `stopped` line, each
+    /// count summed over the kernel threads' `stats`.
     #[must_use]
-    pub fn report(stats: &Stats, steps: Option<&StepTimes>, lost: u64, released: bool) -> Vec<String> {
+    pub fn report(stats: &[Arc<Stats>], steps: Option<&StepTimes>, lost: u64, released: bool) -> Vec<String> {
         let mut out = Vec::new();
         let line = |name: &str, h: &Hop| {
             format!(
@@ -174,13 +198,13 @@ impl Pins {
             }
             out.push(b);
         }
-        let n = |a: &AtomicU64| a.load(Ordering::Acquire);
-        out.push(format!("wakes {} steps {}", n(&stats.wakes), n(&stats.steps)));
-        out.push(format!("flow {} {} {}", n(&stats.flow[0]), n(&stats.flow[1]), n(&stats.flow[2])));
-        let pauses: Vec<String> = stats.pauses.iter().map(|p| n(p).to_string()).collect();
+        let n = |f: &dyn Fn(&Stats) -> &AtomicU64| stats.iter().map(|s| f(s).load(Ordering::Acquire)).sum::<u64>();
+        out.push(format!("wakes {} steps {}", n(&|s| &s.wakes), n(&|s| &s.steps)));
+        out.push(format!("flow {} {} {}", n(&|s| &s.flow[0]), n(&|s| &s.flow[1]), n(&|s| &s.flow[2])));
+        let pauses: Vec<String> = (0..4).map(|i| n(&|s| &s.pauses[i]).to_string()).collect();
         out.push(format!(
             "stopped {released} blocks {} pauses {} tape-lost {lost}",
-            n(&stats.blocks),
+            n(&|s| &s.blocks),
             pauses.join("/")
         ));
         out
@@ -279,7 +303,7 @@ impl Settings {
             split: pins.split,
             tls: None,
             meter: None,
-            threads: Threads::One,
+            threads: pins.threads.unwrap_or(Threads::Group),
             session_ms: server::SESSION_MS,
         }
     }
@@ -300,32 +324,51 @@ pub enum Buf<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal(pub String);
 
+/// What lets a server's wake go, called once, after every kernel thread
+/// has ended: the addon's release of its threadsafe function.
+pub type LetGo = Box<dyn FnOnce() + Send>;
+
 /// One server for a Node process, and its rooms.
-#[derive(Debug)]
 pub struct Shell {
     server: Server,
     /// The process's take room, held while this server runs.
     take: Held,
-    /// The read room.
+    /// The read room, under `one`.
     read: Room,
     /// A test build's switches, read at the start.
     pins: Pins,
+    /// Lets the wake go, at the stop.
+    let_go: LetGo,
+}
+
+impl std::fmt::Debug for Shell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shell").field("server", &self.server).field("pins", &self.pins).finish_non_exhaustive()
+    }
 }
 
 impl Shell {
     /// Starts the server: the start's check, then the dir, boot and the
-    /// threads, as `bare` does; `wake` is what the kernel thread calls.
+    /// threads, as `bare` does; `wake` is what the kernel threads call, and
+    /// `let_go` lets it go at the stop, once none is left to call it.
     ///
     /// # Errors
-    /// As [`Server::start`]: a named refusal, boot's, or the disk's; and,
-    /// before the server starts, another shell of the process holding the
-    /// take room.
-    pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
+    /// As [`Server::start`]: a named refusal, boot's, or the disk's; a test
+    /// build's switch that does not read (`config`); and, before the server
+    /// starts, another shell of the process holding the take room. Then
+    /// `let_go` is dropped uncalled: no kernel thread began.
+    pub fn start(settings: Settings, wake: Wake, let_go: LetGo) -> Result<Shell, Error> {
         crate::start::check().map_err(Error::Refused)?;
+        let pins = Pins::read().map_err(Error::Refused)?;
         let take = Held::take()?;
-        let pins = Pins::read();
         let server = Server::start(settings.opts(wake, pins))?;
-        Ok(Shell { server, take, read: Room::new(0), pins })
+        Ok(Shell { server, take, read: Room::new(0), pins, let_go })
+    }
+
+    /// The server, for a test's look at its threads.
+    #[must_use]
+    pub fn server(&self) -> &Server {
+        &self.server
     }
 
     /// The take room's first byte and its length, for the addon's one
@@ -346,15 +389,12 @@ impl Shell {
     /// # Panics
     /// When the kernel thread has stopped (the process is stopping).
     pub fn step(&mut self, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u64, Refusal> {
-        let mut event = Vec::with_capacity(input.len() + 11);
-        event.push(kind);
-        put_varint(&mut event, u64::try_from(input.len()).expect("io: a length fits a u64"));
-        event.extend_from_slice(input);
-        let mut r = Reader::new(&event);
-        let e = r.tape_event().map_err(|b| Refusal(format!("an input the tape's reader refuses ({b:?})")))?;
-        if !r.is_done() {
-            return Err(Refusal("bytes after the input".into()));
-        }
+        let call = match kind_call(kind) {
+            Some(5) => return Err(Refusal("a drain of the tape: the shell's tape goes to its writer thread".into())),
+            Some(c) => c,
+            None => return Err(Refusal(format!("kind {kind}, which is no line call"))),
+        };
+        let e = called(call, input).map_err(|b| Refusal(format!("an input the tape's reader refuses ({b:?})")))?;
         let fills = matches!(e, Event::Take { .. } | Event::Read { .. } | Event::Health { .. });
         let size = match (&e, &buf) {
             (Event::Take { room } | Event::Read { room, .. } | Event::Health { room }, Buf::Room | Buf::Own(_)) => {
@@ -379,6 +419,19 @@ impl Shell {
                 "a read or a read of health into the take room, which a take's items may still fill".into(),
             ));
         }
+        if self.server.grouped() {
+            // The call as it came, to the hub, which fills the buffer on
+            // this thread (spec/SHELL.md 2.15, as built at HT5, pick 2).
+            let out: &mut [u8] = match buf {
+                Buf::None => &mut [],
+                Buf::Room => {
+                    self.take.0.ask(size);
+                    self.take.0.bytes_mut()
+                }
+                Buf::Own(b) => b,
+            };
+            return Ok(self.server.line(call, input, out).expect("io: a server under group has its hub"));
+        }
         let call = match e {
             Event::HandIn(b) => Call::HandIn(b.to_vec()),
             Event::Take { .. } if in_place => {
@@ -396,9 +449,6 @@ impl Shell {
             Event::Close { resource } => Call::Close { resource },
             Event::Fresh { resource } => Call::Fresh { resource },
             Event::Sub { link, message } => Call::Sub { link, message: message.to_vec() },
-            Event::Drain { .. } => {
-                return Err(Refusal("a drain of the tape: the shell's tape goes to its writer thread".into()))
-            }
             _ => return Err(Refusal(format!("kind {kind}, which is no line call"))),
         };
         let a = self.server.call(call);
@@ -440,25 +490,31 @@ impl Shell {
         self.server.first_chain()
     }
 
-    /// Stops the server cleanly, as `bare`'s end of input does: whether
-    /// the lock's release found its own record. The take room goes home
-    /// after the server has stopped, its memory kept, so a view of it never
-    /// dangles and the next start takes into it again.
+    /// Stops the server cleanly, as `bare`'s end of input does, then lets
+    /// the wake go: `Server::stop` has joined every kernel thread, so none
+    /// is left to call it (row 19). Whether the lock's release found its
+    /// own record. The take room goes home after the server has stopped,
+    /// its memory kept, so a view of it never dangles and the next start
+    /// takes into it again.
     ///
     /// With a test build's `FERO_PINS_REPORT=1`, the report then goes on
-    /// the error stream ([`Pins::report`]).
+    /// the error stream ([`Pins::report`]), its counts summed over the
+    /// kernel threads.
     pub fn stop(self) -> bool {
-        if !self.pins.report {
-            return self.server.stop();
-        }
-        let stats = Arc::clone(self.server.stats());
-        let tape = Arc::clone(self.server.tape_counts());
-        let steps = self.server.step_times().cloned();
-        let released = self.server.stop();
-        let lines = Pins::report(&stats, steps.as_deref(), tape.lost.load(Ordering::Acquire), released);
-        let mut err = std::io::stderr().lock();
-        for l in lines {
-            let _ = writeln!(err, "{l}");
+        let Shell { server, take, pins, let_go, .. } = self;
+        let report = pins.report.then(|| {
+            let stats: Vec<Arc<Stats>> = server.views().into_iter().map(|v| v.stats).collect();
+            (stats, Arc::clone(server.tape_counts()), server.step_times().cloned())
+        });
+        let released = server.stop();
+        let_go();
+        drop(take);
+        if let Some((stats, tape, steps)) = report {
+            let lines = Pins::report(&stats, steps.as_deref(), tape.lost.load(Ordering::Acquire), released);
+            let mut err = std::io::stderr().lock();
+            for l in lines {
+                let _ = writeln!(err, "{l}");
+            }
         }
         released
     }

@@ -1,21 +1,51 @@
 //! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): the
 //! settings read strictly, and one real server driven through `step` as
-//! the addon drives it, each call's input in SHAPES 10.1's bytes.
+//! the addon drives it, each call's input in SHAPES 10.1's bytes, under
+//! `group` (2.15, as built at HT5, pick 6).
+//!
+//! - (19) `the_wake_is_released_after_every_kernel_thread`: group 0's
+//!   thread held through the stop by the test's gap, a call waiting on its
+//!   inbox; let go during the stop, it steps the call and wakes the main
+//!   thread; the wake's release comes after that, never before.
+//! - (10) and (12), through the addon's line: `orders` opened again in a
+//!   second life is told in one kind 10 with both groups' rows and no
+//!   kind 2 before it; a listen's notices of both groups, taken through a
+//!   small buffer, come once each.
+//!
+//! One process holds one take room, so the tests that start a shell take
+//! turns.
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::net::TcpListener;
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use io::kthread::Stats;
 use io::line::{Buf, Pins, Refusal, Settings, Shell, TAKE_ROOM};
 use io::split::{self, StepTimes};
+use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{begin, end_message, seal, VERSION};
+use wire::link::{put_hello, Hello, Role};
 use wire::num::put_varint;
+use wire::tape::{kind, put_body, Event};
 use wire::value::{put_value, Value};
+
+/// One shell at a time in this process: it holds the take room.
+fn one_shell() -> MutexGuard<'static, ()> {
+    static SHELLS: Mutex<()> = Mutex::new(());
+    SHELLS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// No release to see.
+fn no_let_go() -> Box<dyn FnOnce() + Send> {
+    Box::new(|| {})
+}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("io-line-{}-{name}", std::process::id()));
@@ -127,6 +157,7 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
 /// read, the refusals before an input, and a stop that frees the dir.
 #[test]
 fn a_shell_opens_takes_reads_health_and_stops() {
+    let _one = one_shell();
     let dir = scratch("one");
     let host = port();
     let wakes = Arc::new(AtomicU64::new(0));
@@ -137,8 +168,10 @@ fn a_shell_opens_takes_reads_health_and_stops() {
         Box::new(move || {
             w.fetch_add(1, Ordering::Relaxed);
         }),
+        no_let_go(),
     )
     .unwrap();
+    assert!(shell.server().grouped(), "the addon runs a kernel thread a group");
     let (ptr, len) = shell.take_room();
     assert_eq!(len, TAKE_ROOM);
     assert_eq!(shell.step(14, &open_input("orders"), Buf::None), Ok(1));
@@ -209,14 +242,14 @@ fn a_shell_opens_takes_reads_health_and_stops() {
     // before its server starts, on any dir.
     let beside = scratch("beside");
     let other = Settings::read(&settings(good(&beside, &port()))).unwrap();
-    let e = Shell::start(other, Box::new(|| {})).unwrap_err();
+    let e = Shell::start(other, Box::new(|| {}), no_let_go()).unwrap_err();
     assert!(e.to_string().contains("holds the take room"), "{e}");
     let _ = fs::remove_dir_all(&beside);
     assert!(shell.stop(), "the lock released its own record");
     // The dir is free again: a second life starts on it, and takes into the
     // process's one take room, where the first life's was (pick 4; H8's
     // review, fix 2): a restart makes no second room.
-    let mut again = Shell::start(s, Box::new(|| {})).unwrap();
+    let mut again = Shell::start(s, Box::new(|| {}), no_let_go()).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
@@ -230,7 +263,7 @@ fn a_shell_opens_takes_reads_health_and_stops() {
 #[test]
 fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     #[cfg(not(feature = "pins"))]
-    assert_eq!(Pins::read(), Pins::default(), "no switch without the feature");
+    assert_eq!(Pins::read(), Ok(Pins::default()), "no switch without the feature");
     let stats = Stats::default();
     stats.wakes.store(3, Ordering::Release);
     stats.steps.store(9, Ordering::Release);
@@ -241,6 +274,10 @@ fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     assert_eq!((split::NAMES[5], split::NAMES[6]), ("tick", "line"));
     t.add(tick, 1_200);
     t.add(line, 30_000);
+    // Summed over the kernel threads: a group thread's counts add in.
+    let other = Stats::default();
+    other.flow[1].store(1, Ordering::Release);
+    let stats = [Arc::new(stats), Arc::new(other)];
     let lines = Pins::report(&stats, Some(&t), 7, true);
     for want in [
         "steps tick 1 1500 1500 1500",
@@ -248,7 +285,7 @@ fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
         "steps all 2 1500 30500 30500",
         "step-buckets 2:1 60:1",
         "wakes 3 steps 9",
-        "flow 5 4 0",
+        "flow 5 5 0",
         "stopped true blocks 0 pauses 0/0/0/0 tape-lost 7",
     ] {
         assert!(lines.iter().any(|l| l == want), "{want} in {lines:?}");
@@ -256,4 +293,261 @@ fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     assert_eq!(lines.last().map(String::as_str), Some("stopped true blocks 0 pauses 0/0/0/0 tape-lost 7"));
     let untimed = Pins::report(&stats, None, 0, false);
     assert!(untimed.iter().all(|l| !l.starts_with("step")), "no step lines when steps were not timed");
+}
+
+fn hello() -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    let h = Hello {
+        project: "shop",
+        version: VERSION,
+        lowest: VERSION,
+        role: Role::Client,
+        member: [0; 16],
+        nonce: [6; 16],
+    };
+    put_hello(&mut f, &h).unwrap();
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+fn sealed(messages: &[u8]) -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    f.extend_from_slice(messages);
+    seal(&mut f, VERSION, &[]).unwrap();
+    f
+}
+
+/// The codes of the next `n` answers the client reads, in 20 s.
+fn answers(c: &mut TcpStream, n: usize) -> Vec<u8> {
+    use std::io::Read;
+    c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let (mut inb, mut out, mut buf) = (Vec::new(), Vec::new(), [0u8; 65536]);
+    while out.len() < n && Instant::now() < end {
+        if let Ok(got) = c.read(&mut buf) {
+            inb.extend_from_slice(&buf[..got]);
+        }
+        while inb.len() >= 12 {
+            let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
+            if inb.len() < 12 + len {
+                break;
+            }
+            let f: Vec<u8> = inb.drain(..12 + len).collect();
+            for m in wire::frame::read(&f, wire::frame::CAP).unwrap().messages() {
+                if m.verb == wire::frame::ANSWER {
+                    out.push(wire::answer::answer(m.flags, m.body, &mut wire::Keys::new()).unwrap().code);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A partition of `orders` whose slot is in group `g`.
+fn part(g: u16) -> String {
+    (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
+}
+
+fn head(ask: u64, kind: AskKind, stream: u64, number: u64, path: &[u8], count: u64) -> AskHead<'_> {
+    AskHead {
+        ask,
+        kind,
+        resource: kernel::resource_id("shop", "orders"),
+        check: None,
+        stream,
+        number,
+        floor: number.min(1),
+        copy: 0,
+        call_id: ask,
+        time_left: 5_000,
+        before: number.saturating_sub(1),
+        stage: 0,
+        path,
+        count,
+    }
+}
+
+/// A write of `[<group g's partition>, r<ask>]`, number 1 of stream
+/// `100 + ask`.
+fn write_message(m: &mut Vec<u8>, ask: u64, g: u16) {
+    let at = begin_ask(m, &head(ask, AskKind::Write, 100 + ask, 1, NO_PATH, 1));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    let (p, r) = (part(g), format!("r{ask}"));
+    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
+    end_message(m, at, 0).unwrap();
+}
+
+/// A call of method `m` on `[<group g's partition>, r]`.
+fn call_message(m: &mut Vec<u8>, ask: u64, g: u16) {
+    let mut path = Vec::new();
+    wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]);
+    let at = begin_ask(m, &head(ask, AskKind::Call, 200 + u64::from(g), 1, &path, 0));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(m, "m", &v);
+    end_message(m, at, 0).unwrap();
+}
+
+/// A shell under `group` on `dir`, `orders` opened and taken until its
+/// kind 10, then call 4 until both groups lead: every item taken.
+fn led(shell: &mut Shell) -> Vec<(u8, Vec<u8>)> {
+    assert_eq!(shell.step(kind::OPEN, &open_input("orders"), Buf::None), Ok(1));
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut taken = Vec::new();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        assert!(Instant::now() < end, "no leader in 20 s");
+        let n = shell.step(kind::TAKE, &varint(4096), Buf::Own(&mut buf)).unwrap();
+        taken.extend(items(&buf[..usize::try_from(n).unwrap()]));
+        let n = shell.step(kind::HEALTH, &varint(4096), Buf::Own(&mut buf)).unwrap();
+        let r = rows(&buf[..usize::try_from(n).unwrap()]);
+        let leads = r.iter().filter(|x| x.0 == 1 && x.1[18] == 1).count();
+        if leads == 2 && taken.iter().any(|i| i.0 == 10) {
+            return taken;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Row 19 (spec/SHELL.md 2.15, as built at HT5, pick 6): the wake is let
+/// go only once every kernel thread has ended. Group 0's thread is held
+/// through the stop by the test's gap, a call waiting on its inbox; let go
+/// 300 ms into the stop, it steps the call, whose kind 2 wakes the main
+/// thread. Red with the release before the server's stop: that wake comes
+/// after it.
+#[test]
+fn the_wake_is_released_after_every_kernel_thread() {
+    let _one = one_shell();
+    let dir = scratch("wake");
+    let host = port();
+    let (wakes, late, released) =
+        (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+    let (w, l, r) = (Arc::clone(&wakes), Arc::clone(&late), Arc::clone(&released));
+    let wake = Box::new(move || {
+        if r.load(Ordering::SeqCst) {
+            l.fetch_add(1, Ordering::SeqCst);
+        }
+        w.fetch_add(1, Ordering::SeqCst);
+    });
+    let gone = Arc::clone(&released);
+    let let_go = Box::new(move || gone.store(true, Ordering::SeqCst));
+    let s = Settings::read(&settings(good(&dir, &host))).unwrap();
+    let mut shell = Shell::start(s, wake, let_go).unwrap();
+    let _ = led(&mut shell);
+    let views = shell.server().views();
+    assert_eq!(views.len(), 3, "the front and a thread a group");
+    let held = Arc::clone(&views[1].stats);
+    held.gap.store(3, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while held.gap.load(Ordering::Acquire) != 4 {
+        assert!(Instant::now() < end, "group 0's thread never held");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut c = TcpStream::connect(&host).unwrap();
+    c.write_all(&hello()).unwrap();
+    let mut m = Vec::new();
+    call_message(&mut m, 1, 0);
+    c.write_all(&sealed(&m)).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    // Takes, so the hook may wake the main thread again.
+    let mut buf = vec![0u8; 4096];
+    for _ in 0..3 {
+        let _ = shell.step(kind::TAKE, &varint(4096), Buf::Own(&mut buf)).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    let before = wakes.load(Ordering::SeqCst);
+    let h = Arc::clone(&held);
+    let go = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        h.gap.store(0, Ordering::Release);
+    });
+    assert!(shell.stop(), "the lock released its own record");
+    go.join().unwrap();
+    assert!(released.load(Ordering::SeqCst), "the wake was let go");
+    assert!(wakes.load(Ordering::SeqCst) > before, "no wake during the stop: the row sees nothing");
+    assert_eq!(late.load(Ordering::SeqCst), 0, "a kernel thread woke the main thread after the wake's release");
+    drop(c);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Rows 10 and 12 through the addon's line: a write in each group in a
+/// first life; in the second, `orders`' open is told in one kind 10 that
+/// counts both groups' rows, with no kind 2 before it; then, listening,
+/// two writes more, one a group, whose notices taken through a buffer of
+/// 64 bytes come once each, both groups'.
+#[test]
+fn the_addon_s_line_tells_an_open_once_and_a_take_loses_nothing() {
+    let _one = one_shell();
+    let dir = scratch("rows");
+    let host = port();
+    let s = Settings::read(&settings(good(&dir, &host))).unwrap();
+    let mut shell = Shell::start(s.clone(), Box::new(|| {}), no_let_go()).unwrap();
+    let _ = led(&mut shell);
+    let mut c = TcpStream::connect(&host).unwrap();
+    c.write_all(&hello()).unwrap();
+    let mut m = Vec::new();
+    write_message(&mut m, 1, 0);
+    write_message(&mut m, 2, 1);
+    c.write_all(&sealed(&m)).unwrap();
+    assert_eq!(answers(&mut c, 2), [0, 0], "both writes done");
+    // Both rows are in once call 6's count, form 4, says 2: the count of
+    // both groups' rows as of the last take.
+    let end = Instant::now() + Duration::from_secs(20);
+    let count = |shell: &mut Shell| {
+        let mut read = [0u8; 64];
+        let mut q = varint(1);
+        q.extend(varint(64));
+        q.push(4);
+        let n = shell.step(kind::READ, &q, Buf::Own(&mut read)).unwrap();
+        wire::Reader::new(&read[..usize::try_from(n).unwrap()]).varint().unwrap()
+    };
+    // The count is as of the last take.
+    let mut buf = vec![0u8; 4096];
+    while count(&mut shell) < 2 {
+        assert!(Instant::now() < end, "the two rows never counted");
+        let _ = shell.step(kind::TAKE, &varint(4096), Buf::Own(&mut buf)).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(c);
+    assert!(shell.stop());
+    let mut shell = Shell::start(s, Box::new(|| {}), no_let_go()).unwrap();
+    let taken = led(&mut shell);
+    let tens: Vec<usize> = taken.iter().enumerate().filter(|(_, i)| i.0 == 10).map(|(n, _)| n).collect();
+    assert_eq!(tens.len(), 1, "one kind 10 for the open: {taken:?}");
+    assert!(taken[..tens[0]].iter().all(|i| i.0 != 2), "a kind 2 before the kind 10");
+    let body = &taken[tens[0]].1;
+    assert_eq!(body.last(), Some(&2), "the kind 10 counts both groups' rows: {body:?}");
+    // Row 12: whole rows listened to, then a write a group.
+    let mut input = Vec::new();
+    put_body(&mut input, &Event::Listen { resource: 1, on: true, fields: &[0] });
+    assert_eq!(shell.step(kind::LISTEN, &input, Buf::None), Ok(0));
+    let mut c = TcpStream::connect(&host).unwrap();
+    c.write_all(&hello()).unwrap();
+    let mut m = Vec::new();
+    write_message(&mut m, 3, 0);
+    write_message(&mut m, 4, 1);
+    c.write_all(&sealed(&m)).unwrap();
+    assert_eq!(answers(&mut c, 2), [0, 0], "both writes done");
+    // Each group's notices (kind 7, or kind 8 for rows to read again),
+    // by the group their body names after the resource id.
+    let mut told = Vec::new();
+    let mut small = [0u8; 64];
+    while count(&mut shell) < 4 || told.len() < 2 {
+        assert!(Instant::now() < end + Duration::from_secs(20), "the notices never came: {told:?}");
+        let n = shell.step(kind::TAKE, &varint(64), Buf::Own(&mut small)).unwrap();
+        for i in items(&small[..usize::try_from(n).unwrap()]) {
+            if matches!(i.0, 7 | 8) {
+                told.push(u16::from_le_bytes([i.1[16], i.1[17]]));
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    told.sort_unstable();
+    assert_eq!(told, [0, 1], "one item of notices a group, none lost or twice");
+    drop(c);
+    assert!(shell.stop());
+    let _ = fs::remove_dir_all(&dir);
 }

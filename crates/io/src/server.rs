@@ -790,6 +790,13 @@ impl Server {
         &self.stats
     }
 
+    /// Whether its groups run a kernel thread each (`group`): its line
+    /// calls go through the hub ([`Server::line`]).
+    #[must_use]
+    pub fn grouped(&self) -> bool {
+        self.hub.is_some()
+    }
+
     /// The life's lapses under `group`, for a test's switch.
     #[must_use]
     pub fn lapses(&self) -> &Arc<Lapses> {
