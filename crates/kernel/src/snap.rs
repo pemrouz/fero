@@ -71,6 +71,7 @@ use crate::apply::{parts, version};
 use crate::chunks::Chunks;
 use crate::group::Group;
 use crate::index::Id;
+use crate::input::Entry;
 use crate::place::KeyWords;
 use crate::streams::{Kept, Side};
 
@@ -374,6 +375,10 @@ const BATCH: u32 = 32;
 #[derive(Debug)]
 pub struct Cut {
     index: u64,
+    /// The last entry the group applied that the cut has seen: the
+    /// applied index at the open, then each entry [`Cut::keep`] was
+    /// handed. A piece checks the group has applied no other.
+    seen: u64,
     /// The places given at the open: a place past them is not the cut's.
     to: u32,
     tables: Tables,
@@ -415,6 +420,7 @@ impl Cut {
     pub fn open(g: &Group) -> Cut {
         let to = g.share.given();
         Cut {
+            seen: g.applied,
             // `raft-snapshot.1`: the cut stands at the index its rows are
             // of, the applied one. Off, it names the next entry, which no
             // row of it holds.
@@ -509,7 +515,18 @@ impl Cut {
     /// One piece: in the first pass, `size.places` places walked and their
     /// rows sorted into a run; in the second, rows added to `out` in
     /// order, at most `size`'s. True once every row has been handed out.
+    ///
+    /// # Panics
+    /// If the group has applied an entry the cut was not handed
+    /// ([`Cut::keep`]): Node's fault, which would make the cut wrong
+    /// with no sign.
     pub fn piece(&mut self, g: &Group, c: &Chunks, size: Size, out: &mut Piece) -> bool {
+        assert!(
+            g.applied == self.seen,
+            "kernel: the group applied entry {} and its cut was handed entries only to {}: each entry goes to `Cut::keep` before it applies",
+            g.applied,
+            self.seen
+        );
         if !self.merging {
             self.walk(g, c, size.places.max(1));
             if self.walked == self.to {
@@ -690,19 +707,34 @@ impl Cut {
         key_of(&run.keys, &self.found[ix(run.at)])
     }
 
-    /// The entry `data`, which the group applies next: each place it
-    /// changes that the cut has not handed out or passed is saved first,
-    /// as it stands at the cut's index. `mark` is the mark of an earlier
-    /// strict read of `data`, if any; gives the mark of this one. An
-    /// entry that does not read changes no row, and is passed by.
+    /// The entry `e`, which the group applies next: each place it changes
+    /// that the cut has not handed out or passed is saved first, as it
+    /// stands at the cut's index. `mark` is the mark of an earlier strict
+    /// read of its bytes, if any; gives the mark of this one. An entry
+    /// that does not read changes no row, and is passed by. Node hands the
+    /// cut every entry, empty ones too, so a piece can check it missed
+    /// none.
+    ///
+    /// # Panics
+    /// If `e` is not the entry after the last one the cut saw: Node's
+    /// fault.
     pub fn keep(
         &mut self,
         g: &Group,
         c: &Chunks,
-        data: &[u8],
+        e: Entry<'_>,
         mark: Option<Checked>,
         keys: &mut Keys,
     ) -> Option<Checked> {
+        assert!(
+            e.index == self.seen + 1 && g.applied == self.seen,
+            "kernel: a cut that saw entries to {} is handed entry {}, the group having applied {}: each entry goes to `Cut::keep` once, in order, before it applies",
+            self.seen,
+            e.index,
+            g.applied
+        );
+        self.seen = e.index;
+        let data = e.data;
         if data.is_empty() || self.done() {
             return mark;
         }

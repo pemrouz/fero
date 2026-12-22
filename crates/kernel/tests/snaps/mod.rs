@@ -251,7 +251,7 @@ impl Copy {
     pub fn apply_entry(&mut self, e: &(u64, u64, Vec<u8>), cut: Option<&mut Cut>) {
         let entry = Entry { index: e.0, term: e.1, data: &e.2 };
         let mark = match cut {
-            Some(cut) => cut.keep(&self.g, &self.c, &e.2, None, &mut self.keys),
+            Some(cut) => cut.keep(&self.g, &self.c, entry, None, &mut self.keys),
             None => None,
         };
         match mark {

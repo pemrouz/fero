@@ -39,6 +39,7 @@ pub const ROWS: &[(&str, Case)] = &[
     ("a_place_made_after_the_cut_is_not_in_it", a_place_made_after_the_cut_is_not_in_it),
     ("a_piece_holds_at_most_its_rows", a_piece_holds_at_most_its_rows),
     ("a_piece_of_no_bytes_still_takes_a_row", a_piece_of_no_bytes_still_takes_a_row),
+    ("a_cut_that_missed_an_entry_panics", a_cut_that_missed_an_entry_panics),
     ("a_piece_ends_at_the_row_that_reaches_its_bytes", a_piece_ends_at_the_row_that_reaches_its_bytes),
     ("a_cut_takes_about_a_step_a_walk_and_a_step_a_piece", a_cut_takes_about_a_step_a_walk_and_a_step_a_piece),
     ("a_load_then_a_cut_gives_the_same_bytes", a_load_then_a_cut_gives_the_same_bytes),
@@ -463,6 +464,33 @@ fn a_piece_of_no_bytes_still_takes_a_row() -> Said {
         }
     }
     Err("a cut in pieces of no bytes never ends".into())
+}
+
+/// Node hands the cut every entry before the group applies it. A piece
+/// after an entry the cut was not handed panics, and so does a keep of
+/// the entry after one it missed: the cut would be wrong with no sign.
+/// Found at G2's review: neither did.
+fn a_cut_that_missed_an_entry_panics() -> Said {
+    let (l, _) = both(35, 40);
+    let mid = l.last() / 2;
+    let e = |i: u64| l.log.iter().find(|e| e.0 == i).cloned().expect("the entry");
+    let mut x = follower(&OPTS, &l.log, mid);
+    let mut cut = Cut::open(&x.g);
+    x.apply_entry(&e(mid + 1), None);
+    panics(
+        || {
+            cut.piece(&x.g, &x.c, PIECE, &mut Piece::new());
+        },
+        "a piece after an entry the cut missed",
+    )?;
+    let mut x = follower(&OPTS, &l.log, mid);
+    let mut cut = Cut::open(&x.g);
+    x.apply_entry(&e(mid + 1), None);
+    panics(|| x.apply_entry(&e(mid + 2), Some(&mut cut)), "a keep after an entry the cut missed")?;
+    // Handed each entry, it reads on.
+    let mut x = follower(&OPTS, &l.log, mid);
+    let (cut, rows) = cut_while_applying(&mut x, &l.log, mid + 1, PIECE)?;
+    check(cut.index() == mid && !rows.is_empty(), "a cut handed each entry")
 }
 
 fn a_place_made_after_the_cut_is_not_in_it() -> Said {
