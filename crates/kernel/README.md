@@ -1152,14 +1152,17 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   healthy again at the next take. `Told`, one a kernel thread, is the
   verdict as the front last told it, and each record is one field read
   of it: hand the groups away (`hands_away`, which Node gives each
-  `Heal`), stand for none (`stands`), say so in each `APPENDED`
-  (`unhealthy`) and answer a call `busy` (`busy`). `tests/watch.rs`
-  runs its rows (`tests/watches/`, a small world of three servers on a
-  plain Raft stand-in among them, over drawn seeds, and the model's gap
-  scripted), `tests/watch_plants.rs` switches each of its four marked
-  ids off in turn, `tests/watch_room.rs` holds its code and the
-  hand-away to no heap word and, with `tally`, warm heals' room, and
-  `tests/watch_speed.rs` is its timed reading, ignored in the suite.
+  `Heal`) and keep them awake until then (`keeps_awake`, which Node
+  gives as quiet's busy fact), stand for none (`stands`), say so in
+  each `APPENDED` (`unhealthy`) and answer a call `busy` (`busy`).
+  `Watch` also counts the verdict's changes (`flips`), for health.
+  `tests/watch.rs` runs its rows (`tests/watches/`, a small world of
+  three servers on a plain Raft stand-in among them, over drawn seeds,
+  and the model's gap scripted), `tests/watch_plants.rs` switches each
+  of its four marked ids off in turn, `tests/watch_room.rs` holds its
+  code and the hand-away to no heap word and, with `tally`, warm heals'
+  room, and `tests/watch_speed.rs` is its timed reading, ignored in the
+  suite.
 
 ## Rules the crate keeps
 
