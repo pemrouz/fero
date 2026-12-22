@@ -191,6 +191,9 @@ test('a picture: held rows it lacks are removed, rows whose version differs are 
   assert.deepEqual(h.value[K], { n: 9 })
   const last = k.got.at(-1)!.c
   assert.deepEqual(last.diff.map((e: Any) => [e.type, e.key]).sort(), [['remove', M], ['update', K]].sort())
+  // A picture's remove names no version (0 to data, no record's): its entry has none.
+  const byKey = new Map(last.diff.map((e: Any) => [e.key, e.version]))
+  assert.deepEqual([byKey.has(M), byKey.get(M), byKey.get(K)], [true, undefined, versionText(0, 9)], 'the remove\'s entry has no version; the put\'s is the picture row\'s')
   assert.equal(last.time, undefined, 'a picture has no time')
   assert.equal(k.got.length, 2, 'one change')
 })
@@ -1739,7 +1742,8 @@ test('a partition\'s picture: one holding another row closes the link and puts n
   // A partition whose own SUB stopped keeps its row; taken again, its fresh picture lacks it.
   const t = await start()
   t.s.put({ [K]: { n: 1 } })
-  const p = t.f.data[K].connect()
+  const pk = keeper()
+  const p = t.f.data[K].connect(pk.fn)
   await p.ready
   const qs = subOf(t.s, PARTITION, K)
   t.s.end(qs.link, { sub: qs.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
@@ -1749,6 +1753,10 @@ test('a partition\'s picture: one holding another row closes the link and puts n
   t.f.data[K].connect()
   await settle()
   assert.equal(p.value, undefined, 'removed')
+  // The picture's remove names no version: the entry has none, and so has c.version.
+  const rc = pk.got.at(-1)!.c
+  assert.deepEqual(rc.diff.map((e: Any) => [e.type, e.key, e.version]), [['remove', K, undefined]])
+  assert.equal(rc.version, undefined)
   assert.deepEqual(t.s.client.reads.held('orders'), [])
 })
 
