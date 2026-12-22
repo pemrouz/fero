@@ -20,12 +20,13 @@ pub(crate) mod ping;
 pub(crate) mod verbs;
 
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use raft::{Error, RawNode, StateType};
 use rule::rule;
-use wire::num::{ix, len64};
+use wire::num::{ix, ix64, len64};
 use wire::tape::Group;
 
 use self::log::Log;
@@ -117,6 +118,14 @@ impl Default for Dials {
         }
     }
 }
+
+/// How many turns a Raft tick has under `Threads::Group`: with the shell's
+/// dials one each 5 ms, as often as it ticks.
+const TURNS: u32 = 10;
+
+/// How many copies a turn holds before the next one takes any
+/// (spec/SHARED.md pick 26).
+const TURN_FILL: u64 = 32;
 
 /// An election timeout, in Raft ticks; a heartbeat is one.
 const ELECTION_TICK: u64 = 10;
@@ -440,6 +449,12 @@ pub(crate) struct Drive {
     copies: BTreeMap<Key, Copy>,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
+    /// Which copies take their Raft tick in each of its turns, in key
+    /// order: one turn under `Threads::One`, [`TURNS`] under
+    /// `Threads::Group` (spec/SHARED.md pick 26).
+    turns: Vec<Vec<Key>>,
+    /// How many turns have passed since `ticked`.
+    passed: u64,
     /// The next row's chain number.
     next: u64,
     /// The durable mark: the last chain number a flush covers.
@@ -567,7 +582,7 @@ impl Drive {
     ///
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
-    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16]) -> Drive {
+    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16], grouped: bool) -> Drive {
         assert!(peers.iter().all(|&p| p != 0), "kernel: under Inside a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
@@ -579,6 +594,8 @@ impl Drive {
             seed,
             copies: BTreeMap::new(),
             ticked: None,
+            turns: vec![Vec::new(); ix(if grouped { TURNS } else { 1 })],
+            passed: 0,
             next: dials.first_chain,
             durable: dials.first_chain.saturating_sub(1),
             needs: 0,
@@ -779,6 +796,15 @@ impl Drive {
         };
         self.stirred.push(key);
         self.copies.insert(key, copy);
+        // The first turn with room; with none, the one that holds the
+        // fewest, the lowest at a tie.
+        let turn = self.turns.iter().position(|t| len64(t) < TURN_FILL).or_else(|| {
+            let fewest = (0..).zip(&self.turns).min_by_key(|&(n, t)| (t.len(), n));
+            fewest.map(|(n, _)| n)
+        });
+        let turn = &mut self.turns[turn.expect("kernel: a Raft tick has a turn or more")];
+        let at = turn.binary_search(&key).unwrap_or_else(|at| at);
+        turn.insert(at, key);
     }
 
     /// One piece of a restore's rows (tape kind 6): every row from chain
@@ -871,6 +897,9 @@ impl Drive {
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
         self.copies.retain(|k, _| k.0 != resource);
+        for t in &mut self.turns {
+            t.retain(|k| k.0 != resource);
+        }
         for r in self.restoring.iter_mut().filter(|r| r.resource == Some(resource)) {
             r.resource = None;
         }
@@ -880,9 +909,15 @@ impl Drive {
     }
 
     /// A tick at steady time `now` (milliseconds): each copy takes one Raft
-    /// tick for each whole `tick_ms` since the last, at most an election
-    /// timeout's worth; the life's first `Tick` gives none. Then each
-    /// copy's floor, as at every tick after the first.
+    /// tick for each time its turn came round since the last, once each
+    /// whole `tick_ms`, at most an election timeout's worth; the life's
+    /// first `Tick` gives none. Then the floor of each copy stirred, as at
+    /// every tick after the first.
+    ///
+    /// The first turn falls at each whole `tick_ms`, the others evenly
+    /// between, so a thread's many copies do not all take their Raft tick
+    /// in one step, which every other input would wait for (spec/SHARED.md
+    /// picks 26 and 27).
     pub(crate) fn tick(&mut self, now: u64) {
         let Some(last) = self.ticked else {
             self.ticked = Some(now);
@@ -890,12 +925,25 @@ impl Drive {
         };
         let len = self.dials.tick_ms.max(1);
         let n = now.saturating_sub(last) / len;
-        if n > 0 {
-            self.ticked = Some(if n > ELECTION_TICK { now } else { last + n * len });
-            let keys: Vec<Key> = self.copies.keys().copied().collect();
-            for key in keys {
+        let turns = len64(&self.turns);
+        // Turns since `last`: turn t falls at each one that leaves t over
+        // the count of turns; `before` of them passed at ticks before.
+        let (before, by) = (self.passed, now.saturating_sub(last) * turns / len);
+        if n > ELECTION_TICK {
+            (self.ticked, self.passed) = (Some(now), 0);
+        } else {
+            (self.ticked, self.passed) = (Some(last + n * len), by - n * turns);
+        }
+        for t in 0..turns {
+            let round = |upto: u64| (upto + turns - t) / turns;
+            let due = if n > ELECTION_TICK { ELECTION_TICK } else { (round(by) - round(before)).min(ELECTION_TICK) };
+            if due == 0 {
+                continue;
+            }
+            let keys = core::mem::take(&mut self.turns[ix64(t)]);
+            for &key in &keys {
                 if let Some(c) = self.copies.get_mut(&key) {
-                    for _ in 0..n.min(ELECTION_TICK) {
+                    for _ in 0..due {
                         // Raft clears a voter's recent activity only
                         // inside a tick, so a look before each one misses
                         // no answer.
@@ -906,6 +954,7 @@ impl Drive {
                 }
                 self.drain(key);
             }
+            self.turns[ix64(t)] = keys;
         }
         // The floor at every tick, whether or not a Raft tick went by.
         self.floors();
@@ -1059,6 +1108,11 @@ impl Drive {
             applied: c.applied,
             told: c.known,
         })
+    }
+
+    /// How many Raft ticks a copy took since it opened.
+    pub(crate) fn ticks(&self, key: Key) -> Option<u64> {
+        self.copies.get(&key).map(|c| c.ticks)
     }
 
     /// Every copy as [`Drive::view`] gives it, in key order: a view for

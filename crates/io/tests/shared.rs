@@ -315,6 +315,31 @@ fn lives_on_shared_threads_replay_the_same() {
     assert!(pieces as u64 >= bytes / SHARED_PIECE, "{pieces} pieces for {bytes} bytes");
 }
 
+/// S11: a server of 40 resources on two threads, more copies on each than
+/// one turn of its Raft ticks holds: all of them lead, three are written
+/// and closed ones leave their turns, and each thread's tape replays `same`.
+#[test]
+fn forty_resources_on_two_threads_replay_the_same() {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let hosts = ports(1);
+    let mut room = Room::new(1 << 20);
+    let s = start(&dir, &hosts, Threads::Shared(2), &halts);
+    let names: Vec<String> = (0..40).map(|i| format!("r{i}")).collect();
+    let numbers: Vec<u64> = names.iter().map(|n| open(&s, n)).collect();
+    writes(&s, &mut room, &hosts, &["r0", "r20", "r39"], 200, 0x500);
+    for &n in &numbers[5..15] {
+        close(&s, n);
+    }
+    for name in &names[10..15] {
+        let _ = open(&s, name);
+    }
+    writes(&s, &mut room, &hosts, &["r0", "r12", "r39"], 200, 0x600);
+    assert_eq!(s.views().len(), 3, "a front and two threads");
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+    assert_same(dir.path(), false);
+}
+
 /// R5: three `bare` processes of one cluster, on 2, 3 and 4 shared
 /// threads, each with the same three resources, two of them written by a
 /// `load` each: the leader of the first one's group 0 is killed with

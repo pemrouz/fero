@@ -655,7 +655,13 @@ impl Node {
         let mut links = Links::default();
         let Consensus::Inside(dials) = o.consensus;
         links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
-        let drive = Some(Drive::new(dials, cluster.iter().map(|s| s.peer).collect(), me, o.seed));
+        let drive = Some(Drive::new(
+            dials,
+            cluster.iter().map(|s| s.peer).collect(),
+            me,
+            o.seed,
+            matches!(o.threads, Threads::Group { .. }),
+        ));
         Node {
             project: String::from(o.project),
             member: o.member,
@@ -1486,6 +1492,13 @@ impl Node {
     pub fn copy(&self, resource: u64, group: u16) -> Option<crate::consensus::CopyView> {
         let id = self.resources.get(&resource)?.id;
         self.drive.as_ref().expect(IN).view((id, group))
+    }
+
+    /// How many Raft ticks the copy of a group took since its resource
+    /// opened, by the resource's number. A view, for tests.
+    #[must_use]
+    pub fn raft_ticks(&self, resource: u64, group: u16) -> Option<u64> {
+        self.drive.as_ref().expect(IN).ticks((self.resources.get(&resource)?.id, group))
     }
 
     /// Every copy up, by its group's resource id and number, in that
