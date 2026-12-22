@@ -29,7 +29,7 @@
 //! The properties are read from the world's own truth: the verdict each
 //! thread was handed (`truth`), the main thread's real waits and takes,
 //! the logs; never from what a `Told` says. P0, the judge follows its
-//! plain model; P1, at the calm part's end no stalled server leads a group
+//! plain model and counts each change it gave (`Watch::flips`); P1, at the calm part's end no stalled server leads a group
 //! with a healthy follower that holds every entry; P2, no copy stands, by
 //! its own timer or a `TIMEOUT-NOW`, while its thread is told stalled; P3,
 //! no transfer goes to a follower whose last answer was sent while its
@@ -219,6 +219,8 @@ pub struct Server {
     pub watch: Watch,
     /// The judge's plain model: the verdict it must have given.
     model: bool,
+    /// The verdict changes this life's judge gave, which it must count.
+    changes: u64,
     pub threads: Vec<Thread>,
     pub main: Main,
     built: Built,
@@ -292,6 +294,7 @@ impl World {
                 back: 0,
                 watch: Watch::new(WAIT),
                 model: false,
+                changes: 0,
                 threads: (0..THREADS).map(|_| Thread::new()).collect(),
                 main: Main { until: 0, since: None, idle: NOW },
                 built: w.build(),
@@ -425,10 +428,15 @@ impl World {
         if model != stalled {
             self.broke(P0, format!("server {s}'s judge says stalled {stalled}, its model {model}"));
         }
+        let (flips, changes) = (self.servers[s].watch.flips(), self.servers[s].changes);
+        if flips != changes {
+            self.broke(P0, format!("server {s}'s judge counts {flips} changes, and gave {changes}"));
+        }
     }
 
     /// A verdict change at server `s`'s front: a hand-off to each thread.
     fn verdict(&mut self, s: usize, v: Verdict) {
+        self.servers[s].changes += 1;
         if v == Verdict::Stalled {
             self.reach.stalls += 1;
             if self.short {
@@ -958,6 +966,7 @@ impl World {
         sv.back = back;
         sv.watch = Watch::new(WAIT);
         sv.model = false;
+        sv.changes = 0;
         for t in &mut sv.threads {
             let lag = t.lag;
             *t = Thread::new();

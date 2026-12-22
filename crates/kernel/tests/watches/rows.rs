@@ -26,6 +26,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_idle_main_thread_is_never_stalled", an_idle_main_thread_is_never_stalled),
     ("a_stall_is_given_once", a_stall_is_given_once),
     ("a_pause_shorter_than_w_never_stalls", a_pause_shorter_than_w_never_stalls),
+    ("the_judge_counts_its_verdicts_changes", the_judge_counts_its_verdicts_changes),
     ("a_thread_told_nothing_is_healthy", a_thread_told_nothing_is_healthy),
     ("a_thread_told_stalled_stands_for_nothing", a_thread_told_stalled_stands_for_nothing),
     ("a_thread_told_stalled_says_so_in_its_answers", a_thread_told_stalled_says_so_in_its_answers),
@@ -88,7 +89,7 @@ pub const ROWS: &[(&str, Row)] = &[
 fn a_new_watch_is_healthy_and_waits_on_nothing() -> Result<(), String> {
     let mut w = Watch::new(WAIT);
     same("the wait", w.wait_ms(), WAIT)?;
-    same("the start", (w.stalled(), w.took(), w.due()), (false, None, NEVER))?;
+    same("the start", (w.stalled(), w.took(), w.due(), w.flips()), (false, None, NEVER, 0))?;
     for now in [0, T, T + 100 * WAIT, NEVER - 1] {
         same("a tick", w.tick(now), None)?;
     }
@@ -207,6 +208,40 @@ fn a_pause_shorter_than_w_never_stalls() -> Result<(), String> {
         same("a tick after the take", w.tick(now), None)?;
     }
     hold(!w.stalled(), "never stalled")
+}
+
+/// The judge counts the verdict's changes, either way, for health (HEAL
+/// 2.8, "Health"): none while it waits or ticks with no change, one at a
+/// stall, one at the take that ends it. A main thread that takes every
+/// 2,010 ms, with work always waiting (a take that leaves something
+/// behind gives a wait at once), the front ticking every 5 ms, flips the
+/// verdict 58 times in a minute.
+fn the_judge_counts_its_verdicts_changes() -> Result<(), String> {
+    let mut w = Watch::new(WAIT);
+    same("a new judge", w.flips(), 0)?;
+    w.woke(T);
+    w.tick(T + WAIT - 1);
+    same("before W", w.flips(), 0)?;
+    w.tick(T + WAIT);
+    w.tick(T + WAIT + 5);
+    w.woke(T + WAIT + 6);
+    same("stalled", w.flips(), 1)?;
+    w.called(TAKE, T + WAIT + 10);
+    w.called(TAKE, T + WAIT + 20);
+    same("healthy again", w.flips(), 2)?;
+    let mut w = Watch::new(WAIT);
+    let (mut now, mut next) = (0, 2_010);
+    w.woke(0);
+    while now < 60_000 {
+        now += 5;
+        w.tick(now);
+        if now >= next {
+            w.called(TAKE, now);
+            w.woke(now);
+            next = now + 2_010;
+        }
+    }
+    same("a minute of takes every 2,010 ms", w.flips(), 58)
 }
 
 // A thread's verdict.

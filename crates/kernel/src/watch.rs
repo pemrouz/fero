@@ -71,13 +71,15 @@ pub struct Watch {
     due: u64,
     /// When the main thread last took; [`NEVER`] before its first take.
     took: u64,
+    /// How many times the verdict changed, either way.
+    flips: u64,
 }
 
 impl Watch {
     /// A judge that waits `wait_ms`, W, healthy and waiting on nothing.
     #[must_use]
     pub fn new(wait_ms: u64) -> Watch {
-        Watch { wait_ms, due: NEVER, took: NEVER }
+        Watch { wait_ms, due: NEVER, took: NEVER, flips: 0 }
     }
 
     /// A line call's record (kind 24): its number `call` (SHAPES 10.1) at
@@ -92,6 +94,7 @@ impl Watch {
         self.took = now;
         self.due = NEVER;
         if stalled {
+            self.flips += 1;
             return Some(Verdict::Healthy);
         }
         None
@@ -115,6 +118,7 @@ impl Watch {
             return None;
         }
         self.due = STALLED;
+        self.flips += 1;
         Some(Verdict::Stalled)
     }
 
@@ -140,6 +144,15 @@ impl Watch {
         } else {
             self.due
         }
+    }
+
+    /// How many times the verdict changed, either way, each a form 20 to
+    /// every kernel thread (HEAL 2.8, "Health"): a main thread that takes
+    /// just past W with work always waiting flips it at every turn. For
+    /// health later; its name there is the owner's.
+    #[must_use]
+    pub fn flips(&self) -> u64 {
+        self.flips
     }
 
     /// W, in milliseconds.

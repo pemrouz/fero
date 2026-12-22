@@ -44,14 +44,21 @@
 //! The faster form tried for the judge, and kept: the verdict held in
 //! `due` (`u64::MAX - 1` while stalled, a time no tick reaches) and the
 //! last take `u64::MAX` before the first, in place of a `bool` and an
-//! `Option` (`Plain` below, the first form): 24 bytes in place of 40, and
-//! a take that reads one field and writes two. Read in pairs, the order
-//! changed every round (since the step's review: before, the kept form
-//! always ran first and warming stopped after 3 runs), the take took 1.2
-//! ns, 3.0 times a list's index, against 1.5, 3.75 times; the tick 0.5
-//! against 0.6; another call, the wait and the round the same within the
-//! swing (0.5 to 0.7 ns, 1.2 to 1.3 ns for the round). It still wins on
-//! the take and loses nowhere, so it is kept.
+//! `Option` (`Plain` below, the first form): 32 bytes in place of 48,
+//! each with its count of changes since the step's review (24 and 40
+//! before), and a take that reads one field and writes two. Read in
+//! pairs, the order changed every round (since the step's review: before,
+//! the kept form always ran first and warming stopped after 3 runs), the
+//! take took 1.1 to 1.2 ns, 2.75 to 3.0 times a list's index, against 1.4
+//! to 1.5, 3.5 to 3.75 times; the tick 0.5 against 0.5 to 0.6; another
+//! call and the wait the same (0.5 to 0.7 ns); but the round 1.2 to 1.4
+//! ns against 1.1 to 1.2. The round's loss is the kept form's guard at the
+//! clock's far end in `Watch::woke` (a wait's end held below the stalled
+//! mark), which the first form does not need: with the guard taken out,
+//! tried and not kept, the round is the same as the first form's; with
+//! the guard as a wrapping add and a compare it still loses. The take is
+//! the line call every turn of a busy main thread makes, and the tick
+//! comes every 5 ms, so the kept form stays.
 //!
 //! A thread's check is 0.3 ns, 0.75 times a list's index, for each of the
 //! five reads (since the step's review: the first reading timed a 4-way
@@ -105,18 +112,19 @@ const OPTS: Opts =
     Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
 
 /// The first form, read beside the kept one: the verdict in a `bool` and
-/// the last take in an `Option`.
+/// the last take in an `Option`, with the kept form's count of changes.
 #[derive(Clone, Copy)]
 struct Plain {
     wait_ms: u64,
     due: u64,
     took: Option<u64>,
     stalled: bool,
+    flips: u64,
 }
 
 impl Plain {
     fn new(wait_ms: u64) -> Plain {
-        Plain { wait_ms, due: NEVER, took: None, stalled: false }
+        Plain { wait_ms, due: NEVER, took: None, stalled: false, flips: 0 }
     }
 
     #[inline]
@@ -128,6 +136,7 @@ impl Plain {
         self.due = NEVER;
         if self.stalled {
             self.stalled = false;
+            self.flips += 1;
             return Some(Verdict::Healthy);
         }
         None
@@ -147,6 +156,7 @@ impl Plain {
         }
         self.due = NEVER;
         self.stalled = true;
+        self.flips += 1;
         Some(Verdict::Stalled)
     }
 }
