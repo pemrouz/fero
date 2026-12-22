@@ -1062,24 +1062,34 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   turn, `tests/home_room.rs` holds its lookups to no heap word and, with
   `tally`, a warm table's room and a small table's, and
   `tests/home_speed.rs` is its timed reading, ignored in the suite.
-- `heal.rs` (step G5's later part and G8's kernel half; HEAL 2.4 and
-  2.5): growth and healing, the step a group's leader takes. A `Heal`
-  for each group this copy leads reads the group's config, its own
-  records, the home table, the table of machines, the code hashes each
-  machine said it can run and when a directory last listed it (`Codes`)
-  and the time, and gives at most one change (a placement entry, an add
-  as learner, a promotion, a voter made a learner again, a removal, a
-  first placement or an update for the home group, or a dial), none for
-  the group's log while one is in flight; at rest a tick gives nothing at
-  once, and `Heal::at_rest` says so before Node builds the facts.
-  `tests/heal.rs` runs its rows (`tests/heals/`, a plain model of the
-  page's order among them, and apart from it the page's safety
-  properties on drawn runs of inputs, `heals/props.rs`),
-  `tests/heal_plants.rs` switches each of its 27 marked ids off in turn,
+- `heal.rs` (step G5's later part, G8's and G9's kernel halves; HEAL
+  2.4, 2.5 and 2.6): growth and healing, the step a group's leader
+  takes, and the hand-back. A `Heal` for each group this copy leads
+  reads the group's config, its own records, the home table, the table
+  of machines, the code hashes each machine said it can run and when a
+  directory last listed it (`Codes`) and the time, and gives at most one
+  change (a placement entry, an add as learner, a promotion, a voter
+  made a learner again, a removal, a first placement or an update for
+  the home group, or a dial), none for the group's log while one is in
+  flight; then, with nothing else to do, a transfer of the leadership,
+  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), and
+  a lead hint's record for the home group; at rest a tick gives nothing
+  at once, and `Heal::at_rest` says so before Node builds the facts.
+  `Pull`, one a copy of a group, is the preferred member's ask: it
+  settles, asks the front for a place, sends `TRANSFER` once granted,
+  gives the place back once won, at its time or once it no longer
+  wants, and checks each `TIMEOUT-NOW`'s bit (`Pull::takes`). `Cap`, on
+  the front thread, counts the places held, at most the cap, and grants
+  the busiest waiting ask first. `tests/heal.rs` runs its rows
+  (`tests/heals/`: a plain model of the page's order among them, and
+  apart from it the page's safety properties on drawn runs of inputs,
+  `heals/props.rs`; the hand-back's in `heals/backs.rs`, and a member's
+  threads and front on drawn runs in `heals/pulls.rs`),
+  `tests/heal_plants.rs` switches each of its 35 marked ids off in turn,
   each named row red by a failed check, a panic counted apart,
-  `tests/heal_room.rs` holds the step to no heap word and, with `tally`,
-  a warm heal's room, and `tests/heal_speed.rs` is its timed reading,
-  ignored in the suite.
+  `tests/heal_room.rs` holds the step, `Pull` and the cap's lookups to
+  no heap word and, with `tally`, a warm heal's room and a warm cap's,
+  and `tests/heal_speed.rs` is its timed reading, ignored in the suite.
 - `quiet.rs` (step G11's kernel half; HEAL 2.9): each copy's quiet state
   (`Quiet`), fed what its Raft says as plain numbers (`Facts`) and each
   voter's ping time, giving its effects in `Fx` (the `QUIET`s to send,
