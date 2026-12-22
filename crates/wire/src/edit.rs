@@ -102,7 +102,7 @@
 use alloc::vec::Vec;
 
 use crate::change::Steps;
-use crate::num::{ix, len32, len64, put_int, put_varint, Reader};
+use crate::num::{ix, ix64, len32, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
 use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
@@ -544,14 +544,18 @@ const NO_SET: u32 = u32::MAX;
 /// makes no heap call once it has grown (the kernel's CP1).
 #[derive(Debug, Default)]
 pub struct EachRoom {
-    /// The run's names, one after another.
-    names: Vec<u8>,
+    /// The run's names and values, one after another, each copied once.
+    bytes: Vec<u8>,
     /// Each set of the run, sorted by its name and then by its place in
     /// the run; the first of each name holds what the run does to it.
     sets: Vec<OneSet>,
-    /// Each field the run adds: the set that adds it, and the set that
-    /// names it first.
+    /// Each field the run adds: the set that adds it, by its place in the
+    /// run, and the place of the first set of its name in `sets`.
     fresh: Vec<(u32, u32)>,
+    /// Each field of the row the run changes: where its value sits in the
+    /// row, its length, and the place in `sets` of the last set of its
+    /// name that changes it.
+    swaps: Vec<(u32, u32, u32)>,
 }
 
 impl EachRoom {
@@ -560,40 +564,50 @@ impl EachRoom {
     pub fn room(&self) -> u64 {
         let size = |n: u64, each: u64| n.saturating_mul(each);
         let cap = |c| u64::try_from(c).unwrap_or(u64::MAX);
-        size(cap(self.names.capacity()), 1)
+        size(cap(self.bytes.capacity()), 1)
             .saturating_add(size(cap(self.sets.capacity()), cap(size_of::<OneSet>())))
             .saturating_add(size(cap(self.fresh.capacity()), 8))
+            .saturating_add(size(cap(self.swaps.capacity()), 12))
     }
 }
 
 /// One set of a run, in [`EachRoom`].
 #[derive(Clone, Copy, Debug)]
 struct OneSet {
-    /// Where its name sits in the room's names, and its length.
-    at: u32,
-    len: u32,
+    /// Its name's first 8 bytes, big-endian, zeros past its end: names
+    /// compare by it first, in the order their bytes do, and by their
+    /// bytes only when it is equal.
+    front: u64,
+    /// Where its name and its value sit in the room's bytes, each a start
+    /// and a length.
+    name: (u32, u32),
+    value: (u32, u32),
     /// Its place in the run.
     i: u32,
     /// Whether `set_at` would write it: its name is not inherited, and its
-    /// value reads and nests at most 59 deep. Any other set changes
-    /// nothing.
+    /// value nests at most 59 deep. Any other set changes nothing.
     writes: bool,
     /// For the first set of a name: where the row's field of that name
     /// holds its value, as a start and a length, if the row holds one.
     held: Option<(u32, u32)>,
-    /// For the first set of a name: the last set of the name that changes
-    /// the field, and the set that adds it to a row that lacks it, or
-    /// [`NO_SET`].
-    last: u32,
-    made: u32,
 }
 
-/// Writes a run of `count` field sets, each at a path of one step, on the
-/// object `row`, in one pass, and appends the new row's bytes to `out`:
-/// the row [`set_at`] of each set in turn gives, byte for byte, a refusal
-/// changing nothing. `set(i)` gives the run's `i`th set: its step's name
-/// (a text's bytes, or a number's decimal digits) and its new value, one
-/// value read strictly already.
+/// A name's first 8 bytes, big-endian, zeros past its end.
+fn front(name: &[u8]) -> u64 {
+    let mut b = [0; 8];
+    for (to, from) in b.iter_mut().zip(name) {
+        *to = *from;
+    }
+    u64::from_be_bytes(b)
+}
+
+/// Writes a run of field sets, each at a path of one step, on the object
+/// `row`, in one pass, and appends the new row's bytes to `out`: the row
+/// [`set_at`] of each set in turn gives, byte for byte, a refusal changing
+/// nothing. `sets` gives the run in its order, each set as its step's
+/// name (a text's bytes, or a number's decimal digits) and its new value,
+/// one value read strictly already. Gives how many sets it took, at most
+/// 2^32 less 1, and what it did.
 ///
 /// A field the row holds takes the last value the run sets it to, where it
 /// sits; a field the row lacks goes after the others, in the order of the
@@ -601,51 +615,79 @@ struct OneSet {
 /// As `set_at` does, a set changes nothing when its name is one every
 /// value inherits ([`names_inherited`]), when its value would nest past
 /// 60, or when it leaves the field as it was by `Object.is` (so a set of
-/// undefined to a field the row lacks adds nothing). The names are sorted
-/// in `room`, with no hash, so the pass is `n log n` for a run of `n`
-/// whatever the names, and the row is read twice and copied once.
+/// undefined to a field the row lacks adds nothing).
 ///
-/// `None` when `row` is not an object, or does not read, or the run's
-/// names pass 4 GiB: `out` is as it was, and the caller writes the sets
-/// one by one with `set_at`, which gives what it gives. On
-/// [`Edit::Same`], `out` is as it was too.
+/// Each name and value is copied once into `room`, and the names sorted
+/// there, with no hash, so the pass is `n log n` for a run of `n` whatever
+/// the names; the row is read once and copied once, each field the run
+/// changes spliced in where it sits. A value shorter than 120 bytes is not
+/// walked again for its depth, so it must read strictly, as the kernel's
+/// do: one that does not read could be written where `set_at` refuses it.
+///
+/// `None` for the edit when `row` is not an object, or does not read, or
+/// the run's bytes pass 4 GiB: `out` is as it was, and the caller writes
+/// the sets it took one by one with `set_at`, which gives what it gives.
+/// On [`Edit::Same`], `out` is as it was too.
 pub fn set_each<'v>(
     row: &[u8],
-    count: u32,
-    set: impl Fn(u32) -> (&'v [u8], &'v [u8]),
+    sets: impl IntoIterator<Item = (&'v [u8], &'v [u8])>,
     room: &mut EachRoom,
     out: &mut Vec<u8>,
-) -> Option<Edit> {
-    if row.first() != Some(&OBJECT) {
-        return None;
-    }
-    let EachRoom { names, sets, fresh } = room;
-    names.clear();
-    sets.clear();
+) -> (u32, Option<Edit>) {
+    let EachRoom { bytes, sets: all, fresh, swaps } = room;
+    bytes.clear();
+    all.clear();
     fresh.clear();
-    for i in 0..count {
-        let (name, new) = set(i);
-        let at = u32::try_from(names.len()).ok()?;
-        let len = u32::try_from(name.len()).ok()?;
-        names.extend_from_slice(name);
+    swaps.clear();
+    let mut taken = 0;
+    let mut fits = true;
+    for (i, (name, new)) in (0..u32::MAX).zip(sets) {
+        taken = i + 1;
+        let (Ok(at), Some(len), Some(value_len)) = (u32::try_from(bytes.len()), len32(name), len32(new)) else {
+            fits = false;
+            continue;
+        };
+        let Some(value_at) = at.checked_add(len) else {
+            fits = false;
+            continue;
+        };
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(new);
         // One step around the value, which nests at most 60 deep with it.
-        let writes = !INHERITED.contains(&name) && depth(new).is_ok_and(|d| d < DEPTH_MAX);
-        sets.push(OneSet { at, len, i, writes, held: None, last: NO_SET, made: NO_SET });
+        // Each object or array takes two bytes at least, so a value read
+        // strictly that is shorter than 120 bytes nests less than 60 deep,
+        // and only a longer one is walked.
+        let short = len64(new) < 2 * u64::from(DEPTH_MAX);
+        let writes = !INHERITED.contains(&name) && (short || depth(new).is_ok_and(|d| d < DEPTH_MAX));
+        let one = OneSet { front: front(name), name: (at, len), value: (value_at, value_len), i, writes, held: None };
+        all.push(one);
     }
-    let name_of = |s: &OneSet| &names[ix(s.at)..ix(s.at) + ix(s.len)];
-    sets.sort_unstable_by(|a, b| name_of(a).cmp(name_of(b)).then(a.i.cmp(&b.i)));
+    if !fits || row.first() != Some(&OBJECT) || u32::try_from(bytes.len()).is_err() {
+        return (taken, None);
+    }
+    let edit = each_in(row, room, out);
+    (taken, edit)
+}
+
+/// [`set_each`]'s pass, its sets in the room.
+fn each_in(row: &[u8], room: &mut EachRoom, out: &mut Vec<u8>) -> Option<Edit> {
+    let EachRoom { bytes, sets, fresh, swaps } = room;
+    let span = |(at, len): (u32, u32)| &bytes[ix(at)..ix(at) + ix(len)];
+    let order = |a: &OneSet, b: &OneSet| a.front.cmp(&b.front).then_with(|| span(a.name).cmp(span(b.name)));
+    sets.sort_unstable_by(|a, b| order(a, b).then(a.i.cmp(&b.i)));
     // The place of the first set of `name` in the sorted sets, if the run
     // names it.
     let first = |sets: &[OneSet], name: &[u8]| {
-        let k = sets.partition_point(|s| name_of(s) < name);
-        sets.get(k).filter(|s| name_of(s) == name).and_then(|_| u32::try_from(k).ok())
+        let f = front(name);
+        let k = sets.partition_point(|s| s.front.cmp(&f).then_with(|| span(s.name).cmp(name)).is_lt());
+        sets.get(k).filter(|s| s.front == f && span(s.name) == name).and_then(|_| u32::try_from(k).ok())
     };
     // The row's fields: the first of each name the run names holds its
     // value, as `set_at` finds a field.
     let mut r = Reader::new(row);
     r.u8().ok()?;
     let fields = r.varint().ok()?;
-    let start = r;
+    let start = len64(row) - len64(r.rest());
     for _ in 0..fields {
         let key = r.bytes().ok()?;
         let at = u32::try_from(len64(row) - len64(r.rest())).ok()?;
@@ -661,6 +703,7 @@ pub fn set_each<'v>(
         return None;
     }
     // Each name's sets in the run's order: what the field holds after each.
+    let count = len32(sets)?;
     let mut changed = false;
     let mut k = 0;
     while k < count {
@@ -668,13 +711,13 @@ pub fn set_each<'v>(
         let mut now: Option<&[u8]> = head.held.map(|(at, len)| &row[ix(at)..ix(at) + ix(len)]);
         let (mut last, mut made) = (NO_SET, NO_SET);
         let mut j = k;
-        while j < count && name_of(&sets[ix(j)]) == name_of(&head) {
+        while j < count && order(&sets[ix(j)], &head).is_eq() {
             let s = sets[ix(j)];
             j += 1;
             if !s.writes {
                 continue;
             }
-            let new = set(s.i).1;
+            let new = span(s.value);
             let same = match now {
                 Some(v) => Leaf::Value(v).is(new),
                 None => Leaf::Undefined.is(new),
@@ -686,47 +729,36 @@ pub fn set_each<'v>(
                 made = s.i;
             }
             now = Some(new);
-            last = s.i;
+            last = j - 1;
         }
         changed |= last != NO_SET;
-        if head.held.is_none() && made != NO_SET {
-            fresh.push((made, k));
+        match head.held {
+            None if made != NO_SET => fresh.push((made, last)),
+            Some((at, len)) if last != NO_SET => swaps.push((at, len, last)),
+            _ => {}
         }
-        sets[ix(k)].last = last;
-        sets[ix(k)].made = made;
         k = j;
     }
     if !changed {
         return Some(Edit::Same);
     }
+    // The row once, each field it changes spliced in where it sits, then
+    // the fields the run adds, in the order of the sets that add them.
     fresh.sort_unstable();
-    let mark = out.len();
+    swaps.sort_unstable();
     out.push(OBJECT);
     put_varint(out, fields + len64(fresh));
-    let mut r = start;
-    for _ in 0..fields {
-        let from = r;
-        let Ok(key) = r.bytes() else { break };
-        let key_end = r;
-        let at = u32::try_from(len64(row) - len64(r.rest())).ok();
-        let Ok(_) = r.skip_value() else { break };
-        let to = first(sets, key).map(|k| sets[ix(k)]).filter(|s| s.last != NO_SET && s.held.map(|h| h.0) == at);
-        match to {
-            Some(s) => {
-                out.extend_from_slice(key_end.since(from));
-                out.extend_from_slice(set(s.last).1);
-            }
-            None => out.extend_from_slice(r.since(from)),
-        }
+    let mut from = start;
+    for &(at, len, last) in swaps.iter() {
+        out.extend_from_slice(&row[ix64(from)..ix(at)]);
+        out.extend_from_slice(span(sets[ix(last)].value));
+        from = u64::from(at) + u64::from(len);
     }
-    for &(_, k) in fresh.iter() {
-        let s = sets[ix(k)];
-        put_bytes(out, name_of(&s));
-        out.extend_from_slice(set(s.last).1);
-    }
-    if !r.is_done() {
-        out.truncate(mark);
-        return None;
+    out.extend_from_slice(&row[ix64(from)..]);
+    for &(_, last) in fresh.iter() {
+        let s = sets[ix(last)];
+        put_bytes(out, span(s.name));
+        out.extend_from_slice(span(s.value));
     }
     Some(Edit::Changed)
 }

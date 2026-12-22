@@ -1434,6 +1434,7 @@ fn one_by_one(row: &[u8], sets: &[(Step<'_>, Vec<u8>)]) -> (Vec<u8>, bool) {
 }
 
 /// `set_each` of `sets` on `row`, with `room`, after a byte in the buffer.
+/// It takes every set.
 fn each(row: &[u8], sets: &[(Step<'_>, Vec<u8>)], room: &mut EachRoom) -> (Option<Edit>, Vec<u8>) {
     let names: Vec<Vec<u8>> = sets
         .iter()
@@ -1443,9 +1444,9 @@ fn each(row: &[u8], sets: &[(Step<'_>, Vec<u8>)], room: &mut EachRoom) -> (Optio
         })
         .collect();
     let mut out = vec![BEFORE];
-    let count = u32::try_from(sets.len()).unwrap();
-    let at = |i: u32| usize::try_from(i).unwrap();
-    let edit = set_each(row, count, |i| (&names[at(i)][..], &sets[at(i)].1[..]), room, &mut out);
+    let run = names.iter().zip(sets).map(|(name, (_, value))| (&name[..], &value[..]));
+    let (taken, edit) = set_each(row, run, room, &mut out);
+    assert_eq!(usize::try_from(taken).unwrap(), sets.len(), "every set taken");
     (edit, out)
 }
 

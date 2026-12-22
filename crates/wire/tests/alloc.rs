@@ -873,9 +873,9 @@ fn set_each_keeps_a_warm_room_and_the_buffer_s_block() {
     let row = enc(&Value::Object((0..64).map(field).collect()));
     let names: Vec<String> = (0..96).map(|k| format!("k{k:04}")).collect();
     let values: Vec<Vec<u8>> = (0..96).map(|k| enc(&Value::Int(k + 1))).collect();
-    let run = |count: u32, room: &mut EachRoom, out: &mut Vec<u8>| {
-        let at = |i: u32| usize::try_from(i).unwrap();
-        set_each(&row, count, |i| (names[at(i)].as_bytes(), &values[at(i)][..]), room, out)
+    let run = |count: usize, room: &mut EachRoom, out: &mut Vec<u8>| {
+        let sets = names.iter().zip(&values).take(count).map(|(name, value)| (name.as_bytes(), &value[..]));
+        set_each(&row, sets, room, out).1
     };
     let mut room = EachRoom::default();
     let mut out = Vec::with_capacity(4096);

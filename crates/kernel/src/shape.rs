@@ -52,7 +52,8 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use wire::edit::{remove_at, set_at, set_each, EachRoom, Edit, Step};
+use wire::change::STEP_TEXT;
+use wire::edit::{remove_at, set_at, set_each, EachRoom, Edit};
 use wire::num::{ix, ix64, len64};
 use wire::value::OBJECT;
 use wire::Reader;
@@ -287,32 +288,28 @@ impl Ends {
             // folded in one pass, one copy of the row (spec/SURFACE.md
             // 5.12): a merge's sets, which one fold a set would copy the
             // row for once a key. The row `set_at` of each in turn gives.
-            if !in_run && fold.value.first() == Some(&OBJECT) {
-                let mut m = 0;
-                while m <= i && m < u64::from(u32::MAX) && one(i - m).is_some() {
-                    m += 1;
-                }
-                if m >= 2 {
-                    let count = u32::try_from(m).unwrap_or(u32::MAX);
-                    let set = |k: u32| one(i - u64::from(k)).unwrap_or_default();
-                    next.clear();
-                    match set_each(&fold.value, count, set, each, next) {
-                        Some(done) => {
-                            if done == Edit::Changed {
-                                core::mem::swap(&mut fold.value, next);
-                            }
-                            #[cfg(feature = "tally")]
-                            {
-                                folded += m;
-                                runs += 1;
-                            }
-                            // The loop's next step takes the row past the run.
-                            i -= m - 1;
-                            continue;
+            if !in_run && i > 0 && fold.value.first() == Some(&OBJECT) && one(i).is_some() && one(i - 1).is_some() {
+                // The run: this row and each after it that is such a set.
+                let run = (0..=i).rev().map_while(&one);
+                next.clear();
+                let (m, done) = set_each(&fold.value, run, each, next);
+                let m = u64::from(m);
+                match done {
+                    Some(done) => {
+                        if done == Edit::Changed {
+                            core::mem::swap(&mut fold.value, next);
                         }
-                        // Not an object read strictly: each by `set_at`.
-                        None => alone = m - 1,
+                        #[cfg(feature = "tally")]
+                        {
+                            folded += m;
+                            runs += 1;
+                        }
+                        // The loop's next step takes the row past the run.
+                        i -= m - 1;
+                        continue;
                     }
+                    // Not an object read strictly: each by `set_at`.
+                    None => alone = m.saturating_sub(1),
                 }
             }
             let steps = match Reader::new(span(r.path)).steps() {
@@ -584,16 +581,19 @@ fn row(tail: &Tail, g: u64) -> &Row {
 
 /// The name and the value of the field set `r`, whose batch's bytes are
 /// `bytes`, if its path is one text step: a row a run folds in one pass.
+/// The path was read strictly when its record was judged, so its name is
+/// read as bytes, its UTF-8 not checked again.
 fn one_step<'b>(r: &Row, bytes: &'b [u8]) -> Option<(&'b [u8], &'b [u8])> {
     if !matches!(r.kind, Kind::Update(_)) || r.path.len <= 1 {
         return None;
     }
     let span = |b: Bytes| &bytes[ix(b.at)..ix(b.at) + ix(b.len)];
-    let mut steps = Reader::new(span(r.path)).steps().ok()?;
-    match (steps.left(), steps.next()?) {
-        (1, Step::Text(name)) => Some((name.as_bytes(), span(r.value))),
-        _ => None,
+    let mut path = Reader::new(span(r.path));
+    if (path.varint().ok()?, path.u8().ok()?) != (1, STEP_TEXT) {
+        return None;
     }
+    let name = path.bytes().ok()?;
+    path.is_done().then_some((name, span(r.value)))
 }
 
 /// The bytes of batch `n`, a local number: the open batch's, or those of
