@@ -150,6 +150,9 @@ fn drive(threads: Threads) {
     assert_eq!(len, TAKE_ROOM);
     assert_eq!(shell.step(14, &open_input("orders"), Buf::None), Ok(1));
     // Takes in place until kind 10 comes.
+    // No call is under way once it has answered (`hub::inside`): the
+    // binary's panic hook aborts at any other panic of this thread.
+    assert!(!io::hub::inside(), "inside the hub after an open");
     let end = Instant::now() + Duration::from_secs(20);
     let mut opened = false;
     while !opened {
@@ -161,6 +164,7 @@ fn drive(threads: Threads) {
         }
     }
     assert_eq!(shell.take_room(), (ptr, len), "the take room stays where it is");
+    assert!(!io::hub::inside(), "inside the hub after a take");
     // Call 4 until both of `orders`' groups lead on this one voter.
     let mut buf = vec![0u8; 4096];
     loop {

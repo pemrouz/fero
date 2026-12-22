@@ -20,6 +20,8 @@
 //! - (9) `a_close_of_the_sessions_lets_the_held_attempts_go`: the same,
 //!   and `#sessions` closed between the phases: the attempt is judged as
 //!   any other.
+//! - (9) `a_word_before_the_close_of_the_sessions_applies`: the last word
+//!   on the waiting thread's queue before the close: the lapse applies.
 //! - (10) `a_resource_opens_once_and_no_call_comes_before_it`: `orders`
 //!   opened again with group 0's thread held, so group 1's half (form 5)
 //!   waits there: group 1 leads and runs a write and a call, and neither
@@ -45,18 +47,26 @@
 //! - `a_fault_in_the_hub_stops_with_every_tape_written` (pick 6): a take
 //!   too small for its item panics on this thread: the halt is a kernel
 //!   fault with the panic's text, and every kernel thread's tape is
-//!   written, the front's to that take's record.
+//!   written, the front's to that take's record, before the halt, a thread
+//!   late by half a second among them.
+//! - `a_hand_in_that_waits_on_the_front_wakes_it` (pick 5): root calls
+//!   ended one by one on a server whose tick is 50 ms: a hand-in waits for
+//!   the front's step of its record and not for its tick.
+//! - `health_lends_sixteen_rooms_and_its_mark_moves` (picks 4 and 9):
+//!   health of 17 threads leaves 16 rooms at home, and its journal row's
+//!   mark is higher after a write.
 
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::kthread::{Call, Stats};
 use ::io::names::Cluster;
 use ::io::room::Room;
-use ::io::server::Server;
+use ::io::server::{Opts, Server};
 use kernel::resource_id;
 use wire::answer::{DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskKind, Check, Guard, NO_PATH};
@@ -67,7 +77,8 @@ use wire::value::{put_value, Value};
 use wire::Reader;
 
 use super::grows::{
-    call, halted, head, leads, one_server, opts, part, sealed, threads_events, told, write, write_row, Client, Seen,
+    call, halted, head, leads, one_server, opts, part, root_call, root_end, sealed, tape_bytes, threads_events, told,
+    write, write_row, Client, Seen,
 };
 use super::srows::{ports, turn_all, Halts};
 use super::{Row, Scratch};
@@ -79,6 +90,7 @@ pub const CALL_ROWS: &[(&str, Row)] = &[
     ("a_closed_open_s_word_does_nothing_after_the_reopen", a_closed_open_s_word_does_nothing_after_the_reopen),
     ("a_lapse_waits_until_every_thread_holds_it", a_lapse_waits_until_every_thread_holds_it),
     ("a_close_of_the_sessions_lets_the_held_attempts_go", a_close_of_the_sessions_lets_the_held_attempts_go),
+    ("a_word_before_the_close_of_the_sessions_applies", a_word_before_the_close_of_the_sessions_applies),
     ("a_resource_opens_once_and_no_call_comes_before_it", a_resource_opens_once_and_no_call_comes_before_it),
     ("a_fresh_point_waits_for_both_halves", a_fresh_point_waits_for_both_halves),
     ("a_take_of_two_threads_is_one_list_in_any_room", a_take_of_two_threads_is_one_list_in_any_room),
@@ -90,6 +102,8 @@ pub const CALL_ROWS: &[(&str, Row)] = &[
     ),
     ("a_call_of_no_open_resource_faults_the_front", a_call_of_no_open_resource_faults_the_front),
     ("a_fault_in_the_hub_stops_with_every_tape_written", a_fault_in_the_hub_stops_with_every_tape_written),
+    ("a_hand_in_that_waits_on_the_front_wakes_it", a_hand_in_that_waits_on_the_front_wakes_it),
+    ("health_lends_sixteen_rooms_and_its_mark_moves", health_lends_sixteen_rooms_and_its_mark_moves),
 ];
 
 /// The empty options, as call 8's value.
@@ -418,6 +432,36 @@ fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
     check!(early.is_empty(), "the attempt is told {early:?} between the phases");
     check!(judged && c.codes(first) == [DONE], "the held attempt after the close: {:?}", c.codes(first));
     check!(goes_on && c.codes(next) == [DONE], "the session's next: {:?}", c.codes(next));
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_word_before_the_close_of_the_sessions_applies() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, mut c, mut room, one, remove) = between_the_phases(&dir, &halts)?;
+    let p = part(0);
+    let first = remove + 1;
+    c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), false)));
+    let _ = turn_all(&[&s], &mut room, 200, || false);
+    let early = c.codes(first);
+    // `#sessions`' group 0's thread, which waits to apply, is held; then
+    // the last thread says its word, which goes on the held one's queue.
+    let sender = Arc::clone(&stats(&s)[3]);
+    hold(&sender)?;
+    let_go(&one)?;
+    thread::sleep(Duration::from_millis(300));
+    let _ = s.call(Call::Close { resource: 2 });
+    thread::sleep(Duration::from_millis(300));
+    let at_close = c.codes(first);
+    let_go(&sender)?;
+    let judged = turn_all(&[&s], &mut room, 5_000, || !c.codes(first).is_empty());
+    let _ = turn_all(&[&s], &mut room, 100, || false);
+    let after = c.codes(first);
+    check!(s.stop(), "a clean stop");
+    check!(early.is_empty(), "the attempt is told {early:?} between the phases");
+    check!(at_close.is_empty(), "the attempt is told {at_close:?} at the close, before the word on the queue applied");
+    check!(judged && after == [LAPSED], "the held attempt after the word and the close: {after:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
@@ -756,17 +800,36 @@ fn quietly<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
-    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let hosts = ports(1);
+    // The halt reads each thread's tape on disk as it is called.
+    let at_halt: Arc<Mutex<Option<BTreeMap<u64, u64>>>> = Arc::default();
+    let (h, a, folder) = (Arc::clone(&halts), Arc::clone(&at_halt), dir.path().to_path_buf());
+    let o = Opts {
+        halt: Box::new(move |x| {
+            *a.lock().unwrap_or_else(PoisonError::into_inner) = Some(tape_bytes(&folder));
+            h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"));
+        }),
+        ..opts(&dir, &hosts, 0, &halts)
+    };
+    let (s, mut room) = started(o)?;
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
     write(&mut m, 2, 1, 1);
     c.send(&sealed(&m));
     check!(turn_all(&[&s], &mut room, 10_000, || c.codes(2) == [DONE]), "the writes are done");
-    // A point's item is waiting: more than a take of 1 byte holds.
-    let _ = s.call(Call::Fresh { resource: 1 });
-    let _ = s.wait_wake(Duration::from_secs(5));
+    // Group 1's thread, told to nobody's take, holds for half a second
+    // from here; the answer to an own ask at group 0's thread is waiting,
+    // more than a take of 1 byte holds.
+    let _ = takes(&s, &mut room, 300, |_| false);
+    let late = Arc::clone(&stats(&s)[2]);
+    hold(&late)?;
+    let _ = s.call(Call::HandIn(own(0, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), false))));
     thread::sleep(Duration::from_millis(100));
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        let_go(&late)
+    });
     let out = quietly(|| {
         let mut small = Room::new(1);
         while take(&s, &mut small).is_empty() {
@@ -774,8 +837,12 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
         }
     });
     let why = out.err().unwrap_or_default();
+    release.join().map_err(|_| "the release panicked")??;
     check!(ends(&s), "a kernel thread did not end at the fault");
+    let then = at_halt.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default();
     drop(s);
+    let now = tape_bytes(dir.path());
+    check!(then == now, "at the halt the tapes held {then:?}, at the end {now:?}: a thread had not handed its tape");
     let h = halted(&halts);
     check!(!why.is_empty() && h.len() == 1, "the take's panic {why:?}, the halts {h:?}");
     check!(h[0].starts_with("Fault(") && h[0].contains("cannot hold the next item"), "the halt: {h:?}");
@@ -788,5 +855,96 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
         check!(gathers > 0, "thread {t}'s tape holds no gather");
     }
     check!(last.iter().any(|e| e[..] == [(kind::HAND, 12)]), "no tape ends at the gather: {last:?}");
+    Ok(())
+}
+
+/// `o`'s server with `orders` open and led, and this thread's room.
+fn started(o: Opts) -> Result<(Server, Room), String> {
+    let s = Server::start(o).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut room = Room::new(1 << 20);
+    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
+    Ok((s, room))
+}
+
+fn a_hand_in_that_waits_on_the_front_wakes_it() -> Result<(), String> {
+    const CALLS: u64 = 21;
+    const TICK: Duration = Duration::from_millis(50);
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    // A tick long enough that a busy box does not reach half of it.
+    o.run.tick_ns = 50_000_000;
+    let (s, mut room) = started(o)?;
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    for ask in 1..=CALLS {
+        root_call(&mut m, ask);
+    }
+    c.send(&sealed(&m));
+    let calls = |g: &[(u8, Vec<u8>)]| g.iter().filter(|i| i.0 == 2).count() as u64;
+    let got = takes(&s, &mut room, 10_000, |g| calls(g) == CALLS);
+    check!(calls(&got) == CALLS, "{} of {CALLS} root calls came up", calls(&got));
+    let link = got.iter().find(|i| i.0 == 2).map(|i| u32::from_le_bytes([i.1[0], i.1[1], i.1[2], i.1[3]]));
+    let link = link.ok_or("no root call")?;
+    // Each hand-in but the last is made while a root call is kept.
+    let mut took = Vec::new();
+    for ask in 1..CALLS {
+        let at = Instant::now();
+        let _ = s.call(Call::HandIn(root_end(link, ask)));
+        took.push(at.elapsed());
+    }
+    let _ = s.call(Call::HandIn(root_end(link, CALLS)));
+    let answered = turn_all(&[&s], &mut room, 10_000, || c.codes(CALLS) == [DONE]);
+    check!(s.stop(), "a clean stop");
+    check!(answered, "the last root call was not answered");
+    took.sort_unstable();
+    let middle = took[took.len() / 2];
+    check!(middle < TICK / 2, "the middle hand-in took {middle:?}, of a tick of {TICK:?}: {took:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+/// Call 4: its rows, each its kind and body.
+fn health(s: &Server, room: &mut Room) -> Vec<(u8, Vec<u8>)> {
+    let a = s.call(Call::Health(std::mem::take(room)));
+    *room = a.room.expect("health's room");
+    let mut r = Reader::new(room.filled(a.line));
+    let mut out = Vec::new();
+    while !r.is_done() {
+        let kind = r.u8().expect("a row's kind");
+        let len = r.varint().expect("a row's length");
+        out.push((kind, r.take(len).expect("a row's body").to_vec()));
+    }
+    out
+}
+
+fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    for k in 2..=8 {
+        let _ = s.call(Call::Open { name: format!("r{k}"), options: vec![8, 0] });
+    }
+    let threads = s.views().len();
+    let groups = |r: &[(u8, Vec<u8>)]| r.iter().filter(|x| x.0 == 1).count();
+    let mark = |r: &[(u8, Vec<u8>)]| Reader::new(&r[0].1).varint().ok().filter(|_| r[0].0 == 3);
+    let first = health(&s, &mut room);
+    let at_home = s.rooms();
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    c.send(&sealed(&m));
+    let done = turn_all(&[&s], &mut room, 10_000, || c.codes(1) == [DONE]);
+    let after = health(&s, &mut room);
+    let kept = s.rooms();
+    check!(s.stop(), "a clean stop");
+    check!(done, "the write is not done");
+    check!(threads == 17 && groups(&first) == 16, "{threads} threads and {} groups' rows", groups(&first));
+    check!((at_home, kept) == (16, 16), "{at_home} rooms at home after health of 17 threads, then {kept}, not 16");
+    let marks = (mark(&first), mark(&after));
+    check!(marks.0.is_some() && marks.1 > marks.0, "the journal's mark before and after a write: {marks:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }

@@ -79,7 +79,7 @@ its start check alone, which refuses to start a server with
 | `src/hub.rs` | HT5 | every line call by `kernel::hub`'s `Line` over a door of this file's (SHELL 2.15, "As built at HT5", picks 1, 2, 4, 5, 8 and 9): only a gather, a read, health and a local `SUB` or `END` are waited for; the caller's buffer filled on the calling thread; a call that names no open resource whole to the front; a panic inside the call a kernel fault with every tape written (`inside`, `Hub::call`; pick 6); one function, `place`, saying where a group runs |
 | `src/lapse.rs` | HT5 | the `Relay`, a lapse's two phases across the threads: form 2 to every thread but the two of its resource, form 3 to the thread that waits once each holds it, form 7 after the apply or at a close of `#sessions`; the life's lapsed sessions; an open's form 4 read and its hand-offs queued under the same lock (pick 7) |
 | `src/kthread.rs`, `src/hub.rs` | HT5 | the front's records of line calls left in one buffer the hub and the front swap (`Left`), with no unpark, an item for the front taking the records left before it along; the front steps them before its tape is handed at a fault (picks 3 and 15); forms 2, 3 and 7 by the relay |
-| `src/reader.rs` | HT5 | a group's restore held 50 ms at most for its resource's other group's, so a start reads the journal once (pick 13; `passed`) |
+| `src/reader.rs` | HT5 | a group's restore held 50 ms at most for its resource's other group's, so a start reads the journal once, and every other ask answered meanwhile (pick 13 and the review's fix 1; `Pairs`, `passed`) |
 | `src/line.rs`, `src/server.rs`, `src/split.rs` | HT5 | the addon's server under `group` (`Shell::start`; `start_on` a test's), its calls straight into the caller's buffer (`Server::line`); the feature `pins`' `FERO_PINS_THREADS`; the split and the report summed over the threads (pick 10); the panic hook lets a panic inside the hub's call through |
 
 ## Its gates
@@ -201,8 +201,9 @@ its start check alone, which refuses to start a server with
   nothing sent): run each alone under the box's timing lock with
   `-- --ignored --nocapture`; their numbers are provisional (V5-41).
 - Since HT5 (SHELL 2.15, "HT5 is built"), `tests/groups.rs` also runs the
-  line's calls and the lapse's two phases (`tests/common/calls.rs`, 12
-  rows: 8 to 13, 19 and the picks' three, each red on its wrong build),
+  line's calls and the lapse's two phases (`tests/common/calls.rs`, 15
+  rows: 8 to 13, 19, the picks' three and the review's three, each red on
+  its wrong build),
   which hold a thread between its line read and its inbox take by the
   test's gap; `tests/line.rs` drives the server under `group` and then
   under `one`; `tests/recorder.rs` holds a real process whose main thread

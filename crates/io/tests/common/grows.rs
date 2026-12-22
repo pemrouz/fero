@@ -328,7 +328,7 @@ pub(super) fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
 }
 
 /// An `ASK` message: a root call (no row key) of method `m`, ask `ask`.
-fn root_call(m: &mut Vec<u8>, ask: u64) {
+pub(super) fn root_call(m: &mut Vec<u8>, ask: u64) {
     let at = begin_ask(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(7));
@@ -337,7 +337,7 @@ fn root_call(m: &mut Vec<u8>, ask: u64) {
 }
 
 /// Call 1's entry: the end of root call `ask` on `link`, group "none".
-fn root_end(link: u32, ask: u64) -> Vec<u8> {
+pub(super) fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(8));
     let mut b = Vec::new();
@@ -865,7 +865,7 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
 
 /// Every tape file's bytes in the dir's life folders, by kernel thread
 /// (`tape-<E>-<k>-<n>`).
-fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
+pub(super) fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
     let mut by = std::collections::BTreeMap::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(d) = folders.pop() {
