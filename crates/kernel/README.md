@@ -1078,9 +1078,10 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `Pull`, one a copy of a group, is the preferred member's ask: it
   settles, asks the front for a place, sends `TRANSFER` once granted,
   gives the place back once won, at its time or once it no longer
-  wants, and checks each `TIMEOUT-NOW`'s bit (`Pull::takes`). `Cap`, on
-  the front thread, counts the places held, at most the cap, and grants
-  the busiest waiting ask first. `tests/heal.rs` runs its rows
+  wants, withdraws an ask that waits when the copy goes, and checks each
+  `TIMEOUT-NOW`'s bit (`Pull::takes`). `Cap`, on the front thread,
+  counts the places held, at most the cap, and grants the busiest
+  waiting ask first, by a rank fixed when it takes the ask. `tests/heal.rs` runs its rows
   (`tests/heals/`: a plain model of the page's order among them, and
   apart from it the page's safety properties on drawn runs of inputs,
   `heals/props.rs`; the hand-back's in `heals/backs.rs`, and a member's
