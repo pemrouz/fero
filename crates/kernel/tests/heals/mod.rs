@@ -729,7 +729,9 @@ pub fn model(w: &W) -> Got {
                 return Got::Place(r.placement.clone());
             }
         }
-        if let Some(k) = p.iter().position(|&x| x != me && (gone(x) || retiring(x))) {
+        // A placed machine that is gone, retiring, or outside the config
+        // and unable to run the code gives its place to a pick.
+        if let Some(k) = p.iter().position(|&x| x != me && (gone(x) || retiring(x) || (!member(x) && !code(x)))) {
             if let Some(q) = pick(p) {
                 let mut new = p.clone();
                 new[k] = q;

@@ -87,6 +87,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("meta-members.2", "a_retiring_learner_is_not_promoted"),
     ("meta-members.2", "the_step_follows_the_pages_model"),
     ("meta-catalog.3", "a_pick_passes_over_a_machine_with_no_allowed_hash"),
+    ("meta-catalog.3", "a_placed_machine_with_no_allowed_hash_gives_its_place"),
     ("meta-catalog.3", "the_step_follows_the_pages_model"),
     ("planner-hints.1", "a_gone_hint_for_a_machine_linked_is_passed_over"),
     ("planner-hints.1", "a_gone_hint_stays_stale_after_its_link_came"),

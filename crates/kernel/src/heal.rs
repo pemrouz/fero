@@ -425,8 +425,9 @@ impl Heal {
                 return Some(Out::Place);
             }
         }
-        // 3. A placed machine gone or retiring gives its place to a pick.
-        if let Some(k) = (0u32..).zip(p).find(|&(_, &x)| x != me && self.leaving(f, x)).map(|(k, _)| k) {
+        // 3. A placed machine gone or retiring, or outside the config and
+        // unable to run an allowed hash, gives its place to a pick.
+        if let Some(k) = (0u32..).zip(p).find(|&(_, &x)| x != me && self.leaving(f, x, allowed)).map(|(k, _)| k) {
             if let Some(q) = self.pick(f, p, allowed) {
                 // `healing-self.15`: the new placement goes into the log
                 // before any add. Off, the pick is added at once.
@@ -813,9 +814,17 @@ impl Heal {
         })
     }
 
-    /// Whether machine `x` is gone to the leader, or said it is retiring.
-    fn leaving(&self, f: &Facts<'_>, x: u64) -> bool {
-        row(f, x).is_some_and(|(n, m)| self.gone_row(n, m) || retiring(n, m))
+    /// Whether placed machine `x` is gone to the leader, or said it is
+    /// retiring, or is outside the config and cannot run an allowed hash,
+    /// so no add could ever take it.
+    fn leaving(&self, f: &Facts<'_>, x: u64, allowed: &[u8]) -> bool {
+        row(f, x).is_some_and(|(n, m)| {
+            self.gone_row(n, m)
+                || retiring(n, m)
+                // `meta-catalog.3`: a machine that cannot run an allowed
+                // hash is replaced by healing. Off, it keeps its place.
+                || rule!("meta-catalog.3", n != 0 && !f.codes.runs(n, allowed) && !member(f, x), off = false)
+        })
     }
 
     /// Whether machine `x` said it is retiring.

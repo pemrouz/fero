@@ -59,6 +59,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_dial_waits_its_time", a_dial_waits_its_time),
     ("the_least_lately_dialled_spare_is_dialled", the_least_lately_dialled_spare_is_dialled),
     ("with_no_spare_three_voters_rest", with_no_spare_three_voters_rest),
+    ("a_placed_machine_with_no_allowed_hash_gives_its_place", a_placed_machine_with_no_allowed_hash_gives_its_place),
     ("the_placed_machine_is_added_as_a_learner", the_placed_machine_is_added_as_a_learner),
     ("a_placed_machine_not_reached_is_dialled_before_its_add", a_placed_machine_not_reached_is_dialled_before_its_add),
     ("the_dial_before_an_add_waits_its_time", the_dial_before_an_add_waits_its_time),
@@ -500,6 +501,18 @@ fn the_least_lately_dialled_spare_is_dialled() -> Result<(), String> {
 
 fn with_no_spare_three_voters_rest() -> Result<(), String> {
     expect(&healthy().st(C, St::Gone), Got::Rest)
+}
+
+fn a_placed_machine_with_no_allowed_hash_gives_its_place() -> Result<(), String> {
+    // D, placed in C's place, cannot run the code, so no add takes it: it
+    // gives its place to the spare E, as a gone machine would.
+    let w = W {
+        placement: vec![A, B, D],
+        placed_at: 11,
+        record: Some(updated(&[A, B, C], &[], &[A, B, D], 11)),
+        ..healthy()
+    };
+    expect(&w.st(C, St::Gone).with(D, M { code: false, ..UP }).with(E, UP), Got::Place(vec![A, B, E]))
 }
 
 /// Three voters, `C` gone, the placement healed to `A`, `B` and `D`.
