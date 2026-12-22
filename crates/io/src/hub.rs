@@ -46,6 +46,10 @@ use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
 
+/// The name of the resource whose groups hand forms 2 and 7 to every
+/// other thread, as the kernel names it (`kernel::sessions`).
+const SESSIONS: &str = "#sessions";
+
 /// The threads a new kernel thread is told to, from the server.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
@@ -317,6 +321,8 @@ pub struct Hub {
     keys: BTreeMap<(String, u16), u64>,
     /// The resource number and group each group thread holds last.
     held: BTreeMap<u64, (u64, u16)>,
+    /// The threads of `#sessions`' groups.
+    sessions: Vec<u64>,
     router: Router,
     list: List,
     /// The last resource number and fresh point number given in the life.
@@ -345,6 +351,7 @@ impl Hub {
             threads: vec![front],
             keys: BTreeMap::new(),
             held: BTreeMap::new(),
+            sessions: Vec::new(),
             router: Router::new(),
             list: List::default(),
             numbers: (0, 0),
@@ -545,7 +552,9 @@ impl Hub {
         }
         self.numbers.0 += 1;
         let number = self.numbers.0;
-        for t in 0..self.threads.len() as u64 {
+        // Its two threads alone: a hand-off names its own step's resource
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2).
+        for t in ts {
             self.give(t, Lined::Route { resource: number, threads: ts });
         }
         let mut lapses = Vec::new();
@@ -572,16 +581,28 @@ impl Hub {
         self.router.threads(number).is_some().then_some(number)
     }
 
-    /// Group `g` of resource `name`'s thread, made: its number.
+    /// Group `g` of resource `name`'s thread, made: its number. It and the
+    /// threads its hand-offs may go to are told each other's line queues:
+    /// the other group's thread of its resource, and every thread of
+    /// `#sessions`, whose forms 2 and 7 go to every other thread; a thread
+    /// of `#sessions` is told every one (spec/SHELL.md 2.15, "HT4's second
+    /// fix round: the picks", item 2). The front is told none: it holds no
+    /// group and hands nothing.
     fn made(&mut self, env: Env<'_>, name: &str, id: [u8; 16], g: u16) -> u64 {
         let k = self.threads.len() as u64;
-        let peers: Vec<(u64, Lane<Lined>)> = (0u64..).zip(&self.threads).map(|(i, t)| (i, t.lane.clone())).collect();
+        let sessions = name == SESSIONS;
+        let partner = self.keys.get(&(name.to_string(), 1 - g)).copied();
+        let told: Vec<u64> = (1..k).filter(|&t| sessions || Some(t) == partner || self.sessions.contains(&t)).collect();
+        let peers: Vec<(u64, Lane<Lined>)> = told.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
         let kt = self.template.make(env, k, id, g, peers, &self.given).expect("io: the kernel thread has stopped");
-        for t in 0..self.threads.len() as u64 {
+        for &t in &told {
             self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
         self.keys.insert((name.to_string(), g), k);
+        if sessions {
+            self.sessions.push(k);
+        }
         k
     }
 
