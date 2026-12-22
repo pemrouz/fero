@@ -74,7 +74,13 @@ pub(crate) enum Spot {
 pub(crate) enum Kind {
     /// A change of type update: a whole-row set or a field write; true when its value holds bytes.
     Update(bool),
-    /// A change of type remove: a whole remove or a field remove.
+    /// A whole-row set whose record carries the row's end, field 12, right
+    /// after its value (`writer-time.4`; since slice 4's A3): a set with a
+    /// ttl, a touch, or a whole-row op with one. True when its value holds
+    /// bytes, as for [`Kind::Update`].
+    Ending(bool),
+    /// A change of type remove: a whole remove or a field remove, or an
+    /// expiry (record kind 3, `writer-time.5`; since slice 4's A3).
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
     Nothing,
@@ -199,7 +205,7 @@ impl Row {
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
         let (code, version, current, skipped) = match self.kind {
-            Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None, false),
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None, false),
             Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
             // A take record's row holds no reply, so no ask is answered
             // from it; a repeat of its call is told `skipped`.
@@ -349,7 +355,7 @@ impl Tail {
             // A taken write's answer, a remove of nothing's and a bare
             // mark's leave once their record has committed. Off, they go
             // at once (X5).
-            Kind::Update(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
             // A take record comes by `push_call`: no answer is its own.

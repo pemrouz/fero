@@ -357,6 +357,35 @@ impl Group {
     /// The notices made since the last take, in the order made, when the
     /// tally is built, for a check that two ways of applying make the same:
     /// the take hands them on.
+    /// The ends of the row whose key's bytes are `key` (`writer-time.4`;
+    /// since slice 4's A3), applied and at the log end, each 0 for none: a
+    /// place's from the group's table of ends, a key in the overlay's log
+    /// end alone (it has no applied end). None for a key the index does not
+    /// hold.
+    #[must_use]
+    pub fn ends(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
+        let kw = KeyWords::pack(key);
+        let found = self.index.find(self.index.hash(key), |id| match id {
+            Id::Row(r) => c.place(r).key_is(&self.big, &kw),
+            Id::Overlay(o) => self.overlay.key_is(o, key),
+        });
+        match found {
+            Ok(Id::Row(r)) => Some(self.expiry.of(c, r)),
+            Ok(Id::Overlay(o)) => Some((0, self.expiry.ending(o))),
+            Err(_) => None,
+        }
+    }
+
+    /// The table of ends as it stands (`expiry.rs`): W, the writer time of
+    /// the leader's last seal in its term (none before the first); the
+    /// pairs its heap holds, live or not; the two side tables' entries, by
+    /// place and by overlay id; and the live ends the heap counts.
+    #[must_use]
+    pub fn expiry(&self) -> (Option<u64>, u64, u64, u64) {
+        let (pairs, entries, live) = self.expiry.held();
+        (self.expiry.now, pairs, entries, live)
+    }
+
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn window(&self) -> &[crate::Notice] {

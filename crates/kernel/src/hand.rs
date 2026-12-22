@@ -86,7 +86,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, judged, write_most, CROSS_PARTITION, FORBIDDEN, OP_MORE, TOO_LARGE};
+use crate::judge::{count, hand_most, judged, CROSS_PARTITION, FORBIDDEN, OP_MORE, TOO_LARGE, TTL_MORE};
 use crate::lead::UNKNOWN;
 use crate::streams::Side;
 
@@ -145,20 +145,21 @@ impl Group {
         // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
         // switch"): the hand-in's writes together, first by its bytes and
         // each write's most past them, which is never under the sum of
-        // their bounds (an op's 8 counted on every write, since A2), and
+        // their bounds (an op's 8 counted on every write, since A2, and
+        // since A3 a ttl's end, `TTL_MORE`, on every write too), and
         // only when that does not fit by the sum. One that does not fit what is left of a batch
         // that holds records waits for the seal, nothing of it judged; one
         // that could never fit an empty batch is judged write by write, or,
         // taken whole, refused.
         let writes = h.writes();
-        let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE);
+        let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes
         // say, so a hand-in that holds one is reckoned change by change
         // (spec/SURFACE.md 5.9, what changed, item 3).
         let (fit, most) = match self.fit(quick) {
             Fit::Fits if !h.merges() => (Fit::Fits, quick),
             _ => {
-                let most = writes.map(|w| write_most(&w.write)).sum();
+                let most = writes.map(|w| hand_most(&w.write)).sum();
                 (self.fit(most), most)
             }
         };
@@ -187,7 +188,7 @@ impl Group {
                 // first write that does not fit what is left of a batch
                 // that holds records, its place said; the caller seals,
                 // and hands in the writes left with the outcome.
-                if split && self.fit(write_most(&w.write)) == Fit::Full {
+                if split && self.fit(hand_most(&w.write)) == Fit::Full {
                     fx.full = Some(k);
                     stopped = true;
                     break;

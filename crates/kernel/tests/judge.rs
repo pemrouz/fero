@@ -857,17 +857,18 @@ fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
     assert_eq!(j.waiting().len(), 10, "every ask taken");
 }
 
-/// K4 (spec/SURFACE.md 5.5): `lock` and `expired` stay left out on a
-/// whole row and on a field. Before AV every guard past `version` was left
-/// out on a whole row too; until A2, `absent` and `present` on a field
+/// K4 (spec/SURFACE.md 5.5): `lock` stays left out on a whole row and on
+/// a field, until A3's fences. Before AV every guard past `version` was
+/// left out on a whole row too; until A2, `absent` and `present` on a field
 /// (`field-guards.1`, judged since in `tests/values.rs`, V1 and V2); until
 /// A2's last step (SURFACE 5.11), `equals` on both (judged since in
-/// `tests/values.rs`, Q1 to Q4).
+/// `tests/values.rs`, Q1 to Q4); until A3's first part (5.13 pick 13),
+/// `expired` on both (judged since in `tests/ttl.rs`, L9).
 #[test]
-fn lock_and_expired_an_insert_and_an_order_step_are_left_out() {
-    let mut asks: Vec<A> = [5, 6].map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).to_vec();
-    asks.extend([5, 6].map(|g| set("x", &["b"], Value::Int(2), 2).odd(Odd::Guard(g))));
-    asks.extend([5, 6].map(|g| remove("x", &["b"], 2).odd(Odd::Guard(g))));
+fn lock_an_insert_and_an_order_step_are_left_out() {
+    let mut asks: Vec<A> = vec![set("x", &[], Value::Int(2), 2).odd(Odd::Guard(5))];
+    asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::Guard(5)));
+    asks.push(remove("x", &["b"], 2).odd(Odd::Guard(5)));
     asks.push(set("x", &[], Value::Int(2), 2).odd(Odd::Insert));
     asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::At));
     left_out(&asks);
@@ -1053,9 +1054,10 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             set("x", path, Value::Int(2), 2).odd(Odd::At),
             set("x", path, nested(DEPTH_MAX), 2),
         ];
-        // The guards still left out: `absent`, `present` and `equals` are
-        // judged on a field too since A2, so `bad-key` wins over them.
-        asks.extend([5, 6].map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
+        // The guard still left out, `lock`: `absent`, `present` and
+        // `equals` are judged on a field too since A2, and `expired` since
+        // A3's first part, so `bad-key` wins over them.
+        asks.push(set("x", path, Value::Int(2), 2).odd(Odd::Guard(5)));
         left_out(&asks);
     }
 }

@@ -38,11 +38,13 @@ use rule::rule;
 use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
-use wire::num::{ix, len32, len64, put_u32};
+use wire::num::{ix, len32, len64, put_u32, varint_len};
 use wire::record::{
-    key_bytes, put_change_record, put_mark_record, put_outcome_record, put_set_record, Numbers, Outcome, HEAD_MOST,
+    key_bytes, put_change_record, put_change_record_ending, put_expiry_record, put_mark_record, put_outcome_record,
+    put_set_record, put_set_record_ending, Numbers, Outcome, Reason, HEAD_MOST,
 };
 
+use crate::chunks::Chunks;
 use crate::effect::Effects;
 use crate::group::Group;
 use crate::seq::Seq;
@@ -97,6 +99,16 @@ pub(crate) enum Put<'a> {
     /// A deriver's bare mark: no change and no key, its output slot alone
     /// (record kind 2; the deriver's design, 2.9).
     Mark(u16),
+    /// A whole-row set copied whole from the ask, with the row's end, field
+    /// 12, after it (`writer-time.4`; since slice 4's A3): a set with a
+    /// ttl.
+    Ending(&'a Change<'a>, u64),
+    /// [`Put::Set`] with the row's end after it: a whole-row op with a
+    /// ttl, or a touch, which sets the row's value at the log end.
+    SetEnding(&'a Change<'a>, &'a [u8], u64),
+    /// An expiry (record kind 3, `writer-time.5`): the remove of the whole
+    /// row whose row key's list these bytes are, and its reason.
+    Expiry(&'a [u8], Reason),
 }
 
 /// The open batch: its bytes, the head's room first, and how many records
@@ -211,6 +223,30 @@ impl Open {
                 put_mark_record(&mut self.bytes, s, &n, to);
                 (0, Bytes::default(), Bytes::default())
             }
+            Put::Ending(c, ends) => {
+                put_change_record_ending(&mut self.bytes, s, &n, c, ends);
+                // As a change's, the end's bytes after them.
+                let end = self.end() - varint_len(ends);
+                let start = end - len32_of(c.bytes());
+                let at = start + len32_of(c.rows().bytes());
+                let path = Bytes { at, len: len32_of(c.path().bytes()) };
+                let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
+                (len64(c.bytes()), path, value)
+            }
+            Put::SetEnding(c, value, ends) => {
+                put_set_record_ending(&mut self.bytes, s, &n, c, value, ends);
+                let end = self.end() - varint_len(ends);
+                let at = end - len32_of(value);
+                let path_len = len32_of(c.path().bytes());
+                let path = Bytes { at: at - path_len, len: path_len };
+                (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
+            }
+            Put::Expiry(row, why) => {
+                put_expiry_record(&mut self.bytes, s, &n, row, why);
+                // The row key, its field path of no steps (one byte), then
+                // the reason's byte.
+                (0, Bytes { at: self.end() - 2, len: 1 }, Bytes::default())
+            }
         };
         self.count += 1;
         self.count_wrote(len64(&self.bytes) - from, change);
@@ -264,13 +300,26 @@ impl Group {
     }
 
     /// E5: seals the open batch, if it holds records, into `fx.batch`, with
-    /// writer time from `clock`.
+    /// writer time from `clock`. On a copy that leads, whose batch before
+    /// has its place, first the time is stamped as now, W (`expiry.rs`),
+    /// and each row whose end is below it goes, while its expiry fits
+    /// (`writer-time.4`, `.5`; since slice 4's A3), the seal of an empty
+    /// batch included.
     ///
     /// # Panics
     /// On a copy that leads in no term, since the batch's head names one:
     /// [`crate::Input::Gained`] gives it. And while the batch sealed before
     /// waits for its place in the log.
-    pub(crate) fn seal(&mut self, clock: u64, fx: &mut Effects) {
+    pub(crate) fn seal(&mut self, c: &mut Chunks, clock: u64, fx: &mut Effects) {
+        // Writer time never goes back: the larger of the clock and the
+        // last time at the log end. Off, the clock as given.
+        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
+        if self.term.is_some() && !self.tail.unplaced() {
+            self.expiry.now = Some(time);
+            if self.expiry.due(time).is_some() {
+                self.expire(c, time);
+            }
+        }
         let count = self.open.count;
         if count == 0 {
             return;
@@ -285,9 +334,6 @@ impl Group {
             "kernel: a seal while the batch sealed before it waits for its place in the log; Input::Appended \
              comes first"
         );
-        // Writer time never goes back: the larger of the clock and the
-        // last time at the log end. Off, the clock as given.
-        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
         touch!(self.tally, time, 8);
         self.time.end = time;
         let head = Head { resource: self.opts.resource, group: self.opts.group, term, base: self.next_end, time };

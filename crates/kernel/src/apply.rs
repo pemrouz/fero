@@ -87,6 +87,7 @@ use wire::{Keys, Reader, Refused, Version};
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
 use crate::effect::{Effects, Notice};
+use crate::expiry::Expiry;
 use crate::fold::{fold, Buffers, Folded};
 use crate::group::Group;
 use crate::index::{Hole, Id, Index};
@@ -223,7 +224,8 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, .. } = self;
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, expiry, .. } =
+            self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -328,11 +330,15 @@ impl Group {
                 fold: &mut room.fold,
                 overlay,
                 window,
+                expiry,
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
             let bytes = change.holds(wire::value::BYTES);
-            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v));
+            // A whole-row set's end, field 12 (`writer-time.4`): read only
+            // from a record with more flags.
+            let end = if rec.more.is_empty() { 0 } else { rec.expiry().unwrap_or(0) };
+            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, end));
         }
         *next += u64::from(batch.count());
         fx.made = made;
@@ -348,7 +354,8 @@ impl Group {
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
     fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, .. } = self;
+        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, expiry, .. } =
+            self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
@@ -370,14 +377,17 @@ impl Group {
             touch!(self.tally, streams, 8 + size::<Kept>());
             // A session's end raises no mark and keeps no answer (DESIGN 6,
             // L1's pick 5).
-            if r.kind == Kind::Refusal(LAPSED) {
+            if matches!(r.kind, Kind::Refusal(LAPSED)) {
                 lapses.ended_applied(streams.stream_of(r.sid));
                 continue;
             }
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
-            let (ty, bytes) = match r.kind {
-                Kind::Update(bytes) => (Type::Update, bytes),
-                Kind::Remove => (Type::Remove, false),
+            let (ty, bytes, end) = match r.kind {
+                Kind::Update(bytes) => (Type::Update, bytes, 0),
+                // A whole-row set with the row's end, field 12, right after
+                // its value (`writer-time.4`).
+                Kind::Ending(bytes) => (Type::Update, bytes, end_after(e, r.value)),
+                Kind::Remove => (Type::Remove, false, 0),
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, and it makes no notice.
                 Kind::Nothing | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
@@ -404,10 +414,11 @@ impl Group {
                 fold: &mut room.fold,
                 overlay,
                 window,
+                expiry,
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
-            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v));
+            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, end));
         }
         *next += u64::from(b.rows);
         fx.made = made;
@@ -434,6 +445,8 @@ struct Rows<'a> {
     fold: &'a mut Buffers,
     overlay: &'a mut Overlay,
     window: &'a mut Window,
+    /// The rows' ends (`expiry.rs`).
+    expiry: &'a mut Expiry,
     /// CP9's counts, when the tally is built.
     #[cfg(feature = "tally")]
     touched: &'a mut Touched,
@@ -442,8 +455,10 @@ struct Rows<'a> {
 impl Rows<'_> {
     /// Applies one change of type `ty`, field path `path` and value
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
-    /// `to` names, whose key is `key` when `to` is new. Gives whether it
-    /// made a notice.
+    /// `to` names, whose key is `key` when `to` is new. `end` is a
+    /// whole-row set's end, its field 12, 0 for none (since slice 4's A3):
+    /// the row's applied end follows a whole-row record and stays on a
+    /// field record (`expiry.rs`). Gives whether it made a notice.
     #[allow(clippy::too_many_arguments)]
     fn change<'s>(
         &mut self,
@@ -455,9 +470,13 @@ impl Rows<'_> {
         value: Option<&[u8]>,
         bytes: bool,
         v: Version,
+        end: u64,
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
+        // What the row's end needs once the change is made (`writer-time.4`),
+        // read in each arm from what it reads already, and done after them.
+        let mut ends = Ends::None;
         let (row, folded, made) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
@@ -480,8 +499,14 @@ impl Rows<'_> {
                 // A log end the judge moved past this record stays; a
                 // follower's is never past it, and meets the applied
                 // facts.
-                if p.end() <= v {
+                let met = p.end() <= v;
+                if met {
                     p.set_end(p.applied(), p.here_applied());
+                }
+                // When the record has an end or the row had one: one test of
+                // word 4 on a plain write.
+                if end != 0 || p.ends() {
+                    ends = Ends::Applied { whole, met };
                 }
                 (r, folded, false)
             }
@@ -496,6 +521,11 @@ impl Rows<'_> {
                 p.set_bytes_applied(bytes);
                 p.set_bytes_pending(self.overlay.bytes(o));
                 self.window.made(p);
+                // Its end applied, and its end at the log end, which the
+                // overlay key held.
+                if end != 0 || self.expiry.ending(o) != 0 {
+                    ends = Ends::MovedIn(o);
+                }
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
                 touch!(self, places, 0);
@@ -510,6 +540,9 @@ impl Rows<'_> {
                 p.make(self.big, key, value, v, (v, true));
                 p.set_bytes_applied(bytes);
                 self.window.made(p);
+                if end != 0 {
+                    ends = Ends::Made;
+                }
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
                 }
@@ -518,6 +551,9 @@ impl Rows<'_> {
                 (r, Folded::Moved { same: false }, true)
             }
         };
+        if ends != Ends::None {
+            self.ends(c, row, ends, end);
+        }
         #[cfg(feature = "tally")]
         if !c.place(row).is_inline() {
             self.touched.big += 1;
@@ -530,6 +566,35 @@ impl Rows<'_> {
         let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
         self.window.notice(p, self.big, row, flags, made)
     }
+
+    /// The row `r`'s end after a change whose record's end is `end`, 0 for
+    /// none (`expiry.rs`): off the plain write's path.
+    #[cold]
+    fn ends(&mut self, c: &mut Chunks, r: u32, ends: Ends, end: u64) {
+        match ends {
+            Ends::Applied { whole, met } => self.expiry.applied(c, r, whole, end, met),
+            Ends::MovedIn(o) => self.expiry.moved_in(c, r, end, o),
+            Ends::Made => self.expiry.put(c, r, (end, end)),
+            Ends::None => {}
+        }
+    }
+}
+
+/// What a change does to its row's end (`writer-time.4`; since slice 4's
+/// A3), once it is made: nothing on a plain write to a row with no end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    None,
+    /// A place's: the applied end follows a whole-row record; the log-end
+    /// end follows it where `met`, the log end not past the record.
+    Applied {
+        whole: bool,
+        met: bool,
+    },
+    /// A key left the overlay id for the place: it takes the key's end.
+    MovedIn(u32),
+    /// A new place, made with the record's end.
+    Made,
 }
 
 /// Checks a batch's head against entry `e` and this group: the resource
@@ -587,11 +652,26 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
     }
 }
 
+/// The end, field 12, a tail row's whole-row set carries right after its
+/// value at `value` (`Kind::Ending`; `writer-time.4`).
+///
+/// # Panics
+/// When it does not read: the entry is not the batch this copy sealed
+/// (`row-store.2`).
+#[cold]
+fn end_after(e: Entry<'_>, value: TailBytes) -> u64 {
+    let at = ix(value.at) + ix(value.len);
+    match e.data.get(at..).map(|rest| Reader::new(rest).varint()) {
+        Some(Ok(end)) => end,
+        _ => panic!("row-store.2: entry {}'s end after the value at {at} does not read", e.index),
+    }
+}
+
 /// The answer kept for a tail row's record, as [`kept`] gives it for the
 /// same record read from bytes.
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match kind {
-        Kind::Update(_) | Kind::Remove => (0, Some(v), None, false),
+        Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (0, Some(v), None, false),
         Kind::Nothing => (0, Some(before), None, false),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
         Kind::Call => (0, None, None, true),
