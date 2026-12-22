@@ -311,7 +311,7 @@ pub enum Lined {
 pub struct Halting {
     /// The state.
     pub state: AtomicU64,
-    /// Threads that handed or dropped their tape.
+    /// Threads that handed or dropped their tape, or closed it at a stop.
     pub handed: AtomicU64,
 }
 
@@ -754,6 +754,11 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
     }
     if !r.done {
         r.close_tape();
+        // A later halt of another thread waits for this one no more
+        // (spec/SHELL.md 2.15, "The clean stop: the picks", 8 (b)).
+        if let Some(g) = &r.k.group {
+            g.halting.handed.fetch_add(1, Ordering::AcqRel);
+        }
     }
 }
 
