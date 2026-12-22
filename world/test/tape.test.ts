@@ -87,6 +87,25 @@ const traceOf = async (t: { after: (f: () => void) => void }, threads: Threads):
   }
 }
 
+test('each setting lays a life\'s groups on as many kernel threads as its name says', async () => {
+  // `methods` has two resources, so four groups, all opened at a life's start; the front beside them, but under `one`.
+  const want: Record<Threads, number> = { one: 1, group: 5, shared2: 3, shared3: 4, shared4: 5 }
+  for (const threads of THREADS) {
+    const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', threads], {}))
+    try {
+      await r.seed('methods', 1)
+      const lives = (r.tapes.trace as SeedTrace).flatMap((s) => s.tapes)
+      assert.ok(lives.length >= 3 && lives.every((l) => l.length === want[threads]), `${threads}: ${lives.map((l) => l.length).join(' ')}`)
+      // The groups each thread opened (tape kind 23, form 10): a group a thread, or four on as many as share.
+      const opened = (lives[0] as Uint8Array[]).map((t) => events(t).filter((e) => e.kind === 23 && e.body[0] === 10).length)
+      const held: Record<Threads, number[]> = { one: [0], group: [0, 1, 1, 1, 1], shared2: [0, 2, 2], shared3: [0, 1, 1, 2], shared4: [0, 1, 1, 1, 1] }
+      assert.deepEqual([opened[0], ...opened.slice(1).sort()], held[threads], threads)
+    } finally {
+      r.close()
+    }
+  }
+})
+
 test('tape-calls holds the calls made to the tape: one missing, one other or one more is red', async () => {
   for (const threads of THREADS) {
     const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', threads], {}))
