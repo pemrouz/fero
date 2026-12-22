@@ -597,12 +597,15 @@ impl Group {
         // `bad-shape` (V5-50); then `shape-rule.2`'s kinds on the path. The
         // same read gives a field guard the field, and an op what it works
         // on.
-        // An `equals` guard's operand: it reads the row's value, or the
-        // field's, at the log end (spec/SURFACE.md 5.11, the guard's pick
-        // 4), so a row's `equals` widens the read to a whole row's value.
-        let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
-        let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
-        let read = if end.here && (!whole || w.op.is_some() || equals.is_some()) {
+        // An `equals` guard's operand is compared with the row's value, or
+        // the field's, at the log end (spec/SURFACE.md 5.11, the guard's
+        // pick 4), so a row's `equals` widens the read to a whole row's
+        // value. Its operand is taken inside the branch: taken before it,
+        // a plain write's step counted 19 instructions a record more, by
+        // callgrind, where now it counts 2 (5.11, "As built").
+        let read = if end.here && (!whole || w.op.is_some() || matches!(w.guard, Guard::Equals(_))) {
+            let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
+            let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
             let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
             self.read_end(c, end.at, ch.path(), remove, want, held)
         } else {
