@@ -14,8 +14,8 @@
 //!   like rules, read by its own `tests/rules.rs`), and since slice 1b's
 //!   step H4b `raft`, the port (spec/SHELL.md 1.2), and nothing else, with
 //!   no build script and the workspace's lints; its features are `switch`
-//!   (which turns on `rule`'s switch) and `tally`, and none is on by
-//!   default. The manifest
+//!   (which turns on `rule`'s switch), `tally` and, since A2, `overlay`
+//!   (for timing only), and none is on by default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft (but the files of `src/consensus/`,
@@ -1841,8 +1841,10 @@ fn every_test_file_makes_its_groups_through_common() {
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
 /// depends on `wire`, `rule`, `flow` and `raft` only, with no feature of theirs
-/// turned on; its features are `switch` and `tally`, none on by default;
-/// it takes the workspace's lints.
+/// turned on; its features are `switch`, `tally` and, since A2, `overlay`
+/// (for timing only, spec/SURFACE.md 5.6), none on by default and none
+/// turning on another crate's feature but `switch`; it takes the
+/// workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
@@ -1870,8 +1872,10 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         broken.push(format!("the dependencies are {deps:?}, not wire, rule, flow and raft with no feature of theirs"));
     }
     let features = sorted(table(manifest, "[features]"));
-    if features != ["switch = [\"rule/switch\"]", "tally = []"] {
-        broken.push(format!("the features are {features:?}, not `switch` and `tally` with none on by default"));
+    if features != ["overlay = []", "switch = [\"rule/switch\"]", "tally = []"] {
+        broken.push(format!(
+            "the features are {features:?}, not `overlay`, `switch` and `tally` with none on by default"
+        ));
     }
     if table(manifest, "[lints]") != ["workspace = true"] {
         broken.push("it does not take the workspace's lints".to_string());
@@ -1910,6 +1914,8 @@ fn the_manifest_check_can_fail() {
         planted("raft = { path = \"../raft\" }\n", ""),
         planted("raft = { path = \"../raft\" }", "raft = { path = \"../raft\", features = [\"x\"] }"),
         planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
+        planted("overlay = []", "overlay = []\ndefault = [\"overlay\"]"),
+        planted("overlay = []", "overlay = [\"rule/switch\"]"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];
     for (k, manifest) in bad.iter().enumerate() {
