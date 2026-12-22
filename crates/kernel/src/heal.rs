@@ -285,8 +285,10 @@ impl Heal {
         self.rest = false;
     }
 
-    /// A follower's answer (an `APPENDED`): `peer` holds the log up to
-    /// `matched`, at `now`. Once an answer, on the hot path: no heap call
+    /// A follower's accepted answer (an `APPENDED` that took the append):
+    /// `peer` holds the log up to `matched`, the index of an append it
+    /// accepted and holds on its disk, at `now`. A refused one goes to
+    /// [`Heal::refused`]. Once an answer, on the hot path: no heap call
     /// once its seat is made.
     #[inline]
     pub fn answer(&mut self, peer: u64, matched: u64, now: u64) {
@@ -296,6 +298,20 @@ impl Heal {
             return;
         }
         self.seats.push(Seat { peer, matched, answered: now });
+    }
+
+    /// A follower's refused answer (an `APPENDED` that refused the
+    /// append), at `now`: it answers now, but its hint names its own log's
+    /// end, which may hold another term's entries, so it raises nothing it
+    /// holds (`learners.3`). Once an answer, on the hot path: no heap call
+    /// once its seat is made.
+    #[inline]
+    pub fn refused(&mut self, peer: u64, now: u64) {
+        if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
+            s.answered = s.answered.max(now);
+            return;
+        }
+        self.seats.push(Seat { peer, matched: 0, answered: now });
     }
 
     /// The change the last step gave went into the log at `index`.

@@ -66,6 +66,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_learner_behind_the_commit_waits", a_learner_behind_the_commit_waits),
     ("a_learner_that_answered_long_ago_waits", a_learner_that_answered_long_ago_waits),
     ("a_full_learner_does_not_answer_now", a_full_learner_does_not_answer_now),
+    ("a_refused_append_raises_no_match", a_refused_append_raises_no_match),
     ("a_retiring_learners_place_goes_to_a_pick", a_retiring_learners_place_goes_to_a_pick),
     ("a_retiring_learner_is_not_promoted", a_retiring_learner_is_not_promoted),
     ("a_ready_learner_goes_from_three_voters_to_four", a_ready_learner_goes_from_three_voters_to_four),
@@ -565,6 +566,22 @@ fn a_learner_that_answered_long_ago_waits() -> Result<(), String> {
 
 fn a_full_learner_does_not_answer_now() -> Result<(), String> {
     expect(&learning().says(D, FULL), Got::Wait)
+}
+
+/// The door a refused `APPENDED` takes; its hint, the follower's own log
+/// end, does not reach the step.
+fn refusal(b: &mut Built, l: u8, _hint: u64, now: u64) {
+    b.heal.refused(peer(l), now);
+}
+
+fn a_refused_append_raises_no_match() -> Result<(), String> {
+    // D holds 12 of 13 and then refuses an append, its hint 20 (its log's
+    // end, entries of another term): it answers now, but holds no more.
+    let mut b = learning().answer(D, 12, Some(1_000)).build();
+    refusal(&mut b, D, 20, NOW);
+    same("after the refusal", b.step(NOW), Got::Wait)?;
+    b.heal.answer(peer(D), 13, NOW + 1);
+    same("once it takes the append", b.step(NOW + 1), Got::Promote(D))
 }
 
 fn a_retiring_learners_place_goes_to_a_pick() -> Result<(), String> {

@@ -119,12 +119,14 @@ fn a_step_names_no_heap_word() {
         let found = heap_words(body(&text, head));
         assert!(found.is_empty(), "{head}: {}", found.join("\n"));
     }
-    // `answer` pushes only a seat it has not made: once an answer, the
-    // seat found first.
-    let answer = body(&text, "pub fn answer(");
-    let found = answer.find("iter_mut().find(").expect("answer finds the seat");
-    let pushed = answer.find("push(").expect("answer makes a seat");
-    assert!(found < pushed, "answer finds the seat before it makes one");
+    // `answer` and `refused` push only a seat they have not made: once an
+    // answer, the seat found first.
+    for head in ["pub fn answer(", "pub fn refused("] {
+        let answer = body(&text, head);
+        let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
+        let pushed = answer.find("push(").expect("an answer makes a seat");
+        assert!(found < pushed, "{head} finds the seat before it makes one");
+    }
     // The scan can fail: each planted line is found.
     for planted in [
         "let v = Vec::new();",
