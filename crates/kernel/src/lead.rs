@@ -398,7 +398,9 @@ impl Group {
                                 let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
                                 p.set_end(ve, there);
                                 p.set_bytes_pending(bytes);
-                                if whole {
+                                // Only a row that has an end or gets one
+                                // reaches its place again (PK7).
+                                if whole && (ends != 0 || p.ends()) {
                                     let (a, _) = expiry.of(c, r);
                                     expiry.put(c, r, (a, ends));
                                 }
