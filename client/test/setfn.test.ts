@@ -221,6 +221,76 @@ test('F5: held, the retry waits for the fold to pass the conflict\'s current, th
   void h
 })
 
+test('F5: a destroy() while set(fn) waits for the fold ends it destroyed, with nothing more sent, and the process waits no more (write-surface.9)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  s.auto.deltas = false
+  let calls = 0
+  const h = f.set([K], (now: { n: number }) => {
+    calls++
+    return { n: now.n + 1 }
+  })
+  await settle()
+  const b = s.put({ [K]: { n: 5 } })
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
+  await settle()
+  assert.equal(calls, 1, 'it waits for the fold')
+  await f.destroy()
+  const e = await fails(h)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.key], ['destroyed', 'refused', [K]])
+  await settle()
+  assert.equal(calls, 1, 'fn is not called again')
+  assert.equal(writes(s).length, 1, 'no write after it')
+  assert.equal(s.client.waits(), false, 'nothing holds the process')
+})
+
+test('F5: with two handles, a destroy() of the other leaves a waiting set(fn) waiting, and a destroy() of its own ends it destroyed (write-surface.9)', async () => {
+  const { s, f } = await start()
+  const g = await opened(s)
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  s.auto.deltas = false
+  const seen: unknown[] = []
+  const mine = f.set([K], (now: { n: number }) => {
+    seen.push(now)
+    return { n: now.n + 1 }
+  })
+  let theirs = 0
+  const other = g.set([K], (now: { n: number }) => {
+    theirs++
+    return { n: now.n + 2 }
+  })
+  await settle()
+  assert.equal(writes(s).length, 2)
+  const b = s.put({ [K]: { n: 5 } })
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
+  await answer(s, writes(s)[1]!, { code: CONFLICT, current: at(b) })
+  await settle()
+  await g.destroy()
+  const e = await fails(other)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'destroyed', 'its own handle\'s destroy() ends it')
+  assert.equal(await settled(mine), false, 'the other handle\'s set(fn) still waits')
+  const whole = s.subs.filter((x) => x.sub.selector === WHOLE && x.sub.group === 0).at(-1)!
+  s.deltaOf(whole, [b])
+  s.flush()
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }, { n: 5 }], 'it reads again once the fold has passed current')
+  assert.equal(theirs, 1, 'the destroyed one is not called again')
+  assert.equal(writes(s).length, 3, 'one write more, the waiting one\'s')
+  assert.deepEqual(itemOf(writes(s)[2]!).write.change.value, { n: 6 })
+  const b2 = s.put({ [K]: { n: 6 } })
+  await answer(s, writes(s)[2]!, { code: 0, version: at(b2) })
+  s.deltaOf(whole, [b2])
+  s.flush()
+  await settle()
+  assert.equal(((await mine) as Ack).version, versionText(0, at(b2).seq), 'and wins')
+})
+
 test('F5: not held, the second one-time read\'s cursor names the conflict\'s current (write-surface.9)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
