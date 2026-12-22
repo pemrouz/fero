@@ -106,6 +106,14 @@
 //! list's index against 7.0 to 8.5, and the first on the whole hand-back
 //! too (9.1 to 10.2 against 8.1 to 8.8).
 //!
+//! A form tried for the leader's step, and not kept: a `Heal` of 248 bytes
+//! in place of 272, the kept ask, the hint record's time and the last
+//! transfer's time held with sentinels (asker 0, `u64::MAX`) in place of
+//! `Option`s. Read six times each in turn, the tick at rest took 6.2 to
+//! 7.8 times a list's index (medians by size) against 5.5 to 5.6, and the
+//! full step on 100 machines 0.43 times its yardstick against 0.36; the
+//! hand-back's and the hints' cases were the same.
+//!
 //! The front's heap first ordered its asks by two fields, rank and then
 //! order; one u128 that holds both took 1.8 to 2.6 times the plain heap
 //! with 100 waiting against 2.4 to 3.1, and 1.7 to 2.2 with 4,096 against
