@@ -738,6 +738,32 @@ impl Node {
         self.links.give_parts_back(parts);
     }
 
+    /// Steps on a frame from `link` of which this thread takes the
+    /// messages at the places `list` names (tape kind 25; spec/SHELL.md
+    /// 2.15), with the parts the link thread read it into: as
+    /// [`Node::step`] on `NodeIn::Part`, but Node walks the parts lent for
+    /// the step and reads no frame itself, as [`Node::step_frame`] does for
+    /// a whole frame (HT4's review fixes, pick 5). The tape holds the frame
+    /// and the list, as for any kind 25; a replay reads its parts again
+    /// with the same function. Parts that hold no message leave the frame
+    /// to Node's own read. `parts` comes back as it went in.
+    ///
+    /// # Panics
+    /// As [`Node::step`] on `NodeIn::Part`.
+    pub fn step_part(
+        &mut self,
+        link: u32,
+        list: &[u8],
+        bytes: &[u8],
+        parts: &mut wire::parts::Parts,
+        tape: &mut Tape,
+        out: &mut NodeOut,
+    ) {
+        self.links.lend_parts(parts);
+        self.step(NodeIn::Part { link, list, bytes }, tape, out);
+        self.links.give_parts_back(parts);
+    }
+
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics
@@ -1443,6 +1469,14 @@ impl Node {
     /// replays (spec/SHELL.md 5.1, as built at H4c).
     pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
         self.drive.as_ref().expect(IN).views()
+    }
+
+    /// How many log entries this Node applied, of every group it holds. A
+    /// view, for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.drive.as_ref().expect(IN).given()
     }
 
     /// A group of an open resource, by the resource's number. A view, for

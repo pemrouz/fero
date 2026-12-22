@@ -79,6 +79,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         split: false,
         tls: None,
         meter: None,
+        threads: ::io::tape::Threads::One,
     }
 }
 
@@ -111,7 +112,7 @@ fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, 
         .unwrap()
         .filter_map(|e| {
             let p = e.unwrap().path();
-            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-"))?.parse().ok()?;
+            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().ok()?;
             Some((n, p))
         })
         .collect();
@@ -121,12 +122,12 @@ fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, 
     for (n, p) in &files {
         let bytes = std::fs::read(p).unwrap();
         let read = wire::tape::read(&bytes).unwrap();
-        assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-{n}'s header");
+        assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-0-{n}'s header");
         assert_eq!(read.torn, 0, "a clean stop leaves no torn event");
         assert_eq!(*n, ::io::tape::events_in(&events), "a file named by its first event");
         events.extend_from_slice(read.events);
     }
-    let made = Made::read(&RealDisk, folder, epoch).unwrap();
+    let made = Made::read(&RealDisk, folder, epoch, 0).unwrap();
     (events, made)
 }
 
@@ -375,12 +376,12 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
         .unwrap()
         .filter_map(|e| {
             let p = e.unwrap().path();
-            p.file_name()?.to_str()?.starts_with(&format!("tape-{epoch}-")).then_some(p)
+            p.file_name()?.to_str()?.starts_with(&format!("tape-{epoch}-0-")).then_some(p)
         })
         .map(|p| wire::tape::read(&std::fs::read(p).unwrap()).unwrap().events.len())
         .sum();
     assert_eq!(events, 0, "no tape event with the tape off");
-    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.project, PROJECT, "node-<E> is still written");
 }
 
@@ -423,6 +424,47 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     assert!(r(&m.rounds) >= 1 && r(&m.flushes) >= 1 && r(&m.jrows) >= r(&m.entries), "the journal's rounds");
     assert!(r(&m.write_ns) > 0 && r(&m.flush_ns) > 0 && r(&m.jbytes) > 0, "its writes' and flushes' time");
     assert_eq!(s.stats().blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(s.stop(), "a clean stop");
+}
+
+/// The meter counts the entries applied of every resource the kernel
+/// thread holds (spec/SHELL.md 2.15, "HT4's second fix round: the picks",
+/// item 5 (c)): under `one`, with two resources open and writes to the one
+/// of the higher id alone, the entries applied rise as the entries handed
+/// to the journal do. It read only the lowest id's copies before, so 0.
+#[test]
+fn the_meter_counts_entries_of_every_resource() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let m = Arc::new(::io::meter::Meter::default());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.meter = Some(Arc::clone(&m));
+    let s = Server::start(o).unwrap();
+    let mut names = ["orders", "stock"];
+    names.sort_by_key(|n| resource_id(PROJECT, n));
+    for n in names {
+        let _ = s.call(Call::Open { name: n.into(), options: vec![8, 0] });
+    }
+    assert!(turn_until(&s, 10_000, leads), "this server leads");
+    // The elections' entries applied before the count starts.
+    let _ = turn_until(&s, 300, |_| false);
+    let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
+    let (entries0, applied0) = (r(&m.entries), r(&m.applied));
+    let o = load::Opts::new(PROJECT, &hosts, names[1], 0x5eed);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
+    });
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    let rise = || (r(&m.entries) - entries0, r(&m.applied) - applied0);
+    let settled = turn_until(&s, 5_000, |_| {
+        let (entries, applied) = rise();
+        entries > 0 && applied == entries
+    });
+    assert!(settled, "(entries, applied) since the count began: {:?}", rise());
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop(), "a clean stop");
 }
 
@@ -578,9 +620,10 @@ fn a_late_wake_holds_up_no_send() {
 /// its catch.
 #[test]
 fn only_the_kernel_threads_panic_unwinds() {
-    use ::io::server::{aborts, KERNEL_THREAD};
-    assert!(!aborts(Some(KERNEL_THREAD)));
-    for other in [Some("fero-tape"), Some("fero-journal"), Some("fero-reader"), Some("main"), None] {
+    use ::io::server::{aborts, kernel_thread};
+    assert!(!aborts(Some(&kernel_thread(0))) && !aborts(Some(&kernel_thread(7))));
+    for other in [Some("fero-tape"), Some("fero-journal"), Some("fero-reader"), Some("main"), Some("fero-kernel"), None]
+    {
         assert!(aborts(other), "{other:?}");
     }
 }
@@ -991,7 +1034,7 @@ fn node_e_holds_each_option_it_was_made_from() {
     let s = Server::start(o).unwrap();
     let (folder, epoch, first) = (s.folder().to_path_buf(), s.epoch(), s.first_chain());
     assert!(s.stop());
-    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.every, ::io::server::DIGEST_EVERY);
     assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
     assert_eq!(
@@ -1021,7 +1064,7 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
     assert!(s.stop());
-    let made = Made::read(&RealDisk, &folder, epoch).unwrap();
+    let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     let life = Key::new(made.key);
     let names: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = ::io::names::Cluster::new(PROJECT, &names, 0).unwrap();
@@ -1057,6 +1100,9 @@ fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
         session_ms: 2,
         election_ms: 3,
         project: "shop".into(),
+        thread: 0,
+        group: "all".into(),
+        threads: ::io::tape::Threads::One,
     };
     for text in [format!("{m:?}"), format!("{m:#?}")] {
         for (what, byte) in [("key", 0xA7u8), ("seed", 0xC3)] {
@@ -1088,6 +1134,9 @@ fn a_made_record_keeps_any_project_name() {
         session_ms: 2,
         election_ms: 3,
         project: "a b\nc\0d\u{ff}\u{1F600} ".into(),
+        thread: 0,
+        group: "all".into(),
+        threads: ::io::tape::Threads::One,
     };
     let line = m.line();
     assert_eq!(line.matches('\n').count(), 1, "the record is one line");

@@ -21,6 +21,12 @@
 //!   `a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts`
 //!   (SHELL 2.9, "H7's review fixes", pick 2): one real `bare` each, the
 //!   panic made by `FERO_BARE_PANIC` and `FERO_BARE_PANIC_KERNEL`.
+//! - `bare_s_listen_leaves_a_tape_that_replays`: `bare` with its listen
+//!   on, its tape read and replayed.
+//!
+//! Since HT4 (spec/SHELL.md 2.15, as built at HT4, pick 17) every server
+//! here runs a kernel thread a group (`group`, `bare`'s default), so each
+//! life is a tape a kernel thread, and each thread's replays `same`.
 
 mod common;
 
@@ -88,6 +94,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
         split: false,
         tls: None,
         meter: None,
+        threads: ::io::tape::Threads::Group,
     }
 }
 
@@ -123,12 +130,21 @@ fn writes(s: &Server, hosts: &[String], n: u64, stream: u64) {
     writer.join().unwrap().unwrap();
 }
 
-/// Each life must replay `same`, with some inputs.
+/// How many lives a trace holds: its epochs, each with a tape a kernel
+/// thread.
+fn epochs(trace: &Trace) -> usize {
+    let mut e: Vec<u64> = trace.lives.iter().map(|l| l.epoch).collect();
+    e.dedup();
+    e.len()
+}
+
+/// Each kernel thread of each life must replay `same`, with some inputs.
 fn all_same(dir: &Scratch, lives: usize) {
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    assert_eq!(epochs(&trace), lives, "lives");
     let replayed = replay_dir(dir.path()).unwrap();
-    assert_eq!(replayed.len(), lives, "{replayed:?}");
-    for (epoch, r) in &replayed {
-        assert!(matches!(r, Replayed::Same(n) if *n > 0), "life {epoch}: {r:?}");
+    for ((epoch, r), life) in replayed.iter().zip(&trace.lives) {
+        assert!(matches!(r, Replayed::Same(n) if *n > 0), "life {epoch} thread {}: {r:?}", life.thread);
     }
 }
 
@@ -398,17 +414,23 @@ fn a_root_call_during_a_slow_restore_waits_for_its_open() {
     assert!(answered, "the root call is answered");
     assert_eq!(*got.lock().unwrap(), Some(Some(DONE)), "the root call ends done");
     assert!(took >= Duration::from_millis(300), "the restore was not slow: {took:?}");
-    let restores = s.stats().restores.load(Ordering::Acquire);
+    let restores: u64 = s.views().iter().map(|v| v.stats.restores.load(Ordering::Acquire)).sum();
     assert!(restores >= 1, "the open asked no restore");
     assert!(s.stop());
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
 
+    // The thread the call went to took its frame before its own restore's
+    // last piece.
     let trace = Trace::read(&RealDisk, dir.path()).unwrap();
-    let life = trace.lives.last().unwrap();
-    let events = events_of(&life.tape);
-    let up = events.iter().find(|e| e.0 == kind::LINK_UP).expect("the client's link up").1;
-    let call = events.iter().position(|e| e.0 == kind::FRAME && e.1 == up).expect("the call's frame");
-    let last_boot = events.iter().rposition(|e| e.0 == kind::BOOT).expect("a boot piece");
+    let last = trace.lives.last().unwrap().epoch;
+    let took = trace.lives.iter().filter(|l| l.epoch == last).find_map(|life| {
+        let events = events_of(&life.tape);
+        let up = events.iter().find(|e| e.0 == kind::LINK_UP)?.1;
+        let call = events.iter().position(|e| e.0 == kind::FRAME && e.1 == up)?;
+        let last_boot = events.iter().rposition(|e| e.0 == kind::BOOT)?;
+        Some((call, last_boot))
+    });
+    let (call, last_boot) = took.expect("a thread that took the call's frame and restored");
     assert!(call < last_boot, "the call came after the restore: event {call}, the last boot piece {last_boot}");
     all_same(&dir, 2);
 }
@@ -468,18 +490,32 @@ fn split_socket() -> Result<(), String> {
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     // Off, a frame's head goes on as an event of its own, which a strict
     // read refuses.
+    // Under `group` each frame goes whole to the thread of its asks'
+    // group: each thread's frames, in order, are a part of those sent.
     let trace = Trace::read(&RealDisk, dir.path()).map_err(|e| e.to_string())?;
-    let events = events_of(&trace.lives[0].tape);
-    let up = events.iter().find(|e| e.0 == kind::LINK_UP).ok_or("no link up")?.1;
-    let got: Vec<&Vec<u8>> = events.iter().filter(|e| e.0 == kind::FRAME && e.1 == up).map(|e| &e.2).collect();
-    if got.len() != frames.len() || got.iter().zip(&frames).any(|(a, b)| *a != b) {
-        return Err(format!("{} frame events on the client's link for {} frames sent", got.len(), frames.len()));
+    let mut all = 0;
+    for life in &trace.lives {
+        let events = events_of(&life.tape);
+        let Some(up) = events.iter().find(|e| e.0 == kind::LINK_UP).map(|e| e.1) else { continue };
+        let got: Vec<&Vec<u8>> = events.iter().filter(|e| e.0 == kind::FRAME && e.1 == up).map(|e| &e.2).collect();
+        let mut sent = frames.iter();
+        if !got.iter().all(|g| sent.any(|f| f == *g)) {
+            return Err(format!("thread {}: a frame event that is no frame sent, or out of order", life.thread));
+        }
+        all += got.len();
+    }
+    if all != frames.len() {
+        return Err(format!("{all} frame events on the client's link for {} frames sent", frames.len()));
     }
     Ok(())
 }
 
-/// The planted call's text, as Node panics with it.
-const FAULT: &str = "kernel: a fresh point of a resource not open is the caller's fault (server/DESIGN.md 2.13)";
+/// The planted call's text, as the front's Node panics with it under
+/// `group`: the hub hands the call whole to the front (spec/SHELL.md 2.15,
+/// as built at HT4, pick 6).
+const FAULT: &str = "kernel: a take, an open, a close or a fresh point on a thread of `Threads::Group` is the \
+                     caller's fault: the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15, as built at \
+                     HT1, pick 1)";
 
 #[test]
 fn a_kernel_fault_in_three_processes_loses_no_write() {
@@ -554,11 +590,12 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     // Every life of every dir, replayed from the dir alone.
     for (i, d) in dirs.iter().enumerate() {
         let trace = Trace::read(&RealDisk, d.path()).unwrap();
-        let lives = trace.lives.len();
-        assert_eq!(lives, if i == k { 2 } else { 1 }, "server {i}'s lives");
+        assert_eq!(epochs(&trace), if i == k { 2 } else { 1 }, "server {i}'s lives");
         let replayed = replay_dir(d.path()).unwrap();
         for ((epoch, r), life) in replayed.iter().zip(&trace.lives) {
-            if i == k && *epoch == trace.lives[0].epoch {
+            // The front took the planted call and faulted; each other
+            // thread handed its tape and replays `same`.
+            if i == k && *epoch == trace.lives[0].epoch && life.thread == 0 {
                 let events = events_of(&life.tape);
                 let inputs = u64::try_from(events.iter().filter(|e| e.0 != kind::DIGEST).count()).unwrap();
                 let last = events.last().map(|e| e.0);
@@ -640,8 +677,25 @@ fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     let (status, _) = one_that_panics(&dir, "FERO_BARE_PANIC_KERNEL", said);
     assert_eq!(status.signal(), Some(6), "not SIGABRT: {status:?}");
     let trace = Trace::read(&RealDisk, dir.path()).unwrap();
-    assert_eq!(trace.lives.len(), 1);
-    assert!(!trace.lives[0].tape.is_empty(), "the fault wrote no tape");
+    assert_eq!(epochs(&trace), 1);
+    assert!(trace.lives.len() >= 3, "a front and a thread a group: {}", trace.lives.len());
+    assert!(trace.lives.iter().all(|l| !l.tape.is_empty()), "the fault wrote no tape");
     let replayed = replay_dir(dir.path()).unwrap();
-    assert!(matches!(replayed[0].1, Replayed::Same(n) if n > 0), "{replayed:?}");
+    assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
+}
+
+/// `bare`'s listen (`FERO_BARE_LISTEN`), the hop's reading's switch, names
+/// whole rows by a count of 0 fields: its call is on the tape, and the
+/// tape reads and replays `same`. An empty list of fields is not a count
+/// and leaves the tape unread.
+#[test]
+fn bare_s_listen_leaves_a_tape_that_replays() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_LISTEN", "1")]);
+    assert!(until(|| p.up()), "the server is up");
+    assert!(until(|| p.leads0().is_some()), "the server leads");
+    assert!(p.stop(), "the server stops cleanly");
+    all_same(&dir, 1);
 }

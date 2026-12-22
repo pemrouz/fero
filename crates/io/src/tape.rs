@@ -22,7 +22,7 @@
 //! behind one header, its `node-<E>`, and each folder's journal rows,
 //! read with the readers the world's traces are read with.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -37,7 +37,7 @@ use wire::tape::Header;
 use crate::boot::whole;
 use crate::dir::{chain_of, segments, Files};
 use crate::disk::{Disk, Handle};
-use crate::port::{Gone, PortIn, PortOut, Taker};
+use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 
 /// The tape's dials (SHELL 2.9, "As built at H7"; each a guess until H11's
 /// runs).
@@ -101,12 +101,31 @@ pub struct Counts {
     pub failed: OnceLock<String>,
 }
 
-/// The tape writer's thread, and its queues until the kernel thread takes
-/// its end.
+/// A tape buffer a kernel thread handed: its thread and its bytes.
+#[derive(Debug)]
+pub struct Handed {
+    /// The kernel thread's number in the life.
+    pub thread: u64,
+    /// Its bytes, whole events.
+    pub buf: Vec<u8>,
+}
+
+impl Weigh for Handed {
+    fn weight(&self) -> usize {
+        self.buf.len()
+    }
+}
+
+/// A kernel thread's end as the writer learns it: its thread, where its
+/// buffers go back, and its count of buffers done.
+type Join = (u64, Sender<Vec<u8>>, Arc<AtomicU64>);
+
+/// The tape writer's thread, and its queues, from which each kernel
+/// thread's end is made (spec/SHELL.md 2.15, as built at HT4, pick 14).
 #[derive(Debug)]
 pub struct TapeWriter {
-    tx: Option<SyncSender<Vec<u8>>>,
-    back: Option<Receiver<Vec<u8>>>,
+    tx: Option<SyncSender<Handed>>,
+    joins: Option<Sender<Join>>,
     counts: Arc<Counts>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -122,7 +141,7 @@ impl TapeWriter {
     pub fn start(files: Files, dials: Dials) -> io::Result<TapeWriter> {
         dials.check()?;
         let (tx, rx) = mpsc::sync_channel(dials.queue);
-        let (btx, back) = mpsc::channel();
+        let (jtx, joins) = mpsc::channel();
         let counts = Arc::new(Counts::default());
         let stop = Arc::new(AtomicBool::new(false));
         let header = Header { epoch: files.epoch(), member: files.member() };
@@ -131,27 +150,33 @@ impl TapeWriter {
             header,
             dials,
             counts: Arc::clone(&counts),
+            streams: BTreeMap::new(),
             events: 0,
-            open: None,
             kept: VecDeque::new(),
             held: 0,
             ended: false,
         };
         let st = Arc::clone(&stop);
-        let thread = thread::Builder::new().name("fero-tape".into()).spawn(move || w.run(&rx, &btx, &st))?;
-        Ok(TapeWriter { tx: Some(tx), back: Some(back), counts, stop, thread: Some(thread), dials })
+        let thread = thread::Builder::new().name("fero-tape".into()).spawn(move || w.run(&rx, &joins, &st))?;
+        Ok(TapeWriter { tx: Some(tx), joins: Some(jtx), counts, stop, thread: Some(thread), dials })
     }
 
-    /// The kernel thread's end, with an outbox of `cap` bytes; taken once.
-    pub fn end(&mut self, cap: usize) -> Option<TapeEnd> {
-        let tx = self.tx.take()?;
-        let back = self.back.take()?;
+    /// Kernel thread `thread`'s end, with an outbox of `cap` bytes; one a
+    /// thread, its buffers written to its own files, `tape-<E>-<k>-<n>`.
+    /// None once the writer stopped.
+    pub fn end(&self, thread: u64, cap: usize) -> Option<TapeEnd> {
+        let tx = self.tx.clone()?;
+        let (btx, back) = mpsc::channel();
+        let done = Arc::new(AtomicU64::new(0));
+        self.joins.as_ref()?.send((thread, btx, Arc::clone(&done))).ok()?;
         let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
         Some(TapeEnd {
+            thread,
             out: PortOut::new(tx, cap, taker),
             back: PortIn::new(back),
             spares: (0..self.dials.keep).map(|_| Vec::with_capacity(self.dials.hand * 2)).collect(),
             handed: 0,
+            done,
             counts: Arc::clone(&self.counts),
             dials: self.dials,
         })
@@ -171,6 +196,7 @@ impl TapeWriter {
     fn halt(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.tx = None;
+        self.joins = None;
         if let Some(t) = self.thread.take() {
             t.thread().unpark();
             // A writer that panicked has nothing left to stop.
@@ -185,11 +211,24 @@ impl Drop for TapeWriter {
     }
 }
 
-/// The file being written: its handle and its size.
+/// The file being written: its handle, its size and its name.
 #[derive(Debug)]
 struct Open {
     handle: Handle,
     size: u64,
+    name: String,
+}
+
+/// One kernel thread's stream of files.
+#[derive(Debug)]
+struct Stream {
+    /// Its events written so far in the life: its next file's number.
+    events: u64,
+    open: Option<Open>,
+    /// Where its buffers go back.
+    back: Option<Sender<Vec<u8>>>,
+    /// Its buffers done.
+    done: Arc<AtomicU64>,
 }
 
 /// The writer thread's state.
@@ -199,9 +238,10 @@ struct Writer {
     header: Header,
     dials: Dials,
     counts: Arc<Counts>,
-    /// Events written so far in the life: the next file's number.
+    /// Each kernel thread's stream, by its number.
+    streams: BTreeMap<u64, Stream>,
+    /// Events written so far in the life, every thread's.
     events: u64,
-    open: Option<Open>,
     /// This life's tape files, oldest first, with their sizes.
     kept: VecDeque<(String, u64)>,
     /// Their sizes together.
@@ -211,17 +251,26 @@ struct Writer {
 }
 
 impl Writer {
-    /// Takes buffers until the kernel thread's end hangs up, or the stop
-    /// comes with none left; parks when there is none.
-    fn run(&mut self, rx: &Receiver<Vec<u8>>, back: &Sender<Vec<u8>>, stop: &AtomicBool) {
+    /// Takes buffers until every end hangs up, or the stop comes with none
+    /// left; parks when there is none. A thread's end is joined before its
+    /// first buffer, since it is told before the end is made.
+    fn run(&mut self, rx: &Receiver<Handed>, joins: &Receiver<Join>, stop: &AtomicBool) {
         loop {
             match rx.try_recv() {
-                Ok(mut b) => {
-                    self.write(&b);
+                Ok(Handed { thread, buf: mut b }) => {
+                    while let Ok((t, back, done)) = joins.try_recv() {
+                        self.streams.insert(t, Stream { events: 0, open: None, back: Some(back), done });
+                    }
+                    self.write(thread, &b);
                     self.counts.done.fetch_add(1, Ordering::AcqRel);
                     b.clear();
-                    // An end that hung up keeps no spares.
-                    let _ = back.send(b);
+                    if let Some(st) = self.streams.get(&thread) {
+                        st.done.fetch_add(1, Ordering::AcqRel);
+                        // An end that hung up keeps no spares.
+                        if let Some(back) = &st.back {
+                            let _ = back.send(b);
+                        }
+                    }
                 }
                 Err(TryRecvError::Empty) => {
                     if stop.load(Ordering::Acquire) {
@@ -234,10 +283,11 @@ impl Writer {
         }
     }
 
-    /// One buffer: written, or let go once the tape has ended.
-    fn write(&mut self, b: &[u8]) {
+    /// One buffer of thread `thread`: written, or let go once the tape has
+    /// ended.
+    fn write(&mut self, thread: u64, b: &[u8]) {
         if !self.ended {
-            match self.put(b) {
+            match self.put(thread, b) {
                 Ok(()) => return,
                 Err(e) => {
                     self.ended = true;
@@ -248,41 +298,59 @@ impl Writer {
         self.counts.lost.fetch_add(len64(b), Ordering::AcqRel);
     }
 
-    fn put(&mut self, b: &[u8]) -> io::Result<()> {
-        if self.open.as_ref().is_none_or(|o| o.size >= self.dials.roll) {
-            self.roll()?;
+    fn put(&mut self, thread: u64, b: &[u8]) -> io::Result<()> {
+        let st = self.streams.entry(thread).or_insert_with(|| Stream {
+            events: 0,
+            open: None,
+            back: None,
+            done: Arc::default(),
+        });
+        if st.open.as_ref().is_none_or(|o| o.size >= self.dials.roll) {
+            let events = st.events;
+            self.roll(thread, events)?;
         }
-        let Some(o) = self.open.as_mut() else { return Err(io::Error::other("no tape file")) };
+        let Some(st) = self.streams.get_mut(&thread) else { return Err(io::Error::other("no tape stream")) };
+        let Some(o) = st.open.as_mut() else { return Err(io::Error::other("no tape file")) };
         self.files.disk().write_all_at(&o.handle, o.size, b)?;
         let len = len64(b);
         o.size += len;
         self.held += len;
-        if let Some(k) = self.kept.back_mut() {
+        let name = o.name.clone();
+        if let Some(k) = self.kept.iter_mut().rev().find(|k| k.0 == name) {
             k.1 += len;
         }
-        self.events += events_in(b);
+        let n = events_in(b);
+        st.events += n;
+        self.events += n;
         self.counts.written.fetch_add(len, Ordering::AcqRel);
         self.counts.events.store(self.events, Ordering::Release);
         Ok(())
     }
 
-    /// A new file, its header first; then the window.
-    fn roll(&mut self) -> io::Result<()> {
-        let name = format!("tape-{}-{}", self.header.epoch, self.events);
+    /// A new file of thread `thread`, its header first, named by the
+    /// thread's events so far; then the window, over every thread's files.
+    fn roll(&mut self, thread: u64, events: u64) -> io::Result<()> {
+        let name = format!("tape-{}-{thread}-{events}", self.header.epoch);
         let handle = self.files.create(&name)?;
         let mut head = Vec::new();
         wire::tape::put_header(&mut head, &self.header);
         self.files.disk().write_all_at(&handle, 0, &head)?;
         let size = len64(&head);
-        self.open = Some(Open { handle, size });
+        if let Some(st) = self.streams.get_mut(&thread) {
+            st.open = Some(Open { handle, size, name: name.clone() });
+        }
         self.kept.push_back((name, size));
         self.held += size;
         self.counts.files.fetch_add(1, Ordering::AcqRel);
         self.counts.written.fetch_add(size, Ordering::AcqRel);
         // The oldest go while the life's files hold more than the window;
-        // never the one just begun.
+        // never a file a thread still writes.
         while self.held > self.dials.window && self.kept.len() > 1 {
             let Some((old, size)) = self.kept.pop_front() else { break };
+            if self.streams.values().any(|st| st.open.as_ref().is_some_and(|o| o.name == old)) {
+                self.kept.push_front((old, size));
+                break;
+            }
             match self.files.remove(&old) {
                 Ok(()) => {
                     self.counts.removed.fetch_add(1, Ordering::AcqRel);
@@ -322,11 +390,15 @@ pub fn events_in(b: &[u8]) -> u64 {
 /// buffers it hands back, and the spares kept for the next swaps.
 #[derive(Debug)]
 pub struct TapeEnd {
-    out: PortOut<Vec<u8>>,
+    /// The kernel thread whose end it is.
+    thread: u64,
+    out: PortOut<Handed>,
     back: PortIn<Vec<u8>>,
     spares: Vec<Vec<u8>>,
     /// Buffers handed, the outbox's among them.
     handed: u64,
+    /// This end's buffers the writer is done with.
+    done: Arc<AtomicU64>,
     counts: Arc<Counts>,
     dials: Dials,
 }
@@ -362,7 +434,7 @@ impl TapeEnd {
         let next = self.spares.pop().unwrap_or_else(|| Vec::with_capacity(self.dials.hand * 2));
         let full = std::mem::replace(buf, next);
         self.handed += 1;
-        self.out.try_send(full)
+        self.out.try_send(Handed { thread: self.thread, buf: full })
     }
 
     /// A halt that is no clean stop and no kernel fault (SHELL 2.9, "H7's
@@ -395,11 +467,11 @@ impl TapeEnd {
         self.out.under_half()
     }
 
-    /// Whether the writer is done with every buffer handed: none waits in
-    /// the outbox, and the writer counted each.
+    /// Whether the writer is done with every buffer this end handed: none
+    /// waits in the outbox, and the writer counted each.
     #[must_use]
     pub fn written(&self) -> bool {
-        self.out.waiting() == 0 && self.counts.done.load(Ordering::Acquire) >= self.handed
+        self.out.waiting() == 0 && self.done.load(Ordering::Acquire) >= self.handed
     }
 
     /// The buffers that wait in the outbox for the writer's queue to have
@@ -451,6 +523,47 @@ pub struct Made {
     pub election_ms: u64,
     /// The project.
     pub project: String,
+    /// The kernel thread's number in the life: 0 under `one`, and the
+    /// front's under `group`.
+    pub thread: u64,
+    /// The group its Node holds, as the record writes it: `all` under
+    /// `one`, `none` for the front, `<32 hex resource id>:<group>` for a
+    /// group's thread.
+    pub group: String,
+    /// The setting the life runs.
+    pub threads: Threads,
+}
+
+/// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
+/// kernel thread, or a kernel thread a group beside the front thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Threads {
+    /// Every group on one kernel thread, thread 0.
+    #[default]
+    One,
+    /// A kernel thread a group, and the front, thread 0, which holds none.
+    Group,
+}
+
+impl Threads {
+    /// The setting's word: `one` or `group`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Threads::One => "one",
+            Threads::Group => "group",
+        }
+    }
+
+    /// The setting a word names.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Threads> {
+        match word {
+            "one" => Some(Threads::One),
+            "group" => Some(Threads::Group),
+            _ => None,
+        }
+    }
 }
 
 /// A secret's place in a `Debug`: its name and `(..)`, no byte of it.
@@ -476,18 +589,23 @@ impl core::fmt::Debug for Made {
             .field("session_ms", &self.session_ms)
             .field("election_ms", &self.election_ms)
             .field("project", &self.project)
+            .field("thread", &self.thread)
+            .field("group", &self.group)
+            .field("threads", &self.threads)
             .finish()
     }
 }
 
-/// The record's first words.
-const MADE_HEAD: &str = "fero-node 2";
+/// The record's first words (SHAPES 6.1: since HT4, `fero-node 3`; a
+/// reader refuses the older heads).
+const MADE_HEAD: &str = "fero-node 3";
 
 impl Made {
-    /// The record's name in the folder of life `epoch`.
+    /// The record's name in the folder of life `epoch`, for kernel thread
+    /// `thread`.
     #[must_use]
-    pub fn name(epoch: u64) -> String {
-        format!("node-{epoch}")
+    pub fn name(epoch: u64, thread: u64) -> String {
+        format!("node-{epoch}-{thread}")
     }
 
     /// The record's line, with its end.
@@ -498,14 +616,19 @@ impl Made {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} first={} tick-ms={} committed={} inflight={} \
-             uncommitted={} memory={} ping-ms={} ping-most-ms={} restore-at-open={} ping-idle={} transfer={} \
-             ring={} queue={} part={} frame={} past={} fresh-ms={} session-ms={} election-ms={} project={}\n",
+            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} held={} thread={} group={} threads={} first={} \
+             tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
+             restore-at-open={} ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
+             session-ms={} election-ms={} project={}\n",
             self.every,
             self.me,
             self.hosts.join(","),
             hex(&self.seed),
             hex(&self.key),
+            u8::from(r.held),
+            self.thread,
+            self.group,
+            self.threads.word(),
             r.first_chain,
             r.tick_ms,
             r.committed_per_ready,
@@ -538,7 +661,7 @@ impl Made {
             .strip_suffix('\n')
             .and_then(|t| t.strip_prefix(MADE_HEAD))
             .and_then(|t| t.strip_prefix(' '))
-            .ok_or("node settings: not one line that begins `fero-node 2`")?;
+            .ok_or("node settings: not one line that begins `fero-node 3`")?;
         let mut fields = body.split(' ');
         let mut next = |key: &str| -> Result<&str, String> {
             let f = fields.next().ok_or(format!("node settings: no `{key}`"))?;
@@ -567,11 +690,13 @@ impl Made {
         let seed: [u8; 16] = seed.try_into().map_err(|_| "node settings: a seed not of 16 bytes".to_string())?;
         let key = unhex("key", next("key")?)?;
         let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
-        // Under `fero-node 2`, `one`'s record, the journal held rows at
-        // boot when the first chain number is past 1 (spec/SHELL.md 2.15,
-        // as built at HT2, pick 1); `fero-node 3` writes `held` (HT4).
+        let held = flag("held", next("held")?)?;
+        let thread = num("thread", next("thread")?)?;
+        let group = next("group")?.to_string();
+        let threads = next("threads")?;
+        let threads = Threads::of(threads).ok_or(format!("node settings: `threads={threads}`"))?;
         let first_chain = num("first", next("first")?)?;
-        let mut raft = kernel::Dials { first_chain, held: first_chain > 1, ..kernel::Dials::default() };
+        let mut raft = kernel::Dials { first_chain, held, ..kernel::Dials::default() };
         raft.tick_ms = num("tick-ms", next("tick-ms")?)?;
         raft.committed_per_ready = num("committed", next("committed")?)?;
         raft.inflight_bytes = num("inflight", next("inflight")?)?;
@@ -616,6 +741,9 @@ impl Made {
             session_ms,
             election_ms,
             project,
+            thread,
+            group,
+            threads,
         })
     }
 
@@ -624,16 +752,17 @@ impl Made {
     /// # Errors
     /// The disk's error (`AlreadyExists` for a second write).
     pub fn write(&self, files: &Files) -> io::Result<()> {
-        let h = files.create(&Made::name(files.epoch()))?;
+        let h = files.create(&Made::name(files.epoch(), self.thread))?;
         files.disk().write_all_at(&h, 0, self.line().as_bytes())
     }
 
-    /// Reads the record of life `epoch` from its folder.
+    /// Reads kernel thread `thread`'s record of life `epoch` from its
+    /// folder.
     ///
     /// # Errors
     /// The disk's error; `InvalidData` for a record that does not read.
-    pub fn read(disk: &dyn Disk, folder: &Path, epoch: u64) -> io::Result<Made> {
-        let h = disk.open_read(&folder.join(Made::name(epoch)))?;
+    pub fn read(disk: &dyn Disk, folder: &Path, epoch: u64, thread: u64) -> io::Result<Made> {
+        let h = disk.open_read(&folder.join(Made::name(epoch, thread)))?;
         let bytes = disk.read_all(&h)?;
         let text = String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))?;
         Made::parse(&text).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))
@@ -654,16 +783,39 @@ impl Made {
             session_ms: self.session_ms,
             election_ms: self.election_ms,
             consensus: Consensus::Inside(self.raft),
-            threads: kernel::Threads::One,
+            threads: match self.threads {
+                Threads::One => kernel::Threads::One,
+                Threads::Group => kernel::Threads::Group { thread: self.thread },
+            },
         }
+    }
+
+    /// The group its Node holds under `group`: the resource id and the
+    /// group number; none for the front and under `one`.
+    #[must_use]
+    pub fn holds(&self) -> Option<([u8; 16], u16)> {
+        let (id, g) = self.group.split_once(':')?;
+        let mut out = [0u8; 16];
+        if id.len() != 32 {
+            return None;
+        }
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = u8::from_str_radix(id.get(2 * i..2 * i + 2)?, 16).ok()?;
+        }
+        Some((out, g.parse().ok()?))
     }
 }
 
-/// One life of a dir read back as a trace.
+/// One kernel thread of one life of a dir read back as a trace.
 #[derive(Debug)]
 pub struct Traced {
     /// The life's epoch.
     pub epoch: u64,
+    /// The kernel thread's number in the life.
+    pub thread: u64,
+    /// The life's first chain number, as its journal's first segment
+    /// names it; none when the life's folder holds no journal.
+    pub first: Option<u64>,
     /// Its folder.
     pub folder: PathBuf,
     /// Its tape: the first file's header, then each file's events in
@@ -682,15 +834,23 @@ pub struct Traced {
     pub made: Made,
 }
 
+/// A record's name read back: the life's epoch and the thread's number.
+fn made_of(name: &str) -> Option<(u64, u64)> {
+    let (e, k) = name.strip_prefix("node-")?.split_once('-')?;
+    Some((e.parse().ok()?, k.parse().ok()?))
+}
+
 /// One folder's journal: its epoch, its first chain number, and its rows'
 /// whole bytes in chain order.
 pub type Journal = (u64, u64, Vec<Vec<u8>>);
 
 /// A dir read back as a trace (SHELL 2.9, "As built at H7"): each life's
-/// tape and `node-<E>`, and each folder's journal rows.
+/// kernel threads' tapes and `node-<E>-<k>`, and each folder's journal
+/// rows.
 #[derive(Debug, Default)]
 pub struct Trace {
-    /// Each life that wrote its `node-<E>`, in epoch order.
+    /// Each kernel thread of each life that wrote its `node-<E>-<k>`, in
+    /// epoch order, then thread order.
     pub lives: Vec<Traced>,
     /// Each folder's journal, in epoch order: its epoch, its first chain
     /// number, and its rows' whole bytes in chain order, read from its
@@ -722,33 +882,51 @@ impl Trace {
         folders.sort();
         let mut t = Trace::default();
         for (k, folder) in folders {
-            if let Some(rows) = Trace::journal(disk, &folder, k)? {
+            let journal = Trace::journal(disk, &folder, k)?;
+            let first = journal.as_ref().map(|j| j.1);
+            if let Some(rows) = journal {
                 t.journals.push(rows);
             }
             let names = disk.list(&folder)?;
-            if !names.contains(&Made::name(k)) {
-                if names.iter().any(|n| n.starts_with(&format!("tape-{k}-"))) {
-                    return Err(bad(format!("{}: a tape with no {}", folder.display(), Made::name(k))));
-                }
-                continue;
+            if names.iter().any(|n| *n == format!("node-{k}")) {
+                return Err(bad(format!("{}: a node record of an older head, node-{k}", folder.display())));
             }
-            let made = Made::read(disk, &folder, k)?;
-            let (tape, torn, files) = Trace::tape(disk, &folder, k, &names)?;
-            let from = files.first().copied().unwrap_or(0);
-            t.lives.push(Traced { epoch: k, folder, tape, torn, files, from, made });
+            let mut threads: Vec<u64> =
+                names.iter().filter_map(|n| made_of(n).filter(|m| m.0 == k).map(|m| m.1)).collect();
+            threads.sort_unstable();
+            for n in &names {
+                let Some(rest) = n.strip_prefix(&format!("tape-{k}-")) else { continue };
+                let thread = rest.split_once('-').and_then(|(t, _)| t.parse::<u64>().ok());
+                if !thread.is_some_and(|th| threads.contains(&th)) {
+                    return Err(bad(format!("{}: {n} with no node record of its thread", folder.display())));
+                }
+            }
+            for thread in threads {
+                let made = Made::read(disk, &folder, k, thread)?;
+                let (tape, torn, files) = Trace::tape(disk, &folder, k, thread, &names)?;
+                let from = files.first().copied().unwrap_or(0);
+                let folder = folder.clone();
+                t.lives.push(Traced { epoch: k, thread, first, folder, tape, torn, files, from, made });
+            }
         }
         Ok(t)
     }
 
-    /// A life's tape files joined, checked against each other.
-    fn tape(disk: &dyn Disk, folder: &Path, k: u64, names: &[String]) -> io::Result<(Vec<u8>, u64, Vec<u64>)> {
+    /// A kernel thread's tape files joined, checked against each other.
+    fn tape(
+        disk: &dyn Disk,
+        folder: &Path,
+        k: u64,
+        thread: u64,
+        names: &[String],
+    ) -> io::Result<(Vec<u8>, u64, Vec<u64>)> {
         let mut files: Vec<u64> =
-            names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{k}-"))?.parse().ok()).collect();
+            names.iter().filter_map(|n| n.strip_prefix(&format!("tape-{k}-{thread}-"))?.parse().ok()).collect();
         files.sort_unstable();
         let from = files.first().copied().unwrap_or(0);
         let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, from, None);
         for &n in &files {
-            let name = format!("tape-{k}-{n}");
+            let name = format!("tape-{k}-{thread}-{n}");
             let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;
             let read = wire::tape::read(&bytes)
                 .map_err(|e| bad(format!("{name} does not read at byte {}: {:?}", e.at, e.why)))?;
@@ -846,6 +1024,9 @@ mod tests {
             session_ms: 1500,
             election_ms: 500,
             project: "a shop = ü".into(),
+            thread: 2,
+            group: format!("{}:1", "0f".repeat(16)),
+            threads: Threads::Group,
         }
     }
 
@@ -853,14 +1034,22 @@ mod tests {
     fn the_made_record_reads_back() {
         let m = made();
         assert_eq!(Made::parse(&m.line()), Ok(m.clone()));
-        let none = Made { raft: kernel::Dials { transfer: None, ..m.raft }, ..m };
+        let none = Made { raft: kernel::Dials { transfer: None, ..m.raft }, ..m.clone() };
         assert_eq!(Made::parse(&none.line()), Ok(none.clone()));
         let seed = "abab".repeat(8);
         let key = "cdcd".repeat(8);
-        let head =
-            format!("fero-node 2 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed={seed} key={key} first=77 ");
+        let group = "0f".repeat(16);
+        let head = format!(
+            "fero-node 3 every=1024 me=1 hosts=127.0.0.1:7001,127.0.0.1:7002 seed={seed} key={key} held=1 thread=2 \
+             group={group}:1 threads=group first=77 "
+        );
         assert!(none.line().starts_with(&head), "{}", none.line());
         assert!(none.line().ends_with(&format!("project={}\n", "612073686f70203d20c3bc")));
+        assert_eq!(m.holds(), Some(([0x0f; 16], 1)));
+        let one = Made { thread: 0, group: "all".into(), threads: Threads::One, ..m };
+        assert_eq!(Made::parse(&one.line()), Ok(one.clone()));
+        assert_eq!(one.holds(), None);
+        assert!(matches!(one.opts([0; 16], &[]).threads, kernel::Threads::One));
     }
 
     #[test]
@@ -868,7 +1057,10 @@ mod tests {
         let line = made().line();
         for bad in [
             line.trim_end().to_string(),
-            line.replace("fero-node 2", "fero-node 1"),
+            line.replace("fero-node 3", "fero-node 2"),
+            line.replace("held=1", "held=2"),
+            line.replace("threads=group", "threads=two"),
+            line.replace(" thread=2", ""),
             line.replace("every=", "evry="),
             line.replace("seed=abab", "seed=zzab"),
             line.replace("key=cdcd", "key=cd"),
