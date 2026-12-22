@@ -703,37 +703,9 @@ fn e2_a_warm_room_keeps_its_block() {
     }
 }
 
-/// E3: `equals_in` reads each value of either side at most once: the count
-/// of the values it reads is at most the values the two hold, on every
-/// case of the bar, both pairs, and on E1's deep values. Each of these
-/// turns it red: the members made again at each object below the first out
-/// of step, as the old form looked up level by level; a lookup that steps
-/// past `b`'s values by reading them.
-#[test]
-fn e3_each_value_is_read_at_most_once() {
-    let values = |bytes: &[u8]| equals_common::values(&Reader::new(bytes).value_tree().unwrap());
-    let mut room = Keys::new();
-    for c in equals_common::cases() {
-        for (pair, b) in [("equal", &c.b), ("unequal", &c.changed)] {
-            let held = values(&c.a) + values(b);
-            assert_eq!(equals_in(&c.a, b, &mut room), pair == "equal");
-            assert!(room.visits() <= held, "{} {pair}: {} values read of {held}", c.name, room.visits());
-            if pair == "equal" {
-                // Equal: every value of both is read, each once.
-                assert_eq!(room.visits(), held, "{} {pair}", c.name);
-            }
-        }
-    }
-    for equals_common::Pair { v, w, .. } in deep_pairs(300, false) {
-        let (a, b) = (enc(&v), enc(&w));
-        let held = equals_common::values(&v) + equals_common::values(&w);
-        let same = equals_in(&a, &b, &mut room);
-        assert!(room.visits() <= held, "{} values read of {held}: {v:?}\n{w:?}", room.visits());
-        if same && a != b {
-            assert_eq!(room.visits(), held);
-        }
-    }
-}
+// E3, the count of the bytes `equals_in` reads, is the crate's own unit
+// test, in `src/value.rs`: only that build keeps the count of every byte a
+// reader steps over.
 
 /// E4: bytes that do not parse, on either side, deep values among them,
 /// never panic, and equal only a value they still read as strictly:

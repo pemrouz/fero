@@ -1,6 +1,9 @@
-// The items `mod.rs` names. They take `Value`, `put_value` and
-// `DEPTH_MAX` from the file that includes them, and have no `use` line or
-// inner attribute of their own.
+// The items `mod.rs` names, in a file of their own so that `wire`'s own
+// unit test, E3 in `src/value.rs`, takes them too, by `include!`. So they
+// have no `use` line or inner attribute of their own: the file that
+// includes them brings in `Value`, `put_value` and `DEPTH_MAX`, and the
+// unit test, which builds with no `std`, also `Vec`, `String`, `ToString`,
+// `vec!` and `format!` from `alloc`.
 
 /// One case: its name, the two values, the changed one, and how many keys
 /// all of a value's objects hold.

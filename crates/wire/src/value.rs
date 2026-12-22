@@ -280,9 +280,6 @@ pub struct Keys {
     /// The members of `b` that [`equals_in`] keeps. Each compare writes
     /// over what the last one left, so the block only grows.
     members: Vec<Member>,
-    /// How many values the last [`equals_in`] read, by their tags, on
-    /// either side.
-    visits: u64,
 }
 
 impl Keys {
@@ -290,7 +287,7 @@ impl Keys {
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
-        Keys { kept: Vec::new(), members: Vec::new(), visits: 0 }
+        Keys { kept: Vec::new(), members: Vec::new() }
     }
 
     /// How many keys the room holds without a heap call. A read never makes
@@ -308,15 +305,6 @@ impl Keys {
         let kept = self.kept.capacity() * size_of::<(u128, u64, u64)>();
         let members = self.members.capacity() * size_of::<Member>();
         u64::try_from(kept).unwrap_or(u64::MAX).saturating_add(u64::try_from(members).unwrap_or(u64::MAX))
-    }
-
-    /// How many values the last [`equals_in`] given this room read, by
-    /// their tags, on either side: a value is read once to compare it or to
-    /// keep it, so this is at most the values the two hold (its test, E3).
-    #[inline]
-    #[must_use]
-    pub const fn visits(&self) -> u64 {
-        self.visits
     }
 
     /// Where the next object's keys will start.
@@ -775,7 +763,7 @@ pub fn equals(a: &[u8], b: &[u8]) -> bool {
 /// Whether `a` and `b`, two values read strictly, are equal, as [`equals`]
 /// says, in the room `keys` (the strict read's room for keys; a room kept
 /// between calls keeps its block, so a compare once warm makes no heap
-/// call). [`Keys::visits`] then says how many values it read.
+/// call).
 ///
 /// **How** (spec/SURFACE.md 5.11, item 5 of the speed work's frame). It
 /// walks two objects in step, the faster form SHAPES 4 names, so values
@@ -791,15 +779,16 @@ pub fn equals(a: &[u8], b: &[u8]) -> bool {
 /// object's or an array's members against the members kept for it. So
 /// each value of either side is read at most once, a value found is never
 /// walked again, and a deep row costs what a strict read of it does, a few
-/// times over, never a walk a level (`tests/value.rs`, E3, pins the count;
-/// `tests/equals_time.rs` reads the bar of 5, V5-70).
+/// times over, never a walk a level. E3, the unit test at this file's end,
+/// pins that by the bytes every reader steps over, which the compare does
+/// not count itself: at most twice what the two values hold;
+/// `tests/equals_time.rs` reads the bar of 5 (V5-70).
 ///
 /// A member found is taken, and a key that finds a member taken equals
 /// nothing: so bytes that name a key twice equal nothing a strict read
 /// takes, though `equals` reads by structure.
 #[must_use]
 pub fn equals_in(a: &[u8], b: &[u8], keys: &mut Keys) -> bool {
-    keys.visits = 0;
     if a == b {
         return true;
     }
@@ -882,7 +871,6 @@ impl Compare<'_, '_> {
     /// both readers end after them.
     fn same(&mut self, a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {
         let (Ok(tag), Ok(other)) = (a.u8(), b.u8()) else { return false };
-        self.keys.visits += 2;
         if tag != other {
             return false;
         }
@@ -971,7 +959,6 @@ impl Compare<'_, '_> {
     /// not parse.
     fn keep_value(&mut self, b: &mut Reader<'_>, around: u32) -> Option<u64> {
         let tag = b.u8().ok()?;
-        self.keys.visits += 1;
         match tag {
             NULL | UNDEFINED | FALSE | TRUE => {}
             INT => {
@@ -1053,7 +1040,6 @@ impl Compare<'_, '_> {
     /// arrays, is the member `m`. When it is, `a` ends after it.
     fn same_as(&mut self, a: &mut Reader<'_>, m: Member, around: u32) -> bool {
         let Ok(tag) = a.u8() else { return false };
-        self.keys.visits += 1;
         if self.b.get(ix64(m.at)) != Some(&tag) {
             return false;
         }
@@ -1082,5 +1068,86 @@ impl Compare<'_, '_> {
                 self.bytes(m.at + 1, m.to) == rest
             }
         }
+    }
+}
+
+// E3, the count of the bytes `equals` reads (spec/SURFACE.md 5.11, the
+// speed work's frame, item 6, made exact at its review). It is the crate's
+// one unit test, since only this build keeps the count of bytes every
+// reader steps over (`num.rs`, `STEPPED`): a count the compare does not
+// make of itself, so a compare that steps past `b`'s values with a walk, a
+// skip or a reader of its own counts them all the same. One test, so no
+// other test's reads land in the count while it runs.
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::Ordering;
+
+    use super::{equals_in, Keys};
+    use crate::num::{len64, STEPPED};
+
+    /// The cases of the bar and the seeded deep pairs, from the integration
+    /// tests' file, taken whole.
+    mod equals_common {
+        #![allow(dead_code)]
+
+        use super::super::{put_value, Value, DEPTH_MAX};
+        use alloc::format;
+        use alloc::string::{String, ToString};
+        use alloc::vec;
+        use alloc::vec::Vec;
+
+        include!("../tests/equals_common/shared.rs");
+    }
+
+    /// The answer of `equals_in(a, b, keys)`, and the bytes every reader
+    /// stepped over while it ran.
+    fn counted(a: &[u8], b: &[u8], keys: &mut Keys) -> (bool, u64) {
+        let before = STEPPED.load(Ordering::Relaxed);
+        let same = equals_in(a, b, keys);
+        (same, STEPPED.load(Ordering::Relaxed) - before)
+    }
+
+    /// E3: on every case of the bar, both pairs, both ways round, and on
+    /// E1's seeded deep values, `equals_in` steps over at most twice the
+    /// bytes the two values hold: each byte of either is read a few times
+    /// at most, never once a level, as a lookup that walks past `b`'s
+    /// values would read a deep row's rest at each level. On an equal pair
+    /// that is not the same bytes it reads all of `a` at least, so the
+    /// count counts. Each of these turns it red: the code before the speed
+    /// work (a deep row read about 60 times); the lookup of up to 16 keys
+    /// that steps past `b`'s values with a walk by structure; the members
+    /// made again at each object below the first out of step.
+    #[test]
+    fn e3_each_byte_is_read_a_few_times_at_most() {
+        let mut room = Keys::new();
+        let mut pairs = alloc::vec::Vec::new();
+        for c in equals_common::cases() {
+            pairs.push((c.a.clone(), c.b.clone(), Some(true)));
+            pairs.push((c.b.clone(), c.a.clone(), Some(true)));
+            pairs.push((c.a.clone(), c.changed.clone(), Some(false)));
+            pairs.push((c.changed, c.a, Some(false)));
+        }
+        for p in equals_common::deep_pairs(300, false) {
+            let (a, b) = (equals_common::enc(&p.v), equals_common::enc(&p.w));
+            pairs.push((b.clone(), a.clone(), None));
+            pairs.push((a, b, None));
+        }
+        let mut most = 0u64;
+        for (a, b, want) in &pairs {
+            let (same, read) = counted(a, b, &mut room);
+            let held = len64(a) + len64(b);
+            if let Some(want) = want {
+                assert_eq!(same, *want);
+            }
+            // At most twice what the two hold, in thousandths of it.
+            let share = read * 1_000 / held.max(1);
+            most = most.max(share);
+            assert_eq!((a.len(), b.len(), read, share <= 2_000), (a.len(), b.len(), read, true));
+            if same && a != b {
+                assert_eq!((a.len(), read >= len64(a)), (a.len(), true));
+            }
+        }
+        // The count counts: an equal pair out of step reads its bytes.
+        assert!(most >= 500);
     }
 }

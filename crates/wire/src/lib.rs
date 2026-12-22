@@ -9,7 +9,8 @@
 //! setting or removing a field inside a value.
 //!
 //! It holds no state, makes no decision and knows no rule: the kernel decides
-//! and calls this crate for bytes. So the rule markers live in the kernel,
+//! and calls this crate for bytes. (Its own unit test build alone counts the
+//! bytes every reader steps over, for E3, `equals`' count: `num.rs`.) So the rule markers live in the kernel,
 //! and this crate needs no dependency at all.
 //!
 //! The forms come in the order of the kernel's design

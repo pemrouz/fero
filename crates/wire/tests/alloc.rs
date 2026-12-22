@@ -113,6 +113,12 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
+        "mod tests {",
+        "the crate's one unit test, E3, which counts the bytes `equals` reads with the count only its build keeps; \
+         never shipped",
+    ),
+    (
+        "value.rs",
         "pub fn equals(a: &[u8], b: &[u8]) -> bool {",
         "a compare with a room of its own, as a caller with none calls it; no read or writer calls it, and \
          `equals_in` takes the caller's room",
