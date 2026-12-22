@@ -420,7 +420,7 @@ Every shape here goes into SHAPES first, as a draft edit at step G0 with its lay
 
 ### 3.1 The dir (SHAPES 6)
 
-- **The group's files** (1.3): a group segment (its rows as 6.3's, all three kinds, a hard state row first, with an index by entry at its end), a snapshot (SHAPES 9), a part file, the bad marks and the unsure mark (2.12). Each gets a file kind in 11.4. Closes SHAPES question 3's names.
+- **The group's files** (1.3): a group segment (its rows as 6.3's, of every kind, a hard state row first, with an index by entry at its end; since G0's review, a cut below its first index or an install ends one, so its index has no hole), a snapshot (SHAPES 9), a part file, the bad marks and the unsure mark (2.12). Each gets a file kind in 11.4. Closes SHAPES question 3's names.
 - **The reserve segment**: a journal segment made as the spare is, named `reserve-<epoch>` (`journal.13`). Closes question 3's last name.
 - **Three new journal rows** (6.3): the repair row (the group, the index and term it replaces, and the batch; 2.12), the install row (the group, the snapshot's index and term, and whether the log after it is kept; 2.10), and the entry row's type, a normal entry or a member change, since a member change is not a batch (3.3). Row kinds are on 6.3's open list *(reasoned; G0 checks)*.
 - **The boot record's field 4, the peer id**, is now made from the member name and the disk id (2.1). Closes question 5 for the dir.
