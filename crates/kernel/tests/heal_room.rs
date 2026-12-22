@@ -24,9 +24,9 @@
 //!   worlds, and holds the same room (`Heal::room`, `Fx::room`,
 //!   `Codes::room`) through 100 rounds, and then through a long term of
 //!   1,000 turns of answers, gone hints and steps after one gain; and a
-//!   warm front's count, through 100 rounds of asks, grants and returns,
-//!   holds the same room (`Cap::room`). Run as
-//!   the kernel's alloc test is:
+//!   warm front's count, through 100 rounds of asks, withdraws, grants
+//!   and returns, holds the same room (`Cap::room`). Run as the kernel's
+//!   alloc test is:
 //!   `cargo test --release -p kernel --features switch,tally --test heal_room`.
 
 extern crate alloc;
@@ -134,6 +134,7 @@ fn a_step_names_no_heap_word() {
         "fn halved(",
         "fn busy(",
         "pub fn returned(",
+        "pub fn withdrawn(",
         "pub fn held(",
         "pub fn waiting(",
     ] {
@@ -330,7 +331,8 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
 }
 
 /// With the tally: a warm front's count, through rounds of asks past its
-/// cap, grants until it gives none, and returns, holds the same room.
+/// cap, withdraws, grants until it gives none, and returns, holds the same
+/// room.
 #[cfg(feature = "tally")]
 #[test]
 fn a_warm_front_takes_no_room_on_a_round_like_the_last() {
@@ -341,7 +343,11 @@ fn a_warm_front_takes_no_room_on_a_round_like_the_last() {
         for g in 0..64u16 {
             cap.ask(Key { resource: u64::from(g % 3), group: g }, u64::from(g % 7), u64::from(g) * 300);
         }
-        let mut given = 0;
+        // A fifth of them withdrawn, their copies closed while they wait.
+        for g in (0..64u16).step_by(5) {
+            assert!(cap.withdrawn(Key { resource: u64::from(g % 3), group: g }), "a withdraw finds its ask");
+        }
+        let mut given = 13;
         while given < 64 {
             let mut held = Vec::new();
             while let Some(k) = cap.grant() {

@@ -90,7 +90,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_leaving_copy_drops_every_timeout_now", a_leaving_copy_drops_every_timeout_now),
     ("a_stalled_copy_drops_every_timeout_now", a_stalled_copy_drops_every_timeout_now),
     ("recent_writes_halve_each_1024_ms", recent_writes_halve_each_1024_ms),
-    ("close_says_whether_a_place_was_held", close_says_whether_a_place_was_held),
+    ("close_says_what_goes_back_to_the_front", close_says_what_goes_back_to_the_front),
     // The front's count.
     ("the_front_grants_at_most_four", the_front_grants_at_most_four),
     ("the_busiest_ask_is_granted_first", the_busiest_ask_is_granted_first),
@@ -107,6 +107,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_return_frees_a_place_for_the_next", a_return_frees_a_place_for_the_next),
     ("a_return_of_a_place_not_held_changes_nothing", a_return_of_a_place_not_held_changes_nothing),
     ("an_ask_made_twice_costs_one_place_for_one_hand_off", an_ask_made_twice_costs_one_place_for_one_hand_off),
+    ("a_closed_copys_waiting_ask_is_withdrawn", a_closed_copys_waiting_ask_is_withdrawn),
+    ("a_withdraw_after_the_grant_changes_nothing", a_withdraw_after_the_grant_changes_nothing),
     // Drawn runs, and the whole hand-back of ten groups.
     (
         "ten_groups_are_handed_back_four_at_a_time_busiest_first",
@@ -766,14 +768,20 @@ fn recent_writes_halve_each_1024_ms() -> Result<(), String> {
     same("a late write", p.writes(t + 3 * 1_024), 16)
 }
 
-fn close_says_whether_a_place_was_held() -> Result<(), String> {
+/// A copy that goes gives back a place it holds, withdraws an ask that
+/// waits, and sends nothing else.
+fn close_says_what_goes_back_to_the_front() -> Result<(), String> {
     let mut p = holding()?;
-    same("holding", p.close(), true)?;
+    same("holding", p.close(), Some(PullOut::Return))?;
     same("its state", p.state(), PullState::Idle)?;
-    same("again", p.close(), false)?;
+    same("again", p.close(), None)?;
     let mut p = waiting()?;
-    same("waiting", p.close(), false)?;
-    same("its state", p.state(), PullState::Idle)
+    same("waiting", p.close(), Some(PullOut::Withdraw))?;
+    same("its state", p.state(), PullState::Idle)?;
+    same("its due", p.due(), u64::MAX)?;
+    let mut p = Pull::new(OPTS);
+    pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
+    same("settling", p.close(), None)
 }
 
 // The front's count.
@@ -903,20 +911,55 @@ fn a_return_of_a_place_not_held_changes_nothing() -> Result<(), String> {
     same("held", cap.held(), 0)
 }
 
-/// A group closed and opened again while its ask waits asks twice: each
-/// grant comes back as a return, the second at once.
+/// A group closed and opened again, its old ask granted before its
+/// withdraw came, asks twice: each grant comes back as a return, the
+/// second at once.
 fn an_ask_made_twice_costs_one_place_for_one_hand_off() -> Result<(), String> {
     let mut cap = Cap::new(4);
     let mut p = waiting()?;
     cap.ask(key(0), 0, NOW);
-    same("the old copy closed", p.close(), false)?;
+    same("the old grant", grants(&mut cap), vec![0])?;
+    same("the old copy closed", p.close(), Some(PullOut::Withdraw))?;
+    same("its withdraw, after the grant", cap.withdrawn(key(0)), false)?;
     let mut p = waiting()?;
     cap.ask(key(0), 0, NOW);
-    same("both grants", grants(&mut cap), vec![0, 0])?;
+    same("the new grant", grants(&mut cap), vec![0])?;
     same("the first", p.granted(&wants(NOW + 1)), PullOut::Transfer { to: peer(A) })?;
     same("the second", p.granted(&wants(NOW + 1)), PullOut::Return)?;
     same("the return", cap.returned(key(0)), true)?;
     same("held", cap.held(), 1)
+}
+
+/// A copy closed while its ask waits withdraws it: the busier dead ask
+/// is not granted, and the live one takes the next place.
+fn a_closed_copys_waiting_ask_is_withdrawn() -> Result<(), String> {
+    let mut cap = Cap::new(1);
+    cap.ask(key(0), 1, NOW);
+    same("the place", grants(&mut cap), vec![0])?;
+    let mut p = waiting()?;
+    cap.ask(key(1), 1_000, NOW);
+    cap.ask(key(2), 10, NOW);
+    same("the copy closed", p.close(), Some(PullOut::Withdraw))?;
+    same("the withdraw", cap.withdrawn(key(1)), true)?;
+    same("waiting", cap.waiting(), 1)?;
+    same("the return", cap.returned(key(0)), true)?;
+    same("the next", grants(&mut cap), vec![2])?;
+    same("held", cap.held(), 1)
+}
+
+/// A withdraw that finds no ask of its group waiting, as its ask was
+/// granted first, changes nothing: the grant comes back as a return.
+fn a_withdraw_after_the_grant_changes_nothing() -> Result<(), String> {
+    let mut cap = Cap::new(2);
+    cap.ask(key(0), 1, NOW);
+    cap.ask(key(1), 1, NOW);
+    cap.ask(key(2), 1, NOW);
+    same("the places", grants(&mut cap), vec![0, 1])?;
+    same("a withdraw of a granted ask", cap.withdrawn(key(0)), false)?;
+    same("a withdraw of another resource's", cap.withdrawn(Key { resource: 8, group: 2 }), false)?;
+    same("held and waiting", (cap.held(), cap.waiting()), (2, 1))?;
+    same("the return", cap.returned(key(0)), true)?;
+    same("the next", grants(&mut cap), vec![2])
 }
 
 // Drawn runs, and the whole hand-back of ten groups.

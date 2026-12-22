@@ -1241,6 +1241,9 @@ pub enum PullOut {
     },
     /// The place given back to the front (kind 23 form 17, a draft).
     Return,
+    /// The ask withdrawn from the front, its copy closed while it waited
+    /// (kind 23 form 18, a draft).
+    Withdraw,
 }
 
 /// Where the preferred member's ask stands.
@@ -1397,13 +1400,19 @@ impl Pull {
         self.state
     }
 
-    /// The copy goes, its group closed or its copy removed: whether it
-    /// held a place, which Node gives back. A waiting ask's grant comes to
-    /// a thread with no copy, which gives it back at once.
-    pub fn close(&mut self) -> bool {
-        let held = matches!(self.state, PullState::Holding { .. });
+    /// The copy goes, its group closed or its copy removed: what Node
+    /// sends the front for it. A place it holds is given back; an ask that
+    /// waits is withdrawn, so its grant costs no round trip and holds no
+    /// live ask back. A grant already on its way comes to a thread with no
+    /// copy, which gives it back at once.
+    pub fn close(&mut self) -> Option<PullOut> {
+        let out = match self.state {
+            PullState::Holding { .. } => Some(PullOut::Return),
+            PullState::Waiting => Some(PullOut::Withdraw),
+            PullState::Idle | PullState::Settling { .. } => None,
+        };
         self.idle();
-        held
+        out
     }
 
     fn settle(&mut self, now: u64) {
@@ -1563,6 +1572,22 @@ impl Cap {
             }
             None => false,
         }
+    }
+
+    /// A closed copy's ask withdrawn: true when an ask of `key` waited,
+    /// which goes; false when none did, as it was granted first, which
+    /// changes nothing. A group's hand-offs come in order and a key is
+    /// never used again in a life (SHARED pick 4), so the ask that waits
+    /// is the closed copy's.
+    pub fn withdrawn(&mut self, key: Key) -> bool {
+        let before = self.waiting.len();
+        let mut gone = false;
+        self.waiting.retain(|a| {
+            let this = !gone && a.key == key;
+            gone |= this;
+            !this
+        });
+        self.waiting.len() < before
     }
 
     /// The next grant: the busiest waiting ask, the earliest of equals,

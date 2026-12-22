@@ -15,7 +15,8 @@
 //! 2. the front's count is the places on their way to a thread, those
 //!    held, and those on their way back (`CountRight`), every return finds
 //!    its place, and the front's waiting asks are the asks it took and has
-//!    not granted;
+//!    neither granted nor had withdrawn: a closed copy's withdraw takes its
+//!    ask away while it waits, and changes nothing once it was granted;
 //! 3. a hand-back's `TIMEOUT-NOW` is taken only by a copy that holds a
 //!    place (`PullsUnderCap`: the elections model's second fix);
 //! 4. no `TIMEOUT-NOW` is taken while this server says draining or
@@ -68,6 +69,7 @@ struct Copy {
 enum Hand {
     Ask(Key, u64),
     Return(Key),
+    Withdraw(Key),
 }
 
 /// A frame on the wire.
@@ -221,7 +223,9 @@ impl World {
                 self.trail.push(format!("{} gives back", key.group));
                 self.saw("give back");
             }
-            Some(PullOut::Transfer { .. }) => return Err(format!("{key:?}: a step gave a transfer")),
+            Some(out @ (PullOut::Transfer { .. } | PullOut::Withdraw)) => {
+                return Err(format!("{key:?}: a step gave {out:?}"));
+            }
             None => {}
         }
         Ok(())
@@ -241,9 +245,13 @@ impl World {
     /// `k`-th reaches it.
     fn front_at(&mut self, k: usize) -> Result<(), String> {
         let pick = match self.front[k] {
-            Hand::Ask(k, _) | Hand::Return(k) => k,
+            Hand::Ask(k, _) | Hand::Return(k) | Hand::Withdraw(k) => k,
         };
-        let at = self.front.iter().position(|h| matches!(*h, Hand::Ask(k, _) | Hand::Return(k) if k == pick)).unwrap();
+        let at = self
+            .front
+            .iter()
+            .position(|h| matches!(*h, Hand::Ask(k, _) | Hand::Return(k) | Hand::Withdraw(k) if k == pick))
+            .unwrap();
         match self.front.remove(at) {
             Hand::Ask(key, writes) => {
                 self.waiting.push((key, rank(writes, self.now), self.order));
@@ -256,6 +264,18 @@ impl World {
                     return Err(format!("2: {key:?}'s return found no place"));
                 }
                 self.trail.push(format!("front takes {}'s return", key.group));
+            }
+            Hand::Withdraw(key) => {
+                // The ask it withdraws waits still, or was granted first.
+                let had = self.waiting.iter().position(|w| w.0 == key);
+                if let Some(at) = had {
+                    self.waiting.remove(at);
+                    self.saw("withdrawn");
+                }
+                if self.cap.withdrawn(key) != had.is_some() {
+                    return Err(format!("2: {key:?}'s withdraw, an ask waiting {}", had.is_some()));
+                }
+                self.trail.push(format!("front takes {}'s withdraw", key.group));
             }
         }
         self.grant()
@@ -335,7 +355,7 @@ impl World {
                 self.front.push(Hand::Return(key));
                 self.trail.push(format!("{} gives its grant back", key.group));
             }
-            PullOut::Ask { .. } => return Err(format!("{key:?}: a grant gave an ask")),
+            out @ (PullOut::Ask { .. } | PullOut::Withdraw) => return Err(format!("{key:?}: a grant gave {out:?}")),
         }
         Ok(())
     }
@@ -511,8 +531,11 @@ impl World {
                 let c = &mut self.copies[i];
                 if c.open {
                     c.open = false;
-                    if c.pull.close() {
-                        self.front.push(Hand::Return(c.key));
+                    match c.pull.close() {
+                        Some(PullOut::Return) => self.front.push(Hand::Return(c.key)),
+                        Some(PullOut::Withdraw) => self.front.push(Hand::Withdraw(c.key)),
+                        None => {}
+                        Some(out) => return Err(format!("{:?}: a close gave {out:?}", c.key)),
                     }
                     self.trail.push(format!("{} closed", c.key.group));
                     if d.one_in(2) {
@@ -621,6 +644,7 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
         "dropped leaving or stalled",
         "crash",
         "grant to a copy that does not wait",
+        "withdrawn",
     ];
     // A grant reaches a copy that holds a place only when the copy closed,
     // opened again and asked again while its old grant was on its way,
