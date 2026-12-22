@@ -20,7 +20,7 @@
 //! back; it steps the made-up heartbeat into a follower's Raft and drops
 //! its answer, and steps each made-up heartbeat answer into a leader's.
 
-use std::collections::VecDeque;
+use alloc::collections::VecDeque;
 
 use kernel::quiet::{Facts, Fx, Quiet};
 use wire::num::{ix64, len64};
@@ -132,9 +132,9 @@ impl World {
             stood: Vec::new(),
             two: Vec::new(),
         };
-        for i in 0..3 {
+        for (i, &peer) in PEERS.iter().enumerate() {
             let timeout = w.timeout();
-            let mut q = Quiet::new(PEERS[i], E * TICK);
+            let mut q = Quiet::new(peer, E * TICK);
             q.voters(&others(i).map(|o| PEERS[o]));
             w.m.push(Machine {
                 up: true,
@@ -199,7 +199,7 @@ impl World {
 
     /// Takes what machine `i`'s quiet state gave.
     fn after(&mut self, i: usize) {
-        let fx = std::mem::take(&mut self.m[i].fx);
+        let fx = core::mem::take(&mut self.m[i].fx);
         if let Some((leader, term)) = fx.heartbeat {
             // The made-up heartbeat: Raft hears its leader, at its term,
             // commit 0; its answer is dropped.
@@ -696,9 +696,10 @@ impl World {
     }
 }
 
-/// Ticks a group with nothing going on may take to settle: `CalmCap` of
-/// the model, read for this world's `E`.
-pub const CALM: u64 = 12 * E;
+/// Ticks a group with nothing going on may take to settle after its last
+/// fault: the model's `CalmCap`, read for this world's `E` (the most seen
+/// on 5,000 drawn seeds of four rounds is 14).
+pub const CALM: u64 = 5 * E;
 /// The ticks a cut-off leader may lead: `3E - 1`.
 pub const DEAF: u64 = 3 * E - 1;
 

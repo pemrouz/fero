@@ -2,10 +2,11 @@
 //! every row with every rule on. Its rows are in `quiets/rows.rs`, so that
 //! `quiet_plants.rs` can run them with one rule switched off.
 
+extern crate alloc;
+
 mod quiets;
 
 #[test]
-#[ignore = "the rows come before the code: `quiet.rs` is its door alone"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in quiets::rows::ROWS {

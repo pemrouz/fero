@@ -22,6 +22,15 @@
 //! time, the reached time its thread's table of machines keeps
 //! (`members.rs`), in the order of the voters it gave.
 //!
+//! The quiet groups model's five fixes (HEAL 2.9) are each a line under
+//! the marker of the rule it is a line of: a vote asked wakes a quiet copy
+//! (fix 1, `.6`); each wake starts the idle ticks again (fix 2, `.1`); a
+//! leader goes quiet only with a majority heard, and a quiet one that hears
+//! none wakes (fix 3, `.2` and `raft-prevote-checkquorum.7`); a follower
+//! that goes quiet hears its leader once more, so its election count starts
+//! again from 0 (fix 4, `.4`); and a quiet copy whose Raft sends wakes (fix
+//! 5, `.3`).
+//!
 //! A quiet copy costs nothing a tick: Node reads [`Quiet::ticks`] and makes
 //! no call. It needs a look only at [`Quiet::due`].
 //!
@@ -29,8 +38,11 @@
 //! the wiring waits for it (HEAL 6).
 
 use alloc::vec::Vec;
+use core::iter::repeat;
 
-use wire::raft_heal;
+use rule::rule;
+use wire::num::len32;
+use wire::raft_heal::{self, Verb};
 
 /// A time that never comes: a copy that is awake needs no look.
 pub const NEVER: u64 = u64::MAX;
@@ -121,10 +133,40 @@ pub enum State {
 /// One copy's quiet state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quiet {
+    /// This copy's peer id.
     me: u64,
+    /// `election.ms`.
     election: u64,
+    /// The other voters, in the config's order.
+    voters: Vec<Voter>,
+    /// How many other voters make a majority with this copy.
+    need: u32,
+    /// A leader's idle ticks since the group last woke, up to two.
+    idle: u8,
     state: State,
     due: u64,
+}
+
+/// One other voter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Voter {
+    /// Its peer id.
+    peer: u64,
+    /// A quiet leader heard it at its last look.
+    heard: bool,
+}
+
+/// Whether a voter whose last ping came at `ping` is heard at `now`: its
+/// ping is less than `election` old, and a voter never reached is not
+/// heard. Off, every voter is heard, live or dead (HEAL 7.1 item 3's
+/// plant).
+fn heard(election: u64, now: u64, ping: Option<u64>) -> bool {
+    rule!("raft-prevote-checkquorum.7", ping.is_some_and(|t| now.saturating_sub(t) < election), off = true)
+}
+
+/// Each voter's ping time, a voter past the end of `pings` never reached.
+fn each(pings: &[Option<u64>]) -> impl Iterator<Item = Option<u64>> + '_ {
+    pings.iter().copied().chain(repeat(None))
 }
 
 impl Quiet {
@@ -132,7 +174,7 @@ impl Quiet {
     /// voter but itself, for a group whose `election.ms` is `election`.
     #[must_use]
     pub fn new(me: u64, election: u64) -> Quiet {
-        Quiet { me, election, state: State::Awake { since: 0 }, due: NEVER }
+        Quiet { me, election, voters: Vec::new(), need: 0, idle: 0, state: State::Awake { since: 0 }, due: NEVER }
     }
 
     /// The other voters, by peer id, in the config's order: the order of
@@ -143,7 +185,10 @@ impl Quiet {
     /// # Panics
     /// If the copy is quiet.
     pub fn voters(&mut self, others: &[u64]) {
-        let _ = others;
+        assert!(self.ticks(), "the voters of a quiet copy changed: a config change wakes it first");
+        self.voters.clear();
+        self.voters.extend(others.iter().map(|&peer| Voter { peer, heard: false }));
+        self.need = len32(others).map_or(u32::MAX, |n| n.div_ceil(2));
     }
 
     /// Whether Node ticks the copy's Raft: false while it is quiet.
@@ -169,43 +214,123 @@ impl Quiet {
     /// idle ticks; at two it goes quiet if it may. A quiet copy is never
     /// ticked: a tick of one changes nothing.
     pub fn tick(&mut self, now: u64, f: &Facts<'_>, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, f, pings, fx, self.me, self.election);
+        if !self.ticks() {
+            return;
+        }
+        if f.lead != self.me {
+            self.idle = 0;
+            return;
+        }
+        if self.idle < 2 {
+            self.idle += 1;
+        }
+        if !rule!("quiet-groups.1", self.idle >= 2 && !f.busy && f.commit == f.last, off = true) {
+            return;
+        }
+        // Every voter heard holds the commit, and a majority is heard (fix 3).
+        let (count, due) = self.hear(now, pings);
+        if !rule!("quiet-groups.2", count >= self.need && self.held(now, f, pings), off = true) {
+            return;
+        }
+        let e = self.election;
+        for (v, p) in self.voters.iter_mut().zip(each(pings)) {
+            v.heard = heard(e, now, p);
+        }
+        self.state = State::Quiet { since: now, at: f.commit, leader: self.me };
+        self.due = due;
+        fx.slept = true;
+        rule!("quiet-groups.3", {
+            for v in &self.voters {
+                fx.sends.push((v.peer, raft_heal::Quiet::At(f.commit)));
+            }
+        });
     }
 
     /// A write or a read index arriving, before Node handles it: a quiet
     /// copy wakes, and a leader's idle ticks start again.
     pub fn write(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, pings, fx);
+        rule!("quiet-groups.5", {
+            self.wake(now, pings, fx);
+        });
+        rule!("quiet-groups.1", {
+            self.idle = 0;
+        });
     }
 
     /// A `QUIET` taken, as `raft_heal::read` reads it. A message of
     /// another verb changes nothing.
     pub fn take(&mut self, now: u64, m: &raft_heal::Message<'_>, f: &Facts<'_>, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, m, f, pings, fx);
+        let Verb::Quiet(said) = m.verb else { return };
+        let (from, term) = (m.head.from, m.head.term);
+        match said {
+            raft_heal::Quiet::At(at) => {
+                // "Quiet at i" counts only from the copy's leader, at its term.
+                if from == self.me || from != f.lead || term != f.term {
+                    return;
+                }
+                if rule!("quiet-groups.4", f.last >= at, off = true) {
+                    self.state = State::Quiet { since: now, at, leader: from };
+                    let p = self.ping(from, pings);
+                    self.due =
+                        if heard(self.election, now, p) { p.unwrap_or(now).saturating_add(self.election) } else { now };
+                    fx.slept = true;
+                    // Its election count starts again from 0 (fix 4).
+                    rule!("quiet-groups.4", {
+                        fx.heartbeat = Some((from, term));
+                    });
+                } else {
+                    fx.sends.push((from, raft_heal::Quiet::Wake));
+                }
+            }
+            raft_heal::Quiet::Wake => {
+                if f.lead == self.me {
+                    rule!("quiet-groups.4", {
+                        self.wake(now, pings, fx);
+                    });
+                }
+            }
+            raft_heal::Quiet::End { index, term } => {
+                if f.lead == self.me {
+                    rule!("quiet-groups.7", {
+                        if index != f.last || term != f.last_term {
+                            self.wake(now, pings, fx);
+                        }
+                    });
+                }
+            }
+        }
     }
 
     /// A pre-vote or a vote asked, before Raft answers it: a quiet copy
     /// wakes.
     pub fn asked(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, pings, fx);
+        // A copy that may stand is answered by copies that are awake (fix 1).
+        rule!("quiet-groups.6", {
+            self.wake(now, pings, fx);
+        });
     }
 
     /// A frame from a leader (an append, a heartbeat, a snapshot or a
     /// timeout-now), before Raft steps it: a quiet copy wakes.
     pub fn led(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, pings, fx);
+        self.wake(now, pings, fx);
     }
 
     /// Its Raft handed out a message while the copy is quiet, other than
     /// the answer to its own made-up heartbeat, which Node drops: it wakes.
     pub fn sends(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, pings, fx);
+        // A leader that sends is not quiet (fix 5).
+        rule!("quiet-groups.3", {
+            self.wake(now, pings, fx);
+        });
     }
 
     /// A member link to `peer`, which holds the group, came up again: the
     /// copy sends it its log end.
     pub fn back(&self, peer: u64, f: &Facts<'_>, fx: &mut Fx) {
-        let _ = (peer, f, fx);
+        rule!("quiet-groups.7", {
+            fx.sends.push((peer, raft_heal::Quiet::End { index: f.last, term: f.last_term }));
+        });
     }
 
     /// The time, at or past [`Quiet::due`]: a quiet follower whose leader
@@ -213,6 +338,99 @@ impl Quiet {
     /// hears no majority wakes; else it steps an answer for each voter
     /// heard again and says when it next needs a look.
     pub fn look(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        let _ = (now, pings, fx);
+        let State::Quiet { leader, .. } = self.state else { return };
+        if leader != self.me {
+            let p = self.ping(leader, pings);
+            if heard(self.election, now, p) {
+                self.due = p.unwrap_or(now).saturating_add(self.election);
+            } else {
+                rule!("quiet-groups.6", {
+                    self.wake(now, pings, fx);
+                    fx.sends.push((leader, raft_heal::Quiet::Wake));
+                });
+            }
+            return;
+        }
+        // No majority heard: it wakes, so Raft's own quorum check runs (fix 3).
+        let (count, due) = self.hear(now, pings);
+        if rule!("raft-prevote-checkquorum.7", count < self.need, off = false) {
+            self.wake(now, pings, fx);
+            return;
+        }
+        let e = self.election;
+        for (v, p) in self.voters.iter_mut().zip(each(pings)) {
+            let now_heard = heard(e, now, p);
+            if now_heard && !v.heard {
+                fx.answers.push(v.peer);
+            }
+            v.heard = now_heard;
+        }
+        self.due = due;
+    }
+
+    /// A quiet copy wakes: a leader gives a made-up answer for each voter
+    /// heard, and its idle ticks start again. An awake copy stays as it
+    /// is.
+    fn wake(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
+        let State::Quiet { leader, .. } = self.state else { return };
+        if leader == self.me {
+            for (v, p) in self.voters.iter().zip(each(pings)) {
+                if heard(self.election, now, p) {
+                    fx.answers.push(v.peer);
+                }
+            }
+        }
+        self.state = State::Awake { since: now };
+        self.due = NEVER;
+        fx.woke = true;
+        // The two idle ticks start again, since the group last woke (fix 2).
+        rule!("quiet-groups.1", {
+            self.idle = 0;
+        });
+    }
+
+    /// The ping time of the voter `peer`, if it is one and was reached.
+    fn ping(&self, peer: u64, pings: &[Option<u64>]) -> Option<u64> {
+        self.voters.iter().zip(each(pings)).find(|(v, _)| v.peer == peer).and_then(|(_, p)| p)
+    }
+
+    /// How many other voters are heard at `now`, and when a quiet leader
+    /// next needs a look: the ping time of the heard voter whose silence
+    /// would leave less than a majority, plus `election.ms`; [`NEVER`] for
+    /// a lone voter.
+    fn hear(&self, now: u64, pings: &[Option<u64>]) -> (u32, u64) {
+        let e = self.election;
+        let times = || {
+            self.voters
+                .iter()
+                .zip(each(pings))
+                .filter(move |(_, p)| heard(e, now, *p))
+                .map(move |(_, p)| p.unwrap_or(now))
+        };
+        let count = times().fold(0u32, |n, _| n + 1);
+        let need = self.need;
+        let at = match need {
+            0 => return (count, NEVER),
+            1 => times().max().unwrap_or(now),
+            _ => times()
+                .find(|&t| {
+                    let above = times().filter(|&u| u > t).fold(0u32, |n, _| n + 1);
+                    let from = times().filter(|&u| u >= t).fold(0u32, |n, _| n + 1);
+                    above < need && from >= need
+                })
+                .unwrap_or(now),
+        };
+        (count, at.saturating_add(e))
+    }
+
+    /// Whether every voter heard holds the commit, by its match.
+    fn held(&self, now: u64, f: &Facts<'_>, pings: &[Option<u64>]) -> bool {
+        f.matches.len() == self.voters.len()
+            && self
+                .voters
+                .iter()
+                .zip(each(pings))
+                .zip(f.matches)
+                .all(|((_, p), &m)| m >= f.commit || !heard(self.election, now, p))
     }
 }
