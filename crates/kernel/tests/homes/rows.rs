@@ -620,7 +620,18 @@ fn the_slot_table_gives_each_slot_its_group() -> Result<(), String> {
     same("runs", h.runs().len(), 3)?;
     apply(&mut h, 2, &slots(&[]))?;
     same("runs after none", h.runs().len(), 0)?;
-    same("slot 4,095 after none", h.group_of(4_095), 0)
+    same("slot 4,095 after none", h.group_of(4_095), 0)?;
+    // At 16 runs or fewer the runs are searched, above it each slot is
+    // listed: both give every slot its group, one way after the other.
+    for (k, groups) in [17u16, 2, 16, 1_000, 1, 300].into_iter().enumerate() {
+        apply(&mut h, 3 + u64::try_from(k).unwrap(), &even_slots(groups))?;
+        let share = 4_096 / u32::from(groups);
+        for slot in 0..4_096u16 {
+            let want = u16::try_from((u32::from(slot) / share).min(u32::from(groups) - 1)).unwrap();
+            same(&format!("{groups} groups, slot {slot}"), h.group_of(slot), want)?;
+        }
+    }
+    Ok(())
 }
 
 /// The settings and the version are the latest written.

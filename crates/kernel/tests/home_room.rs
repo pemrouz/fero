@@ -111,6 +111,33 @@ fn a_lookup_names_no_heap_word() {
     }
 }
 
+/// With the tally: a table of a resource with 16 runs or fewer keeps no
+/// list of each slot's group, 8 KiB that would be most of its room, and
+/// one past 16 runs keeps it.
+#[cfg(feature = "tally")]
+#[test]
+fn a_small_table_keeps_no_slot_list() {
+    use homes::{even_slots, founding, members, settings, version, A, B, C, D, E};
+    use kernel::home::Home;
+
+    let table = |groups: u16| {
+        let mut h = Home::new();
+        let five = [(A, "a:1", false), (B, "b:1", false), (C, "c:1", false), (D, "d:1", false), (E, "e:1", false)];
+        h.apply(1, &members(&five)).unwrap();
+        h.apply(1, &settings(1, 1, None)).unwrap();
+        h.apply(1, &even_slots(groups)).unwrap();
+        h.apply(1, &version(1)).unwrap();
+        for g in 0..groups {
+            h.apply(1, &founding(g, &[A], &[A])).unwrap();
+        }
+        h.room()
+    };
+    let (two, sixteen, seventeen) = (table(2), table(16), table(17));
+    assert!(two < 8_192, "two groups: {two} bytes, the list's 8 KiB not kept");
+    assert!(sixteen < 8_192, "sixteen groups: {sixteen} bytes, the list's 8 KiB not kept");
+    assert!(seventeen > sixteen + 8_192, "seventeen groups: {seventeen} bytes, the list kept");
+}
+
 /// With the tally: a warm table's room stays put through rounds of every
 /// record it keeps, each round's records the same size as the last's: a
 /// lead hint of each group, then an update whose placement drops the

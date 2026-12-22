@@ -17,9 +17,11 @@
 //! changed comes out ([`Applied`]), and every field comes from the records
 //! alone, so two copies fed the same records in the same order hold the
 //! same tables. A group's record, its preferred member, its incarnation and
-//! its leader hint are found by the group's number, and a slot's group by
-//! the slot, each one index into a list, with no search and no heap call;
-//! a member is found by a binary search of the members. A record the same
+//! its leader hint are found by the group's number, one index into a list,
+//! with no search and no heap call; a slot's group by the slot, one index
+//! into a list above 16 runs and a binary search of the runs at 16 or
+//! fewer, so a small resource keeps no list of 4,096 slots; a member by a
+//! binary search of the members. A record the same
 //! size as the last of its kind fits the room the last one left
 //! (`tests/home_room.rs`).
 //!
@@ -36,6 +38,11 @@ use wire::answer::Run;
 use wire::num::{ix, ix64, len64};
 use wire::system::{Body, Gate, GroupKind, GroupRead, Ids, Members, Recover, System};
 use wire::{Reader, Refused};
+
+/// The most runs a slot table may have for [`Home::group_of`] to search
+/// them: above it the table keeps a list of each slot's group, 8 KiB, which
+/// would be most of a small resource's table.
+pub const SEARCHED: u64 = 16;
 
 /// Bits of [`Applied::Group`]'s `moved`: which of a group's record's fields
 /// an apply changed.
@@ -179,8 +186,10 @@ pub struct Home {
     record: Vec<u8>,
     settings: Option<Settings>,
     runs: Vec<Run>,
-    /// Each slot's group, by slot, as the runs give it: empty while there
-    /// are none, so a slot's group is one index.
+    /// Each slot's group, by slot, as the runs give it, kept only above
+    /// [`SEARCHED`] runs, so a slot's group is one index there; at that
+    /// many or fewer the runs are searched, and the list's 8 KiB is not
+    /// kept.
     slots: Vec<u16>,
     version: u8,
     groups: Vec<Rec>,
@@ -332,10 +341,17 @@ impl Home {
         &self.runs
     }
 
-    /// The group that holds slot `slot`.
+    /// The group that holds slot `slot`: one index into the slots' list
+    /// above [`SEARCHED`] runs, else a binary search of the runs; the home
+    /// group while there are none.
     #[must_use]
     pub fn group_of(&self, slot: u16) -> u16 {
-        self.slots.get(ix(u32::from(slot))).copied().unwrap_or(0)
+        if let Some(&g) = self.slots.get(ix(u32::from(slot))) {
+            return g;
+        }
+        // The last run that starts at or below the slot.
+        let after = self.runs.partition_point(|r| r.first <= slot);
+        after.checked_sub(1).map_or(0, |k| self.runs[k].group)
     }
 
     /// The resource's version; 0 before a version record.
@@ -414,11 +430,14 @@ impl Home {
                 self.runs.clear();
                 self.runs.extend(runs.iter());
                 // The runs cover every slot once, in slot order (`wire`'s
-                // reader holds that), so each slot's group is written once.
+                // reader holds that), so each slot's group is written once,
+                // and only past `SEARCHED` runs.
                 self.slots.clear();
-                for r in &self.runs {
-                    let len = ix64(r.len);
-                    self.slots.resize(self.slots.len() + len, r.group);
+                if len64(&self.runs) > SEARCHED {
+                    for r in &self.runs {
+                        let len = ix64(r.len);
+                        self.slots.resize(self.slots.len() + len, r.group);
+                    }
                 }
                 Applied::Slots
             }
