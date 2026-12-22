@@ -1,7 +1,8 @@
 //! A value (SHAPES 4): every tag written and read back, each refusal by
-//! name, the walk one level at a time, `equals` (E1 to E4 since it was made
-//! fast, spec/SURFACE.md 5.11), and seeded random values read strictly, in
-//! their one legal form.
+//! name, the walk one level at a time, `equals` (E1, E2 and E4 since it was
+//! made fast, spec/SURFACE.md 5.11, and E5 and E6, its room, since its
+//! review; E3 is `src/value.rs`'s unit test), and seeded random values read
+//! strictly, in their one legal form.
 
 use wire::num::put_varint;
 use wire::value::{by_value, depth, equals, equals_in, part, put_value, Part, Value, DEPTH_MAX, NAN};
