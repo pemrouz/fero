@@ -179,6 +179,7 @@ interface Exports {
   full_replay_at(): number
   full_replay_lines(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_replay_sent(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, thread: number, len: number): number
+  full_replay_views(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
@@ -408,6 +409,26 @@ export class Sim {
     const n = this.x.full_replay_sent(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, thread, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
+  }
+  /**
+   * HT6's (spec/SHELL.md 2.15, "As built at HT6: the picks", 3): one life replayed, each of its
+   * `count` kernel threads once, `bytes` their tapes then the server's journal in `full_trace`'s
+   * layout: each thread's sent view, in thread order, and the life's line view, copied; or the
+   * text of the first difference. A fault in Node traps: read `replayAt` then.
+   */
+  replayViews(run: RunInfo, server: number, life: number, count: number, bytes: Uint8Array): { sent: Uint8Array[], lines: Uint8Array } | string {
+    const n = this.x.full_replay_views(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
+    if (n !== 0) return new TextDecoder().decode(this.output())
+    const out = this.output().slice()
+    const v = new DataView(out.buffer)
+    const sent: Uint8Array[] = []
+    let at = 0
+    for (let k = 0; k < count; k++) {
+      const len = v.getUint32(at, true)
+      sent.push(out.subarray(at + 4, at + 4 + len))
+      at += 4 + len
+    }
+    return { sent, lines: out.subarray(at) }
   }
   /** The address of a replay's four words: read after a trap with no call (`replayAt`). */
   replayCell(): number { return this.x.full_replay_at() >>> 0 }

@@ -101,6 +101,9 @@ it to replay each method call of that life alone. Since R7 ([spec/RECORDER.md](.
 2.10), [src/sent.rs](src/sent.rs) gives `full_replay_sent`: one kernel thread of a life replayed the same way, and
 for each input the frames Node handed out and the batches it proposed. `world/view.ts` reads it
 to follow a write through its seal, its `ANSWER` and its `DELTA`s, which no trace stores.
+Since slice 1b's HT6 ([spec/SHELL.md](../../spec/SHELL.md) 2.15) the same file gives
+`full_replay_views`: every kernel thread's sent view of a life and the life's line view, from
+one replay of each thread, where the two exports above replay the life once a call.
 
 [full.mjs](full.mjs) prints the seed lines of `base` and `solo` through the module, the lines
 `sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one

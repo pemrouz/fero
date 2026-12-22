@@ -1,7 +1,16 @@
-//! R7's export (spec/RECORDER.md 2.10, as built at R7): the sent view of
+//! R7's exports (spec/RECORDER.md 2.10, as built at R7): the sent view of
 //! one replayed life, for the viewer. Beside `calls.rs`'s line view, on
 //! `full.rs`'s buffers.
 //!
+//! - `full_replay_views(config, seed_lo, seed_hi, server, every, ring_cap,
+//!   threads, life, len) -> len` (since HT6, spec/SHELL.md 2.15, "As built
+//!   at HT6: the picks", 3) replays the input buffer's first `len` bytes, in
+//!   `full_trace`'s layout with one life, life `life`'s threads' tapes, then
+//!   the server's journal, each thread once. 0 when every thread replays the
+//!   same, with the life's views in the output buffer: each thread's sent
+//!   view, a `u32` length and its bytes, in thread order, then its line view
+//!   (`sim::replay_hub::replay_views`); else the length of the text that
+//!   names the first difference there.
 //! - `full_replay_sent(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, life, thread, len) -> len` replays the input buffer's first
 //!   `len` bytes, in `full_trace`'s layout with one life of one tape, the
@@ -16,11 +25,56 @@ use crate::full::with_io;
 use crate::replay::{opts, split, AT};
 use crate::whole;
 use sim::replay::replay_sent;
+use sim::replay_hub::replay_views;
 
-// Why the export below is sound: `no_mangle` gives the function a fixed
+// Why each export below is sound: `no_mangle` gives the function a fixed
 // symbol name, which is `unsafe` only because two symbols of one name would
-// clash. Its name is `full_replay_sent`, and no other symbol of the module
-// has it. It takes and returns plain numbers only.
+// clash. The names are `full_replay_views` and `full_replay_sent`, and no
+// other symbol of the module has either. Each takes and returns plain
+// numbers only.
+
+/// The views of one replayed life; see the module's text.
+// SAFETY: the name `full_replay_views` is unique in the module; see the note above.
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_replay_views(
+    config: u32,
+    seed_lo: u32,
+    seed_hi: u32,
+    server: u32,
+    every: u32,
+    ring_cap: u32,
+    threads: u32,
+    life: u32,
+    len: u32,
+) -> u32 {
+    with_io(len, |bytes, output, plant| {
+        let (tapes, journal) = split(bytes, 1);
+        let tapes = tapes.first().map_or(&[][..], Vec::as_slice);
+        let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
+        let (mut sent, mut line) = (Vec::new(), Vec::new());
+        let r = AT.with_borrow_mut(|at| replay_views(&o, life, tapes, journal, at, Some(&mut sent), &mut line));
+        output.clear();
+        match r {
+            Ok(_) => {
+                for v in &sent {
+                    output.extend_from_slice(&length(v).to_le_bytes());
+                    output.extend_from_slice(v);
+                }
+                output.extend_from_slice(&line);
+                0
+            }
+            Err(text) => {
+                output.extend_from_slice(text.as_bytes());
+                length(output)
+            }
+        }
+    })
+}
+
+fn length(bytes: &[u8]) -> u32 {
+    u32::try_from(bytes.len()).expect("a length fits 32 bits")
+}
 
 /// The sent view of one replayed life; see the module's text.
 // SAFETY: the name `full_replay_sent` is unique in the module; see the note above.
@@ -48,7 +102,7 @@ pub extern "C" fn full_replay_sent(
             Err(text) => {
                 output.clear();
                 output.extend_from_slice(text.as_bytes());
-                u32::try_from(output.len()).expect("a length fits 32 bits")
+                length(output)
             }
         }
     })
