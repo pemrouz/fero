@@ -14,10 +14,13 @@ State 1: <Initial predicate>
 /\ db = <<{}, {}, {}>>
 /\ gone = <<FALSE, FALSE, FALSE>>
 /\ dh = <<{}, {}, {}>>
+/\ tear = <<FALSE, FALSE, FALSE>>
 /\ ngarble = 0
+/\ npow = 0
 /\ net = {}
 /\ lrn = {}
 /\ cmt = <<1, 1, 1>>
+/\ fl = <<1, 1, 1>>
 /\ ways = {}
 /\ nlose = 0
 /\ lost = FALSE
@@ -29,7 +32,7 @@ State 1: <Initial predicate>
 /\ ncrash = 0
 /\ cfg = 1..3
 
-State 2: <Crash(1) line 443, col 3 to line 453, col 41 of module Repair>
+State 2: <Crash(1) line 499, col 3 to line 509, col 46 of module Repair>
 /\ done = <<{}, {}, {}>>
 /\ mf = <<{}, {}, {}>>
 /\ lead = <<FALSE, FALSE, FALSE>>
@@ -43,10 +46,13 @@ State 2: <Crash(1) line 443, col 3 to line 453, col 41 of module Repair>
 /\ db = <<{}, {}, {}>>
 /\ gone = <<FALSE, FALSE, FALSE>>
 /\ dh = <<{}, {}, {}>>
+/\ tear = <<FALSE, FALSE, FALSE>>
 /\ ngarble = 0
+/\ npow = 0
 /\ net = {}
 /\ lrn = {}
 /\ cmt = <<1, 1, 1>>
+/\ fl = <<1, 1, 1>>
 /\ ways = {}
 /\ nlose = 0
 /\ lost = FALSE
@@ -58,7 +64,7 @@ State 2: <Crash(1) line 443, col 3 to line 453, col 41 of module Repair>
 /\ ncrash = 1
 /\ cfg = 1..3
 
-State 3: <Rot(1,1,"head") line 456, col 3 to line 466, col 82 of module Repair>
+State 3: <Rot(1,1,"head") line 553, col 3 to line 564, col 87 of module Repair>
 /\ done = <<{}, {}, {}>>
 /\ mf = <<{}, {}, {}>>
 /\ lead = <<FALSE, FALSE, FALSE>>
@@ -72,10 +78,13 @@ State 3: <Rot(1,1,"head") line 456, col 3 to line 466, col 82 of module Repair>
 /\ db = <<{}, {}, {}>>
 /\ gone = <<FALSE, FALSE, FALSE>>
 /\ dh = <<{1}, {}, {}>>
+/\ tear = <<FALSE, FALSE, FALSE>>
 /\ ngarble = 0
+/\ npow = 0
 /\ net = {}
 /\ lrn = {}
 /\ cmt = <<1, 1, 1>>
+/\ fl = <<1, 1, 1>>
 /\ ways = {}
 /\ nlose = 0
 /\ lost = FALSE
@@ -87,7 +96,7 @@ State 3: <Rot(1,1,"head") line 456, col 3 to line 466, col 82 of module Repair>
 /\ ncrash = 1
 /\ cfg = 1..3
 
-State 4: <Stop(1) line 433, col 3 to line 437, col 93 of module Repair>
+State 4: <Stop(1) line 487, col 3 to line 491, col 98 of module Repair>
 /\ done = <<{}, {}, {}>>
 /\ mf = <<{}, {}, {}>>
 /\ lead = <<FALSE, FALSE, FALSE>>
@@ -101,10 +110,13 @@ State 4: <Stop(1) line 433, col 3 to line 437, col 93 of module Repair>
 /\ db = <<{}, {}, {}>>
 /\ gone = <<TRUE, FALSE, FALSE>>
 /\ dh = <<{1}, {}, {}>>
+/\ tear = <<FALSE, FALSE, FALSE>>
 /\ ngarble = 0
+/\ npow = 0
 /\ net = {}
 /\ lrn = {}
 /\ cmt = <<1, 1, 1>>
+/\ fl = <<1, 1, 1>>
 /\ ways = {"taint"}
 /\ nlose = 0
 /\ lost = FALSE

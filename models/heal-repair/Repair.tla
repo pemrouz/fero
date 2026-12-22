@@ -255,13 +255,13 @@ Resign(l) ==
 \* says.
 Elect(c, Q) ==
   /\ ~HasLeader                                                 \* env
-  /\ NewTerm <= MaxTerm                                         \* env
   /\ c \in cfg                                                  \* env
   /\ c \in Q                                                    \* env
   /\ Q \subseteq cfg                                            \* env
   /\ Maj(Q)                                                     \* env
   /\ \A q \in Q : up[q]                                         \* env
   /\ \A q \in Q : UpToDate(c, q)                                \* env
+  /\ NewTerm <= MaxTerm                                         \* env
   /\ mark[c] = {}                                               \* @rule par-repair.2
   /\ uns[c] = 0                                                 \* @rule line:end-nostand
   /\ \A q \in Q \ {c} : mark[q] = {} \/ "head" \in Fix          \* @rule par-repair.1

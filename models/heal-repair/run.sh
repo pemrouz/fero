@@ -46,7 +46,8 @@ power:violated power-safe:pass power-head:violated power-swap:violated
 power-flushed:pass power-flushed-head:pass power-flushed-swap:pass
 rot:violated rot-safe:pass rot-head:violated rot-swap:violated
 rot-flushed:pass rot-flushed-head:pass rot-flushed-swap:pass
-reach-torn:violated reach-power:violated"
+reach-torn:violated reach-power:violated
+power-head-body:violated"
 BIG="edge:pass boot:pass loss:pass"
 
 LIST="$SMALL"; OUT=runs-small.txt
