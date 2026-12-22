@@ -359,7 +359,6 @@ Shape state: **draft**, slice 2's (HEAL 2.10, 2.12, 3.1).
 
 **A repair row** (kind 4). A repaired batch is a row of its own at the journal's end, since files are never cut in place (`dir-lease.18`). Boot takes it in place of the row of kind 1 that holds the same group, index and term, and reads the chain through it (`journal.8`); that bad row's taint (`journal.16`) does not apply. A repair row whose index and term name no entry row of its group is skipped as a whole row. *Draft (HEAL 2.12, G13's review):* boot matches a repair row against the group's log as it stands at that row's place in the journal, the rows before it taken; a repair row written after a cut or entry row that replaced its entry names no entry there and is skipped, though an earlier row held its index and term.
 
-
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | index | `u64` | The Raft index of the entry it replaces, from the bad row's head, never from the bad bytes (`par-repair.5`) | N |
