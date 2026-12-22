@@ -65,6 +65,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_quiet_follower_takes_a_config_change", a_quiet_follower_takes_a_config_change),
     ("a_quiet_leader_whose_voters_change_counts_again", a_quiet_leader_whose_voters_change_counts_again),
     ("the_state_says_since_when", the_state_says_since_when),
+    ("each_list_not_one_a_voter_is_counted", each_list_not_one_a_voter_is_counted),
     ("three_voters_go_quiet_and_send_nothing", three_voters_go_quiet_and_send_nothing),
     ("a_write_to_a_quiet_group_commits_and_it_goes_quiet", a_write_to_a_quiet_group_commits_and_it_goes_quiet),
     ("a_copy_that_missed_quiet_at_is_not_left_standing", a_copy_that_missed_quiet_at_is_not_left_standing),
@@ -565,6 +566,49 @@ fn the_state_says_since_when() -> Result<(), String> {
     same("gone quiet", q.state(), State::Quiet { since: T0, at: AT, leader: ME })?;
     q.write(T0 + 70, &pinged(T0 + 70), &mut fx);
     same("woken", q.state(), State::Awake { since: T0 + 70 })
+}
+
+/// Each input that reads a list of ping times, or a leader's list of
+/// matches, not one a voter is counted once for health; an input that
+/// reads none, or lists that fit, is not.
+fn each_list_not_one_a_voter_is_counted() -> Result<(), String> {
+    // A leader reads its lists at its second idle tick, once a tick.
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    let f = leads(AT, &BOTH);
+    q.tick(T0, &f, &[Some(T0)], &mut fx);
+    same("a first idle tick, which reads no list", q.bad_lists(), 0)?;
+    q.tick(T0 + 50, &f, &[Some(T0 + 50)], &mut fx);
+    same("one short list of pings", q.bad_lists(), 1)?;
+    q.tick(T0 + 100, &leads(AT, &[AT]), &pinged(T0 + 100), &mut fx);
+    same("then one short list of matches", q.bad_lists(), 2)?;
+    awake(&q, "a leader given lists not one a voter")?;
+    q.tick(T0 + 150, &f, &pinged(T0 + 150), &mut fx);
+    asleep(&q, "the leader given good lists")?;
+    same("good lists", q.bad_lists(), 2)?;
+    // A quiet leader woken, or looking, reads its pings once.
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.write(T0 + 10, &[Some(T0); 3], &mut fx);
+    awake(&q, "a quiet leader woken by a write")?;
+    same("a quiet leader woken with a long list", q.bad_lists(), 1)?;
+    same("its answers", fx.answers.len(), 0)?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.look(T0 + 10, &[], &mut fx);
+    awake(&q, "a quiet leader looking with no ping times")?;
+    same("a quiet leader's look with no ping times", q.bad_lists(), 1)?;
+    // A follower reads its leader's ping time at "quiet at" and a look.
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.take(T0, &said(B, TERM, Said::At(AT)), &follows(B, AT), &[Some(T0)], &mut fx);
+    same("a follower's \"quiet at\" with a short list", q.bad_lists(), 1)?;
+    same("its look", q.due(), T0)?;
+    let (mut q, mut fx) = quiet_follower()?;
+    q.look(T0 + 100, &[Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet follower given one ping time for two voters")?;
+    same("a follower's look with a short list", q.bad_lists(), 1)?;
+    // A follower woken reads no list.
+    let (mut q, mut fx) = quiet_follower()?;
+    q.asked(T0 + 10, &[], &mut fx);
+    awake(&q, "a quiet follower asked for a vote")?;
+    same("a follower woken, which reads no list", q.bad_lists(), 0)
 }
 
 // One group of three voters (`three.rs`).

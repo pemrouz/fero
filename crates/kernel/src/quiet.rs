@@ -145,6 +145,8 @@ pub struct Quiet {
     idle: u8,
     state: State,
     due: u64,
+    /// Inputs that read a list of ping times or matches not one a voter.
+    bad_lists: u64,
 }
 
 /// What one walk over the voters found.
@@ -180,7 +182,16 @@ impl Quiet {
     /// voter but itself, for a group whose `election.ms` is `election`.
     #[must_use]
     pub fn new(me: u64, election: u64) -> Quiet {
-        Quiet { me, election, voters: Vec::new(), need: 0, idle: 0, state: State::Awake { since: 0 }, due: NEVER }
+        Quiet {
+            me,
+            election,
+            voters: Vec::new(),
+            need: 0,
+            idle: 0,
+            state: State::Awake { since: 0 },
+            due: NEVER,
+            bad_lists: 0,
+        }
     }
 
     /// The other voters, by peer id, in the config's order: the order of
@@ -219,6 +230,14 @@ impl Quiet {
         self.state
     }
 
+    /// How many inputs read a list of ping times, or a leader's matches,
+    /// not one a voter: Node's mistake, which hears no voter, so the copy
+    /// stays awake or wakes. Health reads it; it stays 0 but for a bug.
+    #[must_use]
+    pub fn bad_lists(&self) -> u64 {
+        self.bad_lists
+    }
+
     /// The room its list of voters holds, in bytes.
     #[cfg(feature = "tally")]
     #[must_use]
@@ -244,7 +263,8 @@ impl Quiet {
             return;
         }
         // Every voter heard holds the commit, and a majority is heard (fix 3).
-        if f.matches.len() != self.voters.len() {
+        if f.matches.len() != self.voters.len() || pings.len() != self.voters.len() {
+            self.bad_lists = self.bad_lists.saturating_add(1);
             return;
         }
         let w = self.walk(now, pings, f.commit, f.matches, None);
@@ -396,11 +416,15 @@ impl Quiet {
     /// is.
     fn wake(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
         let State::Quiet { leader, .. } = self.state else { return };
-        if leader == self.me && pings.len() == self.voters.len() {
-            for (v, &p) in self.voters.iter().zip(pings) {
-                if heard(self.election, now, p) {
-                    fx.answers.push(v.peer);
+        if leader == self.me {
+            if pings.len() == self.voters.len() {
+                for (v, &p) in self.voters.iter().zip(pings) {
+                    if heard(self.election, now, p) {
+                        fx.answers.push(v.peer);
+                    }
                 }
+            } else {
+                self.bad_lists = self.bad_lists.saturating_add(1);
             }
         }
         self.state = State::Awake { since: now };
@@ -412,9 +436,11 @@ impl Quiet {
         });
     }
 
-    /// The ping time of the voter `peer`, if it is one and was reached.
-    fn ping(&self, peer: u64, pings: &[Option<u64>]) -> Option<u64> {
+    /// The ping time of the voter `peer`, if it is one and was reached; a
+    /// list not one a voter is counted, and hears none.
+    fn ping(&mut self, peer: u64, pings: &[Option<u64>]) -> Option<u64> {
         if pings.len() != self.voters.len() {
+            self.bad_lists = self.bad_lists.saturating_add(1);
             return None;
         }
         self.voters.iter().zip(pings).find(|(v, _)| v.peer == peer).and_then(|(_, &p)| p)
