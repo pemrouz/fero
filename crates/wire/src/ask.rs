@@ -503,32 +503,49 @@ impl<'a> Reader<'a> {
         let more = r.write_head(kind, ty)?;
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
-        let room = more == MORE_ROOM;
-        // The room form's check reads a few numbers of the change, never
-        // its address, so the write is still made in place.
-        if room
-            && !room_form(
-                change.rows().left(),
-                change.path().left(),
-                change.ty(),
-                change.value().and_then(|v| v.first().copied()),
-                guard == Guard::None,
-            )
-        {
-            return Err(Refused::BadRoom);
-        }
-        let ttl = if more & MORE_TTL != 0 { r.ttl()? } else { 0 };
-        let op = if more & MORE_OP != 0 {
-            let op = r.op(keys)?;
-            if op == Op::Touch && !touch_form(&change) {
-                return Err(Refused::BadOp);
+        // A plain write has no more flags: one test, and the rest is off its
+        // read. The room form's check and the touch's read a few numbers of
+        // the change, never its address, so the write is still made in
+        // place.
+        let (room, ttl, op) = if more == 0 {
+            (false, 0, None)
+        } else if more == MORE_ROOM {
+            let first = change.value().and_then(|v| v.first().copied());
+            if !room_form(change.rows().left(), change.path().left(), change.ty(), first, guard == Guard::None) {
+                return Err(Refused::BadRoom);
             }
-            Some(op)
+            (true, 0, None)
         } else {
-            None
+            let (ttl, op) = r.ttl_and_op(more, keys, change.path().left(), change.value())?;
+            (false, ttl, op)
         };
         *self = r;
         Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, next: &[] })
+    }
+
+    /// A write's field 20 and field 16, as its more-flags byte `more`
+    /// says, past the room's: the ttl, 0 for none, and the op, a touch
+    /// only on a change of `path` steps none whose value `value` is
+    /// `undefined`. Off the plain write's read.
+    ///
+    /// # Errors
+    /// As [`Reader::ttl`] and [`Reader::op`], and [`Refused::BadOp`] for a
+    /// touch not in its form.
+    #[cold]
+    #[inline(never)]
+    fn ttl_and_op(
+        &mut self,
+        more: u8,
+        keys: &mut Keys,
+        path: u64,
+        value: Option<&[u8]>,
+    ) -> Result<(u64, Option<Op<'a>>), Refused> {
+        let ttl = if more & MORE_TTL != 0 { self.ttl()? } else { 0 };
+        let op = if more & MORE_OP != 0 { Some(self.op(keys)?) } else { None };
+        if matches!(op, Some(Op::Touch)) && !touch_form(path, value) {
+            return Err(Refused::BadOp);
+        }
+        Ok((ttl, op))
     }
 
     /// A write's field 20, its ttl (since slice 4's A3).
@@ -675,11 +692,13 @@ fn ttl_head(kind: u8, ty: Type, more: u8) -> Result<u8, Refused> {
 
 /// Whether a touch's change has its one form (spec/SURFACE.md 5.13 pick
 /// 8): a whole row, its value `undefined`. Its head said an update with no
-/// `at`, as any op's does.
+/// `at`, as any op's does. It takes the change's numbers and value, not
+/// the change, as [`room_form`] does, so the plain write's read still
+/// makes its write in place.
 #[cold]
 #[inline(never)]
-fn touch_form(change: &Change<'_>) -> bool {
-    change.path().left() == 0 && change.value() == Some(&[UNDEFINED][..])
+fn touch_form(path: u64, value: Option<&[u8]>) -> bool {
+    path == 0 && value == Some(&[UNDEFINED][..])
 }
 
 /// Whether a room write's change has a room write's form past its head
