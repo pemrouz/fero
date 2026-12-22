@@ -38,6 +38,9 @@ export const CALL_KINDS: ReadonlySet<number> = new Set([8, 11, 12, 13, 14, 15, 1
 const TAKE = 11
 /** The kind of the front's record of a line call, under `group` (SHAPES 10.4). */
 export const CALLED = 24
+/** A hand-off between a life's threads (kind 23), and its form that gathers a thread for a take. */
+const HAND = 23
+const GATHER = 12
 /** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
 const CALL_OF: Readonly<Record<number, number>> = { 1: 8, 2: 11, 3: 19, 4: 16, 5: 15, 6: 13, 7: 12, 8: 14, 9: 22 }
 /** The trap table's row: four u64 a kernel thread (RECORDER 2.5, as built at R4; HT3's pick 10). */
@@ -309,7 +312,7 @@ export class Recorder {
     // `replay` (R5): each server's tapes, fed to a fresh Node, replay the same.
     const run = this.#run
     if (run === null) return null
-    const t0 = performance.now()
+    const t0 = performance.now(), before = c.replayInputs
     try {
       for (const [s, t] of trace.entries()) {
         if (t.tapes.length === 0) continue
@@ -321,7 +324,9 @@ export class Recorder {
     } finally {
       c.replayMs += performance.now() - t0
     }
-    return null
+    // Every step of every Node was replayed, so no thread's tape was left unread.
+    const replayed = c.replayInputs - before, steps = sim.count(13)
+    return replayed === steps ? null : `monitor: replay: ${replayed} inputs replayed of the ${steps} the Nodes took`
   }
 
   /**
@@ -363,31 +368,36 @@ export class Recorder {
 }
 
 /**
- * A front's record of a line call (kind 24) as the call it holds: its tape kind and its input. A
- * take's record ends with the threads its merge took from, a count and as many numbers, each above
- * the one before; a record not of that form gives null.
+ * A front's record of a line call (kind 24): the call it holds, its tape kind and its input, and
+ * the threads a take gathered, which its record ends with, a count and as many numbers, each above
+ * the one before. A record not of that form gives null.
  */
-export const calledOf = (body: Uint8Array): Call | null => {
+const recordOf = (body: Uint8Array): { call: Call, threads: number[] } | null => {
   const kind = CALL_OF[body[0] ?? 0]
   if (kind === undefined) return null
-  if (kind !== TAKE) return { kind, body: body.subarray(1) }
+  if (kind !== TAKE) return { call: { kind, body: body.subarray(1) }, threads: [] }
   const room = varintAt(body, 1)
   const count = room === null ? null : varintAt(body, room.end)
   if (room === null || count === null) return null
-  let at = count.end, last = -1
+  const threads: number[] = []
+  let at = count.end
   for (let k = 0; k < count.v; k++) {
     const t = varintAt(body, at)
-    if (t === null || t.v <= last) return null
-    last = t.v
+    if (t === null || t.v <= (threads.at(-1) ?? -1)) return null
+    threads.push(t.v)
     at = t.end
   }
-  return at === body.length ? { kind, body: body.subarray(1, room.end) } : null
+  return at === body.length ? { call: { kind, body: body.subarray(1, room.end) }, threads } : null
 }
+
+/** The call a front's record holds, or null. */
+export const calledOf = (body: Uint8Array): Call | null => recordOf(body)?.call ?? null
 
 /**
  * `tape-calls` on one server: each life's call events, in order, are the calls made in it, the
  * same count and each the same kind and body, byte for byte. Under `group` they are the front's
- * records (kind 24), on its tape alone: thread 0's (HT3's pick 11, row 20 of spec/SHELL.md 2.15).
+ * records (kind 24), on its tape alone: thread 0's (HT3's pick 11, row 20 of spec/SHELL.md 2.15);
+ * and the takes that name a thread are as many as the gathers (kind 23, form 12) on its tape.
  * Gives the red text, or null; counts the events, the call events and the calls into `c`.
  */
 export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[])[], calls: readonly (readonly Call[])[], c: TapeCounts, threads: Threads): string | null => {
@@ -395,20 +405,29 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
     const made = calls[k] ?? []
     const red = (what: string): string => `monitor: tape-calls: server ${server} life ${k + 1}: ${what}`
     if (threads === 'one' && life.length !== 1) return red(`${life.length} tapes under one`)
+    // Each thread's gathers, less the takes that name it.
+    const gathers = life.map(() => 0)
     for (const [t, tape] of life.entries()) {
       if (t === 0) continue
       for (const [e, ev] of events(tape).entries()) {
         c.events++
+        if (ev.kind === HAND && ev.body[0] === GATHER) (gathers[t] as number)++
         if (ev.kind === CALLED) return red(`thread ${t}: event ${e}, a line call's record, which is the front's alone`)
       }
     }
     let n = 0
     for (const [e, ev] of events(life[0] ?? new Uint8Array(0)).entries()) {
       c.events++
+      if (threads !== 'one' && ev.kind === HAND && ev.body[0] === GATHER) (gathers[0] as number)++
       if (threads === 'one' ? !CALL_KINDS.has(ev.kind) : ev.kind !== CALLED) continue
       c.callEvents++
-      const held = threads === 'one' ? ev : calledOf(ev.body)
-      if (held === null) return red(`event ${e}, a record of ${ev.body.length} bytes that holds no line call`)
+      const record = threads === 'one' ? { call: ev, threads: [] } : recordOf(ev.body)
+      if (record === null) return red(`event ${e}, a record of ${ev.body.length} bytes that holds no line call`)
+      for (const t of record.threads) {
+        if (t >= gathers.length) return red(`event ${e}, a take that names thread ${t} of ${gathers.length}`)
+        gathers[t] = (gathers[t] as number) - 1
+      }
+      const held = record.call
       const call = made[n]
       if (call === undefined) return red(`event ${e}, a call of kind ${held.kind}, after the ${n} calls made`)
       if (call.kind !== held.kind || !same(call.body, held.body)) {
@@ -419,6 +438,9 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
     const missing = made[n]
     if (missing !== undefined) return red(`${made.length} calls made and ${n} on the tape: call ${n}, of kind ${missing.kind}, is not there`)
     c.calls += made.length
+    for (const [t, more] of gathers.entries()) {
+      if (more !== 0) return red(`thread ${t}: ${Math.abs(more)} ${more > 0 ? 'gathers no take names' : 'takes name a gather it has not'}`)
+    }
   }
   return null
 }

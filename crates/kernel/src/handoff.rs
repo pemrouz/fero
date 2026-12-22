@@ -201,9 +201,11 @@ impl Node {
 
     /// At each step's end under `Threads::Group`: form 1 for each group
     /// whose term or leader known moved since its last form 1, form 5 once
-    /// group 1 is held and applied, with the rows applied then; then every
-    /// hand-off of the step goes out. Only a resource the step touched can
-    /// owe one.
+    /// group 1 is held and applied and the main thread may read it, with
+    /// the rows applied then, and each fresh point's half reached so
+    /// ([`Node::fresh_gathered`]); then every hand-off of the step goes out.
+    /// Only a resource the step touched can owe one, and a gather touches
+    /// each whose form 5 waited for it.
     pub(crate) fn handed_off(&mut self, out: &mut NodeOut) {
         if self.thread.is_none() {
             return;
@@ -211,7 +213,7 @@ impl Node {
         for &number in &self.touched {
             let Some(r) = self.resources.get_mut(&number) else { continue };
             let id = r.id;
-            let other = r.other.halved;
+            let other = r.other.halved || r.ungathered();
             let mut half = None;
             for h in r.groups.iter_mut().flatten() {
                 let group = h.g.opts().group;
@@ -240,6 +242,7 @@ impl Node {
                 hand(&mut self.handing, HandTo::Group { resource: number, group: 0 }, &h);
             }
         }
+        self.fresh_gathered();
         out.hands.append(&mut self.handing);
     }
 

@@ -34,16 +34,18 @@ impl Stepped {
     /// One step of the thread, its event `e`, whole in `raw`: kept when it
     /// was a part of a line call.
     pub(crate) fn stepped(&mut self, e: &Event<'_>, raw: &[u8], out: &NodeOut, room: &[u8]) {
+        // None when `line` is the bytes a read needs past its room.
+        let of = |size: u64| if out.line <= size { &room[..ix64(out.line)] } else { &[][..] };
         let mut filled: &[u8] = &[];
         let ask = match e {
             Event::HandIn(entries) => Ask::HandIn(entries.to_vec()),
             Event::Sub { message, .. } => Ask::Sub(message.to_vec()),
             Event::Health { room: size } => {
-                filled = &room[..ix64(out.line)];
+                filled = of(*size);
                 Ask::Health { room: *size }
             }
             Event::Read { resource, form, operands, room: size } => {
-                filled = &room[..ix64(out.line)];
+                filled = of(*size);
                 Ask::Read { resource: *resource, form: *form, operands: operands.to_vec(), room: *size }
             }
             Event::Listen { resource, on, fields } => {
@@ -267,7 +269,7 @@ mod tests {
     }
 
     fn opts(cfg: FullConfig, setting: Setting, seed: u64, server: u32) -> Opts {
-        Opts { servers: cfg.servers, seed, server, every: 1, dials: cfg.dials(), plant: None, setting }
+        Opts { servers: cfg.servers, seed, server, every: 1, dials: cfg.dials(setting), plant: None, setting }
     }
 
     /// Under `group`, every thread's tape of every life reads, names the

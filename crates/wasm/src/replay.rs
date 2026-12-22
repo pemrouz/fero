@@ -48,11 +48,12 @@ pub(crate) fn opts(
     let name =
         FullConfig::ALL.get(ix(config)).unwrap_or_else(|| panic!("full_replay: no configuration of index {config}"));
     let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
-    let mut dials = cfg.dials();
+    let setting = setting(threads);
+    let mut dials = cfg.dials(setting);
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant, setting: setting(threads) }
+    Opts { servers: cfg.servers, seed, server, every, dials, plant, setting }
 }
 
 fn ix(n: u32) -> usize {

@@ -32,7 +32,8 @@
 //!   gains, as the native seed line prints them; 11 the most bytes any
 //!   link's queue held in `flow` this seed, over every life (CL5, since
 //!   the client's C9c); 12 the pictures that waited for their link's room
-//!   this seed (since V5-63 question 3). `full_open_asks() -> n`:
+//!   this seed (since V5-63 question 3); 13 the steps every Node took this
+//!   seed (since HT3's review). `full_open_asks() -> n`:
 //!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
@@ -61,7 +62,8 @@
 //!   calm ticks, for the seeds begun after. Since the client's C9c,
 //!   `full_flow_dial(config, which) -> bytes`: a configuration's `flow` dial, 0
 //!   the ring cap, 1 the part cap, 2 the link queue cap, 3 the frame
-//!   budget.
+//!   budget. Since HT3 under the setting of `full_threads`, which the queue
+//!   cap follows (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
 //! - S4b's, for the seed under way: `full_reader_due(server, tick)` tells
 //!   `finish` what a driver in JavaScript did with a life's local readers:
 //!   the tick they fall due, or `0xffffffff` once made. `full_acked(len)`
@@ -571,6 +573,7 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             10 => c.fresh_stale,
             11 => f.one().exec.world().flow_peak(),
             12 => f.one().exec.world().flow_waited(),
+            13 => c.node_steps,
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")
@@ -705,7 +708,8 @@ pub extern "C" fn full_ring_cap(cap: u32) {
 pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
     let k = usize::try_from(config).expect("a u32 fits a usize");
     let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
-    let d = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration").dials();
+    let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
+    let d = cfg.dials(with(|f| f.threads));
     let n = match which {
         0 => d.ring_cap,
         1 => d.part_cap,

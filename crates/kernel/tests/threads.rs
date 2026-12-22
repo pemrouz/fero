@@ -49,7 +49,7 @@ use common::inside::{self, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, Consensus, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::answer::{Member, DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
@@ -856,6 +856,10 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     w.ts[1].gain(ORDERS, 1);
     w.carry();
     let (home, _) = w.ts[0].gather();
+    assert!(!kinds(&home).contains(&OPENED), "group 1's rows wait for their gather");
+    w.ts[1].gather();
+    w.carry();
+    let (home, _) = w.ts[0].gather();
     let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
     assert_eq!(opened.len(), 1, "one kind 10 for the reopen");
     let mut r = wire::Reader::new(&opened[0]);
@@ -1064,6 +1068,46 @@ fn a_close_drops_a_fresh_point_s_halves() {
     assert_eq!(a.node.halves(), 0, "the close drops it");
     assert_eq!(a.fresh_ended(), []);
     a.done();
+}
+
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, as
+/// built at HT3, after its review, 1): group 1's thread applies a change
+/// and with it reaches a point, and is opened again over its rows. Neither
+/// half goes home before the gather that takes the change, since the main
+/// thread reads these rows as of it; with nothing waiting to be gathered a
+/// half goes at once. Red on HT1's code, which handed both at once, so that
+/// a take that gathered the home thread alone said "reached" or "open"
+/// while a read of group 1's rows missed them.
+#[test]
+fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
+    let (_, mut leads) = two();
+    leads.gain(ORDERS, 1);
+    leads.client(LINK);
+    leads.send(LINK, &write(1, ORDERS, &[&part(1), "r"], 5, 1));
+    let batch = leads.pending.last().expect("the write's batch").2.clone();
+    let (_, mut b) = two();
+    b.follows(ORDERS, 1, 1);
+    b.gather();
+    b.handed();
+    let of = |t: &mut T, form: u8| t.handed().iter().filter(|h| h.1[0] == form).count();
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    b.read_index(1, 1, 1);
+    b.feed(key_of(ORDERS, 1), 1, &[&batch], true);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "the point's index is applied");
+    b.tick(2);
+    assert_eq!(of(&mut b, 6), 0, "the change waits for a gather, and the half with it");
+    b.gather();
+    assert_eq!(of(&mut b, 6), 1, "the gather that takes the change hands the half");
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 2 });
+    b.read_index(1, 1, 2);
+    assert_eq!(of(&mut b, 6), 1, "nothing waits: at once");
+
+    b.reopen(ORDERS_NO, 1, ORDERS);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "opened again over its row");
+    assert_eq!(of(&mut b, 5), 0, "the row restored waits for a gather");
+    b.gather();
+    assert_eq!(of(&mut b, 5), 1);
+    b.done();
 }
 
 // Form 9: a sub dropped.
@@ -2583,6 +2627,60 @@ fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
     let mut name = Vec::new();
     wire::num::put_u64(&mut name, 5);
     assert_eq!(hub_read(&mut line, &mut door, 5, &name, 10), [], "no marks of that name");
+    door.w.ts.iter().for_each(T::done);
+}
+
+/// Call 6's form 5 through the hub: a name's marks on both groups, group
+/// 0's first, whole or not at all in every room. Red on a hub that takes a
+/// thread's 0 for no marks: in a room the other thread's marks fit, those
+/// come back as if they were every one (spec/SHELL.md 2.15, as built at
+/// HT3, after its review, 6).
+#[test]
+fn the_hub_s_marks_are_every_one_or_none() {
+    const H: u64 = 0x2a;
+    let mark = |ask: u64, slot: u16, number: u64| {
+        let head = AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: id(ORDERS),
+            check: None,
+            stream: 1 << 63 | H << 12 | 3,
+            number,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 1000,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 1,
+        };
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        put_ask_mark(&mut m, slot);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let (mut line, mut door) = hubbed(1);
+    // One mark on group 0, two on group 1, so each thread needs a room of
+    // its own size.
+    door.w.ts[1].send(LINK, &mark(50, 7, 255));
+    door.w.ts[1].commit(ORDERS, 0);
+    door.w.ts[2].send(LINK, &[mark(51, 2_100, 511), mark(52, 4_000, 511)].concat());
+    door.w.ts[2].commit(ORDERS, 1);
+    let mut name = Vec::new();
+    wire::num::put_u64(&mut name, H);
+    let whole = hub_read(&mut line, &mut door, 5, &name, 1 << 10);
+    let mut want = Vec::new();
+    for (slot, number) in [(7, 255), (2_100, 511), (4_000, 511)] {
+        wire::num::put_u16(&mut want, slot);
+        wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 3);
+        wire::num::put_varint(&mut want, number);
+    }
+    assert_eq!(whole, want);
+    for room in 0..whole.len() {
+        assert_eq!(hub_read(&mut line, &mut door, 5, &name, room), [], "in {room} bytes");
+    }
     door.w.ts.iter().for_each(T::done);
 }
 

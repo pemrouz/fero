@@ -166,6 +166,9 @@ pub struct FullConfig {
     /// client's page 2.21, C9c's pick 9): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
+    /// The link queue cap of each kernel thread, when a server has several
+    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
+    pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
     /// one tick (`disk`).
@@ -200,6 +203,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -230,6 +234,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -291,6 +296,7 @@ impl FullConfig {
         ring_cap: 1 << 10,
         part_cap: 24,
         queue_cap: 12 << 10,
+        thread_queue_cap: 8256,
         frame_budget: 4 << 10,
         ..FullConfig::BASE
     };
@@ -326,13 +332,16 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `flow`'s dials as this configuration sets them; the past cap is
-    /// always `flow`'s own. A replay makes each Node with them.
+    /// `flow`'s dials as this configuration sets them under a setting; the
+    /// past cap is always `flow`'s own. A replay makes each Node with them.
     #[must_use]
-    pub const fn dials(&self) -> Dials {
+    pub const fn dials(&self, setting: Setting) -> Dials {
         Dials {
             ring_cap: self.ring_cap,
-            queue_cap: self.queue_cap,
+            queue_cap: match setting {
+                Setting::One => self.queue_cap,
+                Setting::Group | Setting::Shared(_) => self.thread_queue_cap,
+            },
             part_cap: self.part_cap,
             frame_budget: self.frame_budget,
             past_cap: kernel::flow::PAST_CAP,
@@ -481,6 +490,20 @@ pub(crate) enum In {
     Boot(Piece),
 }
 
+impl In {
+    /// Whether it waits on a thread's returns, which a thread reads before
+    /// its links' inboxes: the journal's and the reader's answers, and every
+    /// hand-off but form 9, which goes behind its link's frames (spec/SHELL.md
+    /// 2.15 item 3).
+    pub(crate) fn returned(&self) -> bool {
+        match self {
+            In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
+            In::Durable { .. } | In::Back { .. } | In::Boot(_) => true,
+            _ => false,
+        }
+    }
+}
+
 /// One kernel thread of a server's life (spec/SHELL.md 2.15, as built at
 /// HT3, pick 1): its Node and what waits for it. Its number is its place in
 /// its server's list. Under `one` a server has thread 0 alone.
@@ -495,10 +518,10 @@ pub(crate) struct Thr {
     past_run: u64,
     /// The last durable mark it was given, its own row's number.
     posted: u64,
-    /// The links its Node holds up, and the member links whose peer's
-    /// `PING` it has read (row 7 of 2.15 item 7).
+    /// The links its Node holds up, and the clock of the last `PING` it has
+    /// read on each member link (row 7 of 2.15 item 7).
     pub(crate) links: BTreeSet<u32>,
-    pub(crate) pinged: BTreeSet<u32>,
+    pub(crate) pinged: BTreeMap<u32, u64>,
 }
 
 /// What one kernel thread of a life leaves, kept to the next `reset`.
@@ -755,7 +778,7 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: cfg.dials(),
+            dials: cfg.dials(Setting::One),
             plant: None,
             setting: Setting::One,
             next_setting: Setting::One,
@@ -859,10 +882,12 @@ impl FullWorld {
         self.servers[ix(server)].threads.get(ix(thread)).map(|t| &t.node)
     }
 
-    /// How a server lays its groups on kernel threads, in the seeds to come
+    /// How a server lays its groups on kernel threads, in the seeds to come,
+    /// with the configuration's queue cap for it
     /// (spec/SHELL.md 2.15, as built at HT3, pick 1).
     pub fn set_threads(&mut self, setting: Setting) {
         self.next_setting = setting;
+        self.dials.queue_cap = self.cfg.dials(setting).queue_cap;
     }
 
     /// This seed's setting.
@@ -1047,7 +1072,7 @@ impl FullWorld {
             past_run: 0,
             posted: d.first_chain - 1,
             links: BTreeSet::new(),
-            pinged: BTreeSet::new(),
+            pinged: BTreeMap::new(),
         });
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
         let tape = self.every.map_or_else(Tape::off, |every| Tape::new(&header, every));
@@ -1266,12 +1291,13 @@ impl FullWorld {
             Some((term, journal.batch(chain)?))
         };
         // How far each copy really applied: a `#sessions` thread keeps a
-        // lapse's entry unapplied through its first phase.
+        // lapse's entry unapplied through its first phase, and one that is
+        // gone applies nothing more.
         let s = &self.servers[ix(server)];
         let real = |(id, group): ([u8; 16], u16)| -> u64 {
             let number = s.numbers.iter().find(|n| *n.1 == id).map(|n| *n.0);
             let held = number.and_then(|n| s.holder(n, group)?.group(n, group));
-            held.map_or(u64::MAX, |(g, _)| g.applied())
+            held.map_or(0, |(g, _)| g.applied())
         };
         for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done, &real) {
             if self.applied.insert((key, index), term).is_none() {
@@ -1504,48 +1530,87 @@ impl FullWorld {
     /// until all are empty: while several threads have work, one of them is
     /// drawn and steps once (spec/SHELL.md 2.15, as built at HT3, pick 3).
     fn pump(&mut self, server: u32, out: &mut Out<'_, Msg>) {
-        while let Some(thread) = self.next_thread(server) {
-            let t = &self.servers[ix(server)].threads[ix(thread)];
-            let feed = if t.queue.is_empty() || t.past_run < self.dials.past_cap {
-                self.feed(server, thread)
-            } else {
-                // The inputs waiting go first; count it when a feed waits too.
-                if self.feed(server, thread).is_some() {
-                    self.counters.paced += 1;
-                }
-                None
-            };
-            let t = &mut self.servers[ix(server)].threads[ix(thread)];
-            let next = match feed {
-                Some(i) => {
-                    if let In::Past { batch, .. } = &i {
-                        t.past_run += len64(batch);
-                        let mut keys = wire::value::Keys::default();
-                        let orders = resource_id(PROJECT, "orders");
-                        if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
-                            self.counters.pasts += 1;
-                        }
-                    }
-                    self.counters.feeds += 1;
-                    i
-                }
-                None => {
-                    let i = t.queue.pop_front().expect("a thread drawn has an input or a feed");
-                    t.past_run = 0;
-                    i
-                }
-            };
-            self.step_in(server, thread, next, out);
+        while let Some(thread) = self.next_thread(server, &[]) {
+            self.step_next(server, thread, out);
         }
         self.all_read(server);
     }
 
+    /// The pump after something came to a server or its line was called:
+    /// with several threads, in half the draws they are left behind, what
+    /// waits for them to be read later, by the server's next tick at the
+    /// latest (spec/SHELL.md 2.15, as built at HT3, after its review, 3).
+    fn pump_or_not(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
+            self.pump(server, out);
+        }
+    }
+
+    /// While a take gathers: the server's threads run on, three draws in
+    /// four for each step. One of `asked`, whose gather it has not stepped
+    /// yet, steps what is on its returns alone, which it reads before its
+    /// line; any other whatever waits for it. A flush whose time has come
+    /// and that its tick left lands first.
+    pub(crate) fn run_on(&mut self, server: u32, asked: &[u32], out: &mut Out<'_, Msg>) {
+        self.land(server, out);
+        while !self.draw(server).is_multiple_of(4) {
+            let Some(thread) = self.next_thread(server, asked) else { return };
+            self.step_next(server, thread, out);
+        }
+    }
+
+    /// The next thing that waits for a thread, or its log feed's next,
+    /// stepped. With several threads, what is on its returns first.
+    fn step_next(&mut self, server: u32, thread: u32, out: &mut Out<'_, Msg>) {
+        let t = &self.servers[ix(server)].threads[ix(thread)];
+        let first = if self.setting == Setting::One { None } else { t.queue.iter().position(In::returned) };
+        let feed = if first.is_some() {
+            None
+        } else if t.queue.is_empty() || t.past_run < self.dials.past_cap {
+            self.feed(server, thread)
+        } else {
+            // The inputs waiting go first; count it when a feed waits too.
+            if self.feed(server, thread).is_some() {
+                self.counters.paced += 1;
+            }
+            None
+        };
+        let t = &mut self.servers[ix(server)].threads[ix(thread)];
+        let next = match feed {
+            Some(i) => {
+                if let In::Past { batch, .. } = &i {
+                    t.past_run += len64(batch);
+                    let mut keys = wire::value::Keys::default();
+                    let orders = resource_id(PROJECT, "orders");
+                    if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
+                        self.counters.pasts += 1;
+                    }
+                }
+                self.counters.feeds += 1;
+                i
+            }
+            None => {
+                let i = t.queue.remove(first.unwrap_or(0)).expect("a thread drawn has an input or a feed");
+                t.past_run = 0;
+                i
+            }
+        };
+        self.step_in(server, thread, next, out);
+    }
+
     /// The thread of a server that steps next: the one with an input or a
     /// log feed waiting, drawn when there are several; none when none has.
-    fn next_thread(&mut self, server: u32) -> Option<u32> {
+    /// One of `asked` counts only for what is on its returns.
+    fn next_thread(&mut self, server: u32, asked: &[u32]) -> Option<u32> {
         let s = &self.servers[ix(server)];
         let feeds = |t: &Thr| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to));
-        let ready = |t: &&(u32, &Thr)| !t.1.queue.is_empty() || feeds(t.1);
+        let ready = |t: &&(u32, &Thr)| {
+            if asked.contains(&t.0) {
+                t.1.queue.iter().any(In::returned)
+            } else {
+                !t.1.queue.is_empty() || feeds(t.1)
+            }
+        };
         let with: Vec<u32> = (0u32..).zip(&s.threads).filter(|t| ready(&t)).map(|t| t.0).collect();
         match with[..] {
             [] => None,
@@ -1917,7 +1982,11 @@ impl FullWorld {
         if !r.is_done() {
             return Err(Refusal::Bytes(String::from("bytes after the event")));
         }
-        self.pump(server, out);
+        // A thread reads its line queue before its links, so under several a
+        // call finds them with whatever still waits.
+        if self.setting == Setting::One {
+            self.pump(server, out);
+        }
         self.counters.calls += 1;
         let fresh = if let Event::Fresh { resource } = &e { Some(self.commits(server, *resource)) } else { None };
         let opened = if let Event::Open { name, .. } = &e { Some(String::from(*name)) } else { None };
@@ -1989,7 +2058,7 @@ impl FullWorld {
                 self.monitor.copies_end(server, id);
             }
         }
-        self.pump(server, out);
+        self.pump_or_not(server, out);
         Ok(result)
     }
 
@@ -2041,7 +2110,49 @@ impl FullWorld {
                  index {w} a copy held at the call",
                 group.applied()
             );
+            if self.setting == Setting::One {
+                continue;
+            }
+            // A read of the rows (call 6) answers as of the group's last
+            // gather, so each change up to `w` must have been in one.
+            let from = s.hub.gathered.get(&(number, g)).copied().unwrap_or(0);
+            let id = s.numbers[&number];
+            for i in from + 1..=w {
+                assert!(
+                    !self.changes(server, id, g, i),
+                    "monitor: fresh: server {server} reached point {point} with group {g} gathered to {from}: a read \
+                     misses the change of entry {i}, committed at the call"
+                );
+            }
         }
+    }
+
+    /// The `fresh` monitor at a take's kind 10 item: with a thread a group,
+    /// a group of the resource that holds rows was gathered, or a read of
+    /// them (call 6) gives none.
+    fn opened_gathered(&self, server: u32, number: u64) {
+        let s = &self.servers[ix(server)];
+        for g in (0..2u16).filter(|_| self.setting != Setting::One) {
+            let Some((group, chunks)) = s.holder(number, g).and_then(|n| n.group(number, g)) else { continue };
+            let mut rows = 0u64;
+            group.rows(chunks, &mut |_, _, _| rows += 1);
+            assert!(
+                rows == 0 || s.hub.gathered.contains_key(&(number, g)),
+                "monitor: fresh: server {server} says resource {number} is open with group {g}, of {rows} rows, never \
+                 gathered"
+            );
+        }
+    }
+
+    /// Whether entry `index` of a group's log on `server` changes a row.
+    fn changes(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> bool {
+        let Some((_, batch, _)) = self.held(server, id, group, index) else { return false };
+        let mut keys = wire::value::Keys::default();
+        !batch.is_empty()
+            && wire::batch::read(batch, &mut keys)
+                .expect("full: a batch of a server's log reads")
+                .records()
+                .any(|r| matches!(r.body, wire::record::Body::Change { .. }))
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -2109,6 +2220,7 @@ impl FullWorld {
                     self.servers[ix(server)].opened.insert(number),
                     "monitor: world: server {server} gave kind 10 of resource {number} twice"
                 );
+                self.opened_gathered(server, number);
                 continue;
             }
             if kind == ITEM_CALL {
@@ -2874,8 +2986,12 @@ impl World for FullWorld {
         // A flush whose time has come lands before the `Tick`, and before
         // the `Sent`s, so the frames its answers send are counted
         // (spec/SHELL.md 5.1, as built at H4c).
+        // With several threads it is told now in half the draws, else at the
+        // next tick or in a take before it.
         self.land_hands(server, out);
-        self.land(server, out);
+        if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
+            self.land(server, out);
+        }
         self.pump(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
         // drawn (spec/SHELL.md 2.15, as built at HT3, pick 3).
@@ -2912,7 +3028,7 @@ impl World for FullWorld {
             Msg::Frame { link, seq, bytes } => {
                 self.arrive(link, to, seq, Item::Frame(bytes), out);
                 if to < self.cfg.servers {
-                    self.pump(to, out);
+                    self.pump_or_not(to, out);
                 }
             }
             Msg::Fin { link, seq } => {

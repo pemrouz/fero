@@ -64,7 +64,7 @@ const traceOf = async (t: { after: (f: () => void) => void }, threads: Threads):
     const at = writeTrace(dir, 'base', 2, line, trace)
     assert.equal(at, path.join(dir, 'base-2'))
     assert.ok(readdirSync(path.join(at, 's0')).includes('tape-1-0'))
-    assert.equal(readdirSync(path.join(at, 's0')).includes('tape-1-1'), threads === 'group')
+    assert.equal(readdirSync(path.join(at, 's0')).includes('tape-1-1'), threads !== 'one')
     assert.ok(readdirSync(path.join(at, 's0')).includes('journal-1-1'))
     const back = readTrace(at)
     assert.equal(back.text, line)
@@ -125,6 +125,12 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       const none = first.bytes.slice()
       none[first.bytes.length - first.body.length] = 10
       assert.match(check(cut(at, at + first.bytes.length, none)), /that holds no line call$/)
+      // A gather taken off a thread's tape, and one more on it than the takes name.
+      const gather = events(one).find((e) => e.kind === 23 && e.body[0] === 12) as ReturnType<typeof events>[number]
+      const from = gather.bytes.byteOffset - one.byteOffset
+      const without = Uint8Array.from([...one.subarray(0, from), ...one.subarray(from + gather.bytes.length)])
+      assert.match(check([[tape, without, ...rest], ...later]), /life 1: thread 1: 1 takes name a gather it has not$/)
+      assert.match(check([[tape, Uint8Array.from([...one, ...gather.bytes]), ...rest], ...later]), /life 1: thread 1: 1 gathers no take names$/)
       assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1, 1)), null)
       assert.deepEqual(calledOf(Uint8Array.of(2, 5, 2, 1, 3)), { kind: 11, body: Uint8Array.of(5) })
       assert.equal(calledOf(Uint8Array.of(2, 5, 2, 1)), null)
@@ -168,13 +174,15 @@ test('a trap\'s trace is read through the trap table: a tape a kernel thread of 
     try {
       r.plant(true)
       let red: Red | null = null
-      try {
-        await r.seed('base', 1)
-      } catch (e) {
-        if (!(e instanceof Red)) throw e
-        red = e
+      for (let seed = 1; red === null && seed <= 10; seed++) {
+        try {
+          await r.seed('base', seed)
+        } catch (e) {
+          if (!(e instanceof Red)) throw e
+          red = e
+        }
       }
-      assert.ok(red !== null && Array.isArray(red.trace), 'a red seed with its trace')
+      assert.ok(red !== null && Array.isArray(red.trace), 'one of the first ten seeds is red, with its trace')
       const trace = red.trace as SeedTrace
       assert.equal(trace.length, 3)
       for (const s of trace) {

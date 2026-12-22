@@ -57,9 +57,9 @@ fn each_setting_gives_its_own_trace_whatever_ran_before() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
-        (FullConfig::BASE, false, "base 1 21615 8851cdecfe7960d2 heal 24 crashes 8 cuts 6 lost 724 gains 14"),
-        (FullConfig::SOLO, false, "solo 1 2053 bcb8005aedd30180 heal 26 crashes 8 cuts 0 lost 43 gains 13"),
-        (FullConfig::BASE, true, "base 1 21905 3d288f4971debed4 heal 24 crashes 8 cuts 6 lost 724 gains 14"),
+        (FullConfig::BASE, false, "base 1 22436 d0f18b7ddd559ef9 heal 27 crashes 6 cuts 6 lost 733 gains 13"),
+        (FullConfig::SOLO, false, "solo 1 1959 cb0f60a06d44a202 heal 27 crashes 9 cuts 0 lost 73 gains 12"),
+        (FullConfig::BASE, true, "base 1 20314 146dc4d9fde8a9f0 heal 31 crashes 12 cuts 8 lost 734 gains 22"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg, Setting::Group);
@@ -77,8 +77,8 @@ fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     }
 }
 
-/// Seeds 1 to 30 of `base` step the forms these clients reach: who leads
-/// told to the front, an open's form 10 on each group's thread and form 4
+/// Seeds 1 to 30 of `base` step the forms these clients reach: who leads a
+/// group told to its resource's other thread, an open's form 10 on each group's thread and form 4
 /// after it, a form 5 for each kind 10, form 8 for a call's link gone, form
 /// 9 for the scripted reuse, and a gather for each take. No client here
 /// leases a session or asks a fresh point, so no lapse's form is stepped,

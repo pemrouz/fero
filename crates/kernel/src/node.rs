@@ -484,6 +484,12 @@ impl Resource {
         !self.opened && applied && both
     }
 
+    /// Whether a change a group here applied waits for a gather, so a read
+    /// (call 6) does not give it yet.
+    pub(crate) fn ungathered(&self) -> bool {
+        self.groups.iter().flatten().any(|h| h.made)
+    }
+
     /// Whether this Node holds group `group`.
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
@@ -623,6 +629,9 @@ pub struct Node {
     /// with its resource's number, so a close drops them (on the home
     /// thread); the lapse's two phases (`crate::handoff`).
     pub(crate) halves: BTreeMap<u64, (u64, [Option<bool>; 2])>,
+    /// On group 1's thread: the points whose half was reached and not yet
+    /// handed home, each with its resource's number.
+    pub(crate) reached: Vec<(u64, u64)>,
     pub(crate) lapse: crate::handoff::Lapse,
 }
 
@@ -717,6 +726,7 @@ impl Node {
             },
             handing: Vec::new(),
             halves: BTreeMap::new(),
+            reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
         }
     }
@@ -949,9 +959,7 @@ impl Node {
     /// next gather look at the resources noted and no others.
     pub(crate) fn touch(&mut self, number: u64) {
         for list in [&mut self.touched, &mut self.owing] {
-            if let Err(at) = list.binary_search(&number) {
-                list.insert(at, number);
-            }
+            note(list, number);
         }
     }
 
@@ -964,7 +972,8 @@ impl Node {
             for h in r.groups.iter().flatten() {
                 if self.touched.binary_search(n).is_err() {
                     let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
-                    let half = h.g.opts().group == 1 && !r.other.halved && h.commit.is_some_and(|c| h.g.applied() >= c);
+                    let owed = h.g.opts().group == 1 && !r.other.halved && !r.ungathered();
+                    let half = owed && h.commit.is_some_and(|c| h.g.applied() >= c);
                     assert!(
                         h.term.is_none() || h.waits || h.g.unsealed() == 0,
                         "kernel: resource {n} has records to seal, and the step did not note it"
@@ -1370,9 +1379,7 @@ impl Node {
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
-                r.ready()
-                    || r.groups.iter().flatten().any(|h| h.made)
-                    || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
+                r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
 
@@ -1580,6 +1587,13 @@ pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
         half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
     }
     id
+}
+
+/// Puts `number` in a rising list that holds each number once.
+pub(crate) fn note(list: &mut Vec<u64>, number: u64) {
+    if let Err(at) = list.binary_search(&number) {
+        list.insert(at, number);
+    }
 }
 
 /// A resource's group `group`, made: 4,096 slots, its half of them held,
