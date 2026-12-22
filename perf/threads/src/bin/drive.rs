@@ -11,7 +11,9 @@
 //! so in both its groups. A paced write's delay runs from its due moment, a
 //! flat out one's from its send, to its answer. `--fill` writes each row
 //! once first, flat out. `--patience` moves a resource to the next server
-//! when its oldest write has waited that long.
+//! when its oldest write has waited that long. `--answered <file>` gives each
+//! write a value of its own and writes down each one answered, for `kept`;
+//! never in a timed run.
 //!
 //! It prints `filled <ns>`, `window start`, `window end`, then a line a
 //! resource, `flow <name> answered <n> p50 <ns> p90 <ns> p99 <ns> p999 <ns>
@@ -137,6 +139,9 @@ struct Flow {
     window: usize,
     rows: u64,
     value: Vec<u8>,
+    /// With `--answered`: every answered write's number, each written with a
+    /// value of its own.
+    kept: Option<Vec<u64>>,
     host: usize,
     /// Its link's key beside the host: its own number, or 0 for the shared.
     key: usize,
@@ -327,6 +332,10 @@ impl Drive {
         };
         let at = begin_ask(&mut k.frame, &head);
         let rows = [Step::Text(&part), Step::Text("r")];
+        if f.kept.is_some() {
+            f.value.clear();
+            put_value(&mut f.value, &Value::Text(token(f.stream, n)));
+        }
         put_ask_write(&mut k.frame, Type::Update, &rows, &[], None, Some(&f.value), Guard::None);
         let _ = end_message(&mut k.frame, at, 0);
         k.in_frame += 1;
@@ -506,6 +515,9 @@ impl Drive {
             }
             if a.code == DONE {
                 p.done = true;
+                if let Some(k) = &mut f.kept {
+                    k.push(n);
+                }
                 let (timed, due, slot) = (p.timed, p.due, p.slot);
                 f.live -= 1;
                 self.total += 1;
@@ -586,6 +598,11 @@ impl Drive {
     }
 }
 
+/// A write's own value under `--answered`, as `kept` looks for it.
+fn token(stream: u64, n: u64) -> String {
+    format!("drive-{stream:016x}-{n:010}")
+}
+
 fn cpu_ns() -> u64 {
     // The process's own processor time: the scheduler's count of its one
     // thread, in nanoseconds.
@@ -630,6 +647,7 @@ fn flows(spec: &str, at: &mut usize) -> Vec<Flow> {
                 window: num("window", 256) as usize,
                 rows: num("rows", 1000).max(1),
                 value,
+                kept: None,
                 host: 0,
                 key: if shared { 0 } else { *at },
                 next: 1,
@@ -698,6 +716,7 @@ fn main() {
     let _ = std::fs::write("/proc/self/timerslack_ns", "1");
     let (mut hosts, mut fl, mut fill, mut warm, mut secs, mut patience, mut drain) =
         (Vec::new(), Vec::new(), false, 2u64, 10u64, 0u64, 5u64);
+    let mut answers: Option<String> = None;
     let mut it = args.iter();
     let mut at = 0;
     while let Some(a) = it.next() {
@@ -706,6 +725,7 @@ fn main() {
             "--hosts" => hosts = v().split(',').map(String::from).collect(),
             "--flow" => fl.extend(flows(v(), &mut at)),
             "--fill" => fill = true,
+            "--answered" => answers = Some(v().to_string()),
             "--warm" => warm = v().parse().unwrap_or_else(|_| usage("--warm")),
             "--secs" => secs = v().parse().unwrap_or_else(|_| usage("--secs")),
             "--patience" => patience = v().parse().unwrap_or_else(|_| usage("--patience")),
@@ -715,6 +735,9 @@ fn main() {
     }
     if hosts.is_empty() || fl.is_empty() {
         usage("--hosts and --flow are needed");
+    }
+    if answers.is_some() {
+        fl.iter_mut().for_each(|f| f.kept = Some(Vec::new()));
     }
     let mut d = Drive {
         hosts: hosts.iter().map(|h| h.parse().unwrap_or_else(|_| usage(&format!("no address {h}")))).collect(),
@@ -764,6 +787,15 @@ fn main() {
     let stop = clock::steady_ns() + drain * SEC;
     while clock::steady_ns() < stop && d.flows.iter().any(|f| f.live > 0) {
         d.pass(stop, &mut buf);
+    }
+    if let Some(path) = answers {
+        let mut out = String::new();
+        for f in &d.flows {
+            for n in f.kept.iter().flatten() {
+                out += &format!("{} p{} {}\n", f.name, n % f.rows, token(f.stream, *n));
+            }
+        }
+        std::fs::write(path, out).expect("drive: the answered file");
     }
     let now = clock::steady_ns();
     let mut all = Hist::new();

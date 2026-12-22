@@ -546,6 +546,46 @@ def restart(a, form):
                "back_s": back, "all": x["all"]}
 
 
+def kept(a, form):
+    """Check 3, never timed: writes to 16 resources while each server in turn
+    is killed and started again; then a clean stop, and `kept` reads the three
+    dirs: every answered write there once, every copy the same, every tape
+    replays."""
+    n = 16
+    w = World(a, form, 3, lead=False)
+    w.open("r", n)
+    w.written("r", n)
+    path = os.path.join(w.folder, "answered")
+    d = w.drive([f"name=r,n={n},rate=100,rows=50,window=256"], "--warm", 0, "--secs", 42, "--drain", 20,
+                "--patience", 1000, "--answered", path, wait=False)
+    d.until("window start")
+    for k in (1, 0, 2):
+        time.sleep(1)
+        w.s[k].kill()
+        time.sleep(0.5)
+        w.start(k).tell(f"open r 0 {n}", "opened r 0 ")
+    x = d.done()["all"]
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        h = [s.health() for s in w.s]
+        if all(v["applied"] == v["commit"] == h[0]["commit"] for v in h):
+            break
+        time.sleep(0.05)
+    blocks = [s.stop()["blocks"] for s in w.s]
+    for s in w.s:
+        if s.ran()[0] - {"unnamed"} != {form}:
+            raise Void(f"server {s.k} ran {s.ran()[0]}")
+    out = subprocess.run([os.path.join(HERE, "kept", "target", "release", "threads-kept"), ",".join(w.hosts), path]
+                         + [s.dir for s in w.s], capture_output=True, text=True)
+    for s in w.s:
+        s.p.poll()
+    shutil.rmtree(w.folder, ignore_errors=True)
+    print(out.stdout + out.stderr[-2000:], flush=True)
+    print(f"kept {form}: answered {x['answered']}, again {x['again']}, moved {x['moved']}, left {x['left']}, "
+          f"codes {x['codes']}, blocks {blocks}", flush=True)
+    return out.returncode == 0
+
+
 def find_pairs(a):
     """The two names that meet under `shared` and two that do not."""
     w = World(a, "shared", 1)
@@ -590,6 +630,7 @@ def main():
     p.add_argument("--short", action="store_true")
     p.add_argument("--calibrate", action="store_true")
     p.add_argument("--pairs", action="store_true")
+    p.add_argument("--kept", action="store_true")
     p.add_argument("--open", type=int, default=24)
     p.add_argument("--cores", type=int, default=0)
     p.add_argument("--dir", default=tempfile.gettempdir())
@@ -620,6 +661,10 @@ def main():
             json.dump(got, f)
         print(f"pairs: {got}")
         return
+    if a.kept:
+        good = [kept(a, form) for form in a.forms.split(",")]
+        print("ok kept" if all(good) else "FAIL kept", flush=True)
+        sys.exit(0 if all(good) else 1)
     rows, forms = a.rows.split(","), a.forms.split(",")
     lo, _, hi = a.rounds.partition("-")
     with open(rates) as f:

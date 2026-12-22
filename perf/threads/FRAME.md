@@ -82,6 +82,8 @@ Heard or seen of the versions by then, none of it a timed run of this comparison
 
 Later the same night, still before any timed run, the tools were fitted to the build that runs all three settings, at its commit 31c650cc, which was named for that and not for timing. Two things from it. On three threads no two resources share none, so row 10's second pair, recorded and never counted, is one that shares a single thread. And short checks of the runner (a tenth of a pin, a run each, on a box not quiet) were seen for rows 1 to 13; both versions' delays in row 2 read worse than the control's there, and close to each other.
 
+On 2026-12-22, before any timed run: check 3's own run is written (`run.py --kept` and `kept/`). Three servers, 16 resources written 100 times a second each, each server killed and started again in turn; then the three dirs are read: every answered write there once and in its own group, every copy the same, every thread's tape replayed. It was seen red on a write no log holds, on a write under another resource's name and on a tape with one bit turned. Its servers may count `blocks`, as in rows 3 to 13. By then `group`'s builder had also said, of the fixed commit it named, that 1,000 opens took 100 to 120 s there, that an idle thread's tick costs about 0.33 % of a processor, and that its delay with one write in flight still reads worse than the base's; and `shared`'s page gives readings of its own. None of them is taken here.
+
 ## How to run it
 
 ```
@@ -91,6 +93,7 @@ python3 run.py <out> --pairs              # two names that share threads: pairs.
 python3 run.py <out>                      # rows 3 to 13, five rounds, about 3 hours
 python3 judge.py <out>                    # each row, then what the rule gives
 python3 judge.py --selftest               # ends `ok threads judge`
+(cd kept && cargo build --release) && python3 run.py <out> --kept   # check 3's own run: ends `ok kept`
 ```
 
 Rows 1 and 2 run by `perf/pins`, each run's output kept as `<out>/<pin>/<form>-<round>.txt`. Rows 14 and 15 and row 5's floor (`target/release/parked`) go in `<out>/hand.json`. `run.py --short` checks the runner and gives no reading.
