@@ -511,7 +511,7 @@ The first half's review added four to that list, each in slice 1's code:
   does not change under it.
 
 Their golden files are `golden/heal-*.txt` and `golden/bad-heal-*.txt`,
-read by `tests/golden_heal.rs`: 83 good and 195 bad. None is typed by
+read by `tests/golden_heal.rs`: 85 good and 200 bad. None is typed by
 hand: Python scripts kept outside the repo write them, one script a
 group of shapes. A script writes each field as SHAPES's table draws it,
 one line a field, its bytes in hex and the field named after `#`, and
