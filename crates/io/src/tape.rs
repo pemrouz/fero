@@ -858,6 +858,28 @@ pub struct Trace {
     pub journals: Vec<Journal>,
 }
 
+/// A file read from its start a piece at a time.
+struct Pieces<'d> {
+    disk: &'d dyn Disk,
+    h: Handle,
+    bytes: Vec<u8>,
+}
+
+impl Pieces<'_> {
+    /// The next piece onto `bytes`; false at the file's end.
+    fn more(&mut self) -> io::Result<bool> {
+        let at = self.bytes.len();
+        self.bytes.resize(at + PIECE, 0);
+        let got =
+            self.disk.read_at(&self.h, len64(&self.bytes) - PIECE as u64, self.bytes.get_mut(at..).unwrap_or_default());
+        self.bytes.truncate(at + *got.as_ref().unwrap_or(&0));
+        Ok(got? > 0)
+    }
+}
+
+/// A piece: 1 MiB.
+const PIECE: usize = 1 << 20;
+
 fn bad(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
@@ -927,7 +949,9 @@ impl Trace {
         let (mut tape, mut torn, mut events, mut first) = (Vec::new(), 0, from, None);
         for &n in &files {
             let name = format!("tape-{k}-{thread}-{n}");
-            let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;
+            let mut file = Pieces { disk, h: disk.open_read(&folder.join(&name))?, bytes: Vec::new() };
+            while file.more()? {}
+            let bytes = file.bytes;
             let read = wire::tape::read(&bytes)
                 .map_err(|e| bad(format!("{name} does not read at byte {}: {:?}", e.at, e.why)))?;
             if torn != 0 {
@@ -953,12 +977,16 @@ impl Trace {
 
     /// A folder's journal rows, read from its segments in chain order to
     /// where the chain stops: a row that does not read whole, or a
-    /// segment that does not begin where the one before ended.
+    /// segment that does not begin where the one before ended. A segment is
+    /// made at its full size, so it is read a piece at a time and only as
+    /// far as its rows go.
     fn journal(disk: &dyn Disk, folder: &Path, k: u64) -> io::Result<Option<Journal>> {
+        let head = usize::try_from(crate::segment::HEAD).unwrap_or(usize::MAX);
         let (mut first, mut next, mut rows) = (None, 0, Vec::new());
         'segments: for name in segments(disk, folder, k)? {
-            let bytes = disk.read_all(&disk.open_read(&folder.join(&name))?)?;
-            let mut r = wire::Reader::new(&bytes);
+            let mut file = Pieces { disk, h: disk.open_read(&folder.join(&name))?, bytes: Vec::new() };
+            file.more()?;
+            let mut r = wire::Reader::new(&file.bytes);
             let Ok(seg) = r.journal_segment() else { break };
             if chain_of(&name, k) != Some(seg.first) || first.is_some_and(|_| seg.first != next) {
                 break;
@@ -966,20 +994,25 @@ impl Trace {
             if first.is_none() {
                 (first, next) = (Some(seg.first), seg.first);
             }
-            let head = usize::try_from(crate::segment::HEAD).unwrap_or(usize::MAX);
-            let mut r = wire::Reader::new(bytes.get(head..).unwrap_or_default());
-            while !r.is_done() {
-                let rest = r.rest();
-                match r.journal_row() {
+            let mut at = head;
+            loop {
+                let rest = file.bytes.get(at..).unwrap_or_default();
+                let mut r = wire::Reader::new(rest);
+                let (done, short) = match r.journal_row() {
                     Ok(row) if row.chain == next && whole(&row) => {
-                        rows.push(
-                            rest.get(..rest.len() - usize::try_from(r.left()).unwrap_or(0))
-                                .unwrap_or_default()
-                                .to_vec(),
-                        );
+                        let len = rest.len() - usize::try_from(r.left()).unwrap_or(0);
+                        rows.push(rest.get(..len).unwrap_or_default().to_vec());
                         next += 1;
+                        at += len;
+                        continue;
                     }
-                    _ => break 'segments,
+                    // The bytes read so far end inside the row, or at it.
+                    row => (rest.is_empty(), row == Err(wire::journal::Bad::Field(wire::Refused::PastEnd))),
+                };
+                match (short && file.more()?, done) {
+                    (true, _) => {}
+                    (false, true) => break,
+                    (false, false) => break 'segments,
                 }
             }
         }
