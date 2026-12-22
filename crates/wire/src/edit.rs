@@ -829,6 +829,7 @@ pub enum Span {
 /// not `new` and the new row would nest past 60. Where a step walks into
 /// anything else the answer is [`Span::Copy`], and `set_at` gives what it
 /// gives.
+#[inline]
 pub fn leaf_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8]) -> Result<Span, Refused> {
     let deep = depth(new)?;
     if names_inherited(path) {

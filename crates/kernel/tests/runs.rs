@@ -12,7 +12,9 @@
 //!   listener comes and goes between takes. What each record notes beside
 //!   its row, its slot's sequence, its stream's mark and its kept answer,
 //!   is held to a twin copy that always listens, so folds each record
-//!   alone.
+//!   alone. With the tally, each copy is seen to fold runs in one pass:
+//!   the leader those of a batch a merge was judged into, a follower
+//!   those of an entry with two records in a row on one key.
 //! - P2: named cases the draw meets seldom.
 
 extern crate alloc;
@@ -490,6 +492,8 @@ fn crossed(before: &BTreeMap<Vec<u8>, Kept>, after: &BTreeMap<Vec<u8>, Kept>, at
 #[test]
 fn p1_runs_from_bytes_fold_as_each_record_alone() {
     let (mut runs, mut long, mut listened, mut past127, mut past16383) = (0, 0, 0, 0, 0);
+    #[cfg(feature = "tally")]
+    let mut folded = 0;
     for seed in 1..=40 {
         let mut s = Seeded(seed);
         let big = seed % 5 == 0;
@@ -531,7 +535,15 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
             }
             agree(&at, &m, &[("follower", &copy, true)]);
         }
+        #[cfg(feature = "tally")]
+        {
+            folded += copy.g.tally().apply_runs;
+        }
     }
+    // Runs were folded in one pass, as the tally counts them, not each
+    // record alone.
+    #[cfg(feature = "tally")]
+    assert!(folded > 400, "{folded} runs folded in one pass");
     assert!(
         runs > 20_000 && long > 10 && listened > 200 && past127 > 20 && past16383 > 2,
         "{runs} records in runs, {long} long entries, {listened} listened, rows taken past 127 fields {past127} \
@@ -640,8 +652,9 @@ impl Lead {
 }
 
 /// A seeded write: a merge of a run's names and values, a plain set one
-/// step deep (several in one batch are a run too), a set two steps deep,
-/// an `op.add` of a field, a field or whole remove, a whole set.
+/// step deep (several in one batch are a run too, which the leader folds
+/// in one pass only beside a merge), a set two steps deep, an `op.add` of
+/// a field, a field or whole remove, a whole set.
 fn seeded_do(s: &mut Seeded, big: bool) -> Do {
     let name = |s: &mut Seeded| if s.below(6) == 0 { format!("n{}", s.below(30)) } else { s.pick(&NAMES).to_string() };
     match s.below(10) {
@@ -673,6 +686,8 @@ fn seeded_do(s: &mut Seeded, big: bool) -> Do {
 #[test]
 fn p1_runs_from_asks_fold_as_each_record_alone() {
     let (mut merges, mut entries) = (0, 0);
+    #[cfg(feature = "tally")]
+    let mut folded = [0; 2];
     for seed in 1..=30 {
         let mut s = Seeded(seed * 7919);
         let big = seed % 10 == 0;
@@ -712,7 +727,17 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
             }
             agree(&at, &m, &[("leader", &l.lead, false), ("follower", &l.follow, true)]);
         }
+        #[cfg(feature = "tally")]
+        {
+            folded[0] += l.lead.g.tally().apply_runs;
+            folded[1] += l.follow.g.tally().apply_runs;
+        }
     }
+    // The leader folds in one pass the runs of a batch a merge was judged
+    // into, a follower those of an entry with two records in a row on one
+    // key: each folded runs so, as the tally counts them.
+    #[cfg(feature = "tally")]
+    assert!(folded[0] > 20 && folded[1] > 20, "runs folded in one pass: {folded:?}, the leader's and the follower's");
     assert!(merges > 1_000 && entries > 500, "{merges} merges, {entries} entries");
 }
 

@@ -67,12 +67,17 @@
 //! number in its stream, its version, its bytes flag, its log-end facts
 //! and its lean notice, from what its set did. While something listens,
 //! each notice carries its row after its own record, so each record is
-//! folded alone. The loop from tail rows pays one test for a run, its
-//! path's step count, on a row on a place, and looks at the listener only
-//! past it; the loop from bytes also looks at the next record's key hash;
-//! the rest is away from each loop, in cold code. From bytes, a run's later records are read once, as the pass
-//! takes their sets, and are not looked up in the key index; from tail
-//! rows each later row's path is read once.
+//! folded alone. Runs are looked for only in a batch that may hold one:
+//! from tail rows, one a merge was judged into (`Tail::may_run`); from
+//! bytes, one with two records in a row on one key, seen as the first
+//! pass hashes the keys. Every other batch, and every batch while
+//! something listens, walks a loop with no look for a run (its `RUNS` is
+//! false). In a loop that looks, a record pays one test, its path's step
+//! count, on a row on a place, and from bytes the next record's key hash
+//! too; the rest is away from the loop, in cold code. From bytes, a run's
+//! later records are read once, as the pass takes their sets, and are not
+//! looked up in the key index; from tail rows each later row's path is
+//! read once.
 //!
 //! **Notices.** Each record that moved a row's version makes one notice:
 //! the change's type, whether it left the row as it was, whether it took
@@ -215,7 +220,14 @@ impl Group {
             )
         });
         if mine {
-            self.apply_rows(c, e, fx);
+            // Runs are looked for only in a batch a merge was judged into,
+            // while nothing listens (spec/SURFACE.md 5.14), so every other
+            // batch walks a loop with no look for one.
+            if self.tail.front().is_some_and(|b| b.runs) && !self.window.listening() {
+                self.apply_rows::<true>(c, e, fx);
+            } else {
+                self.apply_rows::<false>(c, e, fx);
+            }
         } else {
             self.apply_bytes(c, e, mark, fx);
         }
@@ -243,7 +255,7 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, .. } = self;
+        let Group { opts, next, index, window, room, time, .. } = self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -259,13 +271,32 @@ impl Group {
         check_head(opts, e, &head, *next, "to apply");
         time.apply(head.time);
         touch!(self.tally, time, 8);
-        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
+        // Two records in a row on one key, which a run needs
+        // (spec/SURFACE.md 5.14), are seen as the keys are hashed; runs are
+        // looked for only in such a batch, while nothing listens, so every
+        // other batch walks a loop with no look for one.
         room.hashes.clear();
+        let mut twice = false;
         for rec in batch.records() {
             if let Some((row, ..)) = parts(&rec.body) {
-                room.hashes.push(index.hash(row.bytes()));
+                let h = index.hash(row.bytes());
+                twice |= room.hashes.last() == Some(&h);
+                room.hashes.push(h);
             }
         }
+        if twice && !window.listening() {
+            self.walk_bytes::<true>(c, e, &batch, fx);
+        } else {
+            self.walk_bytes::<false>(c, e, &batch, fx);
+        }
+    }
+
+    /// The apply from bytes' walk of `batch`'s records, its keys hashed in
+    /// `room.hashes`. With `RUNS`, a run of field sets is looked for and
+    /// folded in one pass (spec/SURFACE.md 5.14).
+    fn walk_bytes<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, lapses, .. } = self;
+        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
         let mut made = 0u32;
         let mut k = 0u32;
         let mut recs = batch.records();
@@ -353,16 +384,20 @@ impl Group {
                 touched: &mut self.tally.touched,
             };
             let bytes = change.holds(wire::value::BYTES);
-            // A run of field sets one text step deep on this row starts here
-            // when the next record is one too and nothing listens
-            // (spec/SURFACE.md 5.14): a record whose path is not one step is
-            // past at the first test; the next is looked for by its key's
-            // hash first, then the run is folded in one pass, away from this
-            // loop.
-            if let (To::Row(r), 1) = (to, change.path().left()) {
-                if room.hashes.get(ix(k)) == Some(&h) && !rows.window.listening() {
+            // In a walk that looks for runs, a run of field sets one text
+            // step deep on this row starts here when the next record is one
+            // too (spec/SURFACE.md 5.14): a record whose path is not one
+            // step is past at the first test; the next is looked for by its
+            // key's hash first, then the run is folded in one pass, away from
+            // this loop.
+            if let (true, To::Row(r), 1) = (RUNS, to, change.path().left()) {
+                if room.hashes.get(ix(k)) == Some(&h) {
                     let at = Here { c: &mut *c, e, row: r, slot, seq: &mut *seq, streams: &mut *streams };
                     if let Some((n, taken)) = rows.run_bytes(at, key, change, v, &mut recs, &mut room.runs) {
+                        #[cfg(feature = "tally")]
+                        {
+                            self.tally.apply_runs += 1;
+                        }
                         made += n;
                         k += taken - 1;
                         continue;
@@ -381,10 +416,13 @@ impl Group {
     /// strictly, from the entry; the value's are handed to the fold as
     /// they sit.
     ///
+    /// With `RUNS`, a run of field sets is looked for and folded in one
+    /// pass (spec/SURFACE.md 5.14).
+    ///
     /// # Panics
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
-    fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+    fn apply_rows<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
         let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, .. } = self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
@@ -438,14 +476,18 @@ impl Group {
                 touched: &mut self.tally.touched,
             };
             let to = match spot {
-                // A run of field sets one text step deep on this row may
-                // start here while nothing listens (spec/SURFACE.md 5.14): a
-                // row whose path is not one step, or that is not on a
-                // place, is past at the one test this loop pays; the rest
-                // is looked at away from it.
-                Spot::Row(p) if path.left() == 1 && !rows.window.listening() => {
+                // In a walk that looks for runs, a run of field sets one
+                // text step deep on this row may start here
+                // (spec/SURFACE.md 5.14): a row whose path is not one step,
+                // or that is not on a place, is past at the one test this
+                // loop pays; the rest is looked at away from it.
+                Spot::Row(p) if RUNS && path.left() == 1 => {
                     let at = Here { c: &mut *c, e, row: p, slot: r.slot, seq: &mut *seq, streams: &mut *streams };
                     if let Some(n) = rows.run_rows(at, r, path, value, &mut rows_left) {
+                        #[cfg(feature = "tally")]
+                        {
+                            self.tally.apply_runs += 1;
+                        }
                         made += n;
                         continue;
                     }
@@ -611,24 +653,22 @@ impl Rows<'_> {
     }
 
     /// Whether a run may be folded in one pass on the place of row number
-    /// `row` (spec/SURFACE.md 5.14): it is there as applied, and nothing
-    /// listens in the open window, so no notice carries a row inside the
-    /// run. Off, each of `fold-all.1` and `row-version.1` folds the run a
-    /// record at a time, where that id's own site in the fold breaks the
-    /// rule as before the run's pass.
+    /// `row` (spec/SURFACE.md 5.14): it is there as applied. A walk looks
+    /// for runs only while nothing listens in the open window
+    /// (`Group::apply`), so no notice carries a row inside the run. Off,
+    /// each of `fold-all.1` and `row-version.1` folds the run a record at a
+    /// time, where that id's own site in the fold breaks the rule as before
+    /// the run's pass.
     fn can_run(&self, c: &Chunks, row: u32) -> bool {
-        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false)
-            && !self.window.listening()
-            && c.place(row).here_applied()
+        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false) && c.place(row).here_applied()
     }
 
     /// The run of field sets from tail rows that starts at row `first`,
     /// whose path and value are `path` and `value`, on the place `at`
     /// names (spec/SURFACE.md 5.14): `first`, then each row `rows_left`
     /// gives next while it is a field set one text step deep on the same
-    /// row as the judge took it. A run starts only when nothing listens
-    /// and the next row is of it, looked at by its spot, its kind and its
-    /// path's first two bytes. Each later row's path is read once,
+    /// row as the judge took it. A run starts only when the next row is of
+    /// it, looked at by its spot, its kind and its path's first two bytes. Each later row's path is read once,
     /// strictly, as the pass takes its set. The window saves the place
     /// before the pass, as before the fold of `first` alone; then each row
     /// in turn is noted and folded as the apply's loop does, but that its

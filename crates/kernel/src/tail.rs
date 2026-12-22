@@ -226,6 +226,9 @@ pub(crate) struct Batch {
     pub(crate) rows: u32,
     /// Its writer time.
     pub(crate) time: u64,
+    /// Whether its apply from tail rows looks for a run of field sets on
+    /// one row (spec/SURFACE.md 5.14): a merge was judged into it.
+    pub(crate) runs: bool,
 }
 
 /// An answer with no record of its own, what it rests on (an entry's
@@ -264,6 +267,10 @@ pub(crate) struct Tail {
     next_list: u64,
     /// The open batch's number: the next batch sealed takes it.
     open: u64,
+    /// Whether a merge was judged into the open batch, so its apply looks
+    /// for runs (spec/SURFACE.md 5.14). A merge undone leaves it set, which
+    /// costs that apply a look and nothing more.
+    runs: bool,
     /// How many batch rows at the front have committed, and how many tail
     /// rows those hold: their answers have gone.
     done: u32,
@@ -514,11 +521,19 @@ impl Tail {
         self.batches.back().is_some_and(|b| b.index == 0)
     }
 
+    /// A merge was judged into the open batch: its apply from tail rows
+    /// looks for runs (spec/SURFACE.md 5.14).
+    pub(crate) fn may_run(&mut self) {
+        self.runs = true;
+    }
+
     /// E5: the open batch, of `rows` records, sealed in `term` with writer
     /// time `time`. It takes the next local number.
     pub(crate) fn seal(&mut self, term: u64, rows: u32, time: u64) {
         let number = self.open;
-        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time });
+        let runs = self.runs;
+        self.runs = false;
+        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time, runs });
         self.open += 1;
         touch!(self, batches, size::<Batch>());
     }
@@ -684,6 +699,7 @@ impl Tail {
         self.cuts += 1;
         self.popped = self.pushed;
         self.rows.clear();
+        self.runs = false;
         for (_, m) in self.made.drain(..) {
             forget(&mut self.lists, m);
         }
@@ -713,6 +729,7 @@ impl Tail {
         self.made.clear();
         self.rests.clear();
         self.lists.clear();
+        self.runs = false;
     }
 
     /// E8, E5: the tail row of a record folded from the log at a gain or a
@@ -728,10 +745,11 @@ impl Tail {
     /// of the term this copy leads in, so the copy wrote it, and it
     /// applies from these rows; else its apply reads its bytes. An entry
     /// committed already counts as walked by the commit, since no answer
-    /// waits on its rows.
+    /// waits on its rows. Its apply looks for runs, as one a merge was
+    /// judged into (spec/SURFACE.md 5.14): the log does not say.
     pub(crate) fn fold_batch(&mut self, index: u64, term: u64, rows: u32, time: u64, mine: bool) {
         let number = self.open;
-        self.batches.push_back(Batch { number, index, term, mine, rows, time });
+        self.batches.push_back(Batch { number, index, term, mine, rows, time, runs: true });
         self.open += 1;
         if index <= self.commit {
             self.done += 1;
@@ -824,6 +842,7 @@ impl Tail {
             }
         }
         self.pushed = self.popped + u64::from(kept);
+        self.runs = false;
         while self.made.back().is_some_and(|m| m.0 >= self.pushed) {
             if let Some((_, m)) = self.made.pop_back() {
                 forget(&mut self.lists, m);

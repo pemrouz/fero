@@ -1211,6 +1211,9 @@ impl Group {
         };
         let undo = self.undo_mark(slot);
         self.whole.begin(true);
+        // Its field sets, one text step deep on one row, are a run the
+        // apply from tail rows folds in one pass (spec/SURFACE.md 5.14).
+        self.tail.may_run();
         let mut buf = core::mem::take(&mut self.warm.expand);
         let rows = w.change.rows().bytes();
         for field in fields {
