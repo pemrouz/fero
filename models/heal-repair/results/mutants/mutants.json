@@ -1,0 +1,2000 @@
+{
+ "model": "Repair",
+ "file": "Repair.tla",
+ "inputs": {
+  "files": {
+   "Repair.tla": "4081b9ad554fdb705a5a3edf2f6797679f715e0b510d96d8145494473e80072f"
+  },
+  "cfgs": [
+   [
+    "calm.cfg",
+    "1b3cd43e8d43db677ca69300e41e7579ffabe76e7eaa22e738343e87a7d00296"
+   ],
+   [
+    "small.cfg",
+    "461708456aad58e8819a5bdd52c7d816664d1e324067cc36f2e985d8413868aa"
+   ],
+   [
+    "wire.cfg",
+    "3ec7ab459e704738ff70e294317a34a60ed50155302537f639107b3a455c96a7"
+   ]
+  ],
+  "--limit": 1800,
+  "--cap": 10.0,
+  "--workers": 1,
+  "JAVA_MEM": "-Xmx2g",
+  "TLA_JAR": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+  "mutants.py": "7eb74af5b9373b7005e45b7ba16a1991570ef48d6606f53351bdd1f69d5c7dc8"
+ },
+ "bounds": [
+  {
+   "name": "calm",
+   "cfg": "calm.cfg"
+  },
+  {
+   "name": "small",
+   "cfg": "small.cfg"
+  },
+  {
+   "name": "wire",
+   "cfg": "wire.cfg"
+  }
+ ],
+ "settings": {
+  "cap": 10.0,
+  "limit": 1800,
+  "workers": 1,
+  "java": "-Xmx2g",
+  "tlc": "2026.12.16.022133"
+ },
+ "notes": [],
+ "original": {
+  "calm": {
+   "distinct": 275663,
+   "secs": 290.7,
+   "line": "Progress(27) at 2026-12-22 02:59:35: 1,470,873 states generated, 275,663 distinct states found, 0 states left on queue."
+  },
+  "small": {
+   "distinct": 500464,
+   "secs": 234.6,
+   "line": "2982410 states generated, 500464 distinct states found, 0 states left on queue."
+  },
+  "wire": {
+   "distinct": 73716,
+   "secs": 86.9,
+   "line": "Progress(24) at 2026-12-22 03:05:03: 538,627 states generated, 73,716 distinct states found, 0 states left on queue."
+  }
+ },
+ "sites": [
+  {
+   "id": "s01",
+   "kind": "guard",
+   "line": 207,
+   "text": "~up[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s02",
+   "kind": "guard",
+   "line": 208,
+   "text": "~gone[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s03",
+   "kind": "guard",
+   "line": 209,
+   "text": "i \\in Back",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s04",
+   "kind": "guard",
+   "line": 210,
+   "text": "~Taints(i)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s05",
+   "kind": "guard",
+   "line": 211,
+   "text": "~tear[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s06",
+   "kind": "update",
+   "line": 212,
+   "text": "up' = [up EXCEPT ![i] = TRUE]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s07",
+   "kind": "update",
+   "line": 213,
+   "text": "log' = [log EXCEPT ![i] = SubSeq(@, 1, Kept(i))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s08",
+   "kind": "update",
+   "line": 214,
+   "text": "db' = [db EXCEPT ![i] = {k \\in @ : k <= Kept(i)}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s09",
+   "kind": "update",
+   "line": 215,
+   "text": "dh' = [dh EXCEPT ![i] = {k \\in @ : k <= Kept(i)}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s10",
+   "kind": "update",
+   "line": 216,
+   "text": "after' = [after EXCEPT ![i] = @ /\\ ~EndBad(i)]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s11",
+   "kind": "update",
+   "line": 217,
+   "text": "nb' = [nb EXCEPT ![i] = Below(i)]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s12",
+   "kind": "update",
+   "line": 218,
+   "text": "mark' = [mark EXCEPT ![i] = BootMarks(i)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: ApplySame",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "ApplySame",
+      "depth": 7,
+      "line": "Error: Invariant ApplySame is violated.",
+      "secs": 2.0,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s13",
+   "kind": "update",
+   "line": 219,
+   "text": "mf' = [mf EXCEPT ![i] = Below(i) \\cup {k \\in @ : k <= Kept(i)}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 279161,
+      "line": "Progress(27) at 2026-12-22 03:10:14: 1,492,709 states generated, 279,161 distinct states found, 0 states left on queue.",
+      "secs": 319.2,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 495930,
+      "line": "2958108 states generated, 495930 distinct states found, 0 states left on queue.",
+      "secs": 292.4,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73716,
+      "line": "Progress(24) at 2026-12-22 03:16:57: 538,627 states generated, 73,716 distinct states found, 0 states left on queue.",
+      "secs": 100.8,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       279161
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s14",
+   "kind": "update",
+   "line": 220,
+   "text": "uns' = [uns EXCEPT ![i] = IF Unsure(i) THEN Len(log[i]) ELSE @]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: LeaderHasAll",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 277534,
+      "line": "Progress(27) at 2026-12-22 03:22:19: 1,477,980 states generated, 277,534 distinct states found, 0 states left on queue.",
+      "secs": 330.4,
+      "bound": "calm"
+     },
+     {
+      "verdict": "caught",
+      "prop": "LeaderHasAll",
+      "depth": 9,
+      "line": "Error: Invariant LeaderHasAll is violated.",
+      "secs": 2.8,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s15",
+   "kind": "update",
+   "line": 221,
+   "text": "fl' = [fl EXCEPT ![i] = IF Power > 0 THEN Kept(i) ELSE @]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s16",
+   "kind": "update",
+   "line": 222,
+   "text": "ways' = IF Track /\\ EndBad(i) /\\ ~HeadEnd(i) THEN ways \\cup {\"cut\"} \\cup (IF Len(log[i]...",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s17",
+   "kind": "guard",
+   "line": 232,
+   "text": "RB",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s18",
+   "kind": "guard",
+   "line": 233,
+   "text": "up[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s19",
+   "kind": "guard",
+   "line": 234,
+   "text": "k \\in db[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s20",
+   "kind": "guard",
+   "line": 235,
+   "text": "k \\notin mark[i]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s21",
+   "kind": "update",
+   "line": 236,
+   "text": "nb' = [nb EXCEPT ![i] = @ \\cup {k}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s22",
+   "kind": "update",
+   "line": 237,
+   "text": "mark' = [mark EXCEPT ![i] = @ \\cup {k}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 4,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 1.0,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s23",
+   "kind": "update",
+   "line": 238,
+   "text": "mf' = [mf EXCEPT ![i] = @ \\cup {k}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 277805,
+      "line": "Progress(27) at 2026-12-22 03:27:26: 1,487,362 states generated, 277,805 distinct states found, 0 states left on queue.",
+      "secs": 304.8,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 500464,
+      "line": "2982410 states generated, 500464 distinct states found, 0 states left on queue.",
+      "secs": 255.6,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73716,
+      "line": "Progress(24) at 2026-12-22 03:33:20: 538,627 states generated, 73,716 distinct states found, 0 states left on queue.",
+      "secs": 88.1,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       277805
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s24",
+   "kind": "guard",
+   "line": 243,
+   "text": "\"step\" \\in Fix",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s25",
+   "kind": "guard",
+   "line": 244,
+   "text": "lead[l]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s26",
+   "kind": "guard",
+   "line": 245,
+   "text": "mark[l] # {}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 6,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 1.2,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s27",
+   "kind": "update",
+   "line": 246,
+   "text": "lead' = [lead EXCEPT ![l] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 5,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 0.9,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s28",
+   "kind": "guard",
+   "line": 257,
+   "text": "~HasLeader",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s29",
+   "kind": "guard",
+   "line": 258,
+   "text": "c \\in cfg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s30",
+   "kind": "guard",
+   "line": 259,
+   "text": "c \\in Q",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s31",
+   "kind": "guard",
+   "line": 260,
+   "text": "Q \\subseteq cfg",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s32",
+   "kind": "guard",
+   "line": 261,
+   "text": "Maj(Q)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s33",
+   "kind": "guard",
+   "line": 262,
+   "text": "\\A q \\in Q : up[q]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s34",
+   "kind": "guard",
+   "line": 263,
+   "text": "\\A q \\in Q : UpToDate(c, q)",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s35",
+   "kind": "guard",
+   "line": 264,
+   "text": "NewTerm <= MaxTerm",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s36",
+   "kind": "guard",
+   "line": 265,
+   "text": "mark[c] = {}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 10,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 3.3,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s37",
+   "kind": "guard",
+   "line": 266,
+   "text": "uns[c] = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 11,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 4.3,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s38",
+   "kind": "guard",
+   "line": 267,
+   "text": "\\A q \\in Q \\ {c} : mark[q] = {} \\/ \"head\" \\in Fix",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 302593,
+      "line": "Progress(27) at 2026-12-22 04:06:50: 1,664,733 states generated, 302,593 distinct states found, 0 states left on queue.",
+      "secs": 561.4,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 532779,
+      "line": "3246018 states generated, 532779 distinct states found, 0 states left on queue.",
+      "secs": 439.2,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73716,
+      "line": "Progress(24) at 2026-12-22 04:17:01: 545,503 states generated, 73,716 distinct states found, 0 states left on queue.",
+      "secs": 159.1,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       302593
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s39",
+   "kind": "guard",
+   "line": 268,
+   "text": "\\A q \\in Q \\ {c} : uns[q] = 0 \\/ Swap(c)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "small: LeaderHasAll",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 276489,
+      "line": "Progress(27) at 2026-12-22 04:25:00: 1,474,205 states generated, 276,489 distinct states found, 0 states left on queue.",
+      "secs": 490.5,
+      "bound": "calm"
+     },
+     {
+      "verdict": "caught",
+      "prop": "LeaderHasAll",
+      "depth": 9,
+      "line": "Error: Invariant LeaderHasAll is violated.",
+      "secs": 4.2,
+      "bound": "small"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s40",
+   "kind": "update",
+   "line": 269,
+   "text": "term' = [i \\in M |-> IF i \\in Hears THEN NewTerm ELSE term[i]]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s41",
+   "kind": "update",
+   "line": 270,
+   "text": "lead' = [i \\in M |-> i = c]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s42",
+   "kind": "update",
+   "line": 271,
+   "text": "log' = [log EXCEPT ![c] = Append(@, [t |-> NewTerm, v |-> 0])]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s43",
+   "kind": "update",
+   "line": 272,
+   "text": "after' = [i \\in M |-> IF i = c THEN FALSE ELSE IF i \\in Hears THEN TRUE ELSE after[i]]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s44",
+   "kind": "guard",
+   "line": 280,
+   "text": "lead[l]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s45",
+   "kind": "guard",
+   "line": 281,
+   "text": "up[l]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s46",
+   "kind": "guard",
+   "line": 282,
+   "text": "f \\in (cfg \\cup lrn) \\ {l}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s47",
+   "kind": "guard",
+   "line": 283,
+   "text": "up[f]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s48",
+   "kind": "guard",
+   "line": 284,
+   "text": "term[f] <= term[l]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s49",
+   "kind": "update",
+   "line": 285,
+   "text": "log' = [log EXCEPT ![f] = NewLog(l, f)]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s50",
+   "kind": "update",
+   "line": 286,
+   "text": "cmt' = [cmt EXCEPT ![f] = NewCmt(l, f)]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s51",
+   "kind": "update",
+   "line": 287,
+   "text": "term' = [term EXCEPT ![f] = term[l]]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s52",
+   "kind": "update",
+   "line": 288,
+   "text": "after' = [after EXCEPT ![f] = IF NewCmt(l, f) # cmt[f] \\/ term[l] # term[f] THEN TRUE \\...",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s53",
+   "kind": "update",
+   "line": 290,
+   "text": "db' = [db EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s54",
+   "kind": "update",
+   "line": 291,
+   "text": "dh' = [dh EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s55",
+   "kind": "update",
+   "line": 292,
+   "text": "nb' = [nb EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s56",
+   "kind": "update",
+   "line": 293,
+   "text": "pend' = [pend EXCEPT ![f] = {p \\in @ : p[1] < Cut(l, f)}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s57",
+   "kind": "update",
+   "line": 294,
+   "text": "done' = [done EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s58",
+   "kind": "update",
+   "line": 295,
+   "text": "mark' = [mark EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: RepairEnds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RepairEnds",
+      "depth": 13,
+      "line": "Error: Temporal property RepairEnds was violated.",
+      "secs": 64.5,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s59",
+   "kind": "update",
+   "line": 296,
+   "text": "mf' = [mf EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: RepairEnds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RepairEnds",
+      "depth": 13,
+      "line": "Error: Temporal property RepairEnds was violated.",
+      "secs": 64.3,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s60",
+   "kind": "update",
+   "line": 297,
+   "text": "uns' = [uns EXCEPT ![f] = IF Upto(l) = Len(log[l]) THEN 0 ELSE @]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 9,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 3.3,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s61",
+   "kind": "update",
+   "line": 298,
+   "text": "fl' = [fl EXCEPT ![f] = IF Power > 0 THEN Min(@, Cut(l, f) - 1) ELSE @]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s62",
+   "kind": "guard",
+   "line": 307,
+   "text": "up[f]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s63",
+   "kind": "guard",
+   "line": 308,
+   "text": "k \\in mark[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: RepairEnds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RepairEnds",
+      "depth": 8,
+      "line": "Error: Temporal property RepairEnds was violated.",
+      "secs": 185.2,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s64",
+   "kind": "guard",
+   "line": 309,
+   "text": "~\\E m \\in net : m.ty = \"Q\" /\\ m.fr = f /\\ m.k = k",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s65",
+   "kind": "guard",
+   "line": 310,
+   "text": "Cardinality(net \\cup Asks(f, k)) <= MaxNet",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s66",
+   "kind": "update",
+   "line": 311,
+   "text": "net' = net \\cup Asks(f, k)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 8,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 2.3,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s67",
+   "kind": "guard",
+   "line": 319,
+   "text": "m \\in net",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s68",
+   "kind": "guard",
+   "line": 320,
+   "text": "m.ty = \"Q\"",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s69",
+   "kind": "guard",
+   "line": 321,
+   "text": "m.to = p",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s70",
+   "kind": "guard",
+   "line": 322,
+   "text": "up[p]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s71",
+   "kind": "guard",
+   "line": 323,
+   "text": "m.k <= Len(log[p])",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s72",
+   "kind": "guard",
+   "line": 324,
+   "text": "cmt[p] >= m.k \\/ (\"known\" \\in Fix /\\ log[p][m.k].t = m.b.t)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 324880,
+      "line": "Progress(26) at 2026-12-22 04:40:39: 1,614,118 states generated, 324,880 distinct states found, 0 states left on queue.",
+      "secs": 615.9,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 599862,
+      "line": "3458779 states generated, 599862 distinct states found, 0 states left on queue.",
+      "secs": 459.5,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 83488,
+      "line": "Progress(24) at 2026-12-22 04:50:58: 572,751 states generated, 83,488 distinct states found, 0 states left on queue.",
+      "secs": 147.7,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       324880
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s73",
+   "kind": "guard",
+   "line": 325,
+   "text": "m.k \\notin mark[p]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 275663,
+      "line": "Progress(27) at 2026-12-22 04:57:38: 1,470,873 states generated, 275,663 distinct states found, 0 states left on queue.",
+      "secs": 411.2,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 500464,
+      "line": "2982410 states generated, 500464 distinct states found, 0 states left on queue.",
+      "secs": 389.2,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73716,
+      "line": "Progress(24) at 2026-12-22 05:06:42: 538,627 states generated, 73,716 distinct states found, 0 states left on queue.",
+      "secs": 142.7,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       275663
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       1056666,
+       1056666
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "small",
+      "states": [
+       500464,
+       500464
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       2283538,
+       2283538
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "wire",
+      "states": [
+       73716,
+       73716
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       409344,
+       409344
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s74",
+   "kind": "update",
+   "line": 326,
+   "text": "net' = (net \\ {m}) \\cup {Rep(p, m.fr, m.k, Serve(p, m.k))}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 9,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 2.9,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s75",
+   "kind": "guard",
+   "line": 334,
+   "text": "m \\in net",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s76",
+   "kind": "guard",
+   "line": 335,
+   "text": "m.ty = \"A\"",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s77",
+   "kind": "guard",
+   "line": 336,
+   "text": "m.to = f",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s78",
+   "kind": "guard",
+   "line": 337,
+   "text": "up[f]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s79",
+   "kind": "guard",
+   "line": 338,
+   "text": "m.k \\in mark[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 630183,
+      "line": "Progress(29) at 2026-12-22 06:02:33: 3,853,295 states generated, 630,183 distinct states found, 0 states left on queue.",
+      "secs": 991.6,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 910532,
+      "line": "6178739 states generated, 910532 distinct states found, 0 states left on queue.",
+      "secs": 479.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 147334,
+      "line": "Progress(26) at 2026-12-22 06:13:54: 1,169,571 states generated, 147,334 distinct states found, 0 states left on queue.",
+      "secs": 180.2,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       630183
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s80",
+   "kind": "guard",
+   "line": 339,
+   "text": "m.b.ok",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "wire: ApplySame",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 275663,
+      "line": "Progress(27) at 2026-12-22 06:39:45: 1,470,873 states generated, 275,663 distinct states found, 0 states left on queue.",
+      "secs": 253.4,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 500464,
+      "line": "2982410 states generated, 500464 distinct states found, 0 states left on queue.",
+      "secs": 239.0,
+      "bound": "small"
+     },
+     {
+      "verdict": "caught",
+      "prop": "ApplySame",
+      "depth": 12,
+      "line": "Error: Invariant ApplySame is violated.",
+      "secs": 3.2,
+      "bound": "wire"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s81",
+   "kind": "guard",
+   "line": 340,
+   "text": "\"term\" \\notin Fix \\/ m.b.t = TermAt(f, m.k)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: LogMatch",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "LogMatch",
+      "depth": 16,
+      "line": "Error: Invariant LogMatch is violated.",
+      "secs": 45.8,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s82",
+   "kind": "update",
+   "line": 341,
+   "text": "pend' = [pend EXCEPT ![f] = @ \\cup {<<m.k, m.b>>}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 17,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 52.9,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s83",
+   "kind": "update",
+   "line": 342,
+   "text": "done' = [done EXCEPT ![f] = @ \\cup {m.k}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: RepairEnds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RepairEnds",
+      "depth": 19,
+      "line": "Error: Temporal property RepairEnds was violated.",
+      "secs": 64.0,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s84",
+   "kind": "update",
+   "line": 343,
+   "text": "nb' = [nb EXCEPT ![f] = IF m.b.ok THEN @ \\ {m.k} ELSE @ \\cup {m.k}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s85",
+   "kind": "update",
+   "line": 344,
+   "text": "ways' = IF ~Track THEN ways \\* env ELSE IF m.fr \\notin cfg \\/ m.fr \\in lrn THEN ways \\c...",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s86",
+   "kind": "guard",
+   "line": 352,
+   "text": "up[f]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s87",
+   "kind": "guard",
+   "line": 353,
+   "text": "k \\in mark[f]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s88",
+   "kind": "guard",
+   "line": 354,
+   "text": "k \\in done[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 5,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 0.9,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s89",
+   "kind": "guard",
+   "line": 355,
+   "text": "\\A p \\in pend[f] : p[1] # k",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 18,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 137.4,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s90",
+   "kind": "update",
+   "line": 356,
+   "text": "mark' = [mark EXCEPT ![f] = @ \\ {k}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "calm: RepairEnds",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "RepairEnds",
+      "depth": 19,
+      "line": "Error: Temporal property RepairEnds was violated.",
+      "secs": 64.1,
+      "bound": "calm"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s91",
+   "kind": "update",
+   "line": 357,
+   "text": "mf' = [mf EXCEPT ![f] = @ \\ {k}]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 299947,
+      "line": "Progress(28) at 2026-12-22 06:54:50: 1,602,615 states generated, 299,947 distinct states found, 0 states left on queue.",
+      "secs": 299.4,
+      "bound": "calm"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 541691,
+      "line": "3245261 states generated, 541691 distinct states found, 0 states left on queue.",
+      "secs": 290.3,
+      "bound": "small"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 73726,
+      "line": "Progress(24) at 2026-12-22 07:01:38: 538,647 states generated, 73,726 distinct states found, 0 states left on queue.",
+      "secs": 108.9,
+      "bound": "wire"
+     }
+    ],
+    "check": [
+     {
+      "bound": "calm",
+      "states": [
+       275663,
+       299947
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s92",
+   "kind": "update",
+   "line": 358,
+   "text": "done' = [done EXCEPT ![f] = @ \\ {k}]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s93",
+   "kind": "update",
+   "line": 359,
+   "text": "ways' = Note(\"repair\")",
+   "tag": "env",
+   "slice": null
+  }
+ ],
+ "problems": [],
+ "mutants": [
+  {
+   "id": "s12.drop",
+   "site": "s12",
+   "kind": "drop-update",
+   "line": 218,
+   "change": "",
+   "desc": "drop: mark' = [mark EXCEPT ![i] = BootMarks(i)]",
+   "cls": "caught",
+   "by": "calm: ApplySame",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "ApplySame",
+     "depth": 7,
+     "line": "Error: Invariant ApplySame is violated.",
+     "secs": 2.0,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s14.drop",
+   "site": "s14",
+   "kind": "drop-update",
+   "line": 220,
+   "change": "",
+   "desc": "drop: uns' = [uns EXCEPT ![i] = IF Unsure(i) THEN Len(log[i]) ELSE @]",
+   "cls": "caught",
+   "by": "small: LeaderHasAll",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 277534,
+     "line": "Progress(27) at 2026-12-22 03:22:19: 1,477,980 states generated, 277,534 distinct states found, 0 states left on queue.",
+     "secs": 330.4,
+     "bound": "calm"
+    },
+    {
+     "verdict": "caught",
+     "prop": "LeaderHasAll",
+     "depth": 9,
+     "line": "Error: Invariant LeaderHasAll is violated.",
+     "secs": 2.8,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s22.drop",
+   "site": "s22",
+   "kind": "drop-update",
+   "line": 237,
+   "change": "",
+   "desc": "drop: mark' = [mark EXCEPT ![i] = @ \\cup {k}]",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 4,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.0,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s26.drop",
+   "site": "s26",
+   "kind": "drop-guard",
+   "line": 245,
+   "change": "",
+   "desc": "drop: mark[l] # {}",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 6,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.2,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s27.drop",
+   "site": "s27",
+   "kind": "drop-update",
+   "line": 246,
+   "change": "",
+   "desc": "drop: lead' = [lead EXCEPT ![l] = FALSE]",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 5,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 0.9,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s36.drop",
+   "site": "s36",
+   "kind": "drop-guard",
+   "line": 265,
+   "change": "",
+   "desc": "drop: mark[c] = {}",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 10,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 3.3,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s37.drop",
+   "site": "s37",
+   "kind": "drop-guard",
+   "line": 266,
+   "change": "",
+   "desc": "drop: uns[c] = 0",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 4.3,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s39.drop",
+   "site": "s39",
+   "kind": "drop-guard",
+   "line": 268,
+   "change": "",
+   "desc": "drop: \\A q \\in Q \\ {c} : uns[q] = 0 \\/ Swap(c)",
+   "cls": "caught",
+   "by": "small: LeaderHasAll",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 276489,
+     "line": "Progress(27) at 2026-12-22 04:25:00: 1,474,205 states generated, 276,489 distinct states found, 0 states left on queue.",
+     "secs": 490.5,
+     "bound": "calm"
+    },
+    {
+     "verdict": "caught",
+     "prop": "LeaderHasAll",
+     "depth": 9,
+     "line": "Error: Invariant LeaderHasAll is violated.",
+     "secs": 4.2,
+     "bound": "small"
+    }
+   ]
+  },
+  {
+   "id": "s58.drop",
+   "site": "s58",
+   "kind": "drop-update",
+   "line": 295,
+   "change": "",
+   "desc": "drop: mark' = [mark EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "cls": "caught",
+   "by": "calm: RepairEnds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RepairEnds",
+     "depth": 13,
+     "line": "Error: Temporal property RepairEnds was violated.",
+     "secs": 64.5,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s59.drop",
+   "site": "s59",
+   "kind": "drop-update",
+   "line": 296,
+   "change": "",
+   "desc": "drop: mf' = [mf EXCEPT ![f] = Below0(@, Cut(l, f))]",
+   "cls": "caught",
+   "by": "calm: RepairEnds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RepairEnds",
+     "depth": 13,
+     "line": "Error: Temporal property RepairEnds was violated.",
+     "secs": 64.3,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s60.drop",
+   "site": "s60",
+   "kind": "drop-update",
+   "line": 297,
+   "change": "",
+   "desc": "drop: uns' = [uns EXCEPT ![f] = IF Upto(l) = Len(log[l]) THEN 0 ELSE @]",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 9,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 3.3,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s63.drop",
+   "site": "s63",
+   "kind": "drop-guard",
+   "line": 308,
+   "change": "",
+   "desc": "drop: k \\in mark[f]",
+   "cls": "caught",
+   "by": "calm: RepairEnds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RepairEnds",
+     "depth": 8,
+     "line": "Error: Temporal property RepairEnds was violated.",
+     "secs": 185.2,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s66.drop",
+   "site": "s66",
+   "kind": "drop-update",
+   "line": 311,
+   "change": "",
+   "desc": "drop: net' = net \\cup Asks(f, k)",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 8,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.3,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s74.drop",
+   "site": "s74",
+   "kind": "drop-update",
+   "line": 326,
+   "change": "",
+   "desc": "drop: net' = (net \\ {m}) \\cup {Rep(p, m.fr, m.k, Serve(p, m.k))}",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 9,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.9,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s80.drop",
+   "site": "s80",
+   "kind": "drop-guard",
+   "line": 339,
+   "change": "",
+   "desc": "drop: m.b.ok",
+   "cls": "caught",
+   "by": "wire: ApplySame",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 275663,
+     "line": "Progress(27) at 2026-12-22 06:39:45: 1,470,873 states generated, 275,663 distinct states found, 0 states left on queue.",
+     "secs": 253.4,
+     "bound": "calm"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 500464,
+     "line": "2982410 states generated, 500464 distinct states found, 0 states left on queue.",
+     "secs": 239.0,
+     "bound": "small"
+    },
+    {
+     "verdict": "caught",
+     "prop": "ApplySame",
+     "depth": 12,
+     "line": "Error: Invariant ApplySame is violated.",
+     "secs": 3.2,
+     "bound": "wire"
+    }
+   ]
+  },
+  {
+   "id": "s81.drop",
+   "site": "s81",
+   "kind": "drop-guard",
+   "line": 340,
+   "change": "",
+   "desc": "drop: \"term\" \\notin Fix \\/ m.b.t = TermAt(f, m.k)",
+   "cls": "caught",
+   "by": "calm: LogMatch",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "LogMatch",
+     "depth": 16,
+     "line": "Error: Invariant LogMatch is violated.",
+     "secs": 45.8,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s82.drop",
+   "site": "s82",
+   "kind": "drop-update",
+   "line": 341,
+   "change": "",
+   "desc": "drop: pend' = [pend EXCEPT ![f] = @ \\cup {<<m.k, m.b>>}]",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 17,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 52.9,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s83.drop",
+   "site": "s83",
+   "kind": "drop-update",
+   "line": 342,
+   "change": "",
+   "desc": "drop: done' = [done EXCEPT ![f] = @ \\cup {m.k}]",
+   "cls": "caught",
+   "by": "calm: RepairEnds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RepairEnds",
+     "depth": 19,
+     "line": "Error: Temporal property RepairEnds was violated.",
+     "secs": 64.0,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s88.drop",
+   "site": "s88",
+   "kind": "drop-guard",
+   "line": 354,
+   "change": "",
+   "desc": "drop: k \\in done[f]",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 5,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 0.9,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s89.drop",
+   "site": "s89",
+   "kind": "drop-guard",
+   "line": 355,
+   "change": "",
+   "desc": "drop: \\A p \\in pend[f] : p[1] # k",
+   "cls": "caught",
+   "by": "calm: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 18,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 137.4,
+     "bound": "calm"
+    }
+   ]
+  },
+  {
+   "id": "s90.drop",
+   "site": "s90",
+   "kind": "drop-update",
+   "line": 356,
+   "change": "",
+   "desc": "drop: mark' = [mark EXCEPT ![f] = @ \\ {k}]",
+   "cls": "caught",
+   "by": "calm: RepairEnds",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "RepairEnds",
+     "depth": 19,
+     "line": "Error: Temporal property RepairEnds was violated.",
+     "secs": 64.1,
+     "bound": "calm"
+    }
+   ]
+  }
+ ],
+ "score": {
+  "made": 21,
+  "equivalent": 0,
+  "frame_dead": 0,
+  "caught": 21,
+  "of": 21,
+  "pct": 100.0,
+  "classes": {
+   "caught": 21,
+   "ill-formed": 0,
+   "unbounded": 0,
+   "timeout": 0,
+   "tlc-failed": 0,
+   "survived": 0,
+   "equivalent": 0,
+   "frame-dead": 0
+  },
+  "drops": {
+   "made": 21,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 21,
+   "of": 21,
+   "pct": 100.0,
+   "classes": {
+    "caught": 21,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "others": {
+   "made": 0,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 0,
+   "of": 0,
+   "pct": null,
+   "classes": {
+    "caught": 0,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "ok": true,
+  "rules": 21
+ },
+ "line": "ok mutants Repair: rules 21, made 21, equivalent 0, frame-dead 0, caught 21 of 21 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)"
+}
