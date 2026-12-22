@@ -1,4 +1,4 @@
-= {"form":"raft","shape":"ask-system","refused":"BadCount"}
+= {"form":"raft","shape":"ask-system","refused":"NotZero"}
 20                        # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 00                        # SHAPES 7.2 field 2 flags: zero
 76 00 00 00               # SHAPES 7.2 field 3 length: u32, 118 bytes of body

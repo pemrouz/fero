@@ -215,10 +215,13 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-code-1",
     "bad-heal-ask-system-copy",
     "bad-heal-ask-system-count-0",
+    "bad-heal-ask-system-field-path",
+    "bad-heal-ask-system-floor",
     "bad-heal-ask-system-group",
     "bad-heal-ask-system-item-data",
     "bad-heal-ask-system-kind-5",
     "bad-heal-ask-system-number",
+    "bad-heal-ask-system-path",
     "bad-heal-ask-system-stage-1",
     "bad-heal-ask-system-stage-3",
     "bad-heal-ask-system-stream",
@@ -1030,7 +1033,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 187, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 190, "{good} good and {bad} bad files");
 }
 
 #[test]

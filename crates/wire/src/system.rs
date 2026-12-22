@@ -676,9 +676,10 @@ pub fn put_system_ask(
 /// # Errors
 /// [`Refused::BadFlags`] for any flag; [`Refused::BadCode`] for a kind
 /// other than 6, a stage past 2 or a body code other than 2;
-/// [`Refused::NotZero`] for stage 1 or 2, or a field 5 to 8, 10 or 12 that
-/// is not 0; [`Refused::BadCount`] for a count other than 1 or a call id
-/// other than 0; [`Refused::BadKind`] for a kind byte other than 0x10;
+/// [`Refused::NotZero`] for stage 1 or 2, or a field 5 to 8, 10, 12 or 19
+/// that is not 0 (a call id is named as a hint's is); [`Refused::BadCount`]
+/// for a count other than 1; [`Refused::BadKind`] for a kind byte other
+/// than 0x10;
 /// [`Refused::Trailing`] for bytes after the group record; and as the
 /// readers of each field and of a group record.
 pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
@@ -708,10 +709,18 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
     let rows = r.steps()?;
     let path = r.steps()?;
     let count = r.varint()?;
-    if count != 1 || call_id != 0 {
+    if count != 1 {
         return Err(Refused::BadCount);
     }
-    if stream != 0 || number != 0 || floor != 0 || copy != 0 || before != 0 || rows.left() != 0 || path.left() != 0 {
+    if stream != 0
+        || number != 0
+        || floor != 0
+        || copy != 0
+        || call_id != 0
+        || before != 0
+        || rows.left() != 0
+        || path.left() != 0
+    {
         return Err(Refused::NotZero);
     }
     if r.u8()? != KIND_BYTE {
