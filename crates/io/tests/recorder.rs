@@ -10,6 +10,9 @@
 //! - `a_clean_stop_s_rows_all_reach_the_journal`: a stop while the disk
 //!   holds the journal's write and more buffers wait than its queue takes,
 //!   under each setting (2.15, "The clean stop: the picks", 4).
+//! - `a_clean_stop_steps_the_asks_a_pause_holds`: a stop while the disk
+//!   holds both groups' threads paused; each takes its part of every frame
+//!   handed out (the same picks, 8 (a)).
 //! - `a_root_call_during_a_slow_restore_waits_for_its_open`: pick 16's
 //!   wait (7.5; server/DESIGN.md 7.2).
 //! - `frames_split_on_the_socket_are_whole_on_the_tape`: the split-socket
@@ -52,6 +55,7 @@ use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, lease, links, tape};
 use common::bare::{boot_dir, cluster_up, group0, load_on, logs, ports, tokens, until, Proc, LEASE};
+use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
 use common::Scratch;
 use kernel::resource_id;
@@ -275,6 +279,52 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
         for (epoch, r) in replay_dir(dir.path()).unwrap() {
             assert!(matches!(r, Replayed::Same(n) if n > 0), "{threads:?} life {epoch}: {r:?}");
         }
+    }
+}
+
+/// Both groups' threads paused, their journal outboxes past a cap of 4 KiB
+/// while the disk holds the journal's write; then a stop, the disk let go
+/// 300 ms after it. Each thread took its part of every one of 1,400 frames
+/// (spec/SHELL.md 2.15, "The clean stop: the picks", 8 (a)). Red before:
+/// the last pass's first step set the pause again, and the asks after it
+/// stayed on the thread's queue.
+#[test]
+fn a_clean_stop_steps_the_asks_a_pause_holds() {
+    const FRAMES: u64 = 1_400;
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    for threads in [tape::Threads::Group, tape::Threads::Shared(2)] {
+        let dir = Scratch::new();
+        let hosts = vec![port()];
+        let halts: Halts = Arc::default();
+        let disk = Arc::new(SlowReads::default());
+        let mut o = Opts { threads, ..opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts) };
+        o.run.outbox = 4 << 10;
+        let s = Server::start(o).unwrap();
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        let mut c = TcpStream::connect(&hosts[0]).unwrap();
+        c.write_all(&hello_frame()).unwrap();
+        disk.held.store(true, Ordering::Release);
+        let mut all = Vec::new();
+        for n in 1..=FRAMES {
+            let mut m = Vec::new();
+            grows::write(&mut m, 2 * n, n, 0);
+            grows::write(&mut m, 2 * n + 1, n, 1);
+            all.extend_from_slice(&grows::sealed(&m));
+        }
+        c.write_all(&all).unwrap();
+        let paused = |s: &Server| s.views().iter().filter(|v| v.stats.paused.load(Ordering::Acquire)).count();
+        assert!(turn_until(&s, 10_000, |s| paused(s) == 2), "{threads:?}: {} threads paused, not 2", paused(&s));
+        let stopper = thread::spawn(move || s.stop());
+        thread::sleep(Duration::from_millis(300));
+        disk.held.store(false, Ordering::Release);
+        assert!(stopper.join().unwrap(), "{threads:?}: stops cleanly");
+        assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+        let took: Vec<(u64, u64)> =
+            grows::places(dir.path()).unwrap().iter().map(|(t, p)| (*t, p.len() as u64)).collect();
+        assert_eq!(took.len(), 2, "{threads:?}: taken in part by thread: {took:?}");
+        assert_eq!(took[0].1, took[1].1, "{threads:?}: frames taken in part by thread: {took:?}");
+        assert!(took[0].1 > 1_024, "{threads:?}: more than an inbox holds: {took:?}");
     }
 }
 

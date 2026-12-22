@@ -1553,11 +1553,11 @@ fn three_servers_stopped_in_a_flood_end_as_stops() -> Result<(), String> {
 }
 
 /// A thread's parts of frames, each the places of its messages.
-type Places = (u64, Vec<Vec<u64>>);
+pub type Places = (u64, Vec<Vec<u64>>);
 
 /// Each thread's parts of frames on the tapes of `dir`'s last life, those
 /// that took none left out.
-fn places(dir: &Path) -> Result<Vec<Places>, String> {
+pub fn places(dir: &Path) -> Result<Vec<Places>, String> {
     let mut out = Vec::new();
     for (t, ev) in threads_events(dir)? {
         let parts = ev.iter().filter(|e| e.0 == kind::PART).map(|e| wire::tape::rising(&e.2).collect());
@@ -1612,7 +1612,7 @@ fn a_stop_with_parts_queued(queue: usize, frames: u64) -> Result<(), String> {
 }
 
 /// The thread of `stats` holds, through a stop too (the gap at 3).
-fn held_through(stats: &::io::kthread::Stats) -> Result<(), String> {
+pub fn held_through(stats: &::io::kthread::Stats) -> Result<(), String> {
     stats.gap.store(3, Ordering::Release);
     let end = Instant::now() + Duration::from_secs(10);
     while stats.gap.load(Ordering::Acquire) != 4 {

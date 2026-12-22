@@ -629,6 +629,8 @@ struct Run {
     /// The stop was asked and a queue this thread hands work to was found
     /// gone: the pass ends, and the loop ends as at a clean stop.
     ending: bool,
+    /// The last pass of a clean stop: no pause holds an ask.
+    leaving: bool,
     /// A pass since the last park stepped a return, a line item or an
     /// input: the next idle spins.
     worked: bool,
@@ -730,6 +732,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         late: None,
         done: false,
         ending: false,
+        leaving: false,
         worked: false,
         faulted: false,
         marks,
@@ -824,8 +827,8 @@ impl Run {
         if self.k.group.is_none() {
             return;
         }
+        self.leaving = true;
         self.line();
-        self.paused = None;
         while !self.done && self.input() {
             self.stepped = 0;
         }
@@ -1098,12 +1101,13 @@ impl Run {
     }
 
     /// Step 3: one input, the member inbox and the ask inbox in turn, the
-    /// ask inbox only when it is not paused. Whether one was stepped.
+    /// ask inbox only when it is not paused or at the last pass. Whether
+    /// one was stepped.
     fn input(&mut self) -> bool {
         let order = if self.member_first { [true, false] } else { [false, true] };
         self.member_first = !self.member_first;
         for member in order {
-            if !member && self.paused.is_some() {
+            if !member && self.paused.is_some() && !self.leaving {
                 continue;
             }
             let got = if member { self.take(|k| k.members.try_recv()) } else { self.take(|k| k.asks.try_recv()) };
