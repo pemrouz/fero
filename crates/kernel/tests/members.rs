@@ -5,7 +5,6 @@
 mod machines;
 
 #[test]
-#[ignore = "the table's rows, before the table's code: red on its door"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in machines::rows::ROWS {

@@ -37,11 +37,14 @@
 //! `HELLO`'s disk id (SHAPES 7.3 field 7), read there and taken here as a
 //! plain input, and `PING`'s bits 2 and 3 ([`FULL`], [`DRAINED`]).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::link_heal::List;
 use wire::num::{ix, len32};
+use wire::slot::fnv1a64;
 use wire::system::Members;
 
 /// `PING`'s flag bit 0: the sender is draining (SHAPES 7.3).
@@ -58,12 +61,18 @@ pub const DRAINED: u8 = 1 << 3;
 /// The four flags a `PING` says of its sender.
 pub const SAYS: u8 = DRAINING | RETIRING | FULL | DRAINED;
 
+/// What a reader of a row says if the number names none: the caller's
+/// fault, since every number the table hands out names a row for good.
+const ROW: &str = "kernel: a server number the table of machines gave";
+
 /// A machine's peer id (SHAPES 2, slice 2's draft): FNV-1a 64 over its
 /// member name's 16 bytes, then its disk id's 16 bytes.
 #[must_use]
 pub fn peer_id(name: &[u8; 16], disk: &[u8; 16]) -> u64 {
-    let _ = (name, disk);
-    0
+    let mut both = [0; 32];
+    both[..16].copy_from_slice(name);
+    both[16..].copy_from_slice(disk);
+    fnv1a64(&both)
 }
 
 /// Who a machine is: its member name and its disk id, which make its peer
@@ -242,22 +251,66 @@ pub struct Opts<'a> {
 #[derive(Clone, Debug)]
 pub struct Machines {
     rows: Vec<Machine>,
+    /// Each row's number, by its peer id.
+    by_peer: BTreeMap<u64, u32>,
+    /// The address of each machine `hosts` names, by its name.
+    hosts: BTreeMap<[u8; 16], String>,
     /// `evict.after` and a dial's time, in milliseconds.
     evict: u64,
     dial: u64,
+    /// Whether a tick has come: a row made before the first counts its
+    /// silence from it.
+    clocked: bool,
+    /// No row that is not gone falls due before this: the time its
+    /// silence passes `evict.after`. A tick before it walks nothing.
+    soonest: u64,
 }
 
 impl Machines {
-    /// A table that holds this server alone. The door: it holds nothing
-    /// yet, and the code that keeps rows comes next.
+    /// A table that holds this server alone.
+    ///
+    /// # Panics
+    /// When this server's name and disk id make a peer id of 0, which its
+    /// open refuses first (`config`, SHAPES 2).
     #[must_use]
     pub fn new(o: &Opts<'_>) -> Machines {
-        Machines { rows: Vec::new(), evict: o.evict_ms, dial: o.dial_ms }
+        let peer = peer_id(&o.me.name, &o.me.disk);
+        assert!(peer != 0, "kernel: a peer id of 0 is refused at the open (SHAPES 2)");
+        let me = Machine {
+            peer,
+            who: Some(o.me),
+            address: String::from(o.address),
+            link: None,
+            here: false,
+            heard: 0,
+            says: 0,
+            gone: false,
+            dialled: None,
+            copies: 0,
+            room: 0,
+        };
+        let mut t = Machines {
+            rows: Vec::from([me]),
+            by_peer: BTreeMap::from([(peer, 0)]),
+            hosts: BTreeMap::new(),
+            evict: o.evict_ms,
+            dial: o.dial_ms,
+            clocked: false,
+            soonest: u64::MAX,
+        };
+        for h in o.hosts.iter().filter(|h| h.name != o.me.name) {
+            t.hosts.insert(h.name, String::from(h.address));
+        }
+        t
     }
 
     /// A member link up: its peer's member name and disk id, from its
     /// `HELLO`, and whether this side dialled it. Gives the machine's
-    /// number.
+    /// number, a new row's for a machine not known, with the change.
+    ///
+    /// When the machine already has a link up, one of the two is closed,
+    /// named in `fx.closed`: the one the lower member name did not dial,
+    /// or of two that one side dialled, the older.
     ///
     /// # Errors
     /// [`Refused::PeerZero`] when the name and disk id make a peer id of
@@ -265,47 +318,208 @@ impl Machines {
     /// of another name or disk id; [`Refused::Me`] when it is this
     /// server's own row. Nothing changes then.
     pub fn up(&mut self, link: u32, here: bool, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
-        let _ = (link, here, who, now, fx);
-        Err(Refused::PeerZero)
+        let peer = peer_id(&who.name, &who.disk);
+        if peer == 0 {
+            return Err(Refused::PeerZero);
+        }
+        let n = match self.by_peer.get(&peer) {
+            Some(0) => return Err(Refused::Me),
+            Some(&n) => {
+                self.fill(n, who)?;
+                n
+            }
+            // `raft-config.15`'s rule, held here without its marker: a
+            // `HELLO` that names a known machine with another disk id
+            // finds no row by its peer id, so it is a new peer, never the
+            // old one. The kernel's wall lets no file but Node's Raft
+            // drive name the port's word, a marker's id too; the marker
+            // waits on the wall (STATUS).
+            None => {
+                let address = self.hosts.get(&who.name).map_or("", String::as_str);
+                let address = String::from(address);
+                self.make(peer, Some(who), address, now, fx)
+            }
+        };
+        let lower_here = self.rows[0].who.is_some_and(|me| me.name < who.name);
+        let m = &mut self.rows[ix(n)];
+        m.dialled = None;
+        match m.link {
+            Some(old) if old != link => {
+                // `links.1`: two machines keep one link (HEAL 2.5, "Who
+                // dials"). Of two that one side dialled, the newer stays,
+                // as in slice 1; of two that meet, the one the lower
+                // member name dialled, so both ends keep the same one.
+                // Off, the two stay side by side.
+                let keep_new = rule!("links.1", Some(here == m.here || here == lower_here), off = None);
+                if keep_new == Some(false) {
+                    fx.closed.push(link);
+                } else {
+                    if keep_new == Some(true) {
+                        fx.closed.push(old);
+                    }
+                    m.link = Some(link);
+                    m.here = here;
+                }
+            }
+            _ => {
+                m.link = Some(link);
+                m.here = here;
+            }
+        }
+        // A `HELLO` is a frame from the peer.
+        self.frame(n, now, fx);
+        Ok(n)
     }
 
-    /// The link `link` of machine `n` is down.
+    /// The link `link` of machine `n` is down. A link that is not its
+    /// link changes nothing. Its silence counts on from its last frame.
+    ///
+    /// # Panics
+    /// When `n` names no row: the caller's fault.
     pub fn down(&mut self, n: u32, link: u32) {
-        let _ = (n, link);
+        let m = self.rows.get_mut(ix(n)).expect(ROW);
+        if m.link == Some(link) {
+            m.link = None;
+        }
     }
 
-    /// A frame from machine `n`, of any verb: a sign of life.
+    /// A frame from machine `n`, of any verb: a sign of life
+    /// (`link-pings.2`). Once a frame, on the hot path: no heap call.
+    ///
+    /// # Panics
+    /// When `n` names no row: the caller's fault.
     #[inline]
     pub fn frame(&mut self, n: u32, now: u64, fx: &mut Fx) {
-        let _ = (n, now, fx);
+        // `link-pings.2`: any frame from a peer counts as a sign of life,
+        // not only a ping. Off, only a `PING` does.
+        rule!("link-pings.2", {
+            let m = self.rows.get_mut(ix(n)).expect(ROW);
+            heard(m, n, now, &mut self.soonest, self.evict, fx);
+        });
     }
 
-    /// A `PING` from machine `n`, with its flags.
+    /// A `PING` from machine `n`, with its flags: a sign of life, and what
+    /// it says of itself, told when it changes. Once a `PING`, on the hot
+    /// path: no heap call.
+    ///
+    /// # Panics
+    /// When `n` names no row: the caller's fault.
     #[inline]
     pub fn ping(&mut self, n: u32, flags: u8, now: u64, fx: &mut Fx) {
-        let _ = (n, flags, now, fx);
+        let m = self.rows.get_mut(ix(n)).expect(ROW);
+        heard(m, n, now, &mut self.soonest, self.evict, fx);
+        let says = flags & SAYS;
+        if m.says != says {
+            m.says = says;
+            fx.changes.push(Change::Said(n));
+        }
     }
 
-    /// The clock, in milliseconds of the steady clock.
+    /// The clock, in milliseconds of the steady clock. Each machine
+    /// silent past `evict.after` is gone, told once. The first tick of a
+    /// life starts every row's silence: a row made before it counts from
+    /// it.
     pub fn tick(&mut self, now: u64, fx: &mut Fx) {
-        let _ = (now, fx, self.evict);
+        if !self.clocked {
+            self.clocked = true;
+            for m in &mut self.rows {
+                m.heard = m.heard.max(now);
+            }
+            self.soonest = now.saturating_add(self.evict);
+            return;
+        }
+        if now <= self.soonest {
+            return;
+        }
+        let mut soonest = u64::MAX;
+        // This server's own row, the first, is never gone.
+        for (n, m) in (1u32..).zip(self.rows.iter_mut().skip(1)) {
+            if m.gone {
+                continue;
+            }
+            let due = m.heard.saturating_add(self.evict);
+            if now > due {
+                // `link-pings.3`: a peer silent past `evict.after` is gone
+                // to this member. Off, none is.
+                rule!("link-pings.3", {
+                    m.gone = true;
+                    fx.changes.push(Change::Gone(n));
+                });
+            }
+            if !m.gone {
+                soonest = soonest.min(due);
+            }
+        }
+        self.soonest = soonest;
     }
 
-    /// A group's leader needs a link to machine `n`.
+    /// A group's leader needs a link to machine `n` (HEAL 2.5, "Who
+    /// dials"): a dial is asked, in `fx.dials`, unless its link is up, a
+    /// dial asked within a dial's time waits, or no address is known.
+    /// Either side may dial.
+    ///
+    /// # Panics
+    /// When `n` names no row: the caller's fault.
     pub fn reach(&mut self, n: u32, now: u64, fx: &mut Fx) {
-        let _ = (n, now, fx, self.dial);
+        let dial = self.dial;
+        let m = self.rows.get_mut(ix(n)).expect(ROW);
+        let waits = m.dialled.is_some_and(|at| now < at.saturating_add(dial));
+        if n == 0 || m.link.is_some() || m.address.is_empty() || waits {
+            return;
+        }
+        m.dialled = Some(now);
+        fx.dials.push(n);
     }
 
-    /// A resource's members record (SHAPES 8, code 5).
+    /// A resource's members record (SHAPES 8, code 5), the whole table as
+    /// its home log holds it: a row made or filled for each member, and
+    /// `roll` made again from it. A removed member stays in the roll,
+    /// marked. A member whose peer id is 0 or is not its name's and disk
+    /// id's, or whose peer id names a row of another name or disk id, is
+    /// not taken, so a peer id never names two machines: gives how many.
     pub fn members(&mut self, record: &Members<'_>, roll: &mut Roll, now: u64, fx: &mut Fx) -> u32 {
-        let _ = (record, now, fx);
         roll.members.clear();
-        0
+        let mut refused = 0;
+        for m in record.iter() {
+            let who = Who { name: m.name, disk: m.disk };
+            if m.peer == 0 || peer_id(&m.name, &m.disk) != m.peer {
+                refused += 1;
+                continue;
+            }
+            let n = match self.by_peer.get(&m.peer) {
+                Some(&n) => {
+                    if self.fill(n, who).is_err() {
+                        refused += 1;
+                        continue;
+                    }
+                    self.address(n, m.address);
+                    n
+                }
+                None => self.make(m.peer, Some(who), String::from(m.address), now, fx),
+            };
+            roll.members.push(Member { peer: m.peer, server: n, removed: m.gone });
+        }
+        refused
     }
 
-    /// A directory's listing of machines (SHAPES 7.3 `LISTING` kind 2).
+    /// A directory's listing of machines (SHAPES 7.3 `LISTING` kind 2): a
+    /// row made for each peer id not known, and each row's address and
+    /// load taken from it. A peer id of 0, and this server's own, are
+    /// passed over.
     pub fn listing(&mut self, machines: &List<'_>, now: u64, fx: &mut Fx) {
-        let _ = (machines, now, fx);
+        for l in machines.machines().filter(|l| l.peer != 0) {
+            let n = match self.by_peer.get(&l.peer) {
+                Some(0) => continue,
+                Some(&n) => {
+                    self.address(n, l.address);
+                    n
+                }
+                None => self.make(l.peer, None, String::from(l.address), now, fx),
+            };
+            let m = &mut self.rows[ix(n)];
+            m.copies = l.copies;
+            m.room = l.room;
+        }
     }
 
     /// Machine `n`'s row, if `n` names one.
@@ -317,7 +531,7 @@ impl Machines {
     /// The number of the machine of peer id `peer`, if one is known.
     #[must_use]
     pub fn server(&self, peer: u64) -> Option<u32> {
-        self.rows().find(|(_, m)| m.peer == peer).map(|(n, _)| n)
+        self.by_peer.get(&peer).copied()
     }
 
     /// How many machines the table holds, this server's own row among
@@ -332,10 +546,81 @@ impl Machines {
         (0u32..).zip(self.rows.iter())
     }
 
-    /// The room the table holds, in bytes.
+    /// The room the table holds, in bytes: its rows and their addresses,
+    /// and its maps, counted by entry.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> u64 {
-        crate::tally::cap(&self.rows)
+        use crate::tally::{cap, size};
+        let addresses: u64 = self.rows.iter().map(|m| u64::try_from(m.address.capacity()).unwrap_or(u64::MAX)).sum();
+        let hosts: u64 = self.hosts.values().map(|a| u64::try_from(a.capacity()).unwrap_or(u64::MAX)).sum();
+        let entries = |len| u64::try_from(len).unwrap_or(u64::MAX);
+        cap(&self.rows)
+            + addresses
+            + hosts
+            + entries(self.by_peer.len()) * size::<(u64, u32)>()
+            + entries(self.hosts.len()) * size::<([u8; 16], String)>()
+    }
+
+    /// A new row, its silence counted from `now`, told as made.
+    fn make(&mut self, peer: u64, who: Option<Who>, address: String, now: u64, fx: &mut Fx) -> u32 {
+        let n = self.count();
+        self.rows.push(Machine {
+            peer,
+            who,
+            address,
+            link: None,
+            here: false,
+            heard: now,
+            says: 0,
+            gone: false,
+            dialled: None,
+            copies: 0,
+            room: 0,
+        });
+        self.by_peer.insert(peer, n);
+        self.soonest = self.soonest.min(now.saturating_add(self.evict));
+        fx.changes.push(Change::Made(n));
+        n
+    }
+
+    /// Row `n`, found by its peer id, is `who`: a row a listing made
+    /// learns it; one that knows another is refused.
+    fn fill(&mut self, n: u32, who: Who) -> Result<(), Refused> {
+        let m = &mut self.rows[ix(n)];
+        match m.who {
+            Some(w) if w == who => Ok(()),
+            Some(_) => Err(Refused::TwoMachines),
+            None => {
+                m.who = Some(who);
+                Ok(())
+            }
+        }
+    }
+
+    /// Row `n`'s address is `address`, unless that is empty. Its room is
+    /// kept.
+    fn address(&mut self, n: u32, address: &str) {
+        let m = &mut self.rows[ix(n)];
+        if !address.is_empty() && m.address != address {
+            m.address.clear();
+            m.address.push_str(address);
+        }
+    }
+}
+
+/// Machine `n`, row `m`, was heard from at `now`; a gone mark clears, and
+/// no row that is not gone falls due before `soonest` then.
+#[inline]
+fn heard(m: &mut Machine, n: u32, now: u64, soonest: &mut u64, evict: u64, fx: &mut Fx) {
+    m.heard = m.heard.max(now);
+    if m.gone {
+        // `link-pings.4`: a peer's gone mark clears as soon as the peer
+        // answers again. Off, it stays gone.
+        rule!("link-pings.4", {
+            m.gone = false;
+            *soonest = (*soonest).min(m.heard.saturating_add(evict));
+            fx.changes.push(Change::Back(n));
+        });
     }
 }
