@@ -162,7 +162,7 @@ fn a_rows_code_names_no_heap_word() {
 /// The cut's room and the piece's at each step of a cut of `x` read
 /// whole, and whether the step was in the second pass.
 fn rooms(x: &snaps::Copy, size: Size, piece: &mut Piece) -> Vec<(bool, u64, u64)> {
-    let mut cut = Cut::open(&x.g, &x.c);
+    let mut cut = Cut::open(&x.g);
     let mut seen = Vec::new();
     loop {
         piece.clear();

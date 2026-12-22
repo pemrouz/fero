@@ -412,7 +412,7 @@ impl Cut {
     /// sequences, or a slot the group does not hold has a sequence: a
     /// snapshot could not carry the offset (SHAPES 9).
     #[must_use]
-    pub fn open(g: &Group, _c: &Chunks) -> Cut {
+    pub fn open(g: &Group) -> Cut {
         let to = g.share.given();
         Cut {
             // `raft-snapshot.1`: the cut stands at the index its rows are
@@ -534,7 +534,7 @@ impl Cut {
         let run = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
         self.scratch.clear();
         for k in self.walked..end {
-            let Some(row) = g.share.row(k) else { break };
+            let row = g.share.row(k).expect("kernel: a place given before the cut's open is there");
             let p = c.place(row);
             // A place whose row is not there is found too: it is handed
             // out as an absent row, its remove's version kept.
@@ -590,7 +590,7 @@ impl Cut {
                 }
             }));
             for &(v, here) in &*versions {
-                if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes) {
+                if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes.max(1)) {
                     return;
                 }
                 let f = ready[ix(*next)];
@@ -859,7 +859,7 @@ impl Load {
         size: Size,
     ) -> bool {
         let (mut n, mut bytes) = (0u32, 0u64);
-        while n < size.rows.max(1) && bytes < u64::from(size.bytes) {
+        while n < size.rows.max(1) && bytes < u64::from(size.bytes.max(1)) {
             let Some(r) = rows.next() else { return true };
             self.put(g, c, r);
             n += 1;
@@ -957,7 +957,11 @@ pub fn installed(log: Log, index: u64, kept: bool) -> Log {
 pub struct Keep<'a> {
     /// The index the history window starts at, if the resource keeps a
     /// history: a plain index, since the history setting's words for users
-    /// are the owner's (HEAL 7.3 item 9).
+    /// are the owner's (HEAL 7.3 item 9). The caller passes the index of
+    /// the snapshot it keeps at the window's start, not any index inside
+    /// the window: the log is kept back to it, and
+    /// [`Trim::snapshot_goes`] keeps the snapshot file at exactly that
+    /// index, and no other, as the window's.
     pub history: Option<u64>,
     /// The lowest index each reader and pin still needs, and the index of
     /// each snapshot a send still reads.
@@ -1019,8 +1023,9 @@ impl Trim {
     }
 
     /// Whether the snapshot file at `index` may go: never the newest
-    /// flushed one or one being written, never the history window's, and
-    /// never one a pin names.
+    /// flushed one or one being written, never the history window's (the
+    /// one at `keep.history`'s index, which the caller sets to that
+    /// snapshot's index), and never one a pin names.
     #[must_use]
     pub fn snapshot_goes(&self, keep: &Keep<'_>, index: u64) -> bool {
         if index >= self.written || keep.history == Some(index) {

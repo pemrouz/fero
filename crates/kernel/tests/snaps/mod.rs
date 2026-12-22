@@ -445,7 +445,7 @@ pub struct Cutted {
 
 /// Cuts `x` whole, in pieces of `size`.
 pub fn cut_whole(x: &Copy, size: Size) -> Cutted {
-    let mut cut = Cut::open(&x.g, &x.c);
+    let mut cut = Cut::open(&x.g);
     let mut piece = Piece::new();
     let mut rows = Vec::new();
     let mut pieces = Vec::new();

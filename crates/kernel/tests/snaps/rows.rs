@@ -38,6 +38,7 @@ pub const ROWS: &[(&str, Case)] = &[
     ("a_cut_on_a_leader_sees_none_of_its_later_writes", a_cut_on_a_leader_sees_none_of_its_later_writes),
     ("a_place_made_after_the_cut_is_not_in_it", a_place_made_after_the_cut_is_not_in_it),
     ("a_piece_holds_at_most_its_rows", a_piece_holds_at_most_its_rows),
+    ("a_piece_of_no_bytes_still_takes_a_row", a_piece_of_no_bytes_still_takes_a_row),
     ("a_piece_ends_at_the_row_that_reaches_its_bytes", a_piece_ends_at_the_row_that_reaches_its_bytes),
     ("a_cut_takes_about_a_step_a_walk_and_a_step_a_piece", a_cut_takes_about_a_step_a_walk_and_a_step_a_piece),
     ("a_load_then_a_cut_gives_the_same_bytes", a_load_then_a_cut_gives_the_same_bytes),
@@ -285,7 +286,7 @@ fn the_cut_holds_the_writer_time() -> Said {
 /// which Node hands the cut at its open (SHAPES 9 field 8, tables 6 and 7).
 fn the_cut_holds_a_sessions_groups_lapses_and_lease_times() -> Said {
     let (_, f) = both(32, 20);
-    let mut cut = Cut::open(&f.g, &f.c);
+    let mut cut = Cut::open(&f.g);
     cut.sessions([3, 8], [(5, 1_766_400_000_100), (11, 1_766_399_999_000)]);
     let mut piece = Piece::new();
     let mut rows = Vec::new();
@@ -308,9 +309,9 @@ fn the_cut_holds_a_sessions_groups_lapses_and_lease_times() -> Said {
 
 fn a_cut_refuses_lapses_or_leases_out_of_order() -> Said {
     let (_, f) = both(33, 10);
-    panics(|| Cut::open(&f.g, &f.c).sessions([8, 3], []), "lapses out of order")?;
-    panics(|| Cut::open(&f.g, &f.c).sessions([3, 3], []), "a lapse twice")?;
-    panics(|| Cut::open(&f.g, &f.c).sessions([], [(5, 2), (5, 1)]), "a lease twice")
+    panics(|| Cut::open(&f.g).sessions([8, 3], []), "lapses out of order")?;
+    panics(|| Cut::open(&f.g).sessions([3, 3], []), "a lapse twice")?;
+    panics(|| Cut::open(&f.g).sessions([], [(5, 2), (5, 1)]), "a lease twice")
 }
 
 fn a_leader_and_a_follower_cut_the_same_bytes() -> Said {
@@ -376,7 +377,7 @@ fn a_cut_in_pieces_of_any_size_gives_the_same_bytes() -> Said {
 /// one entry before each piece of `size`, the cut given each entry first:
 /// the cut's rows.
 fn cut_while_applying(x: &mut Copy, log: &Log, from: u64, size: Size) -> Result<(Cut, Vec<Owned>), String> {
-    let mut cut = Cut::open(&x.g, &x.c);
+    let mut cut = Cut::open(&x.g);
     let mut later = log.iter().filter(|e| e.0 >= from).cloned();
     let mut piece = Piece::new();
     let mut rows = Vec::new();
@@ -420,7 +421,7 @@ fn a_cut_on_a_leader_sees_none_of_its_later_writes() -> Said {
     let mut script = Script::new(14);
     script.run(&mut l, 50, 30, None);
     let want = snapshot(&l, PIECE);
-    let mut cut = Cut::open(&l.g, &l.c);
+    let mut cut = Cut::open(&l.g);
     let mut piece = Piece::new();
     let mut rows = Vec::new();
     loop {
@@ -441,6 +442,29 @@ fn script_write(l: &mut Copy, ws: &[W], cut: &mut Cut) {
     l.write(ws, clock, Some(cut));
 }
 
+/// A piece whose bytes are 0 still takes a row a step, as one of 1 byte
+/// does, so a cut and a load in such pieces end. Found at G2's review:
+/// neither ever did.
+fn a_piece_of_no_bytes_still_takes_a_row() -> Said {
+    let (_, f) = both(34, 30);
+    let size = Size { rows: 4, bytes: 0, places: 4 };
+    let want = snapshot(&f, Size { bytes: 1, ..size });
+    let mut cut = Cut::open(&f.g);
+    let mut piece = Piece::new();
+    let mut rows = Vec::new();
+    for _ in 0..100_000 {
+        piece.clear();
+        let done = cut.piece(&f.g, &f.c, size, &mut piece);
+        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        if done {
+            same_bytes(&file(&OPTS, &cut, 1, &rows), &want, "a cut in pieces of no bytes")?;
+            let x = loaded(&OPTS, &want, size)?;
+            return same(x.rows(), f.rows(), "a load in pieces of no bytes");
+        }
+    }
+    Err("a cut in pieces of no bytes never ends".into())
+}
+
 fn a_place_made_after_the_cut_is_not_in_it() -> Said {
     let mut l = Copy::leader(&OPTS);
     let w = |row: &str, number| W {
@@ -453,7 +477,7 @@ fn a_place_made_after_the_cut_is_not_in_it() -> Said {
         copy: 0,
     };
     l.write(&[w("old", 1)], 10, None);
-    let mut cut = Cut::open(&l.g, &l.c);
+    let mut cut = Cut::open(&l.g);
     l.write(&[w("new", 2), w("newer", 3)], 11, Some(&mut cut));
     let mut piece = Piece::new();
     while !cut.piece(&l.g, &l.c, PIECE, &mut piece) {}

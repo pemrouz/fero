@@ -142,7 +142,7 @@ fn spread(ns: &mut [u64]) -> String {
 /// step: the rows and bytes handed out, each step's time, and how many
 /// steps grew the room, the first pass's and the second's.
 fn cut(g: &Group, c: &Chunks, size: Size, piece: &mut Piece, steps: &mut Steps) -> (u64, u64, u32, u32) {
-    let mut cut = Cut::open(g, c);
+    let mut cut = Cut::open(g);
     let (mut rows, mut bytes, mut grew_walk, mut grew_merge) = (0u64, 0u64, 0u32, 0u32);
     let mut room = cut.room() + piece.room();
     loop {
@@ -178,7 +178,7 @@ fn cut(g: &Group, c: &Chunks, size: Size, piece: &mut Piece, steps: &mut Steps) 
 
 /// The whole snapshot file of `g`, cut in pieces of [`PIECE`].
 fn snapshot(g: &Group, c: &Chunks) -> Vec<u8> {
-    let mut cut = Cut::open(g, c);
+    let mut cut = Cut::open(g);
     let mut all = Piece::new();
     while !cut.piece(g, c, PIECE, &mut all) {}
     let owned: Vec<Owned> = all.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect();
