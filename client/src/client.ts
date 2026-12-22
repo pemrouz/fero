@@ -534,6 +534,11 @@ export class Client {
     if (key instanceof FeroError) return key
     // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
     if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', name, { key: key.text, detail: 'a number step in set(fn)' })
+    // A full queue refuses it here, before its first read, with nothing sent and `fn` not called
+    // (`write-surface.12`; spec/SURFACE.md 5.10 pick 8): its first write's bytes are not known
+    // yet, so they count as none. Each of its writes is checked again as it is issued.
+    const full = this.#counts(res) ? this.#full(name, key.text, 0) : null
+    if (full !== null) return full
     const rows = key.rows as string[]
     const path = key.path as string[]
     const row = rows[0] as string
