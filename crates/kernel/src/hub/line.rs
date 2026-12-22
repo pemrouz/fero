@@ -24,7 +24,7 @@ use wire::num::{ix, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
-use super::{join, merge, split_read, take, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
+use super::{join, merge, split_read, take, Calls, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
 use crate::node::{resource_id, LOCAL};
 
 /// Call 2's number (SHAPES 10.1), the one call whose record waits for its
@@ -34,6 +34,9 @@ const TAKE: u8 = 2;
 /// A message's head on a link: its verb, its flags and its length (SHAPES
 /// 7.2).
 const MESSAGE_HEAD: u32 = 6;
+
+/// What goes before an entry's message in call 1's buffer: its local link.
+const ENTRY_LINK: u32 = 4;
 
 /// SHAPES 10.5's row kinds: a group, a link, the journal.
 const HEALTH_GROUP: u8 = 1;
@@ -123,8 +126,17 @@ pub trait Door {
     fn record(&mut self, call: u8, input: &[u8], threads: &[u64]);
 
     /// Steps each part on its thread, those of one thread in the list's
-    /// order, and gives each part's result, in the list's order.
+    /// order, and gives each part's result, in the list's order. The line
+    /// reads what a gather, a read and health gave; a door may give any
+    /// other part's result empty, and before its thread has stepped it
+    /// (spec/SHELL.md 2.15, as built at HT5, pick 2).
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got>;
+
+    /// Before a hand-in's entries are routed, its record made, while a root
+    /// call is kept: the calls whose link the front saw end before that
+    /// record leave `calls` (spec/SHELL.md 2.15, as built at HT5, pick 9).
+    /// Nothing by default: a door whose caller lets them go before the call.
+    fn ended(&mut self, _calls: &mut Calls) {}
 
     /// The woken set, emptied: the threads that woke since each was last
     /// gathered, rising.
@@ -149,6 +161,19 @@ pub trait Door {
     /// or by a close whose parts were not yet: what keeps a copy of it
     /// takes one now.
     fn routed(&mut self, _router: &Router) {}
+}
+
+/// How many entries call 1's buffer holds: a hand-in takes every one
+/// (spec/SHELL.md 2.15 item 3, "1, hand in"). `entries` was walked by its
+/// heads already ([`Router::split_hand_in`]).
+fn count(entries: &[u8]) -> u64 {
+    let (mut n, mut at) = (0, 0);
+    while let Some(len) = entries.get(at + ix(ENTRY_LINK + 2)..at + ix(ENTRY_LINK + MESSAGE_HEAD)) {
+        let len = u32::from_le_bytes(len.try_into().expect("a message's length is 4 bytes"));
+        at += ix(ENTRY_LINK + MESSAGE_HEAD) + ix(len);
+        n += 1;
+    }
+    n
 }
 
 /// One life's line under `group`.
@@ -194,9 +219,13 @@ impl Line {
         }
         match e {
             Event::HandIn(entries) => {
+                if !self.router.calls.is_empty() {
+                    door.ended(&mut self.router.calls);
+                }
                 let parts = self.router.split_hand_in(entries);
                 let parts = parts.into_iter().map(|(thread, e)| Part { thread, ask: Ask::HandIn(e) }).collect();
-                door.step(parts).iter().map(|g| g.line).sum()
+                door.step(parts);
+                count(entries)
             }
             Event::Take { .. } => self.take(input, buf, door),
             Event::Sub { link, message } => {
