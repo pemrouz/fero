@@ -541,8 +541,9 @@ struct Run {
     faulted: bool,
     /// The split's marks, when it is on.
     marks: Option<Marks>,
-    /// With the meter on: each group's applied index after the last step.
-    applied: [u64; 2],
+    /// With the meter on: the entries Node applied, of every group it
+    /// holds, after the last step.
+    applied: u64,
     /// Under `group`, each resource's two threads, by its number.
     routes: BTreeMap<u64, [u64; 2]>,
     /// Under `group`, each other kernel thread's line queue.
@@ -627,7 +628,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         worked: false,
         faulted: false,
         marks,
-        applied: [0; 2],
+        applied: 0,
         routes: BTreeMap::new(),
         peers: BTreeMap::new(),
         opened: Vec::new(),
@@ -1089,15 +1090,11 @@ impl Run {
         if self.faulted || self.done {
             return;
         }
-        let mut now = self.applied;
-        let mut first = None;
-        for ((resource, group), v) in self.node.copies() {
-            if first.is_none_or(|f| f == resource) && group < 2 {
-                first = Some(resource);
-                now[usize::from(group)] = v.applied;
-            }
-        }
-        let rise = now[0].saturating_sub(self.applied[0]) + now[1].saturating_sub(self.applied[1]);
+        // Every group's entries, not the lowest resource's alone
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item
+        // 5 (c)).
+        let now = self.node.entries();
+        let rise = now.saturating_sub(self.applied);
         if rise > 0 {
             meter::add(&m.applied, rise);
             meter::add(&m.applying, 1);
