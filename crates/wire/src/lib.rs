@@ -56,7 +56,11 @@
 //!   its changes, each its number in the run and one write as an ask holds
 //!   it (the kernel's stage D);
 //! - `rows`: slice 2's journal rows (SHAPES 6.3, 6.7): a repair, an
-//!   install and a member change, and a reader of a row of any kind.
+//!   install and a member change, and a reader of a row of any kind;
+//! - `raft_heal`: slice 2's Raft verbs (SHAPES 7.4), `SNAPSHOT`, `QUIET`,
+//!   `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`, with the group's
+//!   incarnation in their head, and the new bits of `APPENDED` and
+//!   `TIMEOUT-NOW`.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -92,6 +96,7 @@ pub mod link;
 pub mod num;
 pub mod parts;
 pub mod raft;
+pub mod raft_heal;
 pub mod record;
 pub mod rows;
 pub mod slot;
@@ -232,7 +237,8 @@ pub enum Refused {
     /// [`Refused::BadCount`].
     NotZero,
     /// A frame whose body is past the cap its reader's caller gives (SHAPES
-    /// 7.1 field 4): it ends the link.
+    /// 7.1 field 4): it ends the link. Slice 2's: a `SNAPSHOT` chunk past
+    /// 64 KiB (7.4).
     TooBig,
     /// A message whose verb SHAPES 11.1 does not list: it ends the link
     /// (7.2).
@@ -287,4 +293,9 @@ pub enum Refused {
     /// index past 2^64, whatever the bound. Like every name here it is no
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
+    /// Slice 2's: a list the shape says rises strictly that does not, or
+    /// a peer named in two lists that share no peer: a snapshot's voters
+    /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field
+    /// 5).
+    BadList,
 }

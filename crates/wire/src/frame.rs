@@ -95,6 +95,12 @@ pub const QUIET: u8 = 0x16;
 pub const REPAIR: u8 = 0x17;
 /// `REPAIRED`, the last of the Raft family (7.4), slice 2.
 pub const REPAIRED: u8 = 0x18;
+/// `TRANSFER`, slice 2's (SHAPES 11.1): read by [`crate::raft_heal`], not
+/// yet by the frame's walk.
+pub const TRANSFER: u8 = 0x19;
+/// `LEAVE`, slice 2's (SHAPES 11.1): read by [`crate::raft_heal`], not yet
+/// by the frame's walk.
+pub const LEAVE: u8 = 0x1A;
 /// `ASK` (7.5).
 pub const ASK: u8 = 0x20;
 /// `ANSWER` (7.5).
