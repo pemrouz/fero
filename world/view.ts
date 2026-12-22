@@ -18,7 +18,7 @@
 //
 // A life may have run several kernel threads, each with a tape of its own (spec/SHELL.md 2.15, "As
 // built at HT6: the picks"). A place is then a server, a life, a thread and an input: two inputs are
-// put in order by their numbers only on one thread's tape, and across tapes by the next Tick. An
+// put in order by their numbers only on one thread's tape, and across tapes by their times. An
 // ask of a frame that several threads took in part is read where the thread's list names it, and
 // what crossed from one thread to another is held to have gone out and come in (`Trace.threads`).
 //
@@ -289,7 +289,7 @@ export class Trace {
   /** A real run's: followed from the ask's arrival to the `DELTA` leaving (RECORDER 2.10). */
   readonly real: boolean
   readonly servers: number
-  /** Whether some life ran several kernel threads, each with a clock of its own tape's. */
+  /** Whether some life ran several kernel threads. */
   readonly several: boolean
   readonly lines: Line[] | null
   readonly arrivals = new Map<string, Arrival[]>()
@@ -397,21 +397,20 @@ export class Trace {
   at(s: number, l: number, k: number, n: number): At { return placeOf(s, l, k, n, this.#inputs.get(`${s}/${l}/${k}`)) }
 
   /**
-   * The latest time a hop can have happened at: in a real run, and in a trace of several kernel
-   * threads a life, the time of the first Tick at or after it on its tape (none, no bound), read by
-   * its input, since its own time is the last Tick's before it; in a world's of one thread a life,
-   * its time (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 5; 2.15, "As built at HT6:
-   * the picks", 5).
+   * The latest time a hop can have happened at: in a real run, the time of the first Tick at or
+   * after it on its tape (none, no bound), read by its input, since its own time is the last Tick's
+   * before it; in a world's, its time: every thread of a server is stepped its Tick in one tick,
+   * and what goes to another tape takes a tick or goes after them (spec/SHELL.md 2.9, "TEST-08's
+   * viewer on real dirs", pick 5; 2.15, "As built at HT6: the picks", 5).
    */
   upper(a: At): number {
-    return this.real || this.several ? (this.#inputs.get(`${a.s}/${a.l}/${a.k}`)?.[a.n - 1]?.u ?? a.t) : a.t
+    return this.real ? (this.#inputs.get(`${a.s}/${a.l}/${a.k}`)?.[a.n - 1]?.u ?? a.t) : a.t
   }
 
   /** One thread's tape: its links, arrivals, subs, own asks and hand-offs taken. */
   #life(of: LifeOf, k: number, evs: ReturnType<typeof events>, raw: Arrival[]): void {
     const { s, l } = of
     const first = evs.find((ev) => ev.kind === TICK)
-    const bounded = this.real || this.several
     let t = first === undefined ? 0 : this.#tick(first.body)
     const inputs: Input[] = []
     this.#inputs.set(`${s}/${l}/${k}`, inputs)
@@ -419,7 +418,7 @@ export class Trace {
     for (const [e, ev] of evs.entries()) {
       if (ev.kind === DIGEST) continue
       if (ev.kind === TICK) t = this.#tick(ev.body)
-      inputs.push({ e, t, u: ev.kind === TICK || !bounded ? t : Infinity })
+      inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
       if (ev.kind !== LINK_UP && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
       const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
@@ -1170,7 +1169,7 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (answer.version?.seq !== p.seq || answer.version.epoch !== p.epoch) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
   if (w.process !== null && (told?.seq !== p.seq || told.epoch !== p.epoch)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
-  // In time order: a hop by the first Tick after it, in a real run and across threads (`upper`).
+  // In time order: in a real run, a hop by the first Tick after it (`upper`).
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))
   const firstArrival = path.arrivals[0] as Arrival
