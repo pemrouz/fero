@@ -615,6 +615,14 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
 
 impl Run {
     fn go(&mut self) {
+        // Under `group` a thread may be made after its links are up, and
+        // its line queue then starts with their ups and `PING`s: one Tick
+        // first gives Node its clocks, so its first `PING` and the
+        // readings handed to it carry them (spec/SHELL.md 2.15, HT4's
+        // review fixes, pick 2). Under `one` the loop starts as before.
+        if self.k.group.is_some() {
+            self.tick();
+        }
         loop {
             if self.done {
                 return;

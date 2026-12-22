@@ -19,7 +19,9 @@
 //!   each answer comes back to its own thread, and both are `done`.
 //! - (7) `a_thread_made_after_its_links_are_up_holds_them`: three servers
 //!   link up first, then open: each group's new thread holds the links
-//!   handed over, and both groups elect and answer writes.
+//!   handed over, and both groups elect and answer writes; each group's
+//!   thread steps a Tick before anything else (HT4's review fixes, pick
+//!   2).
 //! - `calls_forwarded_from_two_threads_keep_their_member_link` (HT4's
 //!   review fixes, pick 1): both groups led by server 0; a client of
 //!   server 1 calls each group in turn, and server 1's two threads
@@ -490,6 +492,15 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
         check!(s.stop(), "a clean stop");
     }
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    // Each group's thread stepped a Tick before its first link up, so its
+    // first `PING` and the readings handed to it carry a clock (HT4's
+    // review fixes, pick 2).
+    for (k, dir) in dirs.iter().enumerate() {
+        for (t, ev) in threads_events(dir.path())? {
+            let first = ev.first().map(|e| e.0);
+            check!(t == 0 || first == Some(kind::TICK), "server {k}'s thread {t} began with kind {first:?}, no Tick");
+        }
+    }
     Ok(())
 }
 
