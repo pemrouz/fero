@@ -18,9 +18,11 @@
 //! loaded back into it, never through `data` (`row-store.5`, no switch:
 //! nothing else could write them; the rows of `tests/snaps/` hold it).
 //!
-//! **The cut** has two passes, each a piece a step. The first walks the
-//! places given before the open, a piece of places at a time: it copies
-//! the key of each row there into the cut's own room and sorts the piece's
+//! **The cut** copies the streams there at its open a piece a step, then
+//! reads its rows in two passes, each a piece a step. The first walks the
+//! places given before the open, a piece of places at a time, ended early
+//! by its keys' bytes: it copies the key of each into the cut's own room
+//! and sorts the piece's
 //! rows into a run, by slot, then by the key's bytes, a 16-byte prefix
 //! first (the slot and the key's first 14 bytes) so most compares never
 //! leave the run's own list; the run's keys are then laid in its order.
@@ -37,8 +39,10 @@
 //! number of its copy) or passed. [`Cut::keep`] reads each entry before
 //! the group applies it, as Node's picture does (`live.rs`), and saves the
 //! version, presence and value of each place it changes that is still
-//! untouched. A place the cut has handed out is passed, so it is never
-//! saved again.
+//! untouched, and copies the applied layer of each stream it notes that
+//! the pieces have not reached. A place the cut has handed out is passed,
+//! so it is never saved again. Node hands it every entry: a piece checks
+//! the group applied none the cut was not handed.
 //!
 //! **Absent rows** (SHAPES 9 field 7, since G2's review). A remove that
 //! takes a row out leaves its key's place, with the remove's version, and
@@ -47,10 +51,11 @@
 //! row, its key and version with no value, and the load makes it a place
 //! with no row; a copy loaded from a cut then answers and cuts as one
 //! that replayed the log. Found at G2's review: the cut passed such places
-//! over. Every read and every
-//! save is on the kernel thread, between two steps (HEAL pick 8), so the
-//! cut needs no atomics and no lock: it relies on no other thread reading
-//! the row store.
+//! over.
+//!
+//! Every read and every save is on the kernel thread, between two steps
+//! (HEAL pick 8), so the cut needs no atomics and no lock: it relies on no
+//! other thread reading the row store.
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
