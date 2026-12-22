@@ -42,6 +42,18 @@ impl Model {
         self.machines.retain(|m| m.2 != l);
     }
 
+    /// The names held, each with its project.
+    fn names(&self) -> usize {
+        self.resources.iter().map(|r| (&r.0, &r.1)).collect::<BTreeSet<_>>().len()
+    }
+
+    /// The projects a link, a resource or a machine names.
+    fn projects(&self) -> usize {
+        let links = self.links.values().map(|l| &l.0);
+        let entries = self.resources.iter().map(|r| &r.0).chain(self.machines.iter().map(|m| &m.0));
+        links.chain(entries).collect::<BTreeSet<_>>().len()
+    }
+
     fn project(&self, l: LinkNo) -> String {
         self.links[&l].0.clone()
     }
@@ -235,6 +247,18 @@ fn got(fx: &Effects) -> Vec<Got> {
     out
 }
 
+/// The table's counts, held to the model's.
+fn counts(d: &Directory, model: &Model, seed: u64, step: u64) {
+    let c = d.counts();
+    let have = [c.links, c.projects, c.names, c.resources, c.machines];
+    let want = [model.links.len(), model.projects(), model.names(), model.resources.len(), model.machines.len()];
+    assert_eq!(
+        have,
+        want.map(|n| u64::try_from(n).unwrap()),
+        "links, projects, names, resources, machines: seed {seed}, step {step}"
+    );
+}
+
 /// Runs a seed; the longest listing of addresses and of machines it gave.
 fn run(seed: u64, s: &Size) -> (usize, usize) {
     let mut d = Directory::new(seed);
@@ -276,14 +300,18 @@ fn run(seed: u64, s: &Size) -> (usize, usize) {
             }
         }
         if step % 997 == 0 {
-            let c = d.counts();
-            assert_eq!(c.links, u64::try_from(model.links.len()).unwrap(), "seed {seed}, step {step}");
-            assert_eq!(c.resources, u64::try_from(model.resources.len()).unwrap(), "seed {seed}, step {step}");
-            assert_eq!(c.machines, u64::try_from(model.machines.len()).unwrap(), "seed {seed}, step {step}");
-            let names: BTreeSet<_> = model.resources.iter().map(|r| (&r.0, &r.1)).collect();
-            assert_eq!(c.names, u64::try_from(names.len()).unwrap(), "seed {seed}, step {step}");
+            counts(&d, &model, seed, step);
         }
     }
+    // Every link leaves. A project lives while anything names it, and the
+    // links keep each one named through the run, so a use never given back
+    // shows here.
+    for link in 0..LinkNo::try_from(s.links).unwrap() {
+        model.step(&Op::Down(link));
+        d.step(Input::Down { link }, &mut fx);
+    }
+    assert_eq!((model.links.len(), model.resources.len(), model.machines.len()), (0, 0, 0));
+    counts(&d, &model, seed, s.steps);
     assert!(sent > s.steps / 8, "seed {seed}: the run gave too little to compare");
     longest
 }
