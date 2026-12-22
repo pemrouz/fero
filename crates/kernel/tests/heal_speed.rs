@@ -98,6 +98,19 @@
 //! Read on this box, the list took 19.4, 241.9 and 7,003.6 ns with 0, 100
 //! and 4,096 waiting, and the heap 22.0, 41.9 and 113.8.
 //!
+//! Two forms tried for the copy's ask, and not kept: a `Pull` of 40 bytes
+//! in place of 56, its two times (`settle.ms` and `won`) given at each
+//! call, once in `PullFacts` (72 bytes in place of 56) and once as a
+//! separate `&Opts`. Read three times each in turn against the kept form,
+//! each lost on the settling step, 8.4 to 9.5 and 7.9 to 8.6 times the
+//! list's index against 7.0 to 8.5, and the first on the whole hand-back
+//! too (9.1 to 10.2 against 8.1 to 8.8).
+//!
+//! The front's heap first ordered its asks by two fields, rank and then
+//! order; one u128 that holds both took 1.8 to 2.6 times the plain heap
+//! with 100 waiting against 2.4 to 3.1, and 1.7 to 2.2 with 4,096 against
+//! 2.4 to 2.7, so it is kept.
+//!
 //! A case that gives nothing hands its caller only the tag of a none; the
 //! timed loop reads a change whole and a none not at all, as Node would.
 //! (Copying a whole none after its one-byte write timed a stall of that
