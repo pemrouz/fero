@@ -23,7 +23,8 @@
 //! built at HT5: the picks", 13) the reader's thread, asked for one group's
 //! restore, waits [`PAIR_NS`] at most for the resource's other group's,
 //! which its other thread asks a moment later, so a start reads the
-//! journal once and not once a group.
+//! journal once and not once a group; every other ask is answered
+//! meanwhile.
 //!
 //! Since H6 (SHELL 2.2, "As built at H6") it answers Raft's read-backs
 //! too ([`JournalReader::back`]): a group's entries from a first index to
@@ -63,6 +64,11 @@ pub const BACK_MOST: u64 = 1 << 20;
 /// Two threads of one open ask within a flush of each other; one that never
 /// asks is a group that wrote nothing in a life that began on no journal.
 pub const PAIR_NS: u64 = 50_000_000;
+
+/// How long the reader remembers that a group's restore went without its
+/// resource's other group's, whose own then goes at once: 1 s, far past two
+/// asks of one open, so a reopen long after waits for its pair again.
+const APART_NS: u64 = 1_000_000_000;
 
 /// A segment the reader reads: a retired one by its folder, or one of this
 /// life's, by its name; its first chain number, and its last when a later
@@ -626,22 +632,57 @@ impl Drop for ReaderThread {
 /// bell.
 type Joined = (Receiver<ReadAsk>, Sender<ReadAnswer>, Bell);
 
-/// The groups whose restore is asked and whose resource's other group's is
-/// not, each with that other group; those of `apart`, which the other's
-/// restore has gone before, are not among them.
-fn alone(asks: &[ReadAsk], apart: &BTreeSet<([u8; 16], u16)>) -> Vec<([u8; 16], u16)> {
-    let asked = |resource: [u8; 16], group: u16| {
-        asks.iter().any(|a| matches!(a, ReadAsk::Restore(r, _) if r.resource == resource && r.group == Some(group)))
-    };
-    asks.iter()
-        .filter_map(|a| match a {
-            ReadAsk::Restore(Restore { resource, group: Some(g), .. }, _) => Some((*resource, *g)),
-            _ => None,
-        })
-        .filter(|key| !apart.contains(key))
-        .map(|(resource, g)| (resource, 1 - g.min(1)))
-        .filter(|&(resource, other)| !asked(resource, other))
-        .collect()
+/// An ask not yet answered: whose queue it came on, and, for a restore whose
+/// resource's other group's is not asked, until when it waits.
+#[derive(Debug)]
+struct Waiting {
+    ask: ReadAsk,
+    from: usize,
+    until: u64,
+}
+
+/// The group a restore asks, when it names one: its resource and number.
+fn group_of(ask: &ReadAsk) -> Option<([u8; 16], u16)> {
+    match ask {
+        ReadAsk::Restore(Restore { resource, group: Some(g), .. }, _) => Some((*resource, *g)),
+        _ => None,
+    }
+}
+
+/// Which asks go now and which wait (spec/SHELL.md 2.15, as built at HT5,
+/// pick 13, and its review's fix 1).
+#[derive(Debug, Default)]
+struct Pairs {
+    /// The groups whose resource's other group's restore went without
+    /// theirs, which goes at once when it comes; each until when.
+    apart: BTreeMap<([u8; 16], u16), u64>,
+}
+
+impl Pairs {
+    /// Takes out of `asks` those that go at `now`, in the order asked: every
+    /// one but a group's restore whose resource's other group's is not
+    /// asked, did not go without it, and may still come in time.
+    fn due(&mut self, asks: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
+        self.apart.retain(|_, until| *until > now);
+        let asked: BTreeSet<([u8; 16], u16)> = asks.iter().filter_map(|w| group_of(&w.ask)).collect();
+        // The other group of each restore that comes alone.
+        let lone = |w: &Waiting| {
+            let (resource, g) = group_of(&w.ask).filter(|own| !self.apart.contains_key(own))?;
+            let other = (resource, 1 - g.min(1));
+            (!asked.contains(&other)).then_some(other)
+        };
+        let (wait, due): (Vec<Waiting>, Vec<Waiting>) =
+            std::mem::take(asks).into_iter().partition(|w| w.until > now && lone(w).is_some());
+        let without: Vec<([u8; 16], u16)> = due.iter().filter_map(lone).collect();
+        for w in &due {
+            if let Some(own) = group_of(&w.ask) {
+                self.apart.remove(&own);
+            }
+        }
+        self.apart.extend(without.into_iter().map(|other| (other, now.saturating_add(APART_NS))));
+        *asks = wait;
+        due
+    }
 }
 
 /// The reader's thread: every ask queued when it wakes taken at once, each
@@ -649,15 +690,11 @@ fn alone(asks: &[ReadAsk], apart: &BTreeSet<([u8; 16], u16)>) -> Vec<([u8; 16], 
 /// (spec/SHELL.md 2.15, as built at HT2, pick 6, and at HT4, pick 13), and
 /// each answered in the order asked, on its thread's queue. A group's
 /// restore first waits [`PAIR_NS`] at most for its resource's other
-/// group's (as built at HT5, pick 13).
+/// group's, and holds up no other ask ([`Pairs`]).
 fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool, passed: &AtomicU64) {
     let mut queues = vec![first];
     let mut asks = Vec::new();
-    let mut from = Vec::new();
-    // Until when a restore alone waits for the other group's, once one does;
-    // and the restores that need not, since the other's went without them.
-    let mut until = None;
-    let mut apart = BTreeSet::new();
+    let mut pairs = Pairs::default();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -666,13 +703,11 @@ fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, sto
             queues.push(j);
         }
         let mut gone = 0;
-        for (i, (rx, _, _)) in queues.iter().enumerate() {
+        let now = clock::steady_ns();
+        for (from, (rx, _, _)) in queues.iter().enumerate() {
             loop {
                 match rx.try_recv() {
-                    Ok(ask) => {
-                        asks.push(ask);
-                        from.push(i);
-                    }
+                    Ok(ask) => asks.push(Waiting { ask, from, until: now.saturating_add(PAIR_NS) }),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         gone += 1;
@@ -681,32 +716,19 @@ fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, sto
                 }
             }
         }
-        if asks.is_empty() {
-            if gone == queues.len() {
-                return;
+        let due = pairs.due(&mut asks, now);
+        if due.is_empty() {
+            match asks.iter().map(|w| w.until).min() {
+                Some(end) => thread::park_timeout(Duration::from_nanos(end.saturating_sub(clock::steady_ns()))),
+                None if gone == queues.len() => return,
+                None => thread::park(),
             }
-            thread::park();
             continue;
         }
-        let others = alone(&asks, &apart);
-        if !others.is_empty() {
-            let now = clock::steady_ns();
-            let end = *until.get_or_insert(now.saturating_add(PAIR_NS));
-            if now < end {
-                thread::park_timeout(Duration::from_nanos(end - now));
-                continue;
-            }
-        }
-        until = None;
-        for ask in &asks {
-            if let ReadAsk::Restore(Restore { resource, group: Some(g), .. }, _) = ask {
-                apart.remove(&(*resource, *g));
-            }
-        }
-        apart.extend(others);
-        let answers = answer_all(&mut reader, std::mem::take(&mut asks));
+        let (due, from): (Vec<ReadAsk>, Vec<usize>) = due.into_iter().map(|w| (w.ask, w.from)).unzip();
+        let answers = answer_all(&mut reader, due);
         passed.store(reader.passed(), Ordering::Release);
-        for (answer, i) in answers.into_iter().zip(from.drain(..)) {
+        for (answer, i) in answers.into_iter().zip(from) {
             let (_, tx, bell) = &queues[i];
             if tx.send(answer).is_ok() {
                 bell.ring();
@@ -766,4 +788,67 @@ fn take(bytes: &[u8], from: u64, to: u64, rows: &mut Vec<Row>) -> io::Result<()>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: u64 = 1_000_000_000;
+
+    /// A restore of group `g` of resource `r`, and a read-back, each asked
+    /// at `at`.
+    fn restore(r: u8, g: u16, at: u64) -> Waiting {
+        let restore = Restore { resource: [r; 16], group: Some(g), last: 1 };
+        Waiting { ask: ReadAsk::Restore(restore, 1), from: 0, until: at + PAIR_NS }
+    }
+
+    fn back(at: u64) -> Waiting {
+        let back = Back { group: Group { resource: [9; 16], group: 0 }, voter: 1, first: 1, last: 2 };
+        Waiting { ask: ReadAsk::Back(back, 1), from: 0, until: at + PAIR_NS }
+    }
+
+    /// What goes at `now` of those waiting and `more`: each restore's
+    /// resource and group, and 9 for the read-back.
+    fn go(p: &mut Pairs, waiting: &mut Vec<Waiting>, more: Vec<Waiting>, now: u64) -> Vec<(u8, u16)> {
+        waiting.extend(more);
+        p.due(waiting, now).iter().map(|w| group_of(&w.ask).map_or((9, 0), |(r, g)| (r[0], g))).collect()
+    }
+
+    /// A lone restore waits for its pair and holds up nothing else: a
+    /// read-back and another resource's pair go at once, and each lone one
+    /// has an end of its own.
+    #[test]
+    fn a_lone_restore_waits_and_every_other_ask_goes() {
+        let (mut p, mut w) = (Pairs::default(), Vec::new());
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);
+        let more = vec![back(S), restore(2, 1, S), restore(2, 0, S)];
+        assert_eq!(go(&mut p, &mut w, more, S), [(9, 0), (2, 1), (2, 0)]);
+        // A second lone one, 40 ms later, waits its own 50 ms.
+        let later = S + 40_000_000;
+        assert_eq!(go(&mut p, &mut w, vec![restore(3, 1, later)], later), []);
+        assert_eq!(go(&mut p, &mut w, vec![], S + PAIR_NS), [(1, 0)], "the first one's time is out");
+        assert_eq!(go(&mut p, &mut w, vec![restore(3, 0, S + PAIR_NS)], S + PAIR_NS), [(3, 1), (3, 0)], "one pass");
+        assert!(w.is_empty());
+    }
+
+    /// A restore whose other group's went without it does not wait; long
+    /// after, or once a pair was served, it does.
+    #[test]
+    fn a_restore_left_behind_goes_at_once_and_only_then() {
+        let (mut p, mut w) = (Pairs::default(), Vec::new());
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S + PAIR_NS), [(1, 0)]);
+        let soon = S + 2 * PAIR_NS;
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [(1, 1)], "left behind");
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, soon)], soon), [], "that was its one time");
+        assert_eq!(go(&mut p, &mut w, vec![], soon + PAIR_NS), [(1, 1)]);
+        // A pair served takes the note away.
+        let pair = vec![restore(1, 0, soon + PAIR_NS), restore(1, 1, soon + PAIR_NS)];
+        assert_eq!(go(&mut p, &mut w, pair, soon + PAIR_NS).len(), 2);
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, 3 * S)], 3 * S), []);
+        // And so does a second.
+        assert_eq!(go(&mut p, &mut w, vec![], 3 * S + PAIR_NS), [(1, 0)]);
+        let long = 5 * S;
+        assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, long)], long), []);
+    }
 }
