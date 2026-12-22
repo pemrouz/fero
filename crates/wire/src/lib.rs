@@ -67,7 +67,9 @@
 //!   and each body written, and the `ASK` of kind 6 that carries a group
 //!   record to the home group;
 //! - `snapshot`: a local snapshot's file (SHAPES 6.8, 9), its head
-//!   checked by its own checksum, its rows and L2's five tables in blocks.
+//!   checked by its own checksum, its rows and L2's five tables in blocks;
+//! - `groupseg`: a group segment (SHAPES 6.9), a group's own rows with an
+//!   index by entry that their replay must give.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -97,6 +99,7 @@ pub mod edit;
 pub mod file;
 pub mod flow;
 pub mod frame;
+pub mod groupseg;
 pub mod hand;
 pub mod journal;
 pub mod link;

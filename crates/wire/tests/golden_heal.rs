@@ -23,6 +23,7 @@ use std::fs;
 
 use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
+use wire::groupseg;
 use wire::journal::Row;
 use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::raft::{self, Raft};
@@ -219,6 +220,30 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-stage-3",
     "bad-heal-ask-system-stream",
     "bad-heal-ask-system-trailing",
+    "heal-groupseg",
+    "heal-groupseg-cut",
+    "heal-groupseg-cut-start",
+    "heal-groupseg-install",
+    "heal-groupseg-install-kept",
+    "heal-groupseg-no-entry",
+    "heal-groupseg-overwrite",
+    "heal-groupseg-repair",
+    "bad-heal-groupseg-below",
+    "bad-heal-groupseg-chain",
+    "bad-heal-groupseg-count",
+    "bad-heal-groupseg-crc",
+    "bad-heal-groupseg-cut-below",
+    "bad-heal-groupseg-file-kind",
+    "bad-heal-groupseg-first-entry",
+    "bad-heal-groupseg-group",
+    "bad-heal-groupseg-hole",
+    "bad-heal-groupseg-index",
+    "bad-heal-groupseg-install-first",
+    "bad-heal-groupseg-install-late",
+    "bad-heal-groupseg-no-row",
+    "bad-heal-groupseg-places",
+    "bad-heal-groupseg-row-crc",
+    "bad-heal-groupseg-rows-end",
     "heal-snapshot",
     "heal-snapshot-empty",
     "bad-heal-snapshot-answer-code",
@@ -737,6 +762,34 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
     (line, out)
 }
 
+/// A group segment: its meaning line and its bytes again, the index made
+/// by the writer's own replay.
+fn groupseg_line(x: &groupseg::Segment<'_>) -> (String, Vec<u8>) {
+    let head = 36 + 18;
+    let mut r = Reader::new(x.rows);
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    while !r.is_done() {
+        let at = r;
+        let place = head + x.rows.len() - r.rest().len();
+        let row = r.any_journal_row().unwrap();
+        rows.push((row.chain, row.any_body().unwrap()));
+        lines.push(format!("{{\"place\":{},\"row\":{}}}", num(place), hex(r.since(at))));
+    }
+    let mut out = Vec::new();
+    groupseg::put_segment(&mut out, &x.header, &x.group, x.first, &rows).unwrap();
+    let line = format!(
+        "{{\"form\":\"journal\",\"shape\":\"groupseg\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"first\":{},\"rows\":{},\"index\":{}}}",
+        num(x.header.epoch),
+        hex(&x.header.member),
+        group(&x.group),
+        num(x.first),
+        list(lines),
+        list(x.places().map(num))
+    );
+    (line, out)
+}
+
 /// A file's bytes read as `shape`: its meaning line and its bytes written
 /// again from what the read gave, or the refusal's name. A refused read
 /// must leave the reader where it was.
@@ -748,8 +801,12 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         // own reader moves past it only once it reads.
         "system" => r.system_record().map(|x| system_line(&x)).map_err(|e| format!("{e:?}")),
         // A file's reader takes the whole file's bytes, not a reader.
-        "snapshot" => {
-            let got = snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|e| format!("{e:?}"));
+        "snapshot" | "groupseg" => {
+            let got = if shape == "snapshot" {
+                snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|e| format!("{e:?}"))
+            } else {
+                groupseg::read(bytes).map(|x| groupseg_line(&x)).map_err(|e| format!("{e:?}"))
+            };
             if got.is_ok() {
                 r = Reader::new(&[]);
             }
@@ -796,7 +853,7 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
-        "snapshot" => "journal",
+        "snapshot" | "groupseg" => "journal",
         "raft" | "said" | "link" | "ask-system" => "raft",
         _ => "",
     }
