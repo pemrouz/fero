@@ -16,6 +16,8 @@ import { fero } from '../index.ts'
 import { Main, useMain } from '../main.ts'
 import { scripted, settle, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
+import { useClient } from '../../client/src/index.ts'
+import type { Client } from '../../client/src/client.ts'
 import { mask } from '../../tools/rule-scan.mjs'
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
@@ -642,7 +644,7 @@ test('T8: fero.server with nothing in any layer is config naming project, before
   assert.equal(notError(connectProject(undefined, sources({ argv: ['--fero.project', 'flag'], env: { FERO_PROJECT: 'shop' } }))), 'flag')
 })
 
-test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open a server\'s, and orders\' rung keeps it a client\'s', async () => {
+test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open a server\'s, orders\' rung keeps it a client\'s, and a client\'s hosts reach its client as seeds', async () => {
   sourcesSeam(sources({ env: { FERO_SERVER: 'true', FERO_ORDERS_SERVER: 'false' } }))
   await withMain(3, async (line) => {
     void fero('totals')
@@ -652,11 +654,26 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
     assert.match(String(await outcome(fero('orders'))), /no client runs in this process/)
     assert.deepEqual(line.calls, [])
   })
-  // A client's hosts from a variable are its seeds.
-  sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1' } }))
-  await withMain(3, async () => {
-    assert.match(String(await outcome(fero('orders'))), /no client runs in this process/, 'past the client\'s check of no hosts')
-  })
+  // A client's hosts from a variable, or a flag, are the seeds its client is given.
+  const seen: [string, unknown][] = []
+  const client = { resource: (name: string, seeds: unknown) => { seen.push([name, seeds]); return { name } }, listen: () => {} }
+  useClient(client as unknown as Client)
+  try {
+    sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1', FERO_ORDERS_HOSTS: 'o:1, o:2' } }))
+    await withMain(3, async (line) => {
+      assert.equal(await outcome(fero('orders')), 'waiting', 'orders\' open waits on its client')
+      assert.equal(await outcome(fero('totals')), 'waiting')
+      assert.equal(await outcome(fero('items', { hosts: 'c:1' })), 'waiting')
+      assert.deepEqual(line.calls, [])
+    })
+    sourcesSeam(sources({ argv: ['--fero.hosts=f:1'], env: { FERO_HOSTS: 'a:1' } }))
+    await withMain(3, async () => {
+      assert.equal(await outcome(fero('items', { hosts: 'c:1' })), 'waiting')
+    })
+    assert.deepEqual(seen, [['orders', ['o:1', 'o:2']], ['totals', ['a:1']], ['items', ['c:1']], ['items', ['f:1']]], 'each open\'s seeds: its rung, the global variable, its call, a flag over its call')
+  } finally {
+    useClient(null)
+  }
   sourcesSeam(sources({ env: { FERO_SERVER: 'yes' } }))
   await withMain(3, async (line) => {
     isConfig(await outcome(fero('totals')), /server "yes" from FERO_SERVER/)
