@@ -2,6 +2,7 @@
 //! turn a row red when switched off are named in `tests/quiet_plants.rs`.
 
 use kernel::quiet::{Facts, Fx, State, NEVER};
+use wire::num::ix64;
 use wire::raft_heal::Quiet as Said;
 
 use super::three::{self, World, DEAF, E as TICKS_E};
@@ -18,6 +19,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_voter_never_reached_is_not_heard", a_voter_never_reached_is_not_heard),
     ("a_leader_that_hears_no_majority_stays_awake", a_leader_that_hears_no_majority_stays_awake),
     ("five_voters_go_quiet_only_with_two_heard", five_voters_go_quiet_only_with_two_heard),
+    ("two_voters_go_quiet_only_with_the_other_heard", two_voters_go_quiet_only_with_the_other_heard),
+    ("four_voters_go_quiet_only_with_two_others_heard", four_voters_go_quiet_only_with_two_others_heard),
     ("a_follower_never_goes_quiet_by_its_ticks", a_follower_never_goes_quiet_by_its_ticks),
     ("a_lone_voter_goes_quiet_and_needs_no_look", a_lone_voter_goes_quiet_and_needs_no_look),
     (
@@ -27,6 +30,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_quiet_copys_tick_changes_nothing", a_quiet_copys_tick_changes_nothing),
     ("an_awake_copy_needs_no_look", an_awake_copy_needs_no_look),
     ("a_follower_that_holds_i_goes_quiet", a_follower_that_holds_i_goes_quiet),
+    ("a_follower_whose_leader_is_unheard_looks_at_once", a_follower_whose_leader_is_unheard_looks_at_once),
     ("a_follower_going_quiet_hears_its_leader_once_more", a_follower_going_quiet_hears_its_leader_once_more),
     ("a_follower_below_i_asks_the_leader_to_wake", a_follower_below_i_asks_the_leader_to_wake),
     ("quiet_at_from_another_than_the_leader_is_dropped", quiet_at_from_another_than_the_leader_is_dropped),
@@ -46,6 +50,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ),
     ("silence_of_election_ms_is_not_heard", silence_of_election_ms_is_not_heard),
     ("a_quiet_copy_asked_for_a_vote_wakes", a_quiet_copy_asked_for_a_vote_wakes),
+    (
+        "a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake",
+        a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake,
+    ),
     ("a_quiet_leader_that_hears_no_majority_wakes", a_quiet_leader_that_hears_no_majority_wakes),
     ("a_quiet_leader_with_a_majority_heard_stays_quiet", a_quiet_leader_with_a_majority_heard_stays_quiet),
     ("ping_times_not_one_a_voter_hear_no_voter", ping_times_not_one_a_voter_hear_no_voter),
@@ -56,13 +64,19 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_leader_told_its_own_log_end_stays_quiet", a_leader_told_its_own_log_end_stays_quiet),
     ("a_follower_told_a_log_end_does_nothing", a_follower_told_a_log_end_does_nothing),
     ("a_frame_from_the_leader_wakes_a_quiet_follower", a_frame_from_the_leader_wakes_a_quiet_follower),
+    ("a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet", a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet),
+    ("a_quiet_follower_takes_a_config_change", a_quiet_follower_takes_a_config_change),
+    ("a_quiet_leader_whose_voters_change_counts_again", a_quiet_leader_whose_voters_change_counts_again),
     ("the_state_says_since_when", the_state_says_since_when),
+    ("each_list_not_one_a_voter_is_counted", each_list_not_one_a_voter_is_counted),
     ("three_voters_go_quiet_and_send_nothing", three_voters_go_quiet_and_send_nothing),
     ("a_write_to_a_quiet_group_commits_and_it_goes_quiet", a_write_to_a_quiet_group_commits_and_it_goes_quiet),
     ("a_copy_that_missed_quiet_at_is_not_left_standing", a_copy_that_missed_quiet_at_is_not_left_standing),
     ("a_quiet_leader_cut_off_steps_down_in_time", a_quiet_leader_cut_off_steps_down_in_time),
     ("a_follower_back_behind_a_quiet_leader_catches_up", a_follower_back_behind_a_quiet_leader_catches_up),
     ("a_crashed_quiet_leader_is_replaced", a_crashed_quiet_leader_is_replaced),
+    ("a_cut_link_moves_no_leader_and_leaves_none_stale", a_cut_link_moves_no_leader_and_leaves_none_stale),
+    ("a_write_round_a_loop_of_forwards_is_named", a_write_round_a_loop_of_forwards_is_named),
     ("no_drawn_seed_leaves_the_group_stuck", no_drawn_seed_leaves_the_group_stuck),
     ("no_drawn_seed_leaves_a_leader_deaf", no_drawn_seed_leaves_a_leader_deaf),
     ("no_drawn_seed_stands_against_a_known_leader", no_drawn_seed_stands_against_a_known_leader),
@@ -173,6 +187,38 @@ fn five_voters_go_quiet_only_with_two_heard() -> Result<(), String> {
     same("the QUIETs", fx.sends, want)
 }
 
+/// Two voters: the other must be heard, a majority of one.
+fn two_voters_go_quiet_only_with_the_other_heard() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B]);
+    let f = leads(AT, &[AT]);
+    for t in 0..4 {
+        q.tick(T0 + t * 50, &f, &[None], &mut fx);
+        awake(&q, "two voters, the other never reached")?;
+        q.tick(T0 + t * 50, &f, &[Some(T0 - E)], &mut fx);
+        awake(&q, "two voters, the other silent for election.ms")?;
+    }
+    same("what it gave", &fx, &Fx::new())?;
+    q.tick(T0 + 200, &f, &[Some(T0 + 150)], &mut fx);
+    asleep(&q, "two voters, the other heard")?;
+    same("its next look: the other's ping plus election.ms", q.due(), T0 + 150 + E)?;
+    same("the QUIETs", fx.sends, vec![(B, Said::At(AT))])
+}
+
+/// Four voters: two of the three others must be heard.
+fn four_voters_go_quiet_only_with_two_others_heard() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B, C, D]);
+    let f = leads(AT, &[AT; 3]);
+    for t in 0..3 {
+        q.tick(T0 + t * 50, &f, &[Some(T0), None, Some(T0 - E)], &mut fx);
+        awake(&q, "one of three other voters heard")?;
+    }
+    q.tick(T0 + 150, &f, &[Some(T0), None, Some(T0 + 100)], &mut fx);
+    asleep(&q, "two of three other voters heard")?;
+    same("its next look: when the older of the two goes silent", q.due(), T0 + E)?;
+    q.look(T0 + E, &[Some(T0), None, Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet leader of four voters down to one other heard")
+}
+
 fn a_follower_never_goes_quiet_by_its_ticks() -> Result<(), String> {
     let (mut q, mut fx) = copy(ME, &[B, C]);
     let f = Facts { matches: &BOTH, ..follows(B, AT) };
@@ -235,6 +281,20 @@ fn a_follower_that_holds_i_goes_quiet() -> Result<(), String> {
     same("the state", q.state(), State::Quiet { since: T0, at: AT, leader: B })?;
     same("its next look: its leader's ping plus election.ms", q.due(), T0 - 30 + E)?;
     same("its QUIETs", fx.sends, vec![])
+}
+
+/// A follower that holds i goes quiet even when its leader's ping is old,
+/// as the model's hold reads no ping; but its look is due at once, and
+/// that look wakes it and asks the leader to wake (`quiet-groups.6`).
+fn a_follower_whose_leader_is_unheard_looks_at_once() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.take(T0, &said(B, TERM, Said::At(AT)), &follows(B, AT), &[Some(T0 - 2 * E), Some(T0)], &mut fx);
+    asleep(&q, "a follower that holds i, its leader unheard")?;
+    same("its next look: at once", q.due(), T0)?;
+    fx.clear();
+    q.look(T0, &[Some(T0 - 2 * E), Some(T0)], &mut fx);
+    awake(&q, "the look of a follower whose leader is unheard")?;
+    same("its QUIETs", fx.sends, vec![(B, Said::Wake)])
 }
 
 fn a_follower_going_quiet_hears_its_leader_once_more() -> Result<(), String> {
@@ -368,6 +428,22 @@ fn a_quiet_copy_asked_for_a_vote_wakes() -> Result<(), String> {
     same("its made-up answers", fx.answers, vec![B, C])
 }
 
+/// A quiet follower asked for a vote also asks its leader to wake, so a
+/// leader cut off from the copy that stands, and from it alone, wakes and
+/// heartbeats the others; a quiet leader asked sends no wake.
+fn a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    awake(&q, "a quiet follower asked for a vote")?;
+    same("its QUIETs", fx.sends, vec![(B, Said::Wake)])?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    same("a quiet leader's QUIETs", fx.sends, vec![])?;
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    same("what an awake copy asked gave", &fx, &Fx::new())
+}
+
 // A deaf leader (fix 3, `raft-prevote-checkquorum.7`).
 
 fn a_quiet_leader_that_hears_no_majority_wakes() -> Result<(), String> {
@@ -475,10 +551,60 @@ fn a_follower_told_a_log_end_does_nothing() -> Result<(), String> {
 
 fn a_frame_from_the_leader_wakes_a_quiet_follower() -> Result<(), String> {
     let (mut q, mut fx) = quiet_follower()?;
-    q.led(T0 + 10, &pinged(T0 + 10), &mut fx);
+    q.led(T0 + 10, TERM, &follows(B, AT), &pinged(T0 + 10), &mut fx);
     awake(&q, "a quiet follower sent an append")?;
     hold(fx.woke, "the frame did not say woke")?;
     same("a follower's made-up answers", fx.answers, vec![])
+}
+
+/// A frame from a leader of an older term leaves a quiet copy quiet: Raft
+/// answers it with the newer term, which steps that leader down, as the
+/// model's `Rebuff` does; a frame of a newer term wakes it, so its Raft
+/// takes the term and follows.
+fn a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.led(T0 + 10, TERM - 1, &follows(B, AT), &pinged(T0 + 10), &mut fx);
+    asleep(&q, "a quiet follower sent a heartbeat from a leader of an older term")?;
+    same("what it gave", &fx, &Fx::new())?;
+    q.led(T0 + 20, TERM + 1, &follows(B, AT), &pinged(T0 + 20), &mut fx);
+    awake(&q, "a quiet follower sent an append from a leader of a newer term")?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.led(T0 + 10, TERM - 1, &leads(AT, &BOTH), &pinged(T0 + 10), &mut fx);
+    asleep(&q, "a quiet leader sent a heartbeat from a leader of an older term")?;
+    same("what the quiet leader gave", &fx, &Fx::new())
+}
+
+// A config change applied while quiet.
+
+/// A follower may apply a config change while quiet, since its apply can
+/// lag the commit its leader's last heartbeat carried: it stays quiet, and
+/// looks at once.
+fn a_quiet_follower_takes_a_config_change() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.voters(&[B, C, D]);
+    asleep(&q, "a quiet follower that applied a config change")?;
+    hold(q.due() <= T0 + 10, &format!("its next look is not at once: {}", q.due()))?;
+    q.look(T0 + 10, &[Some(T0), Some(T0), None], &mut fx);
+    asleep(&q, "its look, its leader heard")?;
+    same("its next look then", q.due(), T0 + E)?;
+    same("what the look gave", &fx, &Fx::new())
+}
+
+/// A quiet leader whose voters change works out its majority again: two of
+/// four others now, where one of two was enough.
+fn a_quiet_leader_whose_voters_change_counts_again() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.voters(&[B, C, D, F]);
+    asleep(&q, "a quiet leader whose voters changed")?;
+    hold(q.due() <= T0 + 10, &format!("its next look is not at once: {}", q.due()))?;
+    q.look(T0 + 10, &[Some(T0), None, Some(T0), None], &mut fx);
+    asleep(&q, "two of four others heard")?;
+    same("its made-up answers: the voters heard, none heard before", &fx.answers, &vec![B, D])?;
+    fx.clear();
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.voters(&[B, C, D, F]);
+    q.look(T0 + 10, &[Some(T0), None, None, None], &mut fx);
+    awake(&q, "one of four others heard")
 }
 
 // Health.
@@ -492,12 +618,58 @@ fn the_state_says_since_when() -> Result<(), String> {
     same("woken", q.state(), State::Awake { since: T0 + 70 })
 }
 
+/// Each input that reads a list of ping times, or a leader's list of
+/// matches, not one a voter is counted once for health; an input that
+/// reads none, or lists that fit, is not.
+fn each_list_not_one_a_voter_is_counted() -> Result<(), String> {
+    // A leader reads its lists at its second idle tick, once a tick.
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    let f = leads(AT, &BOTH);
+    q.tick(T0, &f, &[Some(T0)], &mut fx);
+    same("a first idle tick, which reads no list", q.bad_lists(), 0)?;
+    q.tick(T0 + 50, &f, &[Some(T0 + 50)], &mut fx);
+    same("one short list of pings", q.bad_lists(), 1)?;
+    q.tick(T0 + 100, &leads(AT, &[AT]), &pinged(T0 + 100), &mut fx);
+    same("then one short list of matches", q.bad_lists(), 2)?;
+    awake(&q, "a leader given lists not one a voter")?;
+    q.tick(T0 + 150, &f, &pinged(T0 + 150), &mut fx);
+    asleep(&q, "the leader given good lists")?;
+    same("good lists", q.bad_lists(), 2)?;
+    // A quiet leader woken, or looking, reads its pings once.
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.write(T0 + 10, &[Some(T0); 3], &mut fx);
+    awake(&q, "a quiet leader woken by a write")?;
+    same("a quiet leader woken with a long list", q.bad_lists(), 1)?;
+    same("its answers", fx.answers.len(), 0)?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.look(T0 + 10, &[], &mut fx);
+    awake(&q, "a quiet leader looking with no ping times")?;
+    same("a quiet leader's look with no ping times", q.bad_lists(), 1)?;
+    // A follower reads its leader's ping time at "quiet at" and a look.
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.take(T0, &said(B, TERM, Said::At(AT)), &follows(B, AT), &[Some(T0)], &mut fx);
+    same("a follower's \"quiet at\" with a short list", q.bad_lists(), 1)?;
+    same("its look", q.due(), T0)?;
+    let (mut q, mut fx) = quiet_follower()?;
+    q.look(T0 + 100, &[Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet follower given one ping time for two voters")?;
+    same("a follower's look with a short list", q.bad_lists(), 1)?;
+    // A follower woken reads no list.
+    let (mut q, mut fx) = quiet_follower()?;
+    q.asked(T0 + 10, &[], &mut fx);
+    awake(&q, "a quiet follower asked for a vote")?;
+    same("a follower woken, which reads no list", q.bad_lists(), 0)
+}
+
 // One group of three voters (`three.rs`).
 
 /// Ticks `w` until its group has settled, at most `three::CALM` ticks.
 fn settle(w: &mut World, what: &str) -> Result<(), String> {
     for _ in 0..three::CALM {
         w.tick();
+        if let Some(l) = w.looped.first() {
+            return Err(format!("{what}: {l}"));
+        }
         if w.done() {
             return Ok(());
         }
@@ -601,6 +773,46 @@ fn a_crashed_quiet_leader_is_replaced() -> Result<(), String> {
         settle(&mut w, &format!("seed {seed}: the old leader back"))?;
     }
     Ok(())
+}
+
+/// One link cut between a settled group's quiet leader and a follower,
+/// for `40E` ticks: the follower cut off stands again and again, and each
+/// time the other follower, asked, wakes and asks the leader to wake, so
+/// the leader heartbeats it and it refuses (it is in the leader's lease).
+/// So the leader never moves and no old leader is left leading, as with
+/// Raft awake; then the link comes back and the group settles.
+fn a_cut_link_moves_no_leader_and_leaves_none_stale() -> Result<(), String> {
+    for seed in 1..=100 {
+        let mut w = World::new(seed);
+        settle(&mut w, "three voters from the start")?;
+        let l = w.leader().ok_or("no leader")?;
+        let f = three::others(l)[ix64(w.below(2))];
+        w.cut(l, f);
+        for _ in 0..40 * TICKS_E {
+            w.tick();
+            let leaders: Vec<usize> = (0..3).filter(|&i| w.m[i].role == three::Role::Leader).collect();
+            hold(
+                leaders == [l],
+                &format!("seed {seed}: link {l}-{f} cut, the leaders are {leaders:?}: {}", w.brief()),
+            )?;
+        }
+        w.restore(l, f);
+        settle(&mut w, &format!("seed {seed}: the link back"))?;
+    }
+    Ok(())
+}
+
+/// The world's own guard: two followers that name each other as leader
+/// would forward a write between them for ever; past `FORWARDS` hops it is
+/// dropped and named, so a drawn run fails on it, not the process.
+fn a_write_round_a_loop_of_forwards_is_named() -> Result<(), String> {
+    let mut w = World::new(1);
+    for (i, lead) in [(1, 2), (2, 1)] {
+        w.m[i].role = three::Role::Follower;
+        w.m[i].lead = Some(lead);
+    }
+    w.write(1);
+    same("the writes named as looped", w.looped.len(), 1)
 }
 
 /// The seeds and rounds the drawn rows run.

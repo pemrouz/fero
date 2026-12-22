@@ -163,7 +163,7 @@ fn warm_copies_take_no_room_as_they_go() {
             f.asked(t + E + 10, &[Some(t), Some(t)], fx);
             f.take(t + E + 20, &said(B, TERM, Said::At(AT + 1)), &follow, &[Some(t), Some(t)], fx);
             f.take(t + E + 30, &said(B, TERM, Said::At(AT)), &follow, &[Some(t), Some(t)], fx);
-            f.led(t + E + 40, &[Some(t), Some(t)], fx);
+            f.led(t + E + 40, TERM, &follow, &[Some(t), Some(t)], fx);
             f.take(t + E + 50, &said(B, TERM, Said::At(AT)), &follow, &[Some(t), Some(t)], fx);
             f.sends(t + E + 60, &[Some(t), Some(t)], fx);
         }

@@ -16,9 +16,24 @@
 //! What Node does, here as `World`'s methods: it skips a quiet copy's Raft
 //! tick and calls `look` once its `due` has passed; it calls `write` before
 //! a write, `asked` before a vote, `led` before a leader's frame, `sends`
-//! when a quiet copy's Raft hands out a message, `back` when a link comes
-//! back; it steps the made-up heartbeat into a follower's Raft and drops
-//! its answer, and steps each made-up heartbeat answer into a leader's.
+//! when a quiet copy's Raft hands out a message (but its answer to an older
+//! leader's frame), `back` when a link comes back; it steps the made-up
+//! heartbeat into a follower's Raft and drops its answer, and steps each
+//! made-up heartbeat answer into a leader's.
+//!
+//! In a run's faults a follower may also store an append and crash before
+//! it answers (`lossy`), so its leader's view of it stays behind and it is
+//! sent entries when it is back, while the group may be quiet: fix 5's
+//! case. Fixes 2 and 4 are not caught here, and no small change makes
+//! them so. A leader heartbeats at every tick and goes quiet only at its
+//! tick, after that tick's heartbeat on the same link, taken in order: so a
+//! follower that takes "quiet at" has just heard its leader and its count
+//! is 0 with or without fix 4, and a leader woken that goes quiet after one
+//! heartbeat (fix 2 off) leaves every follower just heard too. Letting a
+//! leader go quiet with no heartbeat first (a look before its tick, one
+//! leader tick in eight) turned fix 2 off red on 9 seeds of 20,000, none
+//! among a row's 300, and fix 4 off on none; that is not how Node runs, so
+//! it is not kept, and their unit rows catch them.
 
 use alloc::collections::VecDeque;
 
@@ -111,7 +126,17 @@ pub struct World {
     pub stood: Vec<String>,
     /// Each tick two copies led one term (OneLeader).
     pub two: Vec<String>,
+    /// Each write forwarded round a loop of copies that name each other as
+    /// leader, past `FORWARDS` hops, and dropped.
+    pub looped: Vec<String>,
+    /// In a run's faults: a follower may store an append and crash before
+    /// it answers, one append in four.
+    pub lossy: bool,
 }
+
+/// The most hops a write is forwarded: from a follower to the leader it
+/// knows, and once more if that copy no longer leads.
+pub const FORWARDS: u32 = 2;
 
 impl World {
     /// Machine 0 leads at term 1, every copy holds the one entry, awake,
@@ -131,6 +156,8 @@ impl World {
             stands: 0,
             stood: Vec::new(),
             two: Vec::new(),
+            looped: Vec::new(),
+            lossy: false,
         };
         for (i, &peer) in PEERS.iter().enumerate() {
             let timeout = w.timeout();
@@ -279,17 +306,23 @@ impl World {
         c.active = [false; 3];
     }
 
-    /// A leader's frame reaches `f`: Node wakes a quiet copy before Raft
-    /// steps it. False if `f`'s term is higher: `l` steps down.
+    /// A leader's frame reaches `f`: Node tells `f`'s quiet state before
+    /// Raft steps it, which wakes a quiet copy if the frame's term is its
+    /// own or above. False if `f`'s term is higher: Raft answers with it,
+    /// and `l` steps down. That answer goes, but a quiet copy's answer to
+    /// an older leader does not wake it (the model's `Rebuff`), so Node
+    /// does not call `sends` for it.
     fn frame_from_leader(&mut self, l: usize, f: usize) -> bool {
+        let matches = self.matches(f);
+        let facts = self.facts(f, &matches);
         let pings = self.pings(f);
-        let now = self.now;
+        let (now, term) = (self.now, self.m[l].term);
         let c = &mut self.m[f];
-        c.q.led(now, &pings, &mut c.fx);
+        c.q.led(now, term, &facts, &pings, &mut c.fx);
         self.after(f);
         if self.m[f].term > self.m[l].term {
             let term = self.m[f].term;
-            self.raft_sends(f);
+            self.sent += 1;
             self.step_down(l, term);
             return false;
         }
@@ -314,11 +347,29 @@ impl World {
         let c = &mut self.m[f];
         c.log = log;
         c.commit = c.commit.max(commit).min(len64(&c.log));
+        // A drawn fault: the follower stores the append and crashes before
+        // it answers, so the leader's view of it stays behind.
+        if self.lossy && self.below(4) == 0 {
+            self.crash(f);
+            return;
+        }
         self.raft_sends(f);
         let len = len64(&self.m[l].log);
         self.m[l].matches[f] = len;
         self.m[l].active[f] = true;
         self.advance(l);
+    }
+
+    /// After a link back or a restart: each leader that reaches a voter
+    /// starts its count of how long it led cut off again, as the model's
+    /// does at any step that leaves it a voter in reach, though a crash may
+    /// cut it off again before the tick ends.
+    fn in_reach(&mut self) {
+        for l in 0..3 {
+            if self.m[l].up && self.m[l].role == Role::Leader && others(l).iter().any(|&v| self.reach(l, v)) {
+                self.deaf[l] = 0;
+            }
+        }
     }
 
     fn send_heartbeat(&mut self, l: usize, f: usize) {
@@ -451,6 +502,15 @@ impl World {
 
     /// Hands on machine `i`'s writes: Node wakes a quiet copy first.
     fn writes(&mut self, i: usize) {
+        self.forward(i, 0);
+    }
+
+    /// Hands on machine `i`'s writes, which came `hops` forwards: a copy
+    /// that leads appends them, and one that follows forwards them to the
+    /// leader it knows. A write forwarded past `FORWARDS` hops went round
+    /// copies that name each other as leader: it is dropped and named in
+    /// `looped`, so a run fails on it and the process goes on.
+    fn forward(&mut self, i: usize, hops: u32) {
         while self.m[i].up && self.m[i].pend > 0 {
             let pings = self.pings(i);
             let now = self.now;
@@ -467,9 +527,14 @@ impl World {
                 }
             } else if let Some(l) = self.m[i].lead.filter(|&l| l != i && self.reach(i, l)) {
                 self.m[i].pend -= 1;
+                if hops >= FORWARDS {
+                    self.looped
+                        .push(format!("tick {}: a write forwarded past {FORWARDS} hops at machine {i}", self.ticks));
+                    continue;
+                }
                 self.sent += 1;
                 self.m[l].pend += 1;
-                self.writes(l);
+                self.forward(l, hops + 1);
             } else {
                 break;
             }
@@ -561,6 +626,7 @@ impl World {
         self.link[a][b] = true;
         self.link[b][a] = true;
         self.calm = 0;
+        self.in_reach();
         self.back(a, b);
     }
 
@@ -598,6 +664,7 @@ impl World {
         }
         self.m[i].up = true;
         self.calm = 0;
+        self.in_reach();
         for o in others(i) {
             self.back(i, o);
         }
@@ -697,8 +764,11 @@ impl World {
 }
 
 /// Ticks a group with nothing going on may take to settle after its last
-/// fault: the model's `CalmCap`, read for this world's `E` (the most seen
-/// on 5,000 drawn seeds of four rounds is 14).
+/// fault: `5E`, 20 ticks. It is not the model's `CalmCap`, which is 9 ticks
+/// at the model's `E` of 2, so `4.5E`, 18 at this world's `E`. This world
+/// is a stand-in, not the model, so its bound is read from its own runs:
+/// the most seen is 14 ticks, on 20,000 drawn seeds of four rounds, and 20,
+/// a whole number of `E`, leaves 6 ticks of room above it.
 pub const CALM: u64 = 5 * E;
 /// The ticks a cut-off leader may lead: `3E - 1`.
 pub const DEAF: u64 = 3 * E - 1;
@@ -709,12 +779,14 @@ pub const DEAF: u64 = 3 * E - 1;
 pub fn run(seed: u64, rounds: u64) -> Result<World, String> {
     let mut w = World::new(seed);
     for round in 0..rounds {
+        w.lossy = true;
         for _ in 0..6 * E {
             if w.below(3) == 0 {
                 w.fault();
             }
             w.tick();
         }
+        w.lossy = false;
         w.heal();
         let mut settled = None;
         for t in 0..CALM {
@@ -739,6 +811,9 @@ pub fn run(seed: u64, rounds: u64) -> Result<World, String> {
         }
         if !w.agree() {
             return Err(format!("seed {seed} round {round}: committed entries differ: {}", w.brief()));
+        }
+        if let Some(l) = w.looped.first() {
+            return Err(format!("seed {seed} round {round}: {l}"));
         }
     }
     Ok(w)
