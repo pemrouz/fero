@@ -78,6 +78,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("disk-incarnation.1", "an_unsure_copy_neither_votes_nor_stands"),
     ("disk-incarnation.1", "a_bad_batch_read_back_is_marked_and_asked_at_once"),
     ("disk-incarnation.1", "an_unsure_copy_stays_unsure_on_an_older_terms_commit"),
+    ("disk-incarnation.1", "an_unsure_copy_stays_unsure_while_its_commit_is_not_past_its_cut"),
+    ("disk-incarnation.1", "an_unsure_copy_clears_when_a_leader_replaces_its_log_at_or_below_its_cut"),
     ("disk-incarnation.1", "a_leaders_append_that_replaces_a_marked_entry_drops_its_mark"),
     ("disk-incarnation.1", "an_installed_snapshot_drops_the_marks_it_covers"),
     ("disk-incarnation.1", "no_drawn_run_lets_a_marked_copy_vote_or_stand"),

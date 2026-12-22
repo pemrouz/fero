@@ -15,9 +15,11 @@
 //! item 4, `.4`). An answer (`REPAIRED`) is kept only if its term is the
 //! mark's and its batch's checksum passes, once (`.5`, item 2), as a repair
 //! row of its own (item 5), and the mark clears only once that row is
-//! flushed (`.6`). The unsure mark clears once the copy's commit lands on an
-//! entry of its leader's term. A leader's append or snapshot that replaces
-//! an entry takes its mark with it (item 6).
+//! flushed (`.6`). The unsure mark clears once the copy holds, flushed, its
+//! leader's log past the index boot cut at, its commit there on an entry of
+//! the leader's term, or once a leader's append or snapshot replaced its log
+//! at or below that index. A leader's append or snapshot that replaces an
+//! entry takes its mark with it (item 6).
 //!
 //! It is pure state: each input is a method, time comes in as a number
 //! (Node's steady clock, in milliseconds), and what it gives goes out in
@@ -69,6 +71,8 @@ pub struct Facts<'a> {
     pub commit: u64,
     /// The term of its own entry at the commit index.
     pub commit_term: u64,
+    /// The last index its flushes cover.
+    pub flushed: u64,
     /// On a leader, each other voter's match, in the order of the voters
     /// [`Repair::copies`] was given. Read only to pick the voter a leader
     /// hands over to.
@@ -113,6 +117,15 @@ impl Fx {
         use crate::tally::cap;
         cap(&self.asks) + cap(&self.answers)
     }
+}
+
+/// Boot found the copy unsure (HEAL 2.12 item 1): a bad row at the
+/// journal's end cut at this boot, or the `unsure` file there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsure {
+    /// The copy's last index after the cut: the batch the cut row may have
+    /// held is the one past it.
+    pub end: u64,
 }
 
 /// What became of a `REPAIRED` taken.
@@ -192,9 +205,12 @@ pub struct Repair {
     due: u64,
     /// The bad batches, the index rising.
     bad: Vec<Bad>,
-    /// Boot cut a bad row at the journal's end, and no leader's append has
-    /// since given the copy an entry of its term at the commit.
+    /// Boot cut a bad row at the journal's end, and no leader's append or
+    /// snapshot has since given the copy its log past `end`, or replaced it
+    /// at or below `end`.
     unsure: bool,
+    /// The copy's last index after boot's cut, while unsure.
+    end: u64,
     /// The other copies, voters then learners, each in the config's order.
     copies: Vec<Copy>,
     /// When a leader holding a mark next hands over; [`NEVER`].
@@ -220,6 +236,7 @@ impl Repair {
             due: NEVER,
             bad: Vec::new(),
             unsure: false,
+            end: 0,
             copies: Vec::new(),
             down: NEVER,
             tried: 0,
@@ -297,15 +314,18 @@ impl Repair {
     /// Boot's findings, at the copy's open: the bad batches it read below
     /// the tail (`found`), the marks the `bad` file names whose entry its
     /// log still holds with no repair row in its place (`filed`, the index
-    /// rising), and whether the copy is unsure, which boot has flushed. Each
-    /// mark is asked at once; the `bad` file is written again only when the
-    /// marks held are not the file's.
-    pub fn boot(&mut self, now: u64, found: &[Mark], filed: &[Mark], unsure: bool, fx: &mut Fx) {
+    /// rising), and whether the copy is unsure, which boot has flushed, with
+    /// its last index after the cut. Each mark is asked at once; the `bad`
+    /// file is written again only when the marks held are not the file's.
+    pub fn boot(&mut self, now: u64, found: &[Mark], filed: &[Mark], unsure: Option<Unsure>, fx: &mut Fx) {
         rule!("disk-incarnation.1", {
             for &m in found.iter().chain(filed) {
                 self.hold(m, now);
             }
-            self.unsure |= unsure;
+            if let Some(u) = unsure {
+                self.unsure = true;
+                self.end = u.end;
+            }
         });
         self.reheld();
         if !self.marks().eq(filed.iter().copied()) {
@@ -385,14 +405,17 @@ impl Repair {
     }
 
     /// A leader's append is flushed, with what the copy's Raft holds after
-    /// it: an unsure copy clears once its commit lands on an entry of its
-    /// leader's term.
+    /// it: an unsure copy clears once its commit is past `end`, at or below
+    /// its flushed last index, on an entry of its leader's term. Past `end`
+    /// the append's check made the copy's log that leader's, which holds
+    /// every committed entry, the one boot cut among them if it was.
     pub fn appended(&mut self, f: &Facts<'_>, fx: &mut Fx) {
         if !self.unsure {
             return;
         }
-        let whole = f.lead != 0 && f.lead != self.me && f.commit > 0 && f.commit_term == f.term;
-        if rule!("disk-incarnation.1", whole, off = true) {
+        let led = f.lead != 0 && f.lead != self.me;
+        let past = self.end < f.commit && f.commit <= f.flushed && f.commit_term == f.term;
+        if rule!("disk-incarnation.1", led && past, off = true) {
             self.unsure = false;
             self.reheld();
             self.changed(fx);
@@ -400,20 +423,26 @@ impl Repair {
     }
 
     /// A leader's append replaced the log from index `from` on, its rows
-    /// flushed: the marks at or past it go, with their asks.
+    /// flushed: the marks at or past it go, with their asks, and an unsure
+    /// copy clears when `from` is at or below `end`.
     #[inline]
     pub fn cut(&mut self, from: u64, fx: &mut Fx) {
-        if !self.bad.is_empty() {
+        if self.held {
             self.replaced(from, fx);
         }
     }
 
-    /// The marks at or past `from` go.
+    /// The marks at or past `from` go, and the unsure mark when `from` is at
+    /// or below `end`: a leader's log that differs from the copy's there
+    /// differs at the batch boot cut too, which was then never committed.
     fn replaced(&mut self, from: u64, fx: &mut Fx) {
         rule!("disk-incarnation.1", {
             let keep = self.bad.partition_point(|b| b.mark.index < from);
-            if keep < self.bad.len() {
-                self.bad.truncate(keep);
+            let marks = keep < self.bad.len();
+            self.bad.truncate(keep);
+            let sure = self.unsure && from <= self.end;
+            self.unsure &= !sure;
+            if marks || sure {
                 self.reheld();
                 self.changed(fx);
                 self.redue();
@@ -422,9 +451,10 @@ impl Repair {
     }
 
     /// A leader's snapshot at `index` is installed: the marks at or below
-    /// it go, and every mark when the log after it is not `kept`.
+    /// it go, and every mark when the log after it is not `kept`; an unsure
+    /// copy clears when `index` is past `end` or the log is not kept.
     pub fn installed(&mut self, index: u64, kept: bool, fx: &mut Fx) {
-        if self.bad.is_empty() {
+        if !self.held {
             return;
         }
         rule!("disk-incarnation.1", {
@@ -434,7 +464,9 @@ impl Repair {
             } else {
                 self.bad.clear();
             }
-            if self.bad.len() != before {
+            let sure = self.unsure && (index > self.end || !kept);
+            self.unsure &= !sure;
+            if self.bad.len() != before || sure {
                 self.reheld();
                 self.changed(fx);
                 self.redue();

@@ -82,7 +82,7 @@ const T0: u64 = 7_000_000;
 const MARK: Mark = Mark { index: 5, term: 2 };
 
 /// What a follower's Raft says, its commit on its leader's term.
-const FOLLOWS: Facts<'static> = Facts { term: 3, lead: 22, commit: 10, commit_term: 3, matches: &[] };
+const FOLLOWS: Facts<'static> = Facts { term: 3, lead: 22, commit: 10, commit_term: 3, flushed: 10, matches: &[] };
 
 /// A block the size of a `Repair`, for the floor.
 type Block = [u64; size_of::<Repair>() / 8];

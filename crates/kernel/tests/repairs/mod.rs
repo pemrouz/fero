@@ -15,7 +15,7 @@
 pub mod rows;
 pub mod world;
 
-use kernel::repair::{Facts, Fx, Opts, Repair};
+use kernel::repair::{Facts, Fx, Opts, Repair, Unsure};
 use wire::marks::Mark;
 use wire::raft_heal::{self, Head, Message, Verb};
 use wire::tape::Group;
@@ -92,15 +92,27 @@ pub fn answer(from: u64, index: u64, term: u64, batch: &[u8]) -> Vec<u8> {
 }
 
 /// What a follower's Raft says: it follows `lead` at `TERM`, its commit at
-/// 10 of `commit_term`.
+/// 10 of `commit_term`, its flushes covering 10.
 pub fn follows(lead: u64, commit_term: u64) -> Facts<'static> {
-    Facts { term: TERM, lead, commit: 10, commit_term, matches: &[] }
+    Facts { term: TERM, lead, commit: 10, commit_term, flushed: 10, matches: &[] }
+}
+
+/// What a follower's Raft says after an append: it follows `B` at `TERM`,
+/// its commit at `commit` on an entry of `TERM`, its flushes covering
+/// `flushed`.
+pub fn caught(commit: u64, flushed: u64) -> Facts<'static> {
+    Facts { term: TERM, lead: B, commit, commit_term: TERM, flushed, matches: &[] }
+}
+
+/// Boot found the copy unsure, its log's last index `end` after the cut.
+pub const fn unsure(end: u64) -> Option<Unsure> {
+    Some(Unsure { end })
 }
 
 /// What this copy's Raft says as the leader, each other voter's match in
 /// `matches` (`B`, then `C`).
 pub fn leads(matches: &[u64]) -> Facts<'_> {
-    Facts { term: TERM, lead: ME, commit: 10, commit_term: TERM, matches }
+    Facts { term: TERM, lead: ME, commit: 10, commit_term: TERM, flushed: 10, matches }
 }
 
 /// `Err` naming `what` unless `ok`.

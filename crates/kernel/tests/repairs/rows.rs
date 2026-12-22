@@ -44,11 +44,20 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_answer_with_no_mark_waiting_is_late", an_answer_with_no_mark_waiting_is_late),
     ("a_late_answer_of_an_old_history_is_not_kept", a_late_answer_of_an_old_history_is_not_kept),
     ("a_flush_after_the_entry_was_replaced_changes_nothing", a_flush_after_the_entry_was_replaced_changes_nothing),
+    ("an_unsure_copy_clears_once_its_commit_passes_its_cut", an_unsure_copy_clears_once_its_commit_passes_its_cut),
     (
-        "an_unsure_copy_clears_when_its_commit_lands_on_its_leaders_term",
-        an_unsure_copy_clears_when_its_commit_lands_on_its_leaders_term,
+        "an_unsure_copy_stays_unsure_while_its_commit_is_not_past_its_cut",
+        an_unsure_copy_stays_unsure_while_its_commit_is_not_past_its_cut,
     ),
     ("an_unsure_copy_stays_unsure_on_an_older_terms_commit", an_unsure_copy_stays_unsure_on_an_older_terms_commit),
+    (
+        "an_unsure_copy_clears_when_a_leader_replaces_its_log_at_or_below_its_cut",
+        an_unsure_copy_clears_when_a_leader_replaces_its_log_at_or_below_its_cut,
+    ),
+    (
+        "an_unsure_copy_clears_when_a_snapshot_passes_its_cut_or_drops_its_log",
+        an_unsure_copy_clears_when_a_snapshot_passes_its_cut_or_drops_its_log,
+    ),
     ("an_unsure_copy_with_a_bad_batch_waits_for_both", an_unsure_copy_with_a_bad_batch_waits_for_both),
     (
         "a_leader_that_marks_a_batch_hands_over_to_the_highest_match",
@@ -71,7 +80,7 @@ pub const ROWS: &[(&str, Row)] = &[
 
 /// A copy booted at `T0` with what boot found, its marks' write flushed,
 /// and its effects emptied.
-fn booted(found: &[Mark], filed: &[Mark], unsure: bool) -> (Repair, Fx) {
+fn booted(found: &[Mark], filed: &[Mark], unsure: Option<Unsure>) -> (Repair, Fx) {
     let (mut r, mut fx) = copy();
     r.boot(T0, found, filed, unsure, &mut fx);
     if fx.write {
@@ -108,7 +117,7 @@ fn a_copy_with_no_mark_votes_and_stands() -> Result<(), String> {
 
 fn boot_marks_each_bad_batch_and_asks_every_other_copy() -> Result<(), String> {
     let (mut r, mut fx) = copy();
-    r.boot(T0, &[mark(5, 2), mark(9, 3)], &[], false, &mut fx);
+    r.boot(T0, &[mark(5, 2), mark(9, 3)], &[], None, &mut fx);
     held(&r, "a copy holding two marks")?;
     same("marks", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     same("asks", asks(&fx), vec![(B, 5, 2), (C, 5, 2), (D, 5, 2), (B, 9, 3), (C, 9, 3), (D, 9, 3)])?;
@@ -119,7 +128,7 @@ fn boot_marks_each_bad_batch_and_asks_every_other_copy() -> Result<(), String> {
 
 fn boot_takes_the_filed_marks() -> Result<(), String> {
     let (mut r, mut fx) = copy();
-    r.boot(T0, &[mark(9, 3)], &[mark(5, 2)], false, &mut fx);
+    r.boot(T0, &[mark(9, 3)], &[mark(5, 2)], None, &mut fx);
     held(&r, "a copy with a filed mark")?;
     same("marks", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     same("asks", asks(&fx).len(), 6)?;
@@ -128,7 +137,7 @@ fn boot_takes_the_filed_marks() -> Result<(), String> {
 
 fn boot_writes_nothing_when_the_file_holds_the_marks() -> Result<(), String> {
     let (mut r, mut fx) = copy();
-    r.boot(T0, &[mark(5, 2)], &[mark(5, 2)], false, &mut fx);
+    r.boot(T0, &[mark(5, 2)], &[mark(5, 2)], None, &mut fx);
     held(&r, "a copy with a filed mark")?;
     same("marks", marks(&r), vec![mark(5, 2)])?;
     same("asks", asks(&fx), vec![(B, 5, 2), (C, 5, 2), (D, 5, 2)])?;
@@ -137,7 +146,7 @@ fn boot_writes_nothing_when_the_file_holds_the_marks() -> Result<(), String> {
 
 fn an_unsure_copy_neither_votes_nor_stands() -> Result<(), String> {
     let (mut r, mut fx) = copy();
-    r.boot(T0, &[], &[], true, &mut fx);
+    r.boot(T0, &[], &[], unsure(9), &mut fx);
     held(&r, "an unsure copy")?;
     hold(r.unsure(), "not unsure")?;
     same("asks", asks(&fx), vec![])?;
@@ -147,7 +156,7 @@ fn an_unsure_copy_neither_votes_nor_stands() -> Result<(), String> {
 }
 
 fn a_bad_batch_read_back_is_marked_and_asked_at_once() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0 + 7, mark(7, 3), &follows(B, TERM), &mut fx);
     held(&r, "a copy that found a bad batch")?;
     same("asks", asks(&fx), vec![(B, 7, 3), (C, 7, 3), (D, 7, 3)])?;
@@ -157,7 +166,7 @@ fn a_bad_batch_read_back_is_marked_and_asked_at_once() -> Result<(), String> {
 }
 
 fn a_bad_batch_found_twice_is_held_once() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &follows(B, TERM), &mut fx);
     r.written(&mut fx);
     fx.clear();
@@ -169,14 +178,14 @@ fn a_bad_batch_found_twice_is_held_once() -> Result<(), String> {
 }
 
 fn a_mark_of_another_term_takes_its_index() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(7, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(7, 2)], &[], None);
     r.found(T0 + 1, mark(7, 3), &follows(B, TERM), &mut fx);
     same("marks", marks(&r), vec![mark(7, 3)])?;
     same("asks", asks(&fx), vec![(B, 7, 3), (C, 7, 3), (D, 7, 3)])
 }
 
 fn marks_rise_by_index_and_first_is_the_lowest() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     for i in [9, 5, 7] {
         r.found(T0, mark(i, 3), &follows(B, TERM), &mut fx);
     }
@@ -188,12 +197,12 @@ fn the_copies_leave_this_copy_out() -> Result<(), String> {
     let mut r = Repair::new(ME, OPTS);
     r.copies(&[B, ME, C], &[]);
     let mut fx = Fx::new();
-    r.boot(T0, &[mark(5, 2)], &[], false, &mut fx);
+    r.boot(T0, &[mark(5, 2)], &[], None, &mut fx);
     same("asks", asks(&fx), vec![(B, 5, 2), (C, 5, 2)])
 }
 
 fn an_ask_goes_again_each_election_ms() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     r.look(T0 + E - 1, &follows(B, TERM), &mut fx);
     same("asks before election.ms", asks(&fx), vec![])?;
     same("due", r.due(), T0 + E)?;
@@ -207,7 +216,7 @@ fn an_ask_goes_again_each_election_ms() -> Result<(), String> {
 }
 
 fn a_kept_answer_is_not_asked_again() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     let got = r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     same("taken", got, Taken::Keep(mark(5, 2)))?;
     r.look(T0 + E, &follows(B, TERM), &mut fx);
@@ -217,7 +226,7 @@ fn a_kept_answer_is_not_asked_again() -> Result<(), String> {
 }
 
 fn a_leaders_append_that_replaces_a_marked_entry_drops_its_mark() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     r.cut(7, &mut fx);
     same("marks", marks(&r), vec![mark(5, 2)])?;
     hold(fx.write, "the bad file not written")?;
@@ -232,18 +241,18 @@ fn a_leaders_append_that_replaces_a_marked_entry_drops_its_mark() -> Result<(), 
 }
 
 fn an_append_past_every_mark_changes_nothing() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     r.cut(10, &mut fx);
     same("marks", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     hold(!fx.write, "the bad file written for nothing")
 }
 
 fn an_installed_snapshot_drops_the_marks_it_covers() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     r.installed(6, true, &mut fx);
     same("marks past a kept log", marks(&r), vec![mark(9, 3)])?;
     hold(fx.write, "the bad file not written")?;
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     r.installed(6, false, &mut fx);
     same("marks with the log dropped", marks(&r), vec![])?;
     free(&r, "a copy whose log a snapshot took")
@@ -286,7 +295,7 @@ fn with_the_seam_off_a_peer_answers_only_below_its_commit() -> Result<(), String
 }
 
 fn a_marked_peer_does_not_answer_for_its_mark() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     r.asked(&read(&ask(B, 5, 2)), Some(2), 10, &mut fx);
     same("answers for its mark", fx.answers.clone(), vec![])?;
     r.asked(&read(&ask(B, 6, 2)), Some(2), 10, &mut fx);
@@ -294,7 +303,7 @@ fn a_marked_peer_does_not_answer_for_its_mark() -> Result<(), String> {
 }
 
 fn a_message_of_another_verb_changes_nothing() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     let before = r.clone();
     r.asked(&read(&answer(B, 5, 2, &five())), Some(2), 10, &mut fx);
     same("a REPAIRED taken as asked", r.clone(), before.clone())?;
@@ -304,7 +313,7 @@ fn a_message_of_another_verb_changes_nothing() -> Result<(), String> {
 }
 
 fn a_good_answer_is_kept_and_waits_for_its_flush() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     let got = r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     same("taken", got, Taken::Keep(mark(5, 2)))?;
     held(&r, "a copy whose repair row is not flushed")?;
@@ -320,7 +329,7 @@ fn a_good_answer_is_kept_and_waits_for_its_flush() -> Result<(), String> {
 }
 
 fn the_mark_clears_only_at_its_own_rows_flush() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
     r.flushed(mark(5, 2), &mut fx);
     same("marks, a flush before any answer", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
@@ -335,7 +344,7 @@ fn the_mark_clears_only_at_its_own_rows_flush() -> Result<(), String> {
 }
 
 fn an_answer_of_another_term_is_dropped() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     let got = r.repaired(&read(&answer(B, 5, 3, &batch(3, 5))), &mut fx);
     same("taken", got, Taken::Term)?;
     same("dropped for its term", r.counts().term, 1)?;
@@ -346,7 +355,7 @@ fn an_answer_of_another_term_is_dropped() -> Result<(), String> {
 
 fn an_answer_whose_checksum_fails_is_dropped() -> Result<(), String> {
     hold(wire::batch::check(&garbled()).is_err(), "the garbled batch passes its checksum")?;
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     let got = r.repaired(&read(&answer(B, 5, 2, &garbled())), &mut fx);
     same("taken", got, Taken::Checksum)?;
     same("dropped for its checksum", r.counts().checksum, 1)?;
@@ -356,7 +365,7 @@ fn an_answer_whose_checksum_fails_is_dropped() -> Result<(), String> {
 }
 
 fn an_answer_that_comes_twice_is_kept_once() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     let one = r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     let two = r.repaired(&read(&answer(C, 5, 2, &five())), &mut fx);
     same("taken", (one, two), (Taken::Keep(mark(5, 2)), Taken::Doubled))?;
@@ -365,7 +374,7 @@ fn an_answer_that_comes_twice_is_kept_once() -> Result<(), String> {
 }
 
 fn an_answer_with_no_mark_waiting_is_late() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     same("never asked", r.repaired(&read(&answer(B, 6, 2, &batch(2, 6))), &mut fx), Taken::Late)?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     r.flushed(mark(5, 2), &mut fx);
@@ -377,7 +386,7 @@ fn an_answer_with_no_mark_waiting_is_late() -> Result<(), String> {
 fn a_late_answer_of_an_old_history_is_not_kept() -> Result<(), String> {
     // Asked for (5, 2); a leader's append replaces 5 by term 3, which goes
     // bad too; the old answer for (5, 2) comes then.
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     r.cut(5, &mut fx);
     r.found(T0 + 1, mark(5, 3), &follows(B, TERM), &mut fx);
     let got = r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
@@ -386,7 +395,7 @@ fn a_late_answer_of_an_old_history_is_not_kept() -> Result<(), String> {
 }
 
 fn a_flush_after_the_entry_was_replaced_changes_nothing() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], false);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     r.cut(5, &mut fx);
     same("marks", marks(&r), vec![])?;
@@ -397,31 +406,80 @@ fn a_flush_after_the_entry_was_replaced_changes_nothing() -> Result<(), String> 
     hold(!fx.write, "the bad file written for nothing")
 }
 
-fn an_unsure_copy_clears_when_its_commit_lands_on_its_leaders_term() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], true);
-    r.appended(&follows(B, TERM), &mut fx);
-    free(&r, "a copy holding its leader's log")?;
+fn an_unsure_copy_clears_once_its_commit_passes_its_cut() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], unsure(9));
+    r.appended(&caught(10, 10), &mut fx);
+    free(&r, "a copy holding its leader's log past its cut")?;
     hold(!r.unsure(), "still unsure")?;
     hold(fx.write, "the unsure file not written")
 }
 
+/// The review's case: a heartbeat's commit, held to the copy's last index,
+/// lands on an entry of the leader's term at or below the cut. The batch
+/// boot cut may be a committed one of that same term, which the copy does
+/// not hold.
+fn an_unsure_copy_stays_unsure_while_its_commit_is_not_past_its_cut() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], unsure(10));
+    r.appended(&caught(10, 10), &mut fx);
+    hold(r.unsure(), "cleared on a commit at its cut")?;
+    r.appended(&caught(7, 10), &mut fx);
+    hold(r.unsure(), "cleared on a commit below its cut")?;
+    r.appended(&caught(12, 11), &mut fx);
+    hold(r.unsure(), "cleared on a commit past what it flushed")?;
+    held(&r, "an unsure copy")?;
+    hold(!fx.write, "the unsure file written")?;
+    r.appended(&caught(11, 11), &mut fx);
+    hold(!r.unsure(), "still unsure past its cut")
+}
+
 fn an_unsure_copy_stays_unsure_on_an_older_terms_commit() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], true);
+    let (mut r, mut fx) = booted(&[], &[], unsure(9));
     r.appended(&follows(B, TERM - 1), &mut fx);
     hold(r.unsure(), "cleared on an older term's commit")?;
-    r.appended(&Facts { term: TERM, lead: 0, commit: 10, commit_term: TERM, matches: &[] }, &mut fx);
+    r.appended(&Facts { lead: 0, ..caught(10, 10) }, &mut fx);
     hold(r.unsure(), "cleared with no leader")?;
-    r.appended(&Facts { term: TERM, lead: ME, commit: 10, commit_term: TERM, matches: &[] }, &mut fx);
+    r.appended(&Facts { lead: ME, ..caught(10, 10) }, &mut fx);
     hold(r.unsure(), "cleared by its own lead")?;
-    r.appended(&Facts { term: TERM, lead: B, commit: 0, commit_term: 0, matches: &[] }, &mut fx);
+    r.appended(&caught(0, 10), &mut fx);
     hold(r.unsure(), "cleared with no commit")?;
     held(&r, "an unsure copy")?;
     hold(!fx.write, "the unsure file written")
 }
 
+/// An idle leader's log may end at or below the cut, so its commit never
+/// passes it; its append then replaces the copy's log there.
+fn an_unsure_copy_clears_when_a_leader_replaces_its_log_at_or_below_its_cut() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], unsure(10));
+    r.cut(11, &mut fx);
+    hold(r.unsure(), "cleared by a replacement past its cut")?;
+    hold(!fx.write, "the unsure file written")?;
+    r.cut(10, &mut fx);
+    free(&r, "a copy whose leader's log differs at its cut")?;
+    hold(fx.write, "the unsure file not written")?;
+    let (mut r, mut fx) = booted(&[mark(4, 2)], &[], unsure(10));
+    r.cut(6, &mut fx);
+    hold(!r.unsure(), "still unsure")?;
+    same("marks", marks(&r), vec![mark(4, 2)])?;
+    held(&r, "a copy with a mark left")?;
+    same("due", r.due(), T0 + E)
+}
+
+fn an_unsure_copy_clears_when_a_snapshot_passes_its_cut_or_drops_its_log() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], unsure(10));
+    r.installed(10, true, &mut fx);
+    hold(r.unsure(), "cleared by a snapshot at its cut, its log kept")?;
+    hold(!fx.write, "the unsure file written")?;
+    r.installed(11, true, &mut fx);
+    free(&r, "a copy holding its leader's state past its cut")?;
+    hold(fx.write, "the unsure file not written")?;
+    let (mut r, mut fx) = booted(&[], &[], unsure(10));
+    r.installed(6, false, &mut fx);
+    free(&r, "a copy whose log a snapshot took at its cut")
+}
+
 fn an_unsure_copy_with_a_bad_batch_waits_for_both() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], true);
-    r.appended(&follows(B, TERM), &mut fx);
+    let (mut r, mut fx) = booted(&[mark(5, 2)], &[], unsure(9));
+    r.appended(&caught(10, 10), &mut fx);
     hold(!r.unsure(), "still unsure")?;
     held(&r, "a copy with a bad batch")?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
@@ -430,17 +488,17 @@ fn an_unsure_copy_with_a_bad_batch_waits_for_both() -> Result<(), String> {
 }
 
 fn a_leader_that_marks_a_batch_hands_over_to_the_highest_match() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &leads(&[8, 10]), &mut fx);
     same("transfer", fx.transfer, Some(C))?;
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &leads(&[10, 8]), &mut fx);
     same("transfer", fx.transfer, Some(B))?;
     same("transfers", r.counts().transfers, 1)
 }
 
 fn a_leader_still_leading_hands_over_again_to_another() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &leads(&[8, 10]), &mut fx);
     same("transfer at once", fx.transfer, Some(C))?;
     fx.clear();
@@ -454,7 +512,7 @@ fn a_leader_still_leading_hands_over_again_to_another() -> Result<(), String> {
 }
 
 fn a_leader_that_stepped_down_hands_over_no_more() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &leads(&[8, 10]), &mut fx);
     fx.clear();
     r.look(T0 + E, &follows(C, TERM), &mut fx);
@@ -464,7 +522,7 @@ fn a_leader_that_stepped_down_hands_over_no_more() -> Result<(), String> {
 }
 
 fn a_follower_with_a_mark_hands_nothing_over() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(7, 3), &follows(B, TERM), &mut fx);
     same("transfer", fx.transfer, None)?;
     r.look(T0 + E, &follows(B, TERM), &mut fx);
@@ -482,7 +540,7 @@ fn a_lone_voter_hands_over_to_none_but_asks_its_learner() -> Result<(), String> 
 
 fn one_write_of_the_marks_files_at_a_time() -> Result<(), String> {
     let (mut r, mut fx) = copy();
-    r.boot(T0, &[mark(5, 2)], &[], false, &mut fx);
+    r.boot(T0, &[mark(5, 2)], &[], None, &mut fx);
     hold(fx.write, "boot's write")?;
     fx.clear();
     r.found(T0, mark(7, 3), &follows(B, TERM), &mut fx);
@@ -496,7 +554,7 @@ fn one_write_of_the_marks_files_at_a_time() -> Result<(), String> {
 }
 
 fn a_copy_with_no_mark_takes_no_look() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     let before = r.clone();
     r.look(T0 + 10 * E, &leads(&[8, 10]), &mut fx);
     r.appended(&follows(B, TERM), &mut fx);
@@ -507,7 +565,7 @@ fn a_copy_with_no_mark_takes_no_look() -> Result<(), String> {
 }
 
 fn a_leader_whose_last_mark_clears_needs_no_look() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(5, 2), &leads(&[8, 10]), &mut fx);
     same("transfer", fx.transfer, Some(C))?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
@@ -518,7 +576,7 @@ fn a_leader_whose_last_mark_clears_needs_no_look() -> Result<(), String> {
 }
 
 fn each_reason_is_counted() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[], &[], false);
+    let (mut r, mut fx) = booted(&[], &[], None);
     r.found(T0, mark(5, 2), &leads(&[8, 10]), &mut fx);
     r.asked(&read(&ask(B, 6, 2)), Some(2), 10, &mut fx);
     r.asked(&read(&ask(B, 7, 2)), None, 10, &mut fx);

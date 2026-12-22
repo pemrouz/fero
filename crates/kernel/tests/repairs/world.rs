@@ -41,7 +41,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use kernel::repair::{Facts, Fx, Opts, Repair, Taken, NEVER};
+use kernel::repair::{Facts, Fx, Opts, Repair, Taken, Unsure, NEVER};
 use wire::marks::Mark;
 use wire::raft_heal::{Message, Verb};
 
@@ -318,18 +318,18 @@ impl World {
     }
 
     /// The facts the copy's Raft gives.
-    fn facts(&self, id: u64) -> (u64, u64, u64, u64, Vec<u64>) {
+    fn facts(&self, id: u64) -> (u64, u64, u64, u64, u64, Vec<u64>) {
         let c = self.cc(id);
         let commit_term = at(&c.log, c.commit).map_or(0, |e| e.term);
         let matches = VOTERS.iter().filter(|&&v| v != id).map(|&v| c.matches[place(v)]).collect();
-        (c.term, c.lead, c.commit, commit_term, matches)
+        (c.term, c.lead, c.commit, commit_term, len(&c.disk), matches)
     }
 
     /// Runs `f` on the copy's repair with its facts, then takes its
     /// effects.
     fn with<R>(&mut self, id: u64, f: impl FnOnce(&mut Repair, &Facts<'_>, &mut Fx) -> R) -> R {
-        let (term, lead, commit, commit_term, matches) = self.facts(id);
-        let facts = Facts { term, lead, commit, commit_term, matches: &matches };
+        let (term, lead, commit, commit_term, flushed, matches) = self.facts(id);
+        let facts = Facts { term, lead, commit, commit_term, flushed, matches: &matches };
         let c = &mut self.copies[place(id)];
         let out = f(&mut c.repair, &facts, &mut c.fx);
         self.effects(id);
@@ -701,7 +701,7 @@ impl World {
             .copied()
             .filter(|m| at(&c.disk, m.index).is_some_and(|e| e.term == m.term && e.bad))
             .collect();
-        let unsure = c.unsure_file;
+        let unsure = c.unsure_file.then_some(Unsure { end: len(&c.disk) });
         c.told = found.iter().chain(&filed).map(|m| (m.index, m.term)).collect();
         let mut repair = Repair::new(id, Opts { again_ms: E, by_term: true });
         repair.copies(&VOTERS, learners);
@@ -709,7 +709,7 @@ impl World {
         if cut {
             self.reach.unsure += 1;
         }
-        self.note(format!("{id} boots, found {found:?}, unsure {unsure}"));
+        self.note(format!("{id} boots, found {found:?}, unsure {unsure:?}"));
         self.with(id, |r, _, fx| r.boot(now, &found, &filed, unsure, fx));
         self.apply(id);
     }
