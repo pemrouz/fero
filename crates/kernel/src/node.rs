@@ -1459,6 +1459,14 @@ impl Node {
         self.drive.as_ref().expect(IN).views()
     }
 
+    /// How many log entries this Node applied, of every group it holds. A
+    /// view, for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.drive.as_ref().expect(IN).given()
+    }
+
     /// A group of an open resource, by the resource's number. A view, for
     /// tests and the world's monitors.
     #[must_use]
