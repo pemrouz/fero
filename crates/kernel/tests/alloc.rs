@@ -225,6 +225,12 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
         1,
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
+    (
+        "apply.rs",
+        "rows_left.clone()",
+        2,
+        "the walk over the oldest batch's tail rows, copied to look at the next row after a field set one step deep, and to take a run's later rows for its one pass (spec/SURFACE.md 5.14): an iterator over the tail's own rows, which holds no block",
+    ),
 ];
 
 /// How much deeper in brackets the code of a line leaves the file.
@@ -1356,7 +1362,12 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 /// field write on the merged row, whose read folds the merge's sets as one
 /// run (`wire::edit::set_each`, spec/SURFACE.md 5.12); the walk's room,
 /// the run's among it, is held as the warm-up left it too, and every such
-/// round is seen to fold a run.
+/// round is seen to fold a run. Since the apply's step (spec/SURFACE.md
+/// 5.14) the apply folds each merge's run in one pass too, nothing
+/// listening, so the apply's room, which holds that run's room, is held as
+/// the warm-up left it as well; its warm-up takes a round for each merge
+/// size, since the run reads its row once (5.14, "Found at its first
+/// run").
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1382,9 +1393,10 @@ mod expand {
         keys: Keys,
         next: u64,
         index: u64,
-        /// After the warm-up, the warm room, its four buffers' rooms and
-        /// the walk's room, which every ask must leave as they are.
-        want: Option<(u64, [u64; 4], u64)>,
+        /// After the warm-up, the warm room, its four buffers' rooms, the
+        /// walk's room and the apply's, which every ask must leave as they
+        /// are.
+        want: Option<(u64, [u64; 4], u64, u64)>,
     }
 
     fn enc(v: &Value) -> Vec<u8> {
@@ -1441,11 +1453,12 @@ mod expand {
             self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
             assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
             self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-            if let Some((warm, expand, ends)) = self.want {
+            if let Some((warm, expand, ends, apply)) = self.want {
                 let room = self.g.room();
                 assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
                 assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
                 assert_eq!(room.ends, ends, "ask {number}: the walk's room as the warm-up left it");
+                assert_eq!(room.apply, apply, "ask {number}: the apply's room as the warm-up left it");
             }
         }
 
@@ -1503,9 +1516,19 @@ mod expand {
         // `room.remove()`.
         g.round(1, KEYS, 0);
         g.round(ROWS - 1, KEYS, 1);
+        // Since the apply's step (spec/SURFACE.md 5.14), a round for each
+        // merge size, at the smallest values and the largest: the apply
+        // folds a merge's run in one pass, reading its row once, so the
+        // largest row short enough to sit in a place, which the field write
+        // after the run reads, comes from a merge of a few keys, not of the
+        // most.
+        for keys in 1..=KEYS {
+            g.round(1, keys, 0);
+            g.round(1, keys, 99);
+        }
         let room = g.g.room();
         assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
-        g.want = Some((room.warm, room.expand, room.ends));
+        g.want = Some((room.warm, room.expand, room.ends, room.apply));
         let mut draw = 7u64;
         for n in 2..200 {
             draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);

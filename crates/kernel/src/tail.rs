@@ -595,7 +595,7 @@ impl Tail {
     }
 
     /// The tail rows of the oldest batch row.
-    pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> {
+    pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> + Clone {
         let n = self.batches.front().map_or(0, |b| ix(b.rows));
         self.rows.iter().take(n)
     }

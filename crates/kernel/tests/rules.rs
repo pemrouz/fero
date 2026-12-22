@@ -1359,15 +1359,20 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 12] = [
         4,
         "`wire`'s batch open, brought in and called once, inside `Room::open`; `Room::open` made, and called once, by the apply from bytes of a batch the link's read read strictly and marked (`Input::Opened`): it runs no checksum and reads no record, and the records it then walks are counted as `records` is",
     ),
-    ("apply.rs", "records", 2, "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied"),
+    (
+        "apply.rs",
+        "records",
+        2,
+        "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied; a run's later records (spec/SURFACE.md 5.14) are read for its one pass from a copy of the second walk, which then goes on past them, so each is still read twice, but for the run's second, read once more to know a run starts, and, on a row that is not an object, each, read once more to be folded alone",
+    ),
     ("apply.rs", "hash", 2, "the key index's counted hash, by the apply from bytes; and the overlay's kept hash, which moves a key's index entry with no new hash"),
     ("apply.rs", "slot", 1, "the slot from the partition's step, by the apply from bytes; the tail row carries it for the apply from tail rows"),
     ("apply.rs", "slot_of", 1, "`record-key.1`'s off form, by the apply from bytes"),
     (
         "apply.rs",
         "Reader",
-        2,
-        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record",
+        3,
+        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record; and the same read in `path_of`, of a run's later rows' paths (spec/SURFACE.md 5.14), each once as the run's one pass takes its set, or, on a row that is not an object, as each is folded alone",
     ),
     ("overlay.rs", "hash", 1, "the hash the judge kept for an overlay key, given back, not made"),
     (
