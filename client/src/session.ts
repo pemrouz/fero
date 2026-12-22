@@ -247,6 +247,11 @@ export interface Attempt {
   readonly holder: object | null
   /** When it was made, on the client's clock. */
   readonly made: number
+  /**
+   * Its encoded bytes while it waits in the client's queue of app writes (`write-surface.12`);
+   * -1 when it does not count there, or waits no more.
+   */
+  queued: number
   /** Copies put on a link; the latest is `copies - 1`. */
   copies: number
   state: AttemptState

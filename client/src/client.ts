@@ -243,8 +243,11 @@ export class Client {
   #later: Later[] = []
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
-  /** The app's writes not yet answered, each with its encoded bytes (`write-surface.12`). */
-  readonly #queue = new Map<Attempt, number>()
+  /**
+   * The app's writes not yet answered, and their encoded bytes (`write-surface.12`): each such
+   * attempt holds its bytes in `queued` until its end.
+   */
+  #queued = 0
   #queueBytes = 0
   /** What the selections are given (select.ts). */
   readonly #net: Net
@@ -499,8 +502,8 @@ export class Client {
    */
   #full(name: string, key: readonly string[] | undefined, bytes: number): FeroError | null {
     // Off, there is no limit.
-    if (!rule('write-surface.12', () => this.#queue.size >= QUEUE_MOST || this.#queueBytes + bytes > QUEUE_BYTES, false)) return null
-    const detail = this.#queue.size >= QUEUE_MOST ? `${QUEUE_MOST} writes wait for their answers` : 'the writes that wait for their answers would pass 64 MiB'
+    if (!rule('write-surface.12', () => this.#queued >= QUEUE_MOST || this.#queueBytes + bytes > QUEUE_BYTES, false)) return null
+    const detail = this.#queued >= QUEUE_MOST ? `${QUEUE_MOST} writes wait for their answers` : 'the writes that wait for their answers would pass 64 MiB'
     return refused('backpressure', name, { ...(key === undefined ? {} : { key }), retryAfter: NOT_NOW_MS, detail })
   }
 
@@ -726,7 +729,7 @@ export class Client {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
       ...(items === undefined ? {} : { items }),
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, made: this.#now, queued: counted ? body.bytes.length : -1, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
@@ -735,7 +738,7 @@ export class Client {
     this.#open.push(a)
     // An app's write waits in the queue until its answer (`write-surface.12`).
     if (counted) {
-      this.#queue.set(a, body.bytes.length)
+      this.#queued++
       this.#queueBytes += body.bytes.length
     }
     this.#poke()
@@ -1453,10 +1456,10 @@ export class Client {
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, parked = false): void {
     if (a.state === 'done') return
     a.state = 'done'
-    const queued = this.#queue.get(a)
-    if (queued !== undefined) {
-      this.#queue.delete(a)
-      this.#queueBytes -= queued
+    if (a.queued >= 0) {
+      this.#queued--
+      this.#queueBytes -= a.queued
+      a.queued = -1
     }
     // An old life's number is forgotten with its life: it settles nothing in the new one.
     if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
