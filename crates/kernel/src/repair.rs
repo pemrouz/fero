@@ -289,11 +289,15 @@ impl Repair {
         self.due
     }
 
-    /// The lowest index held marked, kept or not; [`NEVER`] for none. Node
-    /// applies only below it.
+    /// The lowest index held marked above `applied`, kept or not; [`NEVER`]
+    /// for none. Node gives its applied index and applies only below it: a
+    /// mark at or below the applied index, a batch read back bad after its
+    /// apply, stops no apply, though it still keeps the copy from voting
+    /// and standing. A leader gives 0: it sends no batch it holds marked.
     #[must_use]
-    pub fn first(&self) -> u64 {
-        self.bad.first().map_or(NEVER, |b| b.mark.index)
+    pub fn first(&self, applied: u64) -> u64 {
+        let i = self.bad.partition_point(|b| b.mark.index <= applied);
+        self.bad.get(i).map_or(NEVER, |b| b.mark.index)
     }
 
     /// Whether the copy is unsure.

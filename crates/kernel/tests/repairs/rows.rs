@@ -17,6 +17,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_bad_batch_found_twice_is_held_once", a_bad_batch_found_twice_is_held_once),
     ("a_mark_of_another_term_takes_its_index", a_mark_of_another_term_takes_its_index),
     ("marks_rise_by_index_and_first_is_the_lowest", marks_rise_by_index_and_first_is_the_lowest),
+    (
+        "a_mark_at_or_below_the_applied_index_stops_no_apply_but_still_the_vote",
+        a_mark_at_or_below_the_applied_index_stops_no_apply_but_still_the_vote,
+    ),
     ("the_copies_leave_this_copy_out", the_copies_leave_this_copy_out),
     ("an_ask_goes_again_each_election_ms", an_ask_goes_again_each_election_ms),
     ("a_kept_answer_is_not_asked_again", a_kept_answer_is_not_asked_again),
@@ -123,7 +127,7 @@ fn a_copy_with_no_mark_votes_and_stands() -> Result<(), String> {
     let (r, _) = copy();
     free(&r, "a copy with no mark")?;
     same("due", r.due(), NEVER)?;
-    same("first", r.first(), NEVER)?;
+    same("first", r.first(0), NEVER)?;
     hold(!r.unsure(), "unsure")?;
     same("marks", marks(&r), vec![])
 }
@@ -136,7 +140,7 @@ fn boot_marks_each_bad_batch_and_asks_every_other_copy() -> Result<(), String> {
     same("asks", asks(&fx), vec![(B, 5, 2), (C, 5, 2), (D, 5, 2), (B, 9, 3), (C, 9, 3), (D, 9, 3)])?;
     hold(fx.write, "the bad file written")?;
     same("due", r.due(), T0 + E)?;
-    same("first", r.first(), 5)
+    same("first", r.first(0), 5)
 }
 
 fn boot_takes_the_filed_marks() -> Result<(), String> {
@@ -165,7 +169,7 @@ fn an_unsure_copy_neither_votes_nor_stands() -> Result<(), String> {
     same("asks", asks(&fx), vec![])?;
     hold(!fx.write, "a write when the files hold it all")?;
     same("due", r.due(), NEVER)?;
-    same("first", r.first(), NEVER)
+    same("first", r.first(0), NEVER)
 }
 
 fn a_bad_batch_read_back_is_marked_and_asked_at_once() -> Result<(), String> {
@@ -203,7 +207,21 @@ fn marks_rise_by_index_and_first_is_the_lowest() -> Result<(), String> {
         r.found(T0, mark(i, 3), &follows(B, TERM), &mut fx);
     }
     same("marks", marks(&r), vec![mark(5, 3), mark(7, 3), mark(9, 3)])?;
-    same("first", r.first(), 5)
+    same("first", r.first(0), 5)
+}
+
+/// A batch read back bad after its apply: its state is in, so the apply
+/// goes on past it, up to the next mark above the applied index; the copy
+/// still neither votes nor stands.
+fn a_mark_at_or_below_the_applied_index_stops_no_apply_but_still_the_vote() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], None);
+    r.found(T0, mark(4, 2), &follows(B, TERM), &mut fx);
+    r.found(T0, mark(9, 3), &follows(B, TERM), &mut fx);
+    same("first above 3, the mark at 4", r.first(3), 4)?;
+    same("first above 4, applied there", r.first(4), 9)?;
+    same("first above 6", r.first(6), 9)?;
+    same("first above 9", r.first(9), NEVER)?;
+    held(&r, "a copy holding a mark at or below its applied index")
 }
 
 fn the_copies_leave_this_copy_out() -> Result<(), String> {
@@ -250,7 +268,7 @@ fn a_leaders_append_that_replaces_a_marked_entry_drops_its_mark() -> Result<(), 
     same("marks", marks(&r), vec![])?;
     free(&r, "a copy whose marks were all replaced")?;
     same("due", r.due(), NEVER)?;
-    same("first", r.first(), NEVER)
+    same("first", r.first(0), NEVER)
 }
 
 fn an_append_past_every_mark_changes_nothing() -> Result<(), String> {
@@ -342,13 +360,13 @@ fn a_good_answer_is_kept_and_waits_for_its_flush() -> Result<(), String> {
     same("taken", got, Taken::Keep(mark(5, 2)))?;
     held(&r, "a copy whose repair row is not flushed")?;
     same("marks", marks(&r), vec![mark(5, 2)])?;
-    same("first", r.first(), 5)?;
+    same("first", r.first(0), 5)?;
     hold(!fx.write, "the bad file written before the flush")?;
     same("due", r.due(), NEVER)?;
     r.flushed(mark(5, 2), &mut fx);
     free(&r, "a copy whose repair row is flushed")?;
     same("marks", marks(&r), vec![])?;
-    same("first", r.first(), NEVER)?;
+    same("first", r.first(0), NEVER)?;
     hold(fx.write, "the bad file not written at the clear")
 }
 

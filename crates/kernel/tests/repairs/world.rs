@@ -486,7 +486,7 @@ impl World {
         }
         let k = common(&self.cc(f).log, &self.cc(l).log);
         let mut upto = len(&self.cc(l).log);
-        let first = self.cc(l).repair.first();
+        let first = self.cc(l).repair.first(0);
         if first != NEVER {
             upto = upto.min(first - 1);
         }
@@ -601,12 +601,12 @@ impl World {
         self.apply(l);
     }
 
-    /// The copy applies what its commit covers below its first mark,
-    /// reading each batch.
+    /// The copy applies what its commit covers below its first mark above
+    /// its applied index, reading each batch.
     fn apply(&mut self, id: u64) {
         loop {
             let c = self.cc(id);
-            let first = c.repair.first();
+            let first = c.repair.first(c.applied);
             let next = c.applied + 1;
             if !c.up || next > c.commit || next >= first || next > len(&c.log) {
                 return;
