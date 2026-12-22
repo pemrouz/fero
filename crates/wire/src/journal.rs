@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 
 use crate::crc::crc32;
 use crate::file::{self, Header};
-use crate::num::{ix, len32, len64, put_u16, put_u32, put_u64};
+use crate::num::{ix, ix64, len32, len64, put_u16, put_u32, put_u64};
 use crate::tape::Group;
 use crate::{Reader, Refused};
 
@@ -229,7 +229,16 @@ pub fn put_entry(out: &mut Vec<u8>, chain: u64, group: &Group, e: &Entry<'_>) {
 /// Appends a row's head: fields 1 to 6, then the checksum over them and
 /// `covered`, the part of the body the kind puts under it.
 fn put_head(out: &mut Vec<u8>, k: u8, len: u32, chain: u64, group: &Group, covered: &[u8]) {
-    let from = out.len();
+    let from = put_head_fields(out, k, len, chain, group);
+    let crc = out.get(ix64(from)..).map_or(0, |head| crc_over(head, covered));
+    put_u32(out, crc);
+}
+
+/// Appends a row head's fields 1 to 6, and gives where they start: the
+/// checksum after them is the caller's to work out and write. Slice 2's
+/// rows ([`crate::rows`]) write their heads by it too.
+pub(crate) fn put_head_fields(out: &mut Vec<u8>, k: u8, len: u32, chain: u64, group: &Group) -> u64 {
+    let from = len64(out);
     out.push(k);
     out.extend_from_slice(&[0, 0, 0]);
     put_u32(out, len);
@@ -237,8 +246,7 @@ fn put_head(out: &mut Vec<u8>, k: u8, len: u32, chain: u64, group: &Group, cover
     out.extend_from_slice(&group.resource);
     put_u16(out, group.group);
     out.extend_from_slice(&[0, 0]);
-    let crc = out.get(from..).map_or(0, |head| crc_over(head, covered));
-    put_u32(out, crc);
+    from
 }
 
 /// The index of the last record a batch holds: SHAPES 5.3's base offset

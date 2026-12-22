@@ -35,8 +35,8 @@
 use alloc::vec::Vec;
 
 use crate::crc::{combine, crc32};
-use crate::journal::{entry, kind, Bad, Entry, Row, CUT_LEN, ENTRY_HEAD, ROW_HEAD, TERM_VOTE_LEN};
-use crate::num::{ix, len32, len64, put_u16, put_u32, put_u64};
+use crate::journal::{entry, kind, put_head_fields, Bad, Entry, Row, CUT_LEN, ENTRY_HEAD, ROW_HEAD, TERM_VOTE_LEN};
+use crate::num::{ix, ix64, len32, len64, put_u32};
 use crate::tape::Group;
 use crate::Reader;
 
@@ -197,15 +197,8 @@ impl<'a> Row<'a> {
 /// Appends a row's head, fields 1 to 6, then its checksum over them and
 /// `covered`, the part of the body its kind puts under it.
 fn put_head(out: &mut Vec<u8>, k: u8, len: u32, chain: u64, group: &Group, covered: &[u8]) {
-    let from = out.len();
-    out.push(k);
-    out.extend_from_slice(&[0, 0, 0]);
-    put_u32(out, len);
-    put_u64(out, chain);
-    out.extend_from_slice(&group.resource);
-    put_u16(out, group.group);
-    out.extend_from_slice(&[0, 0]);
-    let crc = out.get(from..).map_or(0, |head| combine(crc32(head), crc32(covered), len64(covered)));
+    let from = put_head_fields(out, k, len, chain, group);
+    let crc = out.get(ix64(from)..).map_or(0, |head| combine(crc32(head), crc32(covered), len64(covered)));
     put_u32(out, crc);
 }
 
