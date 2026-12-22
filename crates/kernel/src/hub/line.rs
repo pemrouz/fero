@@ -102,7 +102,9 @@ impl Ask {
 /// What a thread's step gave for a part.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Got {
-    /// The step's `line`: how many entries it took, or bytes it filled.
+    /// The step's `line`: how many entries it took, or bytes it filled; or,
+    /// for call 6's form 5 whose marks do not fit the room, the bytes they
+    /// need, with none filled.
     pub line: u64,
     /// The bytes it filled, for a read and for health.
     pub filled: Vec<u8>,
@@ -393,6 +395,9 @@ impl Line {
             }
             5 => {
                 let got = door.step(vec![part(0, operands, room), part(1, operands, room)]);
+                if got.iter().any(|g| g.line > room) {
+                    return 0;
+                }
                 got.into_iter().flat_map(|g| g.filled).collect()
             }
             _ => panic!("kernel: a read in form {form} is the caller's fault (SHAPES 10.1 call 6)"),

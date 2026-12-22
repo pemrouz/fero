@@ -386,7 +386,8 @@ impl At<'_, '_> {
         };
         self.w.node_step(self.server, thread, input, room_for(len), self.out);
         let o = &self.w.servers[ix(self.server)].threads[ix(thread)].out;
-        filled.truncate(ix64(o.line));
+        // None when `line` is the bytes a read needs past its room.
+        filled.truncate(if o.line <= len64(&filled) { ix64(o.line) } else { 0 });
         Got { line: o.line, filled, items: o.items.clone(), cuts: o.cuts.clone() }
     }
 }

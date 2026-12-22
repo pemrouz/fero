@@ -49,7 +49,7 @@ use common::inside::{self, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, Consensus, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::answer::{Member, DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
@@ -2260,6 +2260,60 @@ fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
     let mut name = Vec::new();
     wire::num::put_u64(&mut name, 5);
     assert_eq!(hub_read(&mut line, &mut door, 5, &name, 10), [], "no marks of that name");
+    door.w.ts.iter().for_each(T::done);
+}
+
+/// Call 6's form 5 through the hub: a name's marks on both groups, group
+/// 0's first, whole or not at all in every room. Red on a hub that takes a
+/// thread's 0 for no marks: in a room the other thread's marks fit, those
+/// come back as if they were every one (spec/SHELL.md 2.15, as built at
+/// HT3, after its review, 6).
+#[test]
+fn the_hub_s_marks_are_every_one_or_none() {
+    const H: u64 = 0x2a;
+    let mark = |ask: u64, slot: u16, number: u64| {
+        let head = AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: id(ORDERS),
+            check: None,
+            stream: 1 << 63 | H << 12 | 3,
+            number,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 1000,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 1,
+        };
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        put_ask_mark(&mut m, slot);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let (mut line, mut door) = hubbed(1);
+    // One mark on group 0, two on group 1, so each thread needs a room of
+    // its own size.
+    door.w.ts[1].send(LINK, &mark(50, 7, 255));
+    door.w.ts[1].commit(ORDERS, 0);
+    door.w.ts[2].send(LINK, &[mark(51, 2_100, 511), mark(52, 4_000, 511)].concat());
+    door.w.ts[2].commit(ORDERS, 1);
+    let mut name = Vec::new();
+    wire::num::put_u64(&mut name, H);
+    let whole = hub_read(&mut line, &mut door, 5, &name, 1 << 10);
+    let mut want = Vec::new();
+    for (slot, number) in [(7, 255), (2_100, 511), (4_000, 511)] {
+        wire::num::put_u16(&mut want, slot);
+        wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 3);
+        wire::num::put_varint(&mut want, number);
+    }
+    assert_eq!(whole, want);
+    for room in 0..whole.len() {
+        assert_eq!(hub_read(&mut line, &mut door, 5, &name, room), [], "in {room} bytes");
+    }
     door.w.ts.iter().for_each(T::done);
 }
 
