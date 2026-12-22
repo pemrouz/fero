@@ -336,6 +336,9 @@ fn clean_leave_leaves_no_dead_address() -> Result<(), String> {
     t.announce(L1, "items", ID, A)?;
     t.machine(L1, &mach(5, A, 1, 9))?;
     t.tick(1);
+    same("orders before the leave", t.lookup(L2, "orders")?, list(&[A]))?;
+    same("items before the leave", t.lookup(L2, "items")?, list(&[A]))?;
+    same("the machines before the leave", t.peers(L2)?, vec![5])?;
     t.withdraw_machine(L1)?;
     t.down(L1);
     same("orders", t.lookup(L2, "orders")?, list(&[]))?;
@@ -350,6 +353,8 @@ fn leave_in_the_beat_of_its_announcement() -> Result<(), String> {
     let mut t = T::new();
     t.announce(L1, "orders", ID, A)?;
     t.machine(L1, &mach(5, A, 1, 9))?;
+    same("orders before the leave", t.lookup(L2, "orders")?, list(&[A]))?;
+    same("the machines before the leave", t.peers(L2)?, vec![5])?;
     t.down(L1);
     same("orders", t.lookup(L2, "orders")?, list(&[]))?;
     same("the machines", t.machines(L2)?, vec![])?;
@@ -385,25 +390,21 @@ fn announce_with_a_new_id_takes_the_new_id() -> Result<(), String> {
 }
 
 /// `soft-directory.3`'s directory half: a fresh host's table is empty, and
-/// the announcements made again on its new links rebuild it whole.
+/// the announcements made again on its new links rebuild it whole, to the
+/// answers written here.
 fn fresh_table_rebuilds_from_announcements() -> Result<(), String> {
-    fn feed(t: &mut T) -> Result<(), String> {
-        t.announce(L1, "orders", ID, A)?;
-        t.announce(L1, "items", ID, A)?;
-        t.machine(L1, &mach(5, A, 3, 9))?;
-        t.announce(L2, "orders", ID, B)?;
-        t.machine(L2, &mach(6, B, 1, 200))
-    }
-    let mut old = T::new();
-    feed(&mut old)?;
-    let mut fresh = T::new();
-    same("a fresh table's orders", fresh.lookup(L3, "orders")?, list(&[]))?;
-    feed(&mut fresh)?;
-    for name in ["orders", "items"] {
-        same(name, fresh.lookup(L3, name)?, old.lookup(L3, name)?)?;
-    }
-    same("the machines", fresh.machines(L3)?, old.machines(L3)?)?;
-    same("the counts", fresh.d.counts(), old.d.counts())
+    let mut t = T::new();
+    same("a fresh table's orders", t.lookup(L3, "orders")?, list(&[]))?;
+    same("a fresh table's machines", t.machines(L3)?, vec![])?;
+    t.announce(L1, "orders", ID, A)?;
+    t.announce(L1, "items", ID, A)?;
+    t.machine(L1, &mach(5, A, 3, 9))?;
+    t.announce(L2, "orders", ID, B)?;
+    t.machine(L2, &mach(6, B, 1, 200))?;
+    same("orders", t.lookup(L3, "orders")?, list(&[A, B]))?;
+    same("items", t.lookup(L3, "items")?, list(&[A]))?;
+    same("the machines", t.machines(L3)?, vec![mach(5, A, 3, 9), mach(6, B, 1, 200)])?;
+    same("the counts", t.d.counts(), Counts { links: 3, projects: 1, names: 2, resources: 3, machines: 2, beat: 0 })
 }
 
 /// A message that does not decode ends its link, with `wire`'s reason,
@@ -426,6 +427,7 @@ fn bad_message_ends_the_link() -> Result<(), String> {
         let why = link_heal::read(verb, flags, body).err().ok_or(format!("{name} decodes"))?;
         let mut t = T::new();
         t.announce(L1, "orders", ID, A)?;
+        same(&format!("orders before {name}"), t.lookup(L2, "orders")?, list(&[A]))?;
         same(name, t.send(L1, &bad), vec![Effect::End { link: L1, why: Why::Bad(why) }])?;
         same(&format!("orders after {name}"), t.lookup(L2, "orders")?, list(&[]))?;
         same(&format!("the links after {name}"), t.d.counts().links, 2)?;
@@ -454,6 +456,7 @@ fn verb_not_on_a_directory_link_ends_it() -> Result<(), String> {
     ] {
         let mut t = T::new();
         t.announce(L1, "orders", ID, A)?;
+        same(&format!("orders before {what}"), t.lookup(L2, "orders")?, list(&[A]))?;
         same(what, t.send(L1, &m), vec![Effect::End { link: L1, why: Why::Verb(verb) }])?;
         same(&format!("orders after {what}"), t.lookup(L2, "orders")?, list(&[]))?;
     }
@@ -499,6 +502,7 @@ fn up_again_starts_the_link_afresh() -> Result<(), String> {
 fn ended_link_is_passed_over() -> Result<(), String> {
     let mut t = T::new();
     t.announce(L1, "orders", ID, A)?;
+    same("orders before the silence", t.lookup(L2, "orders")?, list(&[A]))?;
     for _ in 0..20 {
         t.tick(1);
         t.ping(L2)?;
