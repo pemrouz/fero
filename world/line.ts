@@ -9,12 +9,27 @@
 // top, the input written is read as the tape's reader reads its event (world/bytes.ts, held to
 // wire's golden files), before the step. At R3 the line in Rust reads it too.
 import type { Line } from '../server/line.ts'
-import { type LineStep, lineOver as callsOver } from '../server/calls.ts'
+import * as calls from '../server/calls.ts'
+import type { LineStep } from '../server/calls.ts'
 import { readCall, Refused } from './bytes.ts'
 
-export {
-  KIND, type LineStep, roomInput, subInput, readInput, listenInput, openInput, closeInput, freshInput, handInInput,
-} from '../server/calls.ts'
+export { KIND, type LineStep } from '../server/calls.ts'
+
+/**
+ * An input copied out of the buffer it was written in, whatever is written there next: the world's
+ * monitors and its tests keep inputs. (A Buffer's slice is a view; a new array made from one copies.)
+ */
+const own = (input: Uint8Array): Uint8Array => new Uint8Array(input)
+const kept = <A extends unknown[]>(write: (...a: A) => Uint8Array) => (...a: A): Uint8Array => own(write(...a))
+
+export const roomInput = kept(calls.roomInput)
+export const subInput = kept(calls.subInput)
+export const readInput = kept(calls.readInput)
+export const listenInput = kept(calls.listenInput)
+export const openInput = kept(calls.openInput)
+export const closeInput = kept(calls.closeInput)
+export const freshInput = kept(calls.freshInput)
+export const handInInput = kept(calls.handInInput)
 
 const refuse = (why: string): never => { throw new Error(`fero: a line call refused: ${why}`) }
 
@@ -29,4 +44,4 @@ const read = (reader: typeof readCall, kind: number, input: Uint8Array): Uint8Ar
  * tape's reader of a line call; a test gives another to see that a refusal stops the call.
  */
 export const lineOver = (step: LineStep, reader: typeof readCall = readCall): Line =>
-  callsOver((kind, input, buf) => step(kind, read(reader, kind, input), buf))
+  calls.lineOver((kind, input, buf) => step(kind, read(reader, kind, own(input)), buf))

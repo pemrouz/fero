@@ -30,7 +30,11 @@ const SUB = 0x30, END = 0x33
 
 const refuse = (why: string): never => { throw new Error(`fero: a line call refused: ${why}`) }
 
-/** The one buffer every input is written in: a call is written and copied out before the next. */
+/**
+ * The one buffer every input is written in. An input is a view of it, good until the next call's is
+ * written: a step takes it, or copies it, before it returns (the addon copies; the test world's
+ * line, which keeps inputs, copies too; spec/SHELL.md 2.15, HT5's review fixes, pick 4).
+ */
 const into = new Writer()
 
 /** Bytes written in order, as SHAPES 1 draws its fields, each number checked first. */
@@ -68,8 +72,8 @@ class Out {
     if (new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) !== s) refuse('a name that is not well-formed text')
     return this.varint(bytes.length).raw(bytes)
   }
-  /** The bytes written, copied out of the one buffer. */
-  done(): Uint8Array { return into.copy() }
+  /** The bytes written, a view of the one buffer. */
+  done(): Uint8Array { return into.bytes() }
 }
 
 /** Reads `bytes` whole by `read` with the client's codec, or refuses the call, saying what and why. */
@@ -154,14 +158,10 @@ export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(re
 /** Call 9's input: the resource number (server/DESIGN.md 2.13). */
 export const freshInput = (res: number): Uint8Array => new Out().varint(res).done()
 
-/**
- * Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), copied, so what the
- * tape keeps is what was handed in, whatever the caller writes to its buffer next.
- */
+/** Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), a view of the caller's. */
 export const handInInput = (buf: Uint8Array, len: number): Uint8Array => {
   if (!Number.isInteger(len) || len < 0 || len > buf.length) refuse(`a length of ${len} past the buffer's ${buf.length}`)
-  // A Buffer's slice is a view; a new array made from one copies, whatever kind it is.
-  return new Uint8Array(buf.subarray(0, len))
+  return buf.subarray(0, len)
 }
 
 /** The line over a step that takes each call in bytes. */
