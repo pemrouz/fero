@@ -143,3 +143,4 @@ const handleOf = (c: Client, res: Resource): Opened => {
 export { Client } from './client.ts'
 export { FeroError } from './error.ts'
 export { Ack } from './write.ts'
+export { op, type Op } from './op.ts'

@@ -11,6 +11,7 @@ import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.t
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
+import { op } from '../src/op.ts'
 import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -1289,6 +1290,22 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   // A plain stream, or another resource, is refused.
   assert.throws(() => s.client.writeGiven(res, w, { stream: s.client.stream(0x55n), number: 4n }), /a deriver's stream/)
   assert.throws(() => s.client.writeGiven(s.client.resource('other', ['a']), w, { stream: st, number: 900n }), RangeError)
+})
+
+test('A2: an op the hook took keeps its kind and bounds, and goes out with them, marked; its ack.value is the result', async () => {
+  const { s, f, res } = await manual()
+  let took: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  assert.equal(f.set([keyIn(0), 'n'], op.incr(2, { max: 9 }), { from: e }), 'held')
+  const w = took as unknown as Issued
+  assert.deepEqual([w.change.value, w.op], [2, { kind: 'bounded', min: null, max: { value: 9 } }])
+  const h = s.client.writeGiven(res, w, { stream: s.client.stream(MARK_STREAM | 0x31n), number: 256n }) as Handle<Ack>
+  await settle()
+  const item = s.last().ask.item
+  assert.deepEqual(item?.kind === 'write' ? [item.write.marked, item.write.change.value, item.write.op] : null,
+    [true, 2, { kind: 'bounded', min: null, max: { value: 9 } }])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 3 }, result: { value: 5 } })
+  assert.equal((await h).value, 5)
 })
 
 test('a write the hook took is encoded once, at the hook: it sends what fn handed in, whatever its value holds later (2.15 pick 3; write-surface.2)', async () => {
