@@ -124,6 +124,8 @@ const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAI
 const T0: u64 = 7_000_000;
 const NOW: u64 = T0 + EVICT + 100_000;
 const HASH: [u8; 16] = [0x5a; 16];
+/// The hand-back's cases' `won`, in ms.
+const MOVED: u64 = 2;
 
 /// Machine `k`: a member name and disk id of its own, from `k`'s bytes.
 fn machine(k: u32) -> Who {
@@ -309,9 +311,11 @@ fn world(n: u32, shape: Shape) -> World {
     voters.sort_unstable();
     let mut learners = learners;
     learners.sort_unstable();
-    // The hand-back's cases give a transfer at each step: their `won`, and
-    // their answers' time, keep no step from giving it again.
-    let opts = if named != 0 { Opts { answer_ms: u64::MAX / 4, won_ms: 1, ..OPTS } } else { OPTS };
+    // The hand-back's cases give a transfer at each step: their `won`, the
+    // clock moved on by it after each transfer, and their answers' time keep
+    // no step from giving it again; an ask is kept half of `won`, so one
+    // made at the step's time is kept for it.
+    let opts = if named != 0 { Opts { answer_ms: u64::MAX / 4, won_ms: MOVED, ..OPTS } } else { OPTS };
     let mut heal = Heal::new(opts);
     heal.lead(config_at);
     for &p in voters.iter().chain(&learners) {
@@ -436,7 +440,7 @@ fn run(w: &mut World, c: &Case, inputs: u32) -> u128 {
             w.now += AGAIN;
         }
         if matches!(out, Some(Out::Transfer { .. })) {
-            w.now += 1;
+            w.now += MOVED;
         }
         // A caller reads only the tag of a none; a whole `Option<Out>`
         // copied after a one-byte write would time a stall of the copy.
@@ -548,7 +552,7 @@ fn speed() {
                 w.now += AGAIN;
             }
             if matches!(first, Some(Out::Transfer { .. })) {
-                w.now += 1;
+                w.now += MOVED;
             }
             if matches!(c.how, How::Tick | How::Rest) {
                 assert_eq!(w.step(How::Step), None, "{} on {n} machines: nothing", c.name);
@@ -661,6 +665,12 @@ fn read(name: &str, yard_name: &str, inputs: u32, mut case: impl FnMut() -> u128
 #[test]
 #[ignore = "a timed reading: run alone, see the file's head"]
 fn pull_and_cap() {
+    println!(
+        "sizes: Heal {} bytes, Pull {}, PullFacts {}",
+        size_of::<Heal>(),
+        size_of::<Pull>(),
+        size_of::<PullFacts>()
+    );
     let words: Vec<u64> = (0..4_096).collect();
     let mask = 1_023;
     let word = |inputs: u32| {
