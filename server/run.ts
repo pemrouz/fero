@@ -208,8 +208,9 @@ export class Run {
     return {
       name,
       write: (steps, verb, value, opts, assign) => {
-        // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, in any
-        // group (spec/SURFACE.md 5.9, the client's room forms, item 4). An assignment is `bad-path`.
+        // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused
+        // on a room of the run's own group until A9 (`#room`; spec/SURFACE.md 5.9, the client's room
+        // forms, item 4). An assignment is `bad-path`.
         if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         if (made instanceof Handle) return assign ? undefined : made
