@@ -503,8 +503,12 @@ impl Hub {
 
     /// Call 8: the number, the threads found or made, form 10 then form 4
     /// on each, the table on every copy; the number once every link
-    /// thread holds it.
+    /// thread holds it. A name open already answers its number and sends
+    /// nothing, as Node does under `one` (HT4's review fixes, pick 6).
     fn open(&mut self, env: Env<'_>, name: &str, options: &[u8]) -> u64 {
+        if let Some(number) = self.open_as(name) {
+            return number;
+        }
         let id = kernel::resource_id(&self.project, name);
         let mut ts = [0u64; 2];
         for (g, t) in (0u16..).zip(ts.iter_mut()) {
@@ -533,6 +537,14 @@ impl Hub {
         let told = env.links.tell(|| Ctl::Open { number, id, name: name.to_string(), threads: ts });
         assert!(told.is_some(), "io: the kernel thread has stopped");
         number
+    }
+
+    /// The number `name` is open as, if it is: the number its group 0's
+    /// thread holds last, while the table holds it.
+    fn open_as(&self, name: &str) -> Option<u64> {
+        let t = self.keys.get(&(name.to_string(), 0))?;
+        let &(number, _) = self.held.get(t)?;
+        self.router.threads(number).is_some().then_some(number)
     }
 
     /// Group `g` of resource `name`'s thread, made: its number.

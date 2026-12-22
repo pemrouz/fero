@@ -34,6 +34,9 @@
 //!   call 8 returns and a write of group 0 is sent; once the thread goes
 //!   on, the write is not told `wrong-cluster`: the thread takes its line
 //!   queue, the reopen's form 10 in it, before it steps the ask it took.
+//! - `an_open_of_a_name_open_gives_its_number` (HT4's review fixes, pick
+//!   6): call 8 on `orders`, open already, answers its number, makes no
+//!   thread, and both groups answer writes after it.
 //! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
 //!   threads joined into one frame on the client link, each frame read
 //!   strictly, its header's version checked (`cluster-version.1`'s `io`
@@ -104,6 +107,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ),
     ("an_ask_read_after_a_reopen_is_stepped_after_its_open", an_ask_read_after_a_reopen_is_stepped_after_its_open),
     ("a_joined_client_frame_is_read_whole", a_joined_client_frame_is_read_whole),
+    ("an_open_of_a_name_open_gives_its_number", an_open_of_a_name_open_gives_its_number),
     (
         "a_fault_on_a_group_thread_stops_with_every_tape_written",
         a_fault_on_a_group_thread_stops_with_every_tape_written,
@@ -586,6 +590,28 @@ fn an_ask_read_after_a_reopen_is_stepped_after_its_open() -> Result<(), String> 
     check!(number == 2, "the reopen's number is {number}, not 2");
     check!(c.codes(1) != [WRONG_CLUSTER], "a write read after call 8 returned was told wrong-cluster");
     check!(c.codes(1).len() == 1, "answered {:?}", c.codes(1));
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn an_open_of_a_name_open_gives_its_number() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    // `orders` is open as 1: a second open answers 1, makes no thread and
+    // sends no form 10, as Node does under `one`.
+    let again = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let threads = s.views().len();
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() >= 2), "the writes are answered");
+    check!(s.stop(), "a clean stop");
+    check!(again == 1, "the second open's number is {again}, not 1");
+    check!(threads == 3, "{threads} kernel threads, not 3");
+    check!(c.codes(1) == [DONE] && c.codes(2) == [DONE], "answered {:?} and {:?}", c.codes(1), c.codes(2));
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
