@@ -1149,22 +1149,28 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   from what the dir holds, decides each step (a candidate written, the
   store asked, found or adopt, the id kept, the open; across boxes the
   directories asked with a growing delay and an address checked) and
-  asks one thing at a time of `io`'s store thread and Node. `one_box`
-  reads the settings' hosts. `first_entry` writes the home group's first
-  entry with `wire`'s writers (the members, the settings, the slot
-  table, the version, a founding record of every group, the home
-  placement and the home share's seed rows); `makes` names the groups
-  this machine makes, and `opening` writes each one's opening entry;
-  `Seed` indexes the seed's rows by slot. `born` says whether a frame
-  for a group the server does not hold makes a copy, and `votes`
-  whether a copy may vote and stand. `tests/found.rs` runs its rows
+  asks one thing at a time of `io`'s store thread and Node; what the
+  journal holds of the home group (`Held`: nothing, a copy, or its first
+  entry) tells it a founding from an earlier life. `one_box` reads the
+  settings' hosts, compared whole and without case. `check` is one check
+  of the whole founding, run before an opener may write a candidate or
+  ask the store. `first_entry` writes the home group's first entry with
+  `wire`'s writers (the members, the settings, the slot table, the
+  version, a founding record of every group, the home placement and the
+  home share's seed rows); `makes` names the groups this machine makes
+  whose opening the journal does not hold, and `opening` writes each
+  one's opening entry; `Seed` indexes the seed's rows by slot. `born`
+  says whether a frame for a group the server does not hold makes a copy
+  (a leader's append, a heartbeat among them, or a snapshot's first
+  chunk, of an incarnation not below the one known), and `votes` whether
+  a copy may vote and stand. `tests/found.rs` runs its rows
   (`tests/founds/`, the entries read back by `wire` against the page's
-  words, and a drawn world of openers with restarts, lost and late
-  answers and one store), `tests/found_plants.rs` switches each of its
-  nine marked ids off in turn, `tests/found_room.rs` holds the opener and
-  the checks to no heap word and, with `tally`, the seed's index to a
-  list a row, and `tests/found_speed.rs` is its timed reading, ignored
-  in the suite.
+  words, a drawn world of openers with restarts, lost and late answers
+  and one store, and scripted runs of the Raft port),
+  `tests/found_plants.rs` switches each of its nine marked ids off in
+  turn, `tests/found_room.rs` holds the opener and the checks to no heap
+  word and, with `tally`, the seed's index to a list a row, and
+  `tests/found_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
