@@ -16,7 +16,7 @@ use super::*;
 pub const ROWS: &[(&str, Case)] = &[
     ("a_cut_reads_back_and_holds_every_row_there", a_cut_reads_back_and_holds_every_row_there),
     ("a_cut_is_in_slot_then_key_order", a_cut_is_in_slot_then_key_order),
-    ("a_removed_row_is_not_in_the_cut", a_removed_row_is_not_in_the_cut),
+    ("a_removed_row_is_cut_as_an_absent_row", a_removed_row_is_cut_as_an_absent_row),
     ("long_rows_are_cut_whole", long_rows_are_cut_whole),
     ("a_new_group_cuts_no_row_and_every_slot_at_0", a_new_group_cuts_no_row_and_every_slot_at_0),
     ("a_cut_stands_at_the_applied_index", a_cut_stands_at_the_applied_index),
@@ -44,6 +44,10 @@ pub const ROWS: &[(&str, Case)] = &[
     ("a_loaded_copy_answers_a_repeat_as_the_first_copy_did", a_loaded_copy_answers_a_repeat_as_the_first_copy_did),
     ("a_loaded_copy_refuses_an_attempt_of_an_ended_session", a_loaded_copy_refuses_an_attempt_of_an_ended_session),
     ("a_loaded_copy_reads_its_rows_after_a_take", a_loaded_copy_reads_its_rows_after_a_take),
+    (
+        "a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before",
+        a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before,
+    ),
     ("a_load_in_pieces_of_any_size_is_the_same", a_load_in_pieces_of_any_size_is_the_same),
     ("a_load_into_a_group_with_rows_is_refused", a_load_into_a_group_with_rows_is_refused),
     ("a_load_of_another_groups_snapshot_is_refused", a_load_of_another_groups_snapshot_is_refused),
@@ -74,7 +78,8 @@ fn both(seed: u64, batches: u32) -> (Copy, Copy) {
     (l, f)
 }
 
-/// The rows of a snapshot file, owned.
+/// The rows of a snapshot file, owned, absent rows among them with no
+/// bytes.
 fn rows_of(bytes: &[u8]) -> Result<Vec<Owned>, String> {
     let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
     Ok(s.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect())
@@ -83,9 +88,13 @@ fn rows_of(bytes: &[u8]) -> Result<Vec<Owned>, String> {
 fn a_cut_reads_back_and_holds_every_row_there() -> Said {
     let (_, f) = both(1, 60);
     let file = snapshot(&f, PIECE);
-    let rows = rows_of(&file)?;
-    check(rows.len() > 40, &format!("the history leaves {} rows; the row wants more than 40", rows.len()))?;
-    same(rows, f.rows(), "the cut's rows and the rows there")
+    let (there, absent): (Vec<Owned>, Vec<Owned>) = rows_of(&file)?.into_iter().partition(|r| !r.2.is_empty());
+    check(there.len() > 40, &format!("the history leaves {} rows; the row wants more than 40", there.len()))?;
+    // The keys a remove took out are absent rows, none of them a row there.
+    check(!absent.is_empty(), "the history removes rows")?;
+    let keys: Vec<Vec<u8>> = there.iter().map(|r| r.0.clone()).collect();
+    check(absent.iter().all(|a| !keys.contains(&a.0)), "an absent row's key is a row there")?;
+    same(there, f.rows(), "the cut's rows there and the rows there")
 }
 
 fn a_cut_is_in_slot_then_key_order() -> Said {
@@ -102,7 +111,7 @@ fn a_cut_is_in_slot_then_key_order() -> Said {
     Ok(())
 }
 
-fn a_removed_row_is_not_in_the_cut() -> Said {
+fn a_removed_row_is_cut_as_an_absent_row() -> Said {
     let mut l = Copy::leader(&OPTS);
     let set = |row: &str, number, v: i32| W {
         part: "a".into(),
@@ -119,8 +128,11 @@ fn a_removed_row_is_not_in_the_cut() -> Said {
     l.write(&[set("y", 6, 9)], 12, None);
     let rows = rows_of(&snapshot(&l, PIECE))?;
     let keys: Vec<Vec<u8>> = rows.iter().map(|r| r.0.clone()).collect();
-    check(!keys.contains(&key("a", "x")), "a removed row is in the cut")?;
     check(keys.contains(&key("a", "z")), "a row there is not in the cut")?;
+    // The removed row keeps its key and its remove's version, with no
+    // value (SHAPES 9 field 7, since G2's review).
+    let x = rows.iter().find(|r| r.0 == key("a", "x")).ok_or("a removed row is not in the cut")?;
+    same((x.1, x.2.is_empty()), (Version::new(0, 4).unwrap_or(Version::ZERO), true), "the removed row")?;
     let y = rows.iter().find(|r| r.0 == key("a", "y")).ok_or("a row set again is not in the cut")?;
     same(y.2.clone(), bytes(&Value::Int(9)), "the row set again's value")
 }
@@ -451,8 +463,10 @@ fn a_piece_ends_at_the_row_that_reaches_its_bytes() -> Said {
 
 fn a_cut_takes_about_a_step_a_walk_and_a_step_a_piece() -> Said {
     let (_, f) = both(17, 120);
-    let rows = u32::try_from(f.rows().len()).unwrap_or(u32::MAX);
+    // Every place is a row of the cut, there or absent.
     let places = f.g.key_index().len();
+    let rows = u32::try_from(cut_whole(&f, PIECE).rows.len()).unwrap_or(u32::MAX);
+    same(rows, places, "the cut's rows, one a place")?;
     let size = Size { rows: 8, bytes: u32::MAX, places: 16 };
     let c = cut_whole(&f, size);
     let most = places.div_ceil(16) + rows.div_ceil(8) + 2;
@@ -522,6 +536,38 @@ fn a_loaded_copy_reads_its_rows_after_a_take() -> Said {
         same(x.read(k), Some((*v, b.clone())), "a row read after the take")?;
     }
     same(x.g.count(), u64::try_from(rows.len()).unwrap_or(0), "the rows counted")
+}
+
+/// Found at G2's review: a remove that took a row out leaves its place
+/// with the remove's version, and a later remove of the key finds nothing
+/// and answers that version (`judged-writes.4`). A copy loaded from a cut
+/// that left the place out answered version 0, kept that, and cut other
+/// bytes than a copy that replayed the log.
+fn a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let w = |op, number| W { part: "a".into(), row: "x".into(), op, stream: 11, number, before: number - 1, copy: 0 };
+    l.write(&[w(Op::Set(Value::Int(1)), 1)], 10, None);
+    l.write(&[w(Op::Remove, 2)], 11, None);
+    let removed = Version::new(0, 2).unwrap_or(Version::ZERO);
+    let mut x = loaded(&OPTS, &snapshot(&l, PIECE), PIECE)?;
+    let mut f = follower(&OPTS, &l.log, l.last());
+    // The remove again: a remove of nothing, logged with no change.
+    let index = l.write(&[w(Op::Remove, 3)], 12, None).ok_or("the remove of nothing is logged")?;
+    let e = l.log.last().cloned().ok_or("the log holds it")?;
+    for c in [&mut x, &mut f] {
+        c.apply_entry(&e, None);
+        c.step(Input::Committed { index });
+    }
+    same_bytes(&snapshot(&x, PIECE), &snapshot(&f, PIECE), "the loaded copy's snapshot and the full copy's")?;
+    // Each leads and answers a copy of the remove from its kept answer.
+    let mut said = Vec::new();
+    for c in [&mut x, &mut f] {
+        c.gain(2);
+        let answers = c.judge(&[W { copy: 1, ..w(Op::Remove, 3) }]);
+        said.push(answers.iter().map(|a| (a.reply.ask, a.code, a.version)).collect::<Vec<_>>());
+    }
+    same(said[1].clone(), vec![(3, 0, Some(removed))], "the full copy's answer, the remove's version")?;
+    same(said[0].clone(), said[1].clone(), "the loaded copy's answer and the full copy's")
 }
 
 fn a_load_in_pieces_of_any_size_is_the_same() -> Said {

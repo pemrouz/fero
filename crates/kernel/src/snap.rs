@@ -37,8 +37,17 @@
 //! number of its copy) or passed. [`Cut::keep`] reads each entry before
 //! the group applies it, as Node's picture does (`live.rs`), and saves the
 //! version, presence and value of each place it changes that is still
-//! untouched. A place the first pass finds not there, and a place the cut
-//! has handed out, is passed, so it is never saved. Every read and every
+//! untouched. A place the cut has handed out is passed, so it is never
+//! saved again.
+//!
+//! **Absent rows** (SHAPES 9 field 7, since G2's review). A remove that
+//! takes a row out leaves its key's place, with the remove's version, and
+//! a later remove of the key answers that version (`judged-writes.4`).
+//! So the cut hands out each place whose row is not there as an absent
+//! row, its key and version with no value, and the load makes it a place
+//! with no row; a copy loaded from a cut then answers and cuts as one
+//! that replayed the log. Found at G2's review: the cut passed such places
+//! over. Every read and every
 //! save is on the kernel thread, between two steps (HEAL pick 8), so the
 //! cut needs no atomics and no lock: it relies on no other thread reading
 //! the row store.
@@ -296,9 +305,9 @@ struct Saved {
     len: u32,
 }
 
-/// One row the first pass found there: its order's prefix (the slot, then
-/// the key's first 14 bytes, zeros past its end), its run, where its key
-/// sits in the run's keys, and its place.
+/// One row the first pass found, there or absent: its order's prefix (the
+/// slot, then the key's first 14 bytes, zeros past its end), its run,
+/// where its key sits in the run's keys, and its place.
 #[derive(Clone, Copy, Debug)]
 struct Found {
     pre: u128,
@@ -358,12 +367,12 @@ pub struct Cut {
     /// node holding the run that lost there, the first the least of all
     /// (a loser tree: a row taken costs one compare a level); the rows
     /// taken from it and not yet handed out, `ready[next..]`, with a
-    /// version for each; and the runs that ended in the last batch, whose
-    /// keys go before the next.
+    /// version and a presence for each; and the runs that ended in the
+    /// last batch, whose keys go before the next.
     tree: Vec<Head>,
     ready: Vec<Found>,
     next: u32,
-    versions: Vec<Version>,
+    versions: Vec<(Version, bool)>,
     ended: Vec<u32>,
     merging: bool,
 }
@@ -465,27 +474,19 @@ impl Cut {
         self.done()
     }
 
-    /// The first pass: the next `most` places walked, each row there as of
-    /// the cut's index found, and the run sorted, its keys laid in its
-    /// order.
+    /// The first pass: the next `most` places walked, each one's row as of
+    /// the cut's index found, there or absent, and the run sorted, its keys
+    /// laid in its order.
     fn walk(&mut self, g: &Group, c: &Chunks, most: u32) {
         let end = self.walked.saturating_add(most).min(self.to);
         let start = len32(&self.found).expect("kernel: fewer than 2^32 rows");
         let run = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
         self.scratch.clear();
         for k in self.walked..end {
-            let s = self.state[ix(k)];
             let Some(row) = g.share.row(k) else { break };
             let p = c.place(row);
-            let here = match s {
-                UNTOUCHED => p.here_applied(),
-                _ => self.saved[ix(s - 1)].here,
-            };
-            if !here {
-                // Not there as of the cut: never handed out, never saved.
-                self.state[ix(k)] = PASSED;
-                continue;
-            }
+            // A place whose row is not there is found too: it is handed
+            // out as an absent row, its remove's version kept.
             let at = len32(&self.scratch).expect("kernel: a piece's keys are under 4 GiB");
             p.copy_key(&g.big, &mut self.scratch);
             let key = &self.scratch[ix(at)..];
@@ -521,23 +522,32 @@ impl Cut {
                     return;
                 }
             }
-            // Each place's version first, and with it a read of the place,
-            // so the reads overlap; each row then copied from it. A row
-            // taken in an earlier step is read again, since an entry
-            // applied since may have saved its place.
+            // Each place's version and presence first, and with them a read
+            // of the place, so the reads overlap; each row then copied from
+            // it. A row taken in an earlier step is read again, since an
+            // entry applied since may have saved its place.
             let Cut { state, saved, values, runs, ready, next, versions, .. } = self;
             versions.clear();
             versions.extend(ready[ix(*next)..].iter().map(|f| match state[ix(f.place)] {
-                UNTOUCHED => g.share.row(f.place).map_or(Version::default(), |row| c.place(row).applied()),
-                s => saved[ix(s - 1)].version,
+                UNTOUCHED => g.share.row(f.place).map_or((Version::default(), false), |row| {
+                    let p = c.place(row);
+                    (p.applied(), p.here_applied())
+                }),
+                s => {
+                    let s = saved[ix(s - 1)];
+                    (s.version, s.here)
+                }
             }));
-            for &v in &*versions {
+            for &(v, here) in &*versions {
                 if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes) {
                     return;
                 }
                 let f = ready[ix(*next)];
                 out.bytes.extend_from_slice(key_of(&runs[ix(f.run)].keys, &f));
+                // An absent row's value is none: a length of 0, which no
+                // value has (SHAPES 9 field 7).
                 let len = match state[ix(f.place)] {
+                    _ if !here => 0,
                     UNTOUCHED => {
                         let p = g.share.row(f.place).map(|row| c.place(row)).expect("kernel: a cut's place is given");
                         let at = len64(&out.bytes);
@@ -805,7 +815,8 @@ impl Load {
         false
     }
 
-    /// One row into a new place.
+    /// One row into a new place: a row there, or an absent row as a place
+    /// with no row that keeps its remove's version (SHAPES 9 field 7).
     fn put(&mut self, g: &mut Group, c: &mut Chunks, r: Row<'_>) {
         let h = g.index.hash(r.key);
         let found = g.index.find(h, |id| match id {
@@ -817,14 +828,24 @@ impl Load {
         };
         let row = g.share.give(c);
         let p = c.place_mut(row);
-        p.make(&mut g.big, r.key, r.bytes, r.version, (r.version, true));
-        p.set_bytes_applied(holds_bytes(r.bytes, &mut self.keys));
-        g.window.made(p);
+        let here = r.here();
+        p.make(&mut g.big, r.key, r.bytes, r.version, (r.version, here));
+        if here {
+            p.set_bytes_applied(holds_bytes(r.bytes, &mut self.keys));
+            g.window.made(p);
+        } else {
+            // As a remove leaves it: the key and the version, no value, no
+            // row. Made in the open window, so as of the last take it was
+            // not there, and no row is counted.
+            p.set_applied(r.version, false);
+            g.window.made(p);
+            g.window.moved(false);
+        }
         g.index.put(hole, Id::Row(row));
         self.rows += 1;
     }
 
-    /// How many rows it has loaded.
+    /// How many rows it has loaded, absent rows among them.
     #[must_use]
     pub fn rows(&self) -> u64 {
         self.rows
