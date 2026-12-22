@@ -182,7 +182,7 @@ const views = new WeakMap<Addon, Uint8Array | null>()
 
 /**
  * Starts this process's server and puts the line over the addon in place (pick 11): the
- * settings as one SHAPES 4 object, and `wake`, which the kernel thread calls, through Node's
+ * settings as one SHAPES 4 object, and `wake`, which a kernel thread calls, through Node's
  * loop, when the main thread has a turn to take. Refused under a world, whose line is its own.
  * A refusal at the start throws an Error whose `code` is its SHAPES 11.7 name.
  */
