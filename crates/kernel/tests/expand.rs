@@ -27,7 +27,7 @@
 //! Every ask is in stream 1, numbered from 1 by the harness, with the
 //! number before it 0, so no gap is ever met.
 
-use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, ROOM_TOO_LARGE, UNENCODABLE};
+use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, ROOM_TOO_LARGE, TOO_LARGE, UNENCODABLE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
@@ -799,6 +799,36 @@ fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
     j.ask(merge("o", blob));
     let n = j.ask(set("o", &["b", "x"], int(1)));
     assert_eq!(j.answer(n), refused(n, BAD_SHAPE), "below a merged key's bytes");
+}
+
+/// 5.12's W1, the kernel's side of the client's bound: a merge is
+/// reckoned a record a key (`merge_most`: a record's most and its change,
+/// and for each key a record's most, the row key's bytes and 2) against an
+/// empty batch's room, 2^20 less 55. At it, taken, its 2,000 records in
+/// one batch; one byte past it, `too-large`, nothing logged. The client
+/// reckons it the same way (`client/test/write.test.ts`, W1).
+#[test]
+fn w1_a_merge_at_an_empty_batch_s_room_is_taken_and_one_byte_past_is_too_large() {
+    const ROOM: usize = (1 << 20) - 55;
+    let operand = |n: usize| {
+        let small = (1..2000).map(|k| (format!("k{k}"), int(k)));
+        Value::Object(small.chain([("pad".to_string(), Value::Text("x".repeat(n)))]).collect())
+    };
+    let most = |n: usize| {
+        let bytes = merge("o", operand(n)).bytes();
+        let mut keys = Keys::new();
+        let w = Reader::new(&bytes).ask_write(&mut keys).expect("a test's write reads strictly");
+        52 + w.change.bytes().len() + 2000 * (52 + w.change.rows().bytes().len() + 2)
+    };
+    let n = 1_000_000 + ROOM - most(1_000_000);
+    assert_eq!(most(n), ROOM);
+    let (mut j, index) = ready();
+    let past = j.ask(merge("o", operand(n + 1)));
+    assert_eq!(j.answer(past).1, TOO_LARGE, "one byte past");
+    assert!(j.records().is_empty(), "nothing logged");
+    let at = j.ask(merge("o", operand(n)));
+    assert_eq!(j.records().len(), 2000, "a record a key");
+    assert_eq!(j.through(index), vec![done(at, 2002)], "taken at the bound");
 }
 
 /// Runs this test binary again with `id` off, the tests named, and

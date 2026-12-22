@@ -18,7 +18,9 @@ import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import { type Ack, DEEP } from '../../client/src/write.ts'
+import { type Ack, DEEP, FIELD_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../../client/src/write.ts'
+import { putSteps } from '../../client/src/codec/change.ts'
+import { Writer } from '../../client/src/codec/num.ts'
 import { layout, positionBytes } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
@@ -343,6 +345,37 @@ test('A8\'s W1: a handler\'s write, or batch, whose record could never fit an em
     await call(line, m, 7, 'big', null)
     assert.deepEqual(got.map(code), ['too-large refused', 'too-large refused'])
     assert.match((got[0] as FeroError).hint, /a write holds at most 1 MiB/)
+    const s = step(line, m)
+    assert.deepEqual(s.hands.map(brief), [[['ended', 'ok'], []]], 'nothing but the end goes down')
+    assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])
+  })
+})
+
+test('5.12\'s W1: a handler\'s merge one byte past the bound the kernel reckons, a record a key, is too-large there, and nothing goes down (write-surface.4; spec/SURFACE.md 5.12, item 2)', async () => {
+  // 2,000 keys: 1,999 small ones and a text, sized so that the kernel's `merge_most` is one byte
+  // past an empty batch's room.
+  const fields = (n: number): Record<string, unknown> => {
+    const o: Record<string, unknown> = {}
+    for (let i = 1; i < 2000; i++) o[`k${i}`] = i
+    o.pad = 'x'.repeat(n)
+    return o
+  }
+  const w = new Writer(32)
+  putSteps(w, [P0])
+  const most = (n: number): number => RECORD_MOST + changeBytes({ type: 'update', rows: [P0], path: [], at: null, value: fields(n) }) + 2000 * (RECORD_MOST + w.n + FIELD_MORE)
+  const n = 1_000_000 - most(1_000_000) + ROOM_MOST + 1
+  assert.equal(most(n), ROOM_MOST + 1)
+  await withMain(async (line, m) => {
+    let got: unknown = null
+    await open(line, m, {
+      async big(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { set(v: unknown): PromiseLike<Ack> }
+        got = await Promise.resolve(at.set(op.merge(fields(n)))).then((v) => v, (e: unknown) => e)
+        return 'ok'
+      },
+    })
+    await call(line, m, 7, 'big', null)
+    assert.equal(code(got), 'too-large refused')
     const s = step(line, m)
     assert.deepEqual(s.hands.map(brief), [[['ended', 'ok'], []]], 'nothing but the end goes down')
     assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])

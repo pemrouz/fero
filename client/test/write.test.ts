@@ -4,15 +4,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT, FeroError, TIMEOUT, codeName, refused } from '../src/error.ts'
-import { FROM, HEAD_MOST, type Issued, OP_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../src/write.ts'
+import { FIELD_MORE, FROM, HEAD_MOST, type Issued, OP_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
 import { Client, NOT_NOW_MS, QUEUE_BYTES, QUEUE_MOST, SESSIONS, WRITE_MS } from '../src/client.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
-import { type Change } from '../src/codec/change.ts'
-import { varintLen } from '../src/codec/num.ts'
+import { type Change, putSteps } from '../src/codec/change.ts'
+import { Writer, varintLen } from '../src/codec/num.ts'
 import { Script, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -312,6 +312,37 @@ test('W1: a write whose record could never fit an empty batch is too-large at is
   await f.set([k, 'p'.repeat(opAt + 1)], 1)
   assert.equal(s.kind('write').length, 5, 'at the bound each goes; a plain write of the op\'s key one byte past goes too')
   assert.equal(s.last().ask.numbers.number, 5, 'no number taken by a refusal')
+})
+
+/** The fields of a merge of `keys` keys: `keys - 1` small ones and a text of `n` units last. */
+const mergeFields = (keys: number, n: number): Record<string, unknown> => {
+  const o: Record<string, unknown> = {}
+  for (let i = 1; i < keys; i++) o[`k${i}`] = i
+  o.pad = 'x'.repeat(n)
+  return o
+}
+
+test('W1: a merge is reckoned as the kernel reckons it, a record a key: at the bound it goes, one byte past it is too-large, nothing sent (write-surface.4; spec/SURFACE.md 5.12, item 2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  assert.equal(FIELD_MORE, 2, 'the kernel\'s FIELD_MORE')
+  // For each key, a record's most, the row key's bytes and 2: `merge_most`, with no op's 8.
+  const w = new Writer(32)
+  putSteps(w, [k])
+  const each = RECORD_MOST + w.n + FIELD_MORE
+  const at = [1, 2000].map((keys) => {
+    const n = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: mergeFields(keys, n) }), ROOM_MOST - RECORD_MOST - keys * each)
+    return [keys, n] as const
+  })
+  for (const [keys, n] of at) {
+    const e = await fails(f.set([k], op.merge(mergeFields(keys, n + 1))))
+    assert.equal(e.code, 'too-large', `a merge of ${keys} keys one byte past`)
+    assert.match(e.hint, /at most 1 MiB/)
+  }
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  for (const [keys, n] of at) await f.set([k], op.merge(mergeFields(keys, n)))
+  assert.equal(s.kind('write').length, 2, 'at the bound each goes')
 })
 
 test('W1: a batch is reckoned with its items summed: past the bound it is too-large, nothing sent (write-surface.4)', async () => {

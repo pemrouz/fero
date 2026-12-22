@@ -78,6 +78,22 @@ export const RECORD_MOST = 52
 export const OP_MORE = 8
 /** The most bytes an empty batch takes in: 2^20 less its head and checksum, as the kernel's `ROOM_MOST` (`links.4`). */
 export const ROOM_MOST = 2 ** 20 - EMPTY
+/** The bytes a merge's field set adds past its key's value: its path's count and its step's tag, as the kernel's `FIELD_MORE`. */
+export const FIELD_MORE = 2
+
+/**
+ * What a merge adds past its change and a record's most, as the kernel's `merge_most` reckons it
+ * (spec/SURFACE.md 5.9, 5.12): for each own key of its operand, the field set it makes on a row
+ * that is an object, a record's most, the row key's bytes (its list, count first) and
+ * `FIELD_MORE`. A merge carries no op's 8: on a row not there its record is its operand.
+ */
+export const mergeMore = (change: Change): number => {
+  const value = change.value
+  if (typeof value !== 'object' || value === null) return 0
+  const w = new Writer(32)
+  putSteps(w, change.rows)
+  return Object.keys(value).length * (RECORD_MOST + w.n + FIELD_MORE)
+}
 
 /** The bytes of a change's fields 2 to 4 (SHAPES 5.1), as a record takes it whole. */
 export const changeBytes = (change: Change): number => {
@@ -89,11 +105,14 @@ export const changeBytes = (change: Change): number => {
 /**
  * Whether changes whose items took `item` bytes, `ops` of them ops, would make records past an
  * empty batch's room, as the kernel's batch cut reckons them (spec/SURFACE.md 5.10 pick 1): each
- * a record's most past its change's bytes, and 8 more for an op. `changes` measures them, and is
- * called only near the bound, since an item's bytes hold its change's.
+ * a record's most past its change's bytes, 8 more for an op, and for a merge `more`, its keys'
+ * records ([`mergeMore`]). `changes` measures them, and is called only near the bound, since an
+ * item's bytes hold its change's.
  */
-export const pastRoom = (item: number, count: number, ops: number, changes: () => number): boolean =>
-  item + count * RECORD_MOST + ops * OP_MORE > ROOM_MOST && changes() + count * RECORD_MOST + ops * OP_MORE > ROOM_MOST
+export const pastRoom = (item: number, count: number, ops: number, changes: () => number, more = 0): boolean => {
+  const records = count * RECORD_MOST + ops * OP_MORE + more
+  return item + records > ROOM_MOST && changes() + records > ROOM_MOST
+}
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
 export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
@@ -366,8 +385,11 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
     tally.encodes++
     const body = encodeAskItem({ kind: 'write', write: op === undefined ? { change, guard, marked } : { change, guard, marked, op } })
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
-    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting. Off, only the frame's cap.
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, op === undefined ? 0 : 1, () => changeBytes(change)), false)) {
+    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
+    // records, as the kernel reckons it (5.12). Off, only the frame's cap.
+    const merge = op?.kind === 'merge'
+    const ops = op === undefined || merge ? 0 : 1
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), merge ? mergeMore(change) : 0), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
