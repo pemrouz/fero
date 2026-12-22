@@ -5,7 +5,10 @@
 //! The kernel's `Tape` is filled at Node's door (RECORDER 2.1). After a
 //! step whose buffer holds `hand` bytes or more, the kernel thread swaps
 //! it for an empty one and hands it to the writer through a `PortOut`
-//! ([`TapeEnd`]), as it hands rows to the journal. The writer writes each
+//! ([`TapeEnd`]), as it hands rows to the journal. A quiet thread's goes at
+//! a tick, `age_ns` after its last hand, once it holds more than ticks, so
+//! a hard kill loses little of its tape too (2.15, "As built at HT6: the
+//! picks", 14). The writer writes each
 //! buffer whole at the end of the life's tape file by one positioned
 //! write, never flushed, and hands the buffer back emptied. A file is
 //! SHAPES 6.2's header and whole events, named `tape-<E>-<n>` by the
@@ -45,6 +48,9 @@ use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 pub struct Dials {
     /// A buffer is handed once it holds this many bytes: 64 KiB.
     pub hand: usize,
+    /// A buffer that holds an input which is no tick is handed at a tick
+    /// once this many nanoseconds have passed since the last hand: 200 ms.
+    pub age_ns: u64,
     /// The writer's queue, in buffers: 256.
     pub queue: usize,
     /// A file's roll size, in bytes: 64 MiB.
@@ -61,8 +67,15 @@ pub struct Dials {
 
 impl Dials {
     /// The shell's first values.
-    pub const SHELL: Dials =
-        Dials { hand: 64 << 10, queue: 256, roll: 64 << 20, window: 1 << 30, keep: 4, wait_ns: 10_000_000_000 };
+    pub const SHELL: Dials = Dials {
+        hand: 64 << 10,
+        age_ns: 200_000_000,
+        queue: 256,
+        roll: 64 << 20,
+        window: 1 << 30,
+        keep: 4,
+        wait_ns: 10_000_000_000,
+    };
 
     /// Whether the dials hold together: a buffer of one byte or more, a
     /// queue, and a roll past a file's header, within the window.
@@ -176,6 +189,9 @@ impl TapeWriter {
             back: PortIn::new(back),
             spares: (0..self.dials.keep).map(|_| Vec::with_capacity(self.dials.hand * 2)).collect(),
             handed: 0,
+            more: false,
+            seen: 0,
+            at: 0,
             done,
             counts: Arc::clone(&self.counts),
             dials: self.dials,
@@ -397,6 +413,12 @@ pub struct TapeEnd {
     spares: Vec<Vec<u8>>,
     /// Buffers handed, the outbox's among them.
     handed: u64,
+    /// The buffer holds an input that is no tick.
+    more: bool,
+    /// `handed` at the last look at the buffer's age, and that look's time
+    /// or the last hand's by age.
+    seen: u64,
+    at: u64,
     /// This end's buffers the writer is done with.
     done: Arc<AtomicU64>,
     counts: Arc<Counts>,
@@ -416,6 +438,30 @@ impl TapeEnd {
         self.give(buf)
     }
 
+    /// The buffer holds an input that is no tick, so its age counts.
+    pub const fn more(&mut self) {
+        self.more = true;
+    }
+
+    /// At a tick at `now`: `buf` handed when it holds an input that is no
+    /// tick and `age_ns` has passed since the last hand (spec/SHELL.md
+    /// 2.15, "As built at HT6: the picks", 14). A hand by size is seen
+    /// here, at the next look, so no step reads a clock for it.
+    ///
+    /// # Errors
+    /// [`Gone`] when the writer hung up.
+    pub fn aged(&mut self, buf: &mut Vec<u8>, now: u64) -> Result<(), Gone> {
+        if self.seen != self.handed {
+            (self.seen, self.at) = (self.handed, now);
+        }
+        if !self.more || now.saturating_sub(self.at) < self.dials.age_ns {
+            return Ok(());
+        }
+        self.give(buf)?;
+        (self.seen, self.at) = (self.handed, now);
+        Ok(())
+    }
+
     /// Hands `buf` now, whatever it holds (a stop's last bytes), and swaps
     /// it for an empty one; nothing when it is empty. The buffers back are
     /// taken here: they are no work, so they ring no bell.
@@ -428,6 +474,7 @@ impl TapeEnd {
                 self.spares.push(b);
             }
         }
+        self.more = false;
         if buf.is_empty() {
             return Ok(());
         }

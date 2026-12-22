@@ -4,6 +4,9 @@
 //!
 //! - `a_server_of_ones_lives_replay_the_same`: two lives of one server in
 //!   this process, the second restoring the first's writes.
+//! - `a_quiet_servers_tapes_are_on_disk`: a dir copied while its server
+//!   runs quiet, as a hard kill leaves it, under both settings (2.15, "As
+//!   built at HT6: the picks", 14).
 //! - `a_root_call_during_a_slow_restore_waits_for_its_open`: pick 16's
 //!   wait (7.5; server/DESIGN.md 7.2).
 //! - `frames_split_on_the_socket_are_whole_on_the_tape`: the split-socket
@@ -173,6 +176,60 @@ fn a_server_of_ones_lives_replay_the_same() {
     *trace.lives[0].tape.last_mut().unwrap() ^= 1;
     let r = replay_life(&trace, &trace.lives[0]).unwrap();
     assert!(matches!(&r, Replayed::Differs(w) if w.ends_with("kind 17): its effects")), "{r:?}");
+}
+
+/// A dir's files, copied as they stand, as a hard kill leaves them.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let at = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &at);
+        } else {
+            std::fs::copy(e.path(), at).unwrap();
+        }
+    }
+}
+
+/// A quiet thread's tape is on disk within 200 ms (spec/SHELL.md 2.15, "As
+/// built at HT6: the picks", 14): a few writes, half a second with nothing
+/// asked, and the dir copied while its server still runs. Each thread's
+/// tape in the copy is the start of the one the stop leaves, and all that
+/// is missing from it is ticks and the stop's own digest, so every input of
+/// every write answered is there; each replays `same`.
+#[test]
+fn a_quiet_servers_tapes_are_on_disk() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    for (threads, tapes) in [(tape::Threads::One, 1), (tape::Threads::Group, 3)] {
+        let (dir, copy) = (Scratch::new(), Scratch::new());
+        let hosts = vec![port()];
+        let halts: Halts = Arc::default();
+        let s = Server::start(Opts { threads, ..opts(&dir, &hosts, Arc::new(RealDisk), &halts) }).unwrap();
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        writes(&s, &hosts, 20, 0x33);
+        assert!(!turn_until(&s, 500, |_| false));
+        copy_dir(dir.path(), copy.path());
+        assert!(s.stop(), "{threads:?}: stops cleanly");
+        assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+        let (at, end) = (Trace::read(&RealDisk, copy.path()).unwrap(), Trace::read(&RealDisk, dir.path()).unwrap());
+        assert_eq!((at.lives.len(), end.lives.len()), (tapes, tapes), "{threads:?}");
+        for (c, e) in at.lives.iter().zip(&end.lives) {
+            let whole = &e.tape[..c.tape.len()];
+            assert!(whole == c.tape, "{threads:?} thread {}: the copy is no start of the whole tape", c.thread);
+            let (held, all) = (events_of(&c.tape), events_of(&e.tape));
+            assert!(held.iter().any(|h| h.0 != kind::TICK && h.0 != kind::DIGEST), "{threads:?} thread {}", c.thread);
+            let lost: Vec<u8> = all[held.len()..].iter().map(|h| h.0).collect();
+            assert!(
+                lost.iter().all(|k| *k == kind::TICK || *k == kind::DIGEST),
+                "{threads:?} thread {}: a kill would lose {lost:?}",
+                c.thread
+            );
+            let r = replay_life(&at, c).unwrap();
+            assert!(matches!(r, Replayed::Same(n) if n > 0), "{threads:?} thread {}: {r:?}", c.thread);
+        }
+    }
 }
 
 /// The real disk, with each read of a journal segment made `ms` long once
@@ -359,9 +416,9 @@ fn answer_to(s: &mut TcpStream, ask: u64) -> Option<u8> {
 }
 
 /// A life's tape events, owned: each one's kind, its link for a link up
-/// or a frame, and a frame's bytes.
+/// or a frame, and a frame's bytes; none of a tape with no file yet.
 fn events_of(tape: &[u8]) -> Vec<(u8, u32, Vec<u8>)> {
-    let mut r = wire::Reader::new(tape.get(usize::try_from(wire::file::HEADER).unwrap()..).unwrap());
+    let mut r = wire::Reader::new(tape.get(usize::try_from(wire::file::HEADER).unwrap()..).unwrap_or_default());
     let mut out = Vec::new();
     while !r.is_done() {
         let e = r.tape_event().unwrap();

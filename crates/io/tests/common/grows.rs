@@ -833,6 +833,8 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
             *a.lock().unwrap_or_else(PoisonError::into_inner) = Some(tape_bytes(&folder));
             h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"));
         }),
+        // No buffer goes by its age: the halt alone hands each tape.
+        tape: ::io::tape::Dials { age_ns: u64::MAX, ..::io::tape::Dials::SHELL },
         ..opts(&dir, &hosts, 0, &halts)
     };
     let s = Server::start(o).map_err(|e| e.to_string())?;

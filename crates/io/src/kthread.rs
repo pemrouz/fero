@@ -1085,6 +1085,11 @@ impl Run {
         }
         self.tick_at = now + self.k.dials.tick_ns;
         self.step(Input::Tick, NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
+        // A quiet thread's tape goes to its writer by its age (2.15, "As
+        // built at HT6: the picks", 14).
+        if !self.faulted && self.k.writer.aged(&mut self.k.tape.buf, now).is_err() {
+            self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
+        }
         self.k.stats.ticks.fetch_add(1, Ordering::Release);
         self.publish();
         // `dir-lease.7`'s off form under `group` (pick 16): the front
@@ -1175,6 +1180,9 @@ impl Run {
         let from = self.marks.as_ref().map(|_| clock::steady_ns());
         let metered = self.k.meter.as_ref().map(|_| (clock::steady_ns(), self.k.tape.buf.len()));
         let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
+        if kind != Input::Tick {
+            self.k.writer.more();
+        }
         match panic::catch_unwind(AssertUnwindSafe(|| f(node, tape, out))) {
             Ok(()) => match metered {
                 None => self.after(),

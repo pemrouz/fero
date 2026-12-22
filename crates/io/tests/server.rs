@@ -792,8 +792,9 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
 /// pause is counted under the tape (the fourth number), and while it holds
 /// no ask is taken. The writer goes on: the pause ends and the tape's
 /// outbox is empty within 250 ms with no ask stepped, since only the loop's
-/// own pass tries the outbox then (a tick's event is far under 8 KiB, so no
-/// step hands a buffer and no send flushes it).
+/// own pass tries the outbox then (a tick's event is far under 8 KiB and no
+/// buffer is handed by its age here, so no step hands a buffer and no send
+/// flushes it).
 #[test]
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
@@ -805,7 +806,7 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.run = Loop { outbox: 16 << 10, ..Loop::SHELL };
-    o.tape = ::io::tape::Dials { hand: 8 << 10, queue: 2, ..::io::tape::Dials::SHELL };
+    o.tape = ::io::tape::Dials { hand: 8 << 10, queue: 2, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
@@ -848,16 +849,16 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
 /// A panic on the kernel thread outside a step (spec/SHELL.md 2.9, "H7's
 /// review fixes", pick 2): the tick's look at Node panics. It is a kernel
 /// fault as a step's is: the halt is `Fault` with the text, and the tape's
-/// buffer is handed, which with a hand size no step reaches is the only
-/// way tape bytes are on disk. Old code: the thread died with no halt and
-/// no tape; with `input-recorder.5` off: no tape.
+/// buffer is handed, which with a hand size and an age no step reaches is
+/// the only way tape bytes are on disk. Old code: the thread died with no
+/// halt and no tape; with `input-recorder.5` off: no tape.
 #[test]
 fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
     let dir = Scratch::new();
     let hosts = vec![port()];
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
-    o.tape = ::io::tape::Dials { hand: 1 << 30, ..::io::tape::Dials::SHELL };
+    o.tape = ::io::tape::Dials { hand: 1 << 30, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "the server leads");
@@ -882,8 +883,8 @@ fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
 /// A server of one with its tape writer's first write held, and its clean
 /// stop begun on a thread: the server's stats, folder and epoch, the
 /// pause, the stop's thread, and the disk (SHELL 2.9, "H7's review
-/// fixes", pick 3). The tape is far under its hand size, so the writer's
-/// first write is the clean stop's own.
+/// fixes", pick 3). The tape is far under its hand size and never handed by
+/// its age, so the writer's first write is the clean stop's own.
 fn stopping_with_a_held_writer(
     wait_ns: u64,
 ) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
@@ -893,7 +894,7 @@ fn stopping_with_a_held_writer(
     let d = FaultDisk::new(who(41), &World::new());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
-    o.tape = ::io::tape::Dials { wait_ns, ..::io::tape::Dials::SHELL };
+    o.tape = ::io::tape::Dials { wait_ns, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "the server leads");
@@ -957,7 +958,7 @@ fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
 /// A halt that is no clean stop and no kernel fault drops the tape's tail,
 /// counted (SHELL 2.9, "H7's review fixes", pick 4). The journal's next
 /// flush fails, which condemns the dir and halts the server; no tape buffer
-/// was handed (the hand size is out of reach), so the tape file is never
+/// was handed (the hand size and the age are out of reach), so the tape file is never
 /// made, and the bytes of the buffer are counted in `tape-lost`. Old code:
 /// nothing counted.
 #[test]
@@ -968,7 +969,7 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     let d = FaultDisk::new(who(41), &World::new());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
-    o.tape = ::io::tape::Dials { hand: 1 << 30, ..::io::tape::Dials::SHELL };
+    o.tape = ::io::tape::Dials { hand: 1 << 30, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
     assert!(turn_until(&s, 10_000, leads), "the server leads");

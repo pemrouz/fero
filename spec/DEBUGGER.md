@@ -48,7 +48,7 @@ Each hop shows its time on its own server's clock, as its tape last told it. Whe
 
 ## 4. Hops lost with a tape's end
 
-A server killed by `SIGKILL` loses its tape's last buffer, under 64 KiB, by design (SHELL 2.9, "A hard kill"). So a write the killed leader sealed last can have no seal, no disk entry and no answer on any tape, though the other copies hold its commit and apply (sketch ask 2). The debugger goes on, and since the fix below, so does the viewer's check.
+A server killed by `SIGKILL` loses the last buffer of each kernel thread's tape, under 64 KiB and, since HT6, at most what the thread's last 205 ms gave, by design (SHELL 2.9, "A hard kill"; 2.15, HT6's picks, 14). So a write the killed leader sealed last can have no seal, no disk entry and no answer on any tape, though the other copies hold its commit and apply (sketch ask 2). The debugger goes on, and since the fix below, so does the viewer's check.
 
 Where a server runs several kernel threads *(HT6)*, each thread's tape loses its own last buffer, so everything below is read on the tape of the group's own thread, and the words name the thread when it is not thread 0: `lost with the end of server <k> life <l> thread <t>'s tape`. The front's tape holds the record of every line call. When a kill cut it, or cut a thread's tape that a call needed, the life's line view ends early and says where; an own ask whose answer lies past that end has none.
 

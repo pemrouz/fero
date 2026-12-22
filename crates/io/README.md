@@ -45,7 +45,7 @@ its start check alone, which refuses to start a server with
 | `src/load.rs` | H6 | a client of one session over real sockets: writes numbered in each slot's stream, a window in flight, a rate, a share of calls, rows in one partition or each in its own (`spread`); a write told "not now" sent again after its wait, `moved` followed, every open write sent again on the next server when a link ends |
 | `src/bin/bare.rs` | H6 | one server and the stand-in main thread, for `three.rs` and the hop; its lines say when it is up, when a copy starts or stops leading, its applied indexes, the hop's buckets and the counted block at its stop; test switches from the environment: the duty's plant, a slow flush, a short lease, the hop, the listen call |
 | `src/bin/load.rs` | H6 | `load`'s client for a set time, printing what it was answered |
-| `src/tape.rs` | H7 | the tape writer thread (SHELL 2.9, "As built at H7"): buffers of 64 KiB or more handed by the kernel thread through a bounded queue it never waits on, each written whole by one positioned write behind the file's header, files `tape-<E>-<n>` named by their first event and rolled at 64 MiB, this life's files kept to a window of 1 GiB, never flushed, the buffers handed back emptied; a failed write ends the tape and counts the bytes let go; `Made`, the `node-<E>` line of what each life's Node was made with; `Trace`, a dir read back as a trace (each life's tape files joined and checked, its `node-<E>`, each folder's journal rows in chain order, a segment read only as far as its rows go, a piece of 1 MiB at a time, since HT6); since HT4 one entry a kernel thread of a life |
+| `src/tape.rs` | H7 | the tape writer thread (SHELL 2.9, "As built at H7"): buffers of 64 KiB or more handed by the kernel thread through a bounded queue it never waits on, each written whole by one positioned write behind the file's header, files `tape-<E>-<n>` named by their first event and rolled at 64 MiB, this life's files kept to a window of 1 GiB, never flushed, the buffers handed back emptied; a failed write ends the tape and counts the bytes let go; `Made`, the `node-<E>` line of what each life's Node was made with; `Trace`, a dir read back as a trace (each life's tape files joined and checked, its `node-<E>`, each folder's journal rows in chain order, a segment read only as far as its rows go, a piece of 1 MiB at a time, since HT6); since HT4 one entry a kernel thread of a life; since HT6 a quiet thread's buffer is handed at a tick 200 ms after its last hand, once it holds an input that is no tick (`age_ns`; SHELL 2.15, "As built at HT6: the picks", 14) |
 | `src/kthread.rs` | H7 | the hand-off to the tape writer after each step, its outbox a fourth cause of the ask inbox's pause; the last digest at a clean stop; Node stepped inside `catch_unwind`, and on a fault every buffer written, the faulting input last, before the halt `Fault` (`input-recorder.5`) |
 | `src/server.rs` | H7 | the tape writer started with the other threads and stopped last; `node-<E>` written before the kernel thread starts; `panic_hook()`, which aborts on a panic on any thread but the kernel thread; the halt `Fault` written and aborted on; a call's wait parks 10 ms at most at a time, so a caller sees a kernel thread that ended |
 | `src/bin/bare.rs` | H7 | the panic hook installed first; `FERO_BARE_FAULT=<path>`, R11's plant: once the file is there, a fresh point of a resource never opened; the stop line's fourth pause number (the tape) and `tape-lost <bytes>` |
@@ -218,8 +218,13 @@ its start check alone, which refuses to start a server with
   new one: it refuses to write beside an earlier run's files. It ends `ok
   trace: <s> servers, <l> lives, <t> threads, <g> gaps`. `tests/lines.rs`
   holds that line view to what the calling thread was given on a real
-  server, every take's bytes and, under `one`, every read's, then ends it
-  early on a cut tape and refuses one that ends early for no reason.
+  server, every take's bytes and every read's, under both settings, a
+  closed resource's answer in its place among them; then ends it early on
+  a cut tape and refuses one that ends early for no reason; and reads a
+  dir of several journal segments. `tests/tape.rs` holds the age a quiet
+  thread's buffer is handed at (and that a steady run of such hands makes
+  no new buffer), and `tests/recorder.rs` copies a quiet server's dir while
+  it runs: each thread's tape there lacks only ticks.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
