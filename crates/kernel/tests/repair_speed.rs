@@ -63,11 +63,19 @@
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --features tally --test repair_speed -- --ignored --nocapture`.
 //!
-//! As read on the cloud box, 2026-12-22, two runs: `votes`, `tick`,
-//! `appended`, `cut` and `marked` 0.6 to 1.4 ns, 1.0 to 1.3 times the
-//! floor beside them; `look` 10 to 16 ns, 0.3 to 0.4 of a `REPAIR`'s read;
-//! `asked` 4 to 6 ns, 0.11 to 0.15 of it; `repaired` 24 to 48 ns, 1.1 to
-//! 1.3 times the batch's check; no room grown.
+//! As read on the cloud box, 2026-12-22, after G13's review, two runs:
+//! `votes`, `tick`, `takes`, `appended`, `cut` and `marked` 0.6 to 2.2 ns,
+//! 0.9 to 1.5 times the floor beside them; `look` 10 to 14 ns, 0.35 to
+//! 0.48 of a `REPAIR`'s read; `asked` 4 to 6 ns, 0.14 to 0.17 of it;
+//! `repaired` 22 to 25 ns, 1.14 to 1.28 times the batch's check; `flushed`
+//! 6 to 7 ns, 9 to 12 times the floor in rounds; no room grown. The box
+//! runs at two speeds from run to run (the batch's check 19 or 28 ns), so
+//! a change is read beside the form before it, run in turn: `repaired` and
+//! `flushed` searching the marks once, not twice, read 1.15 to 1.27 times
+//! the check (one run 1.46) against 1.14 to 1.32, and `flushed` 6.0 to
+//! 7.0 ns against 6.6 at the faster speed and 9.9 to 13.2 against 9.8 to
+//! 14.5 at the slower: no gain the box can read, with one mark held, and
+//! the simpler form is kept.
 
 #![allow(clippy::print_stdout)]
 

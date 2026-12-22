@@ -410,11 +410,12 @@ impl Repair {
     /// waits for its repair row's flush.
     pub fn repaired(&mut self, m: &Message<'_>, fx: &mut Fx) -> Taken {
         let Verb::Repaired { index, term, batch } = m.verb else { return Taken::Other };
-        let Some(b) = self.find(index) else {
+        let found = self.bad.binary_search_by_key(&index, |b| b.mark.index).ok();
+        let Some((i, b)) = found.and_then(|i| Some((i, self.bad.get_mut(i)?))) else {
             self.counts.late += 1;
             return Taken::Late;
         };
-        if let Err(why) = rule!("par-repair.5", judge(&b, term, batch), off = Ok(())) {
+        if let Err(why) = rule!("par-repair.5", judge(b, term, batch), off = Ok(())) {
             match why {
                 Taken::Doubled => self.counts.doubled += 1,
                 Taken::Term => self.counts.term += 1,
@@ -422,16 +423,17 @@ impl Repair {
             }
             return why;
         }
-        if let Ok(i) = self.bad.binary_search_by_key(&index, |b| b.mark.index) {
-            if let Some(kept) = self.bad.get_mut(i) {
-                kept.kept = true;
-                kept.next = NEVER;
-            }
-        }
+        b.kept = true;
+        b.next = NEVER;
+        let mark = b.mark;
         self.counts.kept += 1;
-        self.settle(b.mark, false, fx);
+        // The mark waits for its repair row's flush; off, it clears here.
+        if rule!("par-repair.6", false, off = true) {
+            self.bad.remove(i);
+            self.cleared(fx);
+        }
         self.redue();
-        Taken::Keep(b.mark)
+        Taken::Keep(mark)
     }
 
     /// The repair row of `mark` is flushed: its mark clears, and it gives
@@ -441,10 +443,12 @@ impl Repair {
     /// kept batch only on true.
     #[must_use = "Node applies the kept batch only when its mark cleared"]
     pub fn flushed(&mut self, mark: Mark, fx: &mut Fx) -> bool {
-        if !self.find(mark.index).is_some_and(|b| b.kept && b.mark == mark) {
+        let found = self.bad.binary_search_by_key(&mark.index, |b| b.mark.index).ok();
+        let Some(i) = found.filter(|&i| self.bad.get(i).is_some_and(|b| b.kept && b.mark == mark)) else {
             return false;
-        }
-        self.settle(mark, true, fx);
+        };
+        self.bad.remove(i);
+        self.cleared(fx);
         self.redue();
         true
     }
@@ -568,15 +572,10 @@ impl Repair {
         }
     }
 
-    /// Clears the kept `mark` once its repair row is `flushed`.
-    fn settle(&mut self, mark: Mark, flushed: bool, fx: &mut Fx) {
-        if rule!("par-repair.6", flushed, off = true) {
-            if let Ok(i) = self.bad.binary_search_by_key(&mark.index, |b| b.mark.index) {
-                self.bad.remove(i);
-            }
-            self.reheld();
-            self.changed(fx);
-        }
+    /// A kept mark cleared: `held` read again and the files asked for.
+    fn cleared(&mut self, fx: &mut Fx) {
+        self.reheld();
+        self.changed(fx);
     }
 
     /// Each mark not kept whose ask is due goes to every other copy.
