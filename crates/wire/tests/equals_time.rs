@@ -15,6 +15,10 @@
 //! for the equal pair and for the unequal one, changed where it is reached
 //! last.
 //!
+//! **The forms**: `equals(a, b)`, with no room, as the bench calls it; and
+//! `equals_in(a, b, keys)`, its room kept warm across calls, as the judge
+//! calls it (since the speed work; before it only the first form was).
+//!
 //! **The reading**, as the bench reads `equals`: `equals` on the pair and
 //! the strict read of the second value, its room kept warm, timed in turn,
 //! 15 rounds, the order swapped each round; each block makes
@@ -28,7 +32,7 @@
 use core::hint::black_box;
 use std::time::Instant;
 
-use wire::value::equals;
+use wire::value::{equals, equals_in};
 use wire::{Keys, Reader};
 
 mod equals_common;
@@ -44,18 +48,22 @@ const ROUNDS: usize = 15;
 enum Form {
     /// `equals(a, b)`, with no room: as the bench calls it.
     NoRoom,
+    /// `equals_in(a, b, keys)`, its room kept warm across calls: as the
+    /// judge calls it.
+    Warm,
 }
 
 impl Form {
     fn name(self) -> &'static str {
         match self {
             Form::NoRoom => "no room",
+            Form::Warm => "warm room",
         }
     }
 }
 
 /// The forms read.
-const FORMS: &[Form] = &[Form::NoRoom];
+const FORMS: &[Form] = &[Form::NoRoom, Form::Warm];
 
 fn nanos(d: core::time::Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap()
@@ -74,6 +82,8 @@ fn reading(form: Form, a: &[u8], b: &[u8], keys: u32) -> (u64, u64, u64) {
     let mut room = Keys::new();
     assert!(Reader::new(b).value(&mut room).is_ok(), "the strict read takes it");
     let want = equals(a, b);
+    let mut warm = Keys::new();
+    assert_eq!(equals_in(a, b, &mut warm), want);
     let (mut ratios, mut eq, mut rd) = (Vec::new(), Vec::new(), Vec::new());
     for r in 0..ROUNDS {
         let mut t = [0u64; 2];
@@ -84,6 +94,7 @@ fn reading(form: Form, a: &[u8], b: &[u8], keys: u32) -> (u64, u64, u64) {
                 if at == 0 {
                     let same = match form {
                         Form::NoRoom => equals(black_box(a), black_box(b)),
+                        Form::Warm => equals_in(black_box(a), black_box(b), &mut warm),
                     };
                     assert_eq!(black_box(same), want);
                 } else {

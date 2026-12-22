@@ -113,8 +113,9 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
-        "fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {",
-        "`equals` past 16 keys sorts a list of its own; no read or writer calls it",
+        "pub fn equals(a: &[u8], b: &[u8]) -> bool {",
+        "a compare with a room of its own, as a caller with none calls it; no read or writer calls it, and \
+         `equals_in` takes the caller's room",
     ),
 ];
 

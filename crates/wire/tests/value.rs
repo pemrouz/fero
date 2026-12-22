@@ -1,10 +1,13 @@
 //! A value (SHAPES 4): every tag written and read back, each refusal by
-//! name, the walk one level at a time, `equals`, and seeded random values
-//! read strictly, in their one legal form.
+//! name, the walk one level at a time, `equals` (E1 to E4 since it was made
+//! fast, spec/SURFACE.md 5.11), and seeded random values read strictly, in
+//! their one legal form.
 
 use wire::num::put_varint;
-use wire::value::{by_value, depth, equals, part, put_value, Part, Value, DEPTH_MAX, NAN};
+use wire::value::{by_value, depth, equals, equals_in, part, put_value, Part, Value, DEPTH_MAX, NAN};
 use wire::{Keys, Reader, Refused};
+
+mod equals_common;
 
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -698,4 +701,228 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
         // to 6 times from 17 keys to 10,000 in the bench's release build.
         assert!(compare < read * 50, "{n} keys: equals {compare:?}, the strict read {read:?}");
     }
+}
+
+// `equals` made fast (spec/SURFACE.md 5.11, the speed work's frame, item 7):
+// E1 to E4, written before its code.
+
+/// The keys E1's objects draw from: short ones; ones that differ only past
+/// a zero byte, which share their first 16 bytes as a number; and ones
+/// longer than 16 bytes that share their first 16.
+fn e_keys() -> Vec<String> {
+    let mut keys: Vec<String> =
+        ["a", "a\0", "a\0\0", "b", "n", "next", "", "k\u{e9}", "length"].iter().map(|k| k.to_string()).collect();
+    for tail in ["", "A", "B", "\0", "AB", "BA"] {
+        keys.push(format!("abcdefghijklmnop{tail}"));
+    }
+    keys.extend((0..30).map(|i| format!("k{i}")));
+    keys.extend((0..10).map(|i| format!("abcdefghijklmnop{i}")));
+    keys
+}
+
+/// A value whose spine nests `d` objects and arrays deep, inside `at`
+/// others: each level an object of 1 to 40 keys (mostly few) or an array of
+/// 1 to 4 items, one of its members the level below, the others values up
+/// to 2 deep, so the whole stays within `DEPTH_MAX`.
+fn spine(rng: &mut Rng, keys: &[String], d: u32, at: u32) -> Value {
+    if d == 0 {
+        return rng.value(0);
+    }
+    let side = 2.min(DEPTH_MAX - at - 1);
+    if rng.below(4) == 0 {
+        let n = 1 + rng.below(4);
+        let below = rng.below(n);
+        return Value::Array(
+            (0..n).map(|i| if i == below { spine(rng, keys, d - 1, at + 1) } else { rng.value(side) }).collect(),
+        );
+    }
+    let n = if rng.below(4) == 0 { 1 + rng.below(40) } else { 1 + rng.below(6) };
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    while u64::try_from(fields.len()).unwrap() < n {
+        let key = rng.pick(keys).clone();
+        if fields.iter().all(|(k, _)| *k != key) {
+            fields.push((key, Value::Null));
+        }
+    }
+    let below = usize::try_from(rng.below(n)).unwrap();
+    for (i, f) in fields.iter_mut().enumerate() {
+        f.1 = if i == below { spine(rng, keys, d - 1, at + 1) } else { rng.value(side) };
+    }
+    Value::Object(fields)
+}
+
+/// `v` changed at one place, at any depth: a value, a key or an item.
+fn changed(v: &mut Value, rng: &mut Rng, keys: &[String]) {
+    let here = rng.below(3) == 0;
+    match v {
+        Value::Object(fields) if !fields.is_empty() => {
+            let at = usize::try_from(rng.below(u64::try_from(fields.len()).unwrap())).unwrap();
+            if !here {
+                return changed(&mut fields[at].1, rng, keys);
+            }
+            if rng.below(2) == 0 {
+                fields[at].1 = rng.value(0);
+            } else {
+                let key = rng.pick(keys).clone();
+                if fields.iter().all(|(k, _)| *k != key) {
+                    fields[at].0 = key;
+                }
+            }
+        }
+        Value::Array(items) if !items.is_empty() => {
+            let at = usize::try_from(rng.below(u64::try_from(items.len()).unwrap())).unwrap();
+            if !here {
+                return changed(&mut items[at], rng, keys);
+            }
+            let len = items.len();
+            if len > 1 && rng.below(2) == 0 {
+                items.swap(at, (at + 1) % len);
+            } else {
+                items[at] = rng.value(0);
+            }
+        }
+        other => *other = rng.value(0),
+    }
+}
+
+/// E1's and E3's seeded pairs: a deep value, the same with its keys in
+/// another order at every level, and half the time changed at one place.
+fn deep_pairs(n: u32) -> Vec<(Value, Value)> {
+    let keys = e_keys();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    (0..n)
+        .map(|_| {
+            let d = u32::try_from(rng.below(u64::from(DEPTH_MAX) + 1)).unwrap();
+            let v = spine(&mut rng, &keys, d, 0);
+            let mut w = shuffled(&v, &mut rng);
+            if rng.below(2) == 0 {
+                changed(&mut w, &mut rng, &keys);
+            }
+            (v, w)
+        })
+        .collect()
+}
+
+/// E1: on seeded deep values, `equals` and `equals_in` with one room kept
+/// across every pair agree with each other and with the reference, both
+/// ways round. Each of these turns it red: a lookup that compares only a
+/// key's first 16 bytes (`a` and `a` with a zero byte after it, or two
+/// long keys that share their first 16); an array's items compared in
+/// another order; a member's mark that a key found it, left from one
+/// compare and read by the next.
+#[test]
+fn e1_equals_agrees_with_the_reference_on_deep_values() {
+    let mut room = Keys::new();
+    let (mut equal, mut unequal, mut deep, mut same_length) = (0u32, 0u32, 0u32, 0u32);
+    for (v, w) in deep_pairs(1_500) {
+        let (a, b) = (enc(&v), enc(&w));
+        assert_eq!(Reader::new(&a).value_tree(), Ok(v.clone()), "a legal value");
+        assert_eq!(Reader::new(&b).value_tree(), Ok(w.clone()), "a legal value");
+        let want = sorted(&v) == sorted(&w);
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            assert_eq!(equals(x, y), want, "{v:?}\n{w:?}");
+            assert_eq!(equals_in(x, y, &mut room), want, "{v:?}\n{w:?}");
+        }
+        if want {
+            equal += 1;
+        } else {
+            unequal += 1;
+            same_length += u32::from(a.len() == b.len());
+        }
+        deep += u32::from(depth(&a).unwrap() > 40);
+    }
+    assert!(equal > 600 && unequal > 400 && deep > 200 && same_length > 100, "{equal} {unequal} {deep} {same_length}");
+}
+
+/// E2: a room warmed on one round of the cases keeps its block through a
+/// second round: no compare in it grows the room, so none makes a heap
+/// call. The members made fresh each compare turn it red.
+#[test]
+fn e2_a_warm_room_keeps_its_block() {
+    let cases = equals_common::cases();
+    let mut room = Keys::new();
+    for c in &cases {
+        assert!(equals_in(&c.a, &c.b, &mut room) && !equals_in(&c.a, &c.changed, &mut room));
+    }
+    let warm = room.room();
+    assert!(warm > 0);
+    for c in &cases {
+        assert!(equals_in(&c.a, &c.b, &mut room), "{}", c.name);
+        assert_eq!(room.room(), warm, "{}", c.name);
+        assert!(!equals_in(&c.a, &c.changed, &mut room), "{}", c.name);
+        assert_eq!(room.room(), warm, "{}", c.name);
+    }
+}
+
+/// E3: `equals_in` reads each value of either side at most once: the count
+/// of the values it reads is at most the values the two hold, on every
+/// case of the bar, both pairs, and on E1's deep values. Each of these
+/// turns it red: the members made again at each object below the first out
+/// of step, as the old form looked up level by level; a lookup that steps
+/// past `b`'s values by reading them.
+#[test]
+fn e3_each_value_is_read_at_most_once() {
+    let values = |bytes: &[u8]| equals_common::values(&Reader::new(bytes).value_tree().unwrap());
+    let mut room = Keys::new();
+    for c in equals_common::cases() {
+        for (pair, b) in [("equal", &c.b), ("unequal", &c.changed)] {
+            let held = values(&c.a) + values(b);
+            assert_eq!(equals_in(&c.a, b, &mut room), pair == "equal");
+            assert!(room.visits() <= held, "{} {pair}: {} values read of {held}", c.name, room.visits());
+            if pair == "equal" {
+                // Equal: every value of both is read, each once.
+                assert_eq!(room.visits(), held, "{} {pair}", c.name);
+            }
+        }
+    }
+    for (v, w) in deep_pairs(300) {
+        let (a, b) = (enc(&v), enc(&w));
+        let held = equals_common::values(&v) + equals_common::values(&w);
+        let same = equals_in(&a, &b, &mut room);
+        assert!(room.visits() <= held, "{} values read of {held}: {v:?}\n{w:?}", room.visits());
+        if same && a != b {
+            assert_eq!(room.visits(), held);
+        }
+    }
+}
+
+/// E4: bytes that do not parse, on either side, deep values among them,
+/// never panic, and equal only a value they still read as strictly:
+/// `equals` and `equals_in` give the reference's answer, and the same as
+/// each other.
+#[test]
+fn e4_bytes_that_do_not_parse_equal_nothing() {
+    let mut rng = Rng(0x6a09_e667_f3bc_c908);
+    let mut room = Keys::new();
+    let (mut read, mut refused, mut equal) = (0u32, 0u32, 0u32);
+    for (i, (v, w)) in deep_pairs(400).into_iter().enumerate() {
+        let (a, b) = (enc(&v), enc(&w));
+        for _ in 0..12 {
+            let mut bad = if i % 2 == 0 { a.clone() } else { b.clone() };
+            let at = usize::try_from(rng.below(u64::try_from(bad.len()).unwrap())).unwrap();
+            match rng.below(4) {
+                0 | 1 => bad[at] = u8::try_from(rng.below(256)).unwrap(),
+                2 => bad.truncate(at),
+                _ => bad.insert(at, *rng.pick(&[0x00, 0x01, 0x05, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x80, 0xff])),
+            }
+            // What the bytes still read as, strictly and whole.
+            let mut r = Reader::new(&bad);
+            let tree = r.value_tree().ok().filter(|_| r.is_done());
+            if tree.is_some() {
+                read += 1;
+            } else {
+                refused += 1;
+            }
+            for other in [&v, &w] {
+                let x = enc(other);
+                let want = tree.as_ref().is_some_and(|t| sorted(t) == sorted(other));
+                equal += u32::from(want);
+                assert_eq!(equals(&bad, &x), want, "{bad:02x?}");
+                assert_eq!(equals(&x, &bad), want, "{bad:02x?}");
+                assert_eq!(equals_in(&bad, &x, &mut room), want, "{bad:02x?}");
+                assert_eq!(equals_in(&x, &bad, &mut room), want, "{bad:02x?}");
+            }
+        }
+    }
+    assert!(read > 500 && refused > 1_500 && equal > 10, "{read} read, {refused} refused, {equal} equal");
 }
