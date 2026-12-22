@@ -31,7 +31,9 @@
 //!   with one link and one ask number;
 //! - with the `tally` feature, the judgements, and the room of the values
 //!   kept for ends that wait, which is used again;
-//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard;
+//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard, and
+//!   (since its review) in a hand-in taken whole, where it reads the
+//!   changes before it and one that fails puts the whole back;
 //! - B7 (spec/SURFACE.md 5.8): a hand-in taken whole (`writer-judging.6`),
 //!   all or none, never split, and that id switched off in a copy of this
 //!   binary turning it red; each of its changes answered `unknown` at a
@@ -1594,6 +1596,35 @@ fn b7_a_whole_hand_in_is_taken_whole_or_not_at_all() {
     assert_eq!(t.fx.full, None);
     let index = t.seal_append();
     assert_eq!(t.commit(index), [done(c, 7), done(c, 8), ended(c, 0)], "whole in the next batch, then the end");
+}
+
+/// B7 and Q4 (spec/SURFACE.md 5.8 and 5.11): in a hand-in taken whole, an
+/// `equals` guard reads what the changes before it set. One that fails
+/// refuses the whole: only that change is answered, at once, `conflict`
+/// with the row's version once the changes before it are put back;
+/// nothing is logged; the log end and the rows are as before.
+#[test]
+fn b7_a_whole_hand_ins_equals_guard_reads_its_own_changes() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &[set(1, "a", 5)]).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 2)]);
+    t.apply(index);
+    let (end, rows) = (t.whole_end(), t.rows());
+    let ws = [set(2, "a", 7), set(3, "a", 8).equals(7), set(4, "a", 9).equals(99)];
+    let conflict = (c.0, c.1, 0, CONFLICT, None, Some(2));
+    assert_eq!(t.whole(c, End::Goes, &ws), [conflict], "only the refused change, at a's version after the put back");
+    assert_eq!(t.hands(), [(0, 4)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    assert_eq!((t.whole_end(), t.rows()), (end, rows), "the log end and the rows are as before");
+    // The first two alone are taken: the second reads the first's 7.
+    let ws = [set(5, "a", 7), set(6, "a", 8).equals(7)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 3), done(c, 4)]);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 4, bytes(&Value::Int(8)))]);
 }
 
 /// B7, the review of A2's batches: a whole hand-in whose changes are not

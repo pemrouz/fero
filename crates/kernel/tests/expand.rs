@@ -4,7 +4,8 @@
 //! - M1: a merge (`field-records.1`): on a row that is an object, one
 //!   field set a key of its operand, in its order, in one entry, all or
 //!   none; on a missing row, the whole row; on a number, `conflict`; its
-//!   size reckoned per key;
+//!   size reckoned per key; its `equals` guard judged once, on the whole
+//!   row (since the `equals` step's review);
 //! - R1 to R4 and R6: room writes (`room-write.1`, `.2`): `room.set`
 //!   sets each row given and removes each other row the room holds at the
 //!   log end, `room.remove()` removes them all, all or none, in one entry,
@@ -84,6 +85,9 @@ struct A {
     path: Vec<String>,
     what: Do,
     guard: Option<u64>,
+    /// An `equals` guard's operand (spec/SURFACE.md 5.11), in place of
+    /// the version guard.
+    equals: Option<Value>,
 }
 
 fn set(row: &str, path: &[&str], value: Value) -> A {
@@ -93,6 +97,7 @@ fn set(row: &str, path: &[&str], value: Value) -> A {
         path: path.iter().map(|s| s.to_string()).collect(),
         what: Do::Plain(Some(value)),
         guard: None,
+        equals: None,
     }
 }
 
@@ -116,11 +121,20 @@ impl A {
         A { guard: Some(seq), ..self }
     }
 
+    /// With an `equals` guard of `operand`.
+    fn equals(self, operand: Value) -> A {
+        A { equals: Some(operand), ..self }
+    }
+
     /// The write's bytes, SHAPES 7.5 fields 14 to 16.
     fn bytes(&self) -> Vec<u8> {
         let rows = [Step::Text(self.room), Step::Text(&self.row)];
         let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
-        let guard = self.guard.map_or(Guard::None, |s| Guard::Version(v(s)));
+        let operand = self.equals.as_ref().map(enc);
+        let guard = match (&operand, self.guard) {
+            (Some(operand), _) => Guard::Equals(operand),
+            (None, seq) => seq.map_or(Guard::None, |s| Guard::Version(v(s))),
+        };
         let mut out = Vec::new();
         match &self.what {
             Do::Plain(value) => {
@@ -374,6 +388,33 @@ fn m1_a_merge_on_a_missing_row_sets_the_whole_row() {
     assert_eq!(j.records(), vec![(3, "m".into(), vec![], Some(enc(&operand)))]);
     assert_eq!(j.through(index), vec![done(n, 3)]);
     assert_eq!(j.value("m"), Some(enc(&operand)));
+}
+
+/// M1 and Q1 (spec/SURFACE.md 5.9 and 5.11): a merge's `equals` guard is
+/// judged once, on the whole row: with a wrong operand `conflict` at the
+/// row's version, nothing logged; with the right one, its keys in any
+/// order, a field record a key; on a row not there, guarded by
+/// `undefined`, the operand set as the whole row.
+#[test]
+fn m1_a_merges_equals_guard_is_judged_on_the_row() {
+    let (mut j, index) = ready();
+    let bc = obj(&[("b", Value::Int(2)), ("c", Value::Int(3))]);
+    let n = j.ask(merge("o", bc.clone()).equals(obj(&[("a", Value::Int(2))])));
+    assert_eq!(j.answer(n), conflict(n, 2), "a wrong operand: the row's version");
+    assert!(j.records().is_empty(), "nothing logged");
+    let n = j.ask(merge("o", bc).equals(obj(&[("a", Value::Int(1))])));
+    assert_eq!(j.records(), vec![field(3, "o", "b", &Value::Int(2)), field(4, "o", "c", &Value::Int(3))]);
+    assert_eq!(j.through(index), vec![done(n, 4)]);
+    // The row is now { a: 1, b: 2, c: 3 }: an operand with its keys the
+    // other way round is equal.
+    let cba = obj(&[("c", Value::Int(3)), ("b", Value::Int(2)), ("a", Value::Int(1))]);
+    let n = j.ask(merge("o", obj(&[("d", Value::Int(4))])).equals(cba));
+    assert_eq!(j.records(), vec![field(5, "o", "d", &Value::Int(4))]);
+    assert_eq!(j.waiting(), vec![done(n, 5)]);
+    let operand = obj(&[("x", Value::Int(1))]);
+    let n = j.ask(merge("m", operand.clone()).equals(Value::Undefined));
+    assert_eq!(j.records(), vec![field(5, "o", "d", &Value::Int(4)), (6, "m".into(), vec![], Some(enc(&operand)))]);
+    assert_eq!(j.answer(n), done(n, 6), "a row not there reads `undefined`: the whole row set");
 }
 
 /// M1: on a row that is not an object, `conflict` with the row's version,
