@@ -5,7 +5,8 @@
 //! take's and each read's bytes. The dir's replay must give the same bytes,
 //! call by call;
 //! with a group thread's tape cut the view must end early and say so, and
-//! be red where every tape still ends with a digest.
+//! be red where every tape still ends with a digest. A dir whose journal
+//! filled several segments replays whole.
 
 mod common;
 
@@ -15,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::RealDisk;
+use ::io::journal;
 use ::io::kthread::Call;
 use ::io::links;
 use ::io::load::{self, Load};
@@ -28,11 +30,23 @@ use wire::hand::{put_hand_in, Head, Outcome};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 
-/// SHAPES 10.3's item kinds the turn reads: a call taken, the rows that
-/// changed, and more to take.
+/// SHAPES 10.3's item kinds the turn and the rows read: a call taken, a
+/// leader gained or lost, the rows that changed, and more to take.
 const CALL: u8 = 2;
+const LEADS: u8 = 3;
 const NOTICES: u8 = 7;
 const MORE: u8 = 13;
+
+/// A take's items: each one's kind and body.
+fn items(buf: &[u8]) -> Vec<(u8, &[u8])> {
+    let (mut at, mut out) = (0, Vec::new());
+    while at < buf.len() {
+        let len = usize::try_from(u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap())).unwrap();
+        out.push((buf[at], &buf[at + 5..at + 5 + len]));
+        at += 5 + len;
+    }
+    out
+}
 
 /// One hand-in entry that ends the call in a kind 2 item with an undefined
 /// value and no write.
@@ -75,25 +89,25 @@ struct Given {
 }
 
 impl Turns {
+    /// Taking into `take` bytes, with no read.
+    fn new(take: usize) -> Turns {
+        let (room, read_room) = (Room::new(take), Room::new(4_096));
+        Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 }
+    }
+
     fn turn(&mut self, s: &Server) {
         loop {
             let a = s.call(Call::Take(std::mem::take(&mut self.room)));
             self.room = a.room.unwrap();
             let buf = self.room.filled(a.line).to_vec();
-            let (mut at, mut more, mut hands) = (0, false, Vec::new());
-            while at < buf.len() {
-                let len = usize::try_from(u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap())).unwrap();
-                more = buf[at] == MORE;
-                if buf[at] == CALL {
-                    self.calls += 1;
-                    end_call(&buf[at + 5..at + 5 + len], &mut hands);
-                }
-                at += 5 + len;
+            let (of, mut hands) = (items(&buf), Vec::new());
+            for (_, call) in of.iter().filter(|i| i.0 == CALL) {
+                self.calls += 1;
+                end_call(call, &mut hands);
             }
+            let more = of.last().is_some_and(|i| i.0 == MORE);
             // One item of notices with room for no more of its entries: the rest of them come next.
-            let first =
-                buf.first().map(|_| usize::try_from(u32::from_le_bytes(buf[1..5].try_into().unwrap())).unwrap());
-            self.parts += usize::from(more && buf[0] == NOTICES && first == Some(buf.len() - 10));
+            self.parts += usize::from(matches!(of[..], [(NOTICES, _), (MORE, _)]));
             let gave = !buf.is_empty();
             self.given.takes.push(buf);
             if let Some(orders) = self.orders.filter(|_| gave) {
@@ -115,6 +129,17 @@ impl Turns {
         let a = s.call(Call::Read { resource, form, operands, room });
         self.read_room = a.room.unwrap();
         self.given.reads.push(self.read_room.filled(a.line).to_vec());
+    }
+
+    /// Turns until its takes gave `n` items of kind `kind`.
+    fn gives(&mut self, s: &Server, kind: u8, n: usize) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while self.given.takes.iter().flat_map(|t| items(t)).filter(|i| i.0 == kind).count() < n {
+            assert!(Instant::now() < end, "the server is late");
+            if s.wait_wake(Duration::from_millis(5)) {
+                self.turn(s);
+            }
+        }
     }
 
     fn until(&mut self, s: &Server, what: impl Fn() -> bool) {
@@ -151,9 +176,7 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
     let o = member_opts(dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads, ..o }).unwrap();
     let orders = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
-    // A read's room that a pass does not fit.
-    let (room, read_room) = (Room::new(1 << 16), Room::new(4_096));
-    let mut t = Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 };
+    let mut t = Turns::new(1 << 16);
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
@@ -265,4 +288,43 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
     trace.lives[2].tape.truncate(digest.expect("a digest before the last gather")[1]);
     let why = replayed(&trace).expect_err("every tape ends with a digest");
     assert!(why.contains("thread 2's tape holds no part for it"), "{why}");
+}
+
+/// A life whose journal filled several segments, each with room left at its
+/// end, and the life after it: every row is read, so both replay.
+#[test]
+fn a_dir_of_several_journal_segments_replays() {
+    let (dir, hosts) = (Scratch::new(), ports(1));
+    let segments = || {
+        let folder = std::fs::read_dir(dir.path().join("e1")).unwrap();
+        folder.filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("journal-")).count()
+    };
+    for n in 0..2u64 {
+        let halts = Halts::default();
+        let mut o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
+        o.journal = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4_096, cap: 1 << 20, ..o.journal };
+        let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        let mut t = Turns::new(1 << 20);
+        t.gives(&s, LEADS, 2);
+        let o =
+            load::Opts { window: 8, bytes: 8_192, spread: true, ..load::Opts::new("shop", &hosts, "orders", 0x31 + n) };
+        let stop = Arc::new(AtomicBool::new(n == 1));
+        let st = Arc::clone(&stop);
+        let writer = thread::spawn(move || Load::new(o).run(60_000, &st, true));
+        if n == 0 {
+            // Three with rows, and the spare made after them.
+            t.until(&s, || segments() > 3);
+            stop.store(true, Ordering::Release);
+        }
+        t.until(&s, || writer.is_finished());
+        writer.join().unwrap().unwrap();
+        assert!(s.stop(), "a clean stop");
+    }
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    let [(_, first, rows), (_, next, _)] = &trace.journals[..] else { panic!("two folders") };
+    assert_eq!(first + u64::try_from(rows.len()).unwrap(), *next, "life 1's rows up to life 2's first");
+    for l in &trace.lives {
+        assert!(viewed(&trace, l).is_ok(), "life {} thread {}", l.epoch, l.thread);
+    }
 }
