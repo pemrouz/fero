@@ -96,7 +96,7 @@ fn snapshot_write_and_read() {
     print("snapshot read (check)", ROWS, size, read);
     let x = snapshot::read(&out).unwrap();
     let walk = median(|| {
-        let n = x.rows().len();
+        let n = x.rows().count();
         black_box(n);
     });
     print("snapshot rows (walk)", ROWS, size, walk);

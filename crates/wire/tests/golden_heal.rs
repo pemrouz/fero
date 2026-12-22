@@ -741,7 +741,8 @@ fn version(v: wire::Version) -> String {
 fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
     let (voters, learners): (Vec<u64>, Vec<u64>) = (x.voters.iter().collect(), x.learners.iter().collect());
     let cursor: Vec<_> = x.cursor.collect();
-    let (rows, streams, sessions) = (x.rows(), x.streams(), x.sessions());
+    let (streams, sessions) = (x.streams(), x.sessions());
+    let rows: Vec<_> = x.rows().collect();
     let mut out = Vec::new();
     snapshot::put_snapshot(
         &mut out,
@@ -757,7 +758,7 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
             writer_time: x.writer_time,
             sessions: &sessions,
         },
-        rows.iter().copied(),
+        x.rows(),
     );
     let ids = |l: &[u64]| list(l.iter().map(num));
     let answer = |a: &snapshot::Answer| {
@@ -1294,7 +1295,7 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
     let mut good = Vec::new();
     snapshot::put_snapshot(&mut good, &s, rows.iter().copied());
     let x = snapshot::read(&good).unwrap();
-    assert_eq!(x.rows(), rows);
+    assert_eq!(x.rows().collect::<Vec<_>>(), rows);
     let mut r = Reader::new(x.rows);
     let counts: Vec<u64> = core::iter::from_fn(|| {
         let n = r.varint().ok()?;

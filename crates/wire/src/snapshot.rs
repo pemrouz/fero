@@ -33,12 +33,13 @@
 use alloc::vec::Vec;
 
 use crate::answer::is_named;
+use crate::change::STEP_TEXT;
 use crate::crc::{crc32, update, update_fnv};
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::file::{self, put_header, Header};
 use crate::num::{ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use crate::raft_heal::{put_peers, Peers};
-use crate::slot::{fnv1a64, SLOTS, SLOT_MASK};
+use crate::slot::{SLOTS, SLOT_MASK};
 use crate::tape::{Fnv, Group};
 use crate::text::put_bytes;
 use crate::value::Keys;
@@ -368,10 +369,12 @@ fn entries<'a, T>(bytes: &'a [u8], mut item: impl FnMut(&mut Reader<'a>) -> Resu
 }
 
 impl<'a> Read<'a> {
-    /// The rows, in order.
+    /// The rows, in order, walked over the bytes [`read`] checked.
     #[must_use]
-    pub fn rows(&self) -> Vec<Row<'a>> {
-        entries(self.rows, |r| row(r, &mut Keys::new()))
+    pub fn rows(&self) -> Rows<'a> {
+        let mut r = Reader::new(self.rows);
+        let left = r.varint().unwrap_or(0);
+        Rows { r, left }
     }
 
     /// The streams, in order.
@@ -387,12 +390,52 @@ impl<'a> Read<'a> {
     }
 }
 
-/// One row: its key's list (a step or more), version and bytes.
-fn row<'a>(r: &mut Reader<'a>, keys: &mut Keys) -> Result<Row<'a>, Bad> {
-    let steps = r.steps()?;
-    if steps.left() == 0 {
-        return Err(Bad::Field(Refused::EmptyKey));
+/// The rows of a snapshot read, in order ([`Read::rows`]). Their bytes
+/// were read strictly once, by [`read`], so each row is walked by its
+/// structure alone: its key's steps by their tags and lengths, its value
+/// by its length. No row is checked again and no room for keys is made.
+#[derive(Clone, Copy, Debug)]
+pub struct Rows<'a> {
+    r: Reader<'a>,
+    /// The rows left in the block the walk is in.
+    left: u64,
+}
+
+impl<'a> Iterator for Rows<'a> {
+    type Item = Row<'a>;
+
+    fn next(&mut self) -> Option<Row<'a>> {
+        while self.left == 0 {
+            // Past the block's checksum, the next block's count; the
+            // ending block's count of 0 leaves the walk at its checksum,
+            // and the bytes end after it.
+            self.r.take(4).ok()?;
+            self.left = self.r.varint().ok()?;
+        }
+        self.left -= 1;
+        let mut r = self.r;
+        let from = r;
+        for _ in 0..r.varint().ok()? {
+            if r.u8().ok()? == STEP_TEXT {
+                r.bytes().ok()?;
+            } else {
+                r.varint().ok()?;
+            }
+        }
+        let key = r.since(from);
+        let version = r.position().ok()?;
+        let bytes = r.bytes().ok()?;
+        self.r = r;
+        Some(Row { key, version, bytes })
     }
+}
+
+/// One row, read strictly: its key's list (a step or more), version and
+/// bytes; with its partition's slot, from the steps as they were read.
+fn row<'a>(r: &mut Reader<'a>, keys: &mut Keys) -> Result<(Row<'a>, u16), Bad> {
+    let steps = r.steps()?;
+    // A list of no step has no partition, so no slot.
+    let slot = steps.slot(SLOT_MASK).ok_or(Bad::Field(Refused::EmptyKey))?;
     let version = r.position()?;
     let len = r.varint()?;
     let mut v = Reader::new(r.take(len)?);
@@ -400,7 +443,7 @@ fn row<'a>(r: &mut Reader<'a>, keys: &mut Keys) -> Result<Row<'a>, Bad> {
     if !v.is_done() {
         return Err(Bad::Field(Refused::Trailing));
     }
-    Ok(Row { key: steps.bytes(), version, bytes })
+    Ok((Row { key: steps.bytes(), version, bytes }, slot))
 }
 
 /// One stream and its kept answers.
@@ -439,13 +482,15 @@ fn stream(r: &mut Reader<'_>) -> Result<Stream, Bad> {
 
 /// One run of blocks, each entry read by `item`, which also gives the
 /// entry's place in its order: `seen` is the last one, and an entry not
-/// above it is out of order. Gives the run's bytes and its entry count.
+/// above it is out of order. `digest`, when given, is carried on over each
+/// block's bytes and checksum in the same pass as the checksum. Gives the
+/// run's bytes.
 fn run<'a, K: Ord + Copy>(
     r: &mut Reader<'a>,
+    digest: &mut Option<u64>,
     mut item: impl FnMut(&mut Reader<'a>) -> Result<K, Bad>,
-) -> Result<(&'a [u8], u64), Bad> {
+) -> Result<&'a [u8], Bad> {
     let from = *r;
-    let mut total = 0u64;
     let mut last: Option<K> = None;
     loop {
         let start = *r;
@@ -466,10 +511,14 @@ fn run<'a, K: Ord + Copy>(
             size += len64(r.since(at));
         }
         let covered = r.since(start);
-        if r.u32()? != crc32(covered) {
+        let held = r.u32()?;
+        let mut sums = Sums { crc: 0, digest: *digest };
+        sums.take(covered);
+        if held != sums.crc {
             return Err(Bad::BlockCrc);
         }
-        total += count;
+        sums.take(&held.to_le_bytes());
+        *digest = sums.digest;
         if count == 0 {
             break;
         }
@@ -479,7 +528,7 @@ fn run<'a, K: Ord + Copy>(
             return Err(Bad::Cut);
         }
     }
-    Ok((r.since(from), total))
+    Ok(r.since(from))
 }
 
 /// Reads a whole snapshot file, `bytes` holding it and nothing more.
@@ -512,23 +561,23 @@ pub fn read(bytes: &[u8]) -> Result<Read<'_>, Bad> {
         return Err(Bad::HeadCrc);
     }
     let mut keys = Keys::new();
-    let (rows, _) = run(&mut r, |r| {
-        let row = row(r, &mut keys)?;
-        let slot = Reader::new(row.key).steps().ok().and_then(|s| s.slot(SLOT_MASK)).unwrap_or(0);
+    let mut sum = Some(Fnv::new().value());
+    let rows = run(&mut r, &mut sum, |r| {
+        let (row, slot) = row(r, &mut keys)?;
         Ok((slot, row.key))
     })?;
-    if fnv1a64(rows) != digest {
+    if sum != Some(digest) {
         return Err(Bad::Digest);
     }
-    let (streams, _) = run(&mut r, |r| {
+    let streams = run(&mut r, &mut None, |r| {
         let s = stream(r)?;
         Ok((s.slot, s.stream))
     })?;
     for _ in 0..2 {
-        run(&mut r, |_| Err::<u8, Bad>(Bad::NotYet))?;
+        run(&mut r, &mut None, |_| Err::<u8, Bad>(Bad::NotYet))?;
     }
     let (mut writer_time, mut n) = (0, 0u64);
-    run(&mut r, |r| {
+    run(&mut r, &mut None, |r| {
         writer_time = r.u64()?;
         n += 1;
         Ok(n)
@@ -536,7 +585,7 @@ pub fn read(bytes: &[u8]) -> Result<Read<'_>, Bad> {
     if n != 1 {
         return Err(Bad::WriterTime);
     }
-    let (sessions, _) = run(&mut r, |r| Ok(r.u64()?))?;
+    let sessions = run(&mut r, &mut None, |r| Ok(r.u64()?))?;
     if !r.is_done() {
         return Err(Bad::Field(Refused::Trailing));
     }
