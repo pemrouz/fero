@@ -11,6 +11,7 @@
 //! - `votes`: a vote asked of a copy with no mark;
 //! - `tick`: Node's tick of a copy with no mark: `stands`, and only when
 //!   it is false `due` against the time; it calls nothing;
+//! - `takes`: a leader's message asked of a copy that is not unsure;
 //! - `appended`: a leader's append flushed on a copy that is sure;
 //! - `cut`: a leader's append that replaced entries, on a copy with no
 //!   mark;
@@ -20,22 +21,28 @@
 //! - `asked`: a `REPAIR` taken by a peer with no mark, which answers;
 //! - `repaired`: a good `REPAIRED` taken and kept, its batch's checksum
 //!   run (each copy marked again before it, untimed, and its repair row
-//!   flushed after, untimed).
+//!   flushed after, untimed);
+//! - `flushed`: a kept answer's repair row flushed, its mark cleared (each
+//!   copy marked and its answer kept before it, untimed).
 //!
-//! The yardsticks. The first five have nothing to stand beside them but
+//! The yardsticks. The first six have nothing to stand beside them but
 //! the floor: one word read from each of as many blocks, each the size of
 //! a `Repair`, so the memory walked is the same. `look` and `asked` stand
 //! beside `wire`'s read of one `REPAIR`, as Node reads each it takes;
 //! `repaired` beside `wire::batch::check` of the same batch, the one read
-//! a kept answer pays. Each run of a case is timed right after a run of its
+//! a kept answer pays; `flushed` beside the floor, read in rounds as it
+//! is. Each run of a case is timed right after a run of its
 //! yardstick, so a swing of the shared box moves both, and the line prints
 //! the median of 5 of each and the median of the 5 ratios. Before the 5,
 //! the case and the yardstick run in turn until the case's time holds
 //! within 5 % from one run to the next (at most 30 runs). The calls go
 //! through `black_box`, so none is worked out ahead; the loops do no
-//! division. `repaired` runs in rounds: every copy made ready, untimed,
-//! then the call timed for every copy as one batch, less the time two clock
-//! reads take, then every copy put back, untimed.
+//! division. `repaired` and `flushed` run in rounds: every copy made
+//! ready, untimed, then the call timed for every copy as one batch, less
+//! the time two clock reads take, then every copy put back, untimed. A
+//! round holds at least 64 copies, so the 1-copy line reads 64 (and says
+//! so): the two clock reads stand beside 64 calls or more, never beside
+//! one, as they did before G13's review.
 //!
 //! The faster forms tried, each timed against the form before it in turn
 //! on this box, and kept, as each won:
@@ -74,6 +81,8 @@ use wire::raft_heal::{self, Head, Message, Verb};
 use wire::tape::Group;
 
 const INPUTS: u32 = 1_000_000;
+/// The fewest copies a round of `rounds` times.
+const ROUND: usize = 64;
 /// `election.ms`.
 const E: u64 = 500;
 const ME: u64 = 11;
@@ -254,6 +263,12 @@ fn asked_case(c: &mut Copies) -> u128 {
     round_all(c, |c, k| c.rs[k].asked(black_box(&m), Some(MARK.term), 10, &mut c.fx))
 }
 
+fn takes_case(c: &mut Copies) -> u128 {
+    round_all(c, |c, k| {
+        black_box(black_box(&c.rs[k]).takes(black_box(3)));
+    })
+}
+
 fn repaired_case(c: &mut Copies) -> u128 {
     let answer = c.answer.clone();
     let m = read(&answer);
@@ -275,11 +290,41 @@ fn repaired_case(c: &mut Copies) -> u128 {
     )
 }
 
+fn flushed_case(c: &mut Copies) -> u128 {
+    let answer = c.answer.clone();
+    let m = read(&answer);
+    rounds(
+        c,
+        |c, k| {
+            c.rs[k].found(T0, MARK, &FOLLOWS, &mut c.fx);
+            c.rs[k].written(&mut c.fx);
+            let got = c.rs[k].repaired(&m, &mut c.fx);
+            debug_assert_eq!(got, Taken::Keep(MARK));
+        },
+        |c, k| {
+            black_box(c.rs[k].flushed(black_box(MARK), &mut c.fx));
+        },
+        |c, k| c.rs[k].written(&mut c.fx),
+    )
+}
+
 /// The floor: one word of each block.
 fn word(c: &mut Copies, _: bool) -> u128 {
     round_all(c, |c, k| {
         black_box(black_box(&c.blocks[k])[1]);
     })
+}
+
+/// The floor in rounds, as `flushed` is timed: one word of each block.
+fn word_rounds(c: &mut Copies, _: bool) -> u128 {
+    rounds(
+        c,
+        |_, _| {},
+        |c, k| {
+            black_box(black_box(&c.blocks[k])[1]);
+        },
+        |_, _| {},
+    )
 }
 
 /// `wire`'s read of one `REPAIR`.
@@ -342,26 +387,32 @@ fn time(c: &mut Copies, case: Case, yard: Yard) -> Read {
 #[test]
 #[ignore = "a timed reading: run it alone, in release"]
 fn repair_speed() {
-    let cases: [(&str, Case, Yard, &str, bool); 8] = [
-        ("votes", votes_case, word, "word", false),
-        ("tick", tick_case, word, "word", false),
-        ("appended", appended_case, word, "word", false),
-        ("cut", cut_case, word, "word", false),
-        ("marked", votes_case, word, "word", true),
-        ("look", look_case, ask_read, "read REPAIR", true),
-        ("asked", asked_case, ask_read, "read REPAIR", false),
-        ("repaired", repaired_case, check, "batch check", false),
+    // Name, case, yardstick, its name, marked first, timed in rounds.
+    let cases: [(&str, Case, Yard, &str, bool, bool); 10] = [
+        ("votes", votes_case, word, "word", false, false),
+        ("tick", tick_case, word, "word", false, false),
+        ("takes", takes_case, word, "word", false, false),
+        ("appended", appended_case, word, "word", false, false),
+        ("cut", cut_case, word, "word", false, false),
+        ("marked", votes_case, word, "word", true, false),
+        ("look", look_case, ask_read, "read REPAIR", true, false),
+        ("asked", asked_case, ask_read, "read REPAIR", false, false),
+        ("repaired", repaired_case, check, "batch check", false, true),
+        ("flushed", flushed_case, word_rounds, "word", false, true),
     ];
     println!("repair_speed: ns a call (yardstick), the median ratio, warm runs, room grown in bytes");
     for n in [1, 100, 2_000] {
-        for &(name, case, yard, yname, marked) in &cases {
-            let mut c = copies(n);
+        for &(name, case, yard, yname, marked, in_rounds) in &cases {
+            // A round times at least `ROUND` copies, so two clock reads
+            // stand beside many calls, never one.
+            let size = if in_rounds { n.max(ROUND) } else { n };
+            let mut c = copies(size);
             if marked {
                 mark_all(&mut c);
             }
             let r = time(&mut c, case, yard);
             println!(
-                "{n:>5} {name:<9} {:>6} ns ({yname} {:>6} ns) x{}.{:02}  warm {:>2}  room +{}",
+                "{size:>5} {name:<9} {:>6} ns ({yname} {:>6} ns) x{}.{:02}  warm {:>2}  room +{}",
                 shown(r.case),
                 shown(r.yard),
                 r.ratio / 100,
