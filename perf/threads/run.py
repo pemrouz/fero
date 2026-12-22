@@ -388,18 +388,20 @@ def many(a, form):
 
 def pairs(w, n):
     """Opens `r0` to `r<n-1>` and picks, for `shared`, one that has both its
-    groups on `r0`'s two threads and one that shares neither, by the node
-    records; and the share of all pairs that meet on both threads and on
-    one. For another form the same names, so each opens as many."""
+    groups on `r0`'s two threads and one that shares as few as any does, by
+    the node records; and the share of all pairs that meet on both threads and
+    on one. On three threads no two resources share none, so the second pair
+    shares one. For another form the same names, so each opens as many."""
     w.open("r", n)
     on = placement(w.lead)
     if w.form != "shared":
         return None, on, {}
     mine = on["r0"]
     meet = next((k for k in range(1, n) if set(on[f"r{k}"]) == set(mine)), None)
-    apart = next((k for k in range(1, n) if not set(on[f"r{k}"]) & set(mine)), None)
+    apart = min(range(1, n), key=lambda k: len(set(on[f"r{k}"]) & set(mine)))
     alls = [len(set(on[f"r{i}"]) & set(on[f"r{j}"])) for i in range(n) for j in range(i)]
-    odds = {"both": alls.count(2) / len(alls), "one": alls.count(1) / len(alls)}
+    odds = {"both": alls.count(2) / len(alls), "one": alls.count(1) / len(alls),
+            "apart_shares": len(set(on[f"r{apart}"]) & set(mine))}
     if meet is None:
         raise Void("no two resources share both threads")
     return (meet, apart), on, odds

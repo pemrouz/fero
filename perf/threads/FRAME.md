@@ -80,6 +80,8 @@ Written the same day, before either version had run. Only the control (today's o
 
 Heard or seen of the versions by then, none of it a timed run of this comparison: `group`'s builder read it slower than the control at a commit before its review fixes (182,000 writes a second against 246,000, and a worse p99 with one write in flight), and named a cause in the code. At the same commit our tools could not open 1,000 resources within 120 s, and an idle server used about 1 % of a processor a group. Both were sent back to the builder, and the second builder was told the same.
 
+Later the same night, still before any timed run, the tools were fitted to the build that runs all three settings, at its commit 31c650cc, which was named for that and not for timing. Two things from it. On three threads no two resources share none, so row 10's second pair, recorded and never counted, is one that shares a single thread. And short checks of the runner (a tenth of a pin, a run each, on a box not quiet) were seen for rows 1 to 13; both versions' delays in row 2 read worse than the control's there, and close to each other.
+
 ## How to run it
 
 ```
