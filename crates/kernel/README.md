@@ -1101,8 +1101,10 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   effects in `Fx` (the `REPAIR`s and `REPAIRED`s to send, the marks'
   files to write, the voter a marked leader hands over to); whether the
   copy may vote (`votes`) and stand (`stands`), one field read each,
-  when it next needs a look (`due`, never while it may stand) and the
-  lowest index Node may not apply (`first`). `tests/repair.rs` runs its
+  when it next needs a look (`due`, never while it may stand), the
+  lowest index above the applied one Node may not apply (`first`),
+  whether an unsure copy takes a leader's message of a term (`takes`)
+  and whether a repair row's flush cleared its mark (`flushed`). `tests/repair.rs` runs its
   rows (`tests/repairs/`, a small group drawn at random on a plain Raft
   stand-in among them, with the page's properties read from the world's
   truth), `tests/repair_plants.rs` switches each of its seven marked ids
