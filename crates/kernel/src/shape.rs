@@ -387,7 +387,7 @@ impl Ends {
             self.at = (n, first);
             let r = row(tail, g);
             let key = match r.kind {
-                Kind::Update(_) | Kind::Remove => code(r.spot, overlay),
+                Kind::Update(_) | Kind::Ending(_) | Kind::Remove => code(r.spot, overlay),
                 _ => None,
             };
             let Some(key) = key else {

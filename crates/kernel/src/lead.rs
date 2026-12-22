@@ -115,6 +115,11 @@ impl Group {
         self.reset_end(c, true);
         self.fold_tail(c, tail);
         self.term = Some(term);
+        // The table of ends ordered by time, from the ends the applied rows
+        // and the tail's fold leave at the log end; W comes with the term's
+        // first seal (`writer-time.4`; spec/SURFACE.md 5.13 picks 1 and 5).
+        self.expiry.now = None;
+        self.expiry.build();
     }
 
     /// E9: this copy leads no more. Every answer waiting goes as
@@ -139,6 +144,8 @@ impl Group {
         });
         // This term's running calls go: no run can end here any more.
         self.calls.lost(fx);
+        // The table of ends ordered by time goes, and W with it.
+        self.expiry.drop_heap();
         self.reset_end(c, false);
         self.drop_overlay();
         // Rows judged in this term never apply in another. Off, the rows
@@ -183,11 +190,15 @@ impl Group {
         #[allow(unused_assignments)]
         let mut built = false;
         rule!("writer-judging.11", {
+            self.expiry.pause();
             self.reset_end(c, false);
             self.drop_overlay();
             self.tail.clear_rows();
             self.open.count = 0;
             self.fold_tail(c, tail);
+            // The table of ends ordered by time, built again from the ends
+            // the log end holds now (spec/SURFACE.md 5.13 pick 5).
+            self.expiry.build();
             built = true;
         });
         if !built {
@@ -209,7 +220,7 @@ impl Group {
     /// slot's too, as at a gain's start. It counts the tail rows it walks,
     /// and the chunks count the places it reads and writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
-        let Group { overlay, seq, streams, time, tail, lapses, .. } = self;
+        let Group { overlay, seq, streams, time, tail, lapses, expiry, .. } = self;
         let mut rows = 0u64;
         // Off, the log end stays as it was (the leader-path page's plant
         // M2r).
@@ -232,6 +243,10 @@ impl Group {
                 if let Some(p) = place {
                     let pl = c.place_mut(p);
                     pl.set_end(pl.applied(), pl.here_applied());
+                    // Its end too (`writer-time.4`).
+                    if pl.ends() {
+                        expiry.reset(c, p);
+                    }
                 }
                 streams.reset_end(r.sid);
                 seq.reset_end(r.slot);
@@ -247,6 +262,8 @@ impl Group {
         // leader-path page's plant X3).
         rule!("writer-judging.5", {
             self.overlay.clear(&mut self.index);
+            // Its keys' ends go with it (`writer-time.4`).
+            self.expiry.clear_overlay();
         });
     }
 
@@ -279,7 +296,7 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -366,6 +383,11 @@ impl Group {
                         ),
                     };
                     let (whole, holds) = (ch.path().left() == 0, ch.holds(wire::value::BYTES));
+                    // A whole-row set's end, field 12 (`writer-time.4`): a
+                    // whole-row record moves the row's end at the log end
+                    // to it, or clears it; a field record keeps it.
+                    let ending = rec.expiry();
+                    let ends = if remove { 0 } else { ending.unwrap_or(0) };
                     // Whether bytes may sit in the key's records past its
                     // applied version, as the judge sets it (DESIGN 2.5).
                     if let Some((ve, there)) = after(here, whole, remove, v) {
@@ -376,31 +398,57 @@ impl Group {
                                 let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
                                 p.set_end(ve, there);
                                 p.set_bytes_pending(bytes);
+                                // Only a row that has an end or gets one
+                                // reaches its place again (PK7).
+                                if whole && (ends != 0 || p.ends()) {
+                                    let (a, _) = expiry.of(c, r);
+                                    expiry.put(c, r, (a, ends));
+                                }
                             }
                             Ok(Id::Overlay(o)) => {
                                 let bytes = may_hold(false, overlay.bytes(o), false, holds);
                                 overlay.set_end(o, ve, there);
                                 overlay.set_bytes(o, bytes);
+                                if whole {
+                                    expiry.put_overlay(o, ends);
+                                }
                             }
                             Err(hole) => {
                                 let id = overlay.put(key, h, ve, there);
                                 overlay.set_bytes(id, holds);
                                 index.put(hole, Id::Overlay(id));
                                 spot = Spot::Overlay(id);
+                                if whole {
+                                    expiry.put_overlay(id, ends);
+                                }
                             }
                         }
                     }
                     // The change's bytes end the record, before any fields
                     // this reader steps over: its row key, its field path,
-                    // then its value, as the record writer gives them.
-                    let end = start + len_of(rec.bytes) - len_of(rec.tail);
+                    // then its value, as the record writer gives them. An
+                    // expiry's reason's byte comes after them.
+                    let reason = u32::from(rec.reason().is_some());
+                    let end = start + len_of(rec.bytes) - len_of(rec.tail) - reason;
                     let from = end - len_of(ch.bytes());
                     let path = Bytes { at: from + len_of(ch.rows().bytes()), len: len_of(ch.path().bytes()) };
                     let value = ch.value().map_or(Bytes::default(), |x| Bytes { at: end - len_of(x), len: len_of(x) });
-                    (if remove { Kind::Remove } else { Kind::Update(holds) }, v, path, value)
+                    let kind = if remove {
+                        Kind::Remove
+                    } else if ending.is_some() {
+                        Kind::Ending(holds)
+                    } else {
+                        Kind::Update(holds)
+                    };
+                    (kind, v, path, value)
                 }
                 (None, Body::Outcome { outcome: Outcome::Nothing, .. }) => {
-                    (Kind::Nothing, before, Bytes::default(), Bytes::default())
+                    (Kind::Nothing(false), before, Bytes::default(), Bytes::default())
+                }
+                // A room write that made no record answers its own version
+                // (spec/SURFACE.md 5.9, "The answers").
+                (None, Body::Outcome { outcome: Outcome::RoomNothing, .. }) => {
+                    (Kind::Nothing(true), v, Bytes::default(), Bytes::default())
                 }
                 (None, Body::Outcome { outcome: Outcome::Refusal(code), .. }) => {
                     let current = if *code == CONFLICT { before } else { Version::ZERO };

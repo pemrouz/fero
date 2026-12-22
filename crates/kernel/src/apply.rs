@@ -58,6 +58,28 @@
 //! batch it judged applies from its tail rows, so that pass runs only on
 //! followers and on entries of other terms, where nothing is judged.
 //!
+//! **Runs** (spec/SURFACE.md 5.14). A merge writes a run: two or more
+//! records in a row in one entry, each a field set one text step deep, on
+//! one row that is there. While nothing listens, the apply folds the run's
+//! sets into the row in one pass (`wire::edit::set_each`, `fold_run`),
+//! which reads the row once and writes it once, then gives each record in
+//! turn what its own fold gives beside the row: its slot's sequence, its
+//! number in its stream, its version, its bytes flag, its log-end facts
+//! and its lean notice, from what its set did. While something listens,
+//! each notice carries its row after its own record, so each record is
+//! folded alone. Runs are looked for only in a batch that may hold one:
+//! from tail rows, one a merge was judged into (`Tail::may_run`); from
+//! bytes, one with two records in a row on one key, seen by a pass over
+//! the keys' hashes once the first pass has hashed them. Every other
+//! batch, and every batch while something listens, walks a loop with no
+//! look for a run (its `RUNS` is false). In a loop that looks, a record
+//! pays one test, its path's step count, on a row on a place, and from
+//! bytes the next record's key hash too; the rest is away from the loop,
+//! in cold code. From bytes, a run's
+//! later records are read once, as the pass takes their sets, and are not
+//! looked up in the key index; from tail rows each later row's path is
+//! read once.
+//!
 //! **Notices.** Each record that moved a row's version makes one notice:
 //! the change's type, whether it left the row as it was, whether it took
 //! the row out, the row's number and its version (SHAPES 10.6), and the
@@ -75,19 +97,20 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::LAPSED;
-use wire::batch::{open, read, Batch, Checked, Head};
-use wire::change::{Change, Steps, Type};
-use wire::edit::FieldPath;
+use wire::batch::{open, read, Batch, Checked, Head, Records};
+use wire::change::{Change, Steps, Type, STEP_TEXT};
+use wire::edit::{FieldPath, Step};
 use wire::num::ix;
 #[cfg(feature = "tally")]
-use wire::num::len64;
-use wire::record::{Body, Numbers, Outcome};
+use wire::num::{len32, len64};
+use wire::record::{Body, Numbers, Outcome, Record};
 use wire::{Keys, Reader, Refused, Version};
 
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
 use crate::effect::{Effects, Notice};
-use crate::fold::{fold, Buffers, Folded};
+use crate::expiry::Expiry;
+use crate::fold::{fold, fold_run, run_set, Buffers, Folded};
 use crate::group::Group;
 use crate::index::{Hole, Id, Index};
 use crate::input::{Entry, GroupOpts};
@@ -95,8 +118,9 @@ use crate::judge::CONFLICT;
 use crate::lapse::ends;
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
+use crate::seq::Seq;
 use crate::streams::{Kept, Side, Streams};
-use crate::tail::{Bytes as TailBytes, Kind, Spot};
+use crate::tail::{Bytes as TailBytes, Kind, Row, Spot};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
 use crate::window::Window;
@@ -112,6 +136,9 @@ pub(crate) struct Room {
     hashes: Vec<u32>,
     /// The fold's buffers.
     fold: Buffers,
+    /// What each record of a run from bytes, after its first, needs once
+    /// the run's pass has written the row (spec/SURFACE.md 5.14).
+    runs: Vec<RunRec>,
     /// How many records [`Room::read`] read, counted there, when the tally
     /// is built (CP4).
     #[cfg(feature = "tally")]
@@ -124,7 +151,7 @@ impl Room {
     /// read's keys (spec/SURFACE.md 5.11).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        self.keys.room() + crate::tally::cap(&self.hashes) + self.fold.room()
+        self.keys.room() + crate::tally::cap(&self.hashes) + self.fold.room() + crate::tally::cap(&self.runs)
     }
 
     /// Reads an entry's bytes as a batch, strictly: the length, the
@@ -195,7 +222,14 @@ impl Group {
             )
         });
         if mine {
-            self.apply_rows(c, e, fx);
+            // Runs are looked for only in a batch a merge was judged into,
+            // while nothing listens (spec/SURFACE.md 5.14), so every other
+            // batch walks a loop with no look for one.
+            if self.tail.front().is_some_and(|b| b.runs) && !self.window.listening() {
+                self.apply_rows::<true>(c, e, fx);
+            } else {
+                self.apply_rows::<false>(c, e, fx);
+            }
         } else {
             self.apply_bytes(c, e, mark, fx);
         }
@@ -223,7 +257,7 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, lapses, .. } = self;
+        let Group { opts, next, index, window, room, time, .. } = self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -239,16 +273,37 @@ impl Group {
         check_head(opts, e, &head, *next, "to apply");
         time.apply(head.time);
         touch!(self.tally, time, 8);
-        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
+        // Two records in a row on one key, which a run needs
+        // (spec/SURFACE.md 5.14), are seen by their hashes, in a pass of its
+        // own once the keys are hashed, so the loop that hashes them is as
+        // it was before runs and the pass compares two numbers a record;
+        // runs are looked for only in such a batch, while nothing listens,
+        // so every other batch walks a loop with no look for one.
         room.hashes.clear();
         for rec in batch.records() {
             if let Some((row, ..)) = parts(&rec.body) {
                 room.hashes.push(index.hash(row.bytes()));
             }
         }
+        let hashes = &room.hashes;
+        let twice = hashes.iter().zip(hashes.iter().skip(1)).fold(false, |t, (a, b)| t | (a == b));
+        if twice && !window.listening() {
+            self.walk_bytes::<true>(c, e, &batch, fx);
+        } else {
+            self.walk_bytes::<false>(c, e, &batch, fx);
+        }
+    }
+
+    /// The apply from bytes' walk of `batch`'s records, its keys hashed in
+    /// `room.hashes`. With `RUNS`, a run of field sets is looked for and
+    /// folded in one pass (spec/SURFACE.md 5.14).
+    fn walk_bytes<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, lapses, expiry, .. } = self;
+        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
         let mut made = 0u32;
         let mut k = 0u32;
-        for rec in batch.records() {
+        let mut recs = batch.records();
+        while let Some(rec) = recs.next() {
             if let Body::Mark { numbers, slot } = rec.body {
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, as from tail rows, and it makes no
@@ -328,11 +383,35 @@ impl Group {
                 fold: &mut room.fold,
                 overlay,
                 window,
+                expiry,
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
             let bytes = change.holds(wire::value::BYTES);
-            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v));
+            // In a walk that looks for runs, a run of field sets one text
+            // step deep on this row starts here when the next record is one
+            // too (spec/SURFACE.md 5.14): a record whose path is not one
+            // step is past at the first test; the next is looked for by its
+            // key's hash first, then the run is folded in one pass, away from
+            // this loop.
+            if let (true, To::Row(r), 1) = (RUNS, to, change.path().left()) {
+                if room.hashes.get(ix(k)) == Some(&h) {
+                    let at = Here { c: &mut *c, e, row: r, slot, seq: &mut *seq, streams: &mut *streams };
+                    if let Some((n, taken)) = rows.run_bytes(at, key, change, v, &mut recs, &mut room.runs) {
+                        #[cfg(feature = "tally")]
+                        {
+                            self.tally.apply_runs += 1;
+                        }
+                        made += n;
+                        k += taken - 1;
+                        continue;
+                    }
+                }
+            }
+            // A whole-row set's end, field 12 (`writer-time.4`): read only
+            // from a record with more flags.
+            let end = if rec.more.is_empty() { 0 } else { rec.expiry().unwrap_or(0) };
+            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, end));
         }
         *next += u64::from(batch.count());
         fx.made = made;
@@ -344,43 +423,63 @@ impl Group {
     /// strictly, from the entry; the value's are handed to the fold as
     /// they sit.
     ///
+    /// With `RUNS`, a run of field sets is looked for and folded in one
+    /// pass (spec/SURFACE.md 5.14).
+    ///
     /// # Panics
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
-    fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, .. } = self;
+    fn apply_rows<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, expiry, .. } =
+            self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
+        // What a change on a row reaches, made once for the batch.
+        let mut rows = Rows {
+            share,
+            index,
+            big,
+            fold: &mut room.fold,
+            overlay,
+            window,
+            expiry,
+            #[cfg(feature = "tally")]
+            touched: &mut self.tally.touched,
+        };
         let mut made = 0u32;
-        for r in tail.front_rows() {
+        let mut rows_left = tail.front_rows();
+        while let Some(r) = rows_left.next() {
             let v = version(e.index, r.seq);
             seq.apply(r.slot, r.seq);
             // Where the key is now: a key that left the overlay since it was
             // judged has the place its overlay entry names.
             let spot = match r.spot {
-                Spot::Overlay(o) => overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
+                Spot::Overlay(o) => rows.overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
                 s => s,
             };
             let before = match spot {
                 Spot::Row(p) => c.place(p).applied(),
                 Spot::Overlay(_) | Spot::None => Version::ZERO,
             };
-            touch!(self.tally, seqs, 8);
-            touch!(self.tally, streams, 8 + size::<Kept>());
+            touch!(rows, seqs, 8);
+            touch!(rows, streams, 8 + size::<Kept>());
             // A session's end raises no mark and keeps no answer (DESIGN 6,
             // L1's pick 5).
-            if r.kind == Kind::Refusal(LAPSED) {
+            if matches!(r.kind, Kind::Refusal(LAPSED)) {
                 lapses.ended_applied(streams.stream_of(r.sid));
                 continue;
             }
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
-            let (ty, bytes) = match r.kind {
-                Kind::Update(bytes) => (Type::Update, bytes),
-                Kind::Remove => (Type::Remove, false),
+            let (ty, bytes, end) = match r.kind {
+                Kind::Update(bytes) => (Type::Update, bytes, 0),
+                // A whole-row set with the row's end, field 12, right after
+                // its value (`writer-time.4`).
+                Kind::Ending(bytes) => (Type::Update, bytes, end_after(e, r.value)),
+                Kind::Remove => (Type::Remove, false, 0),
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, and it makes no notice.
-                Kind::Nothing | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
+                Kind::Nothing(_) | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
                 Ok(p) => p,
@@ -390,6 +489,23 @@ impl Group {
             };
             let value = (ty == Type::Update).then(|| span(e, r.value));
             let to = match spot {
+                // In a walk that looks for runs, a run of field sets one
+                // text step deep on this row may start here
+                // (spec/SURFACE.md 5.14): a row whose path is not one step,
+                // or that is not on a place, is past at the one test this
+                // loop pays; the rest is looked at away from it.
+                Spot::Row(p) if RUNS && path.left() == 1 => {
+                    let at = Here { c: &mut *c, e, row: p, slot: r.slot, seq: &mut *seq, streams: &mut *streams };
+                    if let Some(n) = rows.run_rows(at, r, path, value, &mut rows_left) {
+                        #[cfg(feature = "tally")]
+                        {
+                            self.tally.apply_runs += 1;
+                        }
+                        made += n;
+                        continue;
+                    }
+                    To::Row(p)
+                }
                 Spot::Row(p) => To::Row(p),
                 Spot::Overlay(o) => To::Overlay(o),
                 // A change on a key with no place and no overlay entry: a
@@ -397,17 +513,7 @@ impl Group {
                 // `judged-writes.6` off. It changes nothing, as from bytes.
                 Spot::None => continue,
             };
-            let mut rows = Rows {
-                share,
-                index,
-                big,
-                fold: &mut room.fold,
-                overlay,
-                window,
-                #[cfg(feature = "tally")]
-                touched: &mut self.tally.touched,
-            };
-            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v));
+            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, end));
         }
         *next += u64::from(b.rows);
         fx.made = made;
@@ -426,6 +532,34 @@ enum To {
     New(Option<Hole>),
 }
 
+/// A field path's first two bytes when it is one text step: a count of 1,
+/// then a text step's tag. The leader looks at no more of the next tail
+/// row's path to know it may be a run's.
+const TEXT_STEP: [u8; 2] = [1, STEP_TEXT];
+
+/// Where a run of field sets is folded (spec/SURFACE.md 5.14): the chunks,
+/// the entry, the place of the run's row and its slot, and what each
+/// record of the run notes beside its row, as the apply's loop notes it.
+struct Here<'h, 'e> {
+    c: &'h mut Chunks,
+    e: Entry<'e>,
+    row: u32,
+    slot: u16,
+    seq: &'h mut Seq,
+    streams: &'h mut Streams,
+}
+
+/// What the fold of a run's record from bytes, after its first, needs
+/// once the run's pass has written the row: its sequence, whether its
+/// value holds bytes, and, when the tally is built, its value's length.
+#[derive(Clone, Copy, Debug)]
+struct RunRec {
+    seq: u64,
+    #[cfg(feature = "tally")]
+    len: u32,
+    bytes: bool,
+}
+
 /// What a change on a row reaches.
 struct Rows<'a> {
     share: &'a mut Share,
@@ -434,6 +568,8 @@ struct Rows<'a> {
     fold: &'a mut Buffers,
     overlay: &'a mut Overlay,
     window: &'a mut Window,
+    /// The rows' ends (`expiry.rs`).
+    expiry: &'a mut Expiry,
     /// CP9's counts, when the tally is built.
     #[cfg(feature = "tally")]
     touched: &'a mut Touched,
@@ -442,8 +578,18 @@ struct Rows<'a> {
 impl Rows<'_> {
     /// Applies one change of type `ty`, field path `path` and value
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
-    /// `to` names, whose key is `key` when `to` is new. Gives whether it
-    /// made a notice.
+    /// `to` names, whose key is `key` when `to` is new. `end` is a
+    /// whole-row set's end, its field 12, 0 for none (since slice 4's A3):
+    /// the row's applied end follows a whole-row record and stays on a
+    /// field record (`expiry.rs`). Gives whether it made a notice.
+    ///
+    /// This and [`Rows::ran`] are one law (spec/SURFACE.md 5.14): for a
+    /// field set one text step deep on a row there, `ran` does for a run's
+    /// record what this does beside the fold of its row. A step added here
+    /// for such a record must be mirrored in `ran`, or must make
+    /// [`Rows::can_run`] false wherever it applies, so no run starts there.
+    /// The row's end is such a step (`expiry.applied` on a field record of
+    /// a row that has one), so `can_run` is false on a row with an end.
     #[allow(clippy::too_many_arguments)]
     fn change<'s>(
         &mut self,
@@ -455,9 +601,13 @@ impl Rows<'_> {
         value: Option<&[u8]>,
         bytes: bool,
         v: Version,
+        end: u64,
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
+        // What the row's end needs once the change is made (`writer-time.4`)
+        // is read in each arm from what it reads already, and done there, in
+        // one cold call on the place the arm holds.
         let (row, folded, made) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
@@ -480,8 +630,14 @@ impl Rows<'_> {
                 // A log end the judge moved past this record stays; a
                 // follower's is never past it, and meets the applied
                 // facts.
-                if p.end() <= v {
+                let met = p.end() <= v;
+                if met {
                     p.set_end(p.applied(), p.here_applied());
+                }
+                // When the record has an end or the row had one: one test of
+                // word 4 on a plain write, taken with the end's, not after it.
+                if (end != 0) | p.ends() {
+                    self.expiry.applied(p, r, whole, end, met);
                 }
                 (r, folded, false)
             }
@@ -496,6 +652,11 @@ impl Rows<'_> {
                 p.set_bytes_applied(bytes);
                 p.set_bytes_pending(self.overlay.bytes(o));
                 self.window.made(p);
+                // Its end applied, and its end at the log end, which the
+                // overlay key held.
+                if end != 0 || self.expiry.ending(o) != 0 {
+                    self.expiry.moved_in(p, r, end, o);
+                }
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
                 touch!(self, places, 0);
@@ -510,6 +671,9 @@ impl Rows<'_> {
                 p.make(self.big, key, value, v, (v, true));
                 p.set_bytes_applied(bytes);
                 self.window.made(p);
+                if end != 0 {
+                    self.expiry.made(p, r, end);
+                }
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
                 }
@@ -529,6 +693,266 @@ impl Rows<'_> {
         let gone = !p.here_applied();
         let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
         self.window.notice(p, self.big, row, flags, made)
+    }
+
+    /// Whether a run may be folded in one pass on the place of row number
+    /// `row` (spec/SURFACE.md 5.14): it is there as applied, with no end
+    /// (since slice 4's ttl). This is the
+    /// one test of a run's start on its place, beside its records' shape
+    /// (`one_set`, `run_rec`, [`TEXT_STEP`]), and both walks ask it: a
+    /// step [`Rows::change`] takes for a field set on such a place that
+    /// [`Rows::ran`] does not mirror makes it false here, in one place. A
+    /// walk looks for runs only while nothing listens in the open window
+    /// (`Group::apply`), so no notice carries a row inside the run. Off,
+    /// each of `fold-all.1` and `row-version.1` folds the run a record at a
+    /// time, where that id's own site in the fold breaks the rule as before
+    /// the run's pass.
+    fn can_run(&self, c: &Chunks, row: u32) -> bool {
+        let p = c.place(row);
+        // A row with an end folds a record at a time: `change` moves its
+        // log-end end on each field record it meets (`expiry.applied`),
+        // which `ran` does not mirror.
+        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false) && p.here_applied() && !p.ends()
+    }
+
+    /// The run of field sets from tail rows that starts at row `first`,
+    /// whose path and value are `path` and `value`, on the place `at`
+    /// names (spec/SURFACE.md 5.14): `first`, then each row `rows_left`
+    /// gives next while it is a field set one text step deep on the same
+    /// row as the judge took it. A run starts only when the next row is of
+    /// it, looked at by its spot, its kind and its path's first two bytes. Each later row's path is read once,
+    /// strictly, as the pass takes its set. The window saves the place
+    /// before the pass, as before the fold of `first` alone; then each row
+    /// in turn is noted and folded as the apply's loop does, but that its
+    /// row is written already. Leaves `rows_left` past the run.
+    /// Gives the notices made, or `None` when no run starts here, and the
+    /// caller folds `first` alone. When the row is not an object, each
+    /// record of the run is folded alone here.
+    #[cold]
+    #[inline(never)]
+    fn run_rows<'t>(
+        &mut self,
+        at: Here<'_, '_>,
+        first: &Row,
+        path: Steps<'_>,
+        value: Option<&[u8]>,
+        rows_left: &mut (impl Iterator<Item = &'t Row> + Clone),
+    ) -> Option<u32> {
+        let Here { c, e, row, seq, streams, .. } = at;
+        let next = rows_left.clone().next().is_some_and(|n| {
+            n.spot == first.spot
+                && matches!(n.kind, Kind::Update(_))
+                && span(e, n.path).get(..2) == Some(&TEXT_STEP[..])
+        });
+        if !next || !self.can_run(c, row) {
+            return None;
+        }
+        let set = one_set(path, value?)?;
+        // The later rows of the run, taken from a copy of the walk.
+        let more = rows_left.clone().map_while(|n| match n.kind {
+            Kind::Update(_) if n.spot == first.spot => one_set(path_of(e, n), span(e, n.value)),
+            _ => None,
+        });
+        let p = c.place_mut(row);
+        self.window.save(p, self.big);
+        let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
+        let mut made = 0u32;
+        let (Ok(count) | Err(count)) = taken;
+        for i in 0..count {
+            let r = if i == 0 {
+                first
+            } else {
+                // A later row of the run, noted as the apply's loop notes a
+                // tail row: a change's kept answer is its own version.
+                let Some(r) = rows_left.next() else { break };
+                let v = version(e.index, r.seq);
+                seq.apply(r.slot, r.seq);
+                touch!(self, seqs, 8);
+                touch!(self, streams, 8 + size::<Kept>());
+                note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, Version::ZERO, e.index));
+                r
+            };
+            let v = version(e.index, r.seq);
+            let bytes = r.kind == Kind::Update(true);
+            made += u32::from(match taken {
+                Ok(_) => {
+                    touch!(self, places, 16 + u64::from(r.value.len));
+                    self.ran(c, row, i, bytes, v)
+                }
+                // The row is not an object: each record alone. A run's
+                // records are field sets, which carry no end.
+                Err(_) => {
+                    let path = if i == 0 { path } else { path_of(e, r) };
+                    self.change(c, To::Row(row), &[], Type::Update, path, Some(span(e, r.value)), bytes, v, 0)
+                }
+            });
+        }
+        Some(made)
+    }
+
+    /// The run of field sets from bytes that starts at the record the
+    /// apply is at, `change` on key `key`, of version `v`, on the place
+    /// `at` names (spec/SURFACE.md 5.14): that record, then each record
+    /// `recs` gives next while it is a field set one text step deep on the
+    /// same key. Each later record is read once, as the pass takes its
+    /// set, and is noted there as the apply's loop notes a record, its
+    /// sequence and what its fold needs kept in `runs`; it needs no look
+    /// at the key index, since its key is the first's. The window saves
+    /// the place before the pass, as before the fold of the first record
+    /// alone; then each record in turn is folded as the apply's loop
+    /// does, but that its row is written already. Leaves `recs` past the
+    /// run. Gives the notices made and the run's records, or `None` when
+    /// no run starts here, and the caller folds the record alone. When the
+    /// row is not an object, each record of the run is folded alone here,
+    /// read once more.
+    #[cold]
+    #[inline(never)]
+    fn run_bytes<'b>(
+        &mut self,
+        at: Here<'_, '_>,
+        key: &[u8],
+        change: Change<'b>,
+        v: Version,
+        recs: &mut Records<'b>,
+        runs: &mut Vec<RunRec>,
+    ) -> Option<(u32, u32)> {
+        let Here { c, e, row, slot, seq, streams } = at;
+        if !self.can_run(c, row) {
+            return None;
+        }
+        let set = one_set(change.path(), change.value()?)?;
+        let mut peek = *recs;
+        peek.next().and_then(|n| run_rec(&n, key))?;
+        runs.clear();
+        let mut after = *recs;
+        let more = core::iter::from_fn(|| {
+            let mut probe = after;
+            let n = probe.next()?;
+            let (set, numbers, change) = run_rec(&n, key)?;
+            after = probe;
+            // Noted as the apply's loop notes a record: a change's kept
+            // answer is its own version.
+            let v = version(e.index, n.seq);
+            seq.apply(slot, n.seq);
+            let sid = streams.find(slot, numbers.stream);
+            note(streams, sid, numbers.floor, kept(&n.body, numbers.number, v, Version::ZERO, e.index));
+            runs.push(RunRec {
+                seq: n.seq,
+                #[cfg(feature = "tally")]
+                len: change.value().and_then(len32).unwrap_or(u32::MAX),
+                bytes: change.holds(wire::value::BYTES),
+            });
+            Some(set)
+        });
+        let p = c.place_mut(row);
+        self.window.save(p, self.big);
+        let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
+        let mut made = 0u32;
+        let (Ok(count) | Err(count)) = taken;
+        let mut again = *recs;
+        for i in 0..count {
+            let (v, r) = match i.checked_sub(1) {
+                None => (
+                    v,
+                    RunRec {
+                        seq: 0,
+                        #[cfg(feature = "tally")]
+                        len: 0,
+                        bytes: change.holds(wire::value::BYTES),
+                    },
+                ),
+                Some(j) => {
+                    let r = runs[ix(j)];
+                    touch!(self, seqs, 8);
+                    touch!(self, streams, 8 + size::<Kept>());
+                    (version(e.index, r.seq), r)
+                }
+            };
+            made += u32::from(match taken {
+                Ok(_) => {
+                    #[cfg(feature = "tally")]
+                    let len = if i == 0 { change.value().map_or(0, len64) } else { u64::from(r.len) };
+                    touch!(self, places, 16 + len);
+                    self.ran(c, row, i, r.bytes, v)
+                }
+                // The row is not an object: each record alone, read again.
+                Err(_) => {
+                    let change = match i {
+                        0 => Some(change),
+                        _ => again.next().and_then(|n| run_rec(&n, key)).map(|(.., change)| change),
+                    };
+                    let Some(change) = change else { break };
+                    self.change(c, To::Row(row), key, Type::Update, change.path(), change.value(), r.bytes, v, 0)
+                }
+            });
+        }
+        *recs = after;
+        Some((made, count))
+    }
+
+    /// Applies set `i` of the run the fold folded last, on the place of row
+    /// number `row`, a field set whose value holds bytes if `bytes`, at
+    /// version `v`, as [`Rows::change`] applies it alone: the run's pass
+    /// wrote the row, so only what that record does beside the row is done
+    /// here, from what its set did. Gives whether it made a notice. Its
+    /// caller counts the place's touch, with the value's length.
+    ///
+    /// This and `change` are one law: each step here mirrors one of
+    /// `change`'s for a field set on a row there, and a step added to
+    /// `change` for such a record is mirrored here or stops a run in
+    /// [`Rows::can_run`].
+    fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version) -> bool {
+        let p = c.place_mut(row);
+        let folded = run_set(p, self.fold, i, v);
+        p.set_bytes_applied(bytes || p.bytes_applied());
+        if p.end() <= v {
+            p.set_end(p.applied(), p.here_applied());
+        }
+        #[cfg(feature = "tally")]
+        if !p.is_inline() {
+            self.touched.big += 1;
+        }
+        let Folded::Moved { same } = folded else { return false };
+        let flags = Type::Update.code() | if same { Notice::SAME } else { 0 };
+        self.window.notice(c.place(row), self.big, row, flags, false)
+    }
+}
+
+/// A field set one text step deep: its name and its value.
+type Set<'a> = (&'a [u8], &'a [u8]);
+
+/// The name and value of a field set at `path`, of value `value`, if the
+/// path is one text step: a set a run folds (spec/SURFACE.md 5.14).
+fn one_set<'a>(mut path: Steps<'a>, value: &'a [u8]) -> Option<Set<'a>> {
+    if path.left() != 1 {
+        return None;
+    }
+    match path.next()? {
+        Step::Text(name) => Some((name.as_bytes(), value)),
+        Step::Number(_) => None,
+    }
+}
+
+/// The name and value of record `rec`, with its numbers and its change, if
+/// it is a field set one text step deep on the row of key `key`: a later
+/// record of a run.
+fn run_rec<'a>(rec: &Record<'a>, key: &[u8]) -> Option<(Set<'a>, Numbers, Change<'a>)> {
+    let Body::Change { numbers, change, .. } = rec.body else { return None };
+    if change.ty() != Type::Update || change.rows().bytes() != key {
+        return None;
+    }
+    Some((one_set(change.path(), change.value()?)?, numbers, change))
+}
+
+/// A tail row's field path, read strictly over its span in entry `e`.
+///
+/// # Panics
+/// When it does not read: the entry is not the batch this copy sealed
+/// (`row-store.2`).
+fn path_of<'e>(e: Entry<'e>, r: &Row) -> Steps<'e> {
+    match Reader::new(span(e, r.path)).steps() {
+        Ok(p) => p,
+        Err(why) => panic!("row-store.2: entry {}'s field path at {:?} does not read: {why:?}", e.index, r.path),
     }
 }
 
@@ -587,12 +1011,28 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
     }
 }
 
+/// The end, field 12, a tail row's whole-row set carries right after its
+/// value at `value` (`Kind::Ending`; `writer-time.4`).
+///
+/// # Panics
+/// When it does not read: the entry is not the batch this copy sealed
+/// (`row-store.2`).
+#[cold]
+fn end_after(e: Entry<'_>, value: TailBytes) -> u64 {
+    let at = ix(value.at) + ix(value.len);
+    match e.data.get(at..).map(|rest| Reader::new(rest).varint()) {
+        Some(Ok(end)) => end,
+        _ => panic!("row-store.2: entry {}'s end after the value at {at} does not read", e.index),
+    }
+}
+
 /// The answer kept for a tail row's record, as [`kept`] gives it for the
 /// same record read from bytes.
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match kind {
-        Kind::Update(_) | Kind::Remove => (0, Some(v), None, false),
-        Kind::Nothing => (0, Some(before), None, false),
+        Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (0, Some(v), None, false),
+        // A room write's that made no record keeps its own version.
+        Kind::Nothing(room) => (0, Some(if room { v } else { before }), None, false),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
         Kind::Call => (0, None, None, true),
         Kind::Mark => (0, None, None, false),
@@ -611,10 +1051,12 @@ pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<C
 }
 
 /// The answer kept for a record applied from entry `index`: a change's own
-/// version `v`; for a remove of nothing, the row's version `before` it;
-/// for a resend's refusal, its code, and for a `conflict` the version it
-/// named; for a call taken, `skipped`, since a call's answer is its run's;
-/// for a bare mark, done with no version, since it changes no row.
+/// version `v`, as for a room write that made no record (outcome 4; spec/
+/// SURFACE.md 5.9, "The answers"); for a remove of nothing, the row's
+/// version `before` it; for a resend's refusal, its code, and for a
+/// `conflict` the version it named; for a call taken, `skipped`, since a
+/// call's answer is its run's; for a bare mark, done with no version,
+/// since it changes no row.
 pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match *body {
         Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),

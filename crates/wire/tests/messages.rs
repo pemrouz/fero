@@ -1041,7 +1041,10 @@ fn each_refusal_is_named() {
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));
-    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::MustUnderstand));
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x1c, 1]), Refused::MustUnderstand));
+    // Since slice 4's A3 record kind 3 is an expiry, a remove alone: an
+    // update of kind 3 is not its form.
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::BadKind));
     // END: a code it does not name; expired with no slot.
     cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));
     cases.push((msg(END, 0, &[1, flow::EXPIRED, 0]), Refused::BadCursor));

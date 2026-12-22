@@ -688,7 +688,7 @@ const CASES: &[(&str, Case)] = &[
     ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
     ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
     ("bad-outcome-path", Bad(Form::Outcome, Refused::BadOutcome)),
-    ("bad-outcome-4", Bad(Form::Outcome, Refused::BadOutcome)),
+    ("bad-outcome-5", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-code-0", Bad(Form::Outcome, Refused::BadOutcome)),
     (
         "record-change",
@@ -858,7 +858,7 @@ const CASES: &[(&str, Case)] = &[
         })),
     ),
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
-    ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
+    ("bad-record-kind-7", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-value-tag-11", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-skip-type-3", Bad(Form::Record, Refused::MustUnderstand)),
@@ -1477,13 +1477,15 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, marked, op, room, next: _ } = r.ask_write(&mut Keys::new())?;
+            let Write { change, guard, marked, op, room, ttl, next: _ } = r.ask_write(&mut Keys::new())?;
             // An op's write, and a room's, live in `ask` files alone: the
             // simulator's plain codec reads this form, and neither is a
             // form of its (SHAPES 7.5 field 16, since slice 4's step A2;
             // spec/SURFACE.md 5.9; `tests/golden_link.rs`).
             assert_eq!(op, None, "an ask-write file holds an op");
             assert!(!room, "an ask-write file holds a room write");
+            // A ttl too (SHAPES 7.5 field 20, since slice 4's A3).
+            assert_eq!(ttl, 0, "an ask-write file holds a ttl");
             Meaning::AskWriteBack(CBack::of(&change), guard, marked)
         }
         Form::AskMark => match r.ask_item(&mut Keys::new())? {

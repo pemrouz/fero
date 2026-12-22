@@ -229,7 +229,7 @@ pub enum Refused {
     /// A bare mark's output slot of 4,096 or more (SHAPES 2, 5.2 field
     /// 11, 7.5 field 14).
     BadSlot,
-    /// An outcome other than 1 to 3, a refusal code of 0, which means done,
+    /// An outcome other than 1 to 4, a refusal code of 0, which means done,
     /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).
     BadOutcome,
     /// A batch whose length is not its entry's, or is shorter than an empty
@@ -325,6 +325,10 @@ pub enum Refused {
     /// other than none, or a room write in a batch; or a hand-in's change
     /// that is a room write, since a handler's room write is an own ask.
     BadRoom,
+    /// A write's ttl (SHAPES 7.5 field 20, since slice 4's A3;
+    /// spec/SURFACE.md 5.13 pick 8) not in its one form: 0, or 2^53 and
+    /// more, or a ttl on a remove, an insert or a change with `at`.
+    BadTtl,
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
     /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { type Change } from '../src/codec/change.ts'
-import { type Guard, type AskItem, type Op, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage } from '../src/codec/ask.ts'
+import { type Guard, type AskItem, type AskWrite, type Op, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage, encodeAskItems, TTL_MOST } from '../src/codec/ask.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 test('asks: every guard round trips, marked or not', () => {
@@ -86,17 +86,18 @@ test('asks: a change of an unknown type writes nothing', () => {
 
 test('asks: change type 3 is refused before any other fault in a write\'s kind byte', () => {
   // The write after the kind byte: row key "u1", a field path of 0 steps, the value null, no
-  // guard; 0x83 carries an empty more-flags byte first. SHAPES 11.11 rule 3: a code a reader
-  // must understand wins over the record kind and bit 7, as wire's ask_write reads it.
+  // guard; 0x83 carries a more-flags byte of bit 1 first, which no write has (since A3, bit 0
+  // is a ttl's). SHAPES 11.11 rule 3: a code a reader must understand wins over the record kind
+  // and bit 7, as wire's ask_write reads it.
   const body = '010102753100' + '01' + '00'
   for (const kind of [0x03, 0x07, 0x0b, 0x0f, 0x43, 0x47, 0x83, 0xc7]) {
-    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '01' : '') + body)
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '02' : '') + body)
     readRefuses(b, readAskWrite, 'MustUnderstand')
     readRefuses(b, readAskItem, 'MustUnderstand')
   }
   // The same bytes without type 3 keep their own faults.
   for (const kind of [0x04, 0x0c, 0x44, 0x80, 0xc4]) {
-    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '01' : '') + body)
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '02' : '') + body)
     readRefuses(b, readAskWrite, 'BadKind')
     readRefuses(b, readAskItem, 'BadKind')
   }
@@ -148,10 +149,12 @@ test('asks: an op\'s refusals: on a change that is not an update with no at (Bad
   const good = write((w2) => putAskWrite(w2, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))
   const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
   const kindAt = good.length - 4
-  // Kind 5, merge, reads since the merges' step (spec/SURFACE.md 5.9).
-  for (const k of [0, 6, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
+  // Kind 5, merge, reads since the merges' step (spec/SURFACE.md 5.9); kind 6, touch, since A3,
+  // here on a value that is not undefined.
+  for (const k of [0, 6, 7, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
   for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
-  for (const more of [0x00, 0x01, 0x60, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
+  // Bit 0 is a ttl's since A3 (spec/SURFACE.md 5.13): the other bits stay refused.
+  for (const more of [0x00, 0x02, 0x04, 0x41, 0x60, 0x61, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
   // Bit 6 alone is a room write's (spec/SURFACE.md 5.9), and this one's value is no object.
   readRefuses(at(1, 0x40), readAskWrite, 'BadRoom')
   readRefuses(good.subarray(0, good.length - 1), readAskWrite, 'PastEnd')
@@ -213,4 +216,78 @@ test('asks: a room write out of its form is refused, written or read: BadRoom, a
   readRefuses(plain(set, { kind: 'absent' }), readAskWrite, 'BadRoom')
   readRefuses(Uint8Array.of((good[0] as number) | 0x40, ...good.subarray(1)), readAskWrite, 'BadMark')
   readRefuses(Uint8Array.of(good[0] as number, 0x60, ...good.subarray(2), 5), readAskWrite, 'BadKind')
+})
+
+test('asks: a ttl (field 20, since A3) and a touch (op kind 6) round trip: the ttl after the guard, before an op', () => {
+  // spec/SURFACE.md 5.13 picks 7 and 8; wire's tests/ttl.rs T1.
+  const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: { a: 1 } }
+  const field: Change = { type: 'update', rows: ['u1'], path: ['stock'], at: null, value: 2 }
+  const touch: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: undefined }
+  const cases: [AskWrite, number][] = [
+    [{ change: set, guard: { kind: 'none' }, ttl: 1 }, 0x01],
+    [{ change: set, guard: { kind: 'expired' }, ttl: 60_000 }, 0x01],
+    [{ change: set, guard: { kind: 'none' }, ttl: TTL_MOST }, 0x01],
+    // A field write may carry one: the leader refuses it `field-ttl`.
+    [{ change: field, guard: { kind: 'present' }, ttl: 300 }, 0x01],
+    [{ change: field, guard: { kind: 'none' }, ttl: 300, op: { kind: 'add' } }, 0x21],
+    [{ change: touch, guard: { kind: 'none' }, ttl: 5_000, op: { kind: 'touch' } }, 0x21],
+    [{ change: touch, guard: { kind: 'present' }, op: { kind: 'touch' } }, 0x20],
+  ]
+  for (const [a, more] of cases) {
+    for (const marked of [false, true]) {
+      const x = { ...a, marked }
+      const b = write((w) => putAskWrite(w, x))
+      assert.equal((b[0] as number) & 0x80, 0x80, 'bit 7 set')
+      assert.equal(b[1], more, 'the more-flags byte')
+      const r = new Reader(b)
+      assert.deepEqual(readAskWrite(r), x)
+      assert.ok(r.done())
+      if (x.ttl !== undefined) {
+        // The ttl's varint sits after the guard and before the op.
+        const bare = write((w) => putAskWrite(w, { ...x, ttl: undefined }))
+        const ttl = write((w) => w.varint(x.ttl as number))
+        const opLen = x.op === undefined ? 0 : 1
+        const head = x.op === undefined ? 1 : 2
+        assert.equal(hex(b.subarray(b.length - opLen - ttl.length, b.length - opLen)), hex(ttl))
+        assert.equal(hex(b.subarray(2, b.length - opLen - ttl.length)), hex(bare.subarray(head, bare.length - opLen)))
+      }
+    }
+  }
+  // A batch's row items each carry their own ttl.
+  const items = encodeAskItems([{ change: set, guard: { kind: 'none' }, ttl: 10 }, { change: { ...set, rows: ['u1'] }, guard: { kind: 'none' }, ttl: 20 }])
+  const r = new Reader(items.bytes)
+  assert.equal(readAskWrite(r).ttl, 10)
+  assert.equal(readAskWrite(r).ttl, 20)
+})
+
+test('asks: a ttl\'s and a touch\'s refusals by wire\'s names, at the writer and the read', () => {
+  const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }
+  const touch: Change = { ...set, value: undefined }
+  const w = new Writer()
+  for (const ttl of [0, -1, 1.5, TTL_MOST + 1, Infinity, NaN, '5' as unknown as number]) {
+    refuses(() => putAskWrite(w, { change: set, guard: { kind: 'none' }, ttl }), 'BadTtl', String(ttl))
+  }
+  const remove: Change = { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined }
+  refuses(() => putAskWrite(w, { change: remove, guard: { kind: 'none' }, ttl: 5 }), 'BadTtl', 'a remove')
+  refuses(() => putAskWrite(w, { change: { ...set, type: 'insert', at: 0 }, guard: { kind: 'none' }, ttl: 5 }), 'BadTtl', 'an insert')
+  refuses(() => putAskWrite(w, { change: { ...set, at: 1 }, guard: { kind: 'none' }, ttl: 5, op: { kind: 'add' } }), 'BadTtl', 'with at and an op')
+  refuses(() => putAskWrite(w, { change: { ...touch, path: ['a'] }, guard: { kind: 'none' }, op: { kind: 'touch' } }), 'BadOp', 'a touch on a field')
+  refuses(() => putAskWrite(w, { change: set, guard: { kind: 'none' }, op: { kind: 'touch' } }), 'BadOp', 'a touch with a value')
+  refuses(() => putAskWrite(w, { change: set, guard: { kind: 'none' }, ttl: 5, room: true }), 'BadKind', 'a room write with a ttl')
+  refuses(() => encodeAskItems([{ change: touch, guard: { kind: 'none' }, op: { kind: 'touch' } }, { change: set, guard: { kind: 'none' } }]), 'BadOp', 'a touch in a batch')
+  assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
+  // The read, by wire's names.
+  const good = write((w2) => putAskWrite(w2, { change: set, guard: { kind: 'none' }, ttl: 5 }))
+  const withTtl = (v: Uint8Array): Uint8Array => Uint8Array.of(...good.subarray(0, good.length - 1), ...v)
+  readRefuses(withTtl(Uint8Array.of(0)), readAskWrite, 'BadTtl')
+  readRefuses(withTtl(write((w2) => w2.varintBig(2n ** 53n))), readAskWrite, 'BadTtl')
+  readRefuses(good.subarray(0, good.length - 1), readAskWrite, 'PastEnd')
+  const rm = write((w2) => putAskWrite(w2, { change: remove, guard: { kind: 'none' } }))
+  readRefuses(Uint8Array.of((rm[0] as number) | 0x80, 0x01, ...rm.subarray(1), 5), readAskWrite, 'BadTtl')
+  readRefuses(Uint8Array.of((rm[0] as number) | 0x80, 0x21, ...rm.subarray(1), 5, 1), readAskWrite, 'BadTtl')
+  const t = write((w2) => putAskWrite(w2, { change: touch, guard: { kind: 'none' }, op: { kind: 'touch' } }))
+  const field = write((w2) => putAskWrite(w2, { change: { ...touch, path: ['a'] }, guard: { kind: 'none' }, op: { kind: 'add' } }))
+  field[field.length - 1] = 6
+  readRefuses(field, readAskWrite, 'BadOp')
+  readRefuses(Uint8Array.of(...t.subarray(0, t.length - 3), 0x01, 0x00, 0x06), readAskWrite, 'BadOp')
 })
