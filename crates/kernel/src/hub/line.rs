@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use wire::flow::{put_end, ENDED};
-use wire::num::{ix, len64, put_varint};
+use wire::num::{ix, ix64, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
@@ -132,6 +132,15 @@ pub trait Door {
     /// (spec/SHELL.md 2.15, as built at HT5, pick 2).
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got>;
 
+    /// Call 6 in form `form` whose rows are all `thread`'s: its answer in
+    /// the caller's buffer, and its length, 0 when it does not fit. One
+    /// part by [`Door::step`] unless the door writes its thread's answer
+    /// straight into `buf` (spec/SHELL.md 2.15, as built at HT5, pick 15).
+    fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let ask = Ask::Read { resource, form, operands: operands.to_vec(), room: len64(buf) };
+        self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
+    }
+
     /// Before a hand-in's entries are routed, its record made, while a root
     /// call is kept: the calls whose link the front saw end before that
     /// record leave `calls` (spec/SHELL.md 2.15, as built at HT5, pick 9).
@@ -222,10 +231,19 @@ impl Line {
         let e = called(call, input).unwrap_or_else(|b| {
             panic!("kernel: a line call {call} whose input does not read is the caller's fault (SHAPES 10.1): {b:?}")
         });
+        self.step(&e, call, input, buf, door)
+    }
+
+    /// [`Line::call`] for a caller that has read the call's input already:
+    /// `e` is what [`called`] gave of `call` and `input`.
+    ///
+    /// # Panics
+    /// As [`Line::call`], but for an input that does not read.
+    pub fn step(&mut self, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
         if call != TAKE {
             door.record(call, input, &[]);
         }
-        match e {
+        match *e {
             Event::HandIn(entries) => {
                 if !self.router.calls.is_empty() {
                     door.ended(&mut self.router.calls);
@@ -407,8 +425,7 @@ impl Line {
         };
         if let Some(g) = one_group(form, operands) {
             // One thread's rows alone: its answer is the call's.
-            let got = door.step(vec![part(u32::from(g), operands, room)]);
-            return got.first().map_or(0, |g| fill(&g.filled, buf));
+            return door.read(threads[usize::from(g)], resource, form, operands, buf);
         }
         let out = match form {
             1 | 2 => {
@@ -424,7 +441,7 @@ impl Line {
                 }
                 join(form, &split.order, answers)
             }
-            3 => return self.pass(operands, buf, door, &part),
+            3 => return Self::pass((resource, threads), operands, buf, door),
             4 => {
                 let got = door.step(vec![part(0, operands, room), part(1, operands, room)]);
                 if got.iter().any(|g| g.filled.is_empty()) {
@@ -450,50 +467,38 @@ impl Line {
     /// Call 6's form 3: a pass over one partition, its group's thread's
     /// alone; or over the whole resource from the cursor's group (above bit
     /// 32), group 0's going on into group 1's with the room its rows left.
-    fn pass(
-        &mut self,
-        operands: &[u8],
-        buf: &mut [u8],
-        door: &mut impl Door,
-        part: &impl Fn(u32, &[u8], u64) -> Part,
-    ) -> u64 {
+    fn pass((resource, threads): (u64, [u64; 2]), operands: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
         let bad = "kernel: a read's operands that do not read are the caller's fault";
-        let room = len64(buf);
         let mut rd = Reader::new(operands);
         let from = rd.varint().expect(bad);
-        let mut ask = |g: u32, operands: &[u8], room: u64| -> Vec<u8> {
-            let got = door.step(vec![part(g, operands, room)]).pop();
-            got.expect("kernel: a door gives each part's result").filled
-        };
-        let out = if rd.u8().expect(bad) != 0 {
+        if rd.u8().expect(bad) != 0 {
             let slot = rd.steps().expect(bad).slot(MASK).expect("kernel: a partition has its step");
-            ask(u32::from(slot >= SPLIT), operands, room)
-        } else if from >> 32 > 0 {
-            ask(1, operands, room)
-        } else {
-            let mut out = ask(0, operands, room);
-            // A pass ends with a 0 and its cursor, whose last byte is 0
-            // only for the cursor 0: group 0's rows are done, so group 1's
-            // go on in the room left, from its first place.
-            if out.last() == Some(&0) {
-                out.truncate(out.len() - 2);
-                // Its operands: group 1's first place, and no partition.
-                let mut on = Vec::new();
-                put_varint(&mut on, 1 << 32);
-                on.push(0);
-                let rest = ask(1, &on, room - len64(&out));
-                if !rest.is_empty() {
-                    out.extend_from_slice(&rest);
-                } else if !out.is_empty() {
-                    // Group 1's first row does not fit after group 0's.
-                    out.push(0);
-                    put_varint(&mut out, 1 << 32);
-                }
-            }
-            out
-        };
-        buf[..out.len()].copy_from_slice(&out);
-        len64(&out)
+            return door.read(threads[usize::from(slot >= SPLIT)], resource, 3, operands, buf);
+        }
+        if from >> 32 > 0 {
+            return door.read(threads[1], resource, 3, operands, buf);
+        }
+        let n = ix64(door.read(threads[0], resource, 3, operands, buf));
+        // A pass ends with a 0 and its cursor, whose last byte is 0 only for
+        // the cursor 0: group 0's rows are done, so group 1's go on in the
+        // room left, from its first place.
+        if n == 0 || buf[n - 1] != 0 {
+            return len64(&buf[..n]);
+        }
+        let n = n - 2;
+        // Its operands: group 1's first place, and no partition.
+        let mut on = Vec::new();
+        put_varint(&mut on, 1 << 32);
+        on.push(0);
+        let rest = door.read(threads[1], resource, 3, &on, &mut buf[n..]);
+        if rest > 0 || n == 0 {
+            return len64(&buf[..n]) + rest;
+        }
+        // Group 1's first row does not fit after group 0's.
+        let mut end = vec![0];
+        put_varint(&mut end, 1 << 32);
+        buf[n..n + end.len()].copy_from_slice(&end);
+        len64(&buf[..n + end.len()])
     }
 
     /// Call 8, an open: the number of a name open already; else the next
