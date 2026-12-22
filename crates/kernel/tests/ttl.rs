@@ -465,6 +465,36 @@ fn l1_a_ttl_becomes_an_end_from_the_last_seal() {
     assert_eq!(t.ends(1, "x"), Some((6_000, 6_000)), "the follower's, from the bytes");
 }
 
+/// L1, W never goes back in a term (7.2 item 29): an empty seal at 10,000
+/// sets W, and a later seal whose clock went back to 6,000 stamps its
+/// batch as `writer-time.3` says, the larger of the clock and the log's
+/// last time, and leaves W at 10,000, so a ttl judged after it ends from
+/// 10,000.
+#[test]
+fn l1_w_never_goes_back() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("x", &[], Value::Int(1)));
+    t.through(1_100);
+    assert!(t.seal(10_000).is_none(), "an empty seal");
+    assert_eq!(t.g[0].expiry().0, Some(10_000));
+    t.ask(set("y", &[], Value::Int(1)).ttl(500));
+    assert_eq!(t.end_at_end("y"), 10_500);
+    let data = t.seal(6_000).expect("y's set");
+    let mut keys = Keys::new();
+    let stamp = wire::batch::read(&data, &mut keys).unwrap().head().time;
+    assert_eq!(stamp, 6_000, "the stamp is writer-time.3's, as before");
+    assert_eq!(t.g[0].expiry().0, Some(10_000), "W does not go back");
+    t.ask(set("z", &[], Value::Int(1)).ttl(500));
+    assert_eq!(t.end_at_end("z"), 10_500, "an end from W, 10,000");
+    assert_eq!(t.through(7_000).len(), 1, "z's set, and no expiry");
+    assert_eq!(t.g[0].expiry().0, Some(10_000));
+    assert!(t.seal(10_500).is_none(), "neither end has passed");
+    let recs = t.through(10_501);
+    assert_eq!(recs.iter().map(|r| r.key.clone()).collect::<BTreeSet<_>>(), [key("y"), key("z")].into());
+    assert_eq!(t.g[0].expiry().0, Some(10_501));
+}
+
 /// L2: at a seal stamped 6,000 nothing goes; at 6,001 one kind 3 record in
 /// the slot leader's stream, number and floor its slot sequence, reason
 /// `ttl`; both copies' rows are the same after its apply.

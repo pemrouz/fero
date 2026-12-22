@@ -22,8 +22,9 @@
 //! a ttl, a whole-row op with one and a touch set it to W + ttl; a
 //! whole-row set or op without one, and a whole remove, clear it; a field
 //! write keeps it. W is the writer time of the leader's last seal in its
-//! term, an empty batch's seal included ([`Expiry::now`]); before the
-//! term's first seal there is none, and what needs it is refused `retry`.
+//! term, an empty batch's seal included, and never goes back in the term
+//! ([`Expiry::now`]); before the term's first seal there is none, and
+//! what needs it is refused `retry`.
 //!
 //! **The leader's table of ends ordered by time** is a binary heap of
 //! (end, row) pairs with lazy removal: a moved or dropped end leaves its
@@ -87,8 +88,8 @@ pub(crate) struct Expiry {
     live: u64,
     /// Whether the heap is kept: from a gain to a loss.
     built: bool,
-    /// W: the writer time of the leader's last seal in its term, the seal
-    /// of an empty batch included; none before the term's first seal.
+    /// W: the largest writer time of the leader's seals in its term, the
+    /// seal of an empty batch included; none before the term's first seal.
     pub(crate) now: Option<u64>,
     /// Room for an expired row's key, and for a place's key unpacked.
     key: Vec<u8>,

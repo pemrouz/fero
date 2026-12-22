@@ -304,7 +304,9 @@ impl Group {
     /// has its place, first the time is stamped as now, W (`expiry.rs`),
     /// and each row whose end is below it goes, while its expiry fits
     /// (`writer-time.4`, `.5`; since slice 4's A3), the seal of an empty
-    /// batch included.
+    /// batch included. W never goes back in a term: an empty seal stamps
+    /// no batch, so the log's last time may stay below the W it set, and a
+    /// clock that went back since stamps the next batch below that W.
     ///
     /// # Panics
     /// On a copy that leads in no term, since the batch's head names one:
@@ -315,7 +317,7 @@ impl Group {
         // last time at the log end. Off, the clock as given.
         let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
         if self.term.is_some() && !self.tail.unplaced() {
-            self.expiry.now = Some(time);
+            self.expiry.now = Some(self.expiry.now.map_or(time, |w| w.max(time)));
             if self.expiry.due(time).is_some() {
                 self.expire(c, time);
             }
