@@ -850,6 +850,10 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     w.ts[1].gain(ORDERS, 1);
     w.carry();
     let (home, _) = w.ts[0].gather();
+    assert!(!kinds(&home).contains(&OPENED), "group 1's rows wait for their gather");
+    w.ts[1].gather();
+    w.carry();
+    let (home, _) = w.ts[0].gather();
     let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
     assert_eq!(opened.len(), 1, "one kind 10 for the reopen");
     let mut r = wire::Reader::new(&opened[0]);
@@ -1058,6 +1062,46 @@ fn a_close_drops_a_fresh_point_s_halves() {
     assert_eq!(a.node.halves(), 0, "the close drops it");
     assert_eq!(a.fresh_ended(), []);
     a.done();
+}
+
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, as
+/// built at HT3, after its review, 1): group 1's thread applies a change
+/// and with it reaches a point, and is opened again over its rows. Neither
+/// half goes home before the gather that takes the change, since the main
+/// thread reads these rows as of it; with nothing waiting to be gathered a
+/// half goes at once. Red on HT1's code, which handed both at once, so that
+/// a take that gathered the home thread alone said "reached" or "open"
+/// while a read of group 1's rows missed them.
+#[test]
+fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
+    let (_, mut leads) = two();
+    leads.gain(ORDERS, 1);
+    leads.client(LINK);
+    leads.send(LINK, &write(1, ORDERS, &[&part(1), "r"], 5, 1));
+    let batch = leads.pending.last().expect("the write's batch").2.clone();
+    let (_, mut b) = two();
+    b.follows(ORDERS, 1, 1);
+    b.gather();
+    b.handed();
+    let of = |t: &mut T, form: u8| t.handed().iter().filter(|h| h.1[0] == form).count();
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    b.read_index(1, 1, 1);
+    b.feed(key_of(ORDERS, 1), 1, &[&batch], true);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "the point's index is applied");
+    b.tick(2);
+    assert_eq!(of(&mut b, 6), 0, "the change waits for a gather, and the half with it");
+    b.gather();
+    assert_eq!(of(&mut b, 6), 1, "the gather that takes the change hands the half");
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 2 });
+    b.read_index(1, 1, 2);
+    assert_eq!(of(&mut b, 6), 1, "nothing waits: at once");
+
+    b.reopen(ORDERS_NO, 1, ORDERS);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "opened again over its row");
+    assert_eq!(of(&mut b, 5), 0, "the row restored waits for a gather");
+    b.gather();
+    assert_eq!(of(&mut b, 5), 1);
+    b.done();
 }
 
 // Form 9: a sub dropped.

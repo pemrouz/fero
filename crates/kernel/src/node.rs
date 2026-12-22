@@ -482,6 +482,12 @@ impl Resource {
         !self.opened && applied && both
     }
 
+    /// Whether a change a group here applied waits for a gather, so a read
+    /// (call 6) does not give it yet.
+    pub(crate) fn ungathered(&self) -> bool {
+        self.groups.iter().flatten().any(|h| h.made)
+    }
+
     /// Whether this Node holds group `group`.
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
@@ -614,6 +620,9 @@ pub struct Node {
     /// with its resource's number, so a close drops them (on the home
     /// thread); the lapse's two phases (`crate::handoff`).
     pub(crate) halves: BTreeMap<u64, (u64, [Option<bool>; 2])>,
+    /// On group 1's thread: the points whose half was reached and not yet
+    /// handed home, each with its resource's number.
+    pub(crate) reached: Vec<(u64, u64)>,
     pub(crate) lapse: crate::handoff::Lapse,
 }
 
@@ -700,6 +709,7 @@ impl Node {
             },
             handing: Vec::new(),
             halves: BTreeMap::new(),
+            reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
         }
     }
@@ -1307,7 +1317,7 @@ impl Node {
             || self.going.iter().any(|g| known(&g.0))
             || self.resources.iter().any(|(n, r)| {
                 r.ready()
-                    || r.groups.iter().flatten().any(|h| h.made)
+                    || r.ungathered()
                     || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
