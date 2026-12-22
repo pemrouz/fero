@@ -72,6 +72,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_gain_counts_the_log_as_in_flight", a_gain_counts_the_log_as_in_flight),
     ("a_dropped_change_is_asked_again", a_dropped_change_is_asked_again),
     ("a_step_after_a_change_waits_for_its_index", a_step_after_a_change_waits_for_its_index),
+    ("each_change_for_the_log_is_in_flight_until_told", each_change_for_the_log_is_in_flight_until_told),
+    ("a_second_gain_forgets_the_answers", a_second_gain_forgets_the_answers),
     // Hints (HEAL 2.6, healing's half).
     ("a_gone_hint_heals_at_once", a_gone_hint_heals_at_once),
     ("a_gone_hint_for_a_machine_linked_is_passed_over", a_gone_hint_for_a_machine_linked_is_passed_over),
@@ -586,6 +588,60 @@ fn a_step_after_a_change_waits_for_its_index() -> Result<(), String> {
     same("a tick before its apply", b.tick(NOW + 1), Got::Wait)?;
     b.place(13, &[A, B, D]);
     same("once applied", b.step(NOW + 2), Got::Learner(D))
+}
+
+/// A group of two voters that steps back: the world a step back is given
+/// on.
+fn stepping_back() -> W {
+    W {
+        voters: vec![A, B],
+        placement: vec![A, B, C],
+        config_at: 6,
+        applied: 6,
+        commit: 6,
+        record: Some(updated(&[A, B], &[], &[A, B, C], 6)),
+        ..founding()
+    }
+    .st(B, St::Gone)
+}
+
+/// Each kind of change for the group's log is in flight until Node tells
+/// its index or its drop: a step and a tick right after it wait.
+fn each_change_for_the_log_is_in_flight_until_told() -> Result<(), String> {
+    let four = W {
+        voters: vec![A, B, C, D],
+        learners: vec![],
+        config_at: 14,
+        applied: 14,
+        commit: 14,
+        record: Some(updated(&[A, B, C, D], &[], &[A, B, D], 14)),
+        ..learning()
+    };
+    let kinds = [
+        ("a placement", c_gone(), Got::Place(vec![A, B, D])),
+        ("an add", healed(), Got::Learner(D)),
+        ("a promotion", learning(), Got::Promote(D)),
+        ("a step back", stepping_back(), Got::Demote(B)),
+        ("a removal", four, Got::Remove(C)),
+    ];
+    for (what, w, want) in kinds {
+        let mut b = w.build();
+        same(what, b.step(NOW), want)?;
+        same(&format!("a step after {what}"), b.step(NOW), Got::Wait)?;
+        same(&format!("a tick after {what}"), b.tick(NOW + 1), Got::Wait)?;
+    }
+    Ok(())
+}
+
+/// A gain forgets the answers of the term before: a learner caught up then
+/// is not promoted until it answers in this term.
+fn a_second_gain_forgets_the_answers() -> Result<(), String> {
+    let mut b = learning().build();
+    same("the step", b.step(NOW), Got::Promote(D))?;
+    b.heal.lead(b.applied);
+    same("after a second gain", b.step(NOW), Got::Wait)?;
+    b.heal.answer(peer(D), b.commit, NOW);
+    same("once it answers again", b.step(NOW), Got::Promote(D))
 }
 
 // Hints.
