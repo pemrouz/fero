@@ -19,13 +19,14 @@
 // 2^53 is no fault here.
 import { rule } from './rule.ts'
 import { Refused, Writer, varintLen } from './codec/num.ts'
-import { type AskBody, type Guard, encodeAskItem } from './codec/ask.ts'
-import { type Change, type ChangeType, type Step, putSteps } from './codec/change.ts'
+import { type AskBody, type Guard, type Op, encodeAskItem } from './codec/ask.ts'
+import { type Change, type ChangeType, type Step, HAS_MORE, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
 import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
+import { holdsOp } from './op.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
@@ -69,8 +70,12 @@ export const pastCap = (name: string, steps: number, body: number): boolean =>
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
-/** A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it in an Ack. */
-export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, body: AskBody }
+/**
+ * A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it
+ * in an Ack. `op` is its op's kind and bounds, when its value was an op (op.ts): its change's
+ * value is then the operand.
+ */
+export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, op?: Op, body: AskBody }
 
 /** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
 export const GROUPS = '#groups'
@@ -86,17 +91,22 @@ export const stepOf = (s: unknown): unknown =>
 /**
  * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
  * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt is shown as its text (SHAPES 2).
+ * `value` is the number an op made (the answer's field 10; spec/SURFACE.md 5.6 pick 8), on an
+ * op's answer only. A repeat's answer, from the leader's kept answer, has none (5.6 pick 8, 7.3
+ * item 12).
  */
 export class Ack {
   readonly key: readonly string[]
   readonly version?: string
   readonly skipped?: true
+  readonly value?: unknown
   readonly #name: AttemptName | null
 
-  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null) {
+  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null, result: { value: unknown } | null = null) {
     this.key = key
     if (version !== undefined) this.version = version
     if (skipped) this.skipped = true
+    if (result !== null) this.value = result.value
     this.#name = name
   }
 
@@ -230,23 +240,19 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /**
- * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5), or a FeroError. `{ version }` on any
- * lens; on a row's lens `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, which the
- * leader judges on the row's presence at the log end (`judged-writes.1`). `bad-arg` for any other
- * `if`, and for `absent` or `present` on a field's lens (`field`), where they would test the field
- * (`field-guards.1`), not built; `bad-position` for a version that is not one version's one text,
- * read strictly (SHAPES 3.2; a number, the old form, included).
+ * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12), or a FeroError.
+ * `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, on
+ * any lens too: the leader judges them on the row's presence at the log end on a row's lens
+ * (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2). `bad-arg` for
+ * any other `if`, `{ equals }` among them (its bar is the owner's, 5.6 held back 1);
+ * `bad-position` for a version that is not one version's one text, read strictly (SHAPES 3.2; a
+ * number, the old form, included).
  */
-export const guardOf = (resource: string, cond: unknown, field: boolean): Guard | FeroError => {
+export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
   const one = keys.length === 1 ? keys[0] : undefined
-  if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) {
-    if (field) {
-      return refused('bad-arg', resource, { detail: `if: { ${one}: true } on a field`, hint: `Use if: { ${one}: true } on the row, or if: { version } here: on a field it is not built yet.` })
-    }
-    return { kind: one }
-  }
+  if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
   if (one !== 'version') {
     return refused('bad-arg', resource, {
       detail: 'an if that is not { version }, { absent: true } or { present: true }',
@@ -278,18 +284,28 @@ export const optsOf = (resource: string, opts: unknown): { cond: unknown, from: 
 /** Counts of the client's work, for the counted pins (CL1, CL2). */
 export interface Tally { encodes: number, frames: number }
 
-/** The item of a write, encoded once (`write-surface.2`): a FeroError when the codec refuses it. */
-export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally): AskBody | FeroError => {
+/**
+ * The item of a write, encoded once (`write-surface.2`), with its op when it has one: a FeroError
+ * when the codec refuses it. A value the codec refuses because an op sits inside it is `bad-arg`:
+ * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
+ */
+export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally, op?: Op): AskBody | FeroError => {
   try {
     tally.encodes++
-    const body = encodeAskItem({ kind: 'write', write: { change, guard, marked } })
+    const body = encodeAskItem({ kind: 'write', write: op === undefined ? { change, guard, marked } : { change, guard, marked, op } })
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e
+    if (holdsOp(change.value)) {
+      return refused('bad-arg', resource, { key: key.text, detail: 'an op inside a value', hint: 'Give an op as a set\'s whole value: set(op.incr(1)) on the lens of the number.' })
+    }
     return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
 }
+
+/** Whether a write's encoded item carries an op: its kind byte's bit 7, which only an op sets in an ask. */
+export const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0
 
 /** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
 export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {

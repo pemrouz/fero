@@ -88,6 +88,7 @@ pub mod hand;
 pub mod journal;
 pub mod link;
 pub mod num;
+pub mod op;
 pub mod parts;
 pub mod raft;
 pub mod record;
@@ -284,4 +285,9 @@ pub enum Refused {
     /// index past 2^64, whatever the bound. Like every name here it is no
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
+    /// An op's bytes (SHAPES 7.5 field 16, since slice 4's step A2) not in
+    /// their one form: a kind other than 1 to 4, a bounds byte of 0 or
+    /// with a bit other than 0 and 1, or an op on a change that is not an
+    /// update with no `at`.
+    BadOp,
 }

@@ -86,13 +86,16 @@ use rule::rule;
 use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{Steps, Type};
-use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, shape_at, FieldPath, Shape};
-use wire::num::ix;
-use wire::record::{Numbers, Outcome};
-use wire::value::{depth, BYTES, DEPTH_MAX};
+use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
+use wire::flow::ROW_CAP;
+use wire::num::{ix, len64};
+use wire::op::{add, less, max, min, number_of, of_i32, put_number, Op};
+use wire::record::{key_bytes, Numbers, Outcome};
+use wire::value::{depth, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::{Refused, Version};
 
-use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
+use crate::batch::{Fit, Put, Written, CAP, RECORD_MOST, ROOM_MOST};
+use crate::big::Big;
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, end_of, may_hold, At, Store, Warmed};
@@ -101,10 +104,12 @@ use crate::index::Id;
 use crate::input::{Ask, Held};
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
+use crate::overlay::Overlay;
 use crate::place::{KeyWords, INLINE};
 use crate::run_stream::RETRY;
+use crate::shape::Ends;
 use crate::streams::{committed, Kept, Side};
-use crate::tail::{Kind, Row, Spot, BATCH};
+use crate::tail::{Kind, Made, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
 
@@ -199,6 +204,12 @@ pub(crate) struct Warm {
     keyed: alloc::vec::Vec<u32>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
+    /// An op's result, a number in its one legal form (slice 4's A2):
+    /// made here, then copied into its record and its tail row.
+    made: alloc::vec::Vec<u8>,
+    /// The row after an op's result, made only to measure it when the
+    /// row might pass 64 MiB (`writer-judging.8`).
+    edit: alloc::vec::Vec<u8>,
 }
 
 impl Warm {
@@ -206,7 +217,7 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed)
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + cap(&self.made) + cap(&self.edit)
     }
 }
 
@@ -390,7 +401,7 @@ impl Group {
             reply: None,
         };
         let stand = self.tail.stand();
-        self.tail.push(row, s.reply, s.copy, fx);
+        self.tail.push(row, s.reply, s.copy, None, fx);
         // A call's: an answer to a copy of a call, `unknown` at a drop, as
         // every other such answer is (2.7's table).
         if s.call {
@@ -478,15 +489,23 @@ impl Group {
             self.too_large(ask, w, slot, sid, &numbers, spot_of(end.at), mark, fx);
             return;
         }
-        // A field write or remove read at the log end, one value for both
-        // rules (2.5): `shape-rule.3` first, a write whose path steps below
+        // The value at the log end, read once for every rule that needs it
+        // (2.5; spec/SURFACE.md 5.6, A2's pick 1): for a field write or
+        // remove, `shape-rule.3` first, a write whose path steps below
         // bytes by a name that is not an index or `length`, refused
-        // `bad-shape` (V5-50); then `shape-rule.2`'s kinds on the path.
-        if !whole && end.here {
-            if let Some(code) = self.end_refusal(c, end.at, ch.path(), remove, shape, held) {
-                self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
-                return;
-            }
+        // `bad-shape` (V5-50); then `shape-rule.2`'s kinds on the path. The
+        // same read gives a field guard the field, and an op what it works
+        // on.
+        let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present);
+        let read = if end.here && (!whole || w.op.is_some()) {
+            let want = Want { shape, field: field_guard, op: w.op.is_some() };
+            self.read_end(c, end.at, ch.path(), remove, want, held)
+        } else {
+            EndRead::NOTHING
+        };
+        if let Some(code) = read.refusal {
+            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+            return;
         }
         // The shape check, before the guard: a field write to a row not
         // there. Off, the field write is taken.
@@ -510,11 +529,17 @@ impl Group {
             // A row's `absent` and `present` (spec/SURFACE.md 5.5, AV),
             // tested on the row's presence at the log end, not on its
             // version: a removed row is not there, though its version is
-            // not (0, 0). Only a whole row's write or remove gets here (a
-            // field's is left out above). Off, every guard passes.
+            // not (0, 0). Off, every guard passes.
             Guard::Absent | Guard::Present => {
                 let want = matches!(w.guard, Guard::Present);
-                if rule!("judged-writes.1", end.here != want, off = false) {
+                // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
+                // pick 2): the field at the log end, there when JavaScript
+                // reads anything but `undefined` at its path, and on a row
+                // not there no field is. Off, the row's presence, as a
+                // whole row's guard reads it.
+                let there =
+                    if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
+                if rule!("judged-writes.1", there != want, off = false) {
                     count!(self, conflicts);
                     self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
                     return;
@@ -527,11 +552,46 @@ impl Group {
             self.nothing(ask, w, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
             return;
         }
-        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
+        // An op (`judged-writes.2`; spec/SURFACE.md 5.6, A2's picks 3 to 9):
+        // its result, worked out on what the path holds at the log end,
+        // is what the record sets. A bound crossed, or what is there not a
+        // number, is refused `conflict`, a final refusal. Off, the operand
+        // is logged as a plain set and the op is not worked out.
+        let made = match w.op {
+            Some(op) if rule!("judged-writes.2", true, off = false) => {
+                let operand = ch.value().and_then(number_of).unwrap_or_default();
+                match work(op, operand, read.found) {
+                    Ok(bits) => {
+                        self.warm.made.clear();
+                        put_number(&mut self.warm.made, bits);
+                        // `writer-judging.8`: the record the result makes at
+                        // most 1 MiB, and the row after it at most 64 MiB;
+                        // else `too-large`, a final refusal. Off, nothing
+                        // is checked.
+                        if rule!("writer-judging.8", self.too_big(c, &ch, end.at, read.row, held), off = false) {
+                            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), TOO_LARGE, end.version, mark, fx);
+                            return;
+                        }
+                        Some(Made::of(&self.warm.made))
+                    }
+                    Err(code) => {
+                        count!(self, conflicts);
+                        self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        let w = match made {
+            Some(_) => self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, &self.warm.made)),
+            None => self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch)),
+        };
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
-        let holds = ch.holds(BYTES);
+        // An op's record sets a number, which holds no bytes.
+        let holds = made.is_none() && ch.holds(BYTES);
         // Whether bytes may sit in the key's records past its applied
         // version (`bp`, 2.3, 2.5).
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
@@ -567,12 +627,32 @@ impl Group {
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::Update(holds) };
-        self.keep(ask, slot, sid, &numbers, kind, spot, w, v, fx);
+        self.keep(ask, slot, sid, &numbers, kind, spot, w, v, made, fx);
+        #[cfg(feature = "overlay")]
+        if self.entered {
+            self.enter(c, spot, held);
+        }
         judged(fx, Verdict::Taken(v), Some(v), p.number);
     }
 
+    /// The overlay A2 timed (feature `overlay`): the write just kept at
+    /// `spot` entered at once in its row's pending value, the walk's kept
+    /// value of the row, made from the row as applied if it is not yet.
+    #[cfg(feature = "overlay")]
+    fn enter(&mut self, c: &Chunks, spot: Spot, held: &dyn Held) {
+        let at = match spot {
+            Spot::Row(r) => At::Row(r),
+            Spot::Overlay(o) => At::Overlay(o),
+            Spot::None => return,
+        };
+        let Group { ends, big, overlay, tail, open, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+    }
+
     /// Pushes the tail row of a record just taken, whose answer names
-    /// `version`, and holds the overlay entry it names.
+    /// `version`, and with `made` the result an op made, and holds the
+    /// overlay entry it names.
     #[allow(clippy::too_many_arguments)]
     fn keep(
         &mut self,
@@ -584,6 +664,7 @@ impl Group {
         spot: Spot,
         w: Written,
         version: Version,
+        made: Option<Made>,
         fx: &mut Effects,
     ) {
         if let Spot::Overlay(o) = spot {
@@ -602,7 +683,7 @@ impl Group {
             version,
             reply: None,
         };
-        self.tail.push(row, ask.reply, ask.parts.copy, fx);
+        self.tail.push(row, ask.reply, ask.parts.copy, made, fx);
     }
 
     /// An ask at or below its stream's mark: its kept answer once that has
@@ -669,7 +750,7 @@ impl Group {
         let kept = Kept::new(n.number, code, false, None, current, self.tail.open_mark());
         self.streams.note(sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, n, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), fx);
+        self.keep(ask, slot, sid, n, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
@@ -692,7 +773,7 @@ impl Group {
         mark: u64,
         fx: &mut Effects,
     ) {
-        if RECORD_MOST + wire::num::len64(w.change.rows().bytes()) > ROOM_MOST {
+        if RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
             self.rest(answer(ask, TOO_LARGE, None, None, false), fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
@@ -736,7 +817,7 @@ impl Group {
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
         self.streams.note(sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, fx);
+        self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, None, fx);
         judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
     }
 
@@ -809,7 +890,7 @@ impl Group {
         let v = version_of(w.seq);
         self.streams.note(sid, Side::End, p.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, &numbers, Kind::Mark, Spot::None, w, Version::ZERO, fx);
+        self.keep(ask, slot, sid, &numbers, Kind::Mark, Spot::None, w, Version::ZERO, None, fx);
         judged(fx, Verdict::Taken(v), Some(v), p.number);
     }
 
@@ -830,18 +911,33 @@ fn spot_of(at: At) -> Spot {
     }
 }
 
-/// The bytes of an ask's row key: its write's row steps. A bare mark has
-/// none.
 /// The most bytes `a` can add to the open batch (`links.4`): a record's
 /// most past its body, and the bytes it copies, a write's change or a
 /// bare mark's slot.
 fn most(a: &Ask<'_>) -> u64 {
     match &a.parts.item {
-        Item::Write(w) => RECORD_MOST + wire::num::len64(w.change.bytes()),
+        Item::Write(w) => write_most(w),
         Item::Mark(_) => RECORD_MOST + 2,
     }
 }
 
+/// The most bytes a write's result can add over its operand: a number is
+/// at most a tag and 8 bytes, and an operand at least a tag and 1 byte, so
+/// 7 at most, reckoned as 8 (spec/SURFACE.md 5.6, A2's pick 9).
+pub(crate) const OP_MORE: u64 = 8;
+
+/// The most bytes the write `w` can add to the open batch: a record's most
+/// past its body and its change's bytes, and for an op [`OP_MORE`], since
+/// its record holds the result, not the operand. So the record an op makes
+/// fits the batch it is judged into (`writer-judging.8`'s first half; off,
+/// an op is reckoned as a plain write, and its record may pass the cap).
+pub(crate) fn write_most(w: &Write<'_>) -> u64 {
+    let more = if w.op.is_some() { rule!("writer-judging.8", OP_MORE, off = 0) } else { 0 };
+    RECORD_MOST + len64(w.change.bytes()) + more
+}
+
+/// The bytes of an ask's row key: its write's row steps. A bare mark has
+/// none.
 fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
     match &a.parts.item {
         Item::Write(w) => Some(w.change.rows().bytes()),
@@ -860,31 +956,33 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
 /// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
 /// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
-/// Of the guards, `equals`, `lock` and `expired` are left out, and
-/// `absent` and `present` on a field write or a field remove.
-/// A path naming one of the other eleven inherited names is left out
-/// after `bad-key`, by the caller. A deriver's marked write is judged as
-/// any write, but a bit 6 that does not match the stream's bit 63 is left
-/// out, as the whole ask's read refuses it (`check_mark`): the record
-/// writers set bit 6 from the stream (the deriver's design, 2.9).
+/// Of the guards, `equals`, `lock` and `expired` are left out (`equals`
+/// waits for the owner's bar, spec/SURFACE.md 5.6, what A2 holds back,
+/// item 1). An op whose operand or a bound is not a number is left out:
+/// A2 builds ops on numbers (item 6 there). A path naming one of the
+/// other eleven inherited names is left out after `bad-key`, by the
+/// caller. A deriver's marked write is judged as any write, but a bit 6
+/// that does not match the stream's bit 63 is left out, as the whole
+/// ask's read refuses it (`check_mark`): the record writers set bit 6
+/// from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
         return true;
     }
-    // The guards judged: none, `version`, and since AV a whole row's
-    // `absent` and `present` (spec/SURFACE.md 5.5). On a field they test
-    // the field (`field-guards.1`), which waits for step A2.
-    let judged = match w.guard {
-        Guard::None | Guard::Version(_) => true,
-        Guard::Absent | Guard::Present => ch.path().left() == 0,
-        _ => false,
-    };
-    if !judged {
+    // The guards judged: none, `version`, and since AV a row's `absent`
+    // and `present` (spec/SURFACE.md 5.5), since A2 a field's too
+    // (`field-guards.1`).
+    if !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Absent | Guard::Present) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {
         return true;
+    }
+    if let Some(op) = w.op {
+        if op_left_out(op, ch) {
+            return true;
+        }
     }
     let Some(value) = ch.value() else { return false };
     // A whole-row value read strictly nests 60 deep at most; a field write
@@ -893,78 +991,274 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     steps > 0 && depth(value).map_or(true, |d| steps.saturating_add(u64::from(d)) > u64::from(DEPTH_MAX))
 }
 
+/// Whether `left_out` leaves out the op `op` on the change `ch`: its
+/// operand or a bound is not a number. Apart, so the plain write's check
+/// stays small.
+#[cold]
+fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
+    let bound = |b: Option<&[u8]>| b.is_none_or(|b| number_of(b).is_some());
+    let bounds = match op {
+        Op::Bounded { min, max } => bound(min) && bound(max),
+        Op::Add | Op::Max | Op::Min => true,
+    };
+    !bounds || ch.value().and_then(number_of).is_none()
+}
+
+/// What a write's path holds at the log end, as an op reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// Nothing: the row is not there, or the field is missing, its parent
+    /// is, or it holds `undefined` (spec/SURFACE.md 5.6, A2's pick 5).
+    Missing,
+    /// A number, as its bits.
+    Number(u64),
+    /// Anything else: a text, an object, an array, bytes, null or a
+    /// boolean, or a part of a text or of bytes.
+    Other,
+}
+
+/// What the judge needs of the value at the log end (`Group::read_end`).
+#[derive(Clone, Copy, Debug)]
+struct Want {
+    /// `shape-rule.2` is on.
+    shape: bool,
+    /// A field's `absent` or `present` reads the field.
+    field: bool,
+    /// An op reads what its path holds.
+    op: bool,
+}
+
+/// One read of a key's value at the log end, for every rule that needs
+/// it (spec/SURFACE.md 5.6, A2's pick 1).
+#[derive(Clone, Copy, Debug)]
+struct EndRead {
+    /// What `shape-rule.3` or `shape-rule.2` refuses a field write or
+    /// remove by.
+    refusal: Option<u8>,
+    /// Whether the field at the path is there: JavaScript reads anything
+    /// but `undefined` there.
+    there: bool,
+    /// What the path holds, for an op.
+    found: Found,
+    /// The row's value's length at the log end, 0 when it was not read.
+    row: u64,
+}
+
+impl EndRead {
+    /// Nothing read: a row not there, or no rule that needs its value.
+    const NOTHING: EndRead = EndRead { refusal: None, there: false, found: Found::Missing, row: 0 };
+}
+
+/// The value at the log end of the key found at `at`, when `need` asks for
+/// one, and whether bytes may sit in it (DESIGN 2.5, "How the judge reads
+/// the log end for `shape-rule.2`" and its correction). A place at its
+/// applied version is read in place, its applied value being its log end;
+/// a key past it, a place or a key in the overlay, by the walk's fold of
+/// its records in the tail (`shape.rs`), whose bytes sit in the open batch
+/// or in a batch the caller holds sealed and not yet applied, given by
+/// `held`. Past the applied version, `need` false reads only a key whose
+/// records may hold bytes, which `shape-rule.3` reads. `None` for no row.
+#[allow(clippy::too_many_arguments)]
+fn end_value<'a>(
+    c: &'a Chunks,
+    at: At,
+    need: bool,
+    ends: &'a mut Ends,
+    big: &'a Big,
+    overlay: &'a Overlay,
+    tail: &'a Tail,
+    open: &'a [u8],
+    room: &'a mut [u8; ix(INLINE)],
+    held: &dyn Held,
+) -> (Option<&'a [u8]>, bool) {
+    match at {
+        At::Row(r) => {
+            let p = c.place(r);
+            let applied = p.here_applied().then(|| p.value_in(big, room));
+            if p.end() == p.applied() {
+                (applied, p.bytes_applied())
+            } else if need || p.bytes_pending() {
+                (ends.fold(Spot::Row(r), applied, tail, overlay, open, held), p.bytes_pending())
+            } else {
+                (None, false)
+            }
+        }
+        At::Overlay(o) => {
+            let bytes = overlay.bytes(o);
+            if need || bytes {
+                (ends.fold(Spot::Overlay(o), None, tail, overlay, open, held), bytes)
+            } else {
+                (None, false)
+            }
+        }
+        At::Hole(_) => (None, false),
+    }
+}
+
 impl Group {
-    /// What `shape-rule.3` and `shape-rule.2` refuse of a field write
-    /// (or, with `remove`, a field remove) at `path` on a key there at the
-    /// log end, found at `at`, read on one value (DESIGN 2.5, "How the
-    /// judge reads the log end for `shape-rule.2`" and its correction):
-    /// `bad-shape` for a write that steps below bytes by a name that is not
-    /// an index or `length`, which `wire`'s edits refuse (`Inherited`) and
-    /// `data` 5 does not (`shape-rule.3`, V5-50, judged first); then, with
-    /// `shape` on, `bad-shape` or `sparse-hole` by the kinds of the path's
-    /// parents (`shape-rule.2`, V5-59). A place at its applied version is
-    /// read in place, its applied value being its log end; a key past it,
-    /// a place or a key in the overlay, by the walk's fold of its records
-    /// in the tail (`shape.rs`), whose bytes sit in the open batch or in a
-    /// batch the caller holds sealed and not yet applied, given by `held`.
-    /// `shape-rule.3` reads only where bytes may sit: `ba` for a place at
-    /// its applied version, `bp` or the overlay's flag past it. So the
-    /// judge refuses exactly what the log end refuses (V5-48).
-    fn end_refusal<'s>(
+    /// The value at the log end of a key there, found at `at`, read once
+    /// for what `want` asks of a write or (with `remove`) a remove at
+    /// `path` (spec/SURFACE.md 5.6, A2's pick 1). For a field: what
+    /// `shape-rule.3` and `shape-rule.2` refuse (DESIGN 2.5): `bad-shape`
+    /// for a write that steps below bytes by a name that is not an index
+    /// or `length`, which `wire`'s edits refuse (`Inherited`) and `data` 5
+    /// does not (`shape-rule.3`, V5-50, judged first); then, with `shape`
+    /// on, `bad-shape` or `sparse-hole` by the kinds of the path's parents
+    /// (`shape-rule.2`, V5-59). `shape-rule.3` reads only where bytes may
+    /// sit: `ba` for a place at its applied version, `bp` or the overlay's
+    /// flag past it. So the judge refuses exactly what the log end refuses
+    /// (V5-48). Then whether the field is there, and what it holds for an
+    /// op, or for a whole row what the row holds.
+    fn read_end<'s>(
         &mut self,
         c: &Chunks,
         at: At,
         path: impl FieldPath<'s>,
         remove: bool,
-        shape: bool,
+        want: Want,
         held: &dyn Held,
-    ) -> Option<u8> {
+    ) -> EndRead {
         let Group { ends, big, overlay, tail, open, .. } = self;
         let mut room = [0; ix(INLINE)];
-        // The value at the log end, read when a rule needs it, and whether
-        // bytes may sit in it.
-        let (value, bytes) = match at {
-            At::Row(r) => {
-                let p = c.place(r);
-                let applied = p.here_applied().then(|| p.value_in(big, &mut room));
-                if p.end() == p.applied() {
-                    (applied, p.bytes_applied())
-                } else if shape || p.bytes_pending() {
-                    (ends.fold(Spot::Row(r), applied, tail, overlay, &open.bytes, held), p.bytes_pending())
-                } else {
-                    (None, false)
-                }
-            }
-            At::Overlay(o) => {
-                let bytes = overlay.bytes(o);
-                if shape || bytes {
-                    (ends.fold(Spot::Overlay(o), None, tail, overlay, &open.bytes, held), bytes)
-                } else {
-                    (None, false)
-                }
-            }
-            At::Hole(_) => (None, false),
-        };
-        let value = value?;
-        // Off, the field write is taken, and the apply's fold refuses it
-        // and changes nothing.
-        if rule!(
-            "shape-rule.3",
-            !remove && bytes && matches!(leaf_at(value, path), Err(Refused::Inherited)),
-            off = false
-        ) {
-            return Some(BAD_SHAPE);
+        let need = want.shape || want.field || want.op;
+        let (value, bytes) = end_value(c, at, need, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(value) = value else { return EndRead::NOTHING };
+        let mut read = EndRead { row: len64(value), ..EndRead::NOTHING };
+        if path.step_count() == 0 {
+            read.found = found(Ok(Leaf::Value(value)));
+            return read;
         }
-        if !shape {
-            return None;
+        // What JavaScript reads at the path, read only when a rule needs
+        // it. Off, the field write is taken, and the apply's fold refuses
+        // it and changes nothing.
+        let field = want.field || want.op;
+        let leaf = ((!remove && bytes) || field).then(|| leaf_at(value, path));
+        if rule!("shape-rule.3", !remove && bytes && matches!(leaf, Some(Err(Refused::Inherited))), off = false) {
+            read.refusal = Some(BAD_SHAPE);
+            return read;
         }
-        match shape_at(value, path, remove) {
-            Ok(Shape::Fits) => None,
-            Ok(Shape::BadShape) => Some(BAD_SHAPE),
-            Ok(Shape::SparseHole) => Some(SPARSE_HOLE),
-            Err(why) => panic!("shape-rule.2: a row at the log end does not read: {why:?}"),
+        if want.shape {
+            read.refusal = match shape_at(value, path, remove) {
+                Ok(Shape::Fits) => None,
+                Ok(Shape::BadShape) => Some(BAD_SHAPE),
+                Ok(Shape::SparseHole) => Some(SPARSE_HOLE),
+                Err(why) => panic!("shape-rule.2: a row at the log end does not read: {why:?}"),
+            };
+        }
+        // The field is there when JavaScript reads a value but
+        // `undefined`, or a part of a text or of bytes. A name below bytes
+        // that is not an index or `length` reads a prototype's, which is
+        // there.
+        if let (true, Some(leaf)) = (field, leaf) {
+            read.there = match leaf {
+                Ok(Leaf::Undefined) => false,
+                Ok(Leaf::Value(v)) => v != [UNDEFINED],
+                Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => true,
+            };
+            read.found = found(leaf);
+        }
+        read
+    }
+
+    /// Whether an op's result, in `self.warm.made`, would make a record
+    /// past 1 MiB, or for the field write `ch` a row past 64 MiB, the
+    /// units V5-59 read (`writer-judging.8`; spec/SURFACE.md 5.6, A2's
+    /// pick 9). The row's value at the log end was `row` bytes long. A
+    /// field's result grows the row by at most its path's names, a few
+    /// bytes a step and the result; only when that could pass 64 MiB is
+    /// the row after it made, to measure.
+    fn too_big(&mut self, c: &Chunks, ch: &wire::change::Change<'_>, at: At, row: u64, held: &dyn Held) -> bool {
+        let made = len64(&self.warm.made);
+        if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
+            return true;
+        }
+        let path = ch.path();
+        if path.left() == 0 {
+            return made > ROW_CAP;
+        }
+        // A step adds at most its name's length's varint, the object's
+        // tag and its count's varint growing, past the name itself.
+        if row + len64(path.bytes()) + path.left() * STEP_MORE + made <= ROW_CAP {
+            return false;
+        }
+        self.row_after(c, path, at, held) > ROW_CAP
+    }
+
+    /// The length of the row at `at` after the op's result in
+    /// `self.warm.made` is set at `path`, as the apply's fold makes it.
+    #[cold]
+    fn row_after<'s>(&mut self, c: &Chunks, path: impl FieldPath<'s>, at: At, held: &dyn Held) -> u64 {
+        let Group { ends, big, overlay, tail, open, warm, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        let (value, _) = end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(value) = value else { return len64(&warm.made) };
+        warm.edit.clear();
+        match set_at(value, path, &warm.made, &mut warm.edit) {
+            Ok(Edit::Changed) => len64(&warm.edit),
+            // The same value, or one the fold refuses: the row as it is.
+            Ok(Edit::Same) | Err(_) => len64(value),
         }
     }
+}
+
+/// The most bytes one step of a field path adds to a row past its name:
+/// its name's length (a varint, at most 5), the object's tag, and its
+/// count's varint growing (at most 5).
+const STEP_MORE: u64 = 16;
+
+/// What an op reads in what JavaScript reads at its path.
+fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
+    match leaf {
+        Ok(Leaf::Undefined) => Found::Missing,
+        Ok(Leaf::Value(v)) => match part(v) {
+            Ok(Part::Undefined) => Found::Missing,
+            Ok(Part::Int(n)) => Found::Number(of_i32(n)),
+            Ok(Part::Float(bits)) => Found::Number(bits),
+            _ => Found::Other,
+        },
+        // A text's `length` or unit, bytes' `length` or byte: a part of a
+        // value, which a write there does not keep as the number it is.
+        Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => Found::Other,
+    }
+}
+
+/// The number the op `op` makes with `operand`, the change's value, on
+/// `found`, what its path holds at the log end, as JavaScript's numbers
+/// do (`wire::op`); or the code it is refused by (spec/SURFACE.md 5.6, A2's
+/// picks 3 to 6).
+fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
+    let now = match found {
+        Found::Number(n) => Some(n),
+        // `judged-writes.3`: what is missing starts from its identity: add
+        // from 0, max and min from the operand. Off, it is refused
+        // `conflict`.
+        Found::Missing => {
+            if rule!("judged-writes.3", false, off = true) {
+                return Err(CONFLICT);
+            }
+            None
+        }
+        // What is not a number: `conflict`, the lean of the kernel page's
+        // 7.3 item 11 until the owner answers.
+        Found::Other => return Err(CONFLICT),
+    };
+    let made = match (op, now) {
+        (Op::Add | Op::Bounded { .. }, n) => add(n.unwrap_or(0), operand),
+        (Op::Max, Some(n)) => max(n, operand),
+        (Op::Min, Some(n)) => min(n, operand),
+        (Op::Max | Op::Min, None) => operand,
+    };
+    // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
+    // taken, and `NaN` crosses none; a `min` above the `max` refuses every
+    // result.
+    if let Op::Bounded { min: lo, max: hi } = op {
+        let (lo, hi) = (lo.and_then(number_of), hi.and_then(number_of));
+        let empty = matches!((lo, hi), (Some(l), Some(h)) if less(h, l));
+        if empty || lo.is_some_and(|l| less(made, l)) || hi.is_some_and(|h| less(h, made)) {
+            return Err(CONFLICT);
+        }
+    }
+    Ok(made)
 }
 
 /// A record's version: its slot sequence under epoch 0 (`row-version.1`).

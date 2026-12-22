@@ -17,7 +17,9 @@
 //!
 //! The bytes say which fields follow, so a reader needs no memory of the
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
-//! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
+//! bit 3 clear; bits 2 and 3 together only as bits 2 and 3 are, with code
+//! 0, an op's done answer, its version and its result (since slice 4's
+//! step A2); bit 1 never with `wrong-cluster`
 //! (124), since a failed check is answered with it clear. Flags that do not
 //! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 77
 //! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code says
@@ -516,7 +518,6 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
     let done_only = SKIPPED | HAS_RESULT | HAS_VERSION;
     if (code != DONE && flags & done_only != 0)
         || (flags & SKIPPED != 0 && flags & HAS_VERSION != 0)
-        || (flags & HAS_RESULT != 0 && flags & HAS_VERSION != 0)
         || (code == WRONG_CLUSTER && flags & HAS_CHECK != 0)
     {
         return Err(Refused::BadFlags);

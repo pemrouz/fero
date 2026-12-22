@@ -347,6 +347,8 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, code: 50, current: { epoch: 0, seq: 80 }, check },
     { ...base, version: { epoch: 0, seq: 77 }, check },
     { ...base, code: 124 },
+    // An op's done answer: its version and the number it made (since slice 4's A2).
+    { ...base, version: { epoch: 0, seq: 77 }, result: { value: 4 } },
   ]
   for (const a of answers) assert.deepEqual(again(putAnswer, readAnswer, a), a)
   const cases: [Answer, Why, string][] = [
@@ -354,7 +356,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, code: 50, current: { epoch: 0, seq: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a version with a refusal'],
     [{ ...base, code: 56, reason: 'x', result: { value: 1 } }, 'BadFlags', 'a result with a refusal'],
     [{ ...base, skipped: true, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a version'],
-    [{ ...base, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a result with a version'],
+    [{ ...base, skipped: true, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a result and a version'],
     [{ ...base, code: 124, check }, 'BadFlags', 'a check\'s answer with wrong-cluster'],
     [{ ...base, stage: 3 }, 'BadCode', 'stage 3'],
     [{ ...base, stage: 1 }, 'NotZero', 'stage 1, named but not built'],

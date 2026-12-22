@@ -92,6 +92,40 @@ pub(crate) enum Kind {
     Mark,
 }
 
+/// The most bytes a number takes as a value in its one legal form: a tag
+/// and 8 bytes (SHAPES 4).
+const NUMBER_MOST: u32 = 9;
+
+/// The result an op made (spec/SURFACE.md 5.6, A2's pick 8), a number in
+/// its one legal form, kept with its answer until the commit sends it: a
+/// sealed batch leaves the group with the caller, so the commit cannot
+/// read the record's value back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Made {
+    len: u8,
+    bytes: [u8; ix(NUMBER_MOST)],
+}
+
+impl Made {
+    /// The result `value`, a number's bytes.
+    ///
+    /// # Panics
+    /// When `value` is longer than a number: the judge's fault.
+    pub(crate) fn of(value: &[u8]) -> Made {
+        let len = len64(value);
+        let len = u8::try_from(len).ok().filter(|&n| u32::from(n) <= NUMBER_MOST);
+        let Some(len) = len else { panic!("kernel: an op's result is a number, of at most 9 bytes") };
+        let mut made = Made { len, bytes: [0; ix(NUMBER_MOST)] };
+        made.bytes[..ix(u32::from(len))].copy_from_slice(value);
+        made
+    }
+
+    /// Its bytes.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes[..ix(u32::from(self.len))]
+    }
+}
+
 /// Some bytes of a batch: where they start and how many there are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Bytes {
@@ -164,7 +198,8 @@ pub(crate) struct Batch {
 /// answers a copy of a call or a handed-in write, which a dropped batch
 /// answers `unknown`, not with the transfer's target (DESIGN 2.7). `hand`:
 /// the write's number in its run when it answers a handed-in write, which
-/// is 1 or more, else 0.
+/// is 1 or more, else 0. `made`: the result an op made, which the answer
+/// carries.
 #[derive(Clone, Copy, Debug)]
 struct Rest {
     on: u64,
@@ -172,6 +207,7 @@ struct Rest {
     answer: Answer,
     call: bool,
     hand: u64,
+    made: Option<Made>,
 }
 
 /// The tail of one group.
@@ -182,6 +218,10 @@ pub(crate) struct Tail {
     rests: Vec<Rest>,
     /// Room a drop builds the rests again in, kept from drop to drop.
     spare: Vec<Rest>,
+    /// The results ops made whose answers wait on their tail rows, each
+    /// with its row's place in the order judged, in that order (since
+    /// slice 4's A2).
+    made: VecDeque<(u64, Made)>,
     /// The open batch's number: the next batch sealed takes it.
     open: u64,
     /// How many batch rows at the front have committed, and how many tail
@@ -208,7 +248,7 @@ impl Tail {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + cap(&self.batches) + cap(&self.rests) + cap(&self.spare)
+        cap(&self.rows) + cap(&self.batches) + cap(&self.rests) + cap(&self.spare) + cap(&self.made)
     }
 
     /// How many tail rows were ever pushed: the place in the order judged
@@ -252,9 +292,10 @@ impl Tail {
     }
 
     /// Takes the tail row of a record just put in the open batch, made by
-    /// `reply`'s ask of copy `copy`. Its answer waits for the commit, or
-    /// goes at once when its rule is off.
-    pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, fx: &mut Effects) {
+    /// `reply`'s ask of copy `copy`, with `made` the result an op made,
+    /// which its answer carries. Its answer waits for the commit, or goes
+    /// at once when its rule is off.
+    pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, made: Option<Made>, fx: &mut Effects) {
         let waits = match row.kind {
             // A logged refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
@@ -270,9 +311,12 @@ impl Tail {
         };
         if waits {
             row.reply = Some((reply, copy));
+            if let Some(m) = made {
+                self.made.push_back((self.pushed, m));
+            }
         } else {
             row.reply = None;
-            fx.answers.push(row.answer(reply, copy));
+            give(fx, row.answer(reply, copy), 0, made);
         }
         self.rows.push_back(row);
         self.pushed += 1;
@@ -306,7 +350,7 @@ impl Tail {
     /// Keeps an answer waiting until what `on` names has committed.
     /// `call`: it answers a copy of a call.
     pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool) {
-        self.rests.push(Rest { on, after: self.pushed, answer, call, hand: 0 });
+        self.rests.push(Rest { on, after: self.pushed, answer, call, hand: 0, made: None });
         touch!(self, rests, 0);
     }
 
@@ -330,7 +374,8 @@ impl Tail {
             let Some(r) = self.rows.back_mut() else { return };
             if let Some((reply, copy)) = r.reply.take() {
                 let answer = r.answer(reply, copy);
-                self.rests.push(Rest { on, after: self.pushed, answer, call: true, hand });
+                let made = take_made(&mut self.made, self.pushed - 1);
+                self.rests.push(Rest { on, after: self.pushed, answer, call: true, hand, made });
                 touch!(self, rests, 0);
             }
         } else if let Some(r) = self.rests.get_mut(ix64(rests)) {
@@ -387,17 +432,19 @@ impl Tail {
     /// order judged.
     pub(crate) fn committed(&mut self, c: u64, streams: &mut Streams, fx: &mut Effects) {
         self.commit = self.commit.max(c);
-        let Tail { rows, batches, rests, open, done, done_rows, popped, commit, .. } = self;
+        let Tail { rows, batches, rests, made, open, done, done_rows, popped, commit, .. } = self;
         let (commit, open) = (*commit, *open);
         // The rests are read in order, and those still waiting written back
-        // from the front.
+        // from the front. With none, as for plain writes answered at once,
+        // no row reads them.
+        let resting = !rests.is_empty();
         let (mut read, mut kept) = (0, 0);
         let mut pass = |upto: u64, fx: &mut Effects| {
             while read < rests.len() && rests[read].after <= upto {
                 let r = rests[read];
                 read += 1;
                 if due(batches, commit, open, r.on) {
-                    fx.give(r.answer, r.hand);
+                    give(fx, r.answer, r.hand, r.made);
                 } else {
                     rests[kept] = r;
                     kept += 1;
@@ -411,11 +458,14 @@ impl Tail {
             touch!(self, batches, 0);
             let from = ix(*done_rows);
             for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
-                pass(*popped + u64::from(k), fx);
+                let g = *popped + u64::from(k);
+                if resting {
+                    pass(g, fx);
+                }
                 streams.settle(r.sid, Side::End, r.number, BATCH | b.number, b.index);
                 touch!(self, streams, 8);
                 if let Some((reply, copy)) = r.reply.take() {
-                    fx.answers.push(r.answer(reply, copy));
+                    give(fx, r.answer(reply, copy), 0, take_made(made, g));
                 }
                 touch!(self, tail, 0);
             }
@@ -463,6 +513,10 @@ impl Tail {
             }
             touch!(self, batches, 0);
             self.popped += u64::from(b.rows);
+            // Every answer on these rows went at the commit.
+            while self.made.front().is_some_and(|m| m.0 < self.popped) {
+                self.made.pop_front();
+            }
             self.batches.pop_front();
             self.done -= 1;
             self.done_rows -= b.rows;
@@ -516,6 +570,7 @@ impl Tail {
         self.cuts += 1;
         self.popped = self.pushed;
         self.rows.clear();
+        self.made.clear();
         self.batches.clear();
         self.done = 0;
         self.done_rows = 0;
@@ -539,6 +594,7 @@ impl Tail {
                 r.spot = Spot::None;
             }
         }
+        self.made.clear();
         self.rests.clear();
     }
 
@@ -582,13 +638,13 @@ impl Tail {
             Some(&b) if b.index == 0 => b,
             _ => panic!("kernel: a proposal is dropped, and no batch sealed here waits for its place in the log"),
         };
-        let Tail { rows, batches, rests, spare, open, done, done_rows, popped, .. } = self;
+        let Tail { rows, batches, rests, spare, made, open, done, done_rows, popped, .. } = self;
         // The rows of the batches that stay come first; the rests made now
         // come after them in the order judged.
         let after = *popped + u64::from(batches.iter().map(|b| b.rows).sum::<u32>() - dropped.rows);
         core::mem::swap(rests, spare);
         rests.clear();
-        let mut place = |answer: Answer, on: u64, call: bool, hand: u64| {
+        let mut place = |answer: Answer, on: u64, call: bool, hand: u64, made: Option<Made>| {
             let n = on & !BATCH;
             if on & BATCH != 0 && n >= dropped.number {
                 gone(answer, call, hand);
@@ -596,7 +652,7 @@ impl Tail {
                 // An entry's index, or the index of the batch it names: a
                 // batch gone from the tail has applied, so it is due.
                 let on = if on & BATCH == 0 { on } else { batch(batches, n).map_or(0, |b| b.index) };
-                rests.push(Rest { on, after, answer, call, hand });
+                rests.push(Rest { on, after, answer, call, hand, made });
             }
         };
         let mut old = spare.iter().peekable();
@@ -607,7 +663,7 @@ impl Tail {
         for (r, k) in rows.range_mut(ix(*done_rows)..).zip(*done_rows..) {
             let g = *popped + u64::from(k);
             while let Some(rest) = old.next_if(|rest| rest.after <= g) {
-                place(rest.answer, rest.on, rest.call, rest.hand);
+                place(rest.answer, rest.on, rest.call, rest.hand, rest.made);
             }
             while left == 0 && at < batches.len() {
                 at += 1;
@@ -623,11 +679,11 @@ impl Tail {
             // A record's own answer is a plain write's: a take record's
             // row holds none, and a handed-in write's waits as a rest.
             if let Some((reply, copy)) = r.reply.take() {
-                place(r.answer(reply, copy), on, false, 0);
+                place(r.answer(reply, copy), on, false, 0, take_made(made, g));
             }
         }
         for rest in old {
-            place(rest.answer, rest.on, rest.call, rest.hand);
+            place(rest.answer, rest.on, rest.call, rest.hand, rest.made);
         }
         spare.clear();
         dropped
@@ -648,7 +704,44 @@ impl Tail {
             }
         }
         self.pushed = self.popped + u64::from(kept);
+        while self.made.back().is_some_and(|m| m.0 >= self.pushed) {
+            self.made.pop_back();
+        }
     }
+}
+
+/// Gives an answer that waited, with its number in the run when it answers
+/// a handed-in write, else 0, and with the result an op made, if any.
+fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>) {
+    match made {
+        Some(m) => fx.give_made(answer, hand, m.bytes()),
+        None => fx.give(answer, hand),
+    }
+}
+
+/// The result kept for the tail row at `g` in the order judged, taken out.
+/// The kept results are in the order judged, so with none at `g` or
+/// past it, or none at all, as for every plain write, it reads one entry
+/// at most and searches nothing.
+#[inline]
+fn take_made(made: &mut VecDeque<(u64, Made)>, g: u64) -> Option<Made> {
+    let first = made.front()?.0;
+    // Rows are taken in the order judged, so it is most often the first.
+    if first == g {
+        return made.pop_front().map(|m| m.1);
+    }
+    if first > g {
+        return None;
+    }
+    take_made_later(made, g)
+}
+
+/// [`take_made`] past its first entry: a search, met only when a result
+/// before `g` still waits, as a held answer's does.
+#[cold]
+fn take_made_later(made: &mut VecDeque<(u64, Made)>, g: u64) -> Option<Made> {
+    let i = made.binary_search_by_key(&g, |m| m.0).ok()?;
+    made.remove(i).map(|m| m.1)
 }
 
 /// Whether a batch's entry has committed, at commit index `commit`.

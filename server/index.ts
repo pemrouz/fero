@@ -15,6 +15,7 @@ import { connect } from '../client/src/live.ts'
 export const fero = Object.assign((name: string, opts?: Readonly<Record<string, unknown>>) => open(name, opts), { spawn, server, connect, derive })
 export type { Health, GroupHealth } from './shell.ts'
 export { FeroError } from '../client/src/error.ts'
+export { op, type Op } from '../client/src/op.ts'
 export type { ServerOpened } from './open.ts'
 export type { Opened } from '../client/src/index.ts'
 export type { Spawned, SpawnOpts } from './spawn.ts'

@@ -397,7 +397,8 @@ fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
         (&[0x01][..], Refused::PastEnd),
         (&[0x05, 0x01], Refused::PastEnd),
         (&[0x01, 0x00, 0x00], Refused::BadHand),
-        (&[0x01, 0x01, 0x80], Refused::BadKind),
+        // A kind byte with more flags whose more-flags byte is 0.
+        (&[0x01, 0x01, 0x80, 0x00], Refused::BadKind),
         (&[0x80, 0x00], Refused::LongVarint),
     ] {
         for (code, why) in [(RULE, Refused::BadHand), (THREW, threw)] {

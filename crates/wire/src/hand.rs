@@ -11,7 +11,7 @@
 //! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused |
 //! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
-//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14 and 15 |
+//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op since slice 4's A2) |
 //!
 //! The fields come in this order, each at its place, with nothing between
 //! them. Fields 4 and 5 carry no flag of their own: the outcome alone says

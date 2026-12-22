@@ -21,6 +21,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import type { Ack } from '../../client/src/write.ts'
 import { layout } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
+import { op } from '../index.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -274,7 +275,7 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('S1: a handler\'s write takes if: { absent: true } and { present: true } on a row, as guard kinds 3 and 4 in its hand-in, and refuses them bad-arg on a field (spec/SURFACE.md 5.5 pick 5)', async () => {
+test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and, since A2, on a field, as guard kinds 3 and 4 in its hand-in; equals and a false condition stay bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {
@@ -284,17 +285,57 @@ test('S1: a handler\'s write takes if: { absent: true } and { present: true } on
         const row = root[P0] as W & Record<string, W>
         void row.set(1, { if: { absent: true } })
         void row.remove({ if: { present: true } })
-        const refusedHere = [row.n!.set(1, { if: { absent: true } }), row.n!.remove({ if: { present: true } }), row.set(1, { if: { absent: false } })]
+        void row.n!.set(1, { if: { absent: true } })
+        void row.n!.remove({ if: { present: true } })
+        const refusedHere = [row.set(1, { if: { absent: false } }), row.n!.set(5, { if: { equals: 4 } })]
         return Promise.all(refusedHere.map((r) => outcome(r).then((x) => { got.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
       },
     })
     await call(line, m, 3, 'guards', null)
     const hands = finish(line, m)
-    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused']], [[1, [P0], [], 1], [2, [P0], [], undefined]]]])
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused']], [[1, [P0], [], 1], [2, [P0], [], undefined], [3, [P0], ['n'], 1], [4, [P0], ['n'], undefined]]]])
     const h = hands[0] as Hand
-    assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]), [['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
-    assert.match(got[0] as string, /on a field it is not built yet/)
-    assert.match(got[1] as string, /on a field it is not built yet/)
+    assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
+      [['update', { kind: 'absent' }], ['remove', { kind: 'present' }], ['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
+    assert.match(got[1] as string, /not built yet/, 'equals waits for its bar')
+  })
+})
+
+test('A2\'s S1: a handler\'s ctx.at.stock.set(op.incr(-n, { min: 0 })) goes in its hand-in with the op\'s bytes, and its ack.value is the result (spec/SURFACE.md 5.6 picks 8 and 12)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      async sell(n: number, ctx: Ctx) {
+        const at = ctx.at as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        w = at.stock!.set(op.incr(-n, { min: 0 }))
+        const ack = await w
+        return ack.value
+      },
+    })
+    await call(line, m, 6, 'sell', 2)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [['goes', [[1, [P0], ['stock'], -2]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => c.write.op), [{ kind: 'bounded', min: { value: 0 }, max: null }])
+    line.takes.push(take([ANSWERS, answerItem(9, answer(6, DONE, { version: { epoch: 0, seq: 4 }, result: { value: 5 } }), 6, 1)]))
+    m.turn()
+    await settle()
+    const ack = await outcome(w!) as Ack
+    assert.deepEqual([ack.key, ack.version, ack.value], [[P0, 'stock'], versionText(0, 4), 5])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', 5], []]], 'the handler returns the result')
+  })
+})
+
+test('A2\'s S1: an op a handler gives that A2 does not build is bad-arg there, and nothing goes down', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      bad(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        return Promise.all([at.n!.set(op.push(1)), at.n!.set({ a: op.incr(1) }), at.n!.set(op.max('z'))].map((r) => outcome(r).then(code)))
+      },
+    })
+    await call(line, m, 7, 'bad', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
   })
 })
 

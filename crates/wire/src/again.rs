@@ -27,7 +27,8 @@
 //! body is there ([`Refused::MustUnderstand`], its length read in any
 //! form); an unknown ask kind ([`Refused::BadCode`]), item kind
 //! ([`Refused::BadKind`], or [`Refused::MustUnderstand`] for change type
-//! 3), guard ([`Refused::BadGuard`]) or step tag ([`Refused::BadStep`]);
+//! 3), guard ([`Refused::BadGuard`]), op ([`Refused::BadOp`]) or step tag
+//! ([`Refused::BadStep`]);
 //! a value nested deeper than [`DEPTH_MAX`]
 //! ([`Refused::TooDeep`]), so its walk's depth is bounded; and bytes that
 //! end too soon ([`Refused::PastEnd`]).
@@ -42,7 +43,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ask::HAS_CHECK;
+use crate::ask::{HAS_CHECK, MORE_OP};
 use crate::change::{Type, STEP_NUMBER, STEP_TEXT};
 use crate::num::{put_int, put_varint, Reader};
 use crate::record::{record_kind, HAS_AT, HAS_MORE, KIND_CHANGE, KIND_MARK};
@@ -176,7 +177,8 @@ impl Again<'_, '_> {
     }
 
     /// A write's one item: a bare mark's kind byte and slot as they stand,
-    /// or a write's kind byte, its change and its guard.
+    /// or a write's kind byte, its more-flags byte when bit 7 is set, its
+    /// change, its guard and, since slice 4's step A2, its op.
     fn item(&mut self) -> Result<(), Refused> {
         let kind = self.byte()?;
         if record_kind(kind) == KIND_MARK {
@@ -185,8 +187,19 @@ impl Again<'_, '_> {
         // Change type 3 wins over any other fault in the byte, as in the
         // strict read.
         let ty = Type::from_code(kind)?;
-        if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
+        if record_kind(kind) != KIND_CHANGE {
             return Err(Refused::BadKind);
+        }
+        // The one more flag an ask has, an op, on an update with no `at`,
+        // as the strict read takes it.
+        let op = kind & HAS_MORE != 0;
+        if op {
+            if self.byte()? != MORE_OP {
+                return Err(Refused::BadKind);
+            }
+            if ty != Type::Update || kind & HAS_AT != 0 {
+                return Err(Refused::BadOp);
+            }
         }
         self.steps()?; // the row key
         self.steps()?; // the field path
@@ -196,7 +209,32 @@ impl Again<'_, '_> {
         if ty != Type::Remove {
             self.value(0)?;
         }
-        self.guard()
+        self.guard()?;
+        if op {
+            self.op()?;
+        }
+        Ok(())
+    }
+
+    /// An op (SHAPES 7.5 field 16): its kind, 1 to 4, and for 4 which
+    /// bounds follow, then each.
+    fn op(&mut self) -> Result<(), Refused> {
+        match self.byte()? {
+            1..=3 => Ok(()),
+            4 => {
+                let which = self.byte()?;
+                if which == 0 || which & !3 != 0 {
+                    return Err(Refused::BadOp);
+                }
+                for bit in [1, 2] {
+                    if which & bit != 0 {
+                        self.value(0)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(Refused::BadOp),
+        }
     }
 
     /// A guard: its kind, 0 to 6, then its operand.

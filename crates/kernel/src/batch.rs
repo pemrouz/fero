@@ -39,7 +39,9 @@ use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
 use wire::num::{len32, len64, put_u32};
-use wire::record::{put_change_record, put_mark_record, put_outcome_record, Numbers, Outcome, HEAD_MOST};
+use wire::record::{
+    key_bytes, put_change_record, put_mark_record, put_outcome_record, put_set_record, Numbers, Outcome, HEAD_MOST,
+};
 
 use crate::effect::Effects;
 use crate::group::Group;
@@ -86,6 +88,10 @@ pub(crate) enum Fit {
 pub(crate) enum Put<'a> {
     /// A data change, copied whole from the ask.
     Change(&'a Change<'a>),
+    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, A2's pick
+    /// 7): an update of the change's key, its row key and field path
+    /// copied from the ask, that sets the result the judge made.
+    Set(&'a Change<'a>, &'a [u8]),
     /// An outcome with no change, on the row of these steps.
     Outcome(&'a Steps<'a>, Outcome),
     /// A deriver's bare mark: no change and no key, its output slot alone
@@ -156,6 +162,15 @@ impl Open {
                 let path = Bytes { at, len: len32_of(c.path().bytes()) };
                 let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
                 (len64(c.bytes()), path, value)
+            }
+            Put::Set(c, value) => {
+                put_set_record(&mut self.bytes, s, &n, c, value);
+                // The key, then the value, end the record.
+                let end = self.end();
+                let at = end - len32_of(value);
+                let path_len = len32_of(c.path().bytes());
+                let path = Bytes { at: at - path_len, len: path_len };
+                (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
             }
             Put::Outcome(row, o) => {
                 put_outcome_record(&mut self.bytes, s, &n, row, o);

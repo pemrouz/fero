@@ -14,8 +14,8 @@
 //!   like rules, read by its own `tests/rules.rs`), and since slice 1b's
 //!   step H4b `raft`, the port (spec/SHELL.md 1.2), and nothing else, with
 //!   no build script and the workspace's lints; its features are `switch`
-//!   (which turns on `rule`'s switch) and `tally`, and none is on by
-//!   default. The manifest
+//!   (which turns on `rule`'s switch), `tally` and, since A2, `overlay`
+//!   (for timing only), and none is on by default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft (but the files of `src/consensus/`,
@@ -913,11 +913,18 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 37] = [
+const COPY_SITES: [(&str, &str, usize, &str); 41] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
+    (
+        "batch.rs",
+        "put_set_record",
+        2,
+        "an op's record (since slice 4's A2), brought in and called: it copies the change's key once, and the \
+         result the judge made, never the operand",
+    ),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
@@ -963,17 +970,31 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     (
         "judge.rs",
         "Vec",
-        4,
-        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key",
+        6,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it",
     ),
-    ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
+    ("judge.rs", "vec", 6, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
     ("judge.rs", "push", 10, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
-        7,
-        "five records into the open batch (a take, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+        8,
+        "six records into the open batch (a take, an op's set since A2, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+    ),
+    (
+        "judge.rs",
+        "put_number",
+        2,
+        "an op's result (since A2), brought in and called: a number of at most 9 bytes made from the bits the judge \
+         worked out, into the judge's own room, which the record and the tail row copy: no change's bytes",
+    ),
+    (
+        "judge.rs",
+        "set_at",
+        2,
+        "brought in and called: the row after an op's result, made only to measure it when it might pass 64 MiB \
+         (`writer-judging.8`, since A2), into the judge's own room, never into the batch",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
@@ -1027,20 +1048,33 @@ const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ),
     ("shape.rs", "resize", 1, "the open table made again twice the size, with empty slots"),
     ("shape.rs", "set_at", 2, "the read's fold of a field write, brought in and called"),
-    ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
+    (
+        "tail.rs",
+        "VecDeque",
+        8,
+        "the tail rows and batch rows, brought in, held, and read by two helpers; and since A2 the results ops made \
+         whose answers wait, held and taken out by two helpers (the first entry, then a search)",
+    ),
+    (
+        "tail.rs",
+        "copy_from_slice",
+        1,
+        "an op's result (since A2), at most 9 bytes, kept with its answer until the commit: a number the judge made, \
+         not a change's bytes",
+    ),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "tail.rs",
         "push",
-        7,
-        "each of the seven, in the file's order: `Tail::push` itself, which takes a tail row; in it, an answer sent \
-         at once when its rule is off; in `rest`, an answer sent at once when nothing is left to wait for; in \
-         `hold`, a rest kept; in `hand`, a handed-in write's own answer made a rest; in `committed`, a record's \
-         answer sent from its tail row; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and \
-         tokens, never a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by \
-         `Effects::give`, which is not in the take's files) and put `hand`'s in, so the count stayed 7 while its \
-         sites changed",
+        5,
+        "each of the five, in the file's order: `Tail::push` itself, which takes a tail row; in `rest`, an answer \
+         sent at once when nothing is left to wait for; in `hold`, a rest kept; in `hand`, a handed-in write's own \
+         answer made a rest; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and tokens, never \
+         a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by `Effects::give`, which is \
+         not in the take's files) and put `hand`'s in. A2 took two out: an answer sent at once when its rule is off, \
+         and a record's answer sent from its tail row at the commit, both now by the file's `give`, which hands an \
+         op's result on with it through `Effects`",
     ),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
 ];
@@ -1111,7 +1145,7 @@ fn the_copy_scan_can_fail() {
         text.replacen(from, to, 1)
     };
     let (judge, batch) = (read("judge.rs"), read("batch.rs"));
-    let take = "let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));";
+    let take = "self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch))";
     let write = "put_change_record(&mut self.bytes, s, &n, c);";
     let bad = [
         ("judge.rs", planted(&judge, "Put::Change(&ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
@@ -1173,6 +1207,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `vec` 0 times, not 1",
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",
+            "batch.rs: `put_set_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
             "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
@@ -1806,8 +1841,10 @@ fn every_test_file_makes_its_groups_through_common() {
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
 /// depends on `wire`, `rule`, `flow` and `raft` only, with no feature of theirs
-/// turned on; its features are `switch` and `tally`, none on by default;
-/// it takes the workspace's lints.
+/// turned on; its features are `switch`, `tally` and, since A2, `overlay`
+/// (for timing only, spec/SURFACE.md 5.6), none on by default and none
+/// turning on another crate's feature but `switch`; it takes the
+/// workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
@@ -1835,8 +1872,10 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         broken.push(format!("the dependencies are {deps:?}, not wire, rule, flow and raft with no feature of theirs"));
     }
     let features = sorted(table(manifest, "[features]"));
-    if features != ["switch = [\"rule/switch\"]", "tally = []"] {
-        broken.push(format!("the features are {features:?}, not `switch` and `tally` with none on by default"));
+    if features != ["overlay = []", "switch = [\"rule/switch\"]", "tally = []"] {
+        broken.push(format!(
+            "the features are {features:?}, not `overlay`, `switch` and `tally` with none on by default"
+        ));
     }
     if table(manifest, "[lints]") != ["workspace = true"] {
         broken.push("it does not take the workspace's lints".to_string());
@@ -1875,6 +1914,8 @@ fn the_manifest_check_can_fail() {
         planted("raft = { path = \"../raft\" }\n", ""),
         planted("raft = { path = \"../raft\" }", "raft = { path = \"../raft\", features = [\"x\"] }"),
         planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
+        planted("overlay = []", "overlay = []\ndefault = [\"overlay\"]"),
+        planted("overlay = []", "overlay = [\"rule/switch\"]"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];
     for (k, manifest) in bad.iter().enumerate() {

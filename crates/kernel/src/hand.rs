@@ -70,7 +70,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, judged, FORBIDDEN};
+use crate::judge::{count, judged, write_most, FORBIDDEN, OP_MORE};
 use crate::lead::UNKNOWN;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
@@ -126,15 +126,16 @@ impl Group {
             );
         }
         // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
-        // switch"): the hand-in's writes together, first by its bytes, which
-        // is never under the sum of their bounds, and only when that does
-        // not fit by the sum. One that does not fit what is left of a batch
+        // switch"): the hand-in's writes together, first by its bytes and
+        // each write's most past them, which is never under the sum of
+        // their bounds (an op's 8 counted on every write, since A2), and
+        // only when that does not fit by the sum. One that does not fit what is left of a batch
         // that holds records waits for the seal, nothing of it judged; one
         // that could never fit an empty batch is judged write by write.
         let writes = h.writes();
-        let fit = match self.fit(len64(writes.bytes()) + writes.left() * RECORD_MOST) {
+        let fit = match self.fit(len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE)) {
             Fit::Fits => Fit::Fits,
-            _ => self.fit(writes.map(|w| RECORD_MOST + len64(w.write.change.bytes())).sum()),
+            _ => self.fit(writes.map(|w| write_most(&w.write)).sum()),
         };
         if fit == Fit::Full {
             fx.full = Some(0);
@@ -151,7 +152,7 @@ impl Group {
             // first write that does not fit what is left of a batch that
             // holds records, its place said; the caller seals, and hands
             // in the writes left with the outcome.
-            if split && self.fit(RECORD_MOST + len64(w.write.change.bytes())) == Fit::Full {
+            if split && self.fit(write_most(&w.write)) == Fit::Full {
                 fx.full = Some(k);
                 stopped = true;
                 break;
@@ -219,7 +220,7 @@ impl Group {
         // Only the guard the write carries. Off, not even that (the
         // leader-path page's plant M5).
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
-        let write = Write { change: w.change, guard, marked: w.marked };
+        let write = Write { change: w.change, guard, marked: w.marked, op: w.op };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
         self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, held, fx);

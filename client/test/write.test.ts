@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError, codeName, refused } from '../src/error.ts'
 import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
-import { open } from '../src/index.ts'
+import { op, open } from '../src/index.ts'
 import { NOT_NOW_MS } from '../src/client.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -378,7 +378,7 @@ test('a version guard that is not one version\'s one text is refused bad-positio
   assert.equal(s.kind('write').length, n)
 })
 
-test('C5: a row\'s if: { absent: true } goes out as guard kind 3, and present as kind 4; on a field each is bad-arg at issue and nothing goes (spec/SURFACE.md 5.5 pick 5)', async () => {
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and, since A2, a field\'s; equals stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
@@ -390,15 +390,17 @@ test('C5: a row\'s if: { absent: true } goes out as guard kind 3, and present as
   assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'present' }])
   await f.remove([k], { if: { absent: true } })
   assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'absent' }])
-  const n = s.kind('write').length
-  for (const one of ['absent', 'present']) {
-    const e = await fails(f.set([k, 'n'], 1, { if: { [one]: true } }))
-    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'], one)
-    assert.match(e.hint, /on a field it is not built yet/)
-    assert.match(e.hint, new RegExp(`if: \\{ ${one}: true \\} on the row`))
-    const r = await fails(f.remove([k, 'n'], { if: { [one]: true } }))
-    assert.equal(r.code, 'bad-arg', `a field remove, ${one}`)
+  // On a field's lens each tests the field at the leader (`field-guards.1`): the same kinds go.
+  for (const one of ['absent', 'present'] as const) {
+    await f.set([k, 'n'], 1, { if: { [one]: true } })
+    assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], { kind: one }], `a field write, ${one}`)
+    await (f.data as Any)[k].a.b.remove({ if: { [one]: true } })
+    assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.change.path, lastWrite(s).write.guard], ['remove', ['a', 'b'], { kind: one }], `a field remove, ${one}`)
   }
+  const n = s.kind('write').length
+  const eq = await fails((f.data as Any)[k].n.set(5, { if: { equals: 4 } }))
+  assert.deepEqual([eq.code, eq.outcome], ['bad-arg', 'refused'], 'equals on a field')
+  assert.match(eq.hint, /not built yet/)
   for (const cond of [{ absent: false }, { present: false }, { absent: 1 }, { absent: 'true' }, { absent: true, version: versionText(0, 1) },
     { absent: true, present: true }, { equals: 1 }, { lock: 'x' }, { expired: true }, {}, null, 5]) {
     const e = await fails(f.set([k], 1, { if: cond }))
@@ -507,4 +509,111 @@ test('a write takes the next number in its slot, from 1 (stream-numbers.1)', asy
   f.set([keyIn(0, 1)], 3)
   await settle()
   assert.deepEqual(s.kind('write').map((g) => g.ask.numbers.number), [1, 2, 1])
+})
+
+test('A2\'s C1: op.incr, op.max and op.min put their kind and bounds on the wire, the operand as the change\'s value, on a row\'s lens and a field\'s (spec/SURFACE.md 5.6 pick 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const sent = (): unknown => {
+    const w = lastWrite(s).write
+    return [w.change.type, w.change.path, w.change.value, w.op]
+  }
+  await f.set([k], op.incr(5))
+  assert.deepEqual(sent(), ['update', [], 5, { kind: 'add' }])
+  await data[k].stock.set(op.incr(-1, { min: 0 }))
+  assert.deepEqual(sent(), ['update', ['stock'], -1, { kind: 'bounded', min: { value: 0 }, max: null }])
+  await data[k].stock.set(op.incr(2, { max: 10 }))
+  assert.deepEqual(sent(), ['update', ['stock'], 2, { kind: 'bounded', min: null, max: { value: 10 } }])
+  await data[k].stock.set(op.incr(0.5, { min: -1, max: 1.5 }))
+  assert.deepEqual(sent(), ['update', ['stock'], 0.5, { kind: 'bounded', min: { value: -1 }, max: { value: 1.5 } }])
+  // Bounds with neither bound given bound nothing: the plain add.
+  await data[k].stock.set(op.incr(3, {}))
+  assert.deepEqual(sent(), ['update', ['stock'], 3, { kind: 'add' }])
+  await data[k].best.set(op.max(7))
+  assert.deepEqual(sent(), ['update', ['best'], 7, { kind: 'max' }])
+  await data[k].low.set(op.min(-2))
+  assert.deepEqual(sent(), ['update', ['low'], -2, { kind: 'min' }])
+  // With a guard, and in an assignment: ops are values.
+  await data[k].stock.set(op.incr(1), { if: { present: true } })
+  assert.deepEqual([lastWrite(s).write.guard, lastWrite(s).write.op], [{ kind: 'present' }, { kind: 'add' }])
+  data[k].stock = op.incr(4)
+  await settle()
+  assert.deepEqual(sent(), ['update', ['stock'], 4, { kind: 'add' }])
+  // A plain write carries no op.
+  await data[k].stock.set(4)
+  assert.equal(lastWrite(s).write.op, undefined)
+})
+
+test('A2\'s C1: an op\'s ack.value is its answer\'s result; a plain write\'s ack has none (spec/SURFACE.md 5.6 pick 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(1)
+  const h = (f.data as Any)[k].stock.set(op.incr(-1, { min: 0 }))
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 4 }, result: { value: 6 } })
+  s.flush()
+  const ack = await h
+  assert.deepEqual([ack.version, ack.value], [versionText(0, 4), 6])
+  // A repeat's answer, from a kept answer, has the version and no result: no value.
+  const r = f.set([k, 'n'], op.max(3))
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 5 } })
+  s.flush()
+  const again = await r
+  assert.deepEqual([again.version, again.value], [versionText(0, 5), undefined])
+  const p = f.set([k, 'n'], 3)
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 6 }, result: { value: 9 } })
+  s.flush()
+  assert.equal((await p).value, undefined, 'value is an op\'s alone')
+})
+
+test('A2\'s C1: an op A2 does not build, or one given what it does not take, is bad-arg at issue and nothing goes (spec/SURFACE.md 5.6 held back 6 and 7, pick 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const n = s.kind('write').length
+  const encodes = s.client.tally.encodes
+  const bad: [unknown, RegExp][] = [
+    [op.push(1), /op.push is not built yet/],
+    [op.merge({ a: 1 }), /op.merge is not built yet/],
+    [op.now(), /op.now is not built yet/],
+    [op.max('a'), /on a text it is not built yet/],
+    [op.min('a'), /on a text it is not built yet/],
+    [(op.incr as Any)('1'), /a number/],
+    [(op.incr as Any)(1n), /a number/],
+    [(op.incr as Any)(1, { min: '0' }), /min that is a number/],
+    [(op.incr as Any)(1, { max: null }), /max that is a number/],
+    [(op.incr as Any)(1, { min: 0, step: 1 }), /no other key/],
+    [(op.incr as Any)(1, null), /\{ min, max \}/],
+    [(op.incr as Any)(1, 5), /\{ min, max \}/],
+    [(op.incr as Any)(1, {}, 2), /op.incr\(n, \{ min, max \}\)/],
+    [(op.max as Any)(1, 2), /one number/],
+    [(op.min as Any)(), /one number/],
+    [{ a: op.incr(1) }, /whole value/],
+    [[1, op.incr(1)], /whole value/],
+    [{ deep: [{ x: op.max(1) }] }, /whole value/],
+  ]
+  for (const [v, hint] of bad) {
+    const e = await fails((f.data as Any)[k].n.set(v))
+    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'], String(hint))
+    assert.match(e.hint, hint)
+    const a = await fails(f.set([k], v))
+    assert.equal(a.code, 'bad-arg', `the array form, ${String(hint)}`)
+  }
+  assert.throws(() => { (f.data as Any)[k].n = op.push(1) }, (e: unknown) => e instanceof FeroError && e.code === 'bad-arg', 'an assignment throws')
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+  // An op inside a value reaches the codec, which refuses it; nothing else is encoded.
+  assert.ok(s.client.tally.encodes - encodes <= 6, 'only the values an op sits inside are encoded')
+})
+
+test('A2\'s C1: an op is frozen and does nothing until a write takes it', () => {
+  const o = op.incr(1, { min: 0 })
+  assert.ok(Object.isFrozen(o))
+  assert.equal(o.__op, 'incr')
+  assert.equal(Object.prototype.toString.call(o), '[object fero.op]')
+  assert.equal(Object.keys(o).join(), '__op')
 })

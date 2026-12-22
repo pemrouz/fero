@@ -858,19 +858,14 @@ fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
 }
 
 /// K4 (spec/SURFACE.md 5.5): `equals`, `lock` and `expired` stay left
-/// out on a whole row and on a field; `absent` and `present` stay left out
-/// on a field write and a field remove, where they would test the field
-/// (`field-guards.1`, step A2). Before AV every guard past `version` was
-/// left out on a whole row too.
+/// out on a whole row and on a field. Before AV every guard past `version`
+/// was left out on a whole row too; until A2, `absent` and `present` on a
+/// field (`field-guards.1`, judged since in `tests/values.rs`, V1 and V2).
 #[test]
-fn the_guards_past_version_but_a_rows_absent_and_present_an_insert_and_an_order_step_are_left_out() {
+fn the_guards_past_version_but_absent_and_present_an_insert_and_an_order_step_are_left_out() {
     let mut asks: Vec<A> = [2, 5, 6].map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).to_vec();
     asks.extend([2, 5, 6].map(|g| set("x", &["b"], Value::Int(2), 2).odd(Odd::Guard(g))));
-    for g in [3, 4] {
-        asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::Guard(g)));
-        asks.push(set("x", &["c"], Value::Int(2), 2).odd(Odd::Guard(g)));
-        asks.push(remove("x", &["b"], 2).odd(Odd::Guard(g)));
-    }
+    asks.extend([2, 5, 6].map(|g| remove("x", &["b"], 2).odd(Odd::Guard(g))));
     asks.push(set("x", &[], Value::Int(2), 2).odd(Odd::Insert));
     asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::At));
     left_out(&asks);
@@ -1056,7 +1051,9 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             set("x", path, Value::Int(2), 2).odd(Odd::At),
             set("x", path, nested(DEPTH_MAX), 2),
         ];
-        asks.extend((2..=6).map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
+        // The guards still left out: `absent` and `present` are judged on
+        // a field too since A2, so `bad-key` wins over them.
+        asks.extend([2, 5, 6].map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
         left_out(&asks);
     }
 }

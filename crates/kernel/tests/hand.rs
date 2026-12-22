@@ -37,7 +37,7 @@ use std::panic::catch_unwind;
 
 use kernel::judge::FORBIDDEN;
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
-use wire::ask::{put_ask_write, Guard};
+use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
@@ -106,10 +106,12 @@ struct W {
     /// The int set; none for a remove.
     value: Option<i32>,
     guard: Option<u64>,
+    /// An add of the int (since slice 4's A2).
+    add: bool,
 }
 
 fn set(number: u64, row: &'static str, value: i32) -> W {
-    W { number, part: P, row, field: None, value: Some(value), guard: None }
+    W { number, part: P, row, field: None, value: Some(value), guard: None, add: false }
 }
 
 fn remove(number: u64, row: &'static str) -> W {
@@ -125,6 +127,9 @@ impl W {
     }
     fn part(self, part: &'static str) -> W {
         W { part, ..self }
+    }
+    fn add(self) -> W {
+        W { add: true, ..self }
     }
 }
 
@@ -142,7 +147,11 @@ fn put_write(out: &mut Vec<u8>, w: &W) {
     let ty = if w.value.is_some() { Type::Update } else { Type::Remove };
     let path: Vec<Step<'_>> = w.field.iter().map(|f| Step::Text(f)).collect();
     let guard = w.guard.map_or(Guard::None, |seq| Guard::Version(v(seq)));
-    put_ask_write(out, ty, &[Step::Text(w.part), Step::Text(w.row)], &path, None, value.as_deref(), guard);
+    let rows = [Step::Text(w.part), Step::Text(w.row)];
+    match (w.add, &value) {
+        (true, Some(n)) => put_ask_op_write(out, false, &rows, &path, n, guard, wire::op::Op::Add),
+        _ => put_ask_write(out, ty, &rows, &path, None, value.as_deref(), guard),
+    }
 }
 
 /// The record a handed-in write leaves, as `wire` writes it: the slot's
@@ -557,6 +566,30 @@ fn a_handed_in_write_is_logged_in_the_slot_leaders_stream_and_answered_with_the_
     assert_eq!(f.table(), t.table());
     // The call still runs: a loss answers it `unknown`.
     assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
+}
+
+/// V9 (spec/SURFACE.md 5.6): a handed-in op's answer carries its result
+/// at the commit, as a handed-in write's numbered in its run; its record
+/// is a plain set of the result, so a copy that follows applies the same
+/// row. A field op on a row not there is `absent-row`.
+#[test]
+fn a_handed_in_ops_answer_carries_its_result() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [set(1, "a", 5), set(2, "a", -2).add(), set(3, "b", 4).field("n").add(), set(4, "a", 10).add()];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let index = t.seal_append();
+    let sent = t.commit(index);
+    assert_eq!(sent, [done(c, 2), done(c, 3), refused(c, ABSENT_ROW), done(c, 4)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3), (3, 4)]);
+    assert_eq!(t.ends(), [(1, bytes(&Value::Int(3))), (3, bytes(&Value::Int(13)))], "each op's result");
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 4, bytes(&Value::Int(13)))]);
+    let mut f = T::follower();
+    f.log = t.log.clone();
+    f.apply(1);
+    f.apply(index);
+    assert_eq!(f.rows(), t.rows(), "a copy that follows applies the plain sets");
 }
 
 #[test]

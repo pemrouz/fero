@@ -29,7 +29,8 @@
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, type Tally, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { Ack, Handle, type Tally, carriesOp, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { opAtIssue } from '../client/src/op.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
@@ -239,20 +240,24 @@ export class Run {
     const o = optsOf(name, opts)
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    const guard = guardOf(name, o.cond, steps.length > depthOf(name))
+    const guard = guardOf(name, o.cond)
     if (guard instanceof FeroError) return guard
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
       return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
-    const key = keyAtIssue(name, steps, { type, value })
+    // An op as the set's whole value, as a client's (client/src/op.ts): its operand is the change's value.
+    const made = type === 'update' ? opAtIssue(name, value) : null
+    if (made instanceof FeroError) return made
+    const set = made === null ? value : made.operand
+    const key = keyAtIssue(name, steps, { type, value: set })
     if (key instanceof FeroError) return key
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`, S7b). A root call's run has no
     // group, so every write of it is an own ask.
     const group = this.place.group
     if (group === null || this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== group) return this.#ownWrite(steps, type, value, opts)
-    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : value }
-    const body = encodeWrite(name, key, change, guard, false, this.#tally)
+    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
+    const body = encodeWrite(name, key, change, guard, false, this.#tally, made?.op)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: key.text })
@@ -329,7 +334,8 @@ export class Run {
     this.#sent.delete(number)
     if (said.code === DONE) {
       const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
-      m.handle.end(true, new Ack(m.key, version, said.skipped, null))
+      // An op's answer carries the number it made (field 10), handed in or not (spec/SURFACE.md 5.6 pick 8).
+      m.handle.end(true, new Ack(m.key, version, said.skipped, null, carriesOp(m.body) ? said.result : null))
       return true
     }
     m.handle.end(false, fromWire(said.code, {
