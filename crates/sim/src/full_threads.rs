@@ -1061,7 +1061,12 @@ mod tests {
         took: Vec<Took>,
         frames: Vec<(u32, Vec<u8>)>,
         downs: Vec<u32>,
+        given: Vec<Given>,
     }
+
+    /// What one line call gave: its server, its kind, its number, and its
+    /// bytes.
+    type Given = (u32, u8, u64, Vec<u8>);
 
     /// An answer: its ask, its code, and its check's leaders by group.
     type Said = (u64, u8, Vec<Option<u32>>);
@@ -1080,6 +1085,7 @@ mod tests {
                 took: Vec::new(),
                 frames: Vec::new(),
                 downs: Vec::new(),
+                given: Vec::new(),
             }
         }
 
@@ -1155,6 +1161,7 @@ mod tests {
             let (mut ev, mut buf) = (Vec::new(), Vec::new());
             tape::put_event(&mut ev, e);
             let given = self.e.act(|w, out| w.line(server, &ev, &mut buf, out)).expect("a line call");
+            self.given.push((server, e.kind(), given, buf.clone()));
             (given, buf)
         }
 
@@ -1815,6 +1822,90 @@ mod tests {
         assert_eq!(threads, [&[1, 2][..], &[], &[2]], "the list, its rest, then the thread that woke");
         assert_eq!(s.turned.len(), 2, "a turn a wake");
         assert_eq!(s.took[2].items.iter().map(|i| i.0).collect::<Vec<_>>(), [7]);
+    }
+
+    /// The line view of a life of several threads gives what each line call
+    /// gave its main thread, as the world's line gave it (spec/SHELL.md
+    /// 2.15, "As built at HT6: the picks", 3): a resource's notices told in
+    /// parts, reads that both threads answer, and the end of a root call
+    /// whose link the front itself closed. Red with a gather's cuts, a
+    /// read's bytes or the front's own closes left out of a replay.
+    #[test]
+    fn a_line_view_gives_what_the_main_thread_was_given() {
+        let (mut s, _) = two_threads_full();
+        while s.take(0, ROOM) {}
+        let number = s.number(0, "orders").expect("open");
+        // Eight writes a group before the next take, whose notices no take of this room holds.
+        s.turns = Turns::Once(48);
+        s.e.world_mut().servers[0].hub.taken = false;
+        let link = s.dial(0);
+        for n in 0..16u64 {
+            let (key, g) = (format!("r{n}"), u16::from(n % 2 == 1));
+            s.send(link, &[write(n + 1, "orders", &[&part(g), &key], 20 + u64::from(g), n / 2 + 1)]);
+        }
+        s.run(30);
+        s.took.clear();
+        while s.take(0, 48) {}
+        let notices = s.took.iter().flat_map(|t| &t.items).filter(|i| i.0 == 7).count();
+        assert!(notices > 2, "the two groups' notices in {notices} items");
+        s.turns = Turns::Whole;
+        // Forms 4 and 3 (SHAPES 10.1 call 6): the count, and a pass in rooms of two sizes.
+        for (form, operands, room) in [(4, &[][..], 9), (3, &[0, 0][..], 64), (3, &[0, 0][..], 4_096)] {
+            let (n, bytes) = s.line(0, &Event::Read { resource: number, room, form, operands });
+            assert!(n > 0 && n == len64(&bytes), "form {form} in a room of {room}");
+        }
+        // A root call, up; then a frame that does not read, for which the front closes the link; then the call's end.
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head(40, AskKind::Call, "orders", 30, 0, NO_PATH));
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Int(7));
+        put_call(&mut m, "m", &v);
+        frame::end_message(&mut m, at, 0).expect("an ASK ends");
+        s.took.clear();
+        s.send(link, &[m]);
+        s.run(5);
+        let up = s.took.iter().flat_map(|t| &t.items).find(|i| i.0 == 2).expect("the root call is up").1.clone();
+        let on = u32::from_le_bytes(up[..4].try_into().expect("its link"));
+        let (me, mut bad) = (s.me, sealed(&[hint(41, "orders")]));
+        *bad.last_mut().expect("a frame") ^= 1;
+        s.e.act(|w, out| w.client_send(me, link, &bad, out));
+        s.run(3);
+        assert_eq!(s.downs, [link], "the link closed");
+        let mut undefined = Vec::new();
+        put_value(&mut undefined, &Value::Undefined);
+        let (mut hand, mut entry) = (Vec::new(), alloc::vec![0u8; 6]);
+        wire::hand::put_hand_in(
+            &mut hand,
+            &wire::hand::Head::of_no_group(on, 40),
+            wire::hand::Outcome::Ended(&undefined),
+            0,
+        );
+        entry.extend_from_slice(&len32(&hand).to_le_bytes());
+        entry.extend_from_slice(&hand);
+        let _ = s.line(0, &Event::HandIn(&entry));
+        s.run(5);
+
+        let (w, cfg) = (s.w(), *s.w().config());
+        let o = crate::replay::Opts {
+            servers: cfg.servers,
+            seed: 1,
+            server: 0,
+            every: 1,
+            dials: cfg.dials(Setting::Group),
+            plant: None,
+            setting: Setting::Group,
+        };
+        let (mut at, mut view) = ([0; 4], Vec::new());
+        let lives = w.trace(0);
+        crate::replay_hub::replay_line(&o, 1, &lives[0], w.journal(0).bytes(), &mut at, &mut view).expect("the same");
+        let mut r = wire::num::Reader::new(&view);
+        let mut seen: Vec<Given> = Vec::new();
+        while !r.is_done() {
+            let (kind, _, line) = (r.u8().unwrap(), r.u32().unwrap(), r.u64().unwrap());
+            let filled = matches!(kind, tape::kind::TAKE | tape::kind::READ);
+            seen.push((0, kind, line, r.take(if filled { line } else { 0 }).unwrap().to_vec()));
+        }
+        assert_eq!(seen, s.given);
     }
 
     /// `two_threads_full` with a local reader of group 1 in log mode that

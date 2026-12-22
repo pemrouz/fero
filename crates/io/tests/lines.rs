@@ -2,7 +2,8 @@
 //! (spec/SHELL.md 2.15, "As built at HT6: the picks", 3, 4 and 13): one
 //! server on loopback under `group` and under `one`, `load` writing to and
 //! calling both groups, the test thread its main thread and keeping each
-//! take's bytes. The dir's replay must give the same bytes, take by take;
+//! take's and each read's bytes. The dir's replay must give the same bytes,
+//! call by call;
 //! with a group thread's tape cut the view must end early and say so, and
 //! be red where every tape still ends with a digest.
 
@@ -27,8 +28,10 @@ use wire::hand::{put_hand_in, Head, Outcome};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 
-/// SHAPES 10.3's item kinds the turn reads: a call taken, and more to take.
+/// SHAPES 10.3's item kinds the turn reads: a call taken, the rows that
+/// changed, and more to take.
 const CALL: u8 = 2;
+const NOTICES: u8 = 7;
 const MORE: u8 = 13;
 
 /// One hand-in entry that ends the call in a kind 2 item with an undefined
@@ -49,11 +52,26 @@ fn end_call(item: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&h);
 }
 
-/// The main thread: each take's bytes kept, each call ended.
+/// The main thread: each take's and each read's bytes kept, each call ended.
 struct Turns {
     room: Room,
-    takes: Vec<Vec<u8>>,
+    read_room: Room,
+    /// What it reads after a take, while it is open. Under `one` alone: call
+    /// 6 goes to the front under `group` until step HT5, and `sim`'s
+    /// `a_line_view_gives_what_the_main_thread_was_given` holds its reads.
+    orders: Option<u64>,
+    given: Given,
     calls: usize,
+    /// How many takes gave a part of a resource's notices, which their room
+    /// does not hold whole (SHELL 2.8).
+    parts: usize,
+}
+
+/// What the main thread was given: each take's bytes, and each read's.
+#[derive(Default)]
+struct Given {
+    takes: Vec<Vec<u8>>,
+    reads: Vec<Vec<u8>>,
 }
 
 impl Turns {
@@ -72,7 +90,17 @@ impl Turns {
                 }
                 at += 5 + len;
             }
-            self.takes.push(buf);
+            // One item of notices with room for no more of its entries: the rest of them come next.
+            let first =
+                buf.first().map(|_| usize::try_from(u32::from_le_bytes(buf[1..5].try_into().unwrap())).unwrap());
+            self.parts += usize::from(more && buf[0] == NOTICES && first == Some(buf.len() - 10));
+            let gave = !buf.is_empty();
+            self.given.takes.push(buf);
+            if let Some(orders) = self.orders.filter(|_| gave) {
+                // The count of rows, and a pass from the first (SHAPES 10.1 call 6, forms 4 and 3).
+                self.read(s, orders, 4, Vec::new());
+                self.read(s, orders, 3, vec![0, 0]);
+            }
             if !hands.is_empty() {
                 let _ = s.call(Call::HandIn(hands));
             }
@@ -80,6 +108,13 @@ impl Turns {
                 return;
             }
         }
+    }
+
+    fn read(&mut self, s: &Server, resource: u64, form: u8, operands: Vec<u8>) {
+        let room = std::mem::take(&mut self.read_room);
+        let a = s.call(Call::Read { resource, form, operands, room });
+        self.read_room = a.room.unwrap();
+        self.given.reads.push(self.read_room.filled(a.line).to_vec());
     }
 
     fn until(&mut self, s: &Server, what: impl Fn() -> bool) {
@@ -93,54 +128,62 @@ impl Turns {
     }
 }
 
-/// The takes of a line view, in order.
-fn takes(view: &[u8]) -> Vec<Vec<u8>> {
-    let (mut at, mut out) = (0, Vec::new());
+/// The takes and the reads of a line view, each in order.
+fn given(view: &[u8]) -> Given {
+    let (mut at, mut out) = (0, Given::default());
     while at < view.len() {
         let filled = u64::from_le_bytes(view[at + 5..at + 13].try_into().unwrap());
         let k = view[at];
         at += 13;
-        if k == kind::TAKE {
+        if k == kind::TAKE || k == kind::READ {
             let len = usize::try_from(filled).unwrap();
-            out.push(view[at..at + len].to_vec());
+            let of = if k == kind::TAKE { &mut out.takes } else { &mut out.reads };
+            of.push(view[at..at + len].to_vec());
             at += len;
         }
-        assert_ne!(k, kind::READ, "no read was made");
     }
     out
 }
 
-/// One life of one server on `dir`: every take the main thread made.
-fn life(dir: &Scratch, threads: Threads) -> Vec<Vec<u8>> {
+/// One life of one server on `dir`: every take and read the main thread made.
+fn life(dir: &Scratch, threads: Threads) -> Given {
     let (hosts, halts) = (ports(1), Halts::default());
     let o = member_opts(dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads, ..o }).unwrap();
-    let mut t = Turns { room: Room::new(1 << 20), takes: Vec::new(), calls: 0 };
     let orders = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    // A read's room that a pass does not fit.
+    let (room, read_room) = (Room::new(1 << 16), Room::new(4_096));
+    let mut t = Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 };
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
+    t.orders = (threads == Threads::One).then_some(orders);
     let stop = Arc::new(AtomicBool::new(false));
-    for (stream, writes) in [(0x11, 1_500), (0x22, 500)] {
+    // Small rows into the small room, then rows of 2 KiB, whose notices need a wide one.
+    for (stream, calls, bytes, room) in [(0x11, 20, 0, 300), (0x22, 0, 2_048, 1 << 16)] {
+        t.room = Room::new(room);
         let o = load::Opts {
-            calls: 20,
+            calls,
             rows: 64,
             spread: true,
             window: 4,
+            bytes,
             ..load::Opts::new("shop", &hosts, "orders", stream)
         };
         let st = Arc::clone(&stop);
-        let writer = thread::spawn(move || Load::new(o).run(writes, &st, true));
+        let writer = thread::spawn(move || Load::new(o).run(1_500, &st, true));
         let _ = s.call(Call::Fresh { resource: orders });
         t.until(&s, || writer.is_finished());
         writer.join().unwrap().unwrap();
     }
     let _ = s.call(Call::Close { resource: orders });
+    t.orders = None;
     t.turn(&s);
     assert!(s.stop(), "a clean stop");
     assert!(halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
     assert!(t.calls > 100, "{} calls ended", t.calls);
-    t.takes
+    assert!(t.parts > 0, "no take gave a part of its notices");
+    t.given
 }
 
 /// Each thread of the dir's one life replayed, then its line.
@@ -168,20 +211,40 @@ fn starts(tape: &[u8]) -> Vec<usize> {
 fn a_dirs_line_view_is_what_the_main_thread_was_given() {
     for threads in [Threads::One, Threads::Group] {
         let dir = Scratch::new();
-        let given = life(&dir, threads);
-        let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+        let was = life(&dir, threads);
+        let mut trace = Trace::read(&RealDisk, dir.path()).unwrap();
         assert_eq!(trace.lives.len(), if threads == Threads::One { 1 } else { 3 }, "threads");
+        // Files are read a piece of 1 MiB at a time (pick 12), so these take more than one.
+        let rows: usize = trace.journals.iter().flat_map(|j| &j.2).map(Vec::len).sum();
+        assert!(rows > 1 << 20 && trace.lives.iter().any(|l| l.tape.len() > 1 << 20), "{rows} bytes of rows");
         let (view, end) = replayed(&trace).unwrap_or_else(|e| panic!("{threads:?}: {e}"));
         assert_eq!(end, None, "{threads:?}: a clean stop loses nothing");
-        let seen = takes(&view);
-        assert!(given.iter().any(|t| !t.is_empty()), "{threads:?}: takes that gave something");
-        assert_eq!(seen.len(), given.len(), "{threads:?}: a take a take");
-        for (k, (s, g)) in seen.iter().zip(&given).enumerate() {
-            assert!(s == g, "{threads:?}: take {k} gave {} bytes, and its replay {}", g.len(), s.len());
+        let now = given(&view);
+        for (what, now, was) in [("take", &now.takes, &was.takes), ("read", &now.reads, &was.reads)] {
+            let some = was.iter().any(|t| !t.is_empty());
+            assert!(some || (what == "read" && threads == Threads::Group), "{threads:?}: a {what} that gave something");
+            assert_eq!(now.len(), was.len(), "{threads:?}: a {what} a {what}");
+            for (k, (s, g)) in now.iter().zip(was).enumerate() {
+                assert!(s == g, "{threads:?}: {what} {k} gave {} bytes, and its replay {}", g.len(), s.len());
+            }
         }
         if threads == Threads::Group {
-            cut(trace, &seen);
+            named(&mut trace);
+            cut(trace, &now.takes);
         }
+    }
+}
+
+/// A thread whose node record names a group its tape does not open, or
+/// none, is not replayed, and says so.
+fn named(trace: &mut Trace) {
+    let mine = trace.lives[2].made.group.clone();
+    let other = trace.lives[1].made.group.clone();
+    assert_ne!(mine, other);
+    for (group, said) in [(other, true), (String::from("none"), true), (mine, false)] {
+        trace.lives[2].made.group = group;
+        let why = viewed(trace, &trace.lives[2]).map(|_| ()).err().unwrap_or_default();
+        assert_eq!(why.starts_with("its tape opens a group its node record"), said, "{why}");
     }
 }
 
@@ -195,7 +258,7 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
     let (view, end) = replayed(&trace).unwrap();
     let end = end.expect("the view says where it ends");
     assert!(end.starts_with("a tape of the life lost its end: the line view ends before input "), "{end}");
-    let early = takes(&view);
+    let early = given(&view).takes;
     assert!(!early.is_empty() && early.len() < seen.len() && seen.starts_with(&early), "{} takes", early.len());
     // Cut right behind an earlier digest, every tape ends with one: red.
     let digest = at.windows(2).rfind(|s| whole[s[0]] == kind::DIGEST && s[1] <= last);
