@@ -7,7 +7,9 @@
 // set's value, `if: { version }` of the row it read, or `if: { absent: true }` when it read none
 // (`write-surface.7`); on a field, the field's absence, since a field that holds a value would
 // need `equals`, not built yet (`write-surface.8`). After a `conflict` the next read is at or past
-// the refusal's `current` (`write-surface.9`). The eighth `conflict` gives up, as it came. The
+// the refusal's `current`: a one-time read by `positions.2`, since the refusal's `current` is a
+// position seen and every one-time read carries the slot's highest seen as its floor; a held row
+// once its fold has passed it (`write-surface.9`). The eighth `conflict` gives up, as it came. The
 // handle answers at the commit only, as a write's does.
 import { rule } from './rule.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
@@ -22,9 +24,10 @@ export const TRIES = 8
 export interface SetFnHost {
   /**
    * Reads the row, or the field, as `get({ version: true })` does: `{ value, version }`, or
-   * undefined when the row is missing. `floor` as `Selections.get` takes it.
+   * undefined when the row is missing. It is at or past every position this process has seen
+   * in the row's slot (`positions.2`), a refusal's `current` among them.
    */
-  read(floor: Parts | null | false): Promise<unknown>
+  read(): Promise<unknown>
   /**
    * Where a selection here holds the row and its fold has not reached `at`, waits until it has
    * and then calls `go`, or `stop` with why it never will: true when it waits.
@@ -76,15 +79,16 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     host.over()
     handle.end(ok, value)
   }
-  const readAt = (floor: Parts | null | false): void => {
-    host.read(floor).then(take, (e: unknown) => { end(false, e) })
+  const readNow = (): void => {
+    if (handle.settled) return
+    host.read().then(take, (e: unknown) => { end(false, e) })
   }
   const read = (current: Parts | null): void => {
-    // At or past the conflict's current: where a selection here holds the row, once its fold has
-    // passed it; elsewhere a one-time read with it as its floor. Off, at once, with no floor.
-    const floor = current === null ? null : rule<Parts | false>('write-surface.9', () => current, false)
-    if (floor !== null && floor !== false && host.wait(floor, () => { readAt(floor) }, (e) => { end(false, e) })) return
-    readAt(floor)
+    // Where a selection here holds the row, wait until its fold has passed the conflict's current,
+    // so the store answers and no trip is made. Off, read at once: the store is behind the
+    // position seen, so the read is a trip, still at or past current (`positions.2`).
+    if (current !== null && rule('write-surface.9', () => host.wait(current, readNow, (e) => { end(false, e) }), false)) return
+    readNow()
   }
   const take = (got: unknown): void => {
     if (handle.settled) return

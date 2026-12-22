@@ -245,11 +245,6 @@ interface Read {
   readonly path: readonly Step[]
   /** Whether it answers `{ value, version }` (`get.3`). */
   readonly version: boolean
-  /**
-   * Its floor past the positions seen: a `set(fn)`'s refusal's `current` (`write-surface.9`), or
-   * null for none past them; false for no floor at all, that rule's off form.
-   */
-  readonly floor: Parts | null | false
   sub: Sub
   done: boolean
   readonly ok: (v: unknown) => void
@@ -278,20 +273,6 @@ class Reads {
   }
 
   get name(): string { return this.res.name }
-}
-
-/** The higher of two floors, either maybe missing. */
-const higher = (a: Parts | undefined, b: Parts | null): Parts | undefined => (b === null || (a !== undefined && atOrPast(a, b)) ? a : b)
-
-/**
- * A one-time read's cursor: its slot at the positions seen (`positions.2`), or at its own floor
- * where that is higher (`write-surface.9`); none with a floor of false.
- */
-const readCursor = (r: Read): SlotAt[] => {
-  if (r.floor === false) return []
-  const seen = r.reads.positions.floor(r.slot)
-  const at = higher(seen[0]?.at, r.floor)
-  return at === undefined || at === seen[0]?.at ? seen : [{ slot: r.slot, at: { epoch: at.epoch, seq: at.seq } }]
 }
 
 /** One live view of a store: a key gives its row, frozen; its keys are the rows'. */
@@ -603,13 +584,8 @@ export class Selections {
 
   // ---- get (pick 15) ----
 
-  /**
-   * A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version
-   * beside the value (`get.3`). `floor`, a row's only: a position the answer must be at or past
-   * beside the positions seen (a `set(fn)`'s, `write-surface.9`); false for none at all, the store
-   * as it stands or a read with no cursor.
-   */
-  get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[], version = false, floor: Parts | null | false = null): Promise<unknown> {
+  /** A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version beside the value (`get.3`). */
+  get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
     const reads = this.#of(net, res)
     const routes = res.routes
     // An open resolves once the layout is learned (`open.2`), so only that rule's off form gets here.
@@ -625,8 +601,8 @@ export class Selections {
     // The store answers where a holder's picture is in and its place is at the floor this
     // process holds for the slot (M-mono); a stopped subscription holds nothing (C5's review).
     const h = this.#holding(reads, key, slot)
-    const need = floor === false ? undefined : higher(reads.positions.at(slot), floor)
-    const held = h !== null && h.at !== null && (need === undefined || atOrPast(h.at, need))
+    const floor = reads.positions.at(slot)
+    const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
     if (answersHere(held)) {
       const store = reads.store
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
@@ -635,7 +611,7 @@ export class Selections {
     // CL6's count (C9c's pick 3): a trip for a row held is one too many.
     if (held) net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
-      const read: Read = { kind: 'read', reads, key, slot, path, version, floor, sub: null as unknown as Sub, done: false, ok, err }
+      const read: Read = { kind: 'read', reads, key, slot, path, version, sub: null as unknown as Sub, done: false, ok, err }
       read.sub = new Sub(read, routes.groupOf(slot))
       reads.onetime.add(read)
       this.#all.add(read.sub)
@@ -737,7 +713,7 @@ export class Selections {
   /** A `SUB`'s cursor: the selection's places in its group, the server's positions (`selection.2`); a read's floor. */
   #cursorFor(s: Sub): SlotAt[] {
     const sel = s.sel
-    if (sel.kind === 'read') return readCursor(sel)
+    if (sel.kind === 'read') return sel.reads.positions.floor(sel.slot)
     if (s.fresh) return []
     const routes = sel.reads.res.routes
     const slots = sel.kind === 'whole' ? sel.places.slots().filter((x) => routes?.groupOf(x.slot) === s.group) : sel.places.slots()

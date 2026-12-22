@@ -547,14 +547,14 @@ export class Client {
     const handle = new Handle<unknown>(name)
     this.#setFns++
     runSetFn(name, key.text, path.length > 0, fn, {
-      read: (floor) => {
+      read: () => {
         if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: key.text, detail: 'set(fn) on a destroyed handle' }))
-        return this.reads.get(this.#net, res, rows, path, true, floor)
+        return this.reads.get(this.#net, res, rows, path, true)
       },
-      wait: (floor, go, stop) => {
+      wait: (current, go, stop) => {
         const held = this.reads.heldAt(name, slot, row)
-        if (held === null || (held.at !== null && atOrPast(held.at, floor))) return false
-        this.#later.push({ res: name, holder, slot, key: row, at: floor, go, stop })
+        if (held === null || (held.at !== null && atOrPast(held.at, current))) return false
+        this.#later.push({ res: name, holder, slot, key: row, at: current, go, stop })
         return true
       },
       write: (value, cond, told) => {

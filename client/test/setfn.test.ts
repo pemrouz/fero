@@ -291,7 +291,7 @@ test('F5: with two handles, a destroy() of the other leaves a waiting set(fn) wa
   assert.equal(((await mine) as Ack).version, versionText(0, at(b2).seq), 'and wins')
 })
 
-test('F5: not held, the second one-time read\'s cursor names the conflict\'s current (write-surface.9)', async () => {
+test('F5: not held, the second one-time read\'s cursor names the conflict\'s current, a position seen (write-surface.9, held by positions.2)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const h = f.set([K], (now: { n: number }) => ({ n: now.n + 1 }))
