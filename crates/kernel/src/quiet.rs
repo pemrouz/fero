@@ -210,6 +210,13 @@ impl Quiet {
         self.state
     }
 
+    /// The room its list of voters holds, in bytes.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        crate::tally::cap(&self.voters)
+    }
+
     /// A tick, after each Raft tick of an awake copy. A leader counts its
     /// idle ticks; at two it goes quiet if it may. A quiet copy is never
     /// ticked: a tick of one changes nothing.
