@@ -1467,8 +1467,9 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 11] = [
+const STREAM_WAYS: [(&str, &str, &str); 12] = [
     ("Streams", "get", "1"),
+    ("Streams", "layers", "1"),
     ("Streams", "stream_of", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
@@ -1487,7 +1488,7 @@ const STREAM_WAYS: [(&str, &str, &str); 11] = [
 /// that counts nothing is seen, as `each` was not until the review of step
 /// B9a's cuts, and a `layer_of` planted at the check of that review's
 /// fixes was not either.
-const STREAM_UNCOUNTED: [(&str, &str, &str); 7] = [
+const STREAM_UNCOUNTED: [(&str, &str, &str); 9] = [
     ("SpillOf", "get", "a layer's spill, reached only through a `SpillOf`, which only a counted way makes"),
     ("SpillAt", "get", "a layer's spill, reached only through a `SpillAt`, which only a counted way makes"),
     ("Streams", "room", "the tally's own measure of room (CP1), built only with it: the room the spills hold, not their answers"),
@@ -1499,6 +1500,12 @@ const STREAM_UNCOUNTED: [(&str, &str, &str); 7] = [
         "its probe reads streams' names, not their layers, and counts as a find (CP3); a new stream's layers are made empty",
     ),
     ("Streams", "grow", "puts each stream's name in the doubled index again, called only by `find`"),
+    (
+        "Streams",
+        "id_of",
+        "`find`'s probe, read only: it reads streams' names, not their layers, and makes no stream; a cut's `keep` calls it",
+    ),
+    ("Streams", "count", "how many streams the table holds, no layer"),
 ];
 
 /// Where the brackets that open at the `<` that starts `text` close, any

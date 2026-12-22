@@ -62,6 +62,7 @@ use rule::rule;
 use wire::batch::Checked;
 use wire::change::STEP_TEXT;
 use wire::num::{ix, len32, len64};
+use wire::record::Body;
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::snapshot::{Answer, Read, Row, Stream, HAS_CURRENT, HAS_VERSION};
 use wire::value::{ARRAY, BYTES, OBJECT};
@@ -200,10 +201,13 @@ impl Tables {
 
     /// The streams, by slot then stream, each with its high mark, its
     /// floor and its kept answers, as `wire`'s writer takes them: one list
-    /// a stream, which a writer in pieces owes `wire` (HEAL 2.10).
+    /// a stream, which a writer in pieces owes `wire` (HEAL 2.10). The cut
+    /// copies them in the order it reaches them, so they are put in order
+    /// here, by the writer, off the cut's steps.
     #[must_use]
     pub fn streams(&self) -> Vec<Stream> {
-        self.streams
+        let mut out: Vec<Stream> = self
+            .streams
             .iter()
             .map(|s| {
                 let answers = self.answers[ix(s.from)..ix(s.to)].to_vec();
@@ -212,7 +216,9 @@ impl Tables {
                 let floor = answers.first().map_or(0, |a| a.number);
                 Stream { slot: s.slot, stream: s.stream, high: s.high, floor, answers }
             })
-            .collect()
+            .collect();
+        out.sort_unstable_by_key(|s| (s.slot, s.stream));
+        out
     }
 
     /// The last writer time.
@@ -281,19 +287,12 @@ impl Tables {
         if !rule!("judging-state.1", true, off = false) {
             return Tables { cursor, ..Tables::default() };
         }
-        let mut streams = Vec::new();
-        let mut answers = Vec::new();
-        for (id, s) in (0u32..).zip(g.streams.all()).filter(|(_, s)| s.applied.noted) {
-            let from = len32(&answers).expect("kernel: fewer than 2^32 kept answers");
-            answers.extend(g.streams.each(id, Side::Applied).map(answer));
-            let to = len32(&answers).expect("kernel: fewer than 2^32 kept answers");
-            streams.push(Noted { slot: s.slot, stream: s.stream, high: s.applied.mark, from, to });
-        }
-        streams.sort_unstable_by_key(|s| (s.slot, s.stream));
         Tables {
             cursor,
-            streams,
-            answers,
+            // The streams are copied a piece a step, and each one an entry
+            // notes first by `Cut::keep` (`Cut::copy_streams`).
+            streams: Vec::new(),
+            answers: Vec::new(),
             writer_time: g.time.applied,
             // The sessions the group's log has ended (`client-sessions.5`'s
             // need): a copy loaded after a trim has no log to find them in.
@@ -382,6 +381,13 @@ pub struct Cut {
     /// The places given at the open: a place past them is not the cut's.
     to: u32,
     tables: Tables,
+    /// The streams the table held at the open, `0..streams`, which the
+    /// cut copies a piece a step from `streams_at` on; and a bit for each
+    /// one `keep` copied first, before an entry noted it, which the pieces
+    /// pass by. None when the tables are left out (`judging-state.1` off).
+    streams: u32,
+    streams_at: u32,
+    streams_kept: Vec<u64>,
     /// A word for each of those places.
     state: Vec<u32>,
     saved: Vec<Saved>,
@@ -419,8 +425,13 @@ impl Cut {
     #[must_use]
     pub fn open(g: &Group) -> Cut {
         let to = g.share.given();
+        let streams = if rule!("judging-state.1", true, off = false) { g.streams.count() } else { 0 };
         Cut {
             seen: g.applied,
+            streams,
+            streams_at: 0,
+            // Zeroed room, so the open writes none of it.
+            streams_kept: vec![0; ix(streams.div_ceil(64))],
             // `raft-snapshot.1`: the cut stands at the index its rows are
             // of, the applied one. Off, it names the next entry, which no
             // row of it holds.
@@ -499,6 +510,7 @@ impl Cut {
     #[must_use]
     pub fn room(&self) -> u64 {
         self.tables.room()
+            + room(&self.streams_kept)
             + room(&self.state)
             + room(&self.saved)
             + room(&self.values)
@@ -527,6 +539,10 @@ impl Cut {
             g.applied,
             self.seen
         );
+        if self.streams_at < self.streams {
+            self.copy_streams(g, size.places.max(1));
+            return false;
+        }
         if !self.merging {
             self.walk(g, c, size.places.max(1));
             if self.walked == self.to {
@@ -540,6 +556,19 @@ impl Cut {
         }
         self.hand_out(g, c, size, out);
         self.done()
+    }
+
+    /// The streams' pass, before the rows': the next `most` streams of
+    /// those at the open copied, each with its applied layer as of the
+    /// cut's index, but those `keep` copied first.
+    fn copy_streams(&mut self, g: &Group, most: u32) {
+        let end = self.streams_at.saturating_add(most).min(self.streams);
+        for id in self.streams_at..end {
+            if self.streams_kept[ix(id / 64)] & (1 << (id % 64)) == 0 {
+                copy_stream(&mut self.tables, g, id);
+            }
+        }
+        self.streams_at = end;
     }
 
     /// The first pass: the next `most` places walked, each one's row as of
@@ -743,7 +772,24 @@ impl Cut {
             None => wire::batch::read(data, keys),
         };
         let Ok(b) = read else { return mark };
+        let mask = u16::try_from(g.opts.slots - 1).expect("kernel: at most 65,536 slots");
         for rec in b.records() {
+            // The streams the record notes, copied first if the pieces
+            // have not reached them: a bare mark's, and a row record's by
+            // its partition's slot, or by its whole key's when the two
+            // differ (the apply's off form of `record-key.1`), so the
+            // cut copies the stream the apply notes either way.
+            match (&rec.body, parts(&rec.body)) {
+                (&Body::Mark { numbers, slot }, _) => self.keep_stream(g, slot, numbers.stream),
+                (_, Some((row, numbers, _))) => {
+                    let (a, b) = (row.slot(mask).unwrap_or_default(), slot_of(row.bytes(), mask));
+                    self.keep_stream(g, a, numbers.stream);
+                    if b != a {
+                        self.keep_stream(g, b, numbers.stream);
+                    }
+                }
+                _ => {}
+            }
             let Some((row, _, Some(_))) = parts(&rec.body) else { continue };
             let Some(k) = g.place_of(c, row.bytes()) else { continue };
             if k >= self.to || self.state[ix(k)] != UNTOUCHED {
@@ -757,6 +803,34 @@ impl Cut {
         }
         Some(b.checked())
     }
+
+    /// The stream `(slot, stream)` copied with its applied layer as it
+    /// stands, before an entry notes it, if the cut's pieces have not
+    /// copied it yet and it was there at the open.
+    fn keep_stream(&mut self, g: &Group, slot: u16, stream: u64) {
+        let Some(id) = g.streams.id_of(slot, stream) else { return };
+        if id < self.streams_at || id >= self.streams {
+            return;
+        }
+        let (word, bit) = (ix(id / 64), 1u64 << (id % 64));
+        if self.streams_kept[word] & bit == 0 {
+            self.streams_kept[word] |= bit;
+            copy_stream(&mut self.tables, g, id);
+        }
+    }
+}
+
+/// Stream `id` of `g` into `t`, with its applied layer as it stands: its
+/// high mark and its kept answers, if the apply has noted it.
+fn copy_stream(t: &mut Tables, g: &Group, id: u32) {
+    let s = g.streams.layers(id);
+    if !s.applied.noted {
+        return;
+    }
+    let from = len32(&t.answers).expect("kernel: fewer than 2^32 kept answers");
+    t.answers.extend(g.streams.each(id, Side::Applied).map(answer));
+    let to = len32(&t.answers).expect("kernel: fewer than 2^32 kept answers");
+    t.streams.push(Noted { slot: s.slot, stream: s.stream, high: s.applied.mark, from, to });
 }
 
 /// A found row's key.
