@@ -11,15 +11,24 @@
 //!   of slots), whose home share is 4,096 / groups rows.
 //!   Printed in microseconds an entry, with its bytes and its records;
 //! - `opening`: each other group's opening entry in turn, with that seed;
+//! - `check`: the founding check, for 16, 256 and 4,096 groups with that
+//!   seed;
 //! - `seed`: the seed's index, 4,096 rows read and sorted by slot;
 //! - `born`: the born check, over a list of the six frames;
 //! - `step`: the opener's step, the one-box path from the open to the
 //!   open with the id (an open and four answers), opener after opener; and
 //!   `tick`, a tick of an opener that looks across boxes.
 //!
-//! The yardsticks. For an entry, `wire`'s read of the same entry's
-//! records, one at a time, each as a system record or a record: the same
-//! bytes walked once. For the born check and the opener, a check has no
+//! The yardsticks. For an entry with no seed, `wire`'s read of the same
+//! entry's records, one at a time, each as a system record or a record:
+//! the same bytes walked once. For an entry with the seed and an opening,
+//! whose seed rows are copied, not read, a copy of the same bytes into the
+//! same buffer, record by record: a strict read does other work than the
+//! case *(since G5's founding review, which found the read the wrong
+//! yardstick there)*. For the check, the entries it measures: the first
+//! entry and every opening of the same founding. For the seed's index,
+//! `wire`'s read of the seed, which the index does too. For the born check
+//! and the opener, a check has no
 //! read to stand beside it, so its yardstick is the floor of a lookup: one
 //! index into a plain list a call. Each run of a case is timed right after
 //! a run of its yardstick, so a swing of the shared box moves both, and
@@ -44,7 +53,7 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use founds::{founding, home_of, numbers_by_slot, row_of, OPTS};
-use kernel::found::{born, first_entry, opening, Dir, Frame, Held, In, Opener, Seed};
+use kernel::found::{born, check, first_entry, opening, Dir, Frame, Held, In, Opener, Seed};
 use wire::{Keys, Reader, Refused};
 
 /// About how many records a run of an entry case makes, and how many calls
@@ -129,6 +138,39 @@ fn read_all(entry: &[u8], keys: &mut Keys) -> u64 {
     n
 }
 
+/// Where each record of an entry starts and ends, as `read_all` walks it.
+fn bounds(entry: &[u8], keys: &mut Keys) -> Vec<(usize, usize)> {
+    let mut r = Reader::new(entry);
+    let mut out = Vec::new();
+    while !r.is_done() {
+        let start = entry.len() - r.rest().len();
+        let mut one = r;
+        match one.system_record() {
+            Ok(_) => {
+                let len = r.varint().unwrap();
+                r.take(len).unwrap();
+            }
+            Err(Refused::BadKind) => {
+                r.record(keys).unwrap();
+            }
+            Err(e) => panic!("an entry's record: {e:?}"),
+        }
+        out.push((start, entry.len() - r.rest().len()));
+    }
+    out
+}
+
+/// A copy of an entry's bytes into `out`, record by record, as the entry
+/// is made. Gives how many.
+fn copy_all(entry: &[u8], bounds: &[(usize, usize)], out: &mut Vec<u8>) -> u64 {
+    out.clear();
+    for &(a, b) in bounds {
+        out.extend_from_slice(&entry[a..b]);
+    }
+    black_box(out.len());
+    bounds.len() as u64
+}
+
 /// The seed: a row in every slot, an 8-byte value each, in the order of
 /// their keys, so the slots come in no order.
 fn seed_bytes() -> Vec<u8> {
@@ -167,6 +209,9 @@ fn speed() {
             let entries = (RECORDS / records).max(1);
             let entry = out.clone();
             let mut keys = Keys::new();
+            let cut = bounds(&entry, &mut keys);
+            let copy = seeded != "no seed";
+            let mut copied = Vec::new();
             let r = time(
                 &mut || {
                     for _ in 0..entries {
@@ -177,14 +222,19 @@ fn speed() {
                 },
                 &mut || {
                     for _ in 0..entries {
-                        black_box(read_all(black_box(&entry), &mut keys));
+                        if copy {
+                            black_box(copy_all(black_box(&entry), &cut, &mut copied));
+                        } else {
+                            black_box(read_all(black_box(&entry), &mut keys));
+                        }
                     }
                     entries
                 },
             );
             let tail =
                 format!("  {size} bytes, {records} records, {} ns a record", shown(r.case / u128::from(records)));
-            line("entry", &format!("{groups} groups, {seeded}"), &r, "a read", &tail);
+            let yard = if copy { "a copy" } else { "a read" };
+            line("entry", &format!("{groups} groups, {seeded}"), &r, yard, &tail);
         }
         if groups > 1 {
             let mut first = Vec::new();
@@ -202,6 +252,8 @@ fn speed() {
             let calls = u64::from(groups - 1);
             let rounds = (RECORDS / (calls + 4_096)).max(1);
             let mut keys = Keys::new();
+            let cuts: Vec<Vec<(usize, usize)>> = openings.iter().map(|o| bounds(o, &mut keys)).collect();
+            let mut copied = Vec::new();
             let r = time(
                 &mut || {
                     for _ in 0..rounds {
@@ -214,15 +266,38 @@ fn speed() {
                 },
                 &mut || {
                     for _ in 0..rounds {
-                        for o in &openings {
-                            black_box(read_all(black_box(o), &mut keys));
+                        for (o, cut) in openings.iter().zip(&cuts) {
+                            black_box(copy_all(black_box(o), cut, &mut copied));
                         }
                     }
                     rounds * calls
                 },
             );
             let tail = format!("  {} bytes an opening", sizes / usize::from(groups - 1));
-            line("opening", &format!("{groups} groups, 4,096 seed rows"), &r, "a read", &tail);
+            line("opening", &format!("{groups} groups, 4,096 seed rows"), &r, "a copy", &tail);
+
+            // The founding check, beside the entries it measures.
+            let rounds = (RECORDS / (u64::from(groups) * 4 + 4_096)).max(1);
+            let r = time(
+                &mut || {
+                    for _ in 0..rounds {
+                        black_box(check(black_box(&f), &full)).unwrap();
+                    }
+                    rounds
+                },
+                &mut || {
+                    for _ in 0..rounds {
+                        out.clear();
+                        black_box(first_entry(black_box(&f), &full, &mut out).unwrap());
+                        for g in 1..groups {
+                            out.clear();
+                            black_box(opening(&h, black_box(g), &full, &mut out).unwrap());
+                        }
+                    }
+                    rounds
+                },
+            );
+            line("check", &format!("{groups} groups, 4,096 seed rows"), &r, "the entries", "");
         }
     }
 
