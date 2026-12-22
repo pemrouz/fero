@@ -104,3 +104,18 @@ The rows, on real queues, sockets and dirs, each with the wrong build that must 
 - R4. A dir written with T 2, three resources crossed on the threads and one closed and opened again, replays `same` on every thread. Red with the thread's rows counted as one group's.
 - R5. Three servers under `shared`, each with its own T, serve one cluster through leader kills (`tests/three.rs`), and their tapes replay `same` (`tests/recorder.rs`). T is one server's own matter: nothing on a link tells it.
 - R6. `bare`: `shared` with `FERO_BARE_CORES`, its node records, seats line and meter lines; `FERO_BARE_CORES` alone, or 1, refused.
+
+## 6. A thread's Raft ticks go in turns
+
+*What was seen.* Every copy of a group takes a Raft tick every 50 ms: a leader sends its heartbeats, a follower counts towards an election. Node gives every copy its tick in one step. With 1,000 quiet resources on three threads, that step took some 4 ms on the cloud box (provisional), 20 times a second, and a busy group on the same thread waits behind it. It is the same thing picks 11 and 12 are about: one group's step must not wait for the work of hundreds of others.
+
+26. *Turns.* A Raft tick's 50 ms are cut into 10 turns of 5 ms, which is how often the shell ticks. Each copy has one turn, and takes its Raft tick in it, so it still takes one every 50 ms. A copy that opens goes to the first turn that holds fewer than 32, and once every turn holds 32, to the one that holds the fewest, the lowest number at a tie. So a thread with 32 copies or fewer steps them all at once, and its heartbeats still go in one frame a peer; one with more sends more and smaller frames, at most one a peer each 5 ms. Only `Threads::Group` has turns, `shared` and `group` alike, where a thread of one group has it in the first: under `one`, and with one copy, every tick falls exactly where it fell.
+27. *A late tick.* Each turn that has passed since the last tick is taken, and a copy takes as many Raft ticks as its turn came round, at most an election timeout's worth, as before.
+
+Weighed: a tick of its own time for each copy, from its open (opens come in bursts, at a boot above all, so the ticks would still fall together); a lower cost a copy (some 3,200 instructions, spread over Raft and Node, no one place to cut; quiet groups are slice 2's answer to that, and will take most of these ticks away); a turn for every copy even with few (more frames for nothing).
+
+*Checks*, fixed before the code:
+
+- S9. With 100 led groups on one thread, no step of the shell's ticks gives a Raft tick to more than 32 copies, and in any 50 ms each copy takes exactly one. Red with every copy in one turn.
+- S10. After a gap of 120 ms each copy has taken its two or three, and the next ones follow on time; after one of a second, ten each.
+- S11. The lines of the world under `one` do not move, and under `group` neither. Under `shared` the world begins a new turn at each copy, so its seeds run with copies ticking apart.
