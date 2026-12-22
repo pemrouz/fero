@@ -98,6 +98,8 @@ pub mod journal;
 #[cfg(target_os = "linux")]
 pub mod kthread;
 #[cfg(target_os = "linux")]
+pub mod lapses;
+#[cfg(target_os = "linux")]
 pub mod lease;
 #[cfg(target_os = "linux")]
 pub mod line;

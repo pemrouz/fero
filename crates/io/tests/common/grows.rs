@@ -95,6 +95,21 @@
 //!   of writes to both groups, `orders` closed and opened again while
 //!   some are on their way; each write told `done` is there after the
 //!   last reopen: a write of its row guarded as new is told `conflict`.
+//!
+//! The lapse's rows (spec/SHELL.md 2.15, as built at HT5, picks 4 and 8),
+//! sessions lapsing in a second:
+//!
+//! - (9) `a_session_s_lapse_crosses_in_two_phases`: a lease lapses on
+//!   `#sessions`' group 0 thread; form 2 reaches every other thread but the
+//!   resource's other group's, the front's too, each one's form 3 is
+//!   counted in `io` and the sender gets one; form 7 with 1 follows, and
+//!   the session's next write to `orders` is told `lapsed`.
+//! - `a_thread_made_while_a_lapse_waits_holds_it` (HT3's review item 10
+//!   (b)): form 2 held inside the lapses' lock by the test's switch while
+//!   `carts` opens; each of its threads holds the lapse from its open on.
+//! - `a_sessions_close_between_the_phases_lets_every_thread_go`: form 2
+//!   held the same way while `#sessions` closes; every thread told of the
+//!   lapse is handed form 7 with 0.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -113,12 +128,12 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
-use wire::answer::{DONE, WRONG_CLUSTER};
+use wire::answer::{DONE, LAPSED, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
 use wire::link::{put_hello, Hello, Role};
-use wire::tape::{kind, Event};
+use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 use wire::Keys;
 
@@ -170,6 +185,12 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
     ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
     ("a_root_call_s_end_follows_the_front_s_order", a_root_call_s_end_follows_the_front_s_order),
+    ("a_session_s_lapse_crosses_in_two_phases", a_session_s_lapse_crosses_in_two_phases),
+    ("a_thread_made_while_a_lapse_waits_holds_it", a_thread_made_while_a_lapse_waits_holds_it),
+    (
+        "a_sessions_close_between_the_phases_lets_every_thread_go",
+        a_sessions_close_between_the_phases_lets_every_thread_go,
+    ),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -501,6 +522,11 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
                 Event::Called { call, .. } => (kind::CALL, u32::from(call), Vec::new()),
                 Event::LinkDown { link } => (kind::LINK_DOWN, link, Vec::new()),
                 Event::HandIn(b) => (kind::HAND_IN, 0, b.to_vec()),
+                Event::Hand(h) => {
+                    let mut b = Vec::new();
+                    wire::tape::put_hand(&mut b, &h);
+                    (kind::HAND, 0, b)
+                }
                 e => (e.kind(), 0, Vec::new()),
             });
         }
@@ -1399,5 +1425,205 @@ fn a_root_call_s_end_follows_the_front_s_order() -> Result<(), String> {
     check!(first == (true, false), "the end after the front's down is on (the front, the home thread): {first:?}");
     check!(second == (false, true), "the end before the front's down is on (the front, the home thread): {second:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+/// The session span of the lapse rows: a lease lapses in a second.
+const LAPSE_MS: u64 = 1_000;
+
+/// A session whose lease row is in group 0 of `#sessions`.
+fn lapse_session() -> u64 {
+    (0x5e55_0000u64..).find(|s| wire::slot::slot_of(format!("{s:016x}").as_bytes(), 4095) < 2048).unwrap()
+}
+
+/// An `ASK` message, ask `n`: a write of `rows` of resource `name`, number
+/// `number` of stream `stream`, unguarded.
+fn write_of(n: u64, name: &str, (stream, number): (u64, u64), rows: &[&str]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let mut h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
+    h.resource = resource_id("shop", name);
+    let at = begin_ask(&mut m, &h);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    let steps: Vec<Step<'_>> = rows.iter().map(|r| Step::Text(r)).collect();
+    put_ask_write(&mut m, Type::Update, &steps, &[], None, Some(&v), Guard::None);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// A server of one under `group`, sessions lapsing in [`LAPSE_MS`], with
+/// `#sessions` (threads 1 and 2) and `orders` (3 and 4) open, and
+/// `session`'s lease written by a client.
+fn with_a_lease(dir: &Scratch, halts: &Halts, session: u64) -> Result<(Server, Client, Room, u64), String> {
+    let hosts = ports(1);
+    let s = Server::start(Opts { session_ms: LAPSE_MS, ..opts(dir, &hosts, 0, halts) }).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "#sessions".into(), options: vec![8, 0] });
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut room = Room::new(1 << 20);
+    let mut c = Client::new(&hosts[0]);
+    let mut n = 0;
+    let key = format!("{session:016x}");
+    let code = told(&s, &mut c, &mut room, &mut n, |ask| write_of(ask, "#sessions", (session, 1), &[&key]))?;
+    check!(code == DONE, "the lease is told {code}");
+    Ok((s, c, room, n))
+}
+
+/// Writes of `session` to `[<group 0's partition>, r]` of `name`, one
+/// each 50 ms, until one is told `lapsed`, in 10 s: whether one was.
+fn lapsed_on(s: &Server, c: &mut Client, room: &mut Room, n: &mut u64, name: &str, session: u64) -> bool {
+    let p = part(0);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut number = 0;
+    while Instant::now() < end {
+        number += 1;
+        let Ok(code) = told(s, c, room, n, |ask| write_of(ask, name, (session, number), &[&p, "r"])) else {
+            return false;
+        };
+        if code == LAPSED {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// A call 4, which every thread answers once it has stepped what its line
+/// queue held before it: each hand-off given so far is on its tape.
+fn stepped(s: &Server) {
+    let _ = s.call(Call::Health(Room::new(1 << 16)));
+}
+
+/// Each thread's hand-offs on its tape, read.
+fn hands_of(events: &[(u64, Vec<Seen>)], thread: u64) -> Vec<Vec<u8>> {
+    events
+        .iter()
+        .filter(|(t, _)| *t == thread)
+        .flat_map(|(_, ev)| ev.iter().filter(|e| e.0 == kind::HAND).map(|e| e.2.clone()))
+        .collect()
+}
+
+/// A hand-off's form and, for forms 2, 3, 4 and 7, its sessions and form
+/// 7's word; form 4's waiting sessions, or with `true` its lapsed ones
+/// when none waits.
+fn form(body: &[u8]) -> (u8, Vec<u64>, bool) {
+    match wire::tape::read_hand(body, &mut Keys::new()).unwrap() {
+        Hand::Coming { sessions, .. } => (2, wire::tape::sessions(sessions).collect(), false),
+        Hand::Held { sessions, .. } => (3, wire::tape::sessions(sessions).collect(), false),
+        Hand::Lapses { waiting, lapsed } if waiting.len() <= 1 => (4, wire::tape::sessions(lapsed).collect(), true),
+        Hand::Lapses { waiting, .. } => (4, wire::tape::sessions(waiting).collect(), false),
+        Hand::Applied { sessions, applied, .. } => (7, wire::tape::sessions(sessions).collect(), applied),
+        _ => (body[0], Vec::new(), false),
+    }
+}
+
+/// Row 9: a session's lease lapses on `#sessions`' group 0 thread (1); its
+/// form 2 reaches every other thread but the resource's other group's
+/// (2), the front's too; each one's form 3 is counted in `io`, and the
+/// last hands the sender one form 3, which applies the lapse; form 7 with
+/// 1 follows, and the session's next write to `orders` is told `lapsed`.
+/// On HT4's code no form 3 came back, and the lapse never applied.
+fn a_session_s_lapse_crosses_in_two_phases() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let session = lapse_session();
+    let (s, mut c, mut room, mut n) = with_a_lease(&dir, &halts, session)?;
+    let lapsed = lapsed_on(&s, &mut c, &mut room, &mut n, "orders", session);
+    stepped(&s);
+    check!(s.stop(), "a clean stop");
+    check!(lapsed, "the session's write is never told lapsed");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let events = threads_events(dir.path())?;
+    let forms = |t: u64| -> Vec<(u8, Vec<u64>, bool)> {
+        hands_of(&events, t).iter().map(|b| form(b)).filter(|f| matches!(f.0, 2 | 3 | 7)).collect()
+    };
+    let one = vec![session];
+    check!(forms(1) == [(3, one.clone(), false)], "the sender's forms: {:?}", forms(1));
+    check!(forms(2).is_empty(), "the other group's thread was handed {:?}", forms(2));
+    for t in [0, 3, 4] {
+        let f = forms(t);
+        check!(f == [(2, one.clone(), false), (7, one.clone(), true)], "thread {t}'s forms: {f:?}");
+    }
+    Ok(())
+}
+
+/// HT3's review item 10 (b): form 2 is held by the test's switch inside
+/// the lapses' lock, after the lapse's sender read nothing yet; `carts`
+/// is opened meanwhile, and its call 8 waits for the switch, which is let
+/// go once the open waits for the lock. Its two threads hold the lapse
+/// from their open on: each one's form 4 names the session waiting, and
+/// form 7 with 1 follows, or, if the lapse applied before the open took
+/// the lock, names it lapsed. Red with form 2's send set read before the
+/// switch and the lapse kept after it: form 4 names it neither way.
+fn a_thread_made_while_a_lapse_waits_holds_it() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let session = lapse_session();
+    s_hold(&dir, &halts, session, |s, c, room, n| {
+        let _ = s.call(Call::Open { name: "carts".into(), options: vec![8, 0] });
+        check!(lapsed_on(s, c, room, n, "carts", session), "the session's write to carts is never told lapsed");
+        Ok(())
+    })?;
+    let events = threads_events(dir.path())?;
+    let one = vec![session];
+    for t in [5, 6] {
+        let f: Vec<(u8, Vec<u64>, bool)> =
+            hands_of(&events, t).iter().map(|b| form(b)).filter(|f| matches!(f.0, 2 | 4 | 7)).collect();
+        let lapsed = f == [(4, one.clone(), true)];
+        let waits = f.first().is_some_and(|x| (x.0 == 2 || x == &(4, one.clone(), false)) && x.1 == one);
+        check!(lapsed || waits && f.last() == Some(&(7, one.clone(), true)), "thread {t}'s forms: {f:?}");
+    }
+    Ok(())
+}
+
+/// Form 2 held by the test's switch as in the row above, and `#sessions`
+/// closed meanwhile: its call 8 waits for the sender's thread, and the
+/// lapse is never applied in this life, so every thread told of it is
+/// handed form 7 with 0 behind its form 2.
+fn a_sessions_close_between_the_phases_lets_every_thread_go() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let session = lapse_session();
+    s_hold(&dir, &halts, session, |s, _, _, _| {
+        let _ = s.call(Call::Close { resource: 1 });
+        Ok(())
+    })?;
+    let events = threads_events(dir.path())?;
+    let one = vec![session];
+    for t in [0, 3, 4] {
+        let f: Vec<(u8, Vec<u64>, bool)> =
+            hands_of(&events, t).iter().map(|b| form(b)).filter(|f| matches!(f.0, 2 | 7)).collect();
+        check!(f == [(2, one.clone(), false), (7, one.clone(), false)], "thread {t}'s forms: {f:?}");
+    }
+    Ok(())
+}
+
+/// With `session`'s lease written, the lapses' switch on until its form 2
+/// waits at it; then `during` on the main thread while a thread lets the
+/// switch go once an open waits for the lapses' lock, or 300 ms on; then
+/// a clean stop.
+fn s_hold(
+    dir: &Scratch,
+    halts: &Halts,
+    session: u64,
+    during: impl FnOnce(&Server, &mut Client, &mut Room, &mut u64) -> Result<(), String>,
+) -> Result<(), String> {
+    let (s, mut c, mut room, mut n) = with_a_lease(dir, halts, session)?;
+    s.lapses().hold(true);
+    let held = turn_all(&[&s], &mut room, 10_000, || s.lapses().holding());
+    let go = Arc::clone(s.lapses());
+    let goes = thread::spawn(move || {
+        let end = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < end && !go.open_waits() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        go.hold(false);
+    });
+    let done = if held { during(&s, &mut c, &mut room, &mut n) } else { Ok(()) };
+    goes.join().unwrap();
+    stepped(&s);
+    check!(s.stop(), "a clean stop");
+    check!(held, "no form 2 waited at the switch");
+    done?;
+    check!(halted(halts).is_empty(), "halted: {:?}", halted(halts));
     Ok(())
 }

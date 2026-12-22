@@ -281,6 +281,9 @@ pub struct Grouped {
     /// The front's word to the hub of the line's records it stepped and of
     /// each link down, in its order; none on another thread.
     pub downs: Option<crate::hub::Downs>,
+    /// The lapses, which forms 2, 3 and 7 go through (spec/SHELL.md 2.15,
+    /// as built at HT5, pick 4).
+    pub lapses: Arc<crate::lapses::Lapses>,
 }
 
 impl std::fmt::Debug for Grouped {
@@ -1266,21 +1269,31 @@ impl Run {
                     let _ = lane.give(Lined::Hand(bytes));
                 }
             }
+            // Forms 2 and 7, through the lapses, which hold every thread's
+            // line queue (spec/SHELL.md 2.15, as built at HT5, pick 4).
             HandTo::Others { resource, group } => {
-                let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
-                for (&t, lane) in &self.peers {
-                    if t != me && Some(t) != other {
-                        let _ = lane.give(Lined::Hand(bytes.clone()));
+                let two = self.routes.get(&resource).copied().unwrap_or([me; 2]);
+                debug_assert_eq!(two.get(usize::from(group.min(1))), Some(&me));
+                let Some(g) = self.k.group.as_ref() else { return false };
+                match wire::tape::read_hand(&bytes, &mut wire::Keys::new()) {
+                    Ok(Hand::Coming { resource, sessions }) => g.lapses.coming(me, two, resource, sessions, &bytes),
+                    Ok(Hand::Applied { resource, sessions, applied: true }) => {
+                        g.lapses.applied(me, two, resource, sessions, &bytes);
+                    }
+                    _ => {}
+                }
+            }
+            HandTo::Io => match wire::tape::read_hand(&bytes, &mut wire::Keys::new()) {
+                Ok(Hand::Dropped { link, sub }) => return self.k.links.try_send(Out::Dropped { link, sub }).is_err(),
+                // A thread holds a lapse's sessions (form 3): counted in
+                // the lapses, whose last hands the sender form 3.
+                Ok(Hand::Held { resource, sessions }) => {
+                    if let Some(g) = self.k.group.as_ref() {
+                        g.lapses.held(me, resource, sessions, &bytes);
                     }
                 }
-            }
-            HandTo::Io => {
-                let mut keys = wire::Keys::new();
-                // Form 3 waits for the lapse in `io`, HT5's.
-                if let Ok(Hand::Dropped { link, sub }) = wire::tape::read_hand(&bytes, &mut keys) {
-                    return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
-                }
-            }
+                _ => {}
+            },
         }
         false
     }

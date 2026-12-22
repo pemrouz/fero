@@ -47,6 +47,7 @@ use crate::journal::Journal;
 use crate::kthread::{
     self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
 };
+use crate::lapses::Lapses;
 use crate::links::{Ctl, Links, ToLinks, Ups};
 use crate::meter::Meter;
 use crate::names::Cluster;
@@ -60,9 +61,8 @@ use crate::wake::Hook;
 /// Call 2's number (SHAPES 10.1), a take.
 const TAKE: u8 = 2;
 
-/// The name of the resource whose groups hand forms 2 and 7 to every
-/// other thread, as the kernel names it (`kernel::sessions`).
-const SESSIONS: &str = "#sessions";
+/// Call 8's number, an open or a close.
+const OPEN: u8 = 8;
 
 /// The threads a new kernel thread is told to, from the server.
 #[derive(Clone, Copy, Debug)]
@@ -194,6 +194,8 @@ pub struct Template {
     pub hook: Arc<Hook>,
     /// The process's halt state.
     pub halting: Arc<Halting>,
+    /// The life's lapses (as built at HT5, pick 4).
+    pub lapses: Arc<Lapses>,
     /// The front's stats.
     pub front: Arc<Stats>,
     /// Each thread's stats, for the front's lease touch.
@@ -286,6 +288,7 @@ impl Template {
                 peers,
                 ticked: None,
                 downs: None,
+                lapses: Arc::clone(&self.lapses),
             }),
         };
         let cluster = self.cluster.clone();
@@ -335,8 +338,6 @@ pub struct Hub {
     threads: Vec<Kt>,
     /// Each group's thread, by the resource's name and the group.
     keys: BTreeMap<(String, u16), u64>,
-    /// The threads of `#sessions`' groups.
-    sessions: Vec<u64>,
     answers: Receiver<Answer>,
     template: Template,
     project: String,
@@ -418,11 +419,11 @@ impl Hub {
     /// ([`downs`]).
     #[must_use]
     pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
+        template.lapses.join(FRONT, front.lane.clone());
         Hub {
             line: Line::new(project),
             threads: vec![front],
             keys: BTreeMap::new(),
-            sessions: Vec::new(),
             answers,
             template,
             project: project.to_string(),
@@ -506,6 +507,9 @@ impl Hub {
                 self.born.entry(k).or_insert(at);
             }
             self.template.hook.took();
+        } else if call == OPEN {
+            let router = &self.line.router;
+            self.template.lapses.closed(|r| router.threads(r).is_some());
         }
         n
     }
@@ -579,28 +583,22 @@ impl Hub {
     }
 
     /// Group `g` of resource `name`'s thread, made: its number. It and the
-    /// threads its hand-offs may go to are told each other's line queues:
-    /// the other group's thread of its resource, and every thread of
-    /// `#sessions`, whose forms 2 and 7 go to every other thread; a thread
-    /// of `#sessions` is told every one (spec/SHELL.md 2.15, "HT4's second
-    /// fix round: the picks", item 2). The front is told none: it holds no
-    /// group and hands nothing.
+    /// other group's thread of its resource are told each other's line
+    /// queues: a hand-off to a group goes to that thread alone
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2),
+    /// and forms 2 and 7 go through the lapses, which the open's
+    /// [`Door::lapses`] tells of it (as built at HT5, pick 4).
     fn made(&mut self, env: Env<'_>, name: &str, id: [u8; 16], g: u16) -> u64 {
         let k = self.threads.len() as u64;
-        let sessions = name == SESSIONS;
         let partner = self.keys.get(&(name.to_string(), 1 - g)).copied();
-        let told: Vec<u64> = (1..k).filter(|&t| sessions || Some(t) == partner || self.sessions.contains(&t)).collect();
-        let peers: Vec<(u64, Lane<Lined>)> = told.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
+        let peers: Vec<(u64, Lane<Lined>)> = partner.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
         let kt = self.template.make(env, k, id, g, peers, &self.given).expect("io: the kernel thread has stopped");
-        for &t in &told {
+        if let Some(t) = partner {
             self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
         self.rooms.push(Room::new(0));
         self.keys.insert((name.to_string(), g), k);
-        if sessions {
-            self.sessions.push(k);
-        }
         k
     }
 
@@ -766,9 +764,14 @@ impl Door for At<'_, '_> {
         ts
     }
 
-    /// Form 4's lists: none until the lapses are kept in `io`.
+    /// Form 4's lists, the threads made told of lapses from now on, and
+    /// the open's two told of each lapse that waits, in one hold of the
+    /// lapses' lock (as built at HT5, pick 4).
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
-        (Vec::new(), Vec::new())
+        let hub = &*self.hub;
+        let two = hub.opening.as_ref().map_or([FRONT; 2], |o| o.3);
+        let made: Vec<(u64, Lane<Lined>)> = hub.made.iter().map(|&t| (t, hub.threads[ix(t)].lane.clone())).collect();
+        hub.template.lapses.opened(&made, two)
     }
 
     fn durable(&mut self) -> u64 {
@@ -780,6 +783,9 @@ impl Door for At<'_, '_> {
     fn routed(&mut self, router: &Router) {
         let hub = &mut *self.hub;
         if let Some((number, id, name, threads)) = hub.opening.take() {
+            // The open's forms are stepped: what the lapses kept for its
+            // two threads meanwhile follows them.
+            hub.template.lapses.forms_given();
             let told = self.env.links.tell(|| Ctl::Open { number, id, name: name.clone(), threads });
             assert!(told.is_some(), "io: the kernel thread has stopped");
             hub.listed.insert(number);

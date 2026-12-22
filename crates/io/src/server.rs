@@ -41,6 +41,7 @@ use crate::disk::Disk;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
+use crate::lapses::Lapses;
 use crate::lease::{self, Error as LeaseError, OnLost};
 use crate::links::{self, Links, Ups};
 use crate::meter::Meter;
@@ -219,6 +220,9 @@ pub struct Server {
     seen: AtomicU64,
     /// Each step's length by its input, with the hop's split on.
     steps: Option<Arc<StepTimes>>,
+    /// Under `group`, the life's lapses (spec/SHELL.md 2.15, as built at
+    /// HT5, pick 4).
+    lapses: Arc<Lapses>,
 }
 
 /// Why a server did not start: always a named refusal. A start that fails
@@ -368,6 +372,7 @@ impl Server {
         // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 6
         // (c)).
         let (front_downs, hub_downs) = crate::hub::downs();
+        let lapses = Arc::new(Lapses::default());
         let (wake, halt, group, hook, halter, ticks) = if grouped {
             let hook = Arc::new(Hook::new(o.wake, Arc::clone(&stats)));
             let halter = Arc::new(Halter::new(o.halt, Arc::clone(&halting), o.tape.wait_ns));
@@ -384,6 +389,7 @@ impl Server {
                 peers: Vec::new(),
                 ticked,
                 downs: Some(front_downs),
+                lapses: Arc::clone(&lapses),
             };
             (None, halter.halt_for(), Some(g), Some(hook), Some(halter), Some(ticks))
         } else {
@@ -444,6 +450,7 @@ impl Server {
                     early: o.early,
                     chain: first_chain - 1,
                     answers: atx,
+                    lapses: Arc::clone(&lapses),
                 };
                 let front = Kt {
                     lane: Lane::new(ltx.clone(), bell.clone()),
@@ -479,6 +486,7 @@ impl Server {
             first_chain,
             seen: AtomicU64::new(0),
             steps,
+            lapses,
         })
     }
 
@@ -780,6 +788,12 @@ impl Server {
     #[must_use]
     pub fn stats(&self) -> &Arc<Stats> {
         &self.stats
+    }
+
+    /// The life's lapses under `group`, for a test's switch.
+    #[must_use]
+    pub fn lapses(&self) -> &Arc<Lapses> {
+        &self.lapses
     }
 
     /// The links, for their counts.
