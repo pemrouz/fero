@@ -33,7 +33,9 @@
 //!   kept for ends that wait, which is used again;
 //! - B7 (spec/SURFACE.md 5.8): a hand-in taken whole (`writer-judging.6`),
 //!   all or none, never split, and that id switched off in a copy of this
-//!   binary turning it red.
+//!   binary turning it red; each of its changes answered `unknown` at a
+//!   drop, a loss and when it is late, but only the refused change of one
+//!   put back (since the batches' review).
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -1477,6 +1479,61 @@ fn b7_a_whole_hand_in_is_taken_whole_or_not_at_all() {
     assert_eq!(t.fx.full, None);
     let index = t.seal_append();
     assert_eq!(t.commit(index), [done(c, 7), done(c, 8), ended(c, 0)], "whole in the next batch, then the end");
+}
+
+/// B7, the review of A2's batches: a whole hand-in whose changes are not
+/// committed has EACH change answered `unknown`, each named by its number
+/// in the run, not only the first, on a drop of the batch that holds them
+/// (`writer-judging.11`), on a loss, and when it is late
+/// (`stream-numbers.13`). The run that handed it in must wait for every
+/// one of those answers (server/run.ts).
+#[test]
+fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
+    let unknown = |call: Call| (call.0, call.1, 0, UNKNOWN, None, None);
+    let ws = [set(1, "a", 1), set(2, "b", 2).add(), set(3, "c", 3)];
+    // A drop of the batch that holds it: each change, then the call, whose
+    // newest record went.
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    assert!(!t.seal().is_empty());
+    let said = t.drop_batch(2);
+    assert_eq!(said, [(unknown(c), None), (unknown(c), None), (unknown(c), None), (ended(c, UNKNOWN), None)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "a drop: each change by its number");
+    // A loss: each change, then the call.
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    assert_eq!(t.lose(), [unknown(c), unknown(c), unknown(c), ended(c, UNKNOWN)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "a loss: each change by its number");
+    // Late: on a copy that leads in no term, and for a call that does not
+    // run, each change at once.
+    assert_eq!(t.whole(c, End::Goes, &ws), [unknown(c); 3]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "late, in no term: each change by its number");
+    let mut t = T::new(2);
+    let stray = (8, 44);
+    assert_eq!(t.whole(stray, End::Goes, &ws), [unknown(stray); 3]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "late, no such call: each change by its number");
+    assert!(t.seal().is_empty(), "nothing is logged");
+    // Refused, and so put back, while a batch waits: only the refused
+    // change is answered, its refusal resting on that batch, so a drop of
+    // it answers that change alone `unknown`, and no other change of the
+    // hand-in, first or not.
+    for (refused_at, ws) in [
+        (2, [set(1, "a", 1), set(2, "b", 1).field("f"), set(3, "c", 3)]),
+        (1, [set(1, "b", 1).field("f"), set(2, "a", 1), set(3, "c", 3)]),
+    ] {
+        let mut t = T::new(2);
+        let c = t.running("y");
+        let (plain, said) = t.plain("m");
+        assert!(said.is_empty());
+        assert!(!t.seal().is_empty(), "a batch waits");
+        assert!(t.whole(c, End::Goes, &ws).is_empty(), "the refusal waits for the log end it was judged on");
+        assert_eq!(t.waiting(), [((1, plain, 0, 0, Some(2), None), 0), (refused(c, ABSENT_ROW), refused_at)]);
+        let said = t.drop_batch(2);
+        assert_eq!(said, [((1, plain, 0, MOVED, None, None), Some(2)), (unknown(c), None)]);
+        assert_eq!(t.hands(), [(1, refused_at)], "the refused change alone");
+    }
 }
 
 /// B7 (gate 10): in a copy of this binary with `id` off, each test of

@@ -51,7 +51,9 @@
 //! in the own stream, in order, each reading the log end with those
 //! before it. Taken, each is answered on its own at the commit. Refused,
 //! everything the changes before it did is put back and only the refused
-//! change is answered, by its refusal; the run ends the others. Its
+//! change is answered, by its refusal; the run ends the others. A drop, a
+//! loss or a late hand-in answers each change taken `unknown`, as for any
+//! handed-in write, but only the refused change of one put back. Its
 //! changes share a partition, or its first change is answered
 //! `cross-partition`; one that could never fit an empty batch has its
 //! first change answered `too-large`; one that does not fit what is left

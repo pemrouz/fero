@@ -99,7 +99,8 @@ type Made =
 /**
  * A handler's batch of its own group's rows (spec/SURFACE.md 5.8 pick 11): its changes go down in
  * one hand-in of their own, taken whole. Its handle ends once each change is answered done, or at
- * the first refused, which names its item; the kernel answers no other change of it then (pick 8).
+ * the first answer that is not done: a refusal names its item, and the kernel answers no other
+ * change of it then (pick 8); `unknown` names none, and the kernel may answer each change so.
  */
 interface Whole { readonly handle: Handle<Ack[]>, readonly items: Made[], readonly acks: Ack[], left: number }
 
@@ -142,6 +143,11 @@ export class Run {
   #waiting: Made[] = []
   /** Writes handed in and not yet answered, by their number. */
   readonly #sent = new Map<number, Made>()
+  /**
+   * The other changes of a batch ended `unknown` in this step: an answer to one of them is taken
+   * and ends nothing, until the step's end (`#wholeAnswered`).
+   */
+  readonly #absorb = new Set<number>()
   #end: End | null = null
   /** Whether its last entry has gone, or a loss or a close ended it: nothing more goes down. */
   #over = false
@@ -324,6 +330,8 @@ export class Run {
    * with no write waiting, one of outcome 0 while it runs with some, and at its end one or two.
    */
   entries(): Uint8Array[] {
+    // The step's turn has ended, and with it every answer a batch ended `unknown` could still get.
+    this.#absorb.clear()
     if (this.#over) return []
     const end = this.#end
     this.#asks = this.#asks.filter((h) => !h.settled)
@@ -414,6 +422,7 @@ export class Run {
 
   /** A kind 9 item for write `number`: its handle ends. False when the run holds no such write. */
   answered(number: number, said: Answer): boolean {
+    if (this.#absorb.delete(number)) return true
     const m = this.#sent.get(number)
     if (m === undefined) return false
     this.#sent.delete(number)
@@ -437,8 +446,17 @@ export class Run {
 
   /**
    * A kind 9 item for one change of a batch taken whole (pick 8): done, its Ack waits for the
-   * others'; refused, the batch's handle ends with it, naming its item, and the run waits for no
+   * others'. Refused, the batch's handle ends with it, naming its item, and the run waits for no
    * other change of it, since the kernel answers only the refused one.
+   *
+   * `unknown` ends the handle with no key: the batch's fate is not known, and no one item is to
+   * blame. The kernel answers EACH change of a batch it took `unknown` when it drops it, loses its
+   * group, or finds the hand-in late (`writer-judging.11`, `stream-numbers.13`), but only the
+   * refused change of one it put back whose refusal waited on a batch that went so, the first
+   * change or another (`crates/kernel/tests/hand.rs`, B7). Each of those answers comes from one
+   * step of the kernel, so in one gather and one turn (spec/SHELL.md 2.15, "a turn gathers at
+   * most once"): the run takes the other changes' answers until the step's end, and owes none
+   * after it.
    */
   #wholeAnswered(m: Made & { whole: Whole }, said: Answer): void {
     const w = m.whole
@@ -448,9 +466,12 @@ export class Run {
       if (--w.left === 0) w.handle.end(true, w.acks)
       return
     }
-    for (const x of w.items) this.#sent.delete(x.number)
+    const unknown = said.code === UNKNOWN
+    for (const x of w.items) {
+      if (this.#sent.delete(x.number) && unknown) this.#absorb.add(x.number)
+    }
     w.handle.end(false, fromWire(said.code, {
-      outcome: said.code === UNKNOWN ? 'unknown' : 'refused', resource: this.place.name, key: m.key,
+      outcome: unknown ? 'unknown' : 'refused', resource: this.place.name, ...(unknown ? {} : { key: m.key }),
       ...(said.current === null ? {} : { current: versionText(said.current.epoch, said.current.seq) }),
       ...(said.reason === null ? {} : { reason: said.reason }),
     }))
@@ -483,10 +504,14 @@ export class Run {
       else m.whole.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, detail }))
     }
     this.#sent.clear()
+    this.#absorb.clear()
   }
 
-  /** Whether nothing more is owed: its last entry gone, or lost, and every write handed in answered. */
-  get done(): boolean { return this.#over && this.#sent.size === 0 }
+  /**
+   * Whether nothing more is owed: its last entry gone, or lost, every write handed in answered,
+   * and no answer a batch ended `unknown` could still get in this step.
+   */
+  get done(): boolean { return this.#over && this.#sent.size === 0 && this.#absorb.size === 0 }
 
   /** Whether the run's last entry has gone, or a loss ended it. */
   get over(): boolean { return this.#over }
