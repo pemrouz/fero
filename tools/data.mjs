@@ -6,7 +6,10 @@
 // The build is checked by `data`'s build id (BUILD_ID, `data-contract.1`), since dist/ is not
 // tracked and so a dist/ built at another commit would pass every other check: the checkout's
 // sources must give the id its contract/build.ts holds (data's own `contract/build-id.mjs
-// --check`), and the built dist/contract/build.js must hold that same id.
+// --check`), the built dist/contract/build.js must hold that same id, and `data` imported
+// through the link, in a fresh Node process, must load and export that id (so a module missing
+// from dist/, or an entry that does not load, fails). A hand edit inside dist/ that still loads
+// is not caught: that needs `data`'s build to write a list of its files' hashes (STATUS).
 //
 // The checkout is DATA_DIR, or `data` next to this repo. It must be a clean git checkout of
 // pemrouz/data at PIN, below. The tool runs data's own build (`node build.mjs`, which writes the
@@ -84,4 +87,12 @@ if (want === null) fail('the checkout\'s contract/build.ts holds no build id')
 const built = idIn(path.join('dist', 'contract', 'build.js'))
 if (built === null) fail('the build in dist/ holds no build id, so it was made at another commit: run node tools/data.mjs')
 if (built !== want) fail(`the build in dist/ is ${built.slice(0, 19)}, not the checkout's ${want.slice(0, 19)}: run node tools/data.mjs`)
+// `data` as fero's code imports it: through the link, from this repo's root, in a fresh process.
+let loaded = ''
+try {
+  loaded = execFileSync(process.execPath, ['--input-type=module', '-e', "const m = await import('data'); process.stdout.write(String(m.BUILD_ID))"], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+} catch (e) {
+  fail(`import('data') through the link fails: ${String(e.stderr ?? e.message).split('\n').filter((l) => /Error|error/.test(l)).slice(0, 1)[0] ?? 'see node'}`)
+}
+if (loaded !== want) fail(`import('data') through the link gives the build id ${loaded.slice(0, 19)}, not the checkout's ${want.slice(0, 19)}: run node tools/data.mjs`)
 console.log(`ok data: ${PIN.slice(0, 12)} linked at node_modules/data`)
