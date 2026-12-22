@@ -5,7 +5,7 @@ The test world runs fero's servers and clients together in one process, under ch
 Each run prints one line a seed, like this:
 
 ```
-base 1 66860 2fb2e2e2cc2b7276 heal 1969 crashes 7 cuts 7 lost 45 gains 31
+base 1 160756 5ebd0cc06a272b9f heal 1896 crashes 10 cuts 9 lost 799 gains 27
 ```
 
 That is the configuration (`base`), the seed (1), the world's events, the hash of the seed's whole trace, and what the chaos drew: calm ticks the heal took, server crashes, link cuts, link messages dropped, and leader changes. [sweep/](sweep) keeps such lines for seeds 1 to 1,000 of each of 13 configurations.
@@ -20,51 +20,54 @@ node world/dash.ts world/sweep --html target/world/dash.html
 
 Then open `target/world/dash.html` in a browser (`target/` is never committed). It needs only Node 22.18 or later, and the page needs nothing but itself: no network.
 
-For each configuration it shows the seeds run, green and red; what the configuration does; its chaos in words; the lowest, middle and highest of each count; and each red seed with two commands: one keeps its trace, the other replays every input its servers took. The box near the top takes a configuration and a seed number and shows that seed: its line, each count in words, its chaos, and its two commands. Without `--html` the same comes as text.
+For each configuration it shows the seeds run, green and red; what the configuration does; its chaos in words; the lowest, middle and highest of each count; and each red seed with two commands: one keeps its trace, the other opens it in the viewer. The box near the top takes a configuration and a seed number and shows that seed: its line, each count in words, its chaos, and its two commands. Without `--html` the same comes as text.
 
 ## Step 2: one seed, up close
 
 To see what the servers and clients did in one seed, keep its trace, then open it in the viewer. From the repo's root:
 
 ```
-node world/run.ts --threads one --config base --seeds 1..1 --keep target/world/keep
+node world/run.ts --config base --seeds 1..1 --keep target/world/keep
 node world/view.ts target/world/keep/base-1
 ```
 
-The viewer and the debugger of step 3 read a trace of one kernel thread a server, so the command names `--threads one`; they refuse the other kind by name until slice 1b's step HT6 teaches them its tapes.
-
-The first runs the seed again and writes its trace to `target/world/keep/base-1`: each server's tapes (every input its kernel took, in order), its journal, and the clients' history. It prints the seed's line, which is the same as in `world/sweep/one/base.txt`. It needs:
+The first runs the seed again and writes its trace to `target/world/keep/base-1`: each server's tapes (every input its kernel took, in order), its journal, and the clients' history. It prints the seed's line, which is the same as in `world/sweep/base.txt`. It needs:
 
 - the Rust toolchain, to build the world as a WASM module the first time (the version in `rust-toolchain.toml`, with its `wasm32-unknown-unknown` target);
 - Go, for the Porcupine check at each seed's end (built once into `target/porcupine/`);
 - `data` linked: a clean checkout of `data` next to this repo (or named by `DATA_DIR`) at the commit `tools/data.mjs` pins, then `node tools/data.mjs`, which ends `ok data`.
 
-The second follows one write through the trace, hop by hop: the client's call, its ask arriving at a server, the batch that sealed it, the leader's disk, each copy committing and folding it, the answer, then the other client's update and the deriver's write where there are any. Each line gives the world time, the time since the call, who did it, what happened, and the write's place (`slot:sequence`). With no `--write` it follows the first write that was told `done`; `--write <client>:<n>` picks another, and `--html <file>` writes the same as a page.
+The second follows one write through the trace, hop by hop: the client's call, its ask arriving at a server, the batch that sealed it, the leader's disk, each copy committing and folding it, the answer, then the other client's update and the deriver's write where there are any. Each line gives the world time, the time since the call, who did it (a server's lines name its life and its kernel thread), what happened, and the write's place (`slot:sequence`). With no `--write` it follows the first write that was told `done`; `--write <client>:<n>` picks another, and `--html <file>` writes the same as a page.
 
 For `base` seed 1 it prints:
 
 ```
 view target/world/keep/base-1: config base seed 1
-the write: client 3's write 2, write totals/p5 = 738, attempt 5bdd9937dd60b2ba slot 1006 number 1
-    15 ms    +0 ms  client 3          the call (its invoke line)  -
-    15 ms    +0 ms  server 0 life 1   the ask arrives on link 2 (a client's): ask 5, copy 0, input 105  -
-    15 ms    +0 ms  server 0 life 1   judged and sealed in a batch of group 0, committed at index 2  1006:1
-    15 ms    +0 ms  server 0 life 1   on the leader's disk: appended at index 2  1006:1
-    22 ms    +7 ms  server 0 life 1   committed: a commit fact at index 2  1006:1
-    22 ms    +7 ms  server 0 life 1   folded: applied at index 2 (and 2 more times in later lives)  1006:1
-    23 ms    +8 ms  server 2 life 1   committed: a commit fact at index 2  1006:1
-    23 ms    +8 ms  server 2 life 1   folded: applied at index 2 (and 2 more times in later lives)  1006:1
-    24 ms    +9 ms  server 1 life 1   committed: a commit fact at index 3  1006:1
-    24 ms    +9 ms  server 1 life 1   folded: applied at index 2 (and 3 more times in later lives)  1006:1
-    22 ms    +7 ms  server 0 life 1   the answer: an ANSWER on link 2 to ask 5, code 0  1006:1
-    24 ms    +9 ms  client 3          told ok (its history line)  1006:1
-     - ms     - ms  -                 the second client: no client but the writer has a SUB of the resource on the slot  -
-     - ms     - ms  -                 no deriver: base runs none  -
+the write: client 4's write 2, write orders/p0 = 14, attempt 1c2791e946dddb22 slot 3181 number 1
+    19 ms    +0 ms  client 4                  the call (its invoke line)  -
+    21 ms    +2 ms  server 0 life 1 thread 2  the ask arrives on link 3 (a client's): ask 3, copy 0, input 66  -
+    23 ms    +4 ms  server 2 life 1 thread 2  the ask forwarded on link 1 (a member's): ask 2199023255553, copy 0, input 80  -
+    23 ms    +4 ms  server 2 life 1 thread 2  judged and sealed in a batch of group 1, committed at index 2  3181:1
+    23 ms    +4 ms  server 2 life 1 thread 2  on the leader's disk: appended at index 2  3181:1
+    30 ms   +11 ms  server 2 life 1 thread 2  committed: a commit fact at index 2  3181:1
+    30 ms   +11 ms  server 2 life 1 thread 2  folded: applied at index 2 (and 1 more times in later lives)  3181:1
+    32 ms   +13 ms  server 0 life 1 thread 2  committed: a commit fact at index 2  3181:1
+    32 ms   +13 ms  server 0 life 1 thread 2  folded: applied at index 2 (and 5 more times in later lives)  3181:1
+    33 ms   +14 ms  server 1 life 1 thread 2  committed: a commit fact at index 2  3181:1
+    33 ms   +14 ms  server 1 life 1 thread 2  folded: applied at index 2 (and 4 more times in later lives)  3181:1
+    30 ms   +11 ms  server 2 life 1 thread 2  the leader answers the forward on link 1: code 0  3181:1
+    32 ms   +13 ms  server 0 life 1 thread 2  the answer: an ANSWER on link 3 to ask 3, code 0  3181:1
+    36 ms   +17 ms  client 4                  told ok (its history line)  3181:1
+    32 ms   +13 ms  server 0 life 1 thread 2  a DELTA to client 3 on link 2, sub 1  3181:1
+    35 ms   +16 ms  client 3                  its callback (a commit line)  3181:1
+     - ms     - ms  -                         no deriver: base runs none  -
 ```
 
-So client 3 wrote 738 to row `p5` of `totals`. Server 0 led that row's group: it took the ask, sealed it and wrote it to its disk at once. The three copies committed and applied it 7 to 9 ms later, and client 3 was told `ok` at 24 ms, at place `1006:1`. Each server applied it again in its later lives, after its crashes. No other client follows that row, and `base` runs no deriver, so the last two hops are empty.
+So client 4 wrote 14 to row `p0` of `orders`. Each server runs seven kernel threads here, one for each of the two groups of its three resources and the front, and `thread 2` holds that row's group. Client 4's link was to server 0, which does not lead the group, so it sent the ask on to the leader, server 2. Server 2 sealed the write at 23 ms and wrote it to its disk. The three copies committed and applied it 11 to 14 ms after the call. The leader's answer went back to server 0, and client 4 was told `ok` at 36 ms, at place `3181:1`. Each server applied it again in its later lives, after its crashes. Client 3 also follows that row, so its update shows at the end. `base` runs no deriver, so the last hop is empty.
 
-A red seed on the dashboard comes with its own two commands filled in: the first keeps its trace the same way, and `node world/replay.ts` on that trace gives each server's kernel its inputs again and names the first that differs. A run that is red writes its trace by itself, too.
+The hops are listed by cause, not by clock. On a trace made with `--threads one` the lines name no thread, since every group is on the one there.
+
+A red seed on the dashboard comes with its own two commands filled in: the first keeps its trace the same way, and the second opens it in the viewer. `node world/replay.ts` on that trace gives each server's kernel its inputs again and names the first that differs. A run that is red writes its trace by itself, too.
 
 ## Step 3: the debugger
 
