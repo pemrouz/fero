@@ -525,7 +525,8 @@ impl Group {
     /// path: the cap reckoned again with the end's bytes ([`TTL_MORE`]),
     /// then judged as [`Group::judge`] judges, with its ttl. Gives whether
     /// the step stops here, as the door's cap stops it ([`Fit::Full`]). A
-    /// hand-in's writes were reckoned together (`hand.rs`).
+    /// hand-in's writes were reckoned together (`hand.rs`), so for one only
+    /// a write that could never fit is told here, as the door tells it.
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn ttl_write(
@@ -539,15 +540,16 @@ impl Group {
         fx: &mut Effects,
     ) -> bool {
         let mut never = never;
-        if !own && !never {
+        if !never {
             match self.fit(write_most(w) + TTL_MORE) {
+                Fit::Never => never = true,
+                _ if own => {}
                 Fit::Full => return true,
                 Fit::Wait => {
                     fx.answers.push(answer(ask, RETRY, None, None, false));
                     judged(fx, Verdict::Retry, None, 0);
                     return false;
                 }
-                Fit::Never => never = true,
                 Fit::Fits => {}
             }
         }

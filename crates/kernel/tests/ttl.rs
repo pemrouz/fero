@@ -33,7 +33,7 @@ use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, R
 use wire::ask::{put_ask_more_write, put_ask_touch, AskParts, Guard, Item, Write};
 use wire::change::{put_steps, Step, Type};
 use wire::edit::{set_at, Edit};
-use wire::hand::{put_hand_in, put_number, Head, Outcome};
+use wire::hand::{put_hand_in, put_number, put_whole_hand_in, Head, Outcome};
 use wire::op::Op;
 use wire::record::{Body, Reason, HEAD_MOST};
 use wire::value::{put_value, Value};
@@ -699,6 +699,112 @@ fn l7_many_ends_go_over_several_seals_by_the_cap() {
     let ends: Vec<u64> = gone.iter().map(|k| order[k]).collect();
     assert!(ends.windows(2).all(|w| w[0] <= w[1]), "in order of their ends");
     assert!(t.rows(0).is_empty() && t.rows(1).is_empty());
+}
+
+/// A call on `["p", "h"]` taken, the first of its writer's (stream 4 +
+/// `number`, so it waits on no other call that runs): its take record
+/// goes into the open batch.
+fn call(t: &mut T, number: u64) {
+    let rows = key("h");
+    let steps = Reader::new(&rows).steps().unwrap();
+    let reply = Reply { link: 9, tag: 4, ask: 70 + number, session: 9 };
+    let call = CallAsk { reply, stream: 4 + number, number: 1, floor: 0, copy: 0, before: 0, rows: steps };
+    let l = t.lead;
+    t.g[l].step(&mut t.c[l], Input::Call(call), &mut t.fx);
+}
+
+/// A hand-in for the call `number` of `writes`, numbered 1 up in its run,
+/// taken `whole` or not: the codes its writes are answered, given at once
+/// or waiting, and where the door stopped, if it did.
+fn hand_in(t: &mut T, number: u64, whole: bool, writes: &[A]) -> (Vec<u8>, Option<u32>) {
+    let mut hand = Vec::new();
+    let head = Head { resource: OPTS.resource, group: OPTS.group, link: 9, ask: 70 + number };
+    let count = u64::try_from(writes.len()).unwrap();
+    if whole {
+        put_whole_hand_in(&mut hand, &head, Outcome::Goes, count);
+    } else {
+        put_hand_in(&mut hand, &head, Outcome::Goes, count);
+    }
+    for (n, w) in (1u64..).zip(writes) {
+        put_number(&mut hand, n);
+        hand.extend_from_slice(&w.bytes());
+    }
+    let l = t.lead;
+    t.g[l].step(&mut t.c[l], Input::HandIn(&hand), &mut t.fx);
+    let mine = |a: &Answer| a.reply.link == 9 && a.reply.ask == 70 + number;
+    let mut codes: Vec<u8> = t.fx.answers.iter().filter(|a| mine(a)).map(|a| a.code).collect();
+    t.g[l].waiting(&mut |a| {
+        if mine(&a) {
+            codes.push(a.code);
+        }
+    });
+    (codes, t.fx.full)
+}
+
+/// A whole-row set of `row` with a ttl of 100, its record's most with the
+/// ttl's bytes `under` bytes below an empty batch's room, past it when
+/// `under` is below 11 (`filling`'s most has no ttl).
+fn ttl_set(row: &str, under: u64) -> A {
+    set(row, &[], Value::Bytes(vec![0; filling(row, under)])).ttl(100)
+}
+
+/// L7, a ttl's bytes at the cap (pick 8): a record with a ttl holds up to
+/// 11 bytes more than the same write's most without one ([`ttl_set`]).
+/// Here a single write, one byte past the room and at it.
+#[test]
+fn l7_a_single_writes_ttl_is_reckoned_at_the_cap() {
+    let mut t = T::new();
+    t.seal(1_000);
+    let n = t.ask(ttl_set("big", 10));
+    assert_eq!(t.code(n), TOO_LARGE, "a ttl's 11 bytes past the room");
+    let n = t.ask(ttl_set("big", 11));
+    assert_eq!(t.code(n), 0, "a ttl's 11 bytes at the room");
+    let data = t.seal(1_100).expect("the set");
+    assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
+    assert_eq!(records(&data)[0].end, Some(1_100));
+}
+
+/// L7, a ttl's bytes at the cap: a batch's item, the batch reckoned whole
+/// with its small item.
+#[test]
+fn l7_a_batch_items_ttl_is_reckoned_at_the_cap() {
+    let mut t = T::new();
+    t.seal(1_000);
+    let small = set("s", &[], Value::Int(1));
+    let room = RECORD_MOST + u64::try_from(key("s").len() + 1 + enc(&Value::Int(1)).len()).unwrap();
+    let n = t.batch(&[ttl_set("big", room + 10), small.clone()]);
+    assert_eq!(t.code(n), TOO_LARGE, "a batch whose item's ttl takes it past the room");
+    let n = t.batch(&[ttl_set("big", room + 11), small]);
+    assert_eq!(t.code(n), 0, "a batch whose item's ttl takes it to the room");
+    let data = t.seal(1_100).expect("the batch");
+    assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
+}
+
+/// L7, a ttl's bytes at the cap: a hand-in's change, into an empty batch,
+/// taken whole and not. Past the room it is too large, as a single write
+/// is; at the room, taken.
+#[test]
+fn l7_a_hand_ins_ttl_is_reckoned_at_the_cap() {
+    let mut t = T::new();
+    t.seal(1_000);
+    let cases = [(1, true, 10, TOO_LARGE), (2, false, 10, TOO_LARGE), (3, true, 11, 0), (4, false, 11, 0)];
+    for (number, whole, under, want) in cases {
+        let ctx = format!("{under} below the room, whole: {whole}");
+        call(&mut t, number);
+        t.through(1_100);
+        let w = t.g[t.lead].expiry().0.unwrap();
+        let (codes, full) = hand_in(&mut t, number, whole, &[ttl_set("big", under)]);
+        assert_eq!((codes.as_slice(), full), (&[want][..], None), "{ctx}");
+        let data = t.seal(1_200);
+        if want == 0 {
+            let data = data.expect("the hand-in's set");
+            assert!(u64::try_from(data.len()).unwrap() <= CAP, "{ctx}: a batch of {} bytes", data.len());
+            assert_eq!(records(&data)[0].end, Some(w + 100), "{ctx}");
+        } else {
+            assert_eq!(data, None, "{ctx}: nothing logged");
+        }
+        t.apply_all();
+    }
 }
 
 /// L8: `touch` resets the end and keeps the value at the log end and the
