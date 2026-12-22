@@ -69,9 +69,21 @@
 //! - `a_late_thread_hears_each_link_down`: three servers link up, then
 //!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
 //!   each link down the front's does, the threads made late too.
+//!
+//! The rows of HT4's second fix round (spec/SHELL.md 2.15, "HT4's second
+//! fix round: the picks"):
+//!
+//! - `a_stop_with_a_client_leaving_ends_every_thread_as_a_stop` (item 1):
+//!   group 0's thread held through the stop by the test's gap at 3, an
+//!   ask waiting on its inbox; the front ends, the client leaves and its
+//!   link thread ends; the held thread's answer then finds the links'
+//!   queue gone, and no thread halts.
+//! - `three_servers_stopped_in_a_flood_end_as_stops` (item 1): clients of
+//!   each of three servers write to both groups, and each server stops
+//!   while they write; no thread halts.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -136,6 +148,11 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("call_8_returns_once_every_link_thread_holds_the_table", call_8_returns_once_every_link_thread_holds_the_table),
     ("a_sub_number_used_again_in_one_frame_drops_the_old_sub", a_sub_number_used_again_in_one_frame_drops_the_old_sub),
     ("a_late_thread_hears_each_link_down", a_late_thread_hears_each_link_down),
+    (
+        "a_stop_with_a_client_leaving_ends_every_thread_as_a_stop",
+        a_stop_with_a_client_leaving_ends_every_thread_as_a_stop,
+    ),
+    ("three_servers_stopped_in_a_flood_end_as_stops", three_servers_stopped_in_a_flood_end_as_stops),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -228,6 +245,18 @@ fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8], c
 /// judge sees its numbers rise one by one).
 fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
     let at = begin_ask(m, &head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
+    let (p, r) = (part(g), format!("r{n}"));
+    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
+    end_message(m, at, 0).unwrap();
+}
+
+/// An `ASK` message, ask `n`: a write of `[<group g's partition>, "r<n>"]`
+/// in stream 0, which the door answers `forbidden` at once, on whatever
+/// copy takes it.
+fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
+    let at = begin_ask(m, &head(n, AskKind::Write, 0, 1, NO_PATH, 1));
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
     let (p, r) = (part(g), format!("r{n}"));
@@ -992,5 +1021,127 @@ fn a_late_thread_hears_each_link_down() -> Result<(), String> {
             );
         }
     }
+    Ok(())
+}
+
+fn a_stop_with_a_client_leaving_ends_every_thread_as_a_stop() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1) == [DONE]), "the first write is done");
+    // Group 0's thread holds through the stop (the gap at 3).
+    let views = s.views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let (front, held) = (Arc::clone(&views[0].stats), Arc::clone(&views[1].stats));
+    held.gap.store(3, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while held.gap.load(Ordering::Acquire) != 4 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(held.gap.load(Ordering::Acquire) == 4, "group 0's thread never held");
+    // A write answered at once waits on the held thread's inbox.
+    let mut m = Vec::new();
+    forbidden(&mut m, 2, 0);
+    c.send(&sealed(&m));
+    thread::sleep(Duration::from_millis(200));
+    // The stop ends the front first, then waits for the held thread.
+    let stopper = thread::spawn(move || s.stop());
+    let end = Instant::now() + Duration::from_secs(10);
+    while !front.tape_closed.load(Ordering::Acquire) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(front.tape_closed.load(Ordering::Acquire), "the front never ended");
+    thread::sleep(Duration::from_millis(100));
+    // The client leaves: its link thread finds the front's queue gone and
+    // ends; then the held thread steps the write, whose answer finds the
+    // links' queue gone.
+    let _ = c.sock.shutdown(Shutdown::Both);
+    thread::sleep(Duration::from_millis(300));
+    held.gap.store(0, Ordering::Release);
+    let clean = stopper.join().map_err(|_| "the stop panicked")?;
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    check!(clean, "a clean stop");
+    check!(held.tape_closed.load(Ordering::Acquire), "group 0's thread did not close its tape as at a stop");
+    Ok(())
+}
+
+fn three_servers_stopped_in_a_flood_end_as_stops() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
+    }
+    let mut room = Room::new(1 << 20);
+    {
+        let servers: Vec<&Server> = started.iter().collect();
+        for s in &servers {
+            let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        }
+        let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
+        check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
+    }
+    // Server 0's group 0 thread holds, the gap at 3, a client's write
+    // answered at once first on its inbox.
+    let views = started[0].views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let (front, held) = (Arc::clone(&views[0].stats), Arc::clone(&views[1].stats));
+    held.gap.store(3, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while held.gap.load(Ordering::Acquire) != 4 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(held.gap.load(Ordering::Acquire) == 4, "server 0's thread never held");
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    forbidden(&mut m, 1, 0);
+    c.send(&sealed(&m));
+    thread::sleep(Duration::from_millis(100));
+    // The flood: a client of each server writes to rows of both groups, as
+    // fast as its window lets, until the row ends.
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut loads = Vec::new();
+    for me in 0..3u64 {
+        let mut o = load::Opts::new("shop", &hosts, "orders", 0x70 + me);
+        o.first = usize::try_from(me).unwrap();
+        o.rows = 64;
+        o.spread = true;
+        o.window = 64;
+        let st = Arc::clone(&stop);
+        loads.push(thread::spawn(move || Load::new(o).run(u64::MAX, &st, false)));
+    }
+    {
+        let servers: Vec<&Server> = started.iter().collect();
+        let _ = turn_all(&servers, &mut room, 500, || false);
+    }
+    // Server 0 stops in the flood: the front ends; the client leaves, and
+    // its link thread ends; the held thread then steps what queued.
+    let first = started.remove(0);
+    let stopper = thread::spawn(move || first.stop());
+    let end = Instant::now() + Duration::from_secs(10);
+    while !front.tape_closed.load(Ordering::Acquire) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(front.tape_closed.load(Ordering::Acquire), "server 0's front never ended");
+    thread::sleep(Duration::from_millis(100));
+    let _ = c.sock.shutdown(Shutdown::Both);
+    thread::sleep(Duration::from_millis(300));
+    held.gap.store(0, Ordering::Release);
+    let _ = stopper.join().map_err(|_| "server 0's stop panicked")?;
+    // The others stop while the clients still write.
+    for s in started {
+        let _ = s.stop();
+    }
+    stop.store(true, Ordering::Release);
+    for l in loads {
+        let _ = l.join();
+    }
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    check!(held.tape_closed.load(Ordering::Acquire), "server 0's held thread did not close its tape as at a stop");
     Ok(())
 }

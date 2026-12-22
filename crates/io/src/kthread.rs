@@ -332,7 +332,9 @@ pub struct Stats {
     pub plant: AtomicBool,
     /// A test's plant (spec/SHELL.md 2.15, HT4's review fixes, pick 3):
     /// set to 1, the next pass holds between its line read and its inbox
-    /// take, the switch at 2, until the test sets it to 0 (at most 10 s).
+    /// take, the switch at 2, until the test sets it to 0 (at most 10 s)
+    /// or the stop comes. Set to 3, the hold (the switch at 4) lasts
+    /// through a stop ("HT4's second fix round: the picks", item 1).
     /// Never set in the product.
     pub gap: AtomicU64,
     /// The buffers waiting in the tape's outbox, as the last tick saw them
@@ -519,6 +521,9 @@ struct Run {
     late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
+    /// The stop was asked and a queue this thread hands work to was found
+    /// gone: the pass ends, and the loop ends as at a clean stop.
+    ending: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
     /// The split's marks, when it is on.
@@ -605,6 +610,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         planted: mark,
         late: None,
         done: false,
+        ending: false,
         faulted: false,
         marks,
         applied: [0; 2],
@@ -663,11 +669,11 @@ impl Run {
             self.pressure();
             let mut busy = self.returns();
             busy |= self.line();
-            if self.k.stats.gap.load(Ordering::Relaxed) == 1 {
+            if matches!(self.k.stats.gap.load(Ordering::Relaxed), 1 | 3) {
                 self.gap();
             }
             let mut n = 0;
-            while n < self.k.dials.inputs && !self.done {
+            while n < self.k.dials.inputs && !self.done && !self.ending {
                 if !self.input() {
                     break;
                 }
@@ -1356,14 +1362,20 @@ impl Run {
     }
 
     /// The test's gap (`Stats::gap`): a hold between the line read and the
-    /// inbox take, until the test lets it go, the stop comes or 10 s pass.
+    /// inbox take, until the test lets it go or 10 s pass, and at 1 until
+    /// the stop comes.
     fn gap(&mut self) {
         let s = Arc::clone(&self.k.stats);
-        if s.gap.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        let through = s.gap.compare_exchange(3, 4, Ordering::AcqRel, Ordering::Acquire).is_ok();
+        if !through && s.gap.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return;
         }
+        let held = if through { 4 } else { 2 };
         let until = clock::steady_ns().saturating_add(10_000_000_000);
-        while s.gap.load(Ordering::Acquire) == 2 && clock::steady_ns() < until && !self.k.stop.load(Ordering::Acquire) {
+        while s.gap.load(Ordering::Acquire) == held
+            && clock::steady_ns() < until
+            && (through || !self.k.stop.load(Ordering::Acquire))
+        {
             thread::park_timeout(Duration::from_millis(1));
         }
         s.gap.store(0, Ordering::Release);
@@ -1410,9 +1422,19 @@ impl Run {
     fn halt(&mut self, h: Halt) {
         // A queue found gone: the journal gives its stop to every thread
         // before it ends, so a stop on the returns names the halt (spec/
-        // SHELL.md 2.15, HT4's review fixes, pick 9).
+        // SHELL.md 2.15, HT4's review fixes, pick 9). With none there and
+        // the stop asked, the thread at the queue's other end stopped for
+        // it: no halt, and this thread ends as at a clean stop, its tape
+        // handed whole ("HT4's second fix round: the picks", item 1).
         let h = match h {
-            Halt::Unnamed(why) => self.stop_said().map_or(Halt::Unnamed(why), Halt::Refused),
+            Halt::Unnamed(why) => match self.stop_said() {
+                Some(r) => Halt::Refused(r),
+                None if self.k.stop.load(Ordering::Acquire) => {
+                    self.ending = true;
+                    return;
+                }
+                None => Halt::Unnamed(why),
+            },
             h => h,
         };
         if !self.done {
