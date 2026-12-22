@@ -88,6 +88,19 @@ pub enum Ask {
     /// A hand-off of the hub's (tape kind 23, forms 4 and 10 to 12), its
     /// body.
     Hand(Vec<u8>),
+    /// A close (call 8) of a resource not open, whole, to the front, whose
+    /// Node faults on it as one Node does (spec/SHELL.md 2.15, as built at
+    /// HT5, pick 3).
+    Close {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// A fresh point (call 9) of a resource not open, whole, to the front,
+    /// as [`Ask::Close`].
+    Fresh {
+        /// The resource's number.
+        resource: u64,
+    },
 }
 
 impl Ask {
@@ -149,6 +162,12 @@ pub trait Door {
     /// or by a close whose parts were not yet: what keeps a copy of it
     /// takes one now.
     fn routed(&mut self, _router: &Router) {}
+
+    /// A hand-in's say between its record and its split, the router lent:
+    /// where the shell forgets the root calls of each link the front saw
+    /// end before the hand-in's record (spec/SHELL.md 2.15, as built at
+    /// HT5, pick 3). The world and the replay forget them before each call.
+    fn handing(&mut self, _router: &mut Router) {}
 }
 
 /// One life's line under `group`.
@@ -181,10 +200,13 @@ impl Line {
     /// Call `call` of SHAPES 10.1, its input as 10.1 draws it, into the
     /// caller's buffer; what the call gives.
     ///
+    /// A listen, a read, a close or a fresh point of a resource not open
+    /// goes whole to the front, whose Node faults on it as one Node does
+    /// (spec/SHELL.md 2.15, as built at HT5, pick 3).
+    ///
     /// # Panics
     /// The caller's faults a Node of `Threads::One` panics on: an input
-    /// that does not read, a resource not open, a take too small for its
-    /// next item.
+    /// that does not read, a take too small for its next item.
     pub fn call(&mut self, call: u8, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
         let e = called(call, input).unwrap_or_else(|b| {
             panic!("kernel: a line call {call} whose input does not read is the caller's fault (SHAPES 10.1): {b:?}")
@@ -194,6 +216,7 @@ impl Line {
         }
         match e {
             Event::HandIn(entries) => {
+                door.handing(&mut self.router);
                 let parts = self.router.split_hand_in(entries);
                 let parts = parts.into_iter().map(|(thread, e)| Part { thread, ask: Ask::HandIn(e) }).collect();
                 door.step(parts).iter().map(|g| g.line).sum()
@@ -206,14 +229,17 @@ impl Line {
             Event::Health { .. } => self.health(buf, door),
             Event::Read { resource, form, operands, .. } => self.read(resource, form, operands, buf, door),
             Event::Listen { resource, on, fields } => {
-                let parts = self.of(resource, "listen to");
                 let ask = Ask::Listen { resource, on, fields: fields.to_vec() };
-                door.step(parts.map(|thread| Part { thread, ask: ask.clone() }).into());
+                let threads = self.router.threads(resource).map_or_else(|| vec![FRONT], Vec::from);
+                door.step(threads.into_iter().map(|thread| Part { thread, ask: ask.clone() }).collect());
                 0
             }
             Event::Open { name, options } => self.open(name, options, door),
             Event::Close { resource } => {
-                let threads = self.of(resource, "close of");
+                let Some(threads) = self.router.threads(resource) else {
+                    door.step(vec![Part { thread: FRONT, ask: Ask::Close { resource } }]);
+                    return 0;
+                };
                 self.router.close(resource);
                 door.routed(&self.router);
                 let ask = Ask::hand(&Hand::Close { resource });
@@ -221,7 +247,10 @@ impl Line {
                 0
             }
             Event::Fresh { resource } => {
-                let threads = self.of(resource, "fresh point of");
+                let Some(threads) = self.router.threads(resource) else {
+                    let got = door.step(vec![Part { thread: FRONT, ask: Ask::Fresh { resource } }]);
+                    return got.first().map_or(0, |g| g.line);
+                };
                 self.point += 1;
                 let point = self.point;
                 assert!(
@@ -235,16 +264,6 @@ impl Line {
             // Call 5: the front's tape, which the caller copies itself.
             _ => 0,
         }
-    }
-
-    /// The threads of resource `number`'s groups.
-    ///
-    /// # Panics
-    /// A resource not open: the caller's fault.
-    fn of(&self, number: u64, what: &str) -> [u64; 2] {
-        self.router.threads(number).unwrap_or_else(|| {
-            panic!("kernel: a {what} a resource not open is the caller's fault (server/DESIGN.md 2.5): {number}")
-        })
     }
 
     /// Call 2: with the list empty, a gather of every thread in the woken
@@ -362,8 +381,13 @@ impl Line {
     /// and the answers put back as one thread's: none that does not fit
     /// whole, but a pass, which gives the rows that do.
     fn read(&mut self, resource: u64, form: u8, operands: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
-        let threads = self.of(resource, "read of");
         let room = len64(buf);
+        let Some(threads) = self.router.threads(resource) else {
+            let ask = Ask::Read { resource, form, operands: operands.to_vec(), room };
+            let got = door.step(vec![Part { thread: FRONT, ask }]).pop().unwrap_or_default();
+            buf[..got.filled.len()].copy_from_slice(&got.filled);
+            return got.line;
+        };
         let part = |g: u32, operands: &[u8], room: u64| Part {
             thread: threads[ix(g)],
             ask: Ask::Read { resource, form, operands: operands.to_vec(), room },

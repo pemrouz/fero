@@ -2065,6 +2065,9 @@ struct Hubbed {
     records: Vec<(u8, Vec<u64>)>,
     /// The parts of the last call, each its thread and what it was asked.
     parts: Vec<(u64, hub::Ask)>,
+    /// Each hand-in's say between its record and its split: the records
+    /// then.
+    handings: Vec<usize>,
 }
 
 impl hub::Door for Hubbed {
@@ -2083,6 +2086,10 @@ impl hub::Door for Hubbed {
             let t = &mut self.w.ts[usize::try_from(p.thread).unwrap()];
             let mut filled = Vec::new();
             match &p.ask {
+                // A call whole to the front, of a resource not open: its
+                // Node faults on it, so it is kept and not stepped here.
+                hub::Ask::Close { .. } | hub::Ask::Fresh { .. } => {}
+                hub::Ask::Listen { .. } | hub::Ask::Read { .. } if p.thread == 0 => {}
                 hub::Ask::HandIn(b) => t.step(NodeIn::Line(LineCall::HandIn(b))),
                 hub::Ask::Sub(message) => t.step(NodeIn::Line(LineCall::Sub { link: 0, message })),
                 hub::Ask::Health { room } => {
@@ -2137,6 +2144,10 @@ impl hub::Door for Hubbed {
     fn durable(&mut self) -> u64 {
         300
     }
+    fn handing(&mut self, _router: &mut hub::Router) {
+        assert!(self.parts.is_empty(), "the say comes before the split's parts");
+        self.handings.push(self.records.len());
+    }
 }
 
 /// A server's hub and its threads, `ORDERS` open and led on both groups,
@@ -2149,6 +2160,7 @@ fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
         woken: alloc::collections::BTreeSet::new(),
         records: Vec::new(),
         parts: Vec::new(),
+        handings: Vec::new(),
     };
     assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
     let form = |a: &hub::Ask| match a {
@@ -2467,6 +2479,35 @@ fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0)], "group 1's row, with group 0 being restored");
     boot(&mut door, 1);
     assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0)]);
+}
+
+/// A listen, a read, a close or a fresh point of a resource not open goes
+/// whole to the front, whose Node faults on it as one Node does, and
+/// moves no number (spec/SHELL.md 2.15, as built at HT5, pick 3); a
+/// hand-in's say comes between its record and its split. Red before: the
+/// hub panicked on the caller's thread.
+#[test]
+fn a_call_naming_no_open_resource_goes_whole_to_the_front() {
+    let (mut line, mut door) = hubbed(1);
+    let before = door.records.len();
+    assert_eq!(line.call(9, &[7], &mut [], &mut door), 0);
+    assert_eq!(door.parts, [(0, hub::Ask::Fresh { resource: 7 })]);
+    line.call(8, &[2, 7], &mut [], &mut door);
+    assert_eq!(door.parts, [(0, hub::Ask::Close { resource: 7 })]);
+    line.call(7, &[7, 1, 0], &mut [], &mut door);
+    assert_eq!(door.parts, [(0, hub::Ask::Listen { resource: 7, on: true, fields: vec![0] })]);
+    let mut input = Vec::new();
+    tape::put_body(&mut input, &tape::Event::Read { resource: 7, room: 16, form: 4, operands: &[] });
+    assert_eq!(line.call(6, &input, &mut [0; 16], &mut door), 0);
+    assert_eq!(door.parts, [(0, hub::Ask::Read { resource: 7, form: 4, operands: vec![], room: 16 })]);
+    let calls: Vec<u8> = door.records[before..].iter().map(|r| r.0).collect();
+    assert_eq!(calls, [9, 8, 7, 6], "each recorded whole first");
+    assert_eq!(line.call(9, &[1], &mut [], &mut door), 1, "no point number given to the front's");
+    assert_eq!(line.router.threads(1), Some([1, 2]), "the table as it was");
+    let n = door.records.len();
+    line.call(1, &[], &mut [], &mut door);
+    assert_eq!(door.handings, [n + 1], "the hand-in's say after its record");
+    door.w.ts.iter().for_each(T::done);
 }
 
 /// The line's other calls through the hub: a name open already keeps its

@@ -418,6 +418,10 @@ impl At<'_, '_> {
                 (NodeIn::Line(LineCall::Listen { resource: *resource, on: *on, fields }), len64(fields))
             }
             Ask::Hand(body) => (NodeIn::Hand(hand(body)), len64(body)),
+            // A call of a resource not open, whole to the front, whose Node
+            // faults on it as one Node does; no plan makes one.
+            Ask::Close { resource } => (NodeIn::Line(LineCall::Close { resource: *resource }), 0),
+            Ask::Fresh { resource } => (NodeIn::Line(LineCall::Fresh { resource: *resource }), 0),
         };
         self.w.node_step(self.server, thread, input, room_for(len), self.out);
         let o = &self.w.servers[ix(self.server)].threads[ix(thread)].out;

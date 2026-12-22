@@ -54,6 +54,9 @@ impl Stepped {
             Event::Hand(
                 Hand::Lapses { .. } | Hand::Open { .. } | Hand::Close { .. } | Hand::Fresh { .. } | Hand::Gather,
             ) => Ask::Hand(body_of(raw).to_vec()),
+            // A call of a resource not open, whole at the front.
+            Event::Close { resource } => Ask::Close { resource: *resource },
+            Event::Fresh { resource } => Ask::Fresh { resource: *resource },
             _ => return,
         };
         let got = Got { line: out.line, filled: filled.to_vec(), items: out.items.clone(), cuts: out.cuts.clone() };
