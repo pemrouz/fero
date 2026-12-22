@@ -127,6 +127,14 @@ const oneRun = async (t: { after: (f: () => void) => void }, threads: Threads): 
   if (threads === 'one') assert.deepEqual([r.counts.hands, r.counts.parts], [0, 0])
   else assert.ok(r.counts.hands >= 1 && r.counts.parts >= 1, JSON.stringify(r.counts))
   assert.deepEqual(tr.ends, [])
+  // A link's writes are numbered as its client made them, whichever threads took them: by ask number.
+  const asked = new Map<string, number>()
+  for (const w of tr.writes()) {
+    if (w.link === undefined) continue
+    const first = Math.min(...(tr.arrivals.get(w.id) ?? []).filter((a) => `${a.s}/${a.l}/${a.link}` === w.link).map((a) => a.ask))
+    assert.ok(first > (asked.get(w.link) ?? -1), `${w.label}: ask ${first} after ask ${asked.get(w.link)}`)
+    asked.set(w.link, first)
+  }
   // The debugger's log (spec/DEBUGGER.md 8): each write the check followed done, listed once, done.
   const log = logOf(tr)
   for (const w of tr.writes()) {

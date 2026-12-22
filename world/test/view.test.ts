@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
-import { type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, text, whereOf, worldSource } from '../view.ts'
+import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, text, whereOf, worldSource } from '../view.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 import { ASK } from '../../client/src/codec/frame.ts'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -44,6 +44,44 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk'
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
 }
 
+/** What the viewer finds by its keys (spec/SHELL.md 2.15, "As built at HT6: the picks", 12) is what a scan of the whole trace finds. */
+const scanned = (tr: Trace): void => {
+  const on = (a: At, b: At): boolean => a.s === b.s && a.l === b.l && a.k === b.k
+  const paths = tr.writes().map((w) => follow(tr, w))
+  for (const { arrivals, seals, applies } of paths) {
+    for (const c of arrivals) {
+      assert.deepEqual(tr.answersTo(c), tr.answers.filter((a) => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask), 'the answers to a copy')
+      assert.equal(tr.shared(c), tr.answers.some((a) => a.s === c.s && a.l === c.l && a.link !== c.link && a.ask === c.ask), 'an ask number another link carried')
+    }
+    for (const b of seals) {
+      const at = tr.appended.filter((f) => on(f, b) && f.group === b.group && f.index === b.index)
+      assert.equal(tr.appendedOf(b), at.find((f) => f.n >= b.n) ?? at[0] ?? null, 'a seal\'s own entry')
+    }
+    for (const a of applies) assert.equal(tr.commitOf(a), tr.commits.find((f) => on(f, a) && f.group === a.group && f.index >= a.index && f.n <= a.n) ?? null, 'the commit that covered an apply')
+    for (const { sub } of paths.flatMap((x) => x.second)) if (sub !== null) assert.ok(tr.subsOf(sub.resource).includes(sub), 'a SUB by its resource')
+  }
+}
+
+/** Under `group` a sub is on its group's thread alone, and what a sub is sent comes from there; and a server's own writes are numbered as it made them (picks 5 and 8). */
+const onOneThread = (tr: Trace): void => {
+  const thread = new Map<string, number>()
+  for (const subs of tr.subs.values()) {
+    for (const sb of subs) {
+      const group = `${sb.s}/${sb.l}/${sb.resource}:${sb.slot === null ? sb.group : sb.slot < 2048 ? 0 : 1}`
+      assert.equal(thread.get(group) ?? sb.k, sb.k, `a SUB of ${group} on two threads`)
+      thread.set(group, sb.k)
+      assert.equal(tr.subOf({ ...sb, k: sb.k + 100, n: 1e9 }, sb.link, sb.sub), undefined, 'a SUB found from another thread')
+    }
+  }
+  for (const h of tr.heard) assert.equal(tr.subOf(h.at, h.link, h.sub)?.k, h.at.k, 'a DELTA\'s SUB is on its own thread')
+  for (const own of tr.own) {
+    for (const [i, a] of own.entries()) {
+      const next = own[i + 1]
+      assert.ok(next === undefined || a.l < next.l || (a.l === next.l && a.link === next.link && a.ask < next.ask), 'a server\'s own writes in the order it made them')
+    }
+  }
+}
+
 for (const threads of THREADS) test(`TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)
@@ -62,6 +100,8 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
       // own writes the viewer follows too, counted apart.
       assert.equal(c.counts.own - c.counts.lease, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
       for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
+      scanned(tr)
+      onOneThread(tr)
     }
   } finally {
     r.close()
@@ -75,6 +115,7 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   assert.ok(sum.forwards > 0, 'a forward')
   assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
   assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')
+  assert.ok(sum.shared < sum.done, 'an ask number no other link of its server life carried')
   // Only a life of several threads has anything between them.
   if (threads === 'one') assert.deepEqual([sum.hands, sum.parts], [0, 0])
   else assert.ok(sum.hands > 0 && sum.parts > 0, `hand-offs and frames taken in part: ${JSON.stringify(sum)}`)
@@ -124,12 +165,10 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
   const answer = p.answers[0] as Path['answers'][number]
   const placed = p.placed[0] as Path['placed'][number]
   const seal = p.seals.find((b) => b.key === placed.key) as Path['seals'][number]
-  // The seal after the answer, with what follows the seal moved too, so no earlier check fires. A
-  // hop with several threads a life is bounded by the next Tick after its input, so what is moved
-  // later has an input past the tape's last, whose bound is its own time.
+  // The seal after the answer, with what follows the seal moved too, so no earlier check fires.
   const shifted = (x: Path, sl: Path['seals'][number], an: Path['answers'][number]): Path => {
-    const d = tr.upper(an) - sl.t + 1
-    return { ...x, seals: x.seals.map((b) => (b.key === sl.key ? { ...b, t: b.t + d } : b)), appended: x.appended === null ? null : { ...x.appended, n: 1e9, t: x.appended.t + d }, applies: x.applies.map((b) => ({ ...b, n: 1e9, t: b.t + d })) }
+    const d = an.t - sl.t + 1
+    return { ...x, seals: x.seals.map((b) => (b.key === sl.key ? { ...b, t: b.t + d } : b)), appended: x.appended === null ? null : { ...x.appended, t: x.appended.t + d }, applies: x.applies.map((b) => ({ ...b, t: b.t + d })) }
   }
   // A write another client's DELTA held and its callback followed.
   const other = paths.find((x) => x.second.some((y) => y.hit !== null && !y.picture && y.callback !== null)) as Path
@@ -157,13 +196,14 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
     ['another epoch in the history line', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(1, placed.seq) } } }, /: its history line: version 1\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['another epoch in a DELTA', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch + 1, seq: placed.seq, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+(?: thread \d+)? link 9 carries it at \d+:\d+ epoch 1, not \d+:\d+ epoch 0$/],
     // Each time-order check, planted wrong on a path the viewer found.
-    ['the call after its first arrival', { ...p, w: { ...p.w, invoked: tr.upper(p.arrivals[0] as Path['arrivals'][number]) + 1 } }, /: out of time order: the call before its first arrival \(\d+ ms after \d+ ms\)$/],
+    ['the call after its first arrival', { ...p, w: { ...p.w, invoked: (p.arrivals[0] as Path['arrivals'][number]).t + 1 } }, /: out of time order: the call before its first arrival \(\d+ ms after \d+ ms\)$/],
     ['no copy before the seal', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, n: seal.n + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+(?: thread \d+)? before its seal$/],
     ['no copy on the seal\'s own thread', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, k: a.k + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+(?: thread \d+)? before its seal$/],
-    ['the seal after a copy\'s apply', { ...p, applies: p.applies.map((x) => ({ ...x, n: 1, t: seal.t - 1 })) }, /: out of time order: its seal before server \d's apply \(\d+ ms after -?\d+ ms\)$/],
-    ['the latest copy after its answer', { ...p, latest: { ...latest, t: tr.upper(answer) + 1 } }, /: out of time order: its latest copy before its answer \(\d+ ms after \d+ ms\)$/],
+    ['the seal after a copy\'s apply', { ...p, applies: p.applies.map((x) => ({ ...x, t: seal.t - 1 })) }, /: out of time order: its seal before server \d's apply \(\d+ ms after -?\d+ ms\)$/],
+    ['the latest copy after its answer', { ...p, latest: { ...latest, t: answer.t + 1 } }, /: out of time order: its latest copy before its answer \(\d+ ms after \d+ ms\)$/],
     ['the seal after its answer', shifted(p, seal, answer), /: out of time order: its seal before its answer \(\d+ ms after \d+ ms\)$/],
     ['a DELTA before its server\'s apply', { ...p, carried: [{ ...latest, s: (p.applies[0] as Path['applies'][number]).s, l: (p.applies[0] as Path['applies'][number]).l, n: 0, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource }] }, /: out of time order: a DELTA on server \d life \d+(?: thread \d+)? before that (?:life|thread) applied it$/],
+    ['a DELTA on another thread than its apply', { ...p, carried: p.applies.slice(0, 1).map((x) => ({ ...x, k: x.k + 1, n: 1e9, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource })) }, /: out of time order: a DELTA on server \d life \d+ thread \d+ before that (?:life|thread) applied it$/],
     ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
   ]
@@ -275,6 +315,28 @@ test('what a life\'s threads had between them: an ask on no list or on two, a ha
     return bytes(evs.filter((_, i) => i !== at))
   }
   red(with1(0, 1, 2, { tape: took }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a hand-off passed over')
+  // A lapse applied (form 7, its last byte 1) comes from a thread; one never applied (0) is `io`'s, and needs no sender.
+  const lapse = (applied: number) => (evs: ReturnType<typeof events>): Uint8Array[] => [...bytes(evs), Uint8Array.from([HAND, 3, 7, 1, applied])]
+  assert.equal(with1(0, 1, 1, { tape: lapse(0) }).threads().red, null, 'a lapse never applied')
+  red(with1(0, 1, 1, { tape: lapse(1) }), /^view base-1: a hand-off of form 7: server 0 life 1 thread 1 took it at input \d+, and no thread sent it$/, 'a lapse applied that no thread sent')
+  // A real run's life with a tape that ends without a digest did not stop cleanly: what its lost end
+  // held is not red. With a digest at each tape's end it is, as in a world.
+  const DIGEST = 17
+  const ended = (cut: boolean): string | null => new Trace('base-1', {
+    run: null,
+    history: undefined,
+    servers: whole.servers.map((lives, i) => (i !== s ? [] : lives.filter((x) => x.l === l).map((x) => ({
+      ...x,
+      threads: x.threads.map((th) => {
+        const evs = events(th.tape)
+        const last = evs.findLast((ev) => ev.kind === DIGEST)?.bytes as Uint8Array
+        const kept = evs.filter((_, at) => th.k !== k || at !== e).map((ev) => ev.bytes)
+        return { ...th, tape: new Uint8Array(Buffer.concat([th.tape.subarray(0, (evs[0] as (typeof evs)[number]).bytes.byteOffset - th.tape.byteOffset), ...kept, ...(cut && th.k === k ? [Uint8Array.from([HAND, 1, 10])] : [last])])) }
+      }),
+    })))),
+  }).threads().red
+  assert.equal(ended(true), null, 'a tape\'s end lost')
+  assert.match(ended(false) ?? 'green', /^a frame taken in part: ask \d+ on link \d+ of server \d life \d+ is on no thread's list$/, 'every tape ended')
 })
 
 test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part by the thread\'s list', () => {

@@ -12,7 +12,7 @@ import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
 import { type Trace, ZERO, check, checkTrace, follow, isDone, sealLost, whereOf } from '../view.ts'
-import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
+import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, senderOf, show, steps } from '../debug.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { worldOn } from '../../client/src/world.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
@@ -354,6 +354,11 @@ for (const threads of THREADS) test(`a forward's cause is the copy on its link's
         // Listed after its sender's direct copy, with nothing but direct copies and forwards before it.
         const before = hs.slice(0, i)
         assert.ok(before.some((x) => x.at?.s === h.cause?.s && x.t === h.cause?.t && !x.what.startsWith('the ask is forwarded')), `two ${seed} #${e.n}: after its sender's copy`)
+      }
+      // The sender is the kernel thread the forward's ask number carries, and no other.
+      for (const f of p.arrivals.filter((x) => x.via === 'member')) {
+        assert.equal(senderOf(o.tr, p, f)?.k, Math.floor(f.ask / 2 ** 40), `two ${seed} #${e.n}: its sender's thread`)
+        assert.equal(senderOf(o.tr, p, { ...f, ask: f.ask + 2 ** 40 }), null, `two ${seed} #${e.n}: no copy on another thread`)
       }
     }
     assert.ok(unread <= (threads === 'one' ? 0 : 2), `two ${seed}: ${unread} writes forwarded with no copy of them read`)
