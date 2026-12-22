@@ -1066,13 +1066,17 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   2.5): growth and healing, the step a group's leader takes. A `Heal`
   for each group this copy leads reads the group's config, its own
   records, the home table, the table of machines, the code hashes each
-  machine said it can run (`Codes`) and the time, and gives at most one
-  change (a placement entry, an add as learner, a promotion, a voter made
-  a learner again, a removal, a first placement or an update for the
-  home group, or a dial), none for the group's log while one is in
-  flight; at rest a tick gives nothing at once. `tests/heal.rs` runs its
-  rows (`tests/heals/`, a plain model of the page's order among them),
+  machine said it can run and when a directory last listed it (`Codes`)
+  and the time, and gives at most one change (a placement entry, an add
+  as learner, a promotion, a voter made a learner again, a removal, a
+  first placement or an update for the home group, or a dial), none for
+  the group's log while one is in flight; at rest a tick gives nothing at
+  once, and `Heal::at_rest` says so before Node builds the facts.
+  `tests/heal.rs` runs its rows (`tests/heals/`, a plain model of the
+  page's order among them, and apart from it the page's safety
+  properties on drawn runs of inputs, `heals/props.rs`),
   `tests/heal_plants.rs` switches each of its 27 marked ids off in turn,
+  each named row red by a failed check, a panic counted apart,
   `tests/heal_room.rs` holds the step to no heap word and, with `tally`,
   a warm heal's room, and `tests/heal_speed.rs` is its timed reading,
   ignored in the suite.
