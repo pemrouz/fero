@@ -866,7 +866,7 @@ impl Group {
 
     /// A batch or a room write, off the plain write's path: gives whether
     /// the step stops here, a room write that fills the open batch while
-    /// it holds records ([`Group::room`]).
+    /// it holds records ([`Group::room_write`]).
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn cold(
@@ -880,7 +880,7 @@ impl Group {
         fx: &mut Effects,
     ) -> bool {
         if w.room {
-            return self.room(c, ask, w, own, never, held, fx);
+            return self.room_write(c, ask, w, own, never, held, fx);
         }
         self.batch(c, ask, w, own, never, held, fx);
         false
@@ -906,7 +906,7 @@ impl Group {
     /// refused `room-too-large` whole (`room-write.2`; off, `too-large`).
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    fn room(
+    fn room_write(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
