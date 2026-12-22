@@ -127,6 +127,10 @@ impl Relay {
     ///
     /// # Panics
     /// Another form: no step hands one so.
+    ///
+    /// `other` is left out whole, as the kernel's `HandTo::Others` says:
+    /// right while that thread holds no third group (spec/SHELL.md 2.15,
+    /// HT5's review fixes, pick 2).
     pub fn others(&self, sender: u64, other: Option<u64>, body: &[u8]) {
         let mut keys = Keys::new();
         let h = read_hand(body, &mut keys).expect("io: a hand-off that does not read");
@@ -140,7 +144,13 @@ impl Relay {
                 held.waiting.push(l);
             }
             Hand::Applied { resource, sessions: list, applied: true } => {
-                held.waiting.retain(|l| l.sender != sender || l.resource != resource);
+                // By its sessions, as `holds` finds it: a thread that held
+                // both of the resource's groups may have two between their
+                // phases.
+                let its = |l: &Lapsing| {
+                    l.sender == sender && l.resource == resource && sessions(list).eq(l.sessions.iter().copied())
+                };
+                held.waiting.retain(|l| !its(l));
                 held.lapsed.extend(sessions(list));
             }
             h => panic!("io: a step hands form {} to every other thread", h.form()),
@@ -287,6 +297,24 @@ mod tests {
         assert_eq!(got(&rx[2]), [(3, vec![7], false)], "the late two owe nothing");
         relay.others(2, Some(1), &body(&Hand::Applied { resource: 1, sessions: &s, applied: true }));
         assert_eq!((got(&late_a), got(&late_b)), (vec![(7, vec![7], true)], vec![(7, vec![7], true)]));
+    }
+
+    /// One thread with two lapses between their phases, as a thread that
+    /// held both of `#sessions`' groups could have: the first one's form 7
+    /// leaves the second waiting for its last word.
+    #[test]
+    fn a_lapse_applied_leaves_the_thread_s_other_one_waiting() {
+        let (relay, rx) = five();
+        let (one, two) = (list(&[7]), list(&[8]));
+        for s in [&one, &two] {
+            relay.others(1, Some(2), &body(&Hand::Coming { resource: 1, sessions: s }));
+        }
+        relay.others(1, Some(2), &body(&Hand::Applied { resource: 1, sessions: &one, applied: true }));
+        let held = body(&Hand::Held { resource: 1, sessions: &two });
+        for t in [0, 3, 4] {
+            relay.holds(t, 1, &two, &held);
+        }
+        assert_eq!(got(&rx[1]), [(3, vec![8], false)]);
     }
 
     /// `#sessions` closed between the phases: every thread told, by form 2
