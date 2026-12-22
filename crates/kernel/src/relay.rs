@@ -7,9 +7,9 @@
 //! and goes back to the client under the client's own ask number, field 12
 //! with it when the client's check passed. A `moved` keeps its `where`
 //! (`route-forward.2`) and is passed back, never forwarded again: the
-//! client sends its next copy itself. An entry whose deadline passes is
-//! answered `unknown` (`route-forward.3`), since the leader may have taken
-//! the copy. Since S5a a server's own ask, from the line, is forwarded as a
+//! client sends its next copy itself. An entry whose deadline passes, or
+//! whose leader's link goes down first, is answered `unknown`
+//! (`route-forward.3`), since the leader may have taken the copy. Since S5a a server's own ask, from the line, is forwarded as a
 //! client's, and its answer goes back up as a kind 9 item.
 
 use alloc::collections::BTreeMap;
@@ -214,14 +214,31 @@ impl Node {
         if self.relays.entries.values().all(|e| e.deadline > now) {
             return;
         }
+        self.unsaid(|_, e| e.deadline <= now, out);
+    }
+
+    /// In a step in which a member's link went down, each entry sent on a
+    /// link that is down is answered `unknown` at once and ends: its
+    /// answer can come on no other link (server/DESIGN.md 2.5, "The
+    /// leader's link down").
+    pub(crate) fn leader_gone(&mut self, out: &mut NodeOut) {
+        let mut down: Vec<u32> = self.relays.entries.keys().map(|&(to, _)| to).collect();
+        down.dedup();
+        down.retain(|&to| !self.links.is_up(to));
+        if !down.is_empty() {
+            self.unsaid(|to, _| down.contains(&to), out);
+        }
+    }
+
+    /// Ends each entry `ends` names, by its member link, with `unknown`.
+    fn unsaid(&mut self, ends: impl Fn(u32, &Relay) -> bool, out: &mut NodeOut) {
         let mut due = Vec::new();
-        self.relays.entries.retain(|_, e| {
-            if e.deadline <= now {
+        self.relays.entries.retain(|&(to, _), e| {
+            let ends = ends(to, e);
+            if ends {
                 due.push((e.origin, e.ask, e.owed, e.resource));
-                false
-            } else {
-                true
             }
+            !ends
         });
         // Off, `retry` (142), as if the copy surely was not taken (N3).
         let code = rule!("route-forward.3", UNKNOWN, off = 142);

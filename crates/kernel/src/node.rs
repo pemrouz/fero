@@ -957,6 +957,9 @@ impl Node {
                 self.clocks_in();
             }
         }
+        if self.links.fell() {
+            self.leader_gone(out);
+        }
         let clock = self.writer_clock();
         self.seal(clock, out);
         self.settle(clock, out);

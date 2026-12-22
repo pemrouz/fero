@@ -947,7 +947,8 @@ built").
   ask number there; the leader's answer goes back under
   the client's ask number, a `moved` with its `where` (`route-forward.2`)
   and never forwarded again (`client-sessions.14`), and one that would
-  pass the frame's cap as `unknown`; at the deadline, the answer is
+  pass the frame's cap as `unknown`; at the deadline, or when the
+  leader's link goes down first, the answer is
   `unknown` (`route-forward.3`), and a deadline made before a life's
   first tick counts from that tick.
 - `tape.rs`: the tape: its header first, then one event an input, each

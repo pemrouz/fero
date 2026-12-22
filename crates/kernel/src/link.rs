@@ -99,6 +99,9 @@ pub(crate) struct Links {
     /// being stepped that this thread takes (tape kind 25); none for a
     /// whole frame.
     only: Option<Vec<u64>>,
+    /// Whether a member's link went down in this step: the relays on it
+    /// end then (server/DESIGN.md 2.5, "The leader's link down").
+    fell: bool,
 }
 
 impl Links {
@@ -109,8 +112,9 @@ impl Links {
         self.ids = Some((me, peers));
     }
 
-    /// Forgets the last step's asks.
+    /// Forgets the last step's asks, and its links down.
     pub(crate) fn clear(&mut self) {
+        self.fell = false;
         self.asks.clear();
         self.spans.clear();
         self.pings.clear();
@@ -149,6 +153,7 @@ impl Links {
             // stay side by side.
             if let Some(old) = rule!("links.1", self.members.insert(h.member, link), off = None) {
                 self.up.remove(&old);
+                self.fell = true;
                 out.closed.push((old, ENDED));
             }
         }
@@ -159,6 +164,7 @@ impl Links {
     pub(crate) fn down(&mut self, link: u32) {
         self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
+            self.fell |= l.role == Role::Member;
             if self.members.get(&l.member) == Some(&link) {
                 self.members.remove(&l.member);
             }
@@ -352,6 +358,11 @@ impl Links {
     /// Whether `link` is up.
     pub(crate) fn is_up(&self, link: u32) -> bool {
         self.up.contains_key(&link)
+    }
+
+    /// Whether a member's link went down in this step.
+    pub(crate) fn fell(&self) -> bool {
+        self.fell
     }
 
     /// Each member's link that is up, in no set order (call 4's link rows,

@@ -1299,11 +1299,33 @@ fn n_relay_a_deadline_answers_unknown() {
     assert_eq!(t.tick(1004), []);
     assert_eq!(t.tick(1005), [a(1, 7, UNKNOWN).hints(PEER_0).sent()]);
     assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), [], "a late answer goes nowhere");
-    // A member link down: the entry waits for its deadline.
-    assert_eq!(t.send(1, &[w(8, 0, 2)]), [q(2, 1, 2)]);
+    t.done();
+}
+
+/// The leader's link down (server/DESIGN.md 2.5): each entry on it is
+/// answered `unknown` in that step, one on another member's link is not,
+/// and nothing more comes, not a late answer nor the deadline's. A newer
+/// link of the same member ends the older one's entries too.
+#[test]
+fn n_relay_the_leader_s_link_down_answers_unknown_at_once() {
+    let mut t = T::cluster();
+    t.peer_leads(0);
+    t.member(2, PEER);
+    t.member(3, OTHER);
+    t.heartbeat(T::key(1), 1, 2);
+    t.client(1);
+    assert_eq!(t.tick(5), []);
+    let sent = t.send(1, &[w(7, 0, 1), w(8, 0, 2).plain(), w(9, 1, 1).plain()]);
+    assert_eq!(sent, [q(2, 0, 1), q(2, 1, 2), q(3, 0, 1)]);
+    // Field 12 names both leaders known, `PEER` and `OTHER`.
+    let gone = [a(1, 7, UNKNOWN).hints([0, 1]).sent(), a(1, 8, UNKNOWN).sent()];
     assert_eq!(t.step(NodeIn::LinkDown { link: 2 }), []);
-    assert_eq!(t.sent(), []);
-    assert_eq!(t.tick(2005), [a(1, 8, UNKNOWN).hints(PEER_0).sent()]);
+    assert_eq!(t.sent(), gone);
+    // A newer link of `OTHER`, with the older one still up.
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), [], "a late answer goes nowhere");
+    assert_eq!(t.up(4, Role::Member, OTHER), [(3, ENDED)]);
+    assert_eq!(t.sent(), [a(1, 9, UNKNOWN).sent()]);
+    assert_eq!(t.tick(5000), [], "nothing more at the deadline");
     t.done();
 }
 
@@ -2329,6 +2351,7 @@ fn n2_route_forward_2_off_bites() {
 #[test]
 fn n3_route_forward_3_off_bites() {
     bites("route-forward.3", "n_relay_a_deadline_answers_unknown");
+    bites("route-forward.3", "n_relay_the_leader_s_link_down_answers_unknown_at_once");
 }
 
 #[cfg(feature = "switch")]
