@@ -473,6 +473,14 @@ Seeds: `base` and `solo` 1 to 400, green, twice with the same lines (gate 16); t
 - **A field's `if: { absent: true }` and `if: { present: true }`** (`guardOf`, which no longer needs to know whether the write is on a field). On a field's lens, as on a row's, they go as guard kinds 3 and 4, and the leader judges them on the field (`field-guards.1`): AV's refusal there is lifted. `if: { equals }` stays `bad-arg` with the hint that names what is built, until its bar is answered (SURFACE 5.6, held back 1; 7.3 item 9).
 - **Tests**: C1 and C2 in `write.test.ts` (and an op through a deriver's hook in `answer.test.ts`), S1 in `server/test/run.test.ts`, the op's bytes in `codec-ask.test.ts` and an answer with a version and a result in `codec-link.test.ts`, each written before its code (SURFACE 5.6); each went red on its planted wrong form (max and min swapped, the result not read, AV's refusal kept, the op left out of a hand-in). A2 adds no rule marker to the client, so `bite.ts` holds 59 ids as before.
 
+### 2.24 A1's picks: config, the client's half
+
+*Written 2026-12-22.* The picks are [spec/SURFACE.md](../spec/SURFACE.md) 5.7's, each the builder's (V5-40), written there before any of A1's code; this is the client's half of them, as built. A1 changes no file of `client/src/`.
+
+- **Where the cascade is read.** The config reader is `server/config.ts`, not a file of `client/src/`: it reads Node's flags, variables and files, and a browser's cone may name no Node module (wall 6), so 1.2's "the client's `config.ts`" is that file. On Node a client's open goes through `server/open.ts`, which gives it its `hosts` from a flag, over the call, or from a variable or a `fero.opt.ts` file when the call gives none (each with the resource's name rung first, `--fero.orders.hosts`, `FERO_ORDERS_HOSTS`), and `server` in the same order, so `FERO_ORDERS_SERVER=false` keeps `orders` a client's. The client's open then checks its options as before (2.11's list: `hosts` and `server: false`, a server's key `config`). In a browser the open reads its call alone, as before.
+- **`fero.connect(project)`** reads `project` through the reader too (a flag, the call, a variable or a file), and the reader keeps it until the handle's `close()`: a `fero.server` or `fero.connect` with another project is refused `config` before anything starts (`config-cascade.3`).
+- **The scan.** `server/test/config.test.ts`'s T9 reads every file of `client/src/` but `rule-env.ts` (a test runner's `--import`, which reads `RULE_OFF` and `RULE_HIT_FILE`) and holds it to no `process.env`, `process.argv` or `process.execArgv`, no `node:process`, and no `FERO_` or `fero.opt` name. `bite.ts` holds 59 ids as before: the three new ids are the server's bite's.
+
 ## 3. Bytes
 
 ### 3.1 What the client writes and reads
