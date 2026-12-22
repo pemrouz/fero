@@ -659,7 +659,7 @@ impl Hub {
 
     /// A part of a call on thread `t`'s line queue; its answer is owed.
     fn post(&self, t: u64, call: Call) {
-        let p = Posted { call, from: thread::current(), at: 0, posted_ns: 0 };
+        let p = Posted { call, from: thread::current(), posted_ns: 0 };
         self.give(t, Lined::Call(p));
     }
 

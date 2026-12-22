@@ -1146,9 +1146,9 @@ fn a_made_record_keeps_any_project_name() {
 /// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
 /// loop looks at the line after each input, so a line call waits at most
 /// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
-/// a call each millisecond for 2 s waits at most 64 steps from its post to
-/// its own step, the returns of a pass among them; and at least 1,000 asks
-/// are taken in those 2 s.
+/// a call each millisecond for 2 s waits at most 64 steps, the returns of a
+/// pass among them, counted from the loop's last look that found no call;
+/// and at least 1,000 asks are taken in those 2 s.
 #[test]
 fn a_line_call_waits_one_step_behind_inputs() {
     let dir = Scratch::new();
