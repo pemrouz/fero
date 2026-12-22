@@ -48,6 +48,7 @@ const CASES: &[&str] = &[
     "bad-heal-row-entry-type-3",
     "bad-heal-row-install-kept-2",
     "bad-heal-row-install-length",
+    "bad-heal-row-install-short",
     "bad-heal-row-kind-6",
     "bad-heal-row-member-crc",
     "bad-heal-row-member-kind-2",
@@ -55,6 +56,7 @@ const CASES: &[&str] = &[
     "bad-heal-row-member-length",
     "bad-heal-row-repair-crc",
     "bad-heal-row-repair-no-batch",
+    "bad-heal-row-repair-short",
     "bad-heal-row-reserved",
     "heal-raft-leave-ask",
     "heal-raft-leave-yes",
@@ -241,6 +243,8 @@ const CASES: &[&str] = &[
     "bad-heal-snapshot-file-kind",
     "bad-heal-snapshot-format-2",
     "bad-heal-snapshot-head-crc",
+    "bad-heal-snapshot-row-empty-key",
+    "bad-heal-snapshot-row-trailing",
     "bad-heal-snapshot-row-twice",
     "bad-heal-snapshot-rows-order",
     "bad-heal-snapshot-sessions-order",
@@ -1034,7 +1038,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 191, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 195, "{good} good and {bad} bad files");
 }
 
 #[test]
