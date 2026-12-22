@@ -29,6 +29,7 @@ use crate::check;
 pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("rows_switch_segments_and_read_back", rows_switch_segments_and_read_back),
     ("rounds_keep_buffers_in_order", rounds_keep_buffers_in_order),
+    ("a_stop_writes_every_row_it_was_given", a_stop_writes_every_row_it_was_given),
     ("a_mark_covers_only_rows_written_before_its_flush", a_mark_covers_only_rows_written_before_its_flush),
     ("short_write_is_written_again", short_write_is_written_again),
     ("a_cut_row_comes_before_the_entries_it_cuts_for", a_cut_row_comes_before_the_entries_it_cuts_for),
@@ -200,6 +201,34 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     }
     check!(b.pieces.iter().filter(|p| p.end).count() == 1 && b.pieces.last().unwrap().end, "the last piece marked");
     Ok(())
+}
+
+/// A stop writes every row the journal was given (spec/SHELL.md 2.15, "The
+/// clean stop: the picks", 4): buffers of three segments' size queue behind
+/// a flush that the disk holds, the stop comes, the disk lets go, and the
+/// next life reads them all. Red before: the round under way ended and the
+/// queue went with the thread.
+fn a_stop_writes_every_row_it_was_given() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    let mut all = r.entries(GA, 1, 100);
+    write_all(&j, &all, 1)?;
+    let pause = d.pause(&[Op::SyncData], SEG);
+    let b = r.entries(GA, 2, 100);
+    send(&j, b.clone(), true)?;
+    all.extend(b);
+    check!(pause.arrived(), "the flush never came");
+    for _ in 0..40 {
+        let b = r.entries(GB, 4, 900);
+        send(&j, b.clone(), true)?;
+        all.extend(b);
+    }
+    let stopper = thread::spawn(move || j.stop());
+    thread::sleep(Duration::from_millis(100));
+    pause.go();
+    check!(stopper.join().is_ok(), "the stop panicked");
+    let (_d2, o2) = m.life()?;
+    reads_as(&o2, &all)
 }
 
 /// `.1`: buffers that queue while a flush runs go in rounds, in the order
@@ -601,13 +630,19 @@ fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     let rows = r.entries(GA, 3, 100);
     write_all(&j, &rows, 3)?;
     j.stop();
-    let next = d1.calls();
-    d1.cut_at_call(next, Keep::Nothing);
+    // The lease thread waits in a touch until the second open is there, so
+    // its next call is the cut's: planted with the thread free, the cut
+    // could come before the open reached its boot record.
+    let touch = d1.pause(&[Op::SetModified], "*");
+    check!(touch.arrived(), "the first life's lease thread made no touch");
     let d2 = m.process();
     let pause = d2.pause(&[Op::CreateNew], "boot-*");
     let (d, dir) = (Arc::clone(&d2), Arc::clone(&m.dir));
     let opening = thread::spawn(move || super::open(&d, &dir).map(|_| ()).map_err(|e| e.to_string()));
     check!(pause.arrived(), "the second open never came to its boot record");
+    let next = d1.calls();
+    d1.cut_at_call(next, Keep::Nothing);
+    touch.go();
     let end = Instant::now() + Duration::from_secs(3);
     while d1.calls() <= next && Instant::now() < end {
         thread::sleep(Duration::from_millis(1));
