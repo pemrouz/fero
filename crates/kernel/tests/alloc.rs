@@ -1344,7 +1344,12 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 /// appended, committed and applied, hold the warm room after each ask as
 /// the warm-up left it, and each of the four buffers with room. The heap scan passes over
 /// their takes by text; a buffer not put back is seen here, as a buffer
-/// with no room, even when no round grows one.
+/// with no room, even when no round grows one. Since the speed items'
+/// review, each merge of two keys or more is followed, in its batch, by a
+/// field write on the merged row, whose read folds the merge's sets as one
+/// run (`wire::edit::set_each`, spec/SURFACE.md 5.12); the walk's room,
+/// the run's among it, is held as the warm-up left it too, and every such
+/// round is seen to fold a run.
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1370,9 +1375,9 @@ mod expand {
         keys: Keys,
         next: u64,
         index: u64,
-        /// After the warm-up, the warm room and its four buffers' rooms,
-        /// which every ask must leave as they are.
-        want: Option<(u64, [u64; 4])>,
+        /// After the warm-up, the warm room, its four buffers' rooms and
+        /// the walk's room, which every ask must leave as they are.
+        want: Option<(u64, [u64; 4], u64)>,
     }
 
     fn enc(v: &Value) -> Vec<u8> {
@@ -1404,13 +1409,23 @@ mod expand {
 
         /// One ask of the write `w`, judged, sealed and applied: taken.
         fn ask(&mut self, w: &[u8]) {
-            let number = self.next;
-            self.next += 1;
-            let w = Reader::new(w).ask_write(&mut self.keys).expect("a test's write reads strictly");
-            let parts = AskParts { stream: 1, number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
-            let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts };
-            self.g.step(&mut self.c, Input::Asks(&[ask]), &mut self.fx);
-            assert!(self.fx.full.is_none(), "every ask fits");
+            self.asks(&[w]);
+        }
+
+        /// One ask of each write of `ws`, each judged in a step of its own,
+        /// then all sealed in one batch and applied: each taken.
+        fn asks(&mut self, ws: &[&[u8]]) {
+            let mut number = 0;
+            for w in ws {
+                number = self.next;
+                self.next += 1;
+                let w = Reader::new(w).ask_write(&mut self.keys).expect("a test's write reads strictly");
+                let parts =
+                    AskParts { stream: 1, number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
+                let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts };
+                self.g.step(&mut self.c, Input::Asks(&[ask]), &mut self.fx);
+                assert!(self.fx.full.is_none(), "every ask fits");
+            }
             let index = self.index;
             self.index += 1;
             self.g.step(&mut self.c, Input::Seal { clock: 5 }, &mut self.fx);
@@ -1419,10 +1434,11 @@ mod expand {
             self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
             assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
             self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-            if let Some((warm, expand)) = self.want {
+            if let Some((warm, expand, ends)) = self.want {
                 let room = self.g.room();
                 assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
                 assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
+                assert_eq!(room.ends, ends, "ask {number}: the walk's room as the warm-up left it");
             }
         }
 
@@ -1436,12 +1452,21 @@ mod expand {
             self.ask(&w);
         }
 
-        /// `op.merge` of `keys` keys on the row `[part, row-00]`, an object.
+        /// `op.merge` of `keys` keys on the row `[part, row-00]`, an object,
+        /// then in the same batch a field write on the merged row, whose
+        /// read folds the merge's sets: as one run from two keys.
         fn merge(&mut self, keys: u64, round: u64) {
             let mut w = Vec::new();
             let rows = [Step::Text("part"), Step::Text("row-00")];
             put_ask_op_write(&mut w, false, &rows, &[], &enc(&object(keys, "k", round)), Guard::None, Op::Merge);
-            self.ask(&w);
+            let mut field = Vec::new();
+            let value = enc(&Value::Int(i32::try_from(round).unwrap()));
+            let path = [Step::Text("k00"), Step::Text("b")];
+            put_ask_write(&mut field, Type::Update, &rows, &path, None, Some(&value), Guard::None);
+            let runs = self.g.tally().ends_runs;
+            self.asks(&[&w, &field]);
+            let run = u64::from(keys > 1);
+            assert_eq!(self.g.tally().ends_runs - runs, run, "the field write's read folds the merge's sets as a run");
         }
 
         /// A plain set of `[part, row-00]` to an object, so a merge finds one.
@@ -1473,7 +1498,7 @@ mod expand {
         g.round(ROWS - 1, KEYS, 1);
         let room = g.g.room();
         assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
-        g.want = Some((room.warm, room.expand));
+        g.want = Some((room.warm, room.expand, room.ends));
         let mut draw = 7u64;
         for n in 2..200 {
             draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
