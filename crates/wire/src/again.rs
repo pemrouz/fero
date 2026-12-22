@@ -228,11 +228,11 @@ impl Again<'_, '_> {
         Ok(())
     }
 
-    /// An op (SHAPES 7.5 field 16): its kind, 1 to 4, and for 4 which
-    /// bounds follow, then each.
+    /// An op (SHAPES 7.5 field 16): its kind, 1 to 5, and for 4 which
+    /// bounds follow, then each. A merge, 5, has no bytes past its kind.
     fn op(&mut self) -> Result<(), Refused> {
         match self.byte()? {
-            1..=3 => Ok(()),
+            1..=3 | 5 => Ok(()),
             4 => {
                 let which = self.byte()?;
                 if which == 0 || which & !3 != 0 {

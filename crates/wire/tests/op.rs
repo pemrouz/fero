@@ -203,6 +203,7 @@ fn ops() -> Vec<(Op<'static>, Vec<u8>)> {
         (Op::Add, vec![1]),
         (Op::Max, vec![2]),
         (Op::Min, vec![3]),
+        (Op::Merge, vec![5]),
         (Op::Bounded { min: Some(zero), max: None }, [&[4, 1][..], zero].concat()),
         (Op::Bounded { min: None, max: Some(ten) }, [&[4, 2][..], ten].concat()),
         (Op::Bounded { min: Some(zero), max: Some(ten) }, [&[4, 3][..], zero, ten].concat()),
@@ -267,8 +268,9 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
         w[1] = more;
         assert_eq!(read(&w), Err(Refused::BadKind), "more flags {more:#x}");
     }
-    // An op kind of 0 or 5 and up.
-    for kind in [0u8, 5, 255] {
+    // An op kind of 0 or 6 and up (5, merge, reads since the merges'
+    // step).
+    for kind in [0u8, 6, 255] {
         let mut w = good(Op::Add);
         *w.last_mut().unwrap() = kind;
         assert_eq!(read(&w), Err(Refused::BadOp), "op kind {kind}");

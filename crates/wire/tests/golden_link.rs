@@ -123,7 +123,8 @@ const CASES: &[&str] = &[
     "msg-ask-marked-write-op",
     "bad-msg-ask-write-op-more-0",
     "bad-msg-ask-write-op-more-expiry",
-    "bad-msg-ask-write-op-kind-5",
+    "bad-msg-ask-write-op-kind-6",
+    "msg-ask-write-merge",
     "bad-msg-ask-write-op-bounds-0",
     "bad-msg-ask-write-op-remove",
     "msg-answer-done",
@@ -353,6 +354,7 @@ fn op(o: Op<'_>) -> String {
         Op::Add => "[\"add\"]".into(),
         Op::Max => "[\"max\"]".into(),
         Op::Min => "[\"min\"]".into(),
+        Op::Merge => "[\"merge\"]".into(),
         Op::Bounded { min, max } => {
             format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", opt(min, value_of), opt(max, value_of))
         }

@@ -286,7 +286,7 @@ pub enum Refused {
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
     /// An op's bytes (SHAPES 7.5 field 16, since slice 4's step A2) not in
-    /// their one form: a kind other than 1 to 4, a bounds byte of 0 or
+    /// their one form: a kind other than 1 to 5, a bounds byte of 0 or
     /// with a bit other than 0 and 1, or an op on a change that is not an
     /// update with no `at`.
     BadOp,

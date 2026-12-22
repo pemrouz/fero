@@ -1312,6 +1312,8 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
     let bounds = match op {
         Op::Bounded { min, max } => bound(min) && bound(max),
         Op::Add | Op::Max | Op::Min => true,
+        // A merge: left out until the judge expands it.
+        Op::Merge => return true,
     };
     !bounds || ch.value().and_then(number_of).is_none()
 }
@@ -1563,6 +1565,8 @@ fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
         (Op::Max, Some(n)) => max(n, operand),
         (Op::Min, Some(n)) => min(n, operand),
         (Op::Max | Op::Min, None) => operand,
+        // A merge is left out before it is worked.
+        (Op::Merge, _) => return Err(CONFLICT),
     };
     // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
     // taken, and `NaN` crosses none; a `min` above the `max` refuses every

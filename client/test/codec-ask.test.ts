@@ -118,7 +118,7 @@ test('asks: an op (field 16, since A2) round trips: bit 7 and more flags bit 5, 
   const ops: Op[] = [
     { kind: 'add' }, { kind: 'max' }, { kind: 'min' },
     { kind: 'bounded', min: { value: 0 }, max: null }, { kind: 'bounded', min: null, max: { value: 1.5 } },
-    { kind: 'bounded', min: { value: -2 }, max: { value: 'z' } },
+    { kind: 'bounded', min: { value: -2 }, max: { value: 'z' } }, { kind: 'merge' },
   ]
   const plain = write((w) => putAskWrite(w, { change, guard: { kind: 'present' } }))
   for (const op of ops) {
@@ -143,12 +143,13 @@ test('asks: an op\'s refusals: on a change that is not an update with no at (Bad
   refuses(() => putAskWrite(w, { change: { ...change, type: 'insert', at: 0 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an insert')
   refuses(() => putAskWrite(w, { change: { ...change, at: 1 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an update with at')
   refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: null, max: null } }), 'BadOp', 'no bound')
-  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'push' } as unknown as Op }), 'BadOp', 'a kind A2 does not draw')
+  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'push' } as unknown as Op }), 'BadOp', 'a kind no step draws')
   assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
   const good = write((w2) => putAskWrite(w2, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))
   const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
   const kindAt = good.length - 4
-  for (const k of [0, 5, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
+  // Kind 5, merge, reads since the merges' step (spec/SURFACE.md 5.9).
+  for (const k of [0, 6, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
   for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
   for (const more of [0x00, 0x01, 0x40, 0x60, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
   readRefuses(good.subarray(0, good.length - 1), readAskWrite, 'PastEnd')
