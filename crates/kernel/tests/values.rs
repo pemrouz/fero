@@ -1225,7 +1225,8 @@ fn q4_equals_on_an_op_and_on_a_derivers_marked_write() {
     assert_eq!(j.answer(n, 0), conflict(n, 1));
     let n = j.ask(add("x", &["n"], Value::Int(1)).guard(G::Equals(Value::Int(1))));
     assert_eq!(j.answer(n, 0), done(n, 2));
-    // On an object below the op's field: keys in any order.
+    // Two steps down, at `m.a`: the guard reads the leaf the op's path
+    // names, not the object `m` above it.
     let n = j.ask(add("x", &["m", "a"], Value::Int(1)).guard(G::Equals(Value::Int(1))));
     assert_eq!(j.answer(n, 0), done(n, 3));
     j.through(1);
