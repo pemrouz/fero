@@ -56,8 +56,8 @@
 //! handed-in write, but only the refused change of one put back. Its
 //! changes share a partition, or its first change is answered
 //! `cross-partition`; one that could never fit an empty batch has its
-//! first change answered `too-large`; one that does not fit what is left
-//! of a batch waits for the seal whole. It is never split, so Node's
+//! first change answered `too-large`, whatever the open batch holds; one
+//! that does not fit what is left of a batch waits for the seal whole. It is never split, so Node's
 //! line, which rebuilds a hand-in stopped past its first change, never
 //! rebuilds one without its bit.
 //!
@@ -81,7 +81,7 @@ use wire::ask::{AskParts, Item, Write};
 use wire::hand::{read, Head, Outcome, Writes};
 use wire::num::len64;
 
-use crate::batch::{Fit, RECORD_MOST};
+use crate::batch::{Fit, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
@@ -148,11 +148,16 @@ impl Group {
         // their bounds (an op's 8 counted on every write, since A2), and
         // only when that does not fit by the sum. One that does not fit what is left of a batch
         // that holds records waits for the seal, nothing of it judged; one
-        // that could never fit an empty batch is judged write by write.
+        // that could never fit an empty batch is judged write by write, or,
+        // taken whole, refused.
         let writes = h.writes();
-        let fit = match self.fit(len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE)) {
-            Fit::Fits => Fit::Fits,
-            _ => self.fit(writes.map(|w| write_most(&w.write)).sum()),
+        let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE);
+        let (fit, most) = match self.fit(quick) {
+            Fit::Fits => (Fit::Fits, quick),
+            _ => {
+                let most = writes.map(|w| write_most(&w.write)).sum();
+                (self.fit(most), most)
+            }
         };
         if fit == Fit::Full {
             fx.full = Some(0);
@@ -165,8 +170,14 @@ impl Group {
         let mut last = 0;
         let mut stopped = false;
         if h.whole() {
-            // Taken whole: never split (`writer-judging.6`).
-            last = self.hand_whole(c, reply, run, h.writes(), split, held, fx);
+            // Taken whole: never split (`writer-judging.6`). One that could
+            // never fit an empty batch is refused `too-large` whatever the
+            // open batch holds: while the batch before waits, the cap's
+            // check says `Wait`, not `Never`, for one past any batch too
+            // (fixed at the batches' review). Read only once that check,
+            // which holds `links.4`, has found it does not fit.
+            let never = split || (fit == Fit::Wait && most > ROOM_MOST);
+            last = self.hand_whole(c, reply, run, h.writes(), never, held, fx);
         } else {
             for (k, w) in (0u32..).zip(h.writes()) {
                 // Past an empty batch's room, the hand-in stops before the

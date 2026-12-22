@@ -1536,6 +1536,31 @@ fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
     }
 }
 
+/// B7, the review of A2's batches: a whole hand-in that could never fit
+/// an empty batch is refused `too-large` whole (spec/SURFACE.md 5.8 pick
+/// 6) also while the batch before waits for its place and the open batch
+/// holds records, where the cap's check says "wait", not "never". It was
+/// judged past the cap there: an open batch of four records past 1 MiB.
+/// Its first change is answered, resting on the log end; nothing of it is
+/// judged, and the step does not stop.
+#[test]
+fn b7_a_whole_hand_in_past_any_batch_is_too_large_while_the_batch_before_waits() {
+    const KIB_400: usize = 400 << 10;
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let (first, said) = t.plain("m");
+    assert!(said.is_empty());
+    assert!(!t.seal().is_empty(), "the batch before waits for its place");
+    let (second, said) = t.plain("n");
+    assert!(said.is_empty());
+    let ws = [set(1, "e", 0).size(KIB_400), set(2, "f", 0).size(KIB_400), set(3, "g", 0).size(KIB_400)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty(), "the refusal waits for the log end it was judged on");
+    assert_eq!(t.fx.full, None, "the step goes on");
+    assert_eq!(t.g.open().1, 1, "nothing of it is judged: the open batch holds the plain write alone");
+    let plain = |number: u64, seq: u64| ((1, number, 0, 0, Some(seq), None), 0);
+    assert_eq!(t.waiting(), [plain(first, 2), plain(second, 3), (refused(c, TOO_LARGE), 1)]);
+}
+
 /// B7 (gate 10): in a copy of this binary with `id` off, each test of
 /// `tests` goes red.
 #[cfg(feature = "switch")]
