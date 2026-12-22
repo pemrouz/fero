@@ -11,9 +11,10 @@
 //!   entries made as bytes, applied by a follower; and entries the judge
 //!   made from asks, applied by the leader from its tail rows and by a
 //!   follower from their bytes. A listener comes and goes between takes.
-//!   What each record notes beside its row, its slot's sequence, its
-//!   stream's mark and its kept answer, is held to a twin copy that always
-//!   listens, so folds each record alone. With the tally, each copy is
+//!   A run's records come from up to three writers' streams, each with a
+//!   floor that moves. What each record notes beside its row, its slot's
+//!   sequence, its stream's mark and its kept answer, is held to a twin
+//!   copy that always listens, so folds each record alone. With the tally, each copy is
 //!   seen to fold runs in one pass: the leader those of a batch a merge
 //!   was judged into, a follower those of an entry with two records in a
 //!   row on one key.
@@ -317,8 +318,18 @@ impl Copy {
     }
 }
 
-/// An entry's bytes: `recs`, the first of sequence `base`, of term 1.
+/// An entry's bytes: `recs`, the first of sequence `base`, of term 1, all
+/// in stream 1.
 fn entry(base: u64, recs: &[Rec]) -> Vec<u8> {
+    entry_in(base, recs, 0)
+}
+
+/// An entry's bytes: `recs`, the first of sequence `base`, of term 1. Its
+/// records' streams: with `spread` 0 all stream 1; else streams 1 to 3 in
+/// turn, `spread` records each, so a run's records may sit in several
+/// streams. A record's number is its sequence, and its floor a little
+/// below it, by an amount that moves from record to record.
+fn entry_in(base: u64, recs: &[Rec], spread: u64) -> Vec<u8> {
     let mut out = Vec::new();
     begin(&mut out);
     for (seq, r) in (base..).zip(recs) {
@@ -329,7 +340,8 @@ fn entry(base: u64, recs: &[Rec]) -> Vec<u8> {
         let rows: Vec<Step<'_>> = rows.steps().unwrap().collect();
         put_change(&mut bytes, &rows, &steps(&r.path), None, r.value.as_deref());
         let change = Reader::new(&bytes).change(ty, false, &mut keys).unwrap();
-        let numbers = Numbers { stream: 1, number: seq, floor: seq.saturating_sub(4) };
+        let stream = seq.checked_div(spread).map_or(1, |n| 1 + n % 3);
+        let numbers = Numbers { stream, number: seq, floor: seq.saturating_sub(1 + seq * 7 % 6) };
         put_change_record(&mut out, seq, &numbers, &change);
     }
     let head = Head { resource: RES, group: OPTS.group, term: 1, base, time: 0 };
@@ -522,6 +534,7 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
     let mut folded = 0;
     for seed in 1..=40 {
         let mut s = Seeded(seed);
+        let mut writers = Seeded(seed * 104_729);
         let big = seed % 5 == 0;
         let mut copy = Copy::new();
         let mut twin = Copy::twin();
@@ -541,7 +554,9 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
                 }
                 _ => {
                     let recs = seeded_recs(&mut s, big);
-                    let data = entry(next, &recs);
+                    // Streams drawn apart, so the rest of the draw stays as
+                    // it was.
+                    let data = entry_in(next, &recs, writers.below(4));
                     index += 1;
                     next += u64::try_from(recs.len()).unwrap();
                     let (before, rows) = (m.window.len(), m.rows.clone());
@@ -593,7 +608,10 @@ struct Lead {
     follow: Copy,
     twins: [Copy; 2],
     keys: Keys,
-    number: u64,
+    /// How many asks were given, and the last number of each of the
+    /// writers' three streams.
+    asked: u64,
+    numbers: [u64; 3],
     index: u64,
 }
 
@@ -604,13 +622,22 @@ impl Lead {
             c
         };
         let twins = [gained(Copy::twin()), Copy::twin()];
-        Lead { lead: gained(Copy::new()), follow: Copy::new(), twins, keys: Keys::new(), number: 0, index: 1 }
+        let (keys, numbers) = (Keys::new(), [0; 3]);
+        Lead { lead: gained(Copy::new()), follow: Copy::new(), twins, keys, asked: 0, numbers, index: 1 }
+    }
+
+    /// Gives one ask of the write `what` on row `k`, in stream 10 with
+    /// floor 0, as [`Lead::ask_in`] gives it.
+    fn ask(&mut self, k: usize, what: &Do) {
+        self.ask_in(k, what, 0, 0);
     }
 
     /// Gives one ask of the write `what` on row `k`, judged, unless its
     /// bytes do not read strictly (a value nested too deep in a merge's
-    /// operand), which a client refuses at issue.
-    fn ask(&mut self, k: usize, what: &Do) {
+    /// operand), which a client refuses at issue. It is in stream `10 +
+    /// stream`, of that stream's next number, with a floor `back` below
+    /// that number.
+    fn ask_in(&mut self, k: usize, what: &Do, stream: usize, back: u64) {
         let rows = [Step::Text("p"), Step::Text(ROWS[k])];
         let mut w = Vec::new();
         match what {
@@ -627,10 +654,12 @@ impl Lead {
             }
         }
         let Ok(w) = Reader::new(&w).ask_write(&mut self.keys) else { return };
-        self.number += 1;
-        let parts =
-            AskParts { stream: 1, number: self.number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
-        let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: self.number, session: 1 }, parts };
+        self.asked += 1;
+        self.numbers[stream] += 1;
+        let number = self.numbers[stream];
+        let (stream, floor) = (10 + u64::try_from(stream).unwrap(), number.saturating_sub(back));
+        let parts = AskParts { stream, number, floor, copy: 0, before: 0, count: 1, item: Item::Write(w) };
+        let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: self.asked, session: 1 }, parts };
         for l in [&mut self.lead, &mut self.twins[0]] {
             l.g.step(&mut l.c, Input::Asks(&[ask]), &mut l.fx);
         }
@@ -714,6 +743,7 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
     let mut folded = [0; 2];
     for seed in 1..=30 {
         let mut s = Seeded(seed * 7919);
+        let mut writers = Seeded(seed * 104_729);
         let big = seed % 10 == 0;
         let mut l = Lead::new();
         let mut m = Model::default();
@@ -731,11 +761,19 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
                     m.listen(on);
                 }
                 _ => {
+                    // In one batch in three every ask is on one row, so a
+                    // run often holds the records of asks of several
+                    // writers.
+                    let hot = (writers.below(3) == 0).then(|| usize::try_from(writers.below(4)).unwrap());
                     for _ in 0..1 + s.below(5) {
-                        let k = usize::try_from(s.below(4)).unwrap();
+                        let k = hot.unwrap_or(usize::try_from(s.below(4)).unwrap());
                         let what = seeded_do(&mut s, big);
                         merges += usize::from(matches!(what, Do::Merge(_)));
-                        l.ask(k, &what);
+                        // Three writers' streams, and floors a little below
+                        // each number, drawn apart so the rest of the draw
+                        // stays as it was.
+                        let stream = usize::try_from(writers.below(3)).unwrap();
+                        l.ask_in(k, &what, stream, writers.below(4));
                     }
                     let before = m.window.len();
                     if let Some((data, made, followed)) = l.through() {
