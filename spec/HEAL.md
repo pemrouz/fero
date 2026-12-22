@@ -454,7 +454,7 @@ The home log's records (2.2) and every group's settings and fold version records
 
 ### 3.5 A snapshot (SHAPES 9)
 
-Field 8, L2's tables (`judging-state.1`): slot sequences, each stream's high mark, kept answers and floor, the fence table, caller keys, the last writer time and, since G0's review, the sessions the group's log has ended (`client-sessions.5`; 2.10), each table in blocks with their own checksums as the rows' blocks. Closes question 22's tables. The head gains a digest of the rows, for the history window's snapshot (2.10). The rows are in key order within each slot, so two copies' snapshots of one index are byte for byte equal *(reasoned; the `snapshot-equal` monitor, 5.1, holds it)*.
+Field 8, L2's tables (`judging-state.1`): slot sequences, each stream's high mark, kept answers and floor, the fence table, caller keys, the last writer time and, since G0's review, the sessions the group's log has ended (`client-sessions.5`; 2.10), each table in blocks with their own checksums as the rows' blocks. Closes question 22's tables. The head gains a digest of the rows, for the history window's snapshot (2.10). The rows are in key order within each slot, and, since G0's review, the blocks are cut by a fixed rule from the rows alone (a block ends at the first row that brings it to 64 KiB) with each block's checksum over its count and its rows, so two copies' snapshots of one index are byte for byte equal *(reasoned; the `snapshot-equal` monitor, 5.1, holds it)*.
 
 ### 3.6 Across the line (SHAPES 10)
 
