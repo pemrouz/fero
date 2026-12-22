@@ -29,7 +29,7 @@
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, type Tally, carriesOp, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { Ack, Handle, type Tally, carriesOp, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf, stepOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
 import { mergeAtIssue, opAtIssue } from '../client/src/op.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
@@ -47,6 +47,12 @@ import type { Stream } from '../client/src/session.ts'
 const UNENCODABLE = 2
 const NO_SUCH_METHOD = 22
 const THREW = 56
+
+/**
+ * The hint of a handler's room write on a room of its own group, refused until A9's step orders a
+ * handler's writes (spec/SURFACE.md 5.9, item 4; 7.3 item 21, the owner's to reword).
+ */
+export const ROOM_OWN = 'Write this room from a client, or from a handler of another group: in a handler of its own group a room write is not built yet (A9 orders a handler\'s writes).'
 
 /** What a handler is given beside its argument. */
 export interface Ctx {
@@ -258,13 +264,23 @@ export class Run {
   /**
    * A room write from the handler: checked and encoded once by the client's room path
    * (client/src/room.ts), an own ask on the run's stream. A hand-in carries no room write, since
-   * its removes are known only once the judge reads the room; so it keeps no order with the run's
-   * hand-in writes before it (spec/SURFACE.md 5.9, the client's room forms, item 4).
+   * its removes are known only once the judge reads the room; so a room of the run's own group,
+   * whose rows' writes go down in the run's hand-in, could take it in another order than made,
+   * and is refused `bad-arg` until A9's step orders a handler's writes. A room of the other group,
+   * or any room in a root call's run, goes: the run's writes to its rows are own asks in the same
+   * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
+   * item 4, as fixed at the step's review).
    */
   #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> {
     const name = this.place.name
     if (this.#over || this.#end !== null) {
       return ended(name, false, refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' }))
+    }
+    const room = stepOf(steps[0])
+    const group = this.place.group
+    // A step the room path refuses (not text or a number) goes on to its refusal there.
+    if (group !== null && (typeof room === 'string' || typeof room === 'number') && this.place.groupOf(slotOfStep(room)) === group) {
+      return ended(name, false, refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN }))
     }
     const way = this.#ownWay()
     if (way instanceof Error) return ended(name, false, way)
