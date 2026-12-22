@@ -27,15 +27,15 @@
 //!   that carries Node's frames, the configurations), [`full_disk`] (its
 //!   disk, under Node's Raft since H4c), [`full_journal`] (the stand-in
 //!   journal, in SHAPES's bytes since R4), [`full_monitor`] (its monitors,
-//!   with [`full_lapse`], `after-lapse`'s Node half), [`full_trace`]
+//!   with [`full_lapse`], `after-lapse`'s Node half), [`full_threads`] (a
+//!   server of several kernel threads, since HT3), [`full_trace`]
 //!   (`tape-read`, the check of a seed's tapes and journals, since R4) and
 //!   [`full_client`] (the Rust driver and the scripted client, the
 //!   stand-ins for `world/run.ts` and the TypeScript client). Its starts,
 //!   turns and clients run outside ([`exec::Outside`]).
 //!
-//! `lead_kernel`, `kernel_events`, `full`, `full_monitor`, `full_client`,
-//! `full_journal` and `full_trace` are the only files that name the
-//! `kernel` and `wire` crates.
+//! `lead_kernel`, `kernel_events`, `replay*` and the `full*` files are the
+//! only ones that name the `kernel` and `wire` crates.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
 //! containers, no floats, and no machine-sized integer outside [`num`]. The
@@ -53,6 +53,7 @@ pub mod full_disk;
 pub mod full_journal;
 pub mod full_lapse;
 pub mod full_monitor;
+pub mod full_threads;
 pub mod full_trace;
 pub mod kernel_events;
 pub mod lead;
@@ -68,5 +69,6 @@ pub mod num;
 pub mod p2;
 pub mod payload;
 pub mod replay;
+pub mod replay_hub;
 pub mod rng;
 pub mod trace;

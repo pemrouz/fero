@@ -30,6 +30,8 @@
 //!   halves, one kind 12); 9 (a sub dropped with no `END`); kind 24 on the
 //!   front alone; kind 25 (a thread takes only the messages its list
 //!   names); and a forward's ask number tagged with its thread.
+//! - Who pings (as built at HT3, pick 16): each thread once at a member
+//!   link's up, then the front alone, every `ping_ms`.
 //!
 //! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
 //! lapse's two phases are each switched off in a copy of this binary,
@@ -47,7 +49,7 @@ use common::inside::{self, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, Consensus, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::answer::{Member, DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
@@ -848,6 +850,10 @@ fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     w.ts[1].gain(ORDERS, 1);
     w.carry();
     let (home, _) = w.ts[0].gather();
+    assert!(!kinds(&home).contains(&OPENED), "group 1's rows wait for their gather");
+    w.ts[1].gather();
+    w.carry();
+    let (home, _) = w.ts[0].gather();
     let opened: Vec<Vec<u8>> = items(&home).into_iter().filter(|i| i.0 == OPENED).map(|i| i.1).collect();
     assert_eq!(opened.len(), 1, "one kind 10 for the reopen");
     let mut r = wire::Reader::new(&opened[0]);
@@ -1058,6 +1064,46 @@ fn a_close_drops_a_fresh_point_s_halves() {
     a.done();
 }
 
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, as
+/// built at HT3, after its review, 1): group 1's thread applies a change
+/// and with it reaches a point, and is opened again over its rows. Neither
+/// half goes home before the gather that takes the change, since the main
+/// thread reads these rows as of it; with nothing waiting to be gathered a
+/// half goes at once. Red on HT1's code, which handed both at once, so that
+/// a take that gathered the home thread alone said "reached" or "open"
+/// while a read of group 1's rows missed them.
+#[test]
+fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
+    let (_, mut leads) = two();
+    leads.gain(ORDERS, 1);
+    leads.client(LINK);
+    leads.send(LINK, &write(1, ORDERS, &[&part(1), "r"], 5, 1));
+    let batch = leads.pending.last().expect("the write's batch").2.clone();
+    let (_, mut b) = two();
+    b.follows(ORDERS, 1, 1);
+    b.gather();
+    b.handed();
+    let of = |t: &mut T, form: u8| t.handed().iter().filter(|h| h.1[0] == form).count();
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 1 });
+    b.read_index(1, 1, 1);
+    b.feed(key_of(ORDERS, 1), 1, &[&batch], true);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "the point's index is applied");
+    b.tick(2);
+    assert_eq!(of(&mut b, 6), 0, "the change waits for a gather, and the half with it");
+    b.gather();
+    assert_eq!(of(&mut b, 6), 1, "the gather that takes the change hands the half");
+    b.form(&Hand::Fresh { resource: ORDERS_NO, point: 2 });
+    b.read_index(1, 1, 2);
+    assert_eq!(of(&mut b, 6), 1, "nothing waits: at once");
+
+    b.reopen(ORDERS_NO, 1, ORDERS);
+    assert_eq!(b.view(key_of(ORDERS, 1)).applied, 1, "opened again over its row");
+    assert_eq!(of(&mut b, 5), 0, "the row restored waits for a gather");
+    b.gather();
+    assert_eq!(of(&mut b, 5), 1);
+    b.done();
+}
+
 // Form 9: a sub dropped.
 
 /// Form 9: `flow` drops the sub with no `END` and no later `DELTA`, and
@@ -1112,6 +1158,14 @@ fn kind_24_the_front_records_a_line_call_and_nothing_more() {
     }));
     assert!(called.is_err());
     assert!(matches!(a.events().last(), Some(tape::Event::Called { .. })));
+}
+
+/// RP4 at the front (`input-recorder.6`): off, the front's record of a line
+/// call is on no tape, as a call's under one thread is.
+#[cfg(feature = "switch")]
+#[test]
+fn input_recorder_6_off_at_kind_24_bites() {
+    bites("input-recorder.6", "kind_24_the_front_records_a_line_call_and_nothing_more");
 }
 
 /// Kind 25: one client frame with a write for each group goes whole to
@@ -1265,6 +1319,42 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     b.by_peer(1, &m);
     assert_eq!(b.said(), [(LINK, 40, DONE)]);
     b.done();
+}
+
+// Who pings (2.15 item 3, "Pings"; as built at HT3, pick 16).
+
+/// Under `Threads::Group` each thread's first frame on a member link is a
+/// `PING`, and after it the front alone pings the link, every `ping_ms`,
+/// whatever else went on it; no other thread does, its group held or not.
+/// Red on a build where every thread pings as `Threads::One`'s Node does:
+/// its front, which holds no group, never pings, and its group's thread
+/// does.
+#[test]
+fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
+    const PEER_LINK: u32 = 7;
+    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..inside::DIALS };
+    for idle in [false, true] {
+        let dials = kernel::Dials { ping_idle: idle, ..dials };
+        let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
+        b.open(ORDERS_NO, 1, ORDERS);
+        for t in [&mut front, &mut b] {
+            t.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
+            assert_eq!(t.verbs(PEER_LINK), [frame::PING], "each thread's first frame on the link");
+        }
+        for ms in 2..=301 {
+            // The front answers an ask that names no open resource now and
+            // then, so the link is never quiet for `ping_ms`.
+            if ms % 50 == 0 {
+                front.send(PEER_LINK, &write(ms, "nowhere", &["a", "r"], 5, ms));
+                assert_eq!(front.verbs(PEER_LINK), [ANSWER]);
+            }
+            front.tick(ms);
+            let want: &[u8] = if ms % 100 == 1 { &[frame::PING] } else { &[] };
+            assert_eq!(front.verbs(PEER_LINK), want, "the front at {ms} ms, ping_idle {idle}");
+            b.tick(ms);
+            assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at {ms} ms, ping_idle {idle}");
+        }
+    }
 }
 
 // Forms 2, 3, 4 and 7: a session's lapse in two phases.
@@ -1962,4 +2052,464 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
 #[test]
 fn input_recorder_3_off_at_kind_25_bites() {
     bites("input-recorder.3", "kind_25_s_pointer_form_names_its_own_rows_alone");
+}
+
+// The hub's `Line` (as built at HT3, pick 5).
+
+/// A server of three threads with its hub: the front made at once, a
+/// thread a group at the open, every hand-off carried after each call.
+struct Hubbed {
+    w: World,
+    woken: alloc::collections::BTreeSet<u64>,
+    /// The records the front took, each its call and its threads.
+    records: Vec<(u8, Vec<u64>)>,
+    /// The parts of the last call, each its thread and what it was asked.
+    parts: Vec<(u64, hub::Ask)>,
+}
+
+impl hub::Door for Hubbed {
+    fn record(&mut self, call: u8, input: &[u8], threads: &[u64]) {
+        let mut list = Vec::new();
+        if call == 2 {
+            tape::put_rising(&mut list, threads);
+        }
+        self.parts.clear();
+        self.records.push((call, threads.to_vec()));
+        self.w.ts[0].step(NodeIn::Called { call, input, threads: &list });
+    }
+    fn step(&mut self, parts: Vec<hub::Part>) -> Vec<hub::Got> {
+        let mut out = Vec::new();
+        for p in parts {
+            let t = &mut self.w.ts[usize::try_from(p.thread).unwrap()];
+            let mut filled = Vec::new();
+            match &p.ask {
+                hub::Ask::HandIn(b) => t.step(NodeIn::Line(LineCall::HandIn(b))),
+                hub::Ask::Sub(message) => t.step(NodeIn::Line(LineCall::Sub { link: 0, message })),
+                hub::Ask::Health { room } => {
+                    filled.resize(usize::try_from(*room).unwrap(), 0);
+                    t.step(NodeIn::Line(LineCall::Health(&mut filled)));
+                }
+                hub::Ask::Read { resource, form, operands, room } => {
+                    filled.resize(usize::try_from(*room).unwrap(), 0);
+                    let (resource, form) = (*resource, *form);
+                    t.step(NodeIn::Line(LineCall::Read { resource, form, operands, buf: &mut filled }));
+                }
+                hub::Ask::Listen { resource, on, fields } => {
+                    t.step(NodeIn::Line(LineCall::Listen { resource: *resource, on: *on, fields }));
+                }
+                hub::Ask::Hand(body) => t.hand(body),
+            }
+            if t.out.wake {
+                self.woken.insert(p.thread);
+            }
+            filled.truncate(usize::try_from(t.out.line).unwrap());
+            let (items, cuts) = (t.out.items.clone(), t.out.cuts.clone());
+            out.push(hub::Got { line: t.out.line, filled, items, cuts });
+            self.parts.push((p.thread, p.ask));
+        }
+        out
+    }
+    fn woken(&mut self) -> Vec<u64> {
+        core::mem::take(&mut self.woken).into_iter().collect()
+    }
+    fn threads(&mut self) -> Vec<u64> {
+        (0..).zip(&self.w.ts).map(|(i, _)| i).collect()
+    }
+    /// Two threads at the one name's first open, the same two at a reopen.
+    fn place(&mut self, number: u64, _name: &str) -> [u64; 2] {
+        if self.w.ts.len() > 1 {
+            for g in 0..2u16 {
+                self.w.ts[usize::from(g) + 1].holds.push((number, g));
+            }
+            return [1, 2];
+        }
+        let at = u64::try_from(self.w.ts.len()).unwrap();
+        for g in 0..2 {
+            let mut t = T::new(at + u64::from(g));
+            t.holds.push((number, g));
+            self.w.ts.push(t);
+        }
+        [at, at + 1]
+    }
+    fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
+        (Vec::new(), Vec::new())
+    }
+    fn durable(&mut self) -> u64 {
+        300
+    }
+}
+
+/// A server's hub and its threads, `ORDERS` open and led on both groups,
+/// with `rows` rows a group, `["<part(g)>", "r<k>"]`, each a write of the
+/// client's `LINK`, all taken.
+fn hubbed(rows: u64) -> (hub::Line, Hubbed) {
+    let mut line = hub::Line::new("shop");
+    let mut door = Hubbed {
+        w: World { ts: vec![T::new(0)] },
+        woken: alloc::collections::BTreeSet::new(),
+        records: Vec::new(),
+        parts: Vec::new(),
+    };
+    assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1);
+    let form = |a: &hub::Ask| match a {
+        hub::Ask::Hand(b) => b[0],
+        _ => 0,
+    };
+    let made: Vec<(u64, u8)> = door.parts.iter().map(|(t, a)| (*t, form(a))).collect();
+    assert_eq!(made, [(1, 10), (1, 4), (2, 10), (2, 4)], "each thread's open, then its lapses");
+    door.w.carry();
+    for g in 0..2u16 {
+        let t = &mut door.w.ts[usize::from(g) + 1];
+        t.gain(ORDERS, g);
+        t.client(LINK);
+        let mut m = Vec::new();
+        for i in 1..=rows {
+            m.extend_from_slice(&write(i, ORDERS, &[&part(g), &format!("r{i}")], 5 + u64::from(g), i));
+        }
+        t.send(LINK, &m);
+        t.commit(ORDERS, g);
+        door.woken.insert(u64::from(g) + 1);
+    }
+    door.w.carry();
+    let mut buf = vec![0; 1 << 16];
+    let n = line.call(2, &room(&buf), &mut buf, &mut door);
+    assert_eq!(kinds(&buf[..usize::try_from(n).unwrap()]).iter().filter(|&&k| k == NOTICES).count(), 2);
+    assert!(line.is_empty());
+    assert_eq!(door.records.last().unwrap(), &(2, vec![1, 2]), "a take's record names its threads");
+    (line, door)
+}
+
+/// Call 8's open input.
+fn open_input(name: &str) -> Vec<u8> {
+    let mut i = vec![1, u8::try_from(name.len()).unwrap()];
+    i.extend_from_slice(name.as_bytes());
+    i.extend_from_slice(&[8, 0]);
+    i
+}
+
+/// A call's input that is its buffer's size.
+fn room(buf: &[u8]) -> Vec<u8> {
+    let mut i = Vec::new();
+    wire::num::put_varint(&mut i, u64::try_from(buf.len()).unwrap());
+    i
+}
+
+/// Call 6 on resource 1 into a room of `room` bytes: what it filled.
+fn hub_read(line: &mut hub::Line, door: &mut Hubbed, form: u8, operands: &[u8], room: usize) -> Vec<u8> {
+    let mut buf = vec![0xaa; room];
+    let mut i = Vec::new();
+    wire::num::put_varint(&mut i, 1);
+    wire::num::put_varint(&mut i, u64::try_from(room).unwrap());
+    i.push(form);
+    i.extend_from_slice(operands);
+    let n = usize::try_from(line.call(6, &i, &mut buf, door)).unwrap();
+    assert!(buf[n..].iter().all(|&b| b == 0xaa), "nothing written past what it filled");
+    buf.truncate(n);
+    buf
+}
+
+/// A row as call 6 gives it: its key's steps, when the form gives them, and
+/// its number; the reader past its version and value.
+fn row_of(r: &mut wire::Reader<'_>, key: bool, number: bool) -> (Vec<String>, u64) {
+    let steps = if key { r.steps().unwrap().map(|s| format!("{s:?}")).collect() } else { Vec::new() };
+    let n = if number { r.varint().unwrap() } else { 0 };
+    r.position().unwrap();
+    r.skip_value().unwrap();
+    (steps, n)
+}
+
+/// A pass of the whole resource 1 in rooms of `room` bytes, each row's key
+/// and number in the order given; `None` when a room holds not even a row.
+fn passed(line: &mut hub::Line, door: &mut Hubbed, room: usize) -> Option<Vec<(Vec<String>, u64)>> {
+    let mut rows = Vec::new();
+    let mut from = 0;
+    loop {
+        let mut ops = Vec::new();
+        wire::num::put_varint(&mut ops, from);
+        ops.push(0);
+        let got = hub_read(line, door, 3, &ops, room);
+        if got.is_empty() {
+            return None;
+        }
+        let mut r = wire::Reader::new(&got);
+        while r.u8().unwrap() == 1 {
+            rows.push(row_of(&mut r, true, true));
+        }
+        let next = r.varint().unwrap();
+        assert!(r.is_done());
+        if next == 0 {
+            return Some(rows);
+        }
+        assert!(next > from, "a pass goes on from a later place: {from}, {next}");
+        from = next;
+    }
+}
+
+/// Call 6 through the hub over two threads' groups: forms 1 and 2 in the
+/// caller's order, whichever group each entry is in; form 3 on from group
+/// 0's rows into group 1's in one room, in any room each row once; form 4
+/// the sum; and an answer that does not fit fills nothing.
+#[test]
+fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
+    let (mut line, mut door) = hubbed(9);
+    let (p0, p1) = (part(0), part(1));
+    // Form 1, the groups' keys mixed, one with no row.
+    let keys = [(&p1, "r3"), (&p0, "r1"), (&p0, "none"), (&p1, "r1"), (&p0, "r9")];
+    let mut ops = Vec::new();
+    wire::num::put_varint(&mut ops, 5);
+    for (p, r) in keys {
+        wire::change::put_steps(&mut ops, &[Step::Text(p), Step::Text(r)]);
+    }
+    let got = hub_read(&mut line, &mut door, 1, &ops, 1 << 12);
+    let mut r = wire::Reader::new(&got);
+    let mut numbers = Vec::new();
+    for (p, _) in keys {
+        numbers.push((r.u8().unwrap() == 1).then(|| row_of(&mut r, false, true).1));
+        if let Some(Some(n)) = numbers.last() {
+            assert_eq!(n % 2, u64::from(group_of(p)), "a row's number says its group");
+        }
+    }
+    assert!(r.is_done());
+    assert!(numbers[2].is_none() && numbers.iter().flatten().count() == 4, "{numbers:?}");
+    // One byte less than it needs: nothing.
+    assert_eq!(hub_read(&mut line, &mut door, 1, &ops, got.len()), got);
+    assert_eq!(hub_read(&mut line, &mut door, 1, &ops, got.len() - 1), []);
+    // Form 2, those numbers in another order, and one of no place.
+    let asked = [numbers[4].unwrap(), numbers[0].unwrap(), 1 << 20, numbers[3].unwrap(), numbers[1].unwrap()];
+    let mut ops = Vec::new();
+    wire::num::put_varint(&mut ops, 5);
+    asked.iter().for_each(|&n| wire::num::put_varint(&mut ops, n));
+    let got = hub_read(&mut line, &mut door, 2, &ops, 1 << 12);
+    let mut r = wire::Reader::new(&got);
+    let want = [Some((&p0, "r9")), Some((&p1, "r3")), None, Some((&p1, "r1")), Some((&p0, "r1"))];
+    for w in want {
+        let mut at = r;
+        if at.varint().unwrap() == 0 {
+            r = at;
+            assert_eq!(w, None);
+            continue;
+        }
+        let key: Vec<String> = r.steps().unwrap().map(|s| format!("{s:?}")).collect();
+        let (p, k) = w.expect("a place where none was asked");
+        assert_eq!(key, [format!("{:?}", Step::Text(p)), format!("{:?}", Step::Text(k))]);
+        assert_eq!(r.u8().unwrap(), 1);
+        row_of(&mut r, false, false);
+    }
+    assert!(r.is_done());
+    assert_eq!(hub_read(&mut line, &mut door, 2, &ops, got.len() - 1), []);
+    // Form 3 in one room, then in every room down to one that holds no row.
+    let whole = passed(&mut line, &mut door, 1 << 12).unwrap();
+    assert_eq!(whole.len(), 18);
+    assert!(whole[..9].iter().all(|r| r.1 % 2 == 0) && whole[9..].iter().all(|r| r.1 % 2 == 1), "group 0's first");
+    let mut held = 0;
+    for room in (1..400).rev() {
+        match passed(&mut line, &mut door, room) {
+            Some(rows) => assert_eq!(rows, whole, "a pass in rooms of {room} bytes"),
+            None => held = held.max(room),
+        }
+    }
+    assert!(held > 0 && held < 60, "the most a room holds with no row in it: {held}");
+    // Over one partition: its group's thread alone.
+    let mut ops = vec![0, 1];
+    wire::change::put_steps(&mut ops, &[Step::Text(&p1)]);
+    let got = hub_read(&mut line, &mut door, 3, &ops, 1 << 12);
+    assert!(got.ends_with(&[0, 0]));
+    assert_eq!(door.parts.iter().map(|p| p.0).collect::<Vec<_>>(), [2]);
+    // Forms 4 and 5.
+    assert_eq!(hub_read(&mut line, &mut door, 4, &[], 10), [18]);
+    assert_eq!(hub_read(&mut line, &mut door, 4, &[], 0), []);
+    let mut name = Vec::new();
+    wire::num::put_u64(&mut name, 5);
+    assert_eq!(hub_read(&mut line, &mut door, 5, &name, 10), [], "no marks of that name");
+    door.w.ts.iter().for_each(T::done);
+}
+
+/// Call 6's form 5 through the hub: a name's marks on both groups, group
+/// 0's first, whole or not at all in every room. Red on a hub that takes a
+/// thread's 0 for no marks: in a room the other thread's marks fit, those
+/// come back as if they were every one (spec/SHELL.md 2.15, as built at
+/// HT3, after its review, 6).
+#[test]
+fn the_hub_s_marks_are_every_one_or_none() {
+    const H: u64 = 0x2a;
+    let mark = |ask: u64, slot: u16, number: u64| {
+        let head = AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: id(ORDERS),
+            check: None,
+            stream: 1 << 63 | H << 12 | 3,
+            number,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 1000,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 1,
+        };
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        put_ask_mark(&mut m, slot);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let (mut line, mut door) = hubbed(1);
+    // One mark on group 0, two on group 1, so each thread needs a room of
+    // its own size.
+    door.w.ts[1].send(LINK, &mark(50, 7, 255));
+    door.w.ts[1].commit(ORDERS, 0);
+    door.w.ts[2].send(LINK, &[mark(51, 2_100, 511), mark(52, 4_000, 511)].concat());
+    door.w.ts[2].commit(ORDERS, 1);
+    let mut name = Vec::new();
+    wire::num::put_u64(&mut name, H);
+    let whole = hub_read(&mut line, &mut door, 5, &name, 1 << 10);
+    let mut want = Vec::new();
+    for (slot, number) in [(7, 255), (2_100, 511), (4_000, 511)] {
+        wire::num::put_u16(&mut want, slot);
+        wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 3);
+        wire::num::put_varint(&mut want, number);
+    }
+    assert_eq!(whole, want);
+    for room in 0..whole.len() {
+        assert_eq!(hub_read(&mut line, &mut door, 5, &name, room), [], "in {room} bytes");
+    }
+    door.w.ts.iter().for_each(T::done);
+}
+
+/// Call 4 through the hub: one journal row with the journal thread's mark,
+/// both groups' rows by group, the front's link rows alone; whole rows in
+/// every room, the same ones a longer room starts with.
+#[test]
+fn the_hub_s_health_is_one_server_s_rows() {
+    let (mut line, mut door) = hubbed(1);
+    for t in &mut door.w.ts {
+        t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
+    }
+    let mut read = |room: usize| {
+        let mut buf = vec![0; room];
+        let mut i = Vec::new();
+        wire::num::put_varint(&mut i, u64::try_from(room).unwrap());
+        let n = usize::try_from(line.call(4, &i, &mut buf, &mut door)).unwrap();
+        buf.truncate(n);
+        buf
+    };
+    let whole = read(1 << 10);
+    let mut r = wire::Reader::new(&whole);
+    let mut rows = Vec::new();
+    while !r.is_done() {
+        let kind = r.u8().unwrap();
+        let len = r.varint().unwrap();
+        rows.push((kind, r.take(len).unwrap().to_vec()));
+    }
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [3, 1, 1, 2]);
+    assert_eq!(rows[0].1, [0xac, 0x02], "the journal thread's mark, 300");
+    assert_eq!(rows[1].1[16..18], [0, 0]);
+    assert_eq!(rows[2].1[16..18], [1, 0]);
+    assert_eq!(rows[3].1, [7, 0, 0, 0, 1]);
+    // Every row's end is where a room that ends there stops.
+    let mut ends = vec![0];
+    for (_, body) in &rows {
+        ends.push(ends.last().unwrap() + 2 + body.len());
+    }
+    for room in 0..whole.len() {
+        let end = *ends.iter().rev().find(|&&e| e <= room).unwrap();
+        assert_eq!(read(room), whole[..end], "health in {room} bytes");
+    }
+}
+
+/// Call 4 while a resource opened again waits for its journal: a group no
+/// thread holds a copy of yet is left out, as it is under one thread, and
+/// every row after it stays. Red on a merge that takes a row no thread gave
+/// for one that did not fit, and ends there: then the whole health of a
+/// server is its journal row while any one group is being restored.
+#[test]
+fn a_group_being_restored_leaves_the_other_rows_of_the_hub_s_health() {
+    let (mut line, mut door) = hubbed(1);
+    for t in &mut door.w.ts {
+        t.step(NodeIn::LinkUp { link: 7, hello: &hello(Role::Member, PEER) });
+        t.durable();
+    }
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 2);
+    let kinds = |line: &mut hub::Line, door: &mut Hubbed| {
+        let read = |line: &mut hub::Line, door: &mut Hubbed, size: usize| {
+            let mut buf = vec![0; size];
+            let n = usize::try_from(line.call(4, &room(&buf), &mut buf, door)).unwrap();
+            buf.truncate(n);
+            buf
+        };
+        let whole = read(line, door, 1 << 10);
+        let (mut r, mut rows, mut ends) = (wire::Reader::new(&whole), Vec::new(), vec![0]);
+        while !r.is_done() {
+            let kind = r.u8().unwrap();
+            let len = r.varint().unwrap();
+            let body = r.take(len).unwrap();
+            rows.push(if kind == 1 { (kind, body[16]) } else { (kind, 0) });
+            ends.push(ends.last().unwrap() + 2 + body.len());
+        }
+        for size in 0..whole.len() {
+            let end = *ends.iter().rev().find(|&&e| e <= size).unwrap();
+            assert_eq!(read(line, door, size), whole[..end], "health in {size} bytes");
+        }
+        rows
+    };
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (2, 0)], "no copy on either thread");
+    // Group 1's journal first, then group 0's.
+    let boot = |door: &mut Hubbed, t: usize| {
+        let t = &mut door.w.ts[t];
+        let rows: Vec<kernel::Row> = t.peers.journal.values().cloned().collect();
+        let (first, last) = (rows[0].chain, rows[rows.len() - 1].chain);
+        t.step(NodeIn::Boot { first, last, end: true, rows: &rows });
+    };
+    boot(&mut door, 2);
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 1), (2, 0)], "group 1's row, with group 0 being restored");
+    boot(&mut door, 1);
+    assert_eq!(kinds(&mut line, &mut door), [(3, 0), (1, 0), (1, 1), (2, 0)]);
+}
+
+/// The line's other calls through the hub: a name open already keeps its
+/// number, a point is numbered by the hub and its form 11 goes to both
+/// threads, a listen to both, a local `SUB` to its group's thread and a
+/// second of its number to the other's once the first has ended there, and
+/// a close out of the table before its form 10s; each whole on the
+/// front's tape, in order.
+#[test]
+fn the_hub_s_other_calls_reach_their_threads() {
+    let (mut line, mut door) = hubbed(1);
+    assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 1, "a name open already");
+    assert!(door.parts.is_empty());
+    assert_eq!(line.call(9, &[1], &mut [], &mut door), 1);
+    assert_eq!(line.call(9, &[1], &mut [], &mut door), 2);
+    let mut point = Vec::new();
+    tape::put_hand(&mut point, &Hand::Fresh { resource: 1, point: 2 });
+    assert_eq!(door.parts, [(1, hub::Ask::Hand(point.clone())), (2, hub::Ask::Hand(point))]);
+    line.call(7, &[1, 1, 0], &mut [], &mut door);
+    assert_eq!(door.parts.iter().map(|p| p.0).collect::<Vec<_>>(), [1, 2]);
+    let sub = |g: u16| {
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 9, &id(ORDERS), wire::flow::WHOLE, wire::flow::LOG, g, &[], None).unwrap();
+        let mut i = 0u32.to_le_bytes().to_vec();
+        i.extend_from_slice(&m);
+        (i, m)
+    };
+    let ((i0, m0), (i1, m1)) = (sub(0), sub(1));
+    line.call(3, &i0, &mut [], &mut door);
+    assert_eq!(door.parts, [(1, hub::Ask::Sub(m0))]);
+    line.call(3, &i1, &mut [], &mut door);
+    let mut end = Vec::new();
+    wire::flow::put_end(&mut end, 9, wire::flow::ENDED, None, None).unwrap();
+    assert_eq!(door.parts, [(1, hub::Ask::Sub(end)), (2, hub::Ask::Sub(m1))]);
+    line.call(8, &[2, 1], &mut [], &mut door);
+    assert_eq!(line.router.threads(1), None);
+    let calls: Vec<u8> = door.records.iter().map(|r| r.0).collect();
+    assert_eq!(calls, [8, 2, 8, 9, 9, 7, 3, 3, 8]);
+    let events = door.w.ts[0].events();
+    let on: Vec<u8> = events
+        .iter()
+        .filter_map(|e| if let tape::Event::Called { call, .. } = e { Some(*call) } else { None })
+        .collect();
+    assert_eq!(on, calls, "every call whole on the front's tape, in order");
+    door.w.ts.iter().for_each(T::done);
 }

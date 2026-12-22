@@ -44,7 +44,7 @@ import { Reader } from '../client/src/codec/num.ts'
 import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
+import { type SeedTrace, events, layout, oneTape, panicText, readTrace } from './tape.ts'
 import { CONFIG, ROOT, type RunInfo, START_MS, Sim, loadModule, modulePath } from './wasm.ts'
 
 /** The tape's kinds the viewer reads (SHAPES 11.10). */
@@ -959,6 +959,9 @@ export const pick = (tr: Trace, which: string | null): Write => {
 export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source => {
   const run = trace.run
   if (run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
+  // The viewer follows a write over one tape a life; a life of several kernel threads has one a
+  // thread (spec/SHELL.md 2.15, HT3's pick 17: they are read together at HT6).
+  if (run.threads !== 'one') throw new Error(`view ${folder}: a trace of --threads ${run.threads} holds a tape a kernel thread, which the viewer does not read yet; keep one with --threads one`)
   const replay = (f: () => Uint8Array | string): Uint8Array | string => {
     let v: Uint8Array | string
     try {
@@ -972,12 +975,12 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
     }
     return typeof v === 'string' ? `the replay ${v}` : v
   }
-  const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tape, k): LifeIn => ({
+  const servers = [...trace.entries()].map(([s, st]) => st.tapes.map(oneTape).map((tape, k): LifeIn => ({
     l: k + 1,
     tape,
     views: () => {
-      const bytes = layout({ tapes: [tape], journal: st.journal })
-      return { sent: replay(() => sim.replaySent(run, s, k + 1, bytes)), lines: replay(() => sim.replayLines(run, s, k + 1, bytes)) }
+      const bytes = layout({ tapes: [[tape]], journal: st.journal })
+      return { sent: replay(() => sim.replaySent(run, s, k + 1, 0, bytes)), lines: replay(() => sim.replayLines(run, s, k + 1, bytes)) }
     },
   })))
   return { run, history: trace.history, servers }

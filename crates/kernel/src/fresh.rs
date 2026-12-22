@@ -21,7 +21,7 @@ use wire::num::{ix, put_varint};
 use wire::tape::MOST_TARGET;
 
 use crate::line::item;
-use crate::node::{HandTo, Node, NodeOut};
+use crate::node::{HandTo, Node, NodeOut, Resource};
 use wire::tape::Hand;
 
 /// SHAPES 10.3's kind 12, a fresh point ended.
@@ -147,7 +147,9 @@ impl Node {
 
     /// A point's own half ended: under `Threads::One` the point ended;
     /// under `Threads::Group` group 1's thread hands its half to the home
-    /// thread (form 6), and the home thread waits for it.
+    /// thread (form 6), and the home thread waits for it. A half reached is
+    /// kept until the main thread may read what it reached
+    /// ([`Node::fresh_gathered`]).
     fn point_ended(&mut self, number: u64, point: u64, reached: bool) {
         let Some(r) = self.resources.get(&number) else { return };
         if self.thread.is_none() {
@@ -155,9 +157,32 @@ impl Node {
         } else if r.holds(0) {
             self.halves.entry(point).or_insert((number, [None; 2])).1[0] = Some(reached);
             self.fresh_joined(number, point);
+        } else if reached {
+            self.reached.push((number, point));
         } else {
-            let h = Hand::FreshHalf { resource: number, point, ended: !reached };
-            crate::handoff::hand(&mut self.handing, HandTo::Group { resource: number, group: 0 }, &h);
+            self.fresh_half(number, point, true);
+        }
+    }
+
+    /// Form 6, to the home thread.
+    fn fresh_half(&mut self, number: u64, point: u64, ended: bool) {
+        let h = Hand::FreshHalf { resource: number, point, ended };
+        crate::handoff::hand(&mut self.handing, HandTo::Group { resource: number, group: 0 }, &h);
+    }
+
+    /// At each step's end, on group 1's thread: the halves reached go home
+    /// once no change their group applied waits for a gather. The home
+    /// thread may give kind 12 in a take that did not gather this thread,
+    /// and a read of these rows then answers as of the last gather
+    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 1).
+    pub(crate) fn fresh_gathered(&mut self) {
+        let kept = core::mem::take(&mut self.reached);
+        for (number, point) in kept {
+            if self.resources.get(&number).is_some_and(Resource::ungathered) {
+                self.reached.push((number, point));
+            } else {
+                self.fresh_half(number, point, false);
+            }
         }
     }
 
@@ -176,6 +201,7 @@ impl Node {
         self.points.retain(|_, p| p.resource != number);
         self.ended.retain(|&(r, _, _)| r != number);
         self.halves.retain(|_, h| h.0 != number);
+        self.reached.retain(|h| h.0 != number);
     }
 }
 

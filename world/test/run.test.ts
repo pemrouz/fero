@@ -139,9 +139,10 @@ test('with the TypeScript clients, seeds are green and run the same with others 
     await r.seed('base', 2)
     assert.equal(await r.seed('base', 1), first)
     assert.equal(await r.seed('solo', 1), solo)
-    // Writes were made and answered, and client 1 sent its six scripted frames on each base seed.
+    // Writes were made and answered, and client 1 sent its six scripted frames on each base seed,
+    // and the one of `endpoint.ts`'s Reuse beside them.
     assert.ok(r.counts.tally.done > 0)
-    assert.equal(r.counts.scripted, 18)
+    assert.equal(r.counts.scripted, 21)
     // The takes were read strictly: items and bytes were counted, and the kinds the world gives
     // without readers were seen (a local reader's batch, kind 1, comes with readers alone).
     assert.ok(r.counts.items > 0 && r.counts.takeBytes > 0)

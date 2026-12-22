@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
-import { type SeedTrace, events, writeTrace } from '../tape.ts'
+import { type SeedTrace, events, oneTape, writeTrace } from '../tape.ts'
 import { type Trace, ZERO, check, checkTrace, follow, isDone, sealLost } from '../view.ts'
 import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -37,7 +37,7 @@ const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number): Prom
   if (had !== undefined) return had
   // With --keep the runner records the seed's history beside its tapes (RECORDER 2.10, R7).
   const keep = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-keep-'))
-  const r = new Runner(module, readArgs(['--keep', keep], {}))
+  const r = new Runner(module, readArgs(['--keep', keep, '--threads', 'one'], {}))
   try {
     await r.load()
     const line = await r.seed(config, seed)
@@ -147,7 +147,7 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
   const ns = [...seals.values()].sort((a, b) => a - b)
   const tenth = ns[ns.length - 10] as number
   // Its tenth-last seal's input, and the digest before it: the tape is cut after that digest.
-  const tape = trace[s]?.tapes[l - 1] as Uint8Array
+  const tape = oneTape(trace[s]?.tapes[l - 1] as Uint8Array[])
   const evs = events(tape)
   let inputs = 0, end = -1
   for (const ev of evs) {
@@ -161,7 +161,7 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
   const cut = trace.map((t) => ({ ...t, tapes: [...t.tapes] })) as SeedTrace
   cut.run = trace.run
   cut.history = trace.history
-  ;(cut[s] as SeedTrace[number]).tapes[l - 1] = tape.subarray(0, end)
+  ;(cut[s] as SeedTrace[number]).tapes[l - 1] = [tape.subarray(0, end)]
   return { cut, s, l }
 }
 
@@ -257,13 +257,13 @@ test('replay: each life of seed 1 the same; a digest changed on one tape differs
   const bad = trace.map((x) => ({ ...x, tapes: [...x.tapes] })) as SeedTrace
   bad.run = trace.run
   bad.history = trace.history
-  const tape = (trace[0] as SeedTrace[number]).tapes[0] as Uint8Array
+  const tape = oneTape((trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[])
   const last = events(tape).filter((ev) => ev.kind === DIGEST).pop()
   assert.ok(last !== undefined)
   const copy = tape.slice()
   const at = last.bytes.byteOffset - tape.byteOffset + last.bytes.length - 1
   copy[at] = (copy[at] as number) ^ 1
-  ;(bad[0] as SeedTrace[number]).tapes[0] = copy
+  ;(bad[0] as SeedTrace[number]).tapes[0] = [copy]
   const q = replayRun(fromTrace('base-1-bad', new Sim(module), bad))
   assert.equal(q.same, q.lives - 1, q.lines.join('\n'))
   assert.match(q.lines[0] as string, /^server 0 life 1: life 1: differs at input \d+ .*its effects$/)

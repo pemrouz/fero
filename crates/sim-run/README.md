@@ -16,7 +16,7 @@ kernel rules.
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
     cargo run -q --release -p sim-run -- lead-dial --option <O> [--from S] [--count N] [--configs a,b]
     cargo run -q --release -p sim-run -- kernel-events [--off <id>]
-    cargo run -q --release -p sim-run -- full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>]
+    cargo run -q --release -p sim-run -- full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads <one|group>]
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
@@ -284,9 +284,12 @@ readers (call 3) and a ring capped at one byte, which keeps one batch, so they a
 below it. `--every <n>` puts a digest on each tape after every `n` inputs, 1 unless given, and
 `--every off` gives tapes that record nothing (spec/RECORDER.md 5.1, as built at R4); the seed
 lines stay the same for every `n`, and move only with `off`, since the trace folds the tapes'
-digest. On its error stream it
-prints a seed's outside steps, Node steps, events and native time, and the `every` it ran with:
-the Rust half's share of the drain, provisional on this box.
+digest. `--threads group`, the default, runs a kernel thread a group in each server, and `--threads
+one` one thread for every group (spec/SHELL.md 2.15, HT3); each has its own lines. On its error
+stream it prints a seed's outside steps, Node steps, events and native time, and the `every` it ran
+with: the Rust half's share of the drain, provisional on this box. Then `refused <config>: <code>
+<n>, ...`, the answers of each refusal code, and `handoffs <config>: 1 <n>, ..., 12 <n>`, each form of
+kind 23 a Node stepped.
 
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to

@@ -1,11 +1,13 @@
 // The recorder's side of the full-stack world's runner (spec/RECORDER.md 5.1, as built at R4).
 //
-// The runner reads each server life's tape out of the WASM build through `full_tape` at the
-// next life's start, and every life's at the seed's end, and each server's stand-in journal
-// through `full_journal`. After `finish` every seed meets two checks, `tape-calls` first:
+// The runner reads each server life's tapes out of the WASM build, one a kernel thread
+// (spec/SHELL.md 2.15, as built at HT3), through `full_tape` at the next life's start, and every
+// life's at the seed's end, and each server's stand-in journal through `full_journal`. After
+// `finish` every seed meets two checks, `tape-calls` first:
 //   - `tape-calls`: the line calls the runner made, by server and life, are the tape's call
-//     events (kinds 8, 11 to 15 and 19), in order, byte for byte; it walks the events as they
-//     stand, so a call that is missing is named before the strict read finds the digest wrong;
+//     events (kinds 8, 11 to 15 and 19), or under `group` the front's records of them (kind 24),
+//     in order, byte for byte; it walks the events as they stand, so a call that is missing is
+//     named before the strict read finds the digest wrong;
 //   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
 //     (crates/sim/src/full_trace.rs) through `full_trace`.
 // Since R5 (spec/RECORDER.md 2.7, as built at R5) a third check runs on every seed, last:
@@ -13,14 +15,14 @@
 //     same, life by life; a fault where the run had none is red too, and the instance is made
 //     fresh.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
-// is written to a folder (`<config>-<seed>/s<k>/tape-<life>-0` and `journal-<life>-<first
+// is written to a folder (`<config>-<seed>/s<k>/tape-<life>-<thread>` and `journal-<life>-<first
 // chain>`, `seed.txt`, since R5 `run.txt`, what its Node was made with, and since R7
 // `history.jsonl`, the seed's history) and read back from one, and `firstDifference` names where
 // two traces part. With `--every off` the tapes record
 // nothing, and none of this runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim } from './wasm.ts'
+import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads } from './wasm.ts'
 
 /** SHAPES 6.2's header: the first bytes of a tape and of a journal segment. */
 export const HEADER = 36
@@ -32,11 +34,30 @@ const ROW_HEAD = 40
 const MAGIC_0 = 0xf5
 /** The tape kinds of the line's calls (SHAPES 11.10). */
 export const CALL_KINDS: ReadonlySet<number> = new Set([8, 11, 12, 13, 14, 15, 19, 22])
-/** The trap table's row: four u64 a server (RECORDER 2.5, as built at R4). */
+/** A take's tape kind. */
+const TAKE = 11
+/** The kind of the front's record of a line call, under `group` (SHAPES 10.4). */
+export const CALLED = 24
+/** A hand-off between a life's threads (kind 23), and its form that gathers a thread for a take. */
+const HAND = 23
+const GATHER = 12
+/** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
+const CALL_OF: Readonly<Record<number, number>> = { 1: 8, 2: 11, 3: 19, 4: 16, 5: 15, 6: 13, 7: 12, 8: 14, 9: 22 }
+/** The trap table's row: four u64 a kernel thread (RECORDER 2.5, as built at R4; HT3's pick 10). */
 const TRAP_ROW = 4
 
-/** One server's trace: each life's tape, life 1 first, and its stand-in journal. */
-export interface ServerTrace { tapes: Uint8Array[], journal: Uint8Array }
+/**
+ * One server's trace: each life's tapes, life 1 first, one a kernel thread in thread order (the one
+ * tape of a life under `one`), and its stand-in journal.
+ */
+export interface ServerTrace { tapes: Uint8Array[][], journal: Uint8Array }
+
+/** A trace's one tape a life. A life of several kernel threads' tapes throws: only a trace kept under `one` is read so (HT3's pick 17). */
+export const oneTape = (life: readonly Uint8Array[]): Uint8Array => {
+  const [tape] = life
+  if (tape === undefined || life.length !== 1) throw new Error(`a life of ${life.length} tapes, one a kernel thread: this reads a trace of --threads one`)
+  return tape
+}
 /**
  * A seed's trace: one entry a server, in server order, since R5 what its Node was made with, and
  * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10, as built at R7).
@@ -122,7 +143,7 @@ export const segments = (journal: Uint8Array): { life: bigint, first: bigint, by
 
 /** A fault in a replay, as R5's picks name it. */
 export const faultText = (at: ReplayAt, text: string): string =>
-  `fault at life ${at.life} input ${at.input} (event ${at.event}, kind ${at.kind}): ${text}`
+  `fault at life ${at.life}${at.thread === 0 ? '' : ` thread ${at.thread}`} input ${at.input} (event ${at.event}, kind ${at.kind}): ${text}`
 
 /** A panic's text without the place it was raised, as the runner prints a trap's. */
 export const panicText = (sim: Sim): string => sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
@@ -149,16 +170,17 @@ export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTr
   return { same: true, text: `same (${r} inputs, ${t.tapes.length} lives)`, inputs: r }
 }
 
-/** `run.txt`'s one line (R5): `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none>`. */
+/** `run.txt`'s one line (R5): `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none> threads <one|group>`. */
 export const runText = (r: RunInfo): string =>
-  `config ${r.config} seed ${r.seed} every ${r.every ?? 'off'} ring-cap ${r.ringCap ?? 'none'} rule-off ${r.ruleOff ?? 'none'} rot ${r.rot ?? 'none'}`
+  `config ${r.config} seed ${r.seed} every ${r.every ?? 'off'} ring-cap ${r.ringCap ?? 'none'} rule-off ${r.ruleOff ?? 'none'} rot ${r.rot ?? 'none'} threads ${r.threads}`
 
-/** `run.txt` read back; a line not of that form throws, naming it. */
+/** `run.txt` read back; a line not of that form throws, naming it. One kept before step HT3 names no `threads`: it ran as `one`. */
 export const readRun = (text: string): RunInfo => {
-  const m = /^config (\S+) seed (\d+) every (\d+|off) ring-cap (\d+|none) rule-off (\S+) rot (\d+|none)$/.exec(text.trim())
-  if (m === null || !(CONFIGS as readonly string[]).includes(m[1] as string)) throw new Error(`run.txt does not read: ${text.trim()}`)
+  const m = /^config (\S+) seed (\d+) every (\d+|off) ring-cap (\d+|none) rule-off (\S+) rot (\d+|none)(?: threads (\S+))?$/.exec(text.trim())
+  const threads = m?.[7] ?? 'one'
+  if (m === null || !(CONFIGS as readonly string[]).includes(m[1] as string) || !(THREADS as readonly string[]).includes(threads)) throw new Error(`run.txt does not read: ${text.trim()}`)
   const num = (v: string): number | null => (v === 'none' || v === 'off' ? null : Number(v))
-  return { config: m[1] as ConfigName, seed: BigInt(m[2] as string), every: num(m[3] as string), ringCap: num(m[4] as string), ruleOff: m[5] === 'none' ? null : m[5] as string, rot: num(m[6] as string) }
+  return { config: m[1] as ConfigName, seed: BigInt(m[2] as string), every: num(m[3] as string), ringCap: num(m[4] as string), ruleOff: m[5] === 'none' ? null : m[5] as string, rot: num(m[6] as string), threads: threads as Threads }
 }
 
 /** FNV-1a 64 over bytes, from `h`. */
@@ -168,13 +190,18 @@ const fnv = (h: bigint, bytes: Uint8Array): bigint => {
 }
 const FNV_OFFSET = 0xcbf29ce484222325n
 
-/** `tape-read`'s input: each tape a u32 length then its bytes, then the journal. */
+const u32 = (v: number): Uint8Array => {
+  const n = new Uint8Array(4)
+  new DataView(n.buffer).setUint32(0, v, true)
+  return n
+}
+
+/** `tape-read`'s input: each life a u32 count of tapes, then each tape a u32 length and its bytes; then the journal. */
 export const layout = (t: ServerTrace): Uint8Array => {
   const parts: Uint8Array[] = []
-  for (const tape of t.tapes) {
-    const n = new Uint8Array(4)
-    new DataView(n.buffer).setUint32(0, tape.length, true)
-    parts.push(n, tape)
+  for (const life of t.tapes) {
+    parts.push(u32(life.length))
+    for (const tape of life) parts.push(u32(tape.length), tape)
   }
   parts.push(t.journal)
   return concat(parts)
@@ -186,8 +213,8 @@ export class Recorder {
   readonly every: number | null
   /** The trap table's address in the instance the seed runs in. */
   #table = 0
-  /** Each server's tapes as read, by life, in the pieces each read gave. */
-  #pieces: Uint8Array[][][] = []
+  /** Each server's tapes as read, by life and kernel thread, in the pieces each read gave. */
+  #pieces: Uint8Array[][][][] = []
   /** Each server's line calls, by life. */
   #calls: Call[][][] = []
   /** Each server's life now; 0 before its first. */
@@ -223,7 +250,7 @@ export class Recorder {
     if (this.every === null) return
     for (let l = 1; l < life; l++) this.#read(sim, server, l)
     this.#lives[server] = life
-    const pieces = this.#pieces[server] as Uint8Array[][], calls = this.#calls[server] as Call[][]
+    const pieces = this.#pieces[server] as Uint8Array[][][], calls = this.#calls[server] as Call[][]
     while (pieces.length < life) pieces.push([])
     while (calls.length < life) calls.push([])
   }
@@ -238,15 +265,20 @@ export class Recorder {
   calls(server: number): readonly (readonly Call[])[] { return this.#calls[server] ?? [] }
 
   #read(sim: Sim, server: number, life: number): void {
-    const t = sim.tape(server, life)
-    if (t.length > 0) this.#pieces[server]?.[life - 1]?.push(t)
+    const into = this.#pieces[server]?.[life - 1]
+    for (let k = 0; k < sim.lifeThreads(server, life); k++) {
+      const t = sim.tape(server, life, k)
+      if (into === undefined) continue
+      const pieces = into[k] ??= []
+      if (t.length > 0) pieces.push(t)
+    }
   }
 
   /** Every tape read to its end, and each journal whole. */
   #readAll(sim: Sim): SeedTrace {
     return this.#withRun(this.#lives.map((life, s) => {
       for (let l = 1; l <= life; l++) this.#read(sim, s, l)
-      return { tapes: (this.#pieces[s] ?? []).map(concat), journal: life === 0 ? new Uint8Array(0) : sim.journal(s) }
+      return { tapes: (this.#pieces[s] ?? []).map((l) => l.map(concat)), journal: life === 0 ? new Uint8Array(0) : sim.journal(s) }
     }))
   }
 
@@ -258,14 +290,15 @@ export class Recorder {
     if (this.every === null) return null
     const trace = this.#readAll(sim)
     this.trace = trace
+    const threads = sim.run().threads
     let h = FNV_OFFSET
     const c = this.counts
     c.seeds++
     for (const [s, t] of trace.entries()) {
       if (t.tapes.length === 0) continue
-      const red = tapeCalls(s, t.tapes, this.#calls[s] ?? [], c)
+      const red = tapeCalls(s, t.tapes, this.#calls[s] ?? [], c, threads)
       if (red !== null) return red
-      const r = sim.trace(s, t.tapes.length, this.every, layout(t))
+      const r = sim.trace(s, t.tapes.length, this.every, threads, layout(t))
       if (typeof r === 'string') return `monitor: tape-read: server ${s} ${r}`
       const d = new Uint8Array(8)
       new DataView(d.buffer).setBigUint64(0, r.digest, true)
@@ -273,33 +306,35 @@ export class Recorder {
       c.rows += r.rows
       c.pointers += r.pointers
       c.journalBytes += t.journal.length
-      for (const tape of t.tapes) c.tapeBytes += tape.length
+      for (const tape of t.tapes.flat()) c.tapeBytes += tape.length
     }
     this.digest = h.toString(16).padStart(16, '0')
     // `replay` (R5): each server's tapes, fed to a fresh Node, replay the same.
     const run = this.#run
     if (run === null) return null
-    const t0 = performance.now()
+    const t0 = performance.now(), before = c.replayInputs
     try {
       for (const [s, t] of trace.entries()) {
         if (t.tapes.length === 0) continue
         const r = replayServer(sim, run, s, t)
         if (!r.same) return `monitor: replay: server ${s} ${r.text}`
-        c.replays += t.tapes.length
+        c.replays += t.tapes.flat().length
         c.replayInputs += r.inputs
       }
     } finally {
       c.replayMs += performance.now() - t0
     }
-    return null
+    // Every step of every Node was replayed, so no thread's tape was left unread.
+    const replayed = c.replayInputs - before, steps = sim.count(13)
+    return replayed === steps ? null : `monitor: replay: ${replayed} inputs replayed of the ${steps} the Nodes took`
   }
 
   /**
    * A red seed's trace as it stands, or null with tapes that record nothing. Read at the end
    * already when a check of the end was red; else through the calls; and after a trap, which
-   * leaves the instance spent, through the trap table: each server's last tape, with one more
-   * event when its room is not empty (the step under way's record), and its journal by the
-   * table's fourth word. The lives before were read at each start.
+   * leaves the instance spent, through the trap table: each kernel thread's tape of each server's
+   * last life, with one more event when its room is not empty (the step under way's record), and
+   * the server's journal by its first row's fourth word. The lives before were read at each start.
    */
   redTrace(sim: Sim, trapped: boolean): SeedTrace | null {
     if (this.every === null) return null
@@ -308,15 +343,23 @@ export class Recorder {
     const mem = new Uint8Array(sim.x.memory.buffer)
     return this.#withRun(this.#lives.map((life, s): ServerTrace => {
       if (life === 0) return { tapes: [], journal: new Uint8Array(0) }
-      const row = new BigUint64Array(sim.x.memory.buffer, this.#table + 8 * TRAP_ROW * s, TRAP_ROW)
-      const at = Number(row[0]), before = Number(row[1]), room = Number(row[2]), cell = Number(row[3])
-      let last: Uint8Array = mem.slice(at, at + before)
-      if (room > before && mem[at + before] !== 0) {
-        const len = varintAt(mem, at + before + 1)
-        if (len !== null && len.end + len.v <= at + room) last = concat([last, mem.slice(at + before, len.end + len.v)])
+      const threads: Uint8Array[] = []
+      let cell = 0
+      for (let k = 0; k < TRAP_THREADS; k++) {
+        const row = new BigUint64Array(sim.x.memory.buffer, this.#table + 8 * TRAP_ROW * (s * TRAP_THREADS + k), TRAP_ROW)
+        // A thread the life made none of has a row of zeros.
+        if (row[3] === 0n) break
+        const at = Number(row[0]), before = Number(row[1]), room = Number(row[2])
+        cell = Number(row[3])
+        let last: Uint8Array = mem.slice(at, at + before)
+        if (room > before && mem[at + before] !== 0) {
+          const len = varintAt(mem, at + before + 1)
+          if (len !== null && len.end + len.v <= at + room) last = concat([last, mem.slice(at + before, len.end + len.v)])
+        }
+        threads.push(last)
       }
-      const tapes = (this.#pieces[s] ?? []).slice(0, life - 1).map(concat)
-      tapes.push(last)
+      const tapes = (this.#pieces[s] ?? []).slice(0, life - 1).map((l) => l.map(concat))
+      tapes.push(threads)
       const j = new BigUint64Array(sim.x.memory.buffer, cell, 2)
       const from = Number(j[0])
       return { tapes, journal: mem.slice(from, from + Number(j[1])) }
@@ -325,29 +368,79 @@ export class Recorder {
 }
 
 /**
- * `tape-calls` on one server: each life's call events, in order, are the calls made in it, the
- * same count and each the same kind and body, byte for byte. Gives the red text, or null; counts
- * the events, the call events and the calls into `c`.
+ * A front's record of a line call (kind 24): the call it holds, its tape kind and its input, and
+ * the threads a take gathered, which its record ends with, a count and as many numbers, each above
+ * the one before. A record not of that form gives null.
  */
-export const tapeCalls = (server: number, tapes: readonly Uint8Array[], calls: readonly (readonly Call[])[], c: TapeCounts): string | null => {
-  for (const [k, tape] of tapes.entries()) {
+const recordOf = (body: Uint8Array): { call: Call, threads: number[] } | null => {
+  const kind = CALL_OF[body[0] ?? 0]
+  if (kind === undefined) return null
+  if (kind !== TAKE) return { call: { kind, body: body.subarray(1) }, threads: [] }
+  const room = varintAt(body, 1)
+  const count = room === null ? null : varintAt(body, room.end)
+  if (room === null || count === null) return null
+  const threads: number[] = []
+  let at = count.end
+  for (let k = 0; k < count.v; k++) {
+    const t = varintAt(body, at)
+    if (t === null || t.v <= (threads.at(-1) ?? -1)) return null
+    threads.push(t.v)
+    at = t.end
+  }
+  return at === body.length ? { call: { kind, body: body.subarray(1, room.end) }, threads } : null
+}
+
+/** The call a front's record holds, or null. */
+export const calledOf = (body: Uint8Array): Call | null => recordOf(body)?.call ?? null
+
+/**
+ * `tape-calls` on one server: each life's call events, in order, are the calls made in it, the
+ * same count and each the same kind and body, byte for byte. Under `group` they are the front's
+ * records (kind 24), on its tape alone: thread 0's (HT3's pick 11, row 20 of spec/SHELL.md 2.15);
+ * and the takes that name a thread are as many as the gathers (kind 23, form 12) on its tape.
+ * Gives the red text, or null; counts the events, the call events and the calls into `c`.
+ */
+export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[])[], calls: readonly (readonly Call[])[], c: TapeCounts, threads: Threads): string | null => {
+  for (const [k, life] of tapes.entries()) {
     const made = calls[k] ?? []
     const red = (what: string): string => `monitor: tape-calls: server ${server} life ${k + 1}: ${what}`
+    if (threads === 'one' && life.length !== 1) return red(`${life.length} tapes under one`)
+    // Each thread's gathers, less the takes that name it.
+    const gathers = life.map(() => 0)
+    for (const [t, tape] of life.entries()) {
+      if (t === 0) continue
+      for (const [e, ev] of events(tape).entries()) {
+        c.events++
+        if (ev.kind === HAND && ev.body[0] === GATHER) (gathers[t] as number)++
+        if (ev.kind === CALLED) return red(`thread ${t}: event ${e}, a line call's record, which is the front's alone`)
+      }
+    }
     let n = 0
-    for (const [e, ev] of events(tape).entries()) {
+    for (const [e, ev] of events(life[0] ?? new Uint8Array(0)).entries()) {
       c.events++
-      if (!CALL_KINDS.has(ev.kind)) continue
+      if (threads !== 'one' && ev.kind === HAND && ev.body[0] === GATHER) (gathers[0] as number)++
+      if (threads === 'one' ? !CALL_KINDS.has(ev.kind) : ev.kind !== CALLED) continue
       c.callEvents++
+      const record = threads === 'one' ? { call: ev, threads: [] } : recordOf(ev.body)
+      if (record === null) return red(`event ${e}, a record of ${ev.body.length} bytes that holds no line call`)
+      for (const t of record.threads) {
+        if (t >= gathers.length) return red(`event ${e}, a take that names thread ${t} of ${gathers.length}`)
+        gathers[t] = (gathers[t] as number) - 1
+      }
+      const held = record.call
       const call = made[n]
-      if (call === undefined) return red(`event ${e}, a call of kind ${ev.kind}, after the ${n} calls made`)
-      if (call.kind !== ev.kind || !same(call.body, ev.body)) {
-        return red(`call ${n}, of kind ${call.kind} and ${call.body.length} bytes, is event ${e}, of kind ${ev.kind} and ${ev.body.length} bytes`)
+      if (call === undefined) return red(`event ${e}, a call of kind ${held.kind}, after the ${n} calls made`)
+      if (call.kind !== held.kind || !same(call.body, held.body)) {
+        return red(`call ${n}, of kind ${call.kind} and ${call.body.length} bytes, is event ${e}, of kind ${held.kind} and ${held.body.length} bytes`)
       }
       n++
     }
     const missing = made[n]
     if (missing !== undefined) return red(`${made.length} calls made and ${n} on the tape: call ${n}, of kind ${missing.kind}, is not there`)
     c.calls += made.length
+    for (const [t, more] of gathers.entries()) {
+      if (more !== 0) return red(`thread ${t}: ${Math.abs(more)} ${more > 0 ? 'gathers no take names' : 'takes name a gather it has not'}`)
+    }
   }
   return null
 }
@@ -372,7 +465,7 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   for (const [k, t] of (trace ?? []).entries()) {
     const s = path.join(at, `s${k}`)
     mkdirSync(s)
-    for (const [l, tape] of t.tapes.entries()) writeFileSync(path.join(s, `tape-${l + 1}-0`), tape)
+    for (const [l, life] of t.tapes.entries()) for (const [thread, tape] of life.entries()) writeFileSync(path.join(s, `tape-${l + 1}-${thread}`), tape)
     for (const [l, seg] of segments(t.journal).entries()) writeFileSync(path.join(s, `journal-${l + 1}-${seg.first}`), seg.bytes)
   }
   return at
@@ -389,12 +482,14 @@ export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
   const servers = readdirSync(at).filter((f) => /^s\d+$/.test(f)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
   const trace = servers.map((dir): ServerTrace => {
     const files = readdirSync(path.join(at, dir))
-    const byLife = (re: RegExp): Uint8Array[] => files
+    const read = (re: RegExp): { life: number, second: number, bytes: Uint8Array }[] => files
       .map((f) => ({ f, m: re.exec(f) }))
       .filter((x): x is { f: string, m: RegExpExecArray } => x.m !== null)
-      .sort((a, b) => Number(a.m[1]) - Number(b.m[1]))
-      .map((x) => new Uint8Array(readFileSync(path.join(at, dir, x.f))))
-    return { tapes: byLife(/^tape-(\d+)-0$/), journal: concat(byLife(/^journal-(\d+)-\d+$/)) }
+      .map((x) => ({ life: Number(x.m[1]), second: Number(x.m[2]), bytes: new Uint8Array(readFileSync(path.join(at, dir, x.f))) }))
+      .sort((a, b) => a.life - b.life || a.second - b.second)
+    const tapes: Uint8Array[][] = []
+    for (const t of read(/^tape-(\d+)-(\d+)$/)) (tapes[t.life - 1] ??= []).push(t.bytes)
+    return { tapes: Array.from(tapes, (l) => l ?? []), journal: concat(read(/^journal-(\d+)-(\d+)$/).map((x) => x.bytes)) }
   })
   const historyFile = path.join(at, HISTORY)
   const history = existsSync(historyFile) ? readFileSync(historyFile, 'utf8') : undefined
@@ -404,21 +499,26 @@ export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
 /**
  * Where two traces of one seed first part: `server <k> life <l> event <n> kind <x>`, events
  * counted from 0 after the header and the kind the first trace's (the second's when the first
- * has no event there); `server <k> life <l> header`; `server <k> journal byte <n>`; or `the
- * tapes and journals are alike`.
+ * has no event there), with ` thread <t>` after the life on a tape of a kernel thread but the
+ * first; `server <k> life <l> header`; `server <k> journal byte <n>`; or `the tapes and journals
+ * are alike`.
  */
 export const firstDifference = (a: SeedTrace, b: SeedTrace): string => {
   for (let k = 0; k < Math.max(a.length, b.length); k++) {
     const x = a[k] ?? { tapes: [], journal: new Uint8Array(0) }, y = b[k] ?? { tapes: [], journal: new Uint8Array(0) }
     for (let l = 0; l < Math.max(x.tapes.length, y.tapes.length); l++) {
-      const tx = x.tapes[l] ?? new Uint8Array(0), ty = y.tapes[l] ?? new Uint8Array(0)
-      if (same(tx, ty)) continue
-      if (!same(tx.subarray(0, HEADER), ty.subarray(0, HEADER))) return `server ${k} life ${l + 1} header`
-      const ex = events(tx), ey = events(ty)
-      for (let n = 0; n < Math.max(ex.length, ey.length); n++) {
-        const p = ex[n], q = ey[n]
-        if (p !== undefined && q !== undefined && same(p.bytes, q.bytes)) continue
-        return `server ${k} life ${l + 1} event ${n} kind ${(p ?? q)?.kind ?? 0}`
+      const lx = x.tapes[l] ?? [], ly = y.tapes[l] ?? []
+      for (let t = 0; t < Math.max(lx.length, ly.length); t++) {
+        const tx = lx[t] ?? new Uint8Array(0), ty = ly[t] ?? new Uint8Array(0)
+        if (same(tx, ty)) continue
+        const where = `server ${k} life ${l + 1}${t === 0 ? '' : ` thread ${t}`}`
+        if (!same(tx.subarray(0, HEADER), ty.subarray(0, HEADER))) return `${where} header`
+        const ex = events(tx), ey = events(ty)
+        for (let n = 0; n < Math.max(ex.length, ey.length); n++) {
+          const p = ex[n], q = ey[n]
+          if (p !== undefined && q !== undefined && same(p.bytes, q.bytes)) continue
+          return `${where} event ${n} kind ${(p ?? q)?.kind ?? 0}`
+        }
       }
     }
     const jx = x.journal, jy = y.journal

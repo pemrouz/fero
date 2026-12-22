@@ -71,12 +71,12 @@ test('a run red, or a red that names no configuration, is never called green, an
   assert.match(two.out, /^dash: .*, 1 runs red; .*\n  a red that names no configuration: FAIL world cut seed 2 weird 7: boom$/m)
 })
 
-test('a red seed\'s two commands, to keep its trace and to view it', () => {
+test('a red seed\'s two commands, to keep its trace and to replay it', () => {
   const out = run(fixture()).out.split('\n')
   const at = out.indexOf(`    ${RED4}`)
   assert.ok(at > 0, 'the red line is printed whole')
   assert.equal(out[at + 1], '      keep: node world/run.ts --config base --seeds 4..4 --keep target/world/keep')
-  assert.equal(out[at + 2], '      view: node world/view.ts target/world/keep/base-4')
+  assert.equal(out[at + 2], '      replay: node world/replay.ts target/world/keep/base-4')
 })
 
 test('the chaos in words, for base and solo', () => {
@@ -131,7 +131,7 @@ test('the box shows a typed seed\'s line, its words, its chaos and its commands'
   assert.ok(two.includes('heal 30: calm ticks after the chaos'))
   assert.ok(two.includes('gains 9: times a copy became'))
   assert.ok(two.includes('In 2 % of ticks a server\'s links are cut for 5 to 14 ticks.'))
-  assert.ok(two.includes('node world/run.ts --config base --seeds 2..2 --keep target/world/keep\nnode world/view.ts target/world/keep/base-2'))
+  assert.ok(two.includes('node world/run.ts --config base --seeds 2..2 --keep target/world/keep\nnode world/replay.ts target/world/keep/base-2'))
   assert.ok(show('base', '4').includes(`Red: seed 4 of base.\n${RED4}`))
   assert.ok(show('base', '5').includes('No line was read for seed 5 of base.'))
   assert.ok(show('solo', '1').includes('No server\'s links are cut.'))
