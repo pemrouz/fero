@@ -439,6 +439,21 @@ impl Heal {
         self.rest = false;
     }
 
+    /// The watchdog's verdict on this server's main thread, as its thread
+    /// was told it (`watch::Told::hands_away`; HEAL 2.8): while `yes`, a
+    /// step that leads hands the group away. Kept across a gain; a heal
+    /// starts healthy.
+    pub fn stalled(&mut self, yes: bool) {
+        let _ = yes;
+    }
+
+    /// Whether a step gave a transfer for the watchdog since the verdict
+    /// last changed (health: the groups handed away).
+    #[must_use]
+    pub fn handed(&self) -> bool {
+        false
+    }
+
     /// The step, every item read (HEAL 2.5, "The order of a step"): at
     /// most one change, its placement in `fx`.
     pub fn step(&mut self, f: &Facts<'_>, fx: &mut Fx) -> Option<Out> {
