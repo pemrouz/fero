@@ -280,6 +280,7 @@ impl Settings {
             tls: None,
             meter: None,
             threads: Threads::One,
+            session_ms: server::SESSION_MS,
         }
     }
 }

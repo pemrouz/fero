@@ -292,6 +292,7 @@ mod linux {
             tls,
             meter: meter.clone(),
             threads,
+            session_ms: server::SESSION_MS,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,

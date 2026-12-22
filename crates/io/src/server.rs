@@ -117,7 +117,15 @@ pub struct Opts {
     /// Where the groups run (spec/SHELL.md 2.15, as built at HT4, pick 1):
     /// `one` kernel thread, or a kernel thread a group beside the front.
     pub threads: Threads,
+    /// The life's session span, in ms: [`SESSION_MS`] in the product, a
+    /// dial so a test lapses a session in a second (spec/SHELL.md 2.15, as
+    /// built at HT5, pick 7).
+    pub session_ms: u64,
 }
+
+/// API 9's session span, which a live client renews at a third of
+/// (server/DESIGN.md 2.12, S5b's pick 4).
+pub const SESSION_MS: u64 = 10_000;
 
 impl std::fmt::Debug for Opts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -323,9 +331,8 @@ impl Server {
             raft,
             flow: o.flow,
             fresh_ms: 2 * election_ms,
-            // API 9's session span, which a live client renews at a third
-            // of (server/DESIGN.md 2.12, S5b's pick 4); the world gives its own.
-            session_ms: 10_000,
+            // The world gives its own.
+            session_ms: o.session_ms,
             election_ms,
             project: o.project.clone(),
             thread: 0,

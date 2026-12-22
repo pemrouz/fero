@@ -199,6 +199,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         tls: None,
         meter: None,
         threads: Threads::Group,
+        session_ms: ::io::server::SESSION_MS,
     }
 }
 

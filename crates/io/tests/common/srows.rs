@@ -104,6 +104,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::One,
+        session_ms: ::io::server::SESSION_MS,
     }
 }
 

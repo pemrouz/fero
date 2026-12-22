@@ -90,6 +90,7 @@ fn start(dir: &Scratch, hosts: &[String], threads: Threads, halts: &Halts) -> Se
         tls: None,
         meter: None,
         threads,
+        session_ms: ::io::server::SESSION_MS,
     })
     .unwrap()
 }
