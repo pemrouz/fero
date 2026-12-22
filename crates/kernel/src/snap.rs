@@ -186,6 +186,8 @@ pub struct Tables {
     answers: Vec<Answer>,
     writer_time: u64,
     sessions: Vec<u64>,
+    lapsed: Vec<u64>,
+    leases: Vec<(u64, u64)>,
 }
 
 impl Tables {
@@ -224,10 +226,29 @@ impl Tables {
         &self.sessions
     }
 
+    /// In a group of `#sessions`, the sessions its log lapsed, rising, as
+    /// Node handed them in ([`Cut::sessions`]); none in any other group.
+    #[must_use]
+    pub fn lapsed(&self) -> &[u64] {
+        &self.lapsed
+    }
+
+    /// In a group of `#sessions`, each lease row's session id and writer
+    /// time, by id rising, as Node handed them in; none in any other group.
+    #[must_use]
+    pub fn leases(&self) -> &[(u64, u64)] {
+        &self.leases
+    }
+
     /// Its room in bytes, for the room test.
     #[must_use]
     pub fn room(&self) -> u64 {
-        room(&self.cursor) + room(&self.streams) + room(&self.answers) + room(&self.sessions)
+        room(&self.cursor)
+            + room(&self.streams)
+            + room(&self.answers)
+            + room(&self.sessions)
+            + room(&self.lapsed)
+            + room(&self.leases)
     }
 
     /// The tables of `g` as applied now.
@@ -276,6 +297,10 @@ impl Tables {
             // The sessions the group's log has ended (`client-sessions.5`'s
             // need): a copy loaded after a trim has no log to find them in.
             sessions: g.lapses.applied().collect(),
+            // A `#sessions` group's lapses and leases are Node's: handed in
+            // by `Cut::sessions`.
+            lapsed: Vec::new(),
+            leases: Vec::new(),
         }
     }
 }
@@ -423,6 +448,32 @@ impl Cut {
     #[must_use]
     pub fn tables(&self) -> &Tables {
         &self.tables
+    }
+
+    /// For a group of `#sessions`, what Node keeps of it from its log and
+    /// the snapshot carries in its stead (SHAPES 9 field 8, tables 6 and
+    /// 7): the sessions its log lapsed, rising, and each lease row's
+    /// session id and writer time, by id rising, both as of the cut's
+    /// index. Node hands them in at the open, from `sessions.rs`, owed
+    /// once HT ends; the group itself holds neither. Off
+    /// (`judging-state.1`), they are left out, as the group's own tables
+    /// are.
+    ///
+    /// # Panics
+    /// If either list is not rising: Node's fault.
+    pub fn sessions(&mut self, lapsed: impl IntoIterator<Item = u64>, leases: impl IntoIterator<Item = (u64, u64)>) {
+        if !rule!("judging-state.1", true, off = false) {
+            return;
+        }
+        let t = &mut self.tables;
+        t.lapsed.clear();
+        t.lapsed.extend(lapsed);
+        t.leases.clear();
+        t.leases.extend(leases);
+        assert!(
+            t.lapsed.windows(2).all(|w| w[0] < w[1]) && t.leases.windows(2).all(|w| w[0].0 < w[1].0),
+            "kernel: a snapshot's sessions lapsed and leases are handed in by id rising, once each"
+        );
     }
 
     /// Whether every row has been handed out.
@@ -724,7 +775,9 @@ impl Load {
     /// applied index and the commit, each slot's sequence and the offset of
     /// the next record, the streams with their kept answers, the writer time and
     /// the ended sessions. Node steps no other input of the group until
-    /// [`Load::piece`] has taken every row.
+    /// [`Load::piece`] has taken every row. A `#sessions` group's lapses
+    /// and leases (`s.lapsed()`, `s.leases()`) are Node's, not the
+    /// group's: Node takes them up from `s`, owed once HT ends.
     ///
     /// # Panics
     /// If `g` holds anything, `s` is another group's, a cursor's slot is

@@ -24,6 +24,8 @@ pub const ROWS: &[(&str, Case)] = &[
     ("the_cut_holds_each_streams_mark_and_kept_answers", the_cut_holds_each_streams_mark_and_kept_answers),
     ("the_cut_holds_the_ended_sessions", the_cut_holds_the_ended_sessions),
     ("the_cut_holds_the_writer_time", the_cut_holds_the_writer_time),
+    ("the_cut_holds_a_sessions_groups_lapses_and_lease_times", the_cut_holds_a_sessions_groups_lapses_and_lease_times),
+    ("a_cut_refuses_lapses_or_leases_out_of_order", a_cut_refuses_lapses_or_leases_out_of_order),
     ("a_leader_and_a_follower_cut_the_same_bytes", a_leader_and_a_follower_cut_the_same_bytes),
     (
         "copies_with_another_index_key_or_chunks_cut_the_same_bytes",
@@ -276,6 +278,39 @@ fn the_cut_holds_the_writer_time() -> Said {
     let time = f.table().iter().find_map(|t| if let TableItem::Time(t) = *t { Some(t) } else { None });
     check(time.is_some_and(|t| t > 1_000), "the history moves writer time")?;
     same(Some(s.writer_time), time, "the writer time")
+}
+
+/// Since G2's review: a group of `#sessions` carries what Node keeps of
+/// it from its log, the sessions it lapsed and each lease's writer time,
+/// which Node hands the cut at its open (SHAPES 9 field 8, tables 6 and 7).
+fn the_cut_holds_a_sessions_groups_lapses_and_lease_times() -> Said {
+    let (_, f) = both(32, 20);
+    let mut cut = Cut::open(&f.g, &f.c);
+    cut.sessions([3, 8], [(5, 1_766_400_000_100), (11, 1_766_399_999_000)]);
+    let mut piece = Piece::new();
+    let mut rows = Vec::new();
+    loop {
+        piece.clear();
+        let done = cut.piece(&f.g, &f.c, PIECE, &mut piece);
+        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        if done {
+            break;
+        }
+    }
+    let bytes = file(&OPTS, &cut, 1, &rows);
+    let s = read(&bytes).map_err(|e| format!("{e:?}"))?;
+    same(s.lapsed(), vec![3, 8], "the sessions lapsed")?;
+    same(s.leases(), vec![(5, 1_766_400_000_100), (11, 1_766_399_999_000)], "the leases' writer times")?;
+    // Any other group's are empty.
+    let other = read(&snapshot(&f, PIECE)).map_err(|e| format!("{e:?}"))?.lapsed();
+    same(other, Vec::new(), "a group that was handed none")
+}
+
+fn a_cut_refuses_lapses_or_leases_out_of_order() -> Said {
+    let (_, f) = both(33, 10);
+    panics(|| Cut::open(&f.g, &f.c).sessions([8, 3], []), "lapses out of order")?;
+    panics(|| Cut::open(&f.g, &f.c).sessions([3, 3], []), "a lapse twice")?;
+    panics(|| Cut::open(&f.g, &f.c).sessions([], [(5, 2), (5, 1)]), "a lease twice")
 }
 
 fn a_leader_and_a_follower_cut_the_same_bytes() -> Said {
