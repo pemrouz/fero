@@ -177,6 +177,9 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
   assert.ok(other !== undefined, 'a write with a DELTA and a callback')
   assert.equal(check(tr, other), null)
   const calledBack: Path = { ...other, second: other.second.map((y) => (y.hit === null || y.callback === null ? y : { ...y, callback: { ...y.callback, at: y.hit.t - 1 } })) }
+  // The write with records at `seqs`, of an ask that makes `makes`, and answered with the version before its own.
+  const made = (seqs: readonly number[], makes: number | null, nothing = false): Path => ({ ...p, latest: { ...latest, makes }, placed: [{ ...placed, seqs, nothing }] })
+  const stood = { ...answer, version: { epoch: 0, seq: placed.seq - 1 } }
   const rows: [string, Path, RegExp][] = [
     // RP10's row: the answer joined by the ask number alone, on the copy's server.
     ['RP10', { ...p, answers: tr.answers.filter((a) => a.s === latest.s && a.ask === latest.ask) }, /: its answer: \d+ found to ask \d+ on link \d+ of server \d life \d+(?: thread \d+)?$/],
@@ -208,8 +211,23 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
     ['a DELTA on another thread than its apply', { ...p, carried: p.applies.slice(0, 1).map((x) => ({ ...x, k: x.k + 1, n: 1e9, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource })) }, /: out of time order: a DELTA on server \d life \d+ thread \d+ before that (?:life|thread) applied it$/],
     ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
+    // An ask makes as many records as it has writes, one after another in one batch (spec/SHELL.md 2.15, HT6's picks, 18).
+    ['a record more than its ask makes', made([placed.seq - 1, placed.seq], 1), /: its record: 2 in one batch, the last at \d+:\d+, and its ask makes 1$/],
+    ['a record fewer', made([placed.seq], 2), /: its record: 1 in one batch, the last at \d+:\d+, and its ask makes 2$/],
+    ['a record of another between them', made([placed.seq - 2, placed.seq], 2), /: its records: at \d+:-?\d+, \d+:\d+, not one after another$/],
+    ['a remove of nothing told its record\'s own version', made([placed.seq], 1, true), /: its answer: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
+    ['its history line told that too', { ...made([placed.seq], 1, true), answers: [stood] }, /: its history line: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
+    ['a room write that changed nothing told an older version', { ...made([placed.seq], null, true), answers: [stood] }, /: its answer: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
   ]
   for (const [name, planted, want] of rows) assert.match(check(tr, planted) ?? 'green', want, name)
+  const right: [string, Path][] = [
+    ['a batch of two writes', made([placed.seq - 1, placed.seq], 2)],
+    ['a merge or a room write of two records', made([placed.seq - 1, placed.seq], null)],
+    ['a DELTA of a batch\'s first write', { ...made([placed.seq - 1, placed.seq], 2), carried: p.applies.slice(0, 1).map((x) => ({ ...x, n: 1e9, t: x.t + 1000, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq - 1, resource: placed.resource })) }],
+    ['a room write that changed nothing', made([placed.seq], null, true)],
+    ['a remove of nothing told the version the row stood at', { ...made([placed.seq], 1, true), answers: [stood], w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(0, placed.seq - 1) } } }],
+  ]
+  for (const [name, x] of right) assert.equal(check(tr, x), null, name)
   // A server's own write's answer is in the main thread's take, thread 0's, and on no other.
   const ours = paths.find((x) => x.w.process === null) as Path
   assert.ok(ours !== undefined, 'a server\'s own write done')

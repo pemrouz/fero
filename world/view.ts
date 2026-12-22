@@ -85,8 +85,12 @@ const SPLIT = 2048
 /** Where something is on a server's tapes: its server, life, kernel thread, input (from 1), event (from 0) and world time. */
 export interface At { readonly s: number, readonly l: number, readonly k: number, readonly n: number, readonly e: number, readonly t: number }
 
-/** A copy of an ask arriving: on a client's link, a member's link (a forward), or a hand-in (an own ask, its link local). */
-export interface Arrival extends At { readonly link: number, readonly via: 'client' | 'member' | 'hand-in', readonly ask: number, readonly copy: number, id: string, resource: string, readonly name: string | null, readonly key: string, readonly mark: boolean }
+/**
+ * A copy of an ask arriving: on a client's link, a member's link (a forward), or a hand-in (an own
+ * ask, its link local). `makes` is how many records it makes when it is done: one for a write, one
+ * an item for a batch, and null where the rows say (a merge, a room write; spec/SURFACE.md 5.9).
+ */
+export interface Arrival extends At { readonly link: number, readonly via: 'client' | 'member' | 'hand-in', readonly ask: number, readonly copy: number, id: string, resource: string, readonly name: string | null, readonly key: string, readonly mark: boolean, readonly makes: number | null }
 
 /** An answer handed out: an `ANSWER` frame on a link, or a kind 9 item to a local link. */
 export interface Answered extends At { readonly link: number, readonly ask: number, readonly code: number, readonly version: Parts | null }
@@ -97,8 +101,12 @@ export interface Batch extends At { readonly group: string, readonly key: string
 /** A Raft fact naming an index of a group. */
 export interface Fact extends At { readonly group: string, readonly index: number }
 
-/** A record of a batch, at its position. */
-export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly key: string, readonly resource: string }
+/**
+ * A write's records in one batch: the sequence of each (`seqs`), and its position, its last one's,
+ * which its answer names; but for a last one that is a remove of nothing (`nothing`), whose answer
+ * names the row's version as it stood (`judged-writes.4`).
+ */
+export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly seqs: readonly number[], readonly nothing: boolean, readonly key: string, readonly resource: string }
 
 /** A `DELTA` record or a picture's row, sent on a link to a sub. */
 export interface Carried extends At { readonly link: number, readonly sub: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly resource: string }
@@ -227,9 +235,13 @@ const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   else xs.push(v)
 }
 
-/** A record's write id and slot, for a change or a mark of resource `resource`; null for any other. */
+/** A record's write id and slot, for a change, a write done that changed nothing (its one record) or a mark of resource `resource`; null for any other. */
 const recordId = (resource: string, r: LogRecord): { id: string, slot: number } | null => {
   const b = r.body
+  if (b.kind === 'outcome' && b.outcome.kind === 'nothing') {
+    const slot = slotOfStep(b.rows[0] as string | number)
+    return { id: idOf(resource, b.numbers.stream, slot, b.numbers.number), slot }
+  }
   if (b.kind === 'change') {
     const slot = slotOfStep(b.change.rows[0] as string | number)
     return { id: idOf(resource, b.numbers.stream, slot, b.numbers.number), slot }
@@ -238,8 +250,8 @@ const recordId = (resource: string, r: LogRecord): { id: string, slot: number } 
   return null
 }
 
-/** A batch as the trace keeps it: its bytes as a key, its resource and term, and its writes, each its id, slot and sequence. */
-interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number }[] }
+/** A batch as the trace keeps it: its bytes as a key, its resource and term, and its writes, each its id, slot and its records' sequences, the last apart. */
+interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number, seqs: readonly number[], nothing: boolean }[] }
 
 /** Bytes in base64, with no copy of them made first. */
 const base64 = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('base64')
@@ -532,7 +544,9 @@ export class Trace {
     if (a.kind !== 'write' || a.item === null) return
     const slot = a.item.kind === 'write' ? slotOfStep(a.item.write.change.rows[0] as string | number) : a.item.slot
     const key = `${stream}/${slot}/${a.numbers.number}`
-    raw.push({ ...at, link, via, ask: a.ask, copy: a.copy, id: '', resource, name, key, mark: a.numbers.mark === true })
+    const w = a.item.kind === 'write' ? a.item.write : null
+    const makes = w?.room === true || w?.op?.kind === 'merge' ? null : 1 + (a.more?.length ?? 0)
+    raw.push({ ...at, link, via, ask: a.ask, copy: a.copy, id: '', resource, name, key, mark: a.numbers.mark === true, makes })
   }
 
   /** A batch read, once whichever copies sealed or applied it. */
@@ -542,12 +556,21 @@ export class Trace {
     if (had !== undefined) return had
     const b = readBatch(bytes)
     const resource = hex(b.head.resource)
-    const writes: { id: string, slot: number, seq: number }[] = []
+    // A client's batch, a merge or a room write is one write of several records, each with its number.
+    const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean }>()
     for (const rec of b.records) {
       const r = recordId(resource, rec)
-      if (r !== null) writes.push({ id: r.id, slot: r.slot, seq: rec.seq })
+      if (r === null) continue
+      const w = writes.get(r.id)
+      const nothing = rec.body.kind === 'outcome'
+      if (w === undefined) writes.set(r.id, { id: r.id, slot: r.slot, seq: rec.seq, seqs: [rec.seq], nothing })
+      else {
+        w.seqs.push(rec.seq)
+        w.seq = rec.seq
+        w.nothing = nothing
+      }
     }
-    const read: Read = { key, resource, term: Number(b.head.term), writes }
+    const read: Read = { key, resource, term: Number(b.head.term), writes: [...writes.values()] }
     this.#batches.set(key, read)
     return read
   }
@@ -558,7 +581,7 @@ export class Trace {
     const known = this.applies.get(gk)?.some((b) => b.key === key) === true
     push(this.applies, gk, { ...at, group, key, term, index })
     if (known) return
-    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, key, resource })
+    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, seqs: w.seqs, nothing: w.nothing, key, resource })
   }
 
   /** One life's effects: each thread's frames, batches and hand-offs, and the life's takes. */
@@ -1341,17 +1364,22 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (lost !== null && path.appended !== null) return red(`on the leader's disk: an appended fact on ${whereOf(path.appended)}, but no seal on any tape`)
   if (lost !== null && path.applies.some((x) => x.s === lost.s && x.l === lost.l)) return red(`its record: applied on ${whereOf(lost)}, whose tape lost its seal`)
   if (path.placed.length !== 1) return red(`its record: ${path.placed.length} committed, at ${path.placed.map(pos).join(', ')}`)
+  if (latest.makes !== null && p.seqs.length !== latest.makes) return red(`its record: ${p.seqs.length} in one batch, the last at ${pos(p)}, and its ask makes ${latest.makes}`)
+  if (p.seqs.some((q, i) => i > 0 && q !== (p.seqs[i - 1] as number) + 1)) return red(`its records: at ${p.seqs.map((q) => `${p.slot}:${q}`).join(', ')}, not one after another`)
   if (path.applies.some((b) => b.key !== p.key)) return red(`its record: index ${p.index} of group ${p.group} holds other bytes on another copy`)
-  const off = path.carried.find((c) => c.seq !== p.seq || c.epoch !== p.epoch)
+  const off = path.carried.find((c) => !p.seqs.includes(c.seq) || c.epoch !== p.epoch)
   if (off !== undefined) return red(`its record: a DELTA on ${whereOf(off)} link ${off.link} carries it at ${pos(off)} epoch ${off.epoch}, not ${pos(p)} epoch ${p.epoch}`)
   if (path.answers.length !== 1) return red(`its answer: ${path.answers.length} found to ask ${latest.ask} on link ${latest.link} of ${whereOf(latest)}`)
   const answer = path.answers[0] as Answered
   // A copy's ask and its `ANSWER` are one thread's; an own ask's answer is in the main thread's take, thread 0's.
   if (answer.k !== (latest.link >= LOCAL ? 0 : latest.k)) return red(`its answer: on ${whereOf(answer)}, but its latest copy came to ${whereOf(latest)}`)
   if (answer.code !== 0) return red(`its answer: code ${answer.code}, not done`)
-  if (answer.version?.seq !== p.seq || answer.version.epoch !== p.epoch) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
+  // A remove of nothing is told the row's version as it stood; a room write that changed nothing, its record's (spec/SURFACE.md 5.9).
+  const stood = p.nothing && latest.makes !== null
+  const names = (v: Parts | null | undefined): boolean => v !== null && v !== undefined && v.epoch === p.epoch && (stood ? v.seq < p.seq : v.seq === p.seq)
+  if (!names(answer.version)) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
-  if (w.process !== null && (told?.seq !== p.seq || told.epoch !== p.epoch)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
+  if (w.process !== null && !names(told)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   // In time order: in a real run, a hop by the first Tick after it (`upper`).
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))

@@ -1,23 +1,29 @@
 // What a life's kernel threads had between them, on tapes made by hand (spec/SHELL.md 2.15, "As
-// built at HT6: the picks", 6, 7, 15 and 16): two threads that each hold a group of `orders` and
+// built at HT6: the picks", 6, 7, 15, 16 and 18): two threads that each hold a group of `orders` and
 // one of `stock` (spec/SHARED.md), or a thread a group. A hand-off of one resource passed over
 // before a later one of the other; one to every thread (a lapse) that no thread took, and the
 // thread that takes one it never should; an ask of one resource missing beside the other's; one
-// frame a thread takes in two parts; and one sub number on two resources. A seed's world makes few
-// of these, and which is its draws', so each is made here and each planted fault is red by its words.
+// frame a thread takes in two parts; one sub number on two resources; and an ask that makes several
+// records (pick 18). A seed's world makes few of these, and which is its draws', so each is made
+// here and each planted fault is red by its words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HEADER } from '../tape.ts'
-import { type LifeIn, Trace, follow } from '../view.ts'
+import { type LifeIn, Trace, checkTrace, follow } from '../view.ts'
 import { resourceId } from '../wasm.ts'
-import { putAsk } from '../../client/src/codec/ask.ts'
+import { putAnswer } from '../../client/src/codec/answer.ts'
+import { type Ask, type AskItem, putAsk } from '../../client/src/codec/ask.ts'
+import { putBatch } from '../../client/src/codec/batch.ts'
 import { STATE, WHOLE, putSnap, putSub } from '../../client/src/codec/flow.ts'
 import { beginFrame, readFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { putHello } from '../../client/src/codec/link.ts'
 import { Writer } from '../../client/src/codec/num.ts'
+import { type Body } from '../../client/src/codec/record.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 
 const FRAME = 1, TICK = 3, LINK_UP = 9, DIGEST = 17, HAND = 23, PART = 25
+/** A batch sealed, and a group's facts of it: on the leader's disk, committed and applied (the sent view's words). */
+const SEALED = 2, APPENDED = 3, COMMITTED = 4, APPLIED = 5
 /** Where a step's hand-off goes: a group's thread, or every one (the sent view's words). */
 const ONE = 1, ALL = 2
 /** A client's link, and another. */
@@ -32,8 +38,10 @@ const written = (put: (w: Writer) => void): Uint8Array => {
 }
 
 interface Sent { readonly to: number, readonly resource: number, readonly group: number, readonly body: readonly number[] }
-/** One input of a thread, and what its step handed on or sent. */
-interface Step { readonly kind: number, readonly body: Iterable<number>, readonly hands?: readonly Sent[], readonly frames?: readonly { link: number, bytes: Uint8Array }[] }
+/** What a step did with a batch of group `group`, by its kind; its `index` but where it is sealed, its bytes where it is sealed or applied. */
+interface Did { readonly kind: number, readonly resource: Uint8Array, readonly group: number, readonly index: number, readonly bytes: Uint8Array }
+/** One input of a thread, and what its step handed on, did with a batch, or sent. */
+interface Step { readonly kind: number, readonly body: Iterable<number>, readonly hands?: readonly Sent[], readonly did?: readonly Did[], readonly frames?: readonly { link: number, bytes: Uint8Array }[] }
 
 const tick = (ms: number, hands: readonly Sent[] = []): Step => ({ kind: TICK, body: [...u(8, ms * 1e6), ...u(8, 1_000_000 + ms)], hands })
 const taken = (body: readonly number[]): Step => ({ kind: HAND, body })
@@ -58,6 +66,7 @@ const life = (threads: readonly (readonly Step[])[], { shared = true, lost = [] 
       end: null,
       sent: threads.map((steps) => Uint8Array.from(steps.flatMap((s, i) => [
         ...(s.hands ?? []).flatMap((h) => [6, ...u(4, i + 1), h.to, ...u(8, h.resource), ...u(2, h.group), ...u(4, h.body.length), ...h.body]),
+        ...(s.did ?? []).flatMap((d) => [d.kind, ...u(4, i + 1), ...d.resource, ...u(2, d.group), ...(d.kind === SEALED ? [] : u(8, d.index)), ...(d.kind === SEALED || d.kind === APPLIED ? [...u(4, d.bytes.length), ...d.bytes] : [])]),
         ...(s.frames ?? []).flatMap((f) => [1, ...u(4, i + 1), ...u(4, f.link), ...u(4, f.bytes.length), ...f.bytes]),
       ]))),
     }),
@@ -132,9 +141,9 @@ const id = (name: string): Uint8Array => resourceId('shop', name)
 const keyOf = (group: number, n = 0): string => {
   for (let i = 0, at = 0; ; i++) if ((slotOfStep(`r${i}`) >= 2048 ? 1 : 0) === group && at++ === n) return `r${i}`
 }
-const ask = (number: number, name: string, group: number) => (w: Writer): void => putAsk(w, {
+const ask = (number: number, name: string, group: number, more: Partial<Ask> = {}) => (w: Writer): void => putAsk(w, {
   ask: number, kind: 'write', resource: id(name), check: { name, version: 1, incarnation: 0 }, numbers: { stream: 77n, number, floor: number, before: 0 }, copy: 0, callId: number, timeLeft: 5000, stage: 0, rows: [], path: [],
-  item: { kind: 'write', write: { change: { type: 'update', rows: [keyOf(group)], path: [], at: null, value: 1 }, guard: { kind: 'none' } } }, call: null,
+  item: { kind: 'write', write: { change: { type: 'update', rows: [keyOf(group)], path: [], at: null, value: 1 }, guard: { kind: 'none' } } }, call: null, ...more,
 })
 const frame = (...ms: ((w: Writer) => void)[]): Uint8Array => written((w) => {
   beginFrame(w)
@@ -181,13 +190,15 @@ test('one frame a thread took in two parts, and a frame sent again', () => {
   ])
 })
 
+const hello = written((w) => {
+  beginFrame(w)
+  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), nonce: new Uint8Array(16).fill(3) })
+  sealFrame(w)
+})
+/** A client's link comes up. */
+const up = (link: number): Step => ({ kind: LINK_UP, body: [...u(4, link), ...(readFrame(hello).messages[0] as { body: Uint8Array }).body] })
+
 test('a sub number used again for another resource of its thread: the other\'s picture holds no write of the first', () => {
-  const hello = written((w) => {
-    beginFrame(w)
-    putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), nonce: new Uint8Array(16).fill(3) })
-    sealFrame(w)
-  })
-  const up = (link: number): Step => ({ kind: LINK_UP, body: [...u(4, link), ...(readFrame(hello).messages[0] as { body: Uint8Array }).body] })
   const sub = (name: string) => (w: Writer): void => putSub(w, { sub: 1, resource: id(name), selector: WHOLE, mode: STATE, group: 0, cursor: [], key: null })
   const key = keyOf(0), slot = slotOfStep(key)
   // The stock row stands at 5; the write of `orders` is at 1 on the same slot, and reached no one.
@@ -195,10 +206,56 @@ test('a sub number used again for another resource of its thread: the other\'s p
     const snap = frame((w) => putSnap(w, { sub: 1, first: true, last: true, place: [{ slot, at: { epoch: 0, seq: 5 } }], rows: [{ key: [key], version: { epoch: 0, seq: 5 }, value: 1 }] }))
     const tr = life([FRONT, [...start(1), up(LINK), up(OTHER), whole(LINK, frame(sub('orders'))), { ...whole(LINK, frame(sub(name))), frames: [{ link: LINK, bytes: snap }] }, whole(OTHER, frame(ask(1, 'orders', 0))), ...ticks(40, 60)], start(2)])
     const w = tr.writes()[0] as ReturnType<Trace['writes']>[number]
-    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
+    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, seqs: [1], nothing: false, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
     return tr
   }
   const seen = (tr: Trace): boolean[] => follow(tr, tr.writes()[0] as ReturnType<Trace['writes']>[number]).second.map((x) => x.picture)
   assert.deepEqual(seen(picture('orders')), [true])
   assert.deepEqual(seen(picture('stock')), [false])
+})
+
+test('an ask that makes several records is one write: a batch, a merge, a room write and a remove of nothing', () => {
+  const key = keyOf(0), slot = slotOfStep(key)
+  const numbers = (number: number) => ({ stream: 77n, number, floor: 1 })
+  const set = (row: readonly string[], path: readonly string[] = []) => ({ type: 'update' as const, rows: [key, ...row], path: [...path], at: null, value: 1 })
+  const item = (row: string): AskItem => ({ kind: 'write', write: { change: set([row]), guard: { kind: 'none' } } })
+  const change = (number: number, row: readonly string[], path: readonly string[] = []): Body => ({ kind: 'change', numbers: numbers(number), change: set(row, path) })
+  const nothing = (number: number, row: readonly string[] = ['a']): Body => ({ kind: 'outcome', numbers: numbers(number), rows: [key, ...row], outcome: { kind: 'nothing' } })
+  // A life that takes one ask, seals `batches`, a batch each, from sequence 7, and answers `seq`.
+  const taken1 = (asked: Partial<Ask>, batches: readonly (readonly Body[])[], seq: number): Trace => {
+    const resource = id('orders')
+    let at = 7
+    const did = batches.map((bodies, i) => ({ resource, group: 0, index: 3 + i, bytes: written((w) => putBatch(w, { resource, group: 0, term: 2, base: at, time: 0 }, bodies.map((body) => ({ seq: at++, more: new Uint8Array(0), body, tail: new Uint8Array(0) })))) }))
+    const all = (kind: number): Did[] => did.map((d) => ({ kind, ...d }))
+    const answer = frame((w) => putAnswer(w, { ask: 1, stage: 0, code: 0, version: { epoch: 0, seq }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }))
+    return life([FRONT, [
+      ...start(1), up(LINK), { ...whole(LINK, frame(ask(1, 'orders', 0, asked))), did: all(SEALED) },
+      { ...tick(40), did: all(APPENDED) }, { ...tick(50), did: [...all(COMMITTED), ...all(APPLIED)], frames: [{ link: LINK, bytes: answer }] }, ...ticks(60, 80),
+    ], start(2)])
+  }
+  const batch: Partial<Ask> = { item: item('a'), more: [item('b'), item('c')] }
+  const three = [change(1, ['a']), change(1, ['b']), change(1, ['c'])]
+  const remove: Partial<Ask> = { item: { kind: 'write', write: { change: { type: 'remove', rows: [key, 'a'], path: [], at: null, value: undefined }, guard: { kind: 'none' } } } }
+  const merge: Partial<Ask> = { item: { kind: 'write', write: { change: { ...set(['a']), value: { x: 1, y: 2 } }, guard: { kind: 'none' }, op: { kind: 'merge' } } } }
+  const room = (value: unknown): Partial<Ask> => ({ item: { kind: 'write', write: { change: { ...set([]), value }, guard: { kind: 'none' }, room: true } } })
+  const says = (what: string): RegExp => new RegExp(`^view made: .*: ${what}$`)
+  for (const [name, tr, want] of [
+    ['a batch of three', taken1(batch, [three], 9), null],
+    ['a batch of three whose last removed nothing', taken1(batch, [[...three.slice(0, 2), nothing(1, ['c'])]], 5), null],
+    ['a merge of two keys', taken1(merge, [[change(1, ['a'], ['x']), change(1, ['a'], ['y'])]], 8), null],
+    ['a room write of two rows', taken1(room({ a: 1, b: 2 }), [[change(1, ['a']), change(1, ['b'])]], 8), null],
+    ['a room write that changed nothing', taken1(room({}), [[nothing(1, [])]], 7), null],
+    ['a remove of nothing', taken1(remove, [[nothing(1)]], 0), null],
+    ['a batch\'s last record missing', taken1(batch, [three.slice(0, 2)], 8), says(`its record: 2 in one batch, the last at ${slot}:8, and its ask makes 3`)],
+    ['a record more than its ask makes', taken1({}, [three.slice(0, 2)], 8), says(`its record: 2 in one batch, the last at ${slot}:8, and its ask makes 1`)],
+    ['a batch cut in two entries', taken1(batch, [three.slice(0, 1), three.slice(1)], 9), says(`its record: 2 committed, at ${slot}:7, ${slot}:9`)],
+    ['another write between its records', taken1({ item: item('a'), more: [item('b')] }, [[change(1, ['a']), change(2, ['z']), change(1, ['b'])]], 9), says(`its records: at ${slot}:7, ${slot}:9, not one after another`)],
+    ['a batch answered by its first record', taken1(batch, [three], 7), says(`its answer: version 0.7, not its record's 0.9 \\(${slot}:9\\)`)],
+    ['a remove of nothing answered by its record', taken1(remove, [[nothing(1)]], 7), says(`its answer: version 0.7, not its record's 0.7 \\(${slot}:7\\)`)],
+    ['a room write that changed nothing answered by an older version', taken1(room({}), [[nothing(1, [])]], 6), says(`its answer: version 0.6, not its record's 0.7 \\(${slot}:7\\)`)],
+  ] as const) {
+    const { red, counts } = checkTrace(tr)
+    if (want === null) assert.deepEqual([red, counts.done], [null, 1], name)
+    else assert.match(red ?? 'green', want, name)
+  }
 })
