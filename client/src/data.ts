@@ -53,6 +53,9 @@ export interface Store {
 /** A new store on `rt`; `refused` takes each record `data` refuses, with why. */
 export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   const d = $({} as Record<string, unknown>, { runtime: rt, name: 'fero' })
+  // `onReject` runs inside the `lane()` call, after its commit: a `refused` that folded into
+  // this store again would let go of that commit (kept below), and the outer fold would read
+  // none. Only `ClientOptions.fault` runs there, and no public path sets it to app code.
   const guarded = lane(d, { onReject: (r) => refused(r.error) })
   const bare = lane(d)
   // The last commit that changed a row, kept until `changed()` reads it: `data` hands a function
