@@ -435,7 +435,9 @@ impl Tail {
         let Tail { rows, batches, rests, made, open, done, done_rows, popped, commit, .. } = self;
         let (commit, open) = (*commit, *open);
         // The rests are read in order, and those still waiting written back
-        // from the front.
+        // from the front. With none, as for plain writes answered at once,
+        // no row reads them.
+        let resting = !rests.is_empty();
         let (mut read, mut kept) = (0, 0);
         let mut pass = |upto: u64, fx: &mut Effects| {
             while read < rests.len() && rests[read].after <= upto {
@@ -457,7 +459,9 @@ impl Tail {
             let from = ix(*done_rows);
             for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
                 let g = *popped + u64::from(k);
-                pass(g, fx);
+                if resting {
+                    pass(g, fx);
+                }
                 streams.settle(r.sid, Side::End, r.number, BATCH | b.number, b.index);
                 touch!(self, streams, 8);
                 if let Some((reply, copy)) = r.reply.take() {
@@ -716,11 +720,26 @@ fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>) {
 }
 
 /// The result kept for the tail row at `g` in the order judged, taken out.
+/// The kept results are in the order judged, so with none at `g` or
+/// past it, or none at all, as for every plain write, it reads one entry
+/// at most and searches nothing.
+#[inline]
 fn take_made(made: &mut VecDeque<(u64, Made)>, g: u64) -> Option<Made> {
+    let first = made.front()?.0;
     // Rows are taken in the order judged, so it is most often the first.
-    if made.front().is_some_and(|m| m.0 == g) {
+    if first == g {
         return made.pop_front().map(|m| m.1);
     }
+    if first > g {
+        return None;
+    }
+    take_made_later(made, g)
+}
+
+/// [`take_made`] past its first entry: a search, met only when a result
+/// before `g` still waits, as a held answer's does.
+#[cold]
+fn take_made_later(made: &mut VecDeque<(u64, Made)>, g: u64) -> Option<Made> {
     let i = made.binary_search_by_key(&g, |m| m.0).ok()?;
     made.remove(i).map(|m| m.1)
 }

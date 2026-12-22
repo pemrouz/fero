@@ -1051,9 +1051,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 41] = [
     (
         "tail.rs",
         "VecDeque",
-        7,
+        8,
         "the tail rows and batch rows, brought in, held, and read by two helpers; and since A2 the results ops made \
-         whose answers wait, held and taken out by a helper",
+         whose answers wait, held and taken out by two helpers (the first entry, then a search)",
     ),
     (
         "tail.rs",

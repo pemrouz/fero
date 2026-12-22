@@ -980,12 +980,7 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
         return true;
     }
     if let Some(op) = w.op {
-        let bound = |b: Option<&[u8]>| b.is_none_or(|b| number_of(b).is_some());
-        let bounds = match op {
-            Op::Bounded { min, max } => bound(min) && bound(max),
-            Op::Add | Op::Max | Op::Min => true,
-        };
-        if !bounds || ch.value().and_then(number_of).is_none() {
+        if op_left_out(op, ch) {
             return true;
         }
     }
@@ -994,6 +989,19 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     // adds an object for each step of its path.
     let steps = ch.path().left();
     steps > 0 && depth(value).map_or(true, |d| steps.saturating_add(u64::from(d)) > u64::from(DEPTH_MAX))
+}
+
+/// Whether `left_out` leaves out the op `op` on the change `ch`: its
+/// operand or a bound is not a number. Apart, so the plain write's check
+/// stays small.
+#[cold]
+fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
+    let bound = |b: Option<&[u8]>| b.is_none_or(|b| number_of(b).is_some());
+    let bounds = match op {
+        Op::Bounded { min, max } => bound(min) && bound(max),
+        Op::Add | Op::Max | Op::Min => true,
+    };
+    !bounds || ch.value().and_then(number_of).is_none()
 }
 
 /// What a write's path holds at the log end, as an op reads it.
