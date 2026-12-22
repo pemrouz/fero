@@ -265,8 +265,12 @@ impl Tables {
             + room(&self.leases)
     }
 
-    /// The tables of `g` as applied now.
-    fn of(g: &Group) -> Tables {
+    /// The tables of `g` as applied now, with room for `streams` streams
+    /// of one kept answer each, which the cut copies a piece a step. The
+    /// room is asked for at the open and not touched there, so a step that
+    /// copies streams moves a list to a bigger block only once the streams
+    /// keep more than one answer each.
+    fn of(g: &Group, streams: u32) -> Tables {
         let all = g.seq.applied_all();
         let (first, count) = g.opts.held;
         let cursor: Vec<(u16, Version)> = (first..first + count)
@@ -298,8 +302,8 @@ impl Tables {
             cursor,
             // The streams are copied a piece a step, and each one an entry
             // notes first by `Cut::keep` (`Cut::copy_streams`).
-            streams: Vec::new(),
-            answers: Vec::new(),
+            streams: Vec::with_capacity(ix(streams)),
+            answers: Vec::with_capacity(ix(streams)),
             writer_time: g.time.applied,
             // The sessions the group's log has ended (`client-sessions.5`'s
             // need): a copy loaded after a trim has no log to find them in.
@@ -444,7 +448,7 @@ impl Cut {
             // row of it holds.
             index: rule!("raft-snapshot.1", g.applied, off = g.applied + 1),
             to,
-            tables: Tables::of(g),
+            tables: Tables::of(g, streams),
             // Zeroed room, so the open writes none of it.
             state: vec![UNTOUCHED; ix(to)],
             saved: Vec::new(),
