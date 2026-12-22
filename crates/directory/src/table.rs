@@ -224,7 +224,7 @@ impl Table {
     /// The slot of the link the host numbers `no`.
     pub(crate) fn link_of(&self, no: LinkNo) -> Option<u32> {
         let links = &self.links;
-        self.link_ix.find(self.keys.pair(u64::from(no), 0), |l| links[ix(l)].no == no)
+        self.link_ix.find(self.keys.number(u64::from(no)), |l| links[ix(l)].no == no)
     }
 
     /// A link up, of `project`.
@@ -242,7 +242,7 @@ impl Table {
         link.machine = NONE;
         // `listed` is kept: a slot used again in the beat it was put on
         // that beat's list is on it still, and goes on it once.
-        self.link_ix.insert(self.keys.pair(u64::from(no), 0), l);
+        self.link_ix.insert(self.keys.number(u64::from(no)), l);
         self.hear(l);
     }
 
@@ -276,7 +276,7 @@ impl Table {
         link.live = false;
         link.machine = NONE;
         let (no, p) = (link.no, link.project);
-        self.link_ix.remove(self.keys.pair(u64::from(no), 0), l);
+        self.link_ix.remove(self.keys.number(u64::from(no)), l);
         self.free_links.push(l);
         self.unuse(p);
     }

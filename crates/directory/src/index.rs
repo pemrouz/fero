@@ -149,6 +149,8 @@ const K0: u64 = 0xa076_1d64_78bd_642f;
 const K1: u64 = 0xe703_7ed1_a0b4_28db;
 const K2: u64 = 0x8ebc_6af0_9c88_c6e3;
 const K3: u64 = 0x5899_65cc_7537_4cc3;
+/// 2^64 over the golden ratio, odd.
+const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// The product of two words, its halves joined.
 #[inline]
@@ -192,6 +194,15 @@ impl Keys {
         let rest = rounds.remainder();
         let (one, two) = if rest.len() > 8 { (&rest[..8], &rest[8..]) } else { (rest, &rest[rest.len()..]) };
         fold(word(one) ^ self.c ^ h, word(two) ^ self.a)
+    }
+
+    /// The hash of one number, in one multiply: for a key the host numbers,
+    /// which no caller picks. The product's upper half is what spreads
+    /// numbers in a row or a stride apart, at any seed; a folded product
+    /// with a key from the seed piled them up at a few seeds.
+    #[inline]
+    pub(crate) fn number(&self, x: u64) -> u64 {
+        (x ^ self.a).wrapping_mul(GOLDEN) >> 32
     }
 
     /// The hash of two numbers.
@@ -249,6 +260,32 @@ mod tests {
         ix.remove(6, 1);
         assert_eq!(ix.find(5, |s| s == 1), Some(1));
         assert_eq!(ix.len(), 1);
+    }
+
+    /// The one-multiply hash spreads numbers a host might give (in a row, or
+    /// by a stride) over an index half full, whatever the seed: a find
+    /// looks at few places.
+    #[test]
+    fn numbers_spread_whatever_the_seed() {
+        for seed in (0..2_000).chain([u64::MAX, 1 << 63]) {
+            let keys = Keys::new(seed);
+            for shift in [0, 8, 16, 24] {
+                let mut ix = Index::default();
+                for n in 0..4096u32 {
+                    ix.insert(keys.number(u64::from(n) << shift), n);
+                }
+                let mask = len64(&ix.places) - 1;
+                let (mut sum, mut most) = (0, 0);
+                for (at, p) in (0u64..).zip(&ix.places) {
+                    if p.id != NONE {
+                        let far = at.wrapping_sub(p.hash) & mask;
+                        sum += far;
+                        most = most.max(far);
+                    }
+                }
+                assert!(sum < 4096 && most < 64, "seed {seed}, shift {shift}: {sum} places past, {most} at most");
+            }
+        }
     }
 
     #[test]
