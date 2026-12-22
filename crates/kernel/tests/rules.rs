@@ -2172,12 +2172,9 @@ fn a_marker_may_name_the_ports_word_and_the_port_stays_walled() {
     ] {
         assert!(broken_in("members.rs", fine).is_empty(), "reported, but fine: {fine}");
     }
-    for port in [
-        "use raft::Ready;",
-        "fn f(r: &raft::Ready) {}",
-        "extern crate raft as port;",
-        "fn f(r: &r#raft::Ready) {}",
-    ] {
+    for port in
+        ["use raft::Ready;", "fn f(r: &raft::Ready) {}", "extern crate raft as port;", "fn f(r: &r#raft::Ready) {}"]
+    {
         assert_eq!(broken_in("members.rs", port), ["members.rs:1: `raft`"], "the port named: {port}");
         assert_eq!(broken_in("snap.rs", &format!("const S: &str = \"raft\";\n{port}")), ["snap.rs:2: `raft`"]);
         assert!(broken_in("consensus/mod.rs", port).is_empty(), "the drive may name the port: {port}");
