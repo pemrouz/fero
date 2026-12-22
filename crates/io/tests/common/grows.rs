@@ -101,6 +101,13 @@
 //!   some are on their way; each write told `done` is there after the
 //!   last reopen: a write of its row guarded as new is told `conflict`.
 //!
+//! - (11) `a_fresh_point_is_reached_only_when_both_halves_are` (as built
+//!   at HT5, pick 8): group 1's thread held by the test's gap across a
+//!   close and a reopen of `orders`; a write of group 0 done on the
+//!   reopen, so its home thread leads; a fresh point then: the home half
+//!   reached, group 1's ended unreached (no leader yet), so kind 12 says
+//!   not reached.
+//!
 //! The lapse's rows (spec/SHELL.md 2.15, as built at HT5, picks 4 and 8),
 //! sessions lapsing in a second:
 //!
@@ -194,6 +201,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
     ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
     ("a_root_call_s_end_follows_the_front_s_order", a_root_call_s_end_follows_the_front_s_order),
+    ("a_fresh_point_is_reached_only_when_both_halves_are", a_fresh_point_is_reached_only_when_both_halves_are),
     ("a_session_s_lapse_crosses_in_two_phases", a_session_s_lapse_crosses_in_two_phases),
     ("a_thread_made_while_a_lapse_waits_holds_it", a_thread_made_while_a_lapse_waits_holds_it),
     (
@@ -1688,5 +1696,60 @@ fn s_hold(
     check!(held, "no form 2 waited at the switch");
     done?;
     check!(halted(halts).is_empty(), "halted: {:?}", halted(halts));
+    Ok(())
+}
+
+/// Row 11: kind 12 is 0 (reached) only when both halves are. Group 1's
+/// thread is held by the test's gap across a close and a reopen of
+/// `orders`, so at the fresh point its group has no leader yet and its
+/// half ends unreached, while the home thread, which leads again, reaches
+/// its own. Red with the home thread's half alone: kind 12 says reached.
+fn a_fresh_point_is_reached_only_when_both_halves_are() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let views = s.views();
+    let gap = Arc::clone(&views[2].stats);
+    gap.gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while gap.gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(gap.gap.load(Ordering::Acquire) == 2, "group 1's thread never held");
+    let _ = s.call(Call::Close { resource: 1 });
+    let again = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let mut n = 0;
+    let code = told(&s, &mut c, &mut room, &mut n, |ask| {
+        let mut m = Vec::new();
+        write(&mut m, ask, 1, 0);
+        m
+    });
+    let point = s.call(Call::Fresh { resource: again }).line;
+    gap.gap.store(0, Ordering::Release);
+    let mut said = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    while said.is_none() && Instant::now() < end {
+        let a = s.call(Call::Take(std::mem::take(&mut room)));
+        room = a.room.ok_or("a take's answer gives its room back")?;
+        let buf = room.filled(a.line);
+        let mut at = 0;
+        while at < buf.len() {
+            let len =
+                usize::try_from(u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]])).unwrap();
+            if buf[at] == 12 {
+                let mut r = wire::Reader::new(&buf[at + 5..at + 5 + len]);
+                if r.varint() == Ok(point) {
+                    said = r.u8().ok();
+                }
+            }
+            at += 5 + len;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    check!(s.stop(), "a clean stop");
+    check!(code? == DONE, "the write of group 0 on the reopen is not done");
+    check!(said == Some(1), "kind 12 for point {point} says {said:?}, not 1 (not reached)");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
