@@ -64,6 +64,22 @@ test('C3: room.set(rows) sends one ask, a room write of the rows, and answers an
   assert.deepEqual([ack.key, ack.version, ack.value], [[room], versionText(0, 7), undefined])
 })
 
+test('C3: a room write carries no op, so a result on its answer is not its Ack\'s value', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const room = keyIn(0)
+  const data = f.data as Any
+  s.auto.writes = false
+  const h = data[room].set({ u1: 1 })
+  await settle()
+  // Its kind byte has bit 7 and a more-flags byte of bit 6, not bit 5: `carriesOp` reads the byte.
+  assert.equal(lastWrite(s).write.room, true)
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 4 }, result: { value: 9 } })
+  s.flush()
+  const ack = await h
+  assert.deepEqual([ack.version, ack.value], [versionText(0, 4), undefined])
+})
+
 test('C3: room.remove() sends one ask, a room write that removes; room.set({}) and a null-prototype object go too', async () => {
   const s = new Script()
   const f = await opened(s)

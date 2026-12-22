@@ -82,6 +82,8 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   if (o !== null) return o
   // The room's step, as `keyAtIssue` checks each step (`write-surface.3`).
   const s = made[0]
+  // Defensive: both callers (index.ts's lens host and server/run.ts's) come here only for a lens of one
+  // step, so no test reaches this line; it keeps a room write's key one step if a caller changes.
   if (made.length !== 1) return refused('bad-path', resource, { key: text, detail: `a room of ${made.length} steps` })
   if (steps.some((x) => typeof x === 'number' && Math.abs(x) >= 2 ** 53)) return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
   if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
