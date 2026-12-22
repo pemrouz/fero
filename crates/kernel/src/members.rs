@@ -345,16 +345,27 @@ impl Machines {
                 self.fill(n, who)?;
                 n
             }
-            // `raft-config.15`'s rule, held here without its marker: a
-            // `HELLO` that names a known machine with another disk id
-            // finds no row by its peer id, so it is a new peer, never the
-            // old one. The kernel's wall lets no file but Node's Raft
-            // drive name the port's word, a marker's id too; the marker
-            // waits on the wall (STATUS).
+            // `raft-config.15`: a `HELLO` that names a known machine with
+            // another disk id finds no row by its peer id, so it is a new
+            // peer, never the old one. Off, it is read as the old one: the
+            // row of its member name.
             None => {
-                let address = self.hosts.get(&who.name).map_or("", String::as_str);
-                let address = String::from(address);
-                self.make(peer, Some(who), address, now, fx)
+                let old = rule!(
+                    "raft-config.15",
+                    None,
+                    off = (0u32..)
+                        .zip(&self.rows)
+                        .find(|(_, m)| m.who.is_some_and(|w| w.name == who.name))
+                        .map(|(n, _)| n)
+                );
+                match old {
+                    Some(n) => n,
+                    None => {
+                        let address = self.hosts.get(&who.name).map_or("", String::as_str);
+                        let address = String::from(address);
+                        self.make(peer, Some(who), address, now, fx)
+                    }
+                }
             }
         };
         let lower_here = self.rows[0].who.is_some_and(|me| me.name < who.name);
