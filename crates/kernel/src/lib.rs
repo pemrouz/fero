@@ -142,6 +142,7 @@ mod consensus;
 pub mod effect;
 mod end;
 mod fold;
+pub mod found;
 mod fresh;
 pub mod group;
 mod hand;
@@ -177,6 +178,7 @@ pub mod tally;
 pub mod tape;
 mod time;
 pub mod view;
+pub mod watch;
 mod whole;
 mod window;
 

@@ -650,9 +650,17 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // each id is pinned as turning no table red, and bites in a switched
     // copy of its own plants test instead (`tests/members_plants.rs`,
     // `tests/snap_plants.rs`, `tests/home_plants.rs`, `tests/heal_plants.rs`,
-    // `tests/quiet_plants.rs`).
-    let healing: [&str; 66] = [
+    // `tests/quiet_plants.rs`, `tests/found_plants.rs`).
+    let healing: [&str; 77] = [
         "disk-incarnation.1",
+        "error-shape.4",
+        "genesis-conditional-create.2",
+        "genesis-conditional-create.3",
+        "genesis-conditional-create.4",
+        "genesis-conditional-create.5",
+        "genesis-conditional-create.6",
+        "genesis-conditional-create.7",
+        "genesis-conditional-create.8",
         "growth.1",
         "growth.2",
         "growth.3",
@@ -715,9 +723,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "raft-snapshot.4",
         "raft-snapshot.5",
         "raft-snapshot.9",
+        "soft-directory.10",
         "tier.10",
         "tier.8",
+        "watchdog.1",
         "watchdog.2",
+        "watchdog.3",
     ];
     let pinned: [(&str, &[&str]); 37] = [
         (

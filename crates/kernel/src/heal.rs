@@ -299,6 +299,11 @@ pub struct Heal {
     moved: Option<u64>,
     /// Whether the last step left it at rest.
     rest: bool,
+    /// Whether this server's main thread is stalled, as its thread was
+    /// told (HEAL 2.8): a step that leads hands the group away.
+    away: bool,
+    /// Whether a transfer was given while `away`, since it was last told.
+    handed: bool,
 }
 
 impl Heal {
@@ -321,6 +326,8 @@ impl Heal {
             named: false,
             moved: None,
             rest: false,
+            away: false,
+            handed: false,
         }
     }
 
@@ -439,6 +446,23 @@ impl Heal {
         self.rest = false;
     }
 
+    /// The watchdog's verdict on this server's main thread, as its thread
+    /// was told it (`watch::Told::hands_away`; HEAL 2.8): while `yes`, a
+    /// step that leads hands the group away. Kept across a gain; a heal
+    /// starts healthy.
+    pub fn stalled(&mut self, yes: bool) {
+        self.away = yes;
+        self.handed = false;
+        self.rest = false;
+    }
+
+    /// Whether a step gave a transfer for the watchdog since the verdict
+    /// last changed (health: the groups handed away).
+    #[must_use]
+    pub fn handed(&self) -> bool {
+        self.handed
+    }
+
     /// The step, every item read (HEAL 2.5, "The order of a step"): at
     /// most one change, its placement in `fx`.
     pub fn step(&mut self, f: &Facts<'_>, fx: &mut Fx) -> Option<Out> {
@@ -474,7 +498,7 @@ impl Heal {
                 }
                 return Some(out);
             }
-            if self.ask.is_some() || self.hint != 0 {
+            if self.ask.is_some() || self.hint != 0 || self.away {
                 if let Some(out) = self.transfer(f, &mut wait) {
                     return Some(out);
                 }
@@ -488,8 +512,9 @@ impl Heal {
                 return Some(out);
             }
         }
-        // An ask or a hint kept is waited on: time or an answer moves it.
-        if self.ask.is_some() || self.hint != 0 {
+        // An ask or a hint kept is waited on, and so is a group a stalled
+        // server still leads: time or an answer moves it.
+        if self.ask.is_some() || self.hint != 0 || self.away {
             wait = true;
         }
         self.rest = !wait;
@@ -848,6 +873,9 @@ impl Heal {
     /// given within `won` may still run. An ask that cannot be taken is
     /// dropped; one kept half of `won` is dropped too, since its asker
     /// gives its place up `won` after its grant, before it sent the ask.
+    /// While this server's main thread is stalled (HEAL 2.8), a hint or an
+    /// ask that cannot go yet does not hold the group: it is handed away,
+    /// once a kept hint's record has gone, if it can go.
     fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let won = self.opts.won_ms;
         if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won / 2)) {
@@ -858,6 +886,56 @@ impl Heal {
             return None;
         }
         let preferred = f.home.preferred(f.own.group());
+        let out = match self.asked_for(f, preferred, wait) {
+            Some(out) => Some(out),
+            // A kept hint whose record has never gone holds the hand-away
+            // until it goes, after item 8's update: once the home table
+            // names the machine, its own hand-back brings the group to it
+            // from whoever leads, so the hint outlives this leadership.
+            None if self.away && !(self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)) => {
+                self.hand_away(f, preferred, wait)
+            }
+            None => None,
+        };
+        if out.is_some() && self.away {
+            self.handed = true;
+        }
+        out
+    }
+
+    /// The watchdog's hand-away (HEAL 2.8, `watchdog.1`): to the preferred
+    /// member if it is a voter and a target, else to the target voter with
+    /// the highest match, the lower peer id first among equals; with none,
+    /// the leader leads on and waits for an answer or time. The walk reads
+    /// each seat's own fields first, and the config and the machine's row
+    /// only for a seat that answered healthy, now, at the commit: it is
+    /// [`Heal::target`] for each seat, the seats one a peer, with no
+    /// search of the seats again.
+    fn hand_away(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
+        let to = if voter(f, preferred) && self.target(f, preferred) {
+            Some(preferred)
+        } else {
+            let mut best: Option<(u64, u64)> = None;
+            for s in &self.seats {
+                let better = best.is_none_or(|(m, p)| s.matched > m || (s.matched == m && s.peer < p));
+                if better && self.holds_now(f, s) && !said_stalled(s) && voter(f, s.peer) && !self.barred_row(f, s.peer)
+                {
+                    best = Some((s.matched, s.peer));
+                }
+            }
+            best.map(|(_, p)| p)
+        };
+        let Some(to) = to else {
+            *wait = true;
+            return None;
+        };
+        self.moved = Some(f.now);
+        Some(Out::Transfer { to, hand_back: false })
+    }
+
+    /// A lead hint's transfer, once the home table names its machine, else
+    /// a hand-back's (HEAL 2.6).
+    fn asked_for(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
         if self.hint != 0 {
             let h = self.hint;
             // `planner-hints.3`: the transfer waits until the home table
@@ -912,12 +990,7 @@ impl Heal {
     /// until the table first names its machine, asked again only after
     /// `again`. With no record of the group, none: it waits for one.
     fn hint_record(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
-        if self.named || f.home.incarnation(f.own.group()).is_none() {
-            return None;
-        }
-        // `planner-hints.3`: the record goes before the transfer. Off, it
-        // is never sent.
-        if !rule!("planner-hints.3", true, off = false) {
+        if !self.hint_goes(f) {
             return None;
         }
         if self.hint_at.is_some_and(|t| f.now < t.saturating_add(self.opts.again_ms)) {
@@ -926,6 +999,18 @@ impl Heal {
         }
         self.hint_at = Some(f.now);
         Some(Out::Hint(self.hint))
+    }
+
+    /// Whether a lead hint's record is still to go to the home group, its
+    /// time aside: the table has not named its machine since the hint
+    /// came, and holds a record of the group to name it in.
+    fn hint_goes(&self, f: &Facts<'_>) -> bool {
+        if self.named || f.home.incarnation(f.own.group()).is_none() {
+            return false;
+        }
+        // `planner-hints.3`: the record goes before the transfer. Off, it
+        // is never sent.
+        rule!("planner-hints.3", true, off = false)
     }
 
     /// Whether machine `x` can take a transfer (HEAL 2.6, "A transfer's
@@ -940,6 +1025,12 @@ impl Heal {
     /// retiring, its last answer said stalled, or its disk is full. A
     /// hand-back's ask from it is dropped.
     fn barred(&self, f: &Facts<'_>, x: u64) -> bool {
+        self.barred_row(f, x) || self.seats.iter().any(|s| s.peer == x && said_stalled(s))
+    }
+
+    /// [`Heal::barred`] by the table of machines alone: no row, this
+    /// server, says draining or retiring, or its disk is full.
+    fn barred_row(&self, f: &Facts<'_>, x: u64) -> bool {
         let Some((n, m)) = row(f, x) else { return true };
         if n == 0 {
             return true;
@@ -949,20 +1040,20 @@ impl Heal {
         if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
             return true;
         }
-        // `watchdog.2`: never to one whose last answer said its main
-        // thread is stalled. Off, to one too.
-        if self.seats.iter().any(|s| s.peer == x && rule!("watchdog.2", s.stalled, off = false)) {
-            return true;
-        }
         full(m)
     }
 
     /// Whether follower `x`'s last answer came within two heartbeat
     /// intervals and it holds the commit index: an answer moves it.
     fn caught_up(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.seats
-            .iter()
-            .any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit)
+        self.seats.iter().any(|s| s.peer == x && self.holds_now(f, s))
+    }
+
+    /// Whether seat `s`'s last answer came within two heartbeat intervals
+    /// and it holds the commit index.
+    #[inline]
+    fn holds_now(&self, f: &Facts<'_>, s: &Seat) -> bool {
+        f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
     }
 
     /// The best machine to pick for a new copy, among those `placed` does
@@ -1150,6 +1241,13 @@ impl Heal {
     fn reached(&self, f: &Facts<'_>, n: u32, m: &Machine) -> bool {
         n == 0 || m.reached.is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
     }
+}
+
+/// `watchdog.2`: whether seat `s`'s last answer said its main thread is
+/// stalled, so it takes no transfer. Off, it takes one too.
+#[inline]
+fn said_stalled(s: &Seat) -> bool {
+    rule!("watchdog.2", s.stalled, off = false)
 }
 
 /// Machine `x`'s row and its number, if the table holds one.

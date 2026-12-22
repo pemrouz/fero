@@ -1093,7 +1093,9 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   made a learner again, a removal, a first placement or an update for
   the home group, or a dial), none for the group's log while one is in
   flight; then, with nothing else to do, a transfer of the leadership,
-  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), and
+  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), or,
+  while its server's main thread is stalled, the watchdog's hand-away
+  (`Heal::stalled`, step G12; HEAL 2.8), and
   a lead hint's record for the home group; at rest a tick gives nothing
   at once, and `Heal::at_rest` says so before Node builds the facts.
   `Pull`, one a copy of a group, is the preferred member's ask: it
@@ -1144,6 +1146,52 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `tests/repair_room.rs` holds every input to no heap word but the one
   that takes a new mark and, with `tally`, warm copies' room, and
   `tests/repair_speed.rs` is its timed reading, ignored in the suite.
+- `watch.rs` (step G12's kernel half; HEAL 2.8): the watchdog. `Watch`,
+  one a process on the front thread, judges the main thread from each
+  line call's record, each wait and each tick, and gives a verdict
+  only when it changes: stalled once a wait has gone W with no take,
+  healthy again at the next take. `Told`, one a kernel thread, is the
+  verdict as the front last told it, and each record is one field read
+  of it: hand the groups away (`hands_away`, which Node gives each
+  `Heal`) and keep them awake until then (`keeps_awake`, which Node
+  gives as quiet's busy fact), stand for none (`stands`), say so in
+  each `APPENDED` (`unhealthy`) and answer a call `busy` (`busy`).
+  `Watch` also counts the verdict's changes (`flips`), for health.
+  `tests/watch.rs` runs its rows (`tests/watches/`, a small world of
+  three servers on a plain Raft stand-in among them, over drawn seeds,
+  and the model's gap scripted), `tests/watch_plants.rs` switches each
+  of its four marked ids off in turn, `tests/watch_room.rs` holds its
+  code and the hand-away to no heap word and, with `tally`, warm heals'
+  room, and `tests/watch_speed.rs` is its timed reading, ignored in the
+  suite.
+- `found.rs` (step G5's founding parts; HEAL 2.3 and 2.5): founding's
+  kernel half, with the time and 16 random bytes as inputs. `Opener`,
+  one a name being opened whose id this server does not know yet, made
+  from what the dir holds, decides each step (a candidate written, the
+  store asked, found or adopt, the id kept, the open; across boxes the
+  directories asked with a growing delay and an address checked) and
+  asks one thing at a time of `io`'s store thread and Node; what the
+  journal holds of the home group (`Held`: nothing, a copy, or its first
+  entry) tells it a founding from an earlier life. `one_box` reads the
+  settings' hosts, compared whole and without case. `check` is one check
+  of the whole founding, run before an opener may write a candidate or
+  ask the store. `first_entry` writes the home group's first entry with
+  `wire`'s writers (the members, the settings, the slot table, the
+  version, a founding record of every group, the home placement and the
+  home share's seed rows); `makes` names the groups this machine makes
+  whose opening the journal does not hold, and `opening` writes each
+  one's opening entry; `Seed` indexes the seed's rows by slot. `born`
+  says whether a frame for a group the server does not hold makes a copy
+  (a leader's append, a heartbeat among them, or a snapshot's first
+  chunk, of an incarnation not below the one known), and `votes` whether
+  a copy may vote and stand. `tests/found.rs` runs its rows
+  (`tests/founds/`, the entries read back by `wire` against the page's
+  words, a drawn world of openers with restarts, lost and late answers
+  and one store, and scripted runs of the Raft port),
+  `tests/found_plants.rs` switches each of its nine marked ids off in
+  turn, `tests/found_room.rs` holds the opener and the checks to no heap
+  word and, with `tally`, the seed's index to a list a row, and
+  `tests/found_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
