@@ -146,6 +146,7 @@ mod fresh;
 pub mod group;
 mod hand;
 mod handoff;
+pub mod home;
 pub mod hub;
 pub mod index;
 pub mod input;
