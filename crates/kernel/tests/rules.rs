@@ -972,26 +972,30 @@ const COPY_SITES: [(&str, &str, usize, &str); 53] = [
     (
         "judge.rs",
         "Vec",
-        7,
-        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it; and since the merges, the room of one record's change a merge makes",
+        13,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it; and since the merges, the room of one record's change a merge or a room write makes; and since the rooms, a room write's given rows' steps, where each sits, and the keys of the rows it removes, three lists, and the walk of the room's arguments and its closure's, which name two of those rooms and the room above",
     ),
-    ("judge.rs", "vec", 7, "the path that names each of those `Vec`s"),
+    ("judge.rs", "vec", 13, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 19, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each; and since the merges, the path's count of one record's change a merge makes, into the room above"),
+    ("judge.rs", "push", 24, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each; and since the merges, the path's count of one record's change a merge makes, into the room above; and since the rooms, a room's set's row key's count and its path's count (none), a room's remove's path's count, each into the room above, where a given row's step sits, and the `retry` of a room write that does not fit while the batch before waits"),
     (
         "judge.rs",
         "extend_from_slice",
-        2,
-        "a merge's record's change made in the judge's own room (spec/SURFACE.md 5.9): the row key's bytes and one \
-         value of the operand, each copied from the ask, then read strictly and judged, then copied once more \
-         into the batch by the record writer. A second copy of the operand's bytes, for a merge only: a plain \
-         write's change and an op's are still copied once (the owner's, spec/SURFACE.md 7.3 item 23)",
+        8,
+        "a merge's and a room write's records' changes made in the judge's own room (spec/SURFACE.md 5.9): a \
+         merge's row key's bytes and one value of the operand; a room's set's room step, its row's step and the \
+         row's value; a room's remove's key; each read strictly and judged, then copied once more into the batch \
+         by the record writer. A second copy of the operand's bytes, for those two writes only: a plain write's \
+         change and an op's are still copied once (the owner's, spec/SURFACE.md 7.3 item 23). And the walk of a \
+         room puts each held key it removes, its length and its bytes, into a list of its own before any is \
+         judged: a key, not an ask's change",
     ),
     (
         "judge.rs",
         "put_step",
-        2,
-        "brought in and called: a merge's record's path step, one key of the operand, into the room above",
+        3,
+        "brought in and called: a merge's record's path step, one key of the operand, into the room above, and \
+         a room write's given row's step, into its list of steps",
     ),
     (
         "judge.rs",

@@ -5,15 +5,20 @@
 //!   field set a key of its operand, in its order, in one entry, all or
 //!   none; on a missing row, the whole row; on a number, `conflict`; its
 //!   size reckoned per key;
+//! - R1 to R4 and R6: room writes (`room-write.1`, `.2`): `room.set`
+//!   sets each row given and removes each other row the room holds at the
+//!   log end, `room.remove()` removes them all, all or none, in one entry,
+//!   and one too large for a batch is `room-too-large`, decided whole;
 //! - gate 10: `field-records.1` switched off in a copy of this binary
-//!   turns M1 red.
+//!   turns M1 red, `room-write.1` R1 and R2, and `room-write.2` R4; and
+//!   `writer-judging.6` R3, `writer-judging.11` R6.
 //!
 //! Every ask is in stream 1, numbered from 1 by the harness, with the
 //! number before it 0, so no gap is ever met.
 
-use kernel::judge::{BAD_KEY, CONFLICT};
+use kernel::judge::{BAD_KEY, CONFLICT, ROOM_TOO_LARGE, UNENCODABLE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item};
+use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
 use wire::op::Op;
 use wire::record::Body;
@@ -28,6 +33,12 @@ const OPTS: GroupOpts =
 
 /// The partition, a room at depth 2, every row is in.
 const P: &str = "p";
+/// Another room, whose rows a write to `P`'s room never touches.
+const Q: &str = "q";
+/// `no-leader` (SHAPES 11.7): a dropped batch's answer.
+const NO_LEADER: u8 = 140;
+/// `retry` (SHAPES 11.7).
+const RETRY: u8 = 142;
 
 /// Set in a copy of this binary: the id it names is switched off.
 #[cfg(feature = "switch")]
@@ -54,11 +65,15 @@ enum Do {
     Plain(Option<Value>),
     /// `op.merge` of the operand, on the row.
     Merge(Value),
+    /// `room.set(rows)` of these rows, or with none `room.remove()`, on
+    /// the room.
+    Room(Option<Value>),
 }
 
 /// One write of an ask on the row `[P, row]` at `path`.
 #[derive(Clone, Debug)]
 struct A {
+    room: &'static str,
     row: String,
     path: Vec<String>,
     what: Do,
@@ -66,7 +81,23 @@ struct A {
 }
 
 fn set(row: &str, path: &[&str], value: Value) -> A {
-    A { row: row.into(), path: path.iter().map(|s| s.to_string()).collect(), what: Do::Plain(Some(value)), guard: None }
+    A {
+        room: P,
+        row: row.into(),
+        path: path.iter().map(|s| s.to_string()).collect(),
+        what: Do::Plain(Some(value)),
+        guard: None,
+    }
+}
+
+/// `room.set(rows)` on room `P`, the rows in this order.
+fn room_set(rows: &[(&str, Value)]) -> A {
+    A { what: Do::Room(Some(obj(rows))), ..set("", &[], Value::Null) }
+}
+
+/// `room.remove()` on room `P`.
+fn room_remove() -> A {
+    A { what: Do::Room(None), ..set("", &[], Value::Null) }
 }
 
 fn merge(row: &str, operand: Value) -> A {
@@ -81,7 +112,7 @@ impl A {
 
     /// The write's bytes, SHAPES 7.5 fields 14 to 16.
     fn bytes(&self) -> Vec<u8> {
-        let rows = [Step::Text(P), Step::Text(&self.row)];
+        let rows = [Step::Text(self.room), Step::Text(&self.row)];
         let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
         let guard = self.guard.map_or(Guard::None, |s| Guard::Version(v(s)));
         let mut out = Vec::new();
@@ -92,6 +123,11 @@ impl A {
                 put_ask_write(&mut out, ty, &rows, &path, None, value.as_deref(), guard);
             }
             Do::Merge(operand) => put_ask_op_write(&mut out, false, &rows, &path, &enc(operand), guard, Op::Merge),
+            Do::Room(value) => {
+                let value = value.as_ref().map(enc);
+                let ty = if value.is_some() { Type::Update } else { Type::Remove };
+                put_ask_room_write(&mut out, ty, &rows[..1], &[], None, value.as_deref(), Guard::None);
+            }
         }
         out
     }
@@ -213,6 +249,14 @@ impl J {
         out
     }
 
+    /// Raft dropped the batch that waits: the answers it sent.
+    fn drop_batch(&mut self) -> Vec<Said> {
+        let tail: Vec<Entry<'_>> = self.entries.iter().map(|e| Entry { index: e.0, term: 1, data: &e.1 }).collect();
+        self.g.step(&mut self.c, Input::Dropped { target: None, tail: &tail }, &mut self.fx);
+        self.waits = None;
+        self.now()
+    }
+
     fn seal_waits(&mut self) {
         self.g.step(&mut self.c, Input::Seal { clock: 5 }, &mut self.fx);
         self.waits = Some(core::mem::take(&mut self.fx.batch));
@@ -249,8 +293,13 @@ impl J {
 
     /// The applied value of row `[P, row]`, if it is there.
     fn value(&self, row: &str) -> Option<Vec<u8>> {
+        self.value_in(P, row)
+    }
+
+    /// The applied value of row `[room, row]`, if it is there.
+    fn value_in(&self, room: &str, row: &str) -> Option<Vec<u8>> {
         let mut want = Vec::new();
-        wire::change::put_steps(&mut want, &[Step::Text(P), Step::Text(row)]);
+        wire::change::put_steps(&mut want, &[Step::Text(room), Step::Text(row)]);
         let mut found = None;
         self.g.rows(&self.c, &mut |k, _, b| {
             if k == want.as_slice() {
@@ -365,6 +414,201 @@ fn m1_a_merge_is_reckoned_by_its_records() {
     assert_eq!(j.records().len(), 1000, "one record a key, alone in the next batch");
 }
 
+/// A whole-row set's record: its sequence, row and value.
+fn row_set(seq: u64, row: &str, value: &Value) -> Rec {
+    (seq, row.into(), vec![], Some(enc(value)))
+}
+
+/// A whole-row remove's record.
+fn row_remove(seq: u64, row: &str) -> Rec {
+    (seq, row.into(), vec![], None)
+}
+
+fn int(n: i32) -> Value {
+    Value::Int(n)
+}
+
+/// R1: on an empty room, `room.set` is one whole-row set a row given, in
+/// the order its bytes hold them, in one entry, answered at the commit
+/// with the last record's version and no value.
+#[test]
+fn r1_a_room_set_on_an_empty_room_sets_each_row() {
+    let mut j = J::new();
+    let n = j.ask(room_set(&[("b", int(2)), ("a", int(1))]));
+    assert_eq!(j.records(), vec![row_set(1, "b", &int(2)), row_set(2, "a", &int(1))]);
+    assert_eq!(j.waiting(), vec![done(n, 2)], "one answer, on the last record");
+    assert_eq!(j.through(1), vec![done(n, 2)]);
+    assert_eq!((j.value("a"), j.value("b")), (Some(enc(&int(1))), Some(enc(&int(2)))));
+}
+
+/// R1: on a full room, a set for each row given and a remove for each
+/// other row the room holds at the log end: some given and held (`o`),
+/// some given and not (`z`), some held and not given (`n`, applied, and
+/// `q`, in the open batch). A row of another room, `Q`'s, in another slot
+/// with a sequence of its own, stays.
+#[test]
+fn r1_a_room_set_on_a_full_room_removes_the_rows_not_given() {
+    let (mut j, index) = ready();
+    j.ask(A { room: Q, ..set("n", &[], int(9)) });
+    let q = j.ask(set("q", &[], int(1)));
+    let n = j.ask(room_set(&[("o", int(7)), ("z", int(8))]));
+    assert_eq!(
+        j.records(),
+        vec![
+            (1, "n".into(), vec![], Some(enc(&int(9)))),
+            row_set(3, "q", &int(1)),
+            row_set(4, "o", &int(7)),
+            row_set(5, "z", &int(8)),
+            row_remove(6, "n"),
+            row_remove(7, "q"),
+        ]
+    );
+    assert_eq!(j.through(index), vec![done(3, 1), done(q, 3), done(n, 7)]);
+    assert_eq!(j.value("o"), Some(enc(&int(7))));
+    assert_eq!(j.value("z"), Some(enc(&int(8))));
+    assert_eq!((j.value("n"), j.value("q")), (None, None), "held and not given: removed");
+    assert_eq!(j.value_in(Q, "n"), Some(enc(&int(9))), "another room's row stays");
+}
+
+/// R2: `room.remove()` removes every row the room holds at the log end:
+/// one applied, one in a batch sealed and held at the door, and one an
+/// earlier ask put in the open batch. A row the next ask writes stays.
+#[test]
+fn r2_a_room_remove_removes_every_row_held() {
+    let mut j = J::new();
+    j.ask(set("a", &[], int(1)));
+    j.through(1);
+    j.ask(set("b", &[], int(2)));
+    j.seal(2);
+    let c = j.ask(set("c", &[], int(3)));
+    let n = j.ask(room_remove());
+    assert_eq!(j.records(), vec![row_set(3, "c", &int(3)), row_remove(4, "a"), row_remove(5, "b"), row_remove(6, "c")]);
+    assert_eq!(j.waiting().last(), Some(&done(n, 6)));
+    let d = j.ask(set("d", &[], int(4)));
+    j.commit(2);
+    j.apply(2);
+    assert_eq!(j.through(3), vec![done(c, 3), done(n, 6), done(d, 7)]);
+    assert_eq!((j.value("a"), j.value("b"), j.value("c")), (None, None, None));
+    assert_eq!(j.value("d"), Some(enc(&int(4))), "the next ask's row stays");
+}
+
+/// R2: on an empty room, `room.remove()` and `room.set({})` each log one
+/// outcome record, as a remove of nothing does, answered with its
+/// version.
+#[test]
+fn r2_a_room_write_that_makes_no_record_logs_one_outcome() {
+    let mut j = J::new();
+    let n = j.ask(room_remove());
+    assert_eq!(j.records(), vec![(1, P.into(), vec!["Nothing".into()], None)]);
+    let m = j.ask(room_set(&[]));
+    assert_eq!(j.records().len(), 2);
+    assert_eq!(j.records()[1].0, 2);
+    assert_eq!(j.through(1), vec![done(n, 1), done(m, 2)]);
+}
+
+/// R3: all or none. A `room.set` whose second row is `undefined` is
+/// refused `unencodable` whole: no record, the slot's sequence and the
+/// log end as before. A row nested past 60 never reaches the judge: the
+/// read refuses the room's value `TooDeep` (spec/SURFACE.md 5.9, as
+/// built).
+#[test]
+fn r3_a_room_write_is_all_or_none() {
+    let (mut j, _) = ready();
+    let before = j.end();
+    let n = j.ask(room_set(&[("x", int(1)), ("y", Value::Undefined)]));
+    assert_eq!(j.answer(n), refused(n, UNENCODABLE));
+    assert!(j.records().is_empty());
+    assert_eq!(j.end(), before, "the log end as before the room write");
+    let m = j.ask(set("x", &[], int(2)));
+    assert_eq!(j.records(), vec![row_set(3, "x", &int(2))]);
+    assert_eq!(j.answer(m), done(m, 3));
+    let mut deep = int(1);
+    for _ in 0..60 {
+        deep = Value::Array(vec![deep]);
+    }
+    let w = room_set(&[("x", int(1)), ("y", deep)]).bytes();
+    assert_eq!(Reader::new(&w).ask_write(&mut Keys::new()).map(|_| ()), Err(wire::Refused::TooDeep));
+}
+
+/// Gives `count` rows to room `P`, a batch for each 4,000, applied: the
+/// next entry's index.
+fn rows(j: &mut J, count: usize, mut index: u64) -> u64 {
+    for k in 0..count {
+        j.ask(set(&format!("r{k:05}"), &[], int(1)));
+        if k % 4000 == 3999 {
+            j.through(index);
+            index += 1;
+        }
+    }
+    if !count.is_multiple_of(4000) {
+        j.through(index);
+        index += 1;
+    }
+    index
+}
+
+/// R4: a room write whose records could never fit one empty batch is
+/// refused `room-too-large`, decided whole: nothing written, and on a
+/// first send no record.
+#[test]
+fn r4_a_room_too_large_for_any_batch_is_refused_whole() {
+    let mut j = J::new();
+    rows(&mut j, 40_000, 1);
+    let before = j.end();
+    let n = j.ask(room_remove());
+    assert_eq!(j.answer(n), refused(n, ROOM_TOO_LARGE));
+    assert!(j.records().is_empty(), "nothing written");
+    assert_eq!(j.end(), before);
+    assert_eq!(j.value("r00000"), Some(enc(&int(1))));
+}
+
+/// R4: one that fits only an empty batch, while the open batch holds
+/// records, stops the step and is taken whole in the next batch; while
+/// the batch before waits for its place it is answered `retry`.
+#[test]
+fn r4_a_room_write_that_fits_only_an_empty_batch_waits_for_one() {
+    let mut j = J::new();
+    let index = rows(&mut j, 5_000, 1);
+    j.ask(A { room: Q, ..set("f", &[], Value::Bytes(vec![7; 900 << 10])) });
+    let w = room_remove().bytes();
+    let n = j.next;
+    j.next += 1;
+    j.send(&w, n);
+    assert_eq!(j.fx.full, Some(0), "its removes do not fit what is left");
+    assert_eq!(j.records().len(), 1, "nothing of it is judged");
+    // While the batch before waits for its place: `retry`.
+    j.seal_waits();
+    j.ask(A { room: Q, ..set("g", &[], Value::Bytes(vec![7; 900 << 10])) });
+    j.send(&w, n);
+    assert_eq!(j.answer(n), (n, RETRY, None, None, false));
+    j.place(index);
+    j.commit(index);
+    j.apply(index);
+    j.through(index + 1);
+    j.send(&w, n);
+    assert_eq!(j.fx.full, None);
+    assert_eq!(j.records().len(), 5_000, "one remove a row, alone in the next batch");
+    assert_eq!(j.through(index + 2).last(), Some(&done(n, 10_000)), "Q's rows in a slot of their own");
+    assert_eq!(j.value("r00000"), None);
+}
+
+/// R6: a room write sealed, then dropped before its commit
+/// (`writer-judging.11`): its answer is `no-leader`, none of its records
+/// stays, and the next `room.remove()` removes the rows as they were
+/// before it.
+#[test]
+fn r6_a_dropped_room_write_leaves_none_of_its_records() {
+    let (mut j, index) = ready();
+    let before = j.end();
+    let n = j.ask(room_set(&[("x", int(1))]));
+    j.seal_waits();
+    assert_eq!(j.drop_batch(), [refused(n, NO_LEADER)]);
+    assert_eq!(j.end(), before, "the log end is built again without it");
+    let m = j.ask(room_remove());
+    assert_eq!(j.records(), vec![row_remove(3, "n"), row_remove(4, "o")], "the rows before it, not x");
+    assert_eq!(j.through(index), vec![done(m, 4)]);
+}
+
 /// Runs this test binary again with `id` off, the tests named, and
 /// expects each to fail.
 #[cfg(feature = "switch")]
@@ -383,6 +627,41 @@ fn bites(id: &str, tests: &[&str]) {
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let failed = format!(" {} failed;", tests.len());
     assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
+}
+
+/// Gate 10: `room-write.1` off makes no remove.
+#[cfg(feature = "switch")]
+#[test]
+fn r1_r2_room_write_1_switched_off_bites() {
+    bites(
+        "room-write.1",
+        &[
+            "r1_a_room_set_on_a_full_room_removes_the_rows_not_given",
+            "r2_a_room_remove_removes_every_row_held",
+            "r6_a_dropped_room_write_leaves_none_of_its_records",
+        ],
+    );
+}
+
+/// Gate 10: `room-write.2` off refuses `too-large`, the plain write's name.
+#[cfg(feature = "switch")]
+#[test]
+fn r4_room_write_2_switched_off_bites() {
+    bites("room-write.2", &["r4_a_room_too_large_for_any_batch_is_refused_whole"]);
+}
+
+/// `writer-judging.6` off puts nothing back: R3's first row stays logged.
+#[cfg(feature = "switch")]
+#[test]
+fn r3_writer_judging_6_switched_off_bites() {
+    bites("writer-judging.6", &["r3_a_room_write_is_all_or_none"]);
+}
+
+/// `writer-judging.11` off keeps a dropped batch's records.
+#[cfg(feature = "switch")]
+#[test]
+fn r6_writer_judging_11_switched_off_bites() {
+    bites("writer-judging.11", &["r6_a_dropped_room_write_leaves_none_of_its_records"]);
 }
 
 /// Gate 10: `field-records.1` off logs the operand as a whole-row set and

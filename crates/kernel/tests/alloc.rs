@@ -193,7 +193,22 @@ const NOT_MAKES: &[(&str, &str, &str)] = &[
     (
         "judge.rs",
         "core::mem::take(&mut self.warm.expand)",
-        "a merge's buffer for its records' changes, taken from the warm buffers while each is judged and put back before the merge ends, on every way out: no block is made, none given back",
+        "a merge's or a room write's buffer for its records' changes, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.steps)",
+        "a room write's given rows' steps, taken and put back as the buffer above",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.given)",
+        "where each given row's step sits, taken and put back as the buffer above",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.held)",
+        "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
 ];
 

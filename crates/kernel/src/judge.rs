@@ -88,7 +88,7 @@ use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Steps, Type};
 use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
-use wire::num::{ix, len64, Reader};
+use wire::num::{ix, ix64, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, put_number, Op};
 use wire::record::{key_bytes, Numbers, Outcome};
 use wire::value::{depth, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
@@ -152,6 +152,14 @@ pub const TOO_LARGE: u8 = 11;
 /// `cross-partition`: a batch whose writes are in two partitions or more
 /// (SHAPES 7.5 field 13; spec/SURFACE.md 5.8 pick 3).
 pub const CROSS_PARTITION: u8 = 13;
+
+/// `unencodable` (2): a room write's row that is `undefined`, which the
+/// leader refuses as API.md 3.4 says (spec/SURFACE.md 5.9).
+pub const UNENCODABLE: u8 = 2;
+
+/// `room-too-large` (12): a room write whose records could never fit one
+/// empty batch (`room-write.2`; spec/SURFACE.md 5.9).
+pub const ROOM_TOO_LARGE: u8 = 12;
 
 /// Counts one event in the group's tally, when it is built.
 macro_rules! count {
@@ -218,6 +226,15 @@ pub(crate) struct Warm {
     /// The change of one record a merge or a room write makes, made here
     /// and read strictly before it is judged (spec/SURFACE.md 5.9).
     pub(crate) expand: alloc::vec::Vec<u8>,
+    /// A room write's rows given, each its second step's bytes, one after
+    /// another (spec/SURFACE.md 5.9).
+    steps: alloc::vec::Vec<u8>,
+    /// Where each given row's step sits in [`Warm::steps`], sorted by its
+    /// bytes, so a held row is looked up by a binary search.
+    given: alloc::vec::Vec<(u64, u64)>,
+    /// The keys of the rows a room write removes, each its length as a
+    /// `u64` and its bytes, gathered by the walk before any is judged.
+    held: alloc::vec::Vec<u8>,
 }
 
 impl Warm {
@@ -232,6 +249,9 @@ impl Warm {
             + cap(&self.made)
             + cap(&self.edit)
             + cap(&self.expand)
+            + cap(&self.steps)
+            + cap(&self.given)
+            + cap(&self.held)
     }
 }
 
@@ -276,8 +296,15 @@ impl Group {
                 Item::Write(w) => {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
-                    } else if ask.parts.count != 1 {
-                        self.batch(c, ask, w, own, fit == Fit::Never, held, fx);
+                    } else if ask.parts.count != 1 || w.room {
+                        // A batch, or a room write (spec/SURFACE.md 5.9),
+                        // whose records the walk of its room tells: one
+                        // that fills the batch while the open batch holds
+                        // records stops the step, as `Fit::Full` does.
+                        if self.cold(c, ask, w, own, fit == Fit::Never, held, fx) {
+                            fx.full = Some(i);
+                            return;
+                        }
                     } else {
                         self.judge(c, ask, w, k, own, fit == Fit::Never, held, fx);
                     }
@@ -837,6 +864,243 @@ impl Group {
         }
     }
 
+    /// A batch or a room write, off the plain write's path: gives whether
+    /// the step stops here, a room write that fills the open batch while
+    /// it holds records ([`Group::room`]).
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn cold(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        if w.room {
+            return self.room(c, ask, w, own, never, held, fx);
+        }
+        self.batch(c, ask, w, own, never, held, fx);
+        false
+    }
+
+    /// A room write (`room-write.1`, `.2`; spec/SURFACE.md 5.9): `room.set
+    /// (rows)`, an update of the room's one step whose value is an object
+    /// of the rows, or `room.remove()`, a remove of it. Past its stream's
+    /// check, it makes, all or none and in one entry, a whole-row set of
+    /// each row given, in the order its bytes hold them, then a remove of
+    /// each row held in the room at the log end and not given, in the
+    /// walk's order: every place, then every key of the overlay. Each is
+    /// judged as a batch's item with the ask's numbers. A row given that
+    /// is `undefined` refuses the whole write `unencodable`. One that makes
+    /// no record logs one outcome record, as a remove of nothing does.
+    ///
+    /// The cap: the asks' loop reckoned the sets and the outcome record
+    /// ([`room_most`]); each remove is reckoned as it is made. One whose
+    /// records pass what is left while the open batch held records before
+    /// it is put back, and stops the step (gives true) or is refused
+    /// `retry` while the batch before waits for its place, to be judged
+    /// again whole, its walk made again; one that passes an empty batch is
+    /// refused `room-too-large` whole (`room-write.2`; off, `too-large`).
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn room(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        let p = &ask.parts;
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
+        let Some((slot, sid, mark)) = self.stream(&w.change.rows(), &sent, fx) else { return false };
+        if self.behind(|| w.change.rows(), &sent, own, mark, fx) {
+            return false;
+        }
+        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        // A hand-in carries no room write, and a room write no mark: the
+        // reads refuse both, so this is a guard.
+        if own || check_mark(p.stream, w.marked).is_err() {
+            leave_out(ask, mark, fx);
+            return false;
+        }
+        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = TOO_LARGE);
+        if never {
+            self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+            return false;
+        }
+        let rows = w.change.rows().bytes();
+        let fields = match w.change.value().map(part) {
+            Some(Ok(Part::Object(f))) => Some(f),
+            Some(_) => {
+                leave_out(ask, mark, fx);
+                return false;
+            }
+            None => None,
+        };
+        let undo = self.undo_mark(slot);
+        let held_records = self.open.count != 0;
+        self.whole.begin(true);
+        let mut buf = core::mem::take(&mut self.warm.expand);
+        let mut steps = core::mem::take(&mut self.warm.steps);
+        let mut given = core::mem::take(&mut self.warm.given);
+        steps.clear();
+        given.clear();
+        let at = (slot, sid, mark);
+        // The sets, one a row given.
+        for field in fields.into_iter().flatten() {
+            let Ok((key, value)) = field else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            if value == [UNDEFINED] {
+                self.whole.refuse(Fail::Refused { code: UNENCODABLE });
+                break;
+            }
+            let from = len64(&steps);
+            put_step(&mut steps, Step::Text(key));
+            given.push((from, len64(&steps)));
+            buf.clear();
+            buf.push(2);
+            buf.extend_from_slice(&rows[1..]);
+            buf.extend_from_slice(&steps[ix64(from)..]);
+            buf.push(0);
+            buf.extend_from_slice(value);
+            if !self.room_one(c, ask, w, &buf, Type::Update, at, held, fx) {
+                break;
+            }
+        }
+        // The removes, one a row held and not given, gathered first.
+        let mut stop = None;
+        if self.whole.fail.is_none() && rule!("room-write.1", true, off = false) {
+            given.sort_unstable_by(|a, b| steps[ix64(a.0)..ix64(a.1)].cmp(&steps[ix64(b.0)..ix64(b.1)]));
+            let mut keys = core::mem::take(&mut self.warm.held);
+            self.room_held(c, &rows[1..], (&steps, &given), &mut keys, &mut buf);
+            let mut rest = &keys[..];
+            while let Some((len, more)) = rest.split_first_chunk::<8>() {
+                let Some((key, more)) = more.split_at_checked(ix64(u64::from_le_bytes(*len))) else { break };
+                rest = more;
+                buf.clear();
+                buf.extend_from_slice(key);
+                buf.push(0);
+                // The cap, record by record (`links.4`).
+                let fit = self.fit(RECORD_MOST + len64(&buf));
+                if fit != Fit::Fits {
+                    stop = Some(fit);
+                    break;
+                }
+                if !self.room_one(c, ask, w, &buf, Type::Remove, at, held, fx) {
+                    break;
+                }
+            }
+            self.warm.held = keys;
+        }
+        self.warm.expand = buf;
+        self.warm.steps = steps;
+        self.warm.given = given;
+        self.whole.on = false;
+        if let Some(fit) = stop {
+            self.undo_batch(c, undo);
+            if !held_records || fit == Fit::Never {
+                self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+                return false;
+            }
+            if fit == Fit::Wait {
+                fx.answers.push(answer(ask, RETRY, None, None, false));
+                judged(fx, Verdict::Retry, None, 0);
+                return false;
+            }
+            return true;
+        }
+        if let Some(f) = self.whole.fail {
+            self.undo_batch(c, undo);
+            self.refuse_item(c, ask, w, at, f, fx);
+            return false;
+        }
+        if self.whole.taken.is_empty() {
+            // No record: one outcome record, as a remove of nothing logs,
+            // answered with its own version (`judged-writes.4`).
+            let v = version_of(self.seq.end(slot) + 1);
+            self.nothing(ask, w, slot, sid, &numbers, Spot::None, v, mark, fx);
+            return false;
+        }
+        self.taken_whole(ask, &undo, fx);
+        false
+    }
+
+    /// One record of a room write, its change's bytes `change` of type
+    /// `ty`, judged as a batch's item. Gives whether the write goes on.
+    #[allow(clippy::too_many_arguments)]
+    fn room_one(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        change: &[u8],
+        ty: Type,
+        at: (u16, u32, u64),
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        let Ok(change) = Reader::new(change).change(ty, false, &mut self.room.keys) else {
+            self.whole.refuse(Fail::LeftOut);
+            return false;
+        };
+        let one = Write { change, guard: Guard::None, op: None, room: false, next: &[], ..*w };
+        let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..ask.parts } };
+        let h = self.index.hash(change.rows().bytes());
+        let found = self.index.first(h);
+        self.judge_one::<true>(c, &a, &one, at, (h, found), false, held, fx);
+        self.whole.fail.is_none()
+    }
+
+    /// The walk of a room (`room-write.1`; spec/SURFACE.md 5.9): the key of
+    /// each row there at the log end whose key is two steps, the first
+    /// `room` (the room's step's bytes) and the second none of `given`'s,
+    /// put in `out`, each its length as a `u64` and its bytes: every place
+    /// first, then every key of the overlay, in the order judged. A step
+    /// is compared by its bytes, so a number step is never a given row's.
+    /// `key` is room to read a place's key into, when it is not in place.
+    fn room_held(
+        &self,
+        c: &Chunks,
+        room: &[u8],
+        (steps, given): (&[u8], &[(u64, u64)]),
+        out: &mut alloc::vec::Vec<u8>,
+        key: &mut alloc::vec::Vec<u8>,
+    ) {
+        out.clear();
+        let take = |key: &[u8], here: bool, out: &mut alloc::vec::Vec<u8>| {
+            let Some((&2, rest)) = key.split_first() else { return };
+            let Some(row) = rest.strip_prefix(room) else { return };
+            if !here || given.binary_search_by(|g| steps[ix64(g.0)..ix64(g.1)].cmp(row)).is_ok() {
+                return;
+            }
+            out.extend_from_slice(&len64(key).to_le_bytes());
+            out.extend_from_slice(key);
+        };
+        for k in 0..self.share.given() {
+            let Some(row) = self.share.row(k) else { break };
+            let p = c.place(row);
+            let here = p.here_at_end();
+            take(p.key(&self.big, key), here, out);
+        }
+        self.overlay.each(|key, _, here| take(key, here, out));
+    }
+
     /// A merge on a row there that is an object (`field-records.1`;
     /// spec/SURFACE.md 5.8 pick 13, 5.9), `ask`'s one write `w`, past its
     /// stream's check and its guard: one field set a key of its operand,
@@ -1341,10 +1605,31 @@ fn spot_of(at: At) -> Spot {
 /// bare mark's slot.
 fn most(a: &Ask<'_>) -> u64 {
     match &a.parts.item {
-        Item::Write(w) if !w.next.is_empty() => batch_most(w),
+        Item::Write(w) if !w.next.is_empty() || w.room => cold_most(w),
         Item::Write(w) => write_most(w),
         Item::Mark(_) => RECORD_MOST + 2,
     }
+}
+
+/// [`most`] of a batch or of a room write, off the plain write's path.
+#[cold]
+fn cold_most(w: &Write<'_>) -> u64 {
+    if w.room {
+        room_most(w)
+    } else {
+        batch_most(w)
+    }
+}
+
+/// [`most`] of a room write (spec/SURFACE.md 5.9, sizes): for each row
+/// given a record's most, the room's step, the row's step and the list's
+/// count and the path's, and the row's value, which the change's bytes
+/// hold with its key; and a record's most for the outcome record one that
+/// makes no record logs. The removes are reckoned as they are made.
+fn room_most(w: &Write<'_>) -> u64 {
+    let n = keys_of(w.change.value()).unwrap_or(0);
+    let room = len64(w.change.rows().bytes());
+    RECORD_MOST * (n + 1) + len64(w.change.bytes()) + n * (room + 3)
 }
 
 /// [`most`] of a batch, `w` its first write: reckoned whole, each write as
@@ -1432,11 +1717,10 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// caller. A deriver's marked write is judged as any write, but a bit 6
 /// that does not match the stream's bit 63 is left out, as the whole
 /// ask's read refuses it (`check_mark`): the record writers set bit 6
-/// from the stream (the deriver's design, 2.9). A room write is left out
-/// until the judge builds it (`room-write.1`).
+/// from the stream (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || w.room || check_mark(p.stream, w.marked).is_err() {
+    if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
         return true;
     }
     // The guards judged: none, `version`, and since AV a row's `absent`
