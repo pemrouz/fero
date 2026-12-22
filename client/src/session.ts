@@ -29,9 +29,18 @@ import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE, type AttemptName
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
 
-/** Puts `n` into a rising list. */
+/**
+ * Puts `n` into a rising list. Numbers are made rising (`take`, and `give`, which refuses one not
+ * past the last), so `n` goes at the end, pushed, where the search from the end would stop; any
+ * other goes in where it belongs (spec/SURFACE.md 5.12, item 3: a splice made a new array each
+ * call).
+ */
 const add = (list: bigint[], n: bigint): void => {
   let i = list.length
+  if (i === 0 || (list[i - 1] as bigint) <= n) {
+    list.push(n)
+    return
+  }
   while (i > 0 && (list[i - 1] as bigint) > n) i--
   list.splice(i, 0, n)
 }

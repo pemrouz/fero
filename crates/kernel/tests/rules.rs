@@ -872,7 +872,7 @@ const TAKE_FILES: [&str; 8] =
 /// that holds a buffer, a conversion that may build one, and the kernel's
 /// own `put` and `pack`. Every word that starts `put_`, `wire`'s writers,
 /// is one too.
-const COPY_WORDS: [&str; 36] = [
+const COPY_WORDS: [&str; 37] = [
     "to_vec",
     "to_owned",
     "into_owned",
@@ -909,13 +909,14 @@ const COPY_WORDS: [&str; 36] = [
     "put",
     "pack",
     "set_at",
+    "set_each",
 ];
 
 /// Each copy word the take's files name: the file, the word, how many
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 53] = [
+const COPY_SITES: [(&str, &str, usize, &str); 54] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -1075,6 +1076,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 53] = [
     ),
     ("shape.rs", "resize", 1, "the open table made again twice the size, with empty slots"),
     ("shape.rs", "set_at", 2, "the read's fold of a field write, brought in and called"),
+    (
+        "shape.rs",
+        "set_each",
+        2,
+        "the read's fold of a run of field sets one step deep, a merge's, in one pass into the fold's second \
+         buffer (spec/SURFACE.md 5.12), brought in and called",
+    ),
     (
         "tail.rs",
         "VecDeque",
