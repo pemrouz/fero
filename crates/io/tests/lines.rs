@@ -5,8 +5,9 @@
 //! take's and each read's bytes. The dir's replay must give the same bytes,
 //! call by call;
 //! with a group thread's tape cut the view must end early and say so, and
-//! be red where every tape still ends with a digest. A dir whose journal
-//! filled several segments replays whole.
+//! be red where every tape still ends with a digest. A resource closed with
+//! an answer still to take gives that answer its live place; and a dir
+//! whose journal filled several segments replays whole.
 
 mod common;
 
@@ -26,15 +27,19 @@ use ::io::tape::{Threads, Trace};
 use common::replay::{line, viewed};
 use common::srows::{member_opts, ports, Halts};
 use common::Scratch;
+use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{put_steps, Step, Type};
 use wire::hand::{put_hand_in, Head, Outcome};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
 
 /// SHAPES 10.3's item kinds the turn and the rows read: a call taken, a
-/// leader gained or lost, the rows that changed, and more to take.
+/// leader gained or lost, the rows that changed, the answer to an own ask,
+/// and more to take.
 const CALL: u8 = 2;
 const LEADS: u8 = 3;
 const NOTICES: u8 = 7;
+const ANSWER: u8 = 9;
 const MORE: u8 = 13;
 
 /// A take's items: each one's kind and body.
@@ -66,13 +71,20 @@ fn end_call(item: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&h);
 }
 
+/// Call 6's form 1's operands: row `r` of each partition.
+fn keys(partitions: &[&str]) -> Vec<u8> {
+    let mut out = vec![u8::try_from(partitions.len()).unwrap()];
+    for p in partitions {
+        put_steps(&mut out, &[Step::Text(p), Step::Text("r")]);
+    }
+    out
+}
+
 /// The main thread: each take's and each read's bytes kept, each call ended.
 struct Turns {
     room: Room,
     read_room: Room,
-    /// What it reads after a take, while it is open. Under `one` alone: call
-    /// 6 goes to the front under `group` until step HT5, and `sim`'s
-    /// `a_line_view_gives_what_the_main_thread_was_given` holds its reads.
+    /// What it reads after a take, while it is open.
     orders: Option<u64>,
     given: Given,
     calls: usize,
@@ -91,7 +103,7 @@ struct Given {
 impl Turns {
     /// Taking into `take` bytes, with no read.
     fn new(take: usize) -> Turns {
-        let (room, read_room) = (Room::new(take), Room::new(4_096));
+        let (room, read_room) = (Room::new(take), Room::new(16_384));
         Turns { room, read_room, orders: None, given: Given::default(), calls: 0, parts: 0 }
     }
 
@@ -111,9 +123,12 @@ impl Turns {
             let gave = !buf.is_empty();
             self.given.takes.push(buf);
             if let Some(orders) = self.orders.filter(|_| gave) {
-                // The count of rows, and a pass from the first (SHAPES 10.1 call 6, forms 4 and 3).
+                // The count of rows, a pass from the first, four rows by their keys, which both
+                // groups hold, and one alone (SHAPES 10.1 call 6, forms 4, 3 and 1).
                 self.read(s, orders, 4, Vec::new());
                 self.read(s, orders, 3, vec![0, 0]);
+                self.read(s, orders, 1, keys(&["p0", "p1", "p2", "p3"]));
+                self.read(s, orders, 1, keys(&["p3"]));
             }
             if !hands.is_empty() {
                 let _ = s.call(Call::HandIn(hands));
@@ -180,7 +195,12 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
-    t.orders = (threads == Threads::One).then_some(orders);
+    t.orders = Some(orders);
+    let half = |p: &str| wire::slot::slot_of(p.as_bytes(), 4095) >= 2048;
+    assert!(
+        [true, false].iter().all(|h| ["p0", "p1", "p2", "p3"].iter().any(|p| half(p) == *h)),
+        "rows of both groups"
+    );
     let stop = Arc::new(AtomicBool::new(false));
     // Small rows into the small room, then rows of 2 KiB, whose notices need a wide one.
     for (stream, calls, bytes, room) in [(0x11, 20, 0, 300), (0x22, 0, 2_048, 1 << 16)] {
@@ -245,7 +265,7 @@ fn a_dirs_line_view_is_what_the_main_thread_was_given() {
         let now = given(&view);
         for (what, now, was) in [("take", &now.takes, &was.takes), ("read", &now.reads, &was.reads)] {
             let some = was.iter().any(|t| !t.is_empty());
-            assert!(some || (what == "read" && threads == Threads::Group), "{threads:?}: a {what} that gave something");
+            assert!(some, "{threads:?}: a {what} that gave something");
             assert_eq!(now.len(), was.len(), "{threads:?}: a {what} a {what}");
             for (k, (s, g)) in now.iter().zip(was).enumerate() {
                 assert!(s == g, "{threads:?}: {what} {k} gave {} bytes, and its replay {}", g.len(), s.len());
@@ -288,6 +308,62 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
     trace.lives[2].tape.truncate(digest.expect("a digest before the last gather")[1]);
     let why = replayed(&trace).expect_err("every tape ends with a digest");
     assert!(why.contains("thread 2's tape holds no part for it"), "{why}");
+}
+
+/// An own ask on local link 0: a write of row `r` of partition `p` of `name`.
+fn own_ask(out: &mut Vec<u8>, ask: u64, name: &str, p: &str) {
+    out.extend_from_slice(&[0; 4]);
+    let head = AskHead {
+        ask,
+        kind: AskKind::Write,
+        resource: kernel::resource_id("shop", name),
+        check: None,
+        stream: 0,
+        number: 1,
+        floor: 1,
+        copy: 0,
+        call_id: ask,
+        time_left: 5_000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let at = begin_ask(out, &head);
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(1));
+    put_ask_write(out, Type::Update, &[Step::Text(p), Step::Text("r")], &[], None, Some(&v), Guard::None);
+    wire::frame::end_message(out, at, 0).unwrap();
+}
+
+/// A resource closed with an own ask's answer not yet taken, beside
+/// another's answer: the takes give both in the order the replay does. The
+/// hub's merge reads the closed resource's thread as one with no resource.
+#[test]
+fn a_closed_resources_answer_keeps_its_place() {
+    let dir = Scratch::new();
+    let (hosts, halts) = (ports(1), Halts::default());
+    let o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
+    let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
+    let mut t = Turns::new(1 << 16);
+    let open = |name: &str| s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line;
+    let (_, totals) = (open("orders"), open("totals"));
+    t.gives(&s, LEADS, 4);
+    let p = (0..).map(|i| format!("p{i}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
+    let mut asks = Vec::new();
+    own_ask(&mut asks, 1, "totals", &p);
+    own_ask(&mut asks, 2, "orders", &p);
+    let _ = s.call(Call::HandIn(asks));
+    let _ = s.call(Call::Close { resource: totals });
+    // Both answers wait on their threads by then, so one take gathers them.
+    thread::sleep(Duration::from_millis(300));
+    t.turn(&s);
+    let both = |buf: &Vec<u8>| items(buf).iter().filter(|i| i.0 == ANSWER).count() == 2;
+    assert!(t.given.takes.iter().any(both), "one take with both answers");
+    assert!(s.stop(), "a clean stop");
+    let (view, end) = replayed(&Trace::read(&RealDisk, dir.path()).unwrap()).unwrap();
+    assert_eq!(end, None);
+    assert_eq!(given(&view).takes, t.given.takes);
 }
 
 /// A life whose journal filled several segments, each with room left at its
