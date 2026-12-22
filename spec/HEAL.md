@@ -465,7 +465,7 @@ Field 8, L2's tables (`judging-state.1`): slot sequences, each stream's high mar
 
 ## 4. Rules
 
-Each slice-2 record, its section here and its step, is a table this page gains at G0, as SHELL 4 has for slice 1b, checked by the ledger gate (every id a page names exists) and by `rule-scan` once code carries the markers. Three things the table must hold:
+Each slice-2 record, its section here and its step, is a table this page gains at G0, as SHELL 4 has for slice 1b, checked by the ledger gate (every id a page names exists; it reads this page since G0's review) and by `rule-scan` once code carries the markers. Three things the table must hold:
 - **Every record has a step** of section 6, or is moved by a card.
 - **Each record says where its code lives**: the kernel, `directory`, `io`, or the TypeScript, as 1.1 maps them.
 - **Each record that can be switched off has a named test that turns red** (T4, BUILD 4.3), at 85 % for the slice.
@@ -514,7 +514,7 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `healing-self.16` | 2.5 | G8 | kernel (`heal.rs`) | `heal` with a spare the leader cannot reach: the group never heals |
 | `healing-self.17` | 2.5 | G8 | kernel (`heal.rs`); io (`links.rs`, the dial) | `heal` with spares known only by the directory: the group never heals |
 | `healing-self.18` | 2.10 | G6 | kernel (`snap.rs`; the front thread's count) | `trim` whole: a third snapshot at a time taken, not refused |
-| `healing-self.19` | 2.5 | G8 | kernel (`heal.rs`) | a table row of G8's: a pick among machines with one copy and five takes the one with five |
+| `healing-self.19` | 2.5 | G8 | kernel (`heal.rs`) | G8's pick table: a pick among machines with one copy and five takes the one with five |
 | `healing-self.20` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal` on a resource of two groups: a standby kept |
 | `link-pings.2` | 2.5 | G4 | kernel (`members.rs`) | the links table: a peer that sends appends but no ping is gone |
 | `link-pings.3` | 2.5 | G4 | kernel (`members.rs`) | `heal`: a dead voter is never replaced |
@@ -545,7 +545,7 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `watchdog.2` | 2.8 | G12 | kernel (`watch.rs`) | `watchdog` in `stall` |
 | `watchdog.3` | 2.8 | G12 | kernel (`watch.rs`) | `watchdog` in `stall`, the stalled server a follower |
 | `watchdog.4` | 2.8 | G12 | kernel (`watch.rs`) | F-04 in `stall` |
-| `error-shape.4` | 2.8 | G12 and G16 | TypeScript (`client/`); kernel (`watch.rs`) | a client test: every server stalled answers a call `busy` |
+| `error-shape.4` | 2.8 | G12 and G16 | TypeScript (`client/`); kernel (`watch.rs`) | G16's client test: a call not answered `busy` when every server it tried is stalled |
 | `quiet-groups.1` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`; model 8 |
 | `quiet-groups.2` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet`; model 8 |
 | `quiet-groups.3` | 2.9 | G11 | kernel (`quiet.rs`) | `quiet` |
@@ -562,11 +562,11 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `tier.8` | 2.10 | G2 | kernel (`snap.rs`, the trim floor) | `trim-safe` with a history setting: a reader inside it answered `expired` |
 | `tier.10` | 2.10 | G2 | io (the delete); kernel (what names a file) | `trim-safe` |
 | `input-recorder.4` | 2.10 | G2 | io (`journal.rs`) | `trim` with the recorder on: a window's replay after the journal's cut |
-| `bulk-rate-cap.1` | 2.10 | G6 | io (`rate.rs`) | the rate table: a catch-up's bytes a second above the cap |
+| `bulk-rate-cap.1` | 2.10 | G6 | io (`rate.rs`) | G6's rate table: a catch-up's bytes a second above the cap |
 | `subscribe.8` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a reader below the trim skipped ahead |
 | `subscribe.9` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a follower answers `expired` |
-| `subscribe.21` | 2.10 | none named | TypeScript (`client/`, `server/derive/`) | none named: no step puts its marker in the client or the deriver |
-| `subscribe.22` | 2.10 | none named | TypeScript (`client/`, `server/derive/`) | none named: as `.21` |
+| `subscribe.21` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the client's bite and the deriver's bite: a reader whose link is lost ends as `expired` |
+| `subscribe.22` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the same bites: a reader told `expired` reads on, or its caller is not told |
 | `raft-snapshot.1` | 2.10 | G2 | kernel (`snap.rs`) | `snapshot-equal`: a cut at an index not yet applied |
 | `raft-snapshot.4` | 2.10 | G2 | kernel (`snap.rs`); io (`snapfile.rs`) | `trim-safe` under the power-cut sweep |
 | `raft-snapshot.5` | 2.10 | G2 | kernel (`snap.rs`) | `trim-safe` |
@@ -598,17 +598,17 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `meta-catalog.1` | 2.14 | G10 | kernel (`home.rs`); TypeScript (`server/`, the open) | `roll`: an open with other options taken |
 | `meta-catalog.2` | 2.14 | G10 | kernel (`home.rs`) | `roll` with F-02: the old hash removed first |
 | `meta-catalog.3` | 2.14 | G10 | kernel (`heal.rs`) | `roll` and `heal`: a machine with no allowed hash made a copy |
-| `meta-catalog.4` | 2.14 | G10 | kernel (`home.rs`) | a table row of G10's: a write taken while the gate is read-only |
+| `meta-catalog.4` | 2.14 | G10 | kernel (`home.rs`) | G10's settings table: a write taken while the gate is read-only |
 | `meta-catalog.5` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
 | `cluster-version.2` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
 | `cluster-version.3` | 2.14 | G10 | kernel (`home.rs`) | `roll`: an old kernel made a copy |
-| `cluster-version.5` | 2.14 | G10 | kernel (`home.rs`) | a table row of G10's: a version lowered |
+| `cluster-version.5` | 2.14 | G10 | kernel (`home.rs`) | G10's settings table: a version lowered |
 | `fold-version.1` | 2.14 | G10 | kernel (`home.rs`) | `roll` with F-04 |
 | `fold-version.3` | 2.14 | G10 | kernel; TypeScript | no switch: it says what the version names; `.4` to `.7` hold it |
 | `fold-version.4` | 2.14 | G10 | kernel | F-04 in `roll` |
 | `fold-version.5` | 2.14 | G10 | kernel | `roll`; model 10 |
 | `fold-version.6` | 2.14 | G10 | kernel (`home.rs`) | `roll`; model 10 |
-| `fold-version.7` | 2.14 | G10 | TypeScript (`server/`); kernel | a server test of G10's: a copy that would fold differently taken |
+| `fold-version.7` | 2.14 | G10 | TypeScript (`server/`); kernel | G10's server test: a copy that would fold differently taken |
 | `recover.1` | 2.15 | G14 | kernel; TypeScript (`server/`, `recover`) | recover's table: a change made before the listing |
 | `recover.2` | 2.15 | G14 | kernel | recover's table: a recovery while a dropped voter answers; `recover` |
 | `recover.3` | 2.15 | G14 | kernel | `recover` with F-02; model 9 |
@@ -617,9 +617,9 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `meta-directory.7` | 2.15 | G14 | kernel (`home.rs`) | `incarnation` (`EndsOnReach`) |
 | `row-store.8` | 2.16 | G12 | kernel; TypeScript (`server/`) | `stall` with F-04: a main thread that missed notices and was not told |
 
-Of the 142: 135 can be switched off, each with a named test; 5 cannot, since they say what a structure is (`healing-self.5`, `.9`, `.13`, `row-store.5`, `fold-version.3`); and 2 have no step (`subscribe.21`, `.22`). T4's 85 % is then at least 115 of the 135 caught, the rest listed on the map with a reason.
+Of the 142: 137 can be switched off, each with a named test; 5 cannot, since they say what a structure is (`healing-self.5`, `.9`, `.13`, `row-store.5`, `fold-version.3`). T4's 85 % is then at least 117 of the 137 caught, the rest listed on the map with a reason. *(G0's table had 135 and 115, with `subscribe.21` and `.22` stepless; GC takes them since its review.)* Each test this table names is named in its step's "what turns green" (section 6) or in 5.1.
 
-**Two records with no step** (G0's finding; no step is made up for them). `subscribe.21` and `.22` are a reader's: a subscription is expired only on a server's answer, and expired ends it. Slice 1's client and deriver already read `END` and `expired` (2.10), but no step of section 6 puts their markers into `client/` or `server/derive/`, and G16's TypeScript names founding's open, finding, Ctrl-C and `busy`, not them. A step must take them, or a card move them (the first bullet above).
+**Two records a small step takes** (G0's finding; step GC since its review). `subscribe.21` and `.22` are a reader's: a subscription is expired only on a server's answer, and expired ends it. Their behaviour is already slice 1's code: the client's selections end a subscription on an `END` with any code but those they go elsewhere on, `expired` among them (`client/src/select.ts`), and the deriver takes `END expired` as the end of its life (`server/derive/derive.ts`); a lost link is never read as `expired`. Only the markers are missing, so GC puts them in, in `client/` and `server/derive/`, each biting when switched off.
 
 ## 5. Tests
 
@@ -690,32 +690,33 @@ The twelve gates of the project's instructions run as before, on every change. S
 
 ## 6. Order of work
 
-**When code may start.** Now, beside step HT, which gives each group its own kernel thread (V5-67; SHELL 2.15), and before PERF-09 is read on the laptop again (V5-68, which replaced the wait of V5-63 and V5-67, at the risk of rework). Until HT ends, its files are its own: `io`, `node`, `sim`, `sim-run`, `wasm`, `world/`, Node's files in the kernel, and the server's shell, line and calls. Most of this slice lands in them. So the slice starts with what is clear of them. First G0. Then, side by side: the bytes of section 3 in `wire` with their golden files (GW, a step of its own, out of the steps that first write each); the `directory` crate's table and rules (G7's first half); and the kernel half of G4, G5 and G8 to G14 as new files that Node calls later (`members.rs`, `home.rs`, `heal.rs`, `quiet.rs`, `watch.rs`, `repair.rs`, `snap.rs`), each with tests over its own inputs. G1, and each step's part in Node, `io` or the world, waits for HT's step 4 (the threads in `io`) at least, and names its commit to HT before it lands. The healing example's lines (2.18) run only from G16, after HT ends.
+**When code may start.** Now, beside step HT, which gives each group its own kernel thread (V5-67; SHELL 2.15), and before PERF-09 is read on the laptop again (V5-68, which replaced the wait of V5-63 and V5-67, at the risk of rework). Until HT ends, its files are its own: `io`, `node`, `sim`, `sim-run`, `wasm`, `world/`, Node's files in the kernel, and the server's shell, line and calls. Most of this slice lands in them. So the slice starts with what is clear of them. First G0. Then, side by side: the bytes of section 3 in `wire` with their golden files (GW, a step of its own, out of the steps that first write each); the markers of `subscribe.21` and `.22` in slice 1's TypeScript (GC, since G0's review); the `directory` crate's table and rules (G7's first half); and the kernel half of G4, G5 and G8 to G14 as new files that Node calls later (`members.rs`, `home.rs`, `heal.rs`, `quiet.rs`, `watch.rs`, `repair.rs`, `snap.rs`), each with tests over its own inputs. G1, and each step's part in Node, `io` or the world, waits for HT's step 4 (the threads in `io`) at least, and names its commit to HT before it lands. The healing example's lines (2.18) run only from G16, after HT ends.
 
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
 | G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | |
+| GC | The markers of `subscribe.21` and `.22` in `client/` and `server/derive/`, whose behaviour slice 1's code already holds (section 4) | the client's bite and the deriver's bite (`client/test/bite.ts`, `server/test/derive-bite.ts`), each red with either id switched off | 100 | |
 | GM | The mutant script and its self test; the models of 5.2, each with its reading written first | each model's reading | models | |
 | GW | The bytes of section 3 in `wire`, as G0 draws them, each with golden files by hand and its decode refusals | `wire`'s golden tests; `codec-guard` | 2,000 | G0 |
 | G1 | The world's frame: machines as a changing set; the new configurations and monitors written, each red on its plant | the monitors' plants red; every slice-1 configuration still green | 1,500 | G0; HT's step 4 |
 | G2 | Snapshots, group segments and the trim (2.10), local only: the cut, the file, the load at boot, the install row, the trim, the journal's cut, the hard links forward with the paused holder's rows | the snapshot and segment tables under the power-cut sweep; `trim`'s local half; `snapshot-equal`, `trim-safe`, `boot-same` | 2,500 | G1 |
-| G3 | The reserve and a full disk (2.11) | the reserve's table | 500 | G2 |
-| G4 | Members as machines: peer ids with the disk id, `HELLO`, pings' flags, gone, the members record, the table of machines and server numbers (2.1); dials from either side (2.5) | `wipe`; `raft-config.15`'s plant; the links table's row for two links that meet | 1,500 | G1 |
+| G3 | The reserve and a full disk (2.11) | the reserve's table; a health test at 80 % of a disk (`journal.19`) | 500 | G2 |
+| G4 | Members as machines: peer ids with the disk id, `HELLO`, pings' flags, gone, the members record, the table of machines and server numbers (2.1); dials from either side (2.5) | `wipe`; `raft-config.15`'s plant; the links table's rows for two links that meet and for a peer that sends appends but no ping (`link-pings.2`); the lease table's row for a dir of another project (`dir-lease.19`) | 1,500 | G1 |
 | G5 | The home group and its records (2.2); founding through the store on one box (2.3); a copy born from a leader's frame (2.5); growth from one voter, and the preferred member's first pick (2.4) | `grow`; `record`; `one-id`, `born`; `handback`'s spread; the store's table; model 2 | 2,500 | G4, G6, GM |
-| G6 | Sending a snapshot, the byte rate (2.10) | `trim` whole; the byte rate's run, recorded | 1,200 | G2, G4 |
+| G6 | Sending a snapshot, the byte rate (2.10) | `trim` whole; the rate table: a catch-up's bytes a second held to the cap (`bulk-rate-cap.1`); the byte rate's run, recorded | 1,200 | G2, G4 |
 | G7 | The soft directory (2.13): the crate, the host and its port, announcements, finding; joining across boxes (2.3) | the crate's table; `dirhost`, `boxes`; `directory`; model 3 | 1,500 | G4; the owner's answer on the host's port (7.3 item 7) |
-| G8 | Healing (2.5) | `heal`, `hints`; `voters`, `one-change`, `promote-now`; E-52's properties | 2,000 | G5, G6, G7 |
+| G8 | Healing (2.5) | `heal`, `hints`; `voters`, `one-change`, `promote-now`; E-52's properties; the pick table, `heal.rs`'s own: a pick takes the quieter machines (`healing-self.19`) | 2,000 | G5, G6, G7 |
 | G9 | The hand-back and lead hints (2.6) | `handback`; E-53's | 800 | G8 |
-| G10 | Drain, leave and a roll; settings, versions and the fold version (2.7, 2.14) | `drain`, `leave`, `roll`; models 4 and 10; DEP-01 and OPS-05's frames; the roll at 1,000 and 10,000 resources, recorded | 1,500 | G9 |
-| G11 | Quiet groups (2.9) | `quiet`; model 8; PERF-12's frame; etcd's 41 files still `ok` | 1,000 | G8 |
+| G10 | Drain, leave and a roll; settings, versions and the fold version (2.7, 2.14) | `drain`, `leave`, `roll`; models 4 and 10; the settings table, `home.rs`'s own: every write refused while the gate is read-only (`meta-catalog.4`), and a version never lowered (`cluster-version.5`); a server test: a copy that would fold differently refused before any copy stops, naming the pair (`fold-version.7`); DEP-01 and OPS-05's frames; the roll at 1,000 and 10,000 resources, recorded | 1,500 | G9 |
+| G11 | Quiet groups (2.9) | `quiet`; model 8; PERF-12's frame; a sleeping project takes writes within 1.5 s of waking (`small-project-timers.1`); etcd's 41 files still `ok` | 1,000 | G8 |
 | G12 | The watchdog and the read-again item (2.8, 2.16) | `stall`; `watchdog`; model 5; the watchdog's gap, recorded | 1,000 | G8 |
 | G13 | A bad batch and repair (2.12); the full disk's follower (2.11) | `repair`, `full`; `bad-batch`; model 7 | 1,000 | G2, G4, G8 |
 | G14 | The recover command and the incarnation in Raft frames (2.15) | its table; `recover`; `incarnation`; model 9; F-12's frame | 800 | G8 |
 | G15 | Health in full (2.17) | a health test per failure | 800 | G8 to G14 |
-| G16 | The healing example, and the TypeScript (founding's open, finding, Ctrl-C, `busy`) | `node examples/02/check.ts` ends `ok` | 1,000 | G15 |
+| G16 | The healing example, and the TypeScript (founding's open, finding, Ctrl-C, `busy`) | `node examples/02/check.ts` ends `ok`; a server test: a signal runs the clean stop (`open.7`); a client test: a call answered `busy` when every server it tried is stalled (`error-shape.4`) | 1,000 | G15 |
 | G17 | The slice's end: stand-ins at 0, T4, the map, the simplify review, the pins on the laptop, every earlier pin again | BUILD 3.2's "a slice is done" | pages | all |
 
-G0 is done (2026-12-21): SHAPES holds section 3's bytes as slice 2's draft (calls, tape kinds, kind 23's forms and health rows left to their steps, as 3.6 says); 7.1 item 6 finds SHAPES not yet fixed, so no card; section 4's table holds all 142 records, two with no step (`subscribe.21`, `.22`); and the pages 7.4 names are edited, but CLAUDE.md's layout row, still owed, and SHELL 7.2, which already points here.
+G0 is done (2026-12-21): SHAPES holds section 3's bytes as slice 2's draft (calls, tape kinds, kind 23's forms and health rows left to their steps, as 3.6 says); 7.1 item 6 finds SHAPES not yet fixed, so no card; section 4's table holds all 142 records, two with no step (`subscribe.21`, `.22`), which GC takes since G0's review; and the pages 7.4 names are edited, but CLAUDE.md's layout row, still owed, and SHELL 7.2, which already points here.
 
 About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3 need no change to members, and G4 needs no snapshot, so G2 to G3 and G4 can run side by side; G7 can run beside G5 and G6, and G13 beside G9 to G12.
 
