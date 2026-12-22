@@ -211,7 +211,10 @@ impl Overlay {
     }
 
     /// Moves the ring's head past the keys that left and that no tail row
-    /// names, and drops their bytes once they are half the arena.
+    /// names, and drops their bytes once they are half the arena. Kept
+    /// inline, as the window's save is (spec/SURFACE.md 5.13, "Fixed at
+    /// ttl's review").
+    #[inline]
     fn trim(&mut self) {
         while self.rows.front().is_some_and(|r| !r.live && r.refs == 0) {
             self.rows.pop_front();
