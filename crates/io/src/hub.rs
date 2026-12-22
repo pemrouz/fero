@@ -43,7 +43,7 @@ use crate::clock;
 use crate::dir::Files;
 use crate::journal::Journal;
 use crate::kthread::{
-    self, Answer, Call, Downs, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
+    self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
 };
 use crate::links::{Ctl, Links, ToLinks, Ups};
 use crate::meter::Meter;
@@ -356,6 +356,29 @@ pub struct Hub {
     /// The downs told and not yet let go: each waits for the hand-in whose
     /// record the front stepped after it.
     pending: Vec<(u64, u32)>,
+}
+
+/// What the front tells the hub, so the hub forgets a link's root calls in
+/// the front's order (spec/SHELL.md 2.15, "HT4's second fix round: the
+/// picks", item 6 (c)): the count of line records (kind 24) it stepped,
+/// and at each link down it steps, the link and that count then. Here, not
+/// in the loop's file, which names no channel.
+#[derive(Debug)]
+pub struct Downs {
+    stepped: Arc<AtomicU64>,
+    tx: Sender<(u64, u32)>,
+}
+
+impl Downs {
+    /// The front stepped a line record.
+    pub fn record(&self) {
+        self.stepped.fetch_add(1, Ordering::Release);
+    }
+
+    /// The front stepped `link`'s down, after the records it counted.
+    pub fn down(&self, link: u32) {
+        let _ = self.tx.send((self.stepped.load(Ordering::Relaxed), link));
+    }
 }
 
 /// The hub's ends of what the front tells it ([`Downs`]).
