@@ -139,10 +139,20 @@ interface Entry { readonly words: readonly string[], readonly value: unknown, re
 /** The four layers but the call, each read. */
 type Read = Readonly<Record<Layer, readonly Entry[]>>
 
-/** The variables that are not config: tests', tools' and test builds' switches (5.7 pick 10). */
-const NOT_CONFIG = new Set(['FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS'])
-const NOT_CONFIG_PREFIX = ['FERO_BARE_', 'FERO_PINS_']
-const notConfig = (k: string): boolean => NOT_CONFIG.has(k) || NOT_CONFIG_PREFIX.some((p) => k.startsWith(p))
+/**
+ * The variables that are not config (5.7 pick 10), by their exact names: the switches tests,
+ * tools and test builds read (the world's, the type check's, the gates', a test build's, and
+ * each one the shell's test binaries and the timed runs read). Each is passed over as a key, but
+ * at the open of the resource its first word names, where it is that resource's rung (A1's
+ * review, fix 11). T5 reads the switches' names out of `crates/` and `perf/`.
+ */
+export const NOT_CONFIG: ReadonlySet<string> = new Set([
+  'FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS',
+  'FERO_BARE_ASKS', 'FERO_BARE_DIALS', 'FERO_BARE_EARLY', 'FERO_BARE_FAULT', 'FERO_BARE_FLUSH_MS', 'FERO_BARE_HOP',
+  'FERO_BARE_LEAD', 'FERO_BARE_LEASE_MS', 'FERO_BARE_LISTEN', 'FERO_BARE_METER', 'FERO_BARE_PANIC',
+  'FERO_BARE_PANIC_KERNEL', 'FERO_BARE_SPLIT', 'FERO_BARE_TAPE', 'FERO_BARE_THREADS', 'FERO_BARE_TLS', 'FERO_BARE_WAKE_US',
+  'FERO_PINS_LEAD', 'FERO_PINS_REPORT', 'FERO_PINS_SPLIT', 'FERO_PINS_THREADS',
+])
 
 const config = (resource: string, detail: string, hint: string): FeroError => refused('config', resource, { detail, hint })
 
@@ -179,14 +189,19 @@ const readFlags = (argv: readonly string[]): Entry[] => {
   return out
 }
 
-/** The variables: `FERO_<WORDS>`, read lowercased and split at `_`, but those that are not config. */
-const readEnv = (env: Readonly<Record<string, string | undefined>>): Entry[] => {
+/**
+ * The variables: `FERO_<WORDS>`, read lowercased and split at `_`, but the reader's switch and
+ * those that are not config, unless `rung` is such a variable's first word.
+ */
+const readEnv = (env: Readonly<Record<string, string | undefined>>, rung: string | null): Entry[] => {
   const out: Entry[] = []
   for (const k of Object.keys(env).sort()) {
-    if (!k.startsWith('FERO_') || k === SWITCH || notConfig(k)) continue
+    if (!k.startsWith('FERO_') || k === SWITCH) continue
     const v = env[k]
     if (v === undefined) continue
-    out.push({ words: k.slice(5).toLowerCase().split('_').filter((w) => w !== ''), value: v, said: k })
+    const words = k.slice(5).toLowerCase().split('_').filter((w) => w !== '')
+    if (NOT_CONFIG.has(k) && (rung === null || words.length < 2 || words[0] !== rung)) continue
+    out.push({ words, value: v, said: k })
   }
   return out
 }
@@ -266,8 +281,8 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
   return entries
 }
 
-/** Every layer but the call, read. */
-const readLayers = (s: Sources, resource: string): Read | FeroError => {
+/** Every layer but the call, read for `resource`, whose name rung is `rung`. */
+const readLayers = (s: Sources, resource: string, rung: string | null): Read | FeroError => {
   const flag = readFlags(s.argv)
   const projectAt = projectFile(s, resource)
   if (projectAt instanceof FeroError) return projectAt
@@ -276,7 +291,7 @@ const readLayers = (s: Sources, resource: string): Read | FeroError => {
   const homeAt = s.home === null ? null : path.join(path.resolve(s.home), 'fero.opt.ts')
   const home = homeAt === projectAt ? [] : readFile(s, homeAt, 'the home folder\'s', resource)
   if (home instanceof FeroError) return home
-  return { flag, env: readEnv(s.env), project, home }
+  return { flag, env: readEnv(s.env, rung), project, home }
 }
 
 // ── Judging the layers (pick 6) ─────────────────────────────────────────────────────────────
@@ -483,7 +498,7 @@ const layers = (s: Sources | null, rung: string | null, resource: string): Read 
       const bad = rule('config-cascade.2', () => config(resource, `${SWITCH} ${show(said)}: it is off (the call alone), on, or unset`, `Set ${SWITCH}=off to read the call alone, or leave it out.`), null)
       if (bad !== null) return bad
     }
-    const read = readLayers(s, resource)
+    const read = readLayers(s, resource, rung)
     if (read instanceof FeroError) return read
     const bad = rule('config-cascade.2', () => judge(read, rung, resource), null)
     return bad ?? read

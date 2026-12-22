@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { type Sources, type OpenConfig, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
+import { type Sources, type OpenConfig, NOT_CONFIG, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
 import { fero } from '../index.ts'
 import { Main, useMain } from '../main.ts'
 import { scripted, settle, type Script } from './stub.ts'
@@ -373,9 +373,38 @@ test('T5: another resource\'s rung is not this entry\'s to judge (config-cascade
 })
 
 test('T5: the variables that are not config are neither refused nor read (5.7 pick 10)', () => {
-  const env = { FERO_ADDON: '/x.so', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_PINS_SPLIT: '1', NOT_FERO: 'x' }
+  const env = { FERO_ADDON: '/x.so', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_BARE_LISTEN: '1', FERO_BARE_FLUSH_MS: '5', FERO_PINS_SPLIT: '1', NOT_FERO: 'x' }
   assert.deepEqual(notError(serverSettings(BASE, sources({ env }))), BASE)
   assert.equal(notError(openConfig('orders', {}, false, sources({ env }))).server, undefined)
+})
+
+test('T5: the variables that are not config go by their exact names, so a resource named bare, pins or spec keeps its rung (5.7 pick 10; A1\'s review, fix 11)', () => {
+  // FERO_BARE_SERVER and FERO_PINS_HOSTS are no switch: they are bare's and pins' rungs.
+  assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'false', FERO_SERVER: 'false' } }))).server, false)
+  assert.equal(notError(openConfig('bare', {}, false, sources({ env: { FERO_BARE_SERVER: 'true' } }))).server, true)
+  assert.deepEqual((notError(openConfig('pins', {}, false, sources({ env: { FERO_PINS_HOSTS: 'p:1' } }))) as OpenConfig).seeds(), ['p:1'])
+  // At the open of the resource a switch's first word names, the switch is that resource's rung,
+  // judged as any other: FERO_SPEC_DIR is spec's dir, and FERO_BARE_LEAD bare's unknown key.
+  isConfig(openConfig('spec', {}, false, sources({ env: { FERO_SPEC_DIR: '/s' } })), /dir from FERO_SPEC_DIR, a name's rung/)
+  isConfig(openConfig('bare', {}, false, sources({ env: { FERO_BARE_LEAD: '1' } })), /the unknown option FERO_BARE_LEAD/)
+  isConfig(openConfig('bare', {}, false, sources({ env: { FERO_BARE_LISTEN: '1' } })), /listen from FERO_BARE_LISTEN, a layer that may not carry it/)
+  // Elsewhere each is passed over, and so is bare's rung at another resource's open.
+  assert.equal(notError(openConfig('orders', {}, false, sources({ env: { FERO_SPEC_DIR: '/s', FERO_BARE_LEAD: '1', FERO_BARE_SERVER: 'x' } }))).server, undefined)
+})
+
+test('T5: every switch the shell\'s test binaries and the timed runs read is on the list of variables that are not config', () => {
+  const names = new Set<string>()
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    if (d.name === 'target' || d.name === 'node_modules' || d.name === 'results') return []
+    const p = path.join(dir, d.name)
+    return d.isDirectory() ? walk(p) : /\.(rs|sh|ts|mjs|py)$/.test(d.name) ? [p] : []
+  })
+  for (const f of [...walk(path.join(repo, 'crates')), ...walk(path.join(repo, 'perf'))]) {
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/\bFERO_(?:BARE|PINS)_[A-Z0-9]+(?:_[A-Z0-9]+)*\b/g)) names.add(m[0])
+  }
+  assert.ok(names.has('FERO_BARE_LEAD') && names.has('FERO_PINS_SPLIT'), 'the walk found the switches')
+  assert.deepEqual([...names].filter((n) => !NOT_CONFIG.has(n)).sort(), [], 'switches missing from NOT_CONFIG')
+  for (const n of ['FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS']) assert.ok(NOT_CONFIG.has(n), n)
 })
 
 test('T5: FERO_CONFIG=off reads the call alone, with no flag, variable or file read; on, empty or unset reads the layers; any other value is config (V4-10)', () => {
