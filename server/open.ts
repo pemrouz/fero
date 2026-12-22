@@ -22,9 +22,16 @@
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // by `binds`, the binding check, which only it and world.ts name. Since H8 a server's open no
-// longer asks more: outside a world it needs a running main thread, as under one.
+// longer asks more: outside a world it needs a running main thread, as under one. Since slice
+// 4's A1 it also asks `worldOn` for the config reader (config.ts; spec/SURFACE.md 5.7): outside
+// a world an open's `server`, and a client's `hosts`, may come from a flag, a variable or a
+// `fero.opt.ts` file too, each refused `config` in a wrong layer or with a bad value, and a
+// process key in the call unlike one this process runs with is refused `config`
+// (`config-cascade.3`); under a world the call is read alone, so a seed never reads the
+// machine's variables or files.
 import { rule } from '../client/src/rule.ts'
-import { binds } from '../client/src/world.ts'
+import { binds, worldOn } from '../client/src/world.ts'
+import { openConfig, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/client.ts'
@@ -112,11 +119,22 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   if (typeof name === 'string' && !rule('world.1', () => binds(name), true)) {
     return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open a name the world binds.' }))
   }
-  const o = opts ?? {}
+  const call = opts ?? {}
+  // A1: the cascade's `server`, and below a client's `hosts` (config.ts).
+  const c = openConfig(name, call, worldOn())
+  if (c instanceof FeroError) return Promise.reject(c)
+  const o = c.server === undefined ? call : { ...call, server: c.server }
   // Off, every open is a client's, whatever its options say.
   if (!rule('open.1', () => isServer(o), false)) {
-    return import('../client/src/index.ts').then((client) => client.open(name, o as OpenOptions))
+    const seeds = c.seeds()
+    if (seeds instanceof FeroError) return Promise.reject(seeds)
+    const other = unlike({ project: o['project'], me: o['me'], dir: o['dir'] }, String(name))
+    if (other !== null) return Promise.reject(other)
+    const given = seeds === undefined ? o : { ...o, hosts: seeds }
+    return import('../client/src/index.ts').then((client) => client.open(name, given as OpenOptions))
   }
+  const other = unlike({ project: o['project'], hosts: o['hosts'], me: o['me'], dir: o['dir'], listen: o['listen'] }, String(name))
+  if (other !== null) return Promise.reject(other)
   return serve(name, o)
 }
 
