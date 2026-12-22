@@ -75,7 +75,10 @@ Written the same day, before either version had run. Only the control (today's o
 - *Row 13's "back"* counts from the end of the server's start, since a start after a kill first waits out the dead one's lock, up to 10 s and the same for every version. It ends when the server knows every group's leader and has applied what the server beside it had.
 - *Busy resources keep 16,384 writes in flight between them*, as PERF-09 does.
 - *Row 5's floor* wakes each parked thread for each ping of two other members at the kernel's own spacing for a quiet link (`ping_ms`, 100 ms), since HEAL 2.9 has a ping wake a quiet group's thread.
+- *Lost wakes (`blocks`) are a reading in rows 3 to 13*, written beside each run, and void a run only in rows 1 and 2, as `perf/pins` has it. The counter counts a wake that comes over 10 ms late, and with more busy threads than processors a sender can lose its processor between its send and its wake. Voiding those runs would hide the very cost those rows look for. Check 3 still wants 0 with one busy resource on a server alone. Found on a short try of `group` at a commit before its review fixes, not a timed run.
 - *A pin that misses its own bar* (rows 1 and 2) is still a reading here: the rows compare the versions, not the bars.
+
+Heard or seen of the versions by then, none of it a timed run of this comparison: `group`'s builder read it slower than the control at a commit before its review fixes (182,000 writes a second against 246,000, and a worse p99 with one write in flight), and named a cause in the code. At the same commit our tools could not open 1,000 resources within 120 s, and an idle server used about 1 % of a processor a group. Both were sent back to the builder, and the second builder was told the same.
 
 ## How to run it
 

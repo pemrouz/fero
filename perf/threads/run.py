@@ -10,7 +10,7 @@ Each reading is one JSON line appended to <out>/readings.jsonl: the row, the
 form, the round, what was read, and what the servers said when they stopped.
 Odd rounds run the forms in the order given, even rounds backwards. A run
 whose servers do not say the form asked, whose client was 90 % busy or more,
-or whose servers counted a block or lost tape bytes is written with
+or whose servers lost tape bytes is written with
 `"void": "<why>"`, and made again once.
 
 --calibrate reads the control alone, flat out, and writes <out>/rates.json,
@@ -246,8 +246,8 @@ class World:
                     s.p.kill()
             shutil.rmtree(self.folder, ignore_errors=True)
         for k, w in enumerate(said):
-            if w["blocks"] or w["tape_lost"]:
-                raise Void(f"server {k}: blocks {w['blocks']}, tape bytes lost {w['tape_lost']}")
+            if w["tape_lost"]:
+                raise Void(f"server {k}: tape bytes lost {w['tape_lost']}")
         return said
 
 
