@@ -95,6 +95,7 @@ pub const ROWS: &[Row] = &[
     ("an_opening_of_the_home_group_or_no_group_is_refused", an_opening_of_the_home_group_or_no_group_is_refused),
     ("an_opening_names_the_placement_its_record_names", an_opening_names_the_placement_its_record_names),
     ("an_opening_past_a_batch_is_refused_and_nothing_kept", an_opening_past_a_batch_is_refused_and_nothing_kept),
+    ("an_opening_reads_a_table_in_another_order_whole", an_opening_reads_a_table_in_another_order_whole),
     // The founding models' findings.
     ("the_model_each_group_opens_only_its_own_share", the_model_each_group_opens_only_its_own_share),
     ("the_model_the_first_entry_applies_no_other_groups_row", the_model_the_first_entry_applies_no_other_groups_row),
@@ -1010,6 +1011,43 @@ fn an_opening_names_the_placement_its_record_names() -> Result<(), String> {
     let [Read::System(b)] = &read[..] else { return Err(format!("the opening holds {} records", read.len())) };
     let wire::system::Body::Placement(p) = super::body(b) else { return Err("no placement".into()) };
     same("the placement", p.iter().collect::<Vec<_>>(), vec![A, C, B])
+}
+
+/// A table whose run at a group's number names another group is read
+/// whole: each opening takes every run of its group, two here, and only
+/// those.
+fn an_opening_reads_a_table_in_another_order_whole() -> Result<(), String> {
+    let s = seed();
+    let (entry, _) = first_entry(&founding(3), &s.seed())?;
+    let mut h = home_of(&entry)?;
+    // Group 2 holds slots 100 to 999, group 1 slots 1,000 to 2,999 and
+    // 3,500 to 4,095, group 0 the rest.
+    let table = [
+        SlotRun { first: 0, len: 100, group: 0 },
+        SlotRun { first: 100, len: 900, group: 2 },
+        SlotRun { first: 1_000, len: 2_000, group: 1 },
+        SlotRun { first: 3_000, len: 500, group: 0 },
+        SlotRun { first: 3_500, len: 596, group: 1 },
+    ];
+    let mut body = Vec::new();
+    wire::system::put_slot_table(&mut body, &table);
+    let mut rec = Vec::new();
+    wire::system::put_record(&mut rec, &body, &[]);
+    h.apply(2, &rec).map_err(|e| format!("{e:?}"))?;
+    for (g, shares) in [(1u16, vec![(1_000u64, 3_000u64), (3_500, 4_096)]), (2, vec![(100, 1_000)])] {
+        let (o, count) = opening(&h, g, &s.seed())?;
+        let want: Vec<Vec<u8>> = shares.iter().flat_map(|&(a, b)| s.share(a, b)).collect();
+        hold(shares.iter().all(|&(a, b)| !s.share(a, b).is_empty()), "a run with no seed row")?;
+        let got: Vec<Vec<u8>> =
+            read_back(&o)?.into_iter().skip(1).map(|r| if let Read::Row(_, b) = r { b } else { Vec::new() }).collect();
+        same(&format!("group {g}'s rows"), got, want)?;
+        same(
+            &format!("group {g}'s records"),
+            u64::from(count),
+            1 + shares.iter().map(|&(a, b)| u64::try_from(s.share(a, b).len()).unwrap()).sum::<u64>(),
+        )?;
+    }
+    Ok(())
 }
 
 fn an_opening_past_a_batch_is_refused_and_nothing_kept() -> Result<(), String> {

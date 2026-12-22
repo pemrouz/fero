@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::Run;
-use wire::num::{ix64, len64};
+use wire::num::{ix, ix64, len64};
 use wire::raft_heal::{Message, Snapshot, Verb};
 use wire::record::Body as RecordBody;
 use wire::slot::{SLOTS, SLOT_MASK};
@@ -744,7 +744,15 @@ pub fn opening(home: &Home, group: u16, seed: &Seed<'_>, out: &mut Vec<u8>) -> R
     let mut scratch = Vec::new();
     record(out, &mut scratch, |b| put_placement(b, rec.placement));
     let mut count = 1u32;
-    for r in home.runs().iter().filter(|r| r.group == group) {
+    // The founding's table, the only one slice 2 writes, holds one run a
+    // group in group order, so a group's run is the one at its number. A
+    // table that names another group there is walked whole.
+    let all = home.runs();
+    let own = match all.get(ix(u32::from(group))) {
+        Some(r) if r.group == group => core::slice::from_ref(r),
+        _ => all,
+    };
+    for r in own.iter().filter(|r| r.group == group) {
         // `genesis-conditional-create.8`: a group opens only its own share
         // of the slot table, and applies only its seed rows. Off, every
         // slot's.
