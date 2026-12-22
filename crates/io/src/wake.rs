@@ -14,6 +14,17 @@
 //! The wake itself is called under a mutex, since the addon's is no
 //! `Sync` function; only the thread that takes the taken flag calls it, so
 //! while `main-wake.1` holds no two threads ever reach it at once.
+//!
+//! Four atomics are `SeqCst`: the add to the woken count and its load in
+//! the look, the store to the taken flag and its swap in the look. Each
+//! side writes one and then reads the other (a kernel thread adds to the count, then
+//! swaps the flag; the main thread stores the flag, then loads the count).
+//! With only release and acquire, a CPU may let each read run before its
+//! own write is seen by the other side (on x86 too: a store may wait in a
+//! buffer while a later load goes ahead), so both could miss and no wake
+//! would be given while a thread is woken. One total order over the four
+//! rules that out: whichever write comes second in it sees the first
+//! (HT4's review, pick 4).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -55,7 +66,7 @@ impl Hook {
     /// (`mine`, its own flag), then the hook looks.
     pub fn woke(&self, mine: &AtomicBool) {
         if !mine.swap(true, Ordering::AcqRel) {
-            self.woken.fetch_add(1, Ordering::AcqRel);
+            self.woken.fetch_add(1, Ordering::SeqCst);
         }
         rule!("main-wake.1", self.look(), off = self.give());
     }
@@ -72,14 +83,16 @@ impl Hook {
 
     /// A take ended: the main thread has taken, and the hook looks.
     pub fn took(&self) {
-        self.taken.store(true, Ordering::Release);
+        self.taken.store(true, Ordering::SeqCst);
         self.look();
     }
 
     /// The wake, when a thread is woken and the main thread has taken
     /// since the last.
     fn look(&self) {
-        if self.woken.load(Ordering::Acquire) > 0 && self.taken.swap(false, Ordering::AcqRel) {
+        // SeqCst, with the add in `woke` and the store in `took`: see the
+        // file's head.
+        if self.woken.load(Ordering::SeqCst) > 0 && self.taken.swap(false, Ordering::SeqCst) {
             self.give();
         }
     }

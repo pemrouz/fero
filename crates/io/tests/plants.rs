@@ -97,6 +97,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("input-recorder.5", "a_fault_on_a_group_thread_stops_with_every_tape_written"),
     ("input-recorder.6", "every_line_call_is_on_the_front_s_tape_in_order"),
     ("main-wake.1", "one_wake_until_a_take"),
+    // HT4's review fixes, pick 7: `dir-lease.7`'s off form under `group`.
+    ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step;
