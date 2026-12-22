@@ -152,8 +152,11 @@ impl Group {
         // taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE);
+        // A merge makes a record a key of its operand, more than its bytes
+        // say, so a hand-in that holds one is reckoned change by change
+        // (spec/SURFACE.md 5.9, what changed, item 3).
         let (fit, most) = match self.fit(quick) {
-            Fit::Fits => (Fit::Fits, quick),
+            Fit::Fits if !h.merges() => (Fit::Fits, quick),
             _ => {
                 let most = writes.map(|w| write_most(&w.write)).sum();
                 (self.fit(most), most)
@@ -331,7 +334,7 @@ impl Group {
         // Only the guard the write carries. Off, not even that (the
         // leader-path page's plant M5).
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
-        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, next: &[] };
+        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, room: w.room, next: &[] };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         Ask { reply, parts }
     }

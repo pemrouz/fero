@@ -915,7 +915,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 51] = [
+const COPY_SITES: [(&str, &str, usize, &str); 53] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -972,17 +972,36 @@ const COPY_SITES: [(&str, &str, usize, &str); 51] = [
     (
         "judge.rs",
         "Vec",
-        6,
-        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it",
+        13,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it; and since the merges, the room of one record's key a merge or a room write makes (its change but for its value, since their review); and since the rooms, a room write's given rows' steps, where each sits, and the keys of the rows it removes, three lists, and the walk of the room's arguments and its closure's, which name two of those rooms and the room above",
     ),
-    ("judge.rs", "vec", 6, "the path that names each of those `Vec`s"),
+    ("judge.rs", "vec", 13, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 18, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each"),
+    ("judge.rs", "push", 24, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each; and since the merges, the path's count of one record's change a merge makes, into the room above; and since the rooms, a room's set's row key's count and its path's count (none), a room's remove's path's count, each into the room above, where a given row's step sits, and the `retry` of a room write that does not fit while the batch before waits"),
+    (
+        "judge.rs",
+        "extend_from_slice",
+        6,
+        "the key of a merge's and a room write's record made in the judge's own room (spec/SURFACE.md 5.9): a \
+         merge's row key's bytes; a room's set's room step and its row's step; a room's remove's key; each read \
+         strictly and judged. Never a value: a set's value is the ask's own bytes, given apart, which the record \
+         writer copies once, as it copies a plain write's change (since the merges' and rooms' review). Only the \
+         key, made from the ask's steps, is copied twice (spec/SURFACE.md 7.3 item 23). And the walk of a room \
+         puts each held key it removes, its length and its bytes, into a list of its own before any is judged: \
+         a key, not an ask's change",
+    ),
+    (
+        "judge.rs",
+        "put_step",
+        3,
+        "brought in and called: a merge's record's path step, one key of the operand, into the room above, and \
+         a room write's given row's step, into its list of steps",
+    ),
     (
         "judge.rs",
         "put",
-        8,
-        "six records into the open batch (a take, an op's set since A2, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+        9,
+        "seven records into the open batch (a take, an op's set since A2, a merge's or a room write's set since the merges' and rooms' review, its value given apart, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
     ),
     (
         "judge.rs",

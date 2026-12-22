@@ -378,6 +378,7 @@ impl Group {
             tail: self.tail.room(),
             apply: self.room.room(),
             warm: self.warm.room(),
+            expand: self.warm.expand_rooms(),
             share: self.share.room(),
             window: self.window.room(),
             calls: self.calls.room(),

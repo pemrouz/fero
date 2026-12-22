@@ -279,6 +279,7 @@ pub struct HandIn<'a> {
     head: Head,
     outcome: Outcome<'a>,
     whole: bool,
+    merges: bool,
     writes: Writes<'a>,
     bytes: &'a [u8],
 }
@@ -304,6 +305,15 @@ impl<'a> HandIn<'a> {
     #[must_use]
     pub const fn whole(&self) -> bool {
         self.whole
+    }
+
+    /// Whether a change of it carries a merge (op kind 5; spec/SURFACE.md
+    /// 5.9), whose records are more than its bytes say, so the kernel's cap
+    /// reckons each change's most.
+    #[inline]
+    #[must_use]
+    pub const fn merges(&self) -> bool {
+        self.merges
     }
 
     /// Field 6's count: how many changes it holds.
@@ -393,6 +403,7 @@ impl<'a> Reader<'a> {
         // Each change takes a byte at least, so a count past the bytes left
         // ends in a refusal, never in a long loop.
         let mut last = 0;
+        let mut merges = false;
         for _ in 0..count {
             // From 1, and rising: above the number before it.
             let number = r.varint()?;
@@ -400,14 +411,21 @@ impl<'a> Reader<'a> {
                 return Err(Refused::BadHand);
             }
             last = number;
-            if r.ask_write(keys)?.marked {
+            let w = r.ask_write(keys)?;
+            if w.marked {
                 return Err(Refused::BadMark);
             }
+            // A handler's room write is an own ask: its removes are known
+            // only once the judge reads the room (spec/SURFACE.md 5.9).
+            if w.room {
+                return Err(Refused::BadRoom);
+            }
+            merges |= w.op == Some(crate::op::Op::Merge);
         }
         let writes = Writes { left: count, rest: r.since(first) };
         let bytes = r.since(*self);
         *self = r;
-        Ok(HandIn { head, outcome, whole, writes, bytes })
+        Ok(HandIn { head, outcome, whole, merges, writes, bytes })
     }
 }
 

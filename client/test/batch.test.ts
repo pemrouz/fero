@@ -117,6 +117,10 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
     [[{ key: [k, 'a'], value: { b: op.incr(1) } }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /whole value/],
     [[{ key: [k, 'a'], value: op.push(1) }], undefined, 'bad-arg', /not built yet/],
+    // A merge goes on its own, not as an item yet (spec/SURFACE.md 5.9, what changed, item 1).
+    [[{ key: [k], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /on its own/],
+    [[{ key: [k], value: op.merge({ a: 1 }) }], undefined, 'bad-arg', /on its own/],
+    [[{ key: [k, 'a'], value: op.merge({ a: 1 }) }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /Merge into a row/],
     // Items in two partitions (write-surface.6).
     [[{ key: [k, 'a'], value: 1 }, { key: [other, 'a'], value: 2 }], undefined, 'cross-partition', /one partition/],
     [[{ key: [k], value: 1 }, { key: [keyIn(1)], value: 2 }], undefined, 'cross-partition'],

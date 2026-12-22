@@ -1477,11 +1477,13 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, marked, op, next: _ } = r.ask_write(&mut Keys::new())?;
-            // An op's write lives in `ask` files alone: the simulator's plain
-            // codec reads this form, and an op is no form of its (SHAPES 7.5
-            // field 16, since slice 4's step A2; `tests/golden_link.rs`).
+            let Write { change, guard, marked, op, room, next: _ } = r.ask_write(&mut Keys::new())?;
+            // An op's write, and a room's, live in `ask` files alone: the
+            // simulator's plain codec reads this form, and neither is a
+            // form of its (SHAPES 7.5 field 16, since slice 4's step A2;
+            // spec/SURFACE.md 5.9; `tests/golden_link.rs`).
             assert_eq!(op, None, "an ask-write file holds an op");
+            assert!(!room, "an ask-write file holds a room write");
             Meaning::AskWriteBack(CBack::of(&change), guard, marked)
         }
         Form::AskMark => match r.ask_item(&mut Keys::new())? {

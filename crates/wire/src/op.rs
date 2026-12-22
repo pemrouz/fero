@@ -4,10 +4,12 @@
 //! **The bytes.** A write with an op sets bit 7 of its kind byte, and the
 //! more-flags byte that follows has bit 5 set ([`MORE_OP`]). The change is
 //! an update with no `at`, and its value is the operand. After the guard
-//! comes field 16: a `u8` kind, 1 add, 2 max, 3 min, 4 add with bounds;
-//! for 4, a `u8` that says which bounds follow, bit 0 `min` and bit 1
-//! `max`, then each bound as a value, `min` first. The bytes say nothing of
-//! the operand's kind: the judge reads it.
+//! comes field 16: a `u8` kind, 1 add, 2 max, 3 min, 4 add with bounds,
+//! 5 merge (since the merges' step, spec/SURFACE.md 5.9); for 4, a `u8`
+//! that says which bounds follow, bit 0 `min` and bit 1 `max`, then each
+//! bound as a value, `min` first. A merge has no bytes past its kind: its
+//! operand, an object, is the change's value. The bytes say nothing of the
+//! operand's kind: the judge reads it.
 //!
 //! **The numbers.** The leader computes with JavaScript's numbers: add is
 //! the sum of two doubles, rounded to nearest with ties to even, as `a + b`
@@ -36,6 +38,8 @@ const MAX: u8 = 2;
 const MIN: u8 = 3;
 /// Op kind 4: add, with bounds.
 const BOUNDED: u8 = 4;
+/// Op kind 5: merge (`field-records.1`).
+const MERGE: u8 = 5;
 /// The bounds byte's bit 0: a `min` follows.
 const HAS_MIN: u8 = 1;
 /// The bounds byte's bit 1: a `max` follows.
@@ -58,6 +62,10 @@ pub enum Op<'a> {
         /// The highest sum taken.
         max: Option<&'a [u8]>,
     },
+    /// 5: on a row there that is an object, each key of the operand, an
+    /// object, set as a field of its own; on a row not there, the operand
+    /// as the whole row (`field-records.1`; spec/SURFACE.md 5.8 pick 13).
+    Merge,
 }
 
 /// Appends an op's field 16: its kind, and for the bounded add which
@@ -67,6 +75,7 @@ pub fn put_op(out: &mut Vec<u8>, op: Op<'_>) {
         Op::Add => out.push(ADD),
         Op::Max => out.push(MAX),
         Op::Min => out.push(MIN),
+        Op::Merge => out.push(MERGE),
         Op::Bounded { min, max } => {
             out.push(BOUNDED);
             out.push(if min.is_some() { HAS_MIN } else { 0 } | if max.is_some() { HAS_MAX } else { 0 });
@@ -82,7 +91,7 @@ impl<'a> Reader<'a> {
     /// keeps a wide object's keys in ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadOp`] for a kind other than 1 to 4, and for a bounds
+    /// [`Refused::BadOp`] for a kind other than 1 to 5, and for a bounds
     /// byte of 0 or with a bit other than 0 and 1; and as
     /// [`Reader::value`] for a bound.
     pub fn op(&mut self, keys: &mut Keys) -> Result<Op<'a>, Refused> {
@@ -105,6 +114,7 @@ impl<'a> Reader<'a> {
             ADD => Op::Add,
             MAX => Op::Max,
             MIN => Op::Min,
+            MERGE => Op::Merge,
             BOUNDED => {
                 let which = r.u8()?;
                 if which == 0 || which & !(HAS_MIN | HAS_MAX) != 0 {

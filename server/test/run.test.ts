@@ -18,10 +18,11 @@ import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import type { Ack } from '../../client/src/write.ts'
+import { type Ack, DEEP } from '../../client/src/write.ts'
 import { layout, positionBytes } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
+import { ROOM_OWN } from '../run.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -339,6 +340,38 @@ test('A2\'s S1: an op a handler gives that A2 does not build is bad-arg there, a
   })
 })
 
+test('the merges\' S2: a handler\'s ctx.at.set(op.merge(fields)) goes in its hand-in as op kind 5, its fields the change\'s value, and its ack has no value; on a field or as a batch item it is bad-arg there (spec/SURFACE.md 5.9)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    let bad: Promise<unknown> | null = null
+    await open(line, m, {
+      async fill(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { set(v: unknown): PromiseLike<Ack> } & Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        const many: PromiseLike<unknown>[] = [
+          at.n!.set(op.merge({ a: 1 })),
+          (ctx.batch as Batch)([{ key: [P0], value: op.merge({ a: 1 }) }, { key: [P0, 'c'], value: 1 }]),
+        ]
+        bad = Promise.all(many.map((r) => outcome(r).then(code)))
+        w = at.set(op.merge({ b: 1, a: 'x' }))
+        const ack = await w
+        return ack.value === undefined
+      },
+    })
+    await call(line, m, 6, 'fill', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [['goes', [[1, [P0], [], { b: 1, a: 'x' }]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => c.write.op), [{ kind: 'merge' }])
+    line.takes.push(take([ANSWERS, answerItem(9, answer(6, DONE, { version: { epoch: 0, seq: 4 } }), 6, 1)]))
+    m.turn()
+    await settle()
+    const ack = await outcome(w!) as Ack
+    assert.deepEqual([ack.key, ack.version, ack.value], [[P0], versionText(0, 4), undefined])
+    assert.deepEqual(await bad, ['bad-arg refused', 'bad-arg refused'])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', true], []]])
+  })
+})
+
 test('a method the table does not hold, or a resource opened with none, ends the call no-such-method', async () => {
   await withMain(async (line, m) => {
     await open(line, m, { a() { return 1 } })
@@ -517,6 +550,94 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
     assert.ok(!((await outcome(w!)) instanceof Error))
     assert.deepEqual(step(line, m).hands.map(brief), [[['ended', { ended: true }], []]], 'the end goes once its own ask has ended, its value read then')
   })
+})
+
+test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, naming A9, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, item 4, as fixed at the review)', async () => {
+  // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
+  DEEP.add('orders')
+  try {
+    await withMain(async (line, m) => {
+      let w: PromiseLike<Ack> | null = null
+      let u: PromiseLike<Ack> | null = null
+      let thrown: unknown = null
+      await open(line, m, {
+        fill(_v: unknown, ctx: Ctx) {
+          try {
+            (ctx.data as Record<string, unknown>)[P0] = { u1: 1 }
+          } catch (e) {
+            thrown = e
+          }
+          // The review's case: a room write, then a row write in the room. Sent as made, the room
+          // write as an own ask and the row write in the hand-in, the row could land first and the
+          // room write then remove it.
+          const at = ctx.at as { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }
+          w = at.set({ u1: 1 })
+          u = at.u9.set(9)
+          return null
+        },
+      })
+      await call(line, m, 0, 'fill', null)
+      assert.equal(code(thrown), 'bad-path refused')
+      const e = await outcome(w!)
+      assert.ok(e instanceof FeroError)
+      assert.deepEqual([e.code, e.key, e.hint], ['bad-arg', [P0], ROOM_OWN])
+      assert.match(e.hint ?? '', /A9/)
+      const first = step(line, m)
+      assert.deepEqual(first.own, [], 'nothing of the room write is sent')
+      assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0, 'u9'], [], 9]]]], 'the row write after it goes in the hand-in')
+      await answerWrite(line, m, 0, 1)
+      assert.deepEqual((await outcome(u!) as Ack).key, [P0, 'u9'])
+    })
+  } finally {
+    DEEP.delete('orders')
+  }
+})
+
+test('the rooms\' S2: a handler\'s room.set on a room of the other group is an own ask of a room write in the run\'s stream, and a write to one of its rows after it is the next number in the same stream and slot, so the leader takes them in the order made; the room write\'s Ack comes back with key [room] (spec/SURFACE.md 5.9, item 4)', async () => {
+  DEEP.add('orders')
+  try {
+    await withMain(async (line, m) => {
+      let w: PromiseLike<Ack> | null = null
+      let u: PromiseLike<Ack> | null = null
+      await open(line, m, {
+        fill(_v: unknown, ctx: Ctx) {
+          const room = (ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack>, u9: { set(v: unknown): PromiseLike<Ack> } }>)[P1]!
+          w = room.set({ u1: 1, u2: 'x' })
+          u = room.u9.set(9)
+          const out = { ended: false }
+          Promise.all([w, u]).then(() => { out.ended = true }, () => { out.ended = true })
+          return out
+        },
+      })
+      await call(line, m, 0, 'fill', null)
+      const first = step(line, m)
+      assert.deepEqual(first.hands, [], 'no hand-in: both are own asks, and the end waits for them')
+      assert.ok(first.own.length > 0 && first.own.every((o) => o.ask.kind === 'hint'), 'the client asks for its layout first')
+      await answerOwn(line, m, first.own)
+      const second = step(line, m)
+      assert.deepEqual(second.hands, [], 'the end still waits')
+      assert.equal(second.own.length, 2)
+      const [room, row] = second.own as [Own, Own]
+      assert.ok(room.ask.item?.kind === 'write' && row.ask.item?.kind === 'write')
+      const rw = room.ask.item.write
+      assert.deepEqual([rw.room, rw.change.type, rw.change.rows, rw.change.path, rw.change.value], [true, 'update', [P1], [], { u1: 1, u2: 'x' }])
+      assert.deepEqual([row.ask.item.write.room === true, row.ask.item.write.change.rows], [false, [P1, 'u9']])
+      // One stream, the run's, and one slot, the room's: the row write's number follows the room
+      // write's, so the leader judges it after.
+      assert.notEqual(room.ask.numbers.stream, m.client()?.session.id, 'the run\'s room write is in a stream of its own')
+      assert.equal(row.ask.numbers.stream, room.ask.numbers.stream)
+      assert.equal(slotOfStep(P1), slotOfStep(rowOfOwn(row) as string))
+      assert.equal(Number(row.ask.numbers.number), Number(room.ask.numbers.number) + 1)
+      assert.equal(await outcome(w!), 'waiting')
+      await answerOwn(line, m, [room, row])
+      const ack = await outcome(w!) as Ack
+      assert.deepEqual([ack.key, ack.version, ack.value], [[P1], versionText(0, 1 + room.ask.ask), undefined])
+      assert.deepEqual((await outcome(u!) as Ack).key, [P1, 'u9'])
+      assert.deepEqual(step(line, m).hands.map(brief), [[['ended', { ended: true }], []]])
+    })
+  } finally {
+    DEEP.delete('orders')
+  }
 })
 
 test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s (S7b)', async () => {

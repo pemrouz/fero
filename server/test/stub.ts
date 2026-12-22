@@ -63,7 +63,10 @@ export const readHand = (b: Uint8Array): Hand => {
   for (let k = 0; k < count; k++) {
     const number = r.varint()
     if (number <= (changes[changes.length - 1]?.number ?? 0)) throw new Error(`a change numbered ${number}`)
-    changes.push({ number, write: readAskWrite(r) })
+    const write = readAskWrite(r)
+    // A handler's room write is an own ask: wire's hand-in reader refuses one (BadRoom).
+    if (write.room === true) throw new Error('a hand-in\'s change that is a room write (BadRoom)')
+    changes.push({ number, write })
   }
   if (!r.done()) throw new Error('bytes after a hand-in\'s last change')
   return { resource, group, link, ask, outcome, whole, changes }

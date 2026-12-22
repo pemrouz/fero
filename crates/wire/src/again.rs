@@ -43,7 +43,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ask::{HAS_CHECK, MORE_OP};
+use crate::ask::{HAS_CHECK, MORE_OP, MORE_ROOM};
 use crate::change::{Type, STEP_NUMBER, STEP_TEXT};
 use crate::num::{put_int, put_varint, Reader};
 use crate::record::{record_kind, HAS_AT, HAS_MORE, KIND_CHANGE, KIND_MARK};
@@ -202,16 +202,20 @@ impl Again<'_, '_> {
         if record_kind(kind) != KIND_CHANGE {
             return Err(Refused::BadKind);
         }
-        // The one more flag an ask has, an op, on an update with no `at`,
-        // as the strict read takes it.
-        let op = kind & HAS_MORE != 0;
-        if op {
-            if self.byte()? != MORE_OP {
-                return Err(Refused::BadKind);
+        // The more flags an ask has: an op, on an update with no `at`, as
+        // the strict read takes it; or a room write, written as it was
+        // read, its form left for the strict read (spec/SURFACE.md 5.9).
+        let more = if kind & HAS_MORE != 0 { self.byte()? } else { 0 };
+        let op = more == MORE_OP;
+        match more {
+            0 if kind & HAS_MORE == 0 => {}
+            MORE_OP => {
+                if ty != Type::Update || kind & HAS_AT != 0 {
+                    return Err(Refused::BadOp);
+                }
             }
-            if ty != Type::Update || kind & HAS_AT != 0 {
-                return Err(Refused::BadOp);
-            }
+            MORE_ROOM => {}
+            _ => return Err(Refused::BadKind),
         }
         self.steps()?; // the row key
         self.steps()?; // the field path
@@ -228,11 +232,11 @@ impl Again<'_, '_> {
         Ok(())
     }
 
-    /// An op (SHAPES 7.5 field 16): its kind, 1 to 4, and for 4 which
-    /// bounds follow, then each.
+    /// An op (SHAPES 7.5 field 16): its kind, 1 to 5, and for 4 which
+    /// bounds follow, then each. A merge, 5, has no bytes past its kind.
     fn op(&mut self) -> Result<(), Refused> {
         match self.byte()? {
-            1..=3 => Ok(()),
+            1..=3 | 5 => Ok(()),
             4 => {
                 let which = self.byte()?;
                 if which == 0 || which & !3 != 0 {

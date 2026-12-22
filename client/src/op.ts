@@ -10,17 +10,24 @@
 // An op does nothing until a write takes it, so `op.*` never throws: what it was given is checked
 // where the write is issued (`opAtIssue`), as every other check at issue is, and a fault is
 // `bad-arg` there, with nothing sent. Not built in A2, each `bad-arg` with a hint that says so:
-// `op.push`, `op.merge` and `op.now` (5.6, held back 7), a text for `max` or `min` (held back 6).
-// Also `bad-arg`: a bound that is not a number, a bounds object with another key, more arguments
+// `op.push` and `op.now` (5.6, held back 7), a text for `max` or `min` (held back 6). Also
+// `bad-arg`: a bound that is not a number, a bounds object with another key, more arguments
 // than the op takes, and an op inside a value.
+//
+// `op.merge(fields)` (since the merges' step, spec/SURFACE.md 5.9; `field-records.1`) sets each
+// key of `fields` as a field of the row, all or none, or the whole row when there is none. Its
+// one argument must be a plain object with a key (`bad-arg`), each key a step a field can take
+// (`invalid-key`). It is taken on a row's lens only, and not as a batch's item yet: the write
+// that takes it checks that (`mergeAtIssue`). Its answer carries no value (5.8 pick 15).
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
+import { INHERITED } from './write.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
 
 /** What a write takes from an op: its bytes' kind and bounds, and its operand, the change's value. */
-export interface OpAtIssue { op: WireOp, operand: number }
+export interface OpAtIssue { op: WireOp, operand: unknown }
 
 /** An op as app code holds it: frozen, read only by the write it is given to. */
 export class Op {
@@ -104,8 +111,21 @@ export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroErr
       if (typeof x !== 'number') return notBuilt(`op.${name} of ${typeof x}`, `Give op.${name} a number.`)
       return { op: { kind: name }, operand: x }
     }
+    case 'merge': {
+      const [fields] = args
+      if (args.length !== 1) return notBuilt(`op.merge with ${args.length} arguments`, 'Give op.merge one object of the fields to set: op.merge({ name, age }).')
+      const proto: unknown = fields !== null && typeof fields === 'object' ? Object.getPrototypeOf(fields) : undefined
+      if (proto !== Object.prototype && proto !== null) {
+        return notBuilt('op.merge of a value that is not a plain object', 'Give op.merge one object of the fields to set: op.merge({ name, age }).')
+      }
+      const keys = Object.keys(fields as object)
+      if (keys.length === 0) return notBuilt('op.merge of an object with no key', 'Give op.merge at least one field to set.')
+      const bad = keys.find((k) => k === '' || INHERITED.has(k))
+      if (bad !== undefined) return refused('invalid-key', resource, { detail: bad === '' ? 'op.merge of an empty key' : `op.merge of the key ${bad}` })
+      return { op: { kind: 'merge' }, operand: fields }
+    }
     default:
-      return notBuilt(`op.${name}`, `Use op.incr, op.max or op.min: op.${name} is not built yet.`)
+      return notBuilt(`op.${name}`, `Use op.incr, op.max, op.min or op.merge: op.${name} is not built yet.`)
   }
 }
 
@@ -117,4 +137,15 @@ export const holdsOp = (v: unknown, depth = 0): boolean => {
   if (proto === Array.prototype) return (v as unknown[]).some((x) => holdsOp(x, depth + 1))
   if (proto === Object.prototype || proto === null) return Object.values(v as object).some((x) => holdsOp(x, depth + 1))
   return false
+}
+
+/**
+ * Where a merge is taken (spec/SURFACE.md 5.9, what changed, item 1): on a row's lens, its key no
+ * longer than a row's, and not as a batch's item. Null when `made` is no merge or is taken here.
+ */
+export const mergeAtIssue = (resource: string, made: OpAtIssue | null, field: boolean, item: boolean): FeroError | null => {
+  if (made?.op.kind !== 'merge') return null
+  if (field) return refused('bad-arg', resource, { detail: 'op.merge on a field', hint: 'Merge into a row: set(op.merge(fields)) on the row\'s lens.' })
+  if (item) return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
+  return null
 }

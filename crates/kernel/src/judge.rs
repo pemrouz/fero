@@ -85,10 +85,10 @@
 use rule::rule;
 use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
-use wire::change::{Steps, Type};
+use wire::change::{put_step, Step, Steps, Type};
 use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
-use wire::num::{ix, len64};
+use wire::num::{ix, ix64, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, put_number, Op};
 use wire::record::{key_bytes, Numbers, Outcome};
 use wire::value::{depth, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
@@ -153,6 +153,14 @@ pub const TOO_LARGE: u8 = 11;
 /// (SHAPES 7.5 field 13; spec/SURFACE.md 5.8 pick 3).
 pub const CROSS_PARTITION: u8 = 13;
 
+/// `unencodable` (2): a room write's row that is `undefined`, which the
+/// leader refuses as API.md 3.4 says (spec/SURFACE.md 5.9).
+pub const UNENCODABLE: u8 = 2;
+
+/// `room-too-large` (12): a room write whose records could never fit one
+/// empty batch (`room-write.2`; spec/SURFACE.md 5.9).
+pub const ROOM_TOO_LARGE: u8 = 12;
+
 /// Counts one event in the group's tally, when it is built.
 macro_rules! count {
     ($g:expr, $field:ident) => {
@@ -215,6 +223,20 @@ pub(crate) struct Warm {
     /// The row after an op's result, made only to measure it when the
     /// row might pass 64 MiB (`writer-judging.8`).
     edit: alloc::vec::Vec<u8>,
+    /// The key of one record a merge or a room write makes, made here and
+    /// read strictly before it is judged (spec/SURFACE.md 5.9). A set's
+    /// value is not copied here: it is the ask's own bytes, given apart
+    /// ([`Given`]), so the record writer copies it once (CP2).
+    pub(crate) expand: alloc::vec::Vec<u8>,
+    /// A room write's rows given, each its second step's bytes, one after
+    /// another (spec/SURFACE.md 5.9).
+    steps: alloc::vec::Vec<u8>,
+    /// Where each given row's step sits in [`Warm::steps`], sorted by its
+    /// bytes, so a held row is looked up by a binary search.
+    given: alloc::vec::Vec<(u64, u64)>,
+    /// The keys of the rows a room write removes, each its length as a
+    /// `u64` and its bytes, gathered by the walk before any is judged.
+    held: alloc::vec::Vec<u8>,
 }
 
 impl Warm {
@@ -222,8 +244,38 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + cap(&self.made) + cap(&self.edit)
+        cap(&self.hashes)
+            + cap(&self.order)
+            + cap(&self.found)
+            + cap(&self.keyed)
+            + cap(&self.made)
+            + cap(&self.edit)
+            + cap(&self.expand)
+            + cap(&self.steps)
+            + cap(&self.given)
+            + cap(&self.held)
     }
+
+    /// The room of the four buffers a merge or a room write takes out and
+    /// puts back, in [`Warm`]'s order, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn expand_rooms(&self) -> [u64; 4] {
+        use crate::tally::cap;
+        [cap(&self.expand), cap(&self.steps), cap(&self.given), cap(&self.held)]
+    }
+}
+
+/// The value of a whole-row or field set a merge or a room write makes,
+/// given apart from its change, which holds the record's key alone, read
+/// as a remove's (spec/SURFACE.md 5.9; CP2). The value is a slice of the
+/// ask, read strictly with it, so the record writer copies it once, from
+/// the ask, as it copies a plain write's change.
+#[derive(Clone, Copy, Debug)]
+struct Given<'a> {
+    /// The value's bytes.
+    value: &'a [u8],
+    /// Whether it holds bytes at any depth (value tag `BYTES`).
+    bytes: bool,
 }
 
 impl Group {
@@ -267,8 +319,15 @@ impl Group {
                 Item::Write(w) => {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
-                    } else if ask.parts.count != 1 {
-                        self.batch(c, ask, w, own, fit == Fit::Never, held, fx);
+                    } else if ask.parts.count != 1 || w.room {
+                        // A batch, or a room write (spec/SURFACE.md 5.9),
+                        // whose records the walk of its room tells: one
+                        // that fills the batch while the open batch holds
+                        // records stops the step, as `Fit::Full` does.
+                        if self.cold(c, ask, w, own, fit == Fit::Never, held, fx) {
+                            fx.full = Some(i);
+                            return;
+                        }
                     } else {
                         self.judge(c, ask, w, k, own, fit == Fit::Never, held, fx);
                     }
@@ -450,7 +509,7 @@ impl Group {
             return;
         }
         let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
-        self.judge_one::<false>(c, ask, w, (slot, sid, mark), found, never, held, fx);
+        self.judge_one::<false>(c, ask, w, None, (slot, sid, mark), found, never, held, fx);
     }
 
     /// The judge of one write past its stream's check, `(slot, sid, mark)`
@@ -458,7 +517,8 @@ impl Group {
     /// in `found`: an ask's one write, or with `B` an item of a batch
     /// (`whole.rs`), whose refusal is kept, not sent, whose log-end facts
     /// are written down before each change, and whose stream note waits
-    /// for the batch's end.
+    /// for the batch's end. With `B`, `given` is the value of a set a
+    /// merge or a room write makes, `w`'s change its key alone ([`Given`]).
     #[inline(always)]
     #[allow(clippy::too_many_arguments, clippy::inline_always)]
     fn judge_one<const B: bool>(
@@ -466,6 +526,7 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        given: Option<Given<'_>>,
         (slot, sid, mark): (u16, u32, u64),
         (h, found): (u32, Warmed),
         never: bool,
@@ -479,6 +540,12 @@ impl Group {
         // out whatever the path names, so it changes nothing, not even the
         // mark (DESIGN 2.5, as corrected at SR2b's review).
         if left_out(p, w) {
+            self.out::<B>(ask, mark, fx);
+            return;
+        }
+        // A merge as a batch's item or a whole hand-in's change is not
+        // built: left out (spec/SURFACE.md 5.9, what changed, item 1).
+        if B && w.op == Some(Op::Merge) {
             self.out::<B>(ask, mark, fx);
             return;
         }
@@ -498,7 +565,10 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
-        let remove = ch.ty() == Type::Remove;
+        // A set given apart reads its change as a remove's: its key alone.
+        // Each use of `given` sits behind `B`, so a plain write's judge is
+        // built as before it (counted at the merges' and rooms' review).
+        let remove = if B && given.is_some() { false } else { ch.ty() == Type::Remove };
         let whole = ch.path().left() == 0;
         let key = KeyWords::pack(ch.rows().bytes());
         touch!(self.tally, index, 0);
@@ -589,6 +659,29 @@ impl Group {
         // number, is refused `conflict`, a final refusal. Off, the operand
         // is logged as a plain set and the op is not worked out.
         let made = match w.op {
+            // A merge (`field-records.1`; spec/SURFACE.md 5.8 pick 13, 5.9):
+            // on a row there that is an object, expanded into a field set
+            // a key, all or none; on a row not there, the operand set as
+            // the whole row, by this one record; on a row there that is
+            // not an object, `conflict`. Off, the operand is logged as a
+            // whole-row set on any row (plant M1).
+            Some(Op::Merge) => {
+                if end.here {
+                    match read.found {
+                        Found::Object if rule!("field-records.1", true, off = false) => {
+                            self.merge(c, ask, w, (slot, sid, mark), held, fx);
+                            return;
+                        }
+                        Found::Object => {}
+                        _ => {
+                            count!(self, conflicts);
+                            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                            return;
+                        }
+                    }
+                }
+                None
+            }
             Some(op) if rule!("judged-writes.2", true, off = false) => {
                 let operand = ch.value().and_then(number_of).unwrap_or_default();
                 match work(op, operand, read.found) {
@@ -614,15 +707,23 @@ impl Group {
             }
             _ => None,
         };
-        let w = match made {
-            Some(_) => self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, &self.warm.made)),
-            None => self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch)),
+        let w = if B && given.is_some() {
+            // A merge's or a room write's set: its key, made in the judge's
+            // room, and its value, the ask's own bytes (CP2).
+            let value = given.map_or(&[][..], |g| g.value);
+            self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, value))
+        } else {
+            match made {
+                Some(_) => self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, &self.warm.made)),
+                None => self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch)),
+            }
         };
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
         // An op's record sets a number, which holds no bytes.
-        let holds = made.is_none() && ch.holds(BYTES);
+        let holds =
+            if B && given.is_some() { given.is_some_and(|g| g.bytes) } else { made.is_none() && ch.holds(BYTES) };
         // Whether bytes may sit in the key's records past its applied
         // version (`bp`, 2.3, 2.5).
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
@@ -765,7 +866,7 @@ impl Group {
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             let h = self.index.hash(one.change.rows().bytes());
             let found = self.index.first(h);
-            self.judge_one::<true>(c, &a, &one, (slot, sid, mark), (h, found), false, held, fx);
+            self.judge_one::<true>(c, &a, &one, None, (slot, sid, mark), (h, found), false, held, fx);
             if self.whole.fail.is_some() {
                 refused = Some(one);
                 break;
@@ -799,6 +900,345 @@ impl Group {
         }
     }
 
+    /// A batch or a room write, off the plain write's path: gives whether
+    /// the step stops here, a room write that fills the open batch while
+    /// it holds records ([`Group::room_write`]).
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn cold(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        if w.room {
+            return self.room_write(c, ask, w, own, never, held, fx);
+        }
+        self.batch(c, ask, w, own, never, held, fx);
+        false
+    }
+
+    /// A room write (`room-write.1`, `.2`; spec/SURFACE.md 5.9): `room.set
+    /// (rows)`, an update of the room's one step whose value is an object
+    /// of the rows, or `room.remove()`, a remove of it. Past its stream's
+    /// check, it makes, all or none and in one entry, a whole-row set of
+    /// each row given, in the order its bytes hold them, then a remove of
+    /// each row held in the room at the log end and not given, in the
+    /// walk's order: every place, then every key of the overlay. Each is
+    /// judged as a batch's item with the ask's numbers. A row given that
+    /// is `undefined` refuses the whole write `unencodable`. One that makes
+    /// no record logs one outcome record, as a remove of nothing does.
+    ///
+    /// The cap: the asks' loop reckoned the sets and the outcome record
+    /// ([`room_most`]); each remove is reckoned as it is made. One whose
+    /// records pass what is left while the open batch held records before
+    /// it is put back, and stops the step (gives true) or is refused
+    /// `retry` while the batch before waits for its place, to be judged
+    /// again whole, its walk made again; one that passes an empty batch is
+    /// refused `room-too-large` whole (`room-write.2`; off, `too-large`).
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn room_write(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        let p = &ask.parts;
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
+        let Some((slot, sid, mark)) = self.stream(&w.change.rows(), &sent, fx) else { return false };
+        if self.behind(|| w.change.rows(), &sent, own, mark, fx) {
+            return false;
+        }
+        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        // A hand-in carries no room write, and a room write no mark: the
+        // reads refuse both, so this is a guard.
+        if own || check_mark(p.stream, w.marked).is_err() {
+            leave_out(ask, mark, fx);
+            return false;
+        }
+        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = TOO_LARGE);
+        if never {
+            self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+            return false;
+        }
+        let rows = w.change.rows().bytes();
+        let fields = match w.change.value().map(part) {
+            Some(Ok(Part::Object(f))) => Some(f),
+            Some(_) => {
+                leave_out(ask, mark, fx);
+                return false;
+            }
+            None => None,
+        };
+        let undo = self.undo_mark(slot);
+        let held_records = self.open.count != 0;
+        self.whole.begin(true);
+        let mut buf = core::mem::take(&mut self.warm.expand);
+        let mut steps = core::mem::take(&mut self.warm.steps);
+        let mut given = core::mem::take(&mut self.warm.given);
+        steps.clear();
+        given.clear();
+        let at = (slot, sid, mark);
+        // The sets, one a row given.
+        for field in fields.into_iter().flatten() {
+            let Ok((key, value)) = field else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            if value == [UNDEFINED] {
+                self.whole.refuse(Fail::Refused { code: UNENCODABLE });
+                break;
+            }
+            let from = len64(&steps);
+            put_step(&mut steps, Step::Text(key));
+            given.push((from, len64(&steps)));
+            // The record's key, `[room, row]` with no field path; its value
+            // is the row as the ask holds it, given apart (CP2).
+            buf.clear();
+            buf.push(2);
+            buf.extend_from_slice(&rows[1..]);
+            buf.extend_from_slice(&steps[ix64(from)..]);
+            buf.push(0);
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            if !self.room_one(c, ask, w, &buf, Some(set), at, held, fx) {
+                break;
+            }
+        }
+        // The removes, one a row held and not given, gathered first.
+        let mut stop = None;
+        if self.whole.fail.is_none() && rule!("room-write.1", true, off = false) {
+            given.sort_unstable_by(|a, b| steps[ix64(a.0)..ix64(a.1)].cmp(&steps[ix64(b.0)..ix64(b.1)]));
+            let mut keys = core::mem::take(&mut self.warm.held);
+            self.room_held(c, &rows[1..], (&steps, &given), &mut keys, &mut buf);
+            let mut rest = &keys[..];
+            while let Some((len, more)) = rest.split_first_chunk::<8>() {
+                let Some((key, more)) = more.split_at_checked(ix64(u64::from_le_bytes(*len))) else { break };
+                rest = more;
+                buf.clear();
+                buf.extend_from_slice(key);
+                buf.push(0);
+                // The cap, record by record (`links.4`).
+                let fit = self.fit(RECORD_MOST + len64(&buf));
+                if fit != Fit::Fits {
+                    stop = Some(fit);
+                    break;
+                }
+                if !self.room_one(c, ask, w, &buf, None, at, held, fx) {
+                    break;
+                }
+            }
+            self.warm.held = keys;
+        }
+        self.warm.expand = buf;
+        self.warm.steps = steps;
+        self.warm.given = given;
+        self.whole.on = false;
+        if let Some(fit) = stop {
+            self.undo_batch(c, undo);
+            if !held_records || fit == Fit::Never {
+                self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+                return false;
+            }
+            if fit == Fit::Wait {
+                fx.answers.push(answer(ask, RETRY, None, None, false));
+                judged(fx, Verdict::Retry, None, 0);
+                return false;
+            }
+            return true;
+        }
+        if let Some(f) = self.whole.fail {
+            self.undo_batch(c, undo);
+            self.refuse_item(c, ask, w, at, f, fx);
+            return false;
+        }
+        if self.whole.taken.is_empty() {
+            // No record: one outcome record, as a remove of nothing logs,
+            // answered with its own version (`judged-writes.4`).
+            let v = version_of(self.seq.end(slot) + 1);
+            self.nothing(ask, w, slot, sid, &numbers, Spot::None, v, mark, fx);
+            return false;
+        }
+        self.taken_whole(ask, &undo, fx);
+        false
+    }
+
+    /// One record of a room write, its key's bytes `key`, judged as a
+    /// batch's item: a whole-row set of the row `set` gives, or with none a
+    /// remove. Gives whether the write goes on.
+    #[allow(clippy::too_many_arguments)]
+    fn room_one(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        key: &[u8],
+        set: Option<Given<'_>>,
+        at: (u16, u32, u64),
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> bool {
+        // The key alone, read as a remove's change; a set's value is given
+        // apart.
+        let Ok(change) = Reader::new(key).change(Type::Remove, false, &mut self.room.keys) else {
+            self.whole.refuse(Fail::LeftOut);
+            return false;
+        };
+        let one = Write { change, guard: Guard::None, op: None, room: false, next: &[], ..*w };
+        let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..ask.parts } };
+        let h = self.index.hash(change.rows().bytes());
+        let found = self.index.first(h);
+        self.judge_one::<true>(c, &a, &one, set, at, (h, found), false, held, fx);
+        self.whole.fail.is_none()
+    }
+
+    /// Whether `value`, one value inside `change`'s, holds bytes at any
+    /// depth: never when the whole value holds none, which its read found;
+    /// else by a read of `value` alone, which copies nothing.
+    fn holds_bytes(&mut self, change: &wire::change::Change<'_>, value: &[u8]) -> bool {
+        change.holds(BYTES)
+            && Reader::new(value).value_tags(&mut self.room.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0)
+    }
+
+    /// The walk of a room (`room-write.1`; spec/SURFACE.md 5.9): the key of
+    /// each row there at the log end whose key is two steps, the first
+    /// `room` (the room's step's bytes) and the second none of `given`'s,
+    /// put in `out`, each its length as a `u64` and its bytes: every place
+    /// first, then every key of the overlay, in the order judged. A step
+    /// is compared by its bytes, so a number step is never a given row's.
+    /// `key` is room to read a place's key into, when it is not in place.
+    fn room_held(
+        &self,
+        c: &Chunks,
+        room: &[u8],
+        (steps, given): (&[u8], &[(u64, u64)]),
+        out: &mut alloc::vec::Vec<u8>,
+        key: &mut alloc::vec::Vec<u8>,
+    ) {
+        out.clear();
+        let take = |key: &[u8], here: bool, out: &mut alloc::vec::Vec<u8>| {
+            let Some((&2, rest)) = key.split_first() else { return };
+            let Some(row) = rest.strip_prefix(room) else { return };
+            if !here || given.binary_search_by(|g| steps[ix64(g.0)..ix64(g.1)].cmp(row)).is_ok() {
+                return;
+            }
+            out.extend_from_slice(&len64(key).to_le_bytes());
+            out.extend_from_slice(key);
+        };
+        for k in 0..self.share.given() {
+            let Some(row) = self.share.row(k) else { break };
+            let p = c.place(row);
+            let here = p.here_at_end();
+            take(p.key(&self.big, key), here, out);
+        }
+        self.overlay.each(|key, _, here| take(key, here, out));
+    }
+
+    /// A merge on a row there that is an object (`field-records.1`;
+    /// spec/SURFACE.md 5.8 pick 13, 5.9), `ask`'s one write `w`, past its
+    /// stream's check and its guard: one field set a key of its operand,
+    /// at path `[key]`, in the order its bytes hold them, each judged as a
+    /// batch's item with the guard none and the ask's numbers, so the
+    /// records go in one entry, all or none (`whole.rs`). Taken, it is
+    /// answered at the commit with its last record's version and no value
+    /// (5.8 pick 15); refused, put back and answered by that key's
+    /// refusal, as the whole merge's.
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn merge(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        at: (u16, u32, u64),
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        let (slot, _, mark) = at;
+        let p = &ask.parts;
+        let Some(Ok(Part::Object(fields))) = w.change.value().map(part) else {
+            // `op_left_out` let through only an object with a key.
+            leave_out(ask, mark, fx);
+            return;
+        };
+        let undo = self.undo_mark(slot);
+        self.whole.begin(true);
+        let mut buf = core::mem::take(&mut self.warm.expand);
+        let rows = w.change.rows().bytes();
+        for field in fields {
+            let Ok((key, value)) = field else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            // The record's key, the row's and the path `[key]`, read as a
+            // remove's change; its value is the operand's, given apart, so
+            // the record writer copies it once, from the ask (CP2).
+            buf.clear();
+            buf.extend_from_slice(rows);
+            buf.push(1);
+            put_step(&mut buf, Step::Text(key));
+            let Ok(change) = Reader::new(&buf).change(Type::Remove, false, &mut self.room.keys) else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            let one = Write { change, guard: Guard::None, op: None, next: &[], ..*w };
+            let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
+            let h = self.index.hash(rows);
+            let found = self.index.first(h);
+            self.judge_one::<true>(c, &a, &one, Some(set), at, (h, found), false, held, fx);
+            if self.whole.fail.is_some() {
+                break;
+            }
+        }
+        self.warm.expand = buf;
+        self.whole.on = false;
+        if let Some(f) = self.whole.fail {
+            self.undo_batch(c, undo);
+            self.refuse_item(c, ask, w, at, f, fx);
+            return;
+        }
+        self.taken_whole(ask, &undo, fx);
+    }
+
+    /// The end of a merge or a room write taken (spec/SURFACE.md 5.9): its
+    /// stream noted once, its kept answer its last record's, and one
+    /// answer, done with that record's version and no value, on its last
+    /// tail row, given at the commit. `undo` is where the group stood
+    /// before its first record.
+    fn taken_whole(&mut self, ask: &Ask<'_>, undo: &Undo, fx: &mut Effects) {
+        let p = &ask.parts;
+        if let Some(&(sid, floor, kept)) = self.whole.notes.last() {
+            self.streams.note(sid, Side::End, floor, kept, true);
+        }
+        let last = self.whole.taken.last().map_or(Version::ZERO, |t| t.version);
+        if self.tail.pushed() > undo.tail.pushed() {
+            self.tail.reply_plain(ask.reply, p.copy, fx);
+        } else {
+            // No record (a remove of nothing with its record's rule off):
+            // the answer rests on the log end, as alone.
+            let a = answer(ask, DONE, Some(last), None, false);
+            self.tail.rest(a, self.open.count, false, fx);
+        }
+        judged(fx, Verdict::Taken(last), Some(last), p.number);
+    }
+
     /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
     /// slot leader's own stream: the stream's check, then the judge as a
     /// batch's item. Gives what the check gave, or none when it answered.
@@ -827,7 +1267,7 @@ impl Group {
         }
         let h = self.index.hash(ch.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<true>(c, ask, w, (slot, sid, mark), (h, found), false, held, fx);
+        self.judge_one::<true>(c, ask, w, None, (slot, sid, mark), (h, found), false, held, fx);
         Some((slot, sid, mark))
     }
 
@@ -1217,10 +1657,31 @@ fn spot_of(at: At) -> Spot {
 /// bare mark's slot.
 fn most(a: &Ask<'_>) -> u64 {
     match &a.parts.item {
-        Item::Write(w) if !w.next.is_empty() => batch_most(w),
+        Item::Write(w) if !w.next.is_empty() || w.room => cold_most(w),
         Item::Write(w) => write_most(w),
         Item::Mark(_) => RECORD_MOST + 2,
     }
+}
+
+/// [`most`] of a batch or of a room write, off the plain write's path.
+#[cold]
+fn cold_most(w: &Write<'_>) -> u64 {
+    if w.room {
+        room_most(w)
+    } else {
+        batch_most(w)
+    }
+}
+
+/// [`most`] of a room write (spec/SURFACE.md 5.9, sizes): for each row
+/// given a record's most, the room's step, the row's step and the list's
+/// count and the path's, and the row's value, which the change's bytes
+/// hold with its key; and a record's most for the outcome record one that
+/// makes no record logs. The removes are reckoned as they are made.
+fn room_most(w: &Write<'_>) -> u64 {
+    let n = keys_of(w.change.value()).unwrap_or(0);
+    let room = len64(w.change.rows().bytes());
+    RECORD_MOST * (n + 1) + len64(w.change.bytes()) + n * (room + 3)
 }
 
 /// [`most`] of a batch, `w` its first write: reckoned whole, each write as
@@ -1244,8 +1705,40 @@ pub(crate) const OP_MORE: u64 = 8;
 /// fits the batch it is judged into (`writer-judging.8`'s first half; off,
 /// an op is reckoned as a plain write, and its record may pass the cap).
 pub(crate) fn write_most(w: &Write<'_>) -> u64 {
-    let more = if w.op.is_some() { rule!("writer-judging.8", OP_MORE, off = 0) } else { 0 };
+    let more = match w.op {
+        None => 0,
+        Some(Op::Merge) => return merge_most(w),
+        Some(_) => rule!("writer-judging.8", OP_MORE, off = 0),
+    };
     RECORD_MOST + len64(w.change.bytes()) + more
+}
+
+/// The bytes a merge's field set adds past its key's own value bytes: its
+/// path's count and its step's tag (spec/SURFACE.md 5.9, what changed,
+/// item 3).
+const FIELD_MORE: u64 = 2;
+
+/// [`write_most`] of a merge: a record's most and its change's bytes, for
+/// the one record it makes on a row not there, and for each key of its
+/// operand a record's most, the row key's bytes and [`FIELD_MORE`], for
+/// the field set it makes on a row that is an object (`field-records.1`;
+/// spec/SURFACE.md 5.9). So its records fit the batch it is judged into.
+/// Off, it is reckoned as a plain write.
+#[cold]
+fn merge_most(w: &Write<'_>) -> u64 {
+    let plain = RECORD_MOST + len64(w.change.bytes());
+    let keys = keys_of(w.change.value()).unwrap_or(0);
+    let each = RECORD_MOST + len64(w.change.rows().bytes()) + FIELD_MORE;
+    rule!("field-records.1", plain + keys * each, off = plain)
+}
+
+/// How many keys the object at the front of `value` has; `None` for no
+/// value, or one that is not an object.
+fn keys_of(value: Option<&[u8]>) -> Option<u64> {
+    match part(value?) {
+        Ok(Part::Object(f)) => Some(f.left()),
+        _ => None,
+    }
 }
 
 /// The bytes of an ask's row key: its write's row steps. A bare mark has
@@ -1312,6 +1805,9 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
     let bounds = match op {
         Op::Bounded { min, max } => bound(min) && bound(max),
         Op::Add | Op::Max | Op::Min => true,
+        // A merge: on a row, its operand an object with a key
+        // (spec/SURFACE.md 5.9, what changed, items 1 and 2).
+        Op::Merge => return ch.path().left() != 0 || keys_of(ch.value()).is_none_or(|k| k == 0),
     };
     !bounds || ch.value().and_then(number_of).is_none()
 }
@@ -1324,8 +1820,10 @@ pub(crate) enum Found {
     Missing,
     /// A number, as its bits.
     Number(u64),
-    /// Anything else: a text, an object, an array, bytes, null or a
-    /// boolean, or a part of a text or of bytes.
+    /// An object, which a merge works on (spec/SURFACE.md 5.9).
+    Object,
+    /// Anything else: a text, an array, bytes, null or a boolean, or a
+    /// part of a text or of bytes.
     Other,
 }
 
@@ -1530,6 +2028,7 @@ fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
             Ok(Part::Undefined) => Found::Missing,
             Ok(Part::Int(n)) => Found::Number(of_i32(n)),
             Ok(Part::Float(bits)) => Found::Number(bits),
+            Ok(Part::Object(_)) => Found::Object,
             _ => Found::Other,
         },
         // A text's `length` or unit, bytes' `length` or byte: a part of a
@@ -1556,13 +2055,15 @@ fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
         }
         // What is not a number: `conflict`, the lean of the kernel page's
         // 7.3 item 11 until the owner answers.
-        Found::Other => return Err(CONFLICT),
+        Found::Other | Found::Object => return Err(CONFLICT),
     };
     let made = match (op, now) {
         (Op::Add | Op::Bounded { .. }, n) => add(n.unwrap_or(0), operand),
         (Op::Max, Some(n)) => max(n, operand),
         (Op::Min, Some(n)) => min(n, operand),
         (Op::Max | Op::Min, None) => operand,
+        // A merge is expanded by the judge, never worked here.
+        (Op::Merge, _) => return Err(CONFLICT),
     };
     // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
     // taken, and `NaN` crosses none; a `min` above the `max` refuses every

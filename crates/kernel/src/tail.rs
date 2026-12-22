@@ -397,6 +397,19 @@ impl Tail {
         }
     }
 
+    /// The answer of a merge or a room write (spec/SURFACE.md 5.9),
+    /// `reply`'s of copy `copy`, on its last tail row, with no value: it
+    /// waits for the commit as a write's does, or goes at once when that
+    /// rule is off.
+    pub(crate) fn reply_plain(&mut self, reply: Reply, copy: u64, fx: &mut Effects) {
+        let Some(row) = self.rows.back_mut() else { panic!("kernel: a merge or a room write taken has a tail row") };
+        if rule!("writer-judging.10", true, off = false) {
+            row.reply = Some((reply, copy));
+        } else {
+            give(fx, row.answer(reply, copy), 0, None, &mut self.lists);
+        }
+    }
+
     /// Where the tail stands, for [`Tail::undo`].
     pub(crate) fn mark(&self) -> Mark {
         let n = |len| u32::try_from(len).expect("kernel: a tail holds below 2^32 rows");
