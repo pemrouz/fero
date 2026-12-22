@@ -38,7 +38,9 @@ with read-backs below it for voters recently active. Since H4b's review
 a resource closed and opened again in one life restores its copies from
 the journal: Node asks for its rows (`NodeOut.restores`) and replays the
 answer, boot's input (tape kind 6), before its copies start. Only
-`src/consensus/` names the `raft` crate (`tests/rules.rs`), and
+`src/consensus/` names the `raft` crate (`tests/rules.rs`, which reads the
+word outside strings, so a marker's id such as `raft-config.15` may
+name it anywhere), and
 `tests/raft_door.rs` is its table. Under `Inside` the kernel stays
 deterministic: the copies' election timeouts come from a source seeded by
 the life's seed.
@@ -1026,6 +1028,28 @@ the lapse's two phases; since HT2, row 13's kernel part, kind 25's
 pointer form and the bite of `input-recorder.3` at kind 25. With the `switch` feature each of the seventeen markers above
 (`input-recorder.3` at both its sites), and the five of `sessions.rs`, is
 switched off in a copy of its test binary, which must fail.
+
+## Slice 2's parts, before Node calls them
+
+Pure state, no I/O, time as an input; Node calls them once step HT ends
+([spec/HEAL.md](../../spec/HEAL.md) 6).
+
+- `members.rs` (step G4's kernel half; HEAL 2.1): the table of machines,
+  a row a peer id, made at a `HELLO`, a members record or a listing and
+  never taken away in a life; any frame a sign of life, a machine silent
+  past `evict.after` gone, its reached time for a pick, and one link of
+  two kept the same way on every kernel thread. `tests/members.rs` runs
+  its rows (`tests/machines/`), `tests/members_plants.rs` switches each of its
+  five marked ids off in turn (`--features switch`),
+  `tests/members_room.rs` holds its hot path to no heap call and, with
+  `tally`, a tick at rest to look at no row; `tests/members_speed.rs` is its timed reading, ignored
+  in the suite.
+- `snap.rs` (step G2's kernel half; HEAL 2.10): a group's snapshot cut at
+  its applied index, read a piece a step; the load; the install row's
+  apply; the trim floor. `tests/snap.rs` runs its rows (`tests/snaps/`),
+  `tests/snap_plants.rs` switches each of its seven marked ids off in turn,
+  `tests/snap_room.rs` and `tests/snap_speed.rs` hold its heap calls and
+  time it.
 
 ## Rules the crate keeps
 
