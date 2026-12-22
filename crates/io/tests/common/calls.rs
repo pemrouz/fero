@@ -42,8 +42,8 @@
 //! - (19) `no_wake_after_a_stop`: a thread held through a stop; the stop
 //!   returns only once it has ended, and no thread holds the wake after.
 //! - `a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape` (pick
-//!   3): a hand-in group 0's thread faults on: at the halt the front's
-//!   tape holds the call's record.
+//!   3): a hand-in group 0's thread faults on, the front held meanwhile:
+//!   at the halt the front's tape holds the call's record.
 //! - `a_call_of_no_open_resource_faults_the_front` (pick 5): a read, a
 //!   listen, a close and a fresh point of a resource not open, a server
 //!   each: the front faults, the call last on its tape behind its record.
@@ -818,7 +818,13 @@ fn a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape() -> Result<(), St
     // An own ask on local link 1, which group 0's Node faults on. A hand-in
     // is queued and no more, so the call itself comes back.
     let entries = own(1, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), false));
+    // The front is held past its line read until the fault, so no pass of
+    // its own steps the record left for it.
+    let front = Arc::clone(&stats(&s)[0]);
+    hold(&front)?;
     let _ = s.call(Call::HandIn(entries));
+    thread::sleep(Duration::from_millis(200));
+    let_go(&front)?;
     check!(ends(&s), "a kernel thread did not end at the fault");
     drop(s);
     let h = halted(&halts);
