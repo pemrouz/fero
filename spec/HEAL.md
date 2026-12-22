@@ -717,7 +717,7 @@ The twelve gates of the project's instructions run as before, on every change. S
 | G16 | The healing example, and the TypeScript (founding's open, finding, Ctrl-C, `busy`) | `node examples/02/check.ts` ends `ok`; a server test: a signal runs the clean stop (`open.7`); a client test: a call answered `busy` when every server it tried is stalled (`error-shape.4`) | 1,000 | G15 |
 | G17 | The slice's end: stand-ins at 0, T4, the map, the simplify review, the pins on the laptop, every earlier pin again | BUILD 3.2's "a slice is done" | pages | all |
 
-G0 is done (2026-12-21): SHAPES holds section 3's bytes as slice 2's draft (calls, tape kinds, kind 23's forms and health rows left to their steps, as 3.6 says); 7.1 item 6 finds SHAPES not yet fixed, so no card; section 4's table holds all 142 records, two with no step (`subscribe.21`, `.22`), which GC takes since G0's review; and the pages 7.4 names are edited, but CLAUDE.md's layout row, still owed, and SHELL 7.2, which already points here.
+G0 is done (2026-12-21): SHAPES holds section 3's bytes as slice 2's draft (calls, tape kinds, kind 23's forms and health rows left to their steps, as 3.6 says); 7.1 item 6 finds SHAPES not yet fixed, so no card; section 4's table holds all 142 records, two with no step (`subscribe.21`, `.22`), which GC takes since G0's review; and the pages 7.4 names are edited, CLAUDE.md's layout row since (2026-12-22), but SHELL 7.2, which already points here.
 
 About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3 need no change to members, and G4 needs no snapshot, so G2 to G3 and G4 can run side by side; G7 can run beside G5 and G6, and G13 beside G9 to G12.
 
