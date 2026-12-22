@@ -142,8 +142,10 @@ const changeJson = (c: Change): J => ({
   value: c.type === 'remove' ? null : valueJson(c.value),
 })
 
-const outcomeOf = (j: J): Outcome => j[0] === 'refusal' ? { kind: 'refusal', code: Number(j[1]) } : { kind: j[0] }
-const outcomeJson = (o: Outcome): J => o.kind === 'refusal' ? ['refusal', String(o.code)] : [o.kind]
+const outcomeOf = (j: J): Outcome =>
+  j[0] === 'refusal' ? { kind: 'refusal', code: Number(j[1]) } : j[0] === 'room-nothing' ? { kind: 'nothing', room: true } : { kind: j[0] }
+const outcomeJson = (o: Outcome): J =>
+  o.kind === 'refusal' ? ['refusal', String(o.code)] : o.kind === 'nothing' && o.room === true ? ['room-nothing'] : [o.kind]
 
 const recordOf = (j: J): LogRecord => {
   assert.equal(typeof j.mark, 'boolean', 'a record\'s mark is true or false')

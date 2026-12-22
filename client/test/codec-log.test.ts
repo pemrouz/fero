@@ -82,6 +82,23 @@ test('records: more flags, a tail, a wide stream and the skipped kinds round tri
   for (const r of [r1, r2, r3]) assert.deepEqual(readRecord(new Reader(write((w) => putRecord(w, r)))), r)
 })
 
+test('records: a room write that made no record is outcome 4, read as a remove of nothing with room set', () => {
+  // SHAPES 5.2 field 11 (spec/SURFACE.md 5.9, "The answers"): the key's one step, no field path, then 4.
+  const numbers = { stream: 1n, number: 1, floor: 1 }
+  const room: LogRecord = { seq: 3, more: new Uint8Array(0), body: { kind: 'outcome', numbers, rows: ['eu'], outcome: { kind: 'nothing', room: true } }, tail: new Uint8Array(0) }
+  const plain: LogRecord = { ...room, body: { kind: 'outcome', numbers, rows: ['eu'], outcome: { kind: 'nothing' } } }
+  const [a, b] = [write((w) => putRecord(w, room)), write((w) => putRecord(w, plain))]
+  assert.deepEqual(readRecord(new Reader(a)), room)
+  assert.deepEqual(readRecord(new Reader(b)), plain)
+  // The two differ in the outcome's byte alone, the last: 4 and 2, as wire writes them.
+  assert.deepEqual([a.length, a[a.length - 1], b[b.length - 1]], [b.length, 4, 2])
+  assert.deepEqual(a.subarray(0, -1), b.subarray(0, -1))
+  // An outcome past 4 is refused.
+  const bad = a.slice()
+  bad[bad.length - 1] = 5
+  readRefuses(bad, readRecord, 'BadOutcome')
+})
+
 test('records: the writer refuses what the read would refuse', () => {
   const cases: [LogRecord, Why][] = [
     [rec({ seq: 2 ** 53 }), 'UnsafeNumber'],

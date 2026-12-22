@@ -92,8 +92,12 @@ export const MARK_STREAM = 1n << 63n
 /** Whether a stream is a deriver reader's, bit 63 set: then its number is a mark, and bit 6 is set. */
 export const isMarkStream = (stream: bigint): boolean => (stream & MARK_STREAM) !== 0n
 
-/** What an outcome record says. A refusal's code is never 0, which means done. */
-export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing' } | { kind: 'call-taken' }
+/**
+ * What an outcome record says. A refusal's code is never 0, which means done. A remove of nothing
+ * is outcome 2; with `room`, outcome 4, a room write that made no record (since slice 4's room
+ * writes; spec/SURFACE.md 5.9, "The answers"): one kind, so a reader of outcomes needs no other.
+ */
+export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing', room?: true } | { kind: 'call-taken' }
 
 /** What a record holds, by its kind. */
 export type Body =
@@ -126,6 +130,7 @@ export const expiryOf = (rec: LogRecord): number | null => {
 const OUTCOME_REFUSAL = 1
 const OUTCOME_NOTHING = 2
 const OUTCOME_CALL_TAKEN = 3
+const OUTCOME_ROOM_NOTHING = 4
 
 const NONE = new Uint8Array(0)
 
@@ -145,7 +150,7 @@ export const putOutcome = (w: Writer, rows: readonly Step[], o: Outcome): void =
         w.u8(OUTCOME_REFUSAL)
         w.u8(o.code)
         return
-      case 'nothing': w.u8(OUTCOME_NOTHING); return
+      case 'nothing': w.u8(o.room === true ? OUTCOME_ROOM_NOTHING : OUTCOME_NOTHING); return
       case 'call-taken': w.u8(OUTCOME_CALL_TAKEN); return
       default: throw new Refused('BadOutcome')
     }
@@ -172,6 +177,7 @@ export const readOutcome = (r: Reader): { rows: Step[], outcome: Outcome } => {
       }
       case OUTCOME_NOTHING: outcome = { kind: 'nothing' }; break
       case OUTCOME_CALL_TAKEN: outcome = { kind: 'call-taken' }; break
+      case OUTCOME_ROOM_NOTHING: outcome = { kind: 'nothing', room: true }; break
       default: throw new Refused('BadOutcome')
     }
     return { rows: key.rows, outcome }
