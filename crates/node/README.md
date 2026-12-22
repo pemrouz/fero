@@ -12,10 +12,10 @@ loader refuses `no-server-here` (126) before any load.
 
 | Function | What it does |
 |---|---|
-| `start(settings, wake)` | starts the process's one server from one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, and the function the kernel thread wakes the main thread with (a Node-API threadsafe function with no data and no bound on its queue). The Node environment that calls it (the main thread's or a worker's) owns the server: it alone may call `step`, `room()` and `stop()` while the server runs. The addon adds a cleanup hook for that environment, so when Node tears it down (a worker that ends) the server is stopped cleanly and the wake let go before Node frees it |
+| `start(settings, wake)` | starts the process's one server from one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, and the function a kernel thread wakes the main thread with (a Node-API threadsafe function with no data and no bound on its queue). The Node environment that calls it (the main thread's or a worker's) owns the server: it alone may call `step`, `room()` and `stop()` while the server runs. The addon adds a cleanup hook for that environment, so when Node tears it down (a worker that ends) the server is stopped cleanly and the wake let go before Node frees it |
 | `step(kind, input, buf)` | `LineStep`: one line call, its tape kind (8, 11, 12, 13, 14, 16, 19 or 22; a whole number from 0 to 255, else refused, never cut) and its input in SHAPES 10.1's bytes, the buffer it fills or `null`; its result is a number below 2^53. Kind 15, the drain, is refused: the tape goes to its writer thread |
 | `room()` | one external `ArrayBuffer` over the take room (1 MiB, made once for the process and never freed), the first time the process asks; a take into a view of it is filled in place. `null` after that, and when V8 refuses an external buffer (SHELL 7.1, risk 9); every take is then copied. `server/line.ts` keeps the view it got across its stops and starts |
-| `stop()` | stops the server cleanly, then lets the wake go and removes the cleanup hook |
+| `stop()` | stops the server cleanly, lets the wake go once every kernel thread has ended (`io::line::Shell::stop`), and removes the cleanup hook |
 
 A refusal throws an `Error` whose `code` is its SHAPES 11.7 name
 (`config`, `dir-held`, and boot's `dir-condemned`, `group-tainted` and
@@ -36,6 +36,14 @@ a buffer), which another thread could write during the call (SHELL 2.8,
   crate down, in `io`'s `line.rs` (the settings, the start and stop, each
   call read by `wire`'s tape reader, the take room made once for the
   process and the read room), where its tests need no Node.
+- The server runs a kernel thread for each group, with a front beside
+  them (spec/SHELL.md 2.15, "HT5 is built"): each call goes through
+  `io`'s hub on the calling thread, its input read in place and the
+  take room or the caller's buffer filled by the hub. A test build
+  (`pins`) reads `FERO_PINS_THREADS=one|group` (any other value refuses
+  the start, `config`); `one` runs every group on one kernel thread, as
+  before HT5. The wake is let go in `io`, after `Server::stop` has
+  joined every kernel thread.
 - `src/napi.rs` is the one file with `unsafe` (card 0017, V5-58): Node-API
   declared by hand, 16 functions, with 18 `unsafe` blocks and impls (one
   Node-API call or one raw read each) and the two `#[no_mangle]` names Node
