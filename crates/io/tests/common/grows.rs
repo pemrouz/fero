@@ -38,6 +38,7 @@
 //!   main thread made is a kind 24 record on the front's tape, in order
 //!   (`input-recorder.6`'s `io` site).
 
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -97,8 +98,56 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
 ];
 
-/// Server `me` of `hosts` under `group`, the test thread its main.
-fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
+thread_local! {
+    /// How the rows of this test thread place the groups.
+    static SETTING: Cell<Threads> = const { Cell::new(Threads::Group) };
+}
+
+/// Runs every row on this thread with the groups placed as `threads` says,
+/// and gives the red ones, each with why.
+pub fn red_rows(threads: Threads, only: Option<&str>) -> Vec<String> {
+    SETTING.set(threads);
+    let mut red = Vec::new();
+    for (name, row) in GROUP_ROWS {
+        if only.is_some_and(|o| o != *name) {
+            continue;
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(row)) {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => red.push(format!("{name}: {why}")),
+            Err(_) => red.push(format!("{name}: panicked")),
+        }
+    }
+    red
+}
+
+/// The resources a row opens after its own when groups share the threads
+/// (spec/SHARED.md, R1), so each thread holds groups of several.
+fn beside() -> &'static [&'static str] {
+    match SETTING.get() {
+        Threads::Shared(_) => &["stock", "users"],
+        _ => &[],
+    }
+}
+
+/// The threads that hold groups once `orders` and those beside it are open.
+fn holders() -> usize {
+    match SETTING.get() {
+        Threads::Shared(t) => usize::try_from(t).unwrap().min(2 + 2 * beside().len()),
+        _ => 2,
+    }
+}
+
+/// Opens `orders`, resource 1, and those beside it.
+fn open_orders(s: &Server) {
+    for name in std::iter::once(&"orders").chain(beside()) {
+        let _ = s.call(Call::Open { name: (*name).into(), options: vec![8, 0] });
+    }
+}
+
+/// Server `me` of `hosts` under this thread's setting, the test thread its
+/// main.
+pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
     let h = Arc::clone(halts);
     let l = Arc::clone(halts);
     Opts {
@@ -123,7 +172,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         split: false,
         tls: None,
         meter: None,
-        threads: Threads::Group,
+        threads: SETTING.get(),
     }
 }
 
@@ -136,14 +185,14 @@ fn leads(s: &Server) -> bool {
 fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, Room), String> {
     let hosts = ports(1);
     let s = Server::start(opts(dir, &hosts, 0, halts)).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open_orders(&s);
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     Ok((s, hosts, room))
 }
 
 /// A partition of `orders` whose slot is in group `g`.
-fn part(g: u16) -> String {
+pub fn part(g: u16) -> String {
     (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
 }
 
@@ -163,7 +212,7 @@ fn hello() -> Vec<u8> {
     f
 }
 
-fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8], count: u64) -> AskHead<'a> {
+pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8], count: u64) -> AskHead<'a> {
     AskHead {
         ask,
         kind,
@@ -206,7 +255,7 @@ fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
     end_message(m, at, 0).unwrap();
 }
 
-fn sealed(messages: &[u8]) -> Vec<u8> {
+pub fn sealed(messages: &[u8]) -> Vec<u8> {
     let mut f = Vec::new();
     begin(&mut f);
     f.extend_from_slice(messages);
@@ -216,7 +265,7 @@ fn sealed(messages: &[u8]) -> Vec<u8> {
 
 /// A client link reading on a thread of its own: each frame read strictly,
 /// each answer kept by ask with its frame's number, and how it ended.
-struct Client {
+pub struct Client {
     sock: TcpStream,
     answers: Arc<Mutex<Vec<(u64, u8, u64)>>>,
     flows: Arc<Mutex<Vec<Flowed>>>,
@@ -234,7 +283,7 @@ struct Flowed {
 }
 
 impl Client {
-    fn new(host: &str) -> Client {
+    pub fn new(host: &str) -> Client {
         let mut sock = TcpStream::connect(host).unwrap();
         sock.set_nodelay(true).unwrap();
         sock.write_all(&hello()).unwrap();
@@ -295,15 +344,15 @@ impl Client {
         self.flows.lock().unwrap().clone()
     }
 
-    fn send(&mut self, f: &[u8]) {
+    pub fn send(&mut self, f: &[u8]) {
         let _ = self.sock.write_all(f);
     }
 
-    fn codes(&self, ask: u64) -> Vec<u8> {
+    pub fn codes(&self, ask: u64) -> Vec<u8> {
         self.answers.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1).collect()
     }
 
-    fn ended(&self) -> Option<String> {
+    pub fn ended(&self) -> Option<String> {
         self.ended.lock().unwrap().clone()
     }
 }
@@ -335,7 +384,7 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
     Ok(out)
 }
 
-fn halted(halts: &Halts) -> Vec<String> {
+pub fn halted(halts: &Halts) -> Vec<String> {
     halts.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
@@ -379,7 +428,7 @@ fn an_ask_before_the_open_is_refused_by_the_front_and_none_after() -> Result<(),
     write(&mut m, 1, 1, 0);
     c.send(&sealed(&m));
     check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(1).is_empty()), "the ask before the open is answered");
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open_orders(&s);
     // Once call 8 returns, no ask is told the resource is not here.
     let mut m = Vec::new();
     write(&mut m, 2, 1, 1);
@@ -427,7 +476,7 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
     }
     let servers: Vec<&Server> = started.iter().collect();
     for s in &servers {
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        open_orders(s);
     }
     let mut room = Room::new(1 << 20);
     let heard = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) > 0);
@@ -466,7 +515,7 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     // Each group's thread is made now, after its links: it holds them by
     // the hand-over alone.
     for s in &servers {
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        open_orders(s);
     }
     let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
     check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
@@ -539,11 +588,12 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
         ..opts(&dir, &hosts, 0, &halts)
     };
     let s = Server::start(o).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open_orders(&s);
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     let views = s.views();
-    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let n = 1 + holders();
+    check!(views.len() == n, "{} kernel threads, not {n}", views.len());
     // Group 1's thread panics at its next tick, outside any step.
     views[2].stats.plant.store(true, Ordering::Release);
     check!(turn_all(&[&s], &mut room, 10_000, || !halted(&halts).is_empty()), "the process halts");
@@ -560,7 +610,7 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
     // Each thread stepped inputs before the fault: at the halt each one's
     // tape holds them, and nothing is written after.
     let header = u64::from(wire::file::HEADER);
-    let held = (0..3).all(|k| then.get(&k).is_some_and(|&n| n > header));
+    let held = (0..n as u64).all(|k| then.get(&k).is_some_and(|&n| n > header));
     check!(held, "at the halt a thread's tape held no event: {then:?}");
     check!(then == now, "at the halt the tapes held {then:?}, at the end {now:?}: a thread had not handed its tape");
     Ok(())
@@ -690,7 +740,9 @@ fn every_line_call_is_on_the_front_s_tape_in_order() -> Result<(), String> {
     // The leads' turns took before the listen: every call from the open on.
     let first: Vec<u32> = calls.iter().copied().filter(|&c| c != 2 && c != 1).collect();
     check!(first.first() == Some(&8), "the open's record is not the first of its kind: {first:?}");
-    check!(first[..3] == [8, 7, 9] && first.last() == Some(&8), "the records out of order: {first:?}");
+    let mut want = vec![8; 1 + beside().len()];
+    want.extend([7, 9]);
+    check!(first.starts_with(&want) && first.last() == Some(&8), "the records out of order: {first:?}");
     let turns = calls.iter().filter(|&&c| c == 2 || c == 1).count() as u64;
     check!(turns >= takes, "{turns} records of takes and hand-ins for {takes} made");
     Ok(())
