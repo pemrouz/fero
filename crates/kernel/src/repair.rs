@@ -254,7 +254,8 @@ impl Repair {
     }
 
     /// When the copy next needs a look ([`Repair::look`]); [`NEVER`] while
-    /// it asks nothing.
+    /// it asks nothing, and always while [`Repair::stands`] is true, so a
+    /// tick that finds the copy may stand reads nothing more.
     #[must_use]
     pub fn due(&self) -> u64 {
         self.due
@@ -561,8 +562,15 @@ impl Repair {
         }
     }
 
+    /// Sets `held` again; with no mark left, nothing is due, so a copy
+    /// that may stand never needs a look.
     fn sync(&mut self) {
         self.held = self.unsure || !self.bad.is_empty();
+        if self.bad.is_empty() {
+            self.down = NEVER;
+            self.tried = 0;
+            self.due = NEVER;
+        }
     }
 
     /// The earliest ask due, or a leader's next hand-over.

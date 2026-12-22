@@ -60,6 +60,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_lone_voter_hands_over_to_none_but_asks_its_learner", a_lone_voter_hands_over_to_none_but_asks_its_learner),
     ("one_write_of_the_marks_files_at_a_time", one_write_of_the_marks_files_at_a_time),
     ("a_copy_with_no_mark_takes_no_look", a_copy_with_no_mark_takes_no_look),
+    ("a_leader_whose_last_mark_clears_needs_no_look", a_leader_whose_last_mark_clears_needs_no_look),
     ("each_reason_is_counted", each_reason_is_counted),
     ("no_drawn_run_loses_a_committed_batch", no_drawn_run_loses_a_committed_batch),
     ("no_drawn_run_mixes_two_histories", no_drawn_run_mixes_two_histories),
@@ -503,6 +504,17 @@ fn a_copy_with_no_mark_takes_no_look() -> Result<(), String> {
     r.installed(9, false, &mut fx);
     same("the copy", r, before)?;
     same("effects", fx, Fx::new())
+}
+
+fn a_leader_whose_last_mark_clears_needs_no_look() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], false);
+    r.found(T0, mark(5, 2), &leads(&[8, 10]), &mut fx);
+    same("transfer", fx.transfer, Some(C))?;
+    r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
+    same("due, the hand-over again", r.due(), T0 + E)?;
+    r.flushed(mark(5, 2), &mut fx);
+    free(&r, "a leader repaired")?;
+    same("due", r.due(), NEVER)
 }
 
 fn each_reason_is_counted() -> Result<(), String> {

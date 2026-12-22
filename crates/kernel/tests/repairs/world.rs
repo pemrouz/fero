@@ -832,12 +832,14 @@ impl World {
         }
     }
 
-    /// Time goes on; each copy due takes its look.
+    /// Time goes on; each copy that may not stand and is due takes its
+    /// look, as Node's tick reads them.
     fn tick(&mut self, ms: u64) {
         self.now += ms;
         let now = self.now;
         for id in 1..=len64(&self.copies) {
-            if self.cc(id).up && self.cc(id).repair.due() <= now {
+            let r = &self.cc(id).repair;
+            if self.cc(id).up && !r.stands() && r.due() <= now {
                 self.with(id, |r, f, fx| r.look(now, f, fx));
             }
         }
