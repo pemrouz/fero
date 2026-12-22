@@ -19,6 +19,11 @@
 //!   an array, null or a text is `conflict` (M1); and a resent merge or
 //!   room write is a repeat.
 //!
+//! - S1 and S2 (spec/SURFACE.md 5.12, item 1): a merge's sets are
+//!   judged on the merge's one read of its row, the next read folds them
+//!   as one run, and what it reads is the merged row, wherever the run's
+//!   records sit.
+//!
 //! Every ask is in stream 1, numbered from 1 by the harness, with the
 //! number before it 0, so no gap is ever met.
 
@@ -860,4 +865,150 @@ fn m1_field_records_1_switched_off_bites() {
         "field-records.1",
         &["m1_a_merge_on_an_object_is_a_field_record_a_key", "m1_a_merge_is_reckoned_by_its_records"],
     );
+}
+
+// S1 and S2 (spec/SURFACE.md 5.12, item 1): a merge's field sets are
+// judged on the merge's one read of its row, and the walk folds a run of
+// one-step field sets on an object in one pass, so a merge costs about
+// its keys and the next read of the row about its keys too.
+
+/// S1: a merge of 64 keys on a row applied that holds them folds no field
+/// change in its own step, where each of its sets read the row before
+/// (63 changes folded, one by one: plant the read back in the judge); and
+/// the next write on the row folds the 64 sets as one run, one copy of the
+/// row.
+#[cfg(feature = "tally")]
+#[test]
+fn s1_a_merge_folds_none_of_its_sets_and_the_next_read_folds_them_as_one_run() {
+    let row = |r: i32| Value::Object((0..64).map(|k| (format!("k{k:02}"), obj(&[("a", int(k + r))]))).collect());
+    let mut j = J::new();
+    j.ask(set("o", &[], row(0)));
+    j.through(1);
+    let t = j.g.tally();
+    let n = j.ask(merge("o", row(1)));
+    assert_eq!(j.waiting(), vec![done(n, 65)], "taken, its sets one record a key");
+    let u = j.g.tally();
+    assert_eq!(u.ends_folded - t.ends_folded, 0, "the merge's step folds none of its own sets");
+    let n = j.ask(set("o", &["k00", "a"], int(9)));
+    assert_eq!(j.waiting().last(), Some(&done(n, 66)));
+    let w = j.g.tally();
+    assert_eq!((w.ends_folded - u.ends_folded, w.ends_runs - u.ends_runs), (64, 1), "one run of 64 sets");
+    j.through(2);
+    let mut want = row(1);
+    if let Value::Object(fields) = &mut want {
+        fields[0].1 = obj(&[("a", int(9))]);
+    }
+    assert_eq!(j.value("o"), Some(enc(&want)));
+}
+
+/// S2's row before its merge.
+fn s2_row() -> Value {
+    obj(&[("a", int(1)), ("s", int(2)), ("keep", int(3))])
+}
+
+/// S2's merge: a number and a text on keys the row holds, a key added,
+/// `undefined` on a key the row does not hold, and a key set to what it
+/// holds.
+fn s2_merge() -> A {
+    let text = Value::Text("text".into());
+    merge("o", obj(&[("a", int(10)), ("s", text), ("add", obj(&[])), ("u", Value::Undefined), ("keep", int(3))]))
+}
+
+/// One ask on the row `[P, o]` at `path`: a set of `value` under `guard`,
+/// or with `add` an `op.incr` of it.
+fn s2_ask(j: &mut J, path: &[&str], value: &Value, guard: Guard<'_>, add: bool) -> u64 {
+    let rows = [Step::Text(P), Step::Text("o")];
+    let path: Vec<Step<'_>> = path.iter().map(|s| Step::Text(s)).collect();
+    let mut w = Vec::new();
+    if add {
+        put_ask_op_write(&mut w, false, &rows, &path, &enc(value), guard, Op::Add);
+    } else {
+        put_ask_write(&mut w, Type::Update, &rows, &path, None, Some(&enc(value)), guard);
+    }
+    let number = j.next;
+    j.next += 1;
+    j.send(&w, number)
+}
+
+/// S2: what writes after the merge read at the log end is the merged row.
+/// `z`: a key an earlier write set to that number, which the merge leaves.
+fn s2_reads_the_merged_row(j: &mut J, z: Option<i32>, case: &str) {
+    let code = |j: &J, n: u64| j.answer(n).1;
+    let last = |j: &J| j.records().last().map(|r| (r.2.clone(), r.3.clone()));
+    // An op on a key the merge set to a number adds to that number.
+    let n = s2_ask(j, &["a"], &int(5), Guard::None, true);
+    assert_eq!(code(j, n), 0, "{case}: the op taken");
+    assert_eq!(last(j), Some((vec!["a".into()], Some(enc(&int(15))))), "{case}: 10 and 5");
+    if let Some(z) = z {
+        let n = s2_ask(j, &["z"], &int(1), Guard::None, true);
+        assert_eq!(code(j, n), 0, "{case}: the op on z taken");
+        assert_eq!(last(j), Some((vec!["z".into()], Some(enc(&int(z + 1))))), "{case}: z as the write before set it");
+    }
+    // A field write below a key the merge set to a text.
+    let n = s2_ask(j, &["s", "x"], &int(1), Guard::None, false);
+    assert_eq!(code(j, n), BAD_SHAPE, "{case}: below the merged text");
+    // A key the merge added is there; one it set to `undefined` is not.
+    let n = s2_ask(j, &["add"], &int(1), Guard::Absent, false);
+    assert_eq!(code(j, n), CONFLICT, "{case}: the added key is there");
+    let n = s2_ask(j, &["u"], &int(1), Guard::Present, false);
+    assert_eq!(code(j, n), CONFLICT, "{case}: undefined on a key not held adds nothing");
+    let n = s2_ask(j, &["add"], &int(2), Guard::Present, false);
+    assert_eq!(code(j, n), 0, "{case}: present on the added key");
+    let n = s2_ask(j, &["u"], &int(2), Guard::Absent, false);
+    assert_eq!(code(j, n), 0, "{case}: absent on the key undefined left out");
+    // The key the merge set to what it held is held still.
+    let n = s2_ask(j, &["keep"], &int(1), Guard::Present, false);
+    assert_eq!(code(j, n), 0, "{case}: keep still held");
+}
+
+/// S2: a write after a merge reads the merged row at the log end, before
+/// the apply: on a row applied, on a row in the overlay, with field writes
+/// before the merge in the open batch (one on a key the merge sets again),
+/// with the merge's batch sealed and held through the door, and after a
+/// cut, where the walk's index is made again. Planted: a run's folded row
+/// dropped, so the row before the run is read; a run's sets folded last
+/// first.
+#[test]
+fn s2_a_write_after_a_merge_reads_the_merged_row() {
+    // On a row applied.
+    let mut j = J::new();
+    j.ask(set("o", &[], s2_row()));
+    j.through(1);
+    j.ask(s2_merge());
+    s2_reads_the_merged_row(&mut j, None, "applied");
+    // On a row in the overlay, made earlier in the open batch.
+    let mut j = J::new();
+    j.ask(set("o", &[], s2_row()));
+    j.ask(s2_merge());
+    s2_reads_the_merged_row(&mut j, None, "overlay");
+    // Field writes before the merge in the open batch.
+    let mut j = J::new();
+    j.ask(set("o", &[], s2_row()));
+    j.through(1);
+    j.ask(set("o", &["a"], int(100)));
+    j.ask(set("o", &["z"], int(50)));
+    j.ask(s2_merge());
+    s2_reads_the_merged_row(&mut j, Some(50), "writes before");
+    // The merge's batch sealed, held through the door.
+    let mut j = J::new();
+    j.ask(set("o", &[], s2_row()));
+    j.through(1);
+    j.ask(set("o", &["z"], int(7)));
+    j.ask(s2_merge());
+    j.seal_waits();
+    s2_reads_the_merged_row(&mut j, Some(7), "sealed");
+    // After a cut: the merge's batch placed, the one after it dropped, so
+    // the read folds every record from the applied row, the writes before
+    // the merge in the same run as its sets.
+    let mut j = J::new();
+    j.ask(set("o", &[], s2_row()));
+    j.through(1);
+    j.ask(set("o", &["a"], int(100)));
+    j.ask(set("o", &["z"], int(7)));
+    j.ask(s2_merge());
+    j.seal(2);
+    j.ask(set("p", &[], int(1)));
+    j.seal_waits();
+    j.drop_batch();
+    s2_reads_the_merged_row(&mut j, Some(7), "after a cut");
 }

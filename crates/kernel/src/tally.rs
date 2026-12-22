@@ -98,11 +98,14 @@ pub struct Tally {
     /// (`shape.rs`; its bound's counted test, DESIGN 2.5, "The walk's work
     /// under apply lag"): tail rows indexed and batches its cursor passed;
     /// rows let go from the index and rows whose key moved from the
-    /// overlay to a place; field changes folded, each a copy of the row.
-    /// Between two cuts, each row once in each, whatever the lag.
+    /// overlay to a place; field changes folded, each a copy of the row
+    /// but in a run. Between two cuts, each row once in each, whatever the
+    /// lag. And the runs of field sets one step deep folded in one pass,
+    /// one copy of the row each (spec/SURFACE.md 5.12).
     pub ends_indexed: u64,
     pub ends_dropped: u64,
     pub ends_folded: u64,
+    pub ends_runs: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,

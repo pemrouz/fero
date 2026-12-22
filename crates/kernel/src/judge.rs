@@ -598,7 +598,15 @@ impl Group {
         // same read gives a field guard the field, and an op what it works
         // on.
         let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present);
-        let read = if end.here && (!whole || w.op.is_some()) {
+        // A set given apart reads nothing (spec/SURFACE.md 5.12). A room
+        // write's is a whole row with no op, which reads nothing anyway. A
+        // merge's is one step on its row, which the merge read at the log
+        // end as an object, and each set before it keeps one: at one step
+        // on an object neither shape rule refuses, and the set has no
+        // guard and no op. So a merge reads its row once, not once a key,
+        // and every record, answer and refusal is as before.
+        let given_apart = B && given.is_some();
+        let read = if end.here && (!whole || w.op.is_some()) && !given_apart {
             let want = Want { shape, field: field_guard, op: w.op.is_some() };
             self.read_end(c, end.at, ch.path(), remove, want, held)
         } else {

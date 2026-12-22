@@ -52,14 +52,14 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use wire::edit::{remove_at, set_at, Edit};
+use wire::edit::{remove_at, set_at, set_each, EachRoom, Edit, Step};
 use wire::num::{ix, ix64, len64};
 use wire::value::OBJECT;
 use wire::Reader;
 
 use crate::input::Held;
 use crate::overlay::Overlay;
-use crate::tail::{Kind, Row, Spot, Tail};
+use crate::tail::{Bytes, Kind, Row, Spot, Tail};
 
 /// No row: the end of a chain; and no key, for a row with no change.
 const NONE: u64 = u64::MAX;
@@ -150,6 +150,9 @@ pub(crate) struct Ends {
     room: u64,
     /// A read's rows, newest first.
     chain: Vec<u64>,
+    /// The room a run of field sets is folded in, in one pass (CP1): it
+    /// grows to the longest run and keeps its room.
+    each: EachRoom,
     /// The bound's counted test (DESIGN 2.5, "The walk's work under apply
     /// lag"): rows indexed and batches the cursor passed; rows let go and
     /// rows whose key moved from the overlay to a place; field changes
@@ -160,6 +163,9 @@ pub(crate) struct Ends {
     pub(crate) dropped: u64,
     #[cfg(feature = "tally")]
     pub(crate) folded: u64,
+    /// Runs of field sets folded in one pass (spec/SURFACE.md 5.12).
+    #[cfg(feature = "tally")]
+    pub(crate) runs: u64,
 }
 
 /// Counts one step in the walk's tally, when it is built.
@@ -185,6 +191,7 @@ impl Ends {
             + cap(&self.spare)
             + cap(&self.next)
             + cap(&self.chain)
+            + self.each.room()
             + folds
             + spare
     }
@@ -243,13 +250,27 @@ impl Ends {
             s.fold
         };
         #[cfg(feature = "tally")]
-        let mut folded = 0;
-        let Ends { chain, folds, next, links, popped, .. } = &mut *self;
+        let (mut folded, mut runs) = (0, 0);
+        let Ends { chain, folds, next, links, popped, each, .. } = &mut *self;
+        let popped = *popped;
         let fold = &mut folds[ix(f)];
-        for &g in chain.iter().rev() {
+        // The name and value of the `k`th row of the chain, if it is a field
+        // set one text step deep.
+        let one = |k: u64| {
+            let g = chain[ix64(k)];
+            one_step(row(tail, g), batch_of(tail, open, held, links[ix64(g - popped)].batch))
+        };
+        // The rows left of a run `set_each` did not write, folded one by one.
+        let mut alone = 0u64;
+        let mut i = len64(chain);
+        while i > 0 {
+            i -= 1;
+            let g = chain[ix64(i)];
+            let in_run = alone > 0;
+            alone = alone.saturating_sub(1);
             let r = row(tail, g);
-            let bytes = batch_of(tail, open, held, links[ix64(g - *popped)].batch);
-            let span = |b: crate::tail::Bytes| &bytes[ix(b.at)..ix(b.at) + ix(b.len)];
+            let bytes = batch_of(tail, open, held, links[ix64(g - popped)].batch);
+            let span = |b: Bytes| &bytes[ix(b.at)..ix(b.at) + ix(b.len)];
             if r.path.len <= 1 {
                 fold.there = r.kind != Kind::Remove;
                 fold.value.clear();
@@ -261,6 +282,38 @@ impl Ends {
             // A field change on a row not there changes nothing.
             if !fold.there {
                 continue;
+            }
+            // A run of two or more field sets one step deep, on an object,
+            // folded in one pass, one copy of the row (spec/SURFACE.md
+            // 5.12): a merge's sets, which one fold a set would copy the
+            // row for once a key. The row `set_at` of each in turn gives.
+            if !in_run && fold.value.first() == Some(&OBJECT) {
+                let mut m = 0;
+                while m <= i && m < u64::from(u32::MAX) && one(i - m).is_some() {
+                    m += 1;
+                }
+                if m >= 2 {
+                    let count = u32::try_from(m).unwrap_or(u32::MAX);
+                    let set = |k: u32| one(i - u64::from(k)).unwrap_or_default();
+                    next.clear();
+                    match set_each(&fold.value, count, set, each, next) {
+                        Some(done) => {
+                            if done == Edit::Changed {
+                                core::mem::swap(&mut fold.value, next);
+                            }
+                            #[cfg(feature = "tally")]
+                            {
+                                folded += m;
+                                runs += 1;
+                            }
+                            // The loop's next step takes the row past the run.
+                            i -= m - 1;
+                            continue;
+                        }
+                        // Not an object read strictly: each by `set_at`.
+                        None => alone = m - 1,
+                    }
+                }
             }
             let steps = match Reader::new(span(r.path)).steps() {
                 Ok(s) => s,
@@ -286,6 +339,7 @@ impl Ends {
         #[cfg(feature = "tally")]
         {
             self.folded += folded;
+            self.runs += runs;
         }
         if most > self.room && self.room < ROOM_MOST {
             self.room = most.next_power_of_two().min(ROOM_MOST);
@@ -525,6 +579,20 @@ fn row(tail: &Tail, g: u64) -> &Row {
     match tail.row_at(g) {
         Some(r) => r,
         None => panic!("shape-rule.2: the index names tail row {g}, which the tail no longer holds"),
+    }
+}
+
+/// The name and the value of the field set `r`, whose batch's bytes are
+/// `bytes`, if its path is one text step: a row a run folds in one pass.
+fn one_step<'b>(r: &Row, bytes: &'b [u8]) -> Option<(&'b [u8], &'b [u8])> {
+    if !matches!(r.kind, Kind::Update(_)) || r.path.len <= 1 {
+        return None;
+    }
+    let span = |b: Bytes| &bytes[ix(b.at)..ix(b.at) + ix(b.len)];
+    let mut steps = Reader::new(span(r.path)).steps().ok()?;
+    match (steps.left(), steps.next()?) {
+        (1, Step::Text(name)) => Some((name.as_bytes(), span(r.value))),
+        _ => None,
     }
 }
 
