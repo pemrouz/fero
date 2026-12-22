@@ -427,8 +427,18 @@ impl<'a> Reader<'a> {
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
         let room = more == MORE_ROOM;
-        if room {
-            room_form(&change, guard)?;
+        // The room form's check reads a few numbers of the change, never
+        // its address, so the write is still made in place.
+        if room
+            && !room_form(
+                change.rows().left(),
+                change.path().left(),
+                change.ty(),
+                change.value().and_then(|v| v.first().copied()),
+                guard == Guard::None,
+            )
+        {
+            return Err(Refused::BadRoom);
         }
         let op = if more == MORE_OP { Some(r.op(keys)?) } else { None };
         *self = r;
@@ -453,17 +463,7 @@ impl<'a> Reader<'a> {
                 }
                 Ok(MORE_OP)
             }
-            // A room write takes no mark (`srchi-marks.15`), and no `at`
-            // and no insert (spec/SURFACE.md 5.9).
-            MORE_ROOM => {
-                if kind & HAS_MARK != 0 {
-                    return Err(Refused::BadMark);
-                }
-                if ty == Type::Insert || kind & HAS_AT != 0 {
-                    return Err(Refused::BadRoom);
-                }
-                Ok(MORE_ROOM)
-            }
+            MORE_ROOM => room_head(kind, ty),
             _ => Err(Refused::BadKind),
         }
     }
@@ -538,21 +538,33 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A room write's form past its head (spec/SURFACE.md 5.9): its row key
-/// the room's one step, no field path, an update's value an object, and
-/// no guard.
-///
-/// # Errors
-/// [`Refused::BadRoom`] for anything else.
-fn room_form(change: &Change<'_>, guard: Guard<'_>) -> Result<(), Refused> {
-    let object = match change.ty() {
-        Type::Update => change.value().and_then(|v| v.first()) == Some(&crate::value::OBJECT),
-        _ => true,
-    };
-    if change.rows().left() != 1 || change.path().left() != 0 || !object || guard != Guard::None {
+/// A room write's kind byte `kind` of type `ty`, past its more-flags
+/// byte: a room write takes no mark (`srchi-marks.15`), and no `at` and no
+/// insert (spec/SURFACE.md 5.9). Off the plain write's read, as
+/// [`room_form`] is.
+#[cold]
+#[inline(never)]
+fn room_head(kind: u8, ty: Type) -> Result<u8, Refused> {
+    if kind & HAS_MARK != 0 {
+        return Err(Refused::BadMark);
+    }
+    if ty == Type::Insert || kind & HAS_AT != 0 {
         return Err(Refused::BadRoom);
     }
-    Ok(())
+    Ok(MORE_ROOM)
+}
+
+/// Whether a room write's change has a room write's form past its head
+/// (spec/SURFACE.md 5.9): its row key of `rows` steps the room's one, a
+/// field path of `path` steps none, an update's value (its first byte
+/// `first`) an object, and no guard; else the read refuses it
+/// [`Refused::BadRoom`]. It takes the change's numbers, not the change,
+/// so the plain write's read still makes its write in place.
+#[cold]
+#[inline(never)]
+fn room_form(rows: u64, path: u64, ty: Type, first: Option<u8>, no_guard: bool) -> bool {
+    let object = ty != Type::Update || first == Some(crate::value::OBJECT);
+    rows == 1 && path == 0 && object && no_guard
 }
 
 /// The writes of a batch after its first, `item`, read strictly from `r`:
