@@ -19,6 +19,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_voter_never_reached_is_not_heard", a_voter_never_reached_is_not_heard),
     ("a_leader_that_hears_no_majority_stays_awake", a_leader_that_hears_no_majority_stays_awake),
     ("five_voters_go_quiet_only_with_two_heard", five_voters_go_quiet_only_with_two_heard),
+    ("two_voters_go_quiet_only_with_the_other_heard", two_voters_go_quiet_only_with_the_other_heard),
+    ("four_voters_go_quiet_only_with_two_others_heard", four_voters_go_quiet_only_with_two_others_heard),
     ("a_follower_never_goes_quiet_by_its_ticks", a_follower_never_goes_quiet_by_its_ticks),
     ("a_lone_voter_goes_quiet_and_needs_no_look", a_lone_voter_goes_quiet_and_needs_no_look),
     (
@@ -28,6 +30,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_quiet_copys_tick_changes_nothing", a_quiet_copys_tick_changes_nothing),
     ("an_awake_copy_needs_no_look", an_awake_copy_needs_no_look),
     ("a_follower_that_holds_i_goes_quiet", a_follower_that_holds_i_goes_quiet),
+    ("a_follower_whose_leader_is_unheard_looks_at_once", a_follower_whose_leader_is_unheard_looks_at_once),
     ("a_follower_going_quiet_hears_its_leader_once_more", a_follower_going_quiet_hears_its_leader_once_more),
     ("a_follower_below_i_asks_the_leader_to_wake", a_follower_below_i_asks_the_leader_to_wake),
     ("quiet_at_from_another_than_the_leader_is_dropped", quiet_at_from_another_than_the_leader_is_dropped),
@@ -183,6 +186,38 @@ fn five_voters_go_quiet_only_with_two_heard() -> Result<(), String> {
     same("the QUIETs", fx.sends, want)
 }
 
+/// Two voters: the other must be heard, a majority of one.
+fn two_voters_go_quiet_only_with_the_other_heard() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B]);
+    let f = leads(AT, &[AT]);
+    for t in 0..4 {
+        q.tick(T0 + t * 50, &f, &[None], &mut fx);
+        awake(&q, "two voters, the other never reached")?;
+        q.tick(T0 + t * 50, &f, &[Some(T0 - E)], &mut fx);
+        awake(&q, "two voters, the other silent for election.ms")?;
+    }
+    same("what it gave", &fx, &Fx::new())?;
+    q.tick(T0 + 200, &f, &[Some(T0 + 150)], &mut fx);
+    asleep(&q, "two voters, the other heard")?;
+    same("its next look: the other's ping plus election.ms", q.due(), T0 + 150 + E)?;
+    same("the QUIETs", fx.sends, vec![(B, Said::At(AT))])
+}
+
+/// Four voters: two of the three others must be heard.
+fn four_voters_go_quiet_only_with_two_others_heard() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B, C, D]);
+    let f = leads(AT, &[AT; 3]);
+    for t in 0..3 {
+        q.tick(T0 + t * 50, &f, &[Some(T0), None, Some(T0 - E)], &mut fx);
+        awake(&q, "one of three other voters heard")?;
+    }
+    q.tick(T0 + 150, &f, &[Some(T0), None, Some(T0 + 100)], &mut fx);
+    asleep(&q, "two of three other voters heard")?;
+    same("its next look: when the older of the two goes silent", q.due(), T0 + E)?;
+    q.look(T0 + E, &[Some(T0), None, Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet leader of four voters down to one other heard")
+}
+
 fn a_follower_never_goes_quiet_by_its_ticks() -> Result<(), String> {
     let (mut q, mut fx) = copy(ME, &[B, C]);
     let f = Facts { matches: &BOTH, ..follows(B, AT) };
@@ -245,6 +280,20 @@ fn a_follower_that_holds_i_goes_quiet() -> Result<(), String> {
     same("the state", q.state(), State::Quiet { since: T0, at: AT, leader: B })?;
     same("its next look: its leader's ping plus election.ms", q.due(), T0 - 30 + E)?;
     same("its QUIETs", fx.sends, vec![])
+}
+
+/// A follower that holds i goes quiet even when its leader's ping is old,
+/// as the model's hold reads no ping; but its look is due at once, and
+/// that look wakes it and asks the leader to wake (`quiet-groups.6`).
+fn a_follower_whose_leader_is_unheard_looks_at_once() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.take(T0, &said(B, TERM, Said::At(AT)), &follows(B, AT), &[Some(T0 - 2 * E), Some(T0)], &mut fx);
+    asleep(&q, "a follower that holds i, its leader unheard")?;
+    same("its next look: at once", q.due(), T0)?;
+    fx.clear();
+    q.look(T0, &[Some(T0 - 2 * E), Some(T0)], &mut fx);
+    awake(&q, "the look of a follower whose leader is unheard")?;
+    same("its QUIETs", fx.sends, vec![(B, Said::Wake)])
 }
 
 fn a_follower_going_quiet_hears_its_leader_once_more() -> Result<(), String> {
