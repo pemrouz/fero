@@ -155,7 +155,7 @@
 //! and `lead-plants` takes it out of each part's environment.
 
 use sim::exec::{Chaos, Exec, Outcome};
-use sim::full::{FullConfig, FullWorld};
+use sim::full::{FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
 use sim::kernel_events::{Table, TABLES};
 use sim::lead::{
@@ -2304,8 +2304,11 @@ fn line(seed: u64, o: Outcome) {
 }
 
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
-/// <n|off>]`: seeds of the full-stack world (server/DESIGN.md 2.1, as built
-/// at S4a) under the Rust driver. `--every` is the tapes' digest spacing,
+/// <n|off>] [--threads one|group]`: seeds of the full-stack world
+/// (server/DESIGN.md 2.1, as built at S4a) under the Rust driver.
+/// `--threads` is how a server's groups sit on its kernel threads, `group`
+/// unless given (spec/SHELL.md 2.15, as built at HT3); `one` is one Node a
+/// server, whose lines are those before HT3. `--every` is the tapes' digest spacing,
 /// 1 unless given, `off` for tapes that record nothing (spec/RECORDER.md
 /// 5.1, as built at R4); since R5 the seed lines move with it, as they fold
 /// the tapes (2.7).
@@ -2318,7 +2321,7 @@ fn line(seed: u64, o: Outcome) {
 fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>] [--threads one|group]");
         return ExitCode::from(2);
     };
     let every = match flag(args, "--every") {
@@ -2336,11 +2339,16 @@ fn full(args: &[String]) -> ExitCode {
         eprintln!("sim-run full: no configuration {name}; there are {:?}", FullConfig::ALL);
         return ExitCode::from(2);
     };
+    let Some(threads) = Setting::named(flag(args, "--threads").unwrap_or("group")) else {
+        eprintln!("sim-run full: --threads is one or group");
+        return ExitCode::from(2);
+    };
     let plant: Option<&'static str> = flag(args, "--plant").map(|id| &*String::leak(id.to_string()));
     let readers = args.iter().any(|a| a == "--readers");
     quiet_hook();
     let new = || {
         let mut w = FullWorld::new(cfg);
+        w.set_threads(threads);
         w.set_plant(plant);
         w.set_every(every);
         if readers {
@@ -2352,6 +2360,8 @@ fn full(args: &[String]) -> ExitCode {
     };
     let (mut exec, mut d) = new();
     let (mut outside, mut node_steps, mut events) = (0u64, 0u64, 0u64);
+    let mut refused = std::collections::BTreeMap::<u8, u64>::new();
+    let mut hands = [0u64; 13];
     let started = Instant::now();
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut exec, &mut d, seed))) {
@@ -2365,6 +2375,12 @@ fn full(args: &[String]) -> ExitCode {
                 outside += s.starts + s.turns + s.delivers + s.client_ticks;
                 node_steps += c.node_steps;
                 events += o.events;
+                for (code, n) in exec.world().refused() {
+                    *refused.entry(*code).or_insert(0) += n;
+                }
+                for (sum, n) in hands.iter_mut().zip(c.hands) {
+                    *sum += n;
+                }
             }
             Err(p) => {
                 println!("{}", full_red(name, seed, exec.now(), &panic_text(p.as_ref())));
@@ -2382,6 +2398,11 @@ fn full(args: &[String]) -> ExitCode {
         micros / n,
         every.map_or_else(|| String::from("off"), |e| e.to_string())
     );
+    // spec/SHELL.md 2.15, HT3's pick 13, the codes by number here.
+    let codes: Vec<String> = refused.iter().map(|(code, n)| format!("{code} {n}")).collect();
+    eprintln!("refused {name}: {}", codes.join(", "));
+    let forms: Vec<String> = (1..hands.len()).map(|f| format!("{f} {}", hands[f])).collect();
+    eprintln!("handoffs {name}: {}", forms.join(", "));
     println!("{}", full_ok(name, count, plant, readers));
     ExitCode::SUCCESS
 }

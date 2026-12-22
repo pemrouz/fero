@@ -24,10 +24,11 @@
 //! reads each `SNAP`, `DELTA` and `END` strictly. In `base`, client 1 sends
 //! the scripted frames once a seed: a byte flipped, another project's
 //! `HELLO`, a long `varint`, a key named twice, a whole `i32` as a float
-//! and a NaN in another form.
+//! and a NaN in another form. Where a server has a kernel thread a group,
+//! it also uses a sub number again across `orders`' groups ([`Reuse`]).
 
 use crate::exec::{Chaos, Exec, Outcome, Outside};
-use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, ADDRESSES, ITEM_MORE, PROJECT};
+use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, Setting, ADDRESSES, ITEM_MORE, PROJECT};
 use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -123,6 +124,21 @@ struct ClientLink {
     next_ask: u64,
 }
 
+/// Under a kernel thread a group, `base`'s scripted reuse of a sub number
+/// (spec/SHELL.md 2.15, HT3's pick 14): on a link of its own, a `SUB` 1 of
+/// `orders`' group 0 and, 5 to 40 ticks after, a `SUB` 1 of its group 1.
+/// The link stays open. A link that ends before the second goes starts it
+/// again, at the next server.
+#[derive(Clone, Copy, Debug)]
+struct Reuse {
+    at: u32,
+    server: u32,
+    link: Option<u32>,
+    /// The tick the second `SUB` goes at, once the first went.
+    second: Option<u32>,
+    done: bool,
+}
+
 /// One scripted client.
 #[derive(Debug)]
 struct Scripted {
@@ -148,8 +164,16 @@ struct Scripted {
     sub_at: u32,
     /// The scripted frames still to send, each at its tick.
     script: Vec<(u32, u8)>,
+    reuse: Option<Reuse>,
     acked: Vec<(String, Vec<u8>, Version)>,
     keys: Keys,
+}
+
+/// The scripted reuse's `SUB`: number 1, `orders`' group `group` whole, in
+/// state mode.
+fn sub_of(out: &mut Vec<u8>, cfg: &FullConfig, group: u16) {
+    let id = kernel::resource_id(PROJECT, cfg.resources[0]);
+    wire::flow::put_sub(out, 1, &id, wire::flow::WHOLE, wire::flow::STATE, group, &[], None).expect("a SUB writes");
 }
 
 impl Scripted {
@@ -179,6 +203,7 @@ impl Scripted {
             next_sub: 1,
             sub_at: 0,
             script,
+            reuse: None,
             acked: Vec::new(),
             keys: Keys::new(),
         }
@@ -242,6 +267,14 @@ impl Scripted {
                     let Some(c) = self.links.get_mut(&link) else { continue };
                     c.up = true;
                     let probe = c.probe;
+                    if let Some(mut r) = self.reuse.filter(|r| r.link == Some(link)) {
+                        let mut m = self.hello(PROJECT);
+                        sub_of(&mut m, cfg, 0);
+                        self.send(link, &m, exec);
+                        r.second = Some(exec.now() + 5 + self.rng.below(36));
+                        self.reuse = Some(r);
+                        continue;
+                    }
                     let h = self.hello(if probe { "other" } else { PROJECT });
                     self.send(link, &h, exec);
                     if probe {
@@ -250,6 +283,9 @@ impl Scripted {
                 }
                 ClientEvent::Down { link } => {
                     let Some(c) = self.links.remove(&link) else { continue };
+                    if let Some(r) = self.reuse.as_mut().filter(|r| r.link == Some(link) && !r.done) {
+                        *r = Reuse { server: (r.server + 1) % self.servers, link: None, second: None, ..*r };
+                    }
                     for w in &mut self.writes {
                         if !w.done && w.out.is_some_and(|o| o.0 == link) {
                             w.out = None;
@@ -408,6 +444,29 @@ impl Scripted {
             let (_, what) = self.script.remove(0);
             self.scripted(what, exec, cfg, now, steps);
         }
+        if self.index == 1 && !healing && cfg.name == "base" && exec.world().setting() != Setting::One {
+            self.use_again(exec, cfg, now, steps);
+        }
+    }
+
+    /// The scripted reuse of a sub number; its draws are made only where it
+    /// runs, so `one`'s do not move.
+    fn use_again(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, now: u32, steps: &mut Steps) {
+        let mut r = self.reuse.unwrap_or_else(|| {
+            let (at, server) = (50 + self.rng.below(250), self.rng.below(self.servers));
+            Reuse { at, server, link: None, second: None, done: false }
+        });
+        if !r.done && r.link.is_none() && r.at <= now {
+            r.link = Some(self.dial(r.server, true, exec));
+        }
+        if let (Some(link), Some(_), false) = (r.link, r.second.filter(|at| *at <= now), r.done) {
+            let mut m = Vec::new();
+            sub_of(&mut m, cfg, 1);
+            self.send(link, &m, exec);
+            steps.scripted += 1;
+            r.done = true;
+        }
+        self.reuse = Some(r);
     }
 
     /// A new write on a free slot, if the one drawn is free.
@@ -990,14 +1049,14 @@ pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
 
 /// The seed line's hash (spec/RECORDER.md 2.7, as built at R5): FNV-1a 64
 /// over the executive's trace hash, then each server's trace digest
-/// (FNV-1a 64 over its tapes in life order, then its journal), each eight
+/// (FNV-1a 64 over its tapes in life order, a life's in its threads' order,
+/// then its journal), each eight
 /// bytes little end first, in server order. So a seed's line moves when a
 /// tape or a journal does, and with `every`.
 #[must_use]
 pub fn seed_hash(exec: u64, w: &FullWorld) -> u64 {
-    let traces: Vec<(Vec<&[u8]>, &[u8])> = (0..w.config().servers)
-        .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l)).collect(), w.journal(s).bytes()))
-        .collect();
+    let traces: Vec<(Vec<&[u8]>, &[u8])> =
+        (0..w.config().servers).map(|s| (w.trace(s).into_iter().flatten().collect(), w.journal(s).bytes())).collect();
     fold_traces(exec, &traces)
 }
 
@@ -1046,7 +1105,7 @@ mod tests {
             let w = e.world();
             if (0..cfg.servers).any(|s| w.life(s) >= 2) {
                 let own = (0..cfg.servers)
-                    .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l).to_vec()).collect(), w.journal(s).bytes().to_vec()))
+                    .map(|s| (w.trace(s).iter().flatten().map(|t| t.to_vec()).collect(), w.journal(s).bytes().to_vec()))
                     .collect();
                 return (exec, own, seed_hash(exec, w));
             }

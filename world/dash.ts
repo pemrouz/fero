@@ -4,7 +4,7 @@
 //   node world/dash.ts <file or folder>... [--html <file>]
 //       prints the totals, then for each configuration: its seeds run, green and red; what it
 //       does; its chaos in words; the lowest, middle and highest of each count of its green seed
-//       lines; and each red seed with the two commands that keep its trace and view it. From a
+//       lines; and each red seed with the two commands that keep its trace and replay it. From a
 //       folder it reads each `<config>.txt` named for a configuration the world has (pick 1).
 //       `--html` writes the same as one plain page, with a box that shows any one seed.
 //       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
 
 /** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, field for field. test/dash.test.ts holds the two equal. */
-const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, frame_budget: 2 << 20 }
+const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3, write_per_1000: 0 },
@@ -31,7 +31,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   behind: { ...BASE, name: 'behind', ring_cap: 8 << 10 },
   cut: { ...BASE, name: 'cut', ring_cap: 8 << 10 },
   'cut-one': { ...BASE, name: 'cut-one', ring_cap: 8 << 10, chaos: { ...BASE.chaos, crash_per_1000: 60 } },
-  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 12 << 10, frame_budget: 4 << 10 },
+  churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 12 << 10, thread_queue_cap: 8256, frame_budget: 4 << 10 },
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
   disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
 }
@@ -49,7 +49,7 @@ const DOES: Record<ConfigName, string> = {
   behind: '`derive` with `flow`\'s ring at 8 KiB. Each life of server 0 stops its deriver after 4 records, writes 64 rows past the ring, and starts it again, so it must read the log below the ring.',
   cut: '`behind`, but the world also cuts the old part of `orders`\' log before the deriver starts again, and a second deriver runs on server 1.',
   'cut-one': '`behind` with the cut of `orders`\' log, one deriver, crashes as in `crash`, and the stop after 16 records, not 4.',
-  churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, and a queue of 12 KiB a link, so the second picture of a whole waits for room; so a client away a while takes a fresh picture. Once a seed, row `p3` is removed while client 0 is away from it and is not written again.',
+  churn: '`base`, but the clients also remove rows, write a row again before its last write is answered, and set one field of a row. `flow` sends pictures in parts of 24 bytes from a ring of 1 KiB, and a link\'s queue holds one picture and not two, so the second picture of a whole waits for room (with a kernel thread a group, a queue a thread that holds a picture\'s head and few of its rows, so its rows wait); so a client away a while takes a fresh picture. Once a seed, row `p3` is removed while client 0 is away from it and is not written again.',
   still: 'Three servers and one client, on `orders` alone, and no chaos at all. The client makes 10,000 whole-row sets, one a tick, over 100 rows; the recorder\'s byte and event pins are counted on it.',
   disk: '`base`, but a step\'s rows, written at once, are made durable by a flush that takes one of E-01\'s measured times, not one tick, and crashes are three times as likely, so a crash often loses rows written and not yet flushed.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
@@ -74,7 +74,8 @@ const SEED = /^(\S+) (\d+) \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \
 const RED = /^FAIL world (\S+) seed (\d+) (tick \d+|after tick \d+|at its end): /
 const RUN_RED = /^FAIL (?:world|reach|client reach|lease|lapse|fresh|outputs) (\S+?): /
 const KEEP = 'node world/run.ts --config {c} --seeds {s}..{s} --keep target/world/keep'
-const VIEW = 'node world/view.ts target/world/keep/{c}-{s}'
+/** The viewer reads a trace of one kernel thread a server alone until slice 1b's step HT6, and a sweep's seeds run a kernel thread a group; so the second command is the replay. */
+const REPLAY = 'node world/replay.ts target/world/keep/{c}-{s}'
 const command = (t: string, c: string, s: number | string): string => t.replaceAll('{c}', c).replaceAll('{s}', String(s))
 
 interface Seed { line: string, red: boolean }
@@ -119,7 +120,7 @@ export const chaos = (c: ConfigName): string[] => {
     x.cut_per_1000 === 0 ? 'No server\'s links are cut.' : `In ${pct(x.cut_per_1000)} of ticks a server's links are cut for ${ticks(x.cut_min, x.cut_span)}.`,
     x.loss_per_1000 + x.client_loss_per_1000 === 0 ? 'No message is lost.' : `${pct(x.loss_per_1000)} of messages between servers are lost, and ${pct(x.client_loss_per_1000)} of messages to or from a client.`,
     `A message takes ${ticks(x.delay_min, x.delay_span)}.`,
-    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}.`,
+    `${k.servers} server${k.servers === 1 ? '' : 's'}, ${k.clients} client${k.clients === 1 ? '' : 's'}; ${k.derivers.length === 0 ? 'no deriver' : k.derivers.length === 1 ? `a deriver on server ${k.derivers[0]}` : `a deriver on each of servers ${k.derivers.join(' and ')}`}. flow's ring holds ${bytes(w.ring_cap)}; pictures go in parts of up to ${bytes(w.part_cap)}, frames up to ${bytes(w.frame_budget)}, a link's queue up to ${bytes(w.queue_cap)}${w.thread_queue_cap === w.queue_cap ? '' : ` (with a kernel thread a group, up to ${bytes(w.thread_queue_cap)} at each thread)`}.`,
     w.scripted ? FRAMES : 'No scripted frames.',
   ]
 }
@@ -161,12 +162,12 @@ export const text = (r: Read): string => {
     for (const p of s.spread) out.push(`    ${p.field.padEnd(8)} ${String(p.low).padStart(7)} ${String(p.mid).padStart(7)} ${String(p.high).padStart(7)} (seed ${p.at})`)
     for (const l of [...s.conf.oks, ...s.conf.runReds]) out.push(`  the run said: ${l}`)
     out.push(`  red seeds: ${s.red === 0 ? 'none' : s.red}`)
-    for (const [seed, x] of reds(s)) out.push(`    ${x.line}`, `      keep: ${command(KEEP, c, seed)}`, `      view: ${command(VIEW, c, seed)}`)
+    for (const [seed, x] of reds(s)) out.push(`    ${x.line}`, `      keep: ${command(KEEP, c, seed)}`, `      replay: ${command(REPLAY, c, seed)}`)
     out.push('')
   }
   out.push('The seed line: <config> <seed> <events> <hash> heal <n> crashes <n> cuts <n> lost <n> gains <n>.')
   for (const [k, v] of Object.entries(WORDS)) out.push(`  ${k}: ${v}`)
-  out.push(`Any seed's trace, from the repo's root: ${command(KEEP, '<c>', '<s>')}, then ${command(VIEW, '<c>', '<s>')}`)
+  out.push(`Any seed's trace, from the repo's root: ${command(KEEP, '<c>', '<s>')}, then ${command(REPLAY, '<c>', '<s>')}`)
   return out.join('\n') + '\n'
 }
 
@@ -183,13 +184,13 @@ const show=()=>{o.replaceChildren();const k=c.value,n=s.value.trim(),f=D.configs
 const l=f.lines[String(Number(n))];add(o,'p',l===undefined?'No line was read for seed '+n+' of '+k+'.':(l.startsWith('FAIL')?'Red: ':'Green: ')+'seed '+Number(n)+' of '+k+'.')
 if(l!==undefined){add(add(o,'pre'),'code',l);if(!l.startsWith('FAIL')){const u=add(o,'ul'),w=l.split(' ');D.fields.forEach((x,i)=>add(u,'li',x[0]+' '+w[i<2?2+i:2*i+1]+': '+x[1]))}}
 add(o,'p','Its chaos:');const u=add(o,'ul');f.chaos.forEach((x)=>add(u,'li',x))
-add(o,'p','To keep its trace, then follow a write through it (from the repo\\'s root):');add(add(o,'pre'),'code',cmd(D.keep,k,Number(n))+'\\n'+cmd(D.view,k,Number(n)))}
+add(o,'p','To keep its trace, then replay every input of its servers (from the repo\\'s root):');add(add(o,'pre'),'code',cmd(D.keep,k,Number(n))+'\\n'+cmd(D.replay,k,Number(n)))}
 c.addEventListener('change',show);s.addEventListener('input',show);show()`
 
 /** The page (pick 9): one file, its style, script and data inside, every text escaped. */
 export const page = (r: Read): string => {
   const sums = r.confs.map(sum), h: string[] = []
-  const data = { keep: KEEP, view: VIEW, fields: [['events', WORDS.events], ['hash', WORDS.hash], ...FIELDS.slice(1).map((f) => [f, WORDS[f]])],
+  const data = { keep: KEEP, replay: REPLAY, fields: [['events', WORDS.events], ['hash', WORDS.hash], ...FIELDS.slice(1).map((f) => [f, WORDS[f]])],
     configs: Object.fromEntries(sums.map((s) => [s.conf.name, { chaos: chaos(s.conf.name), lines: Object.fromEntries([...s.conf.seeds].sort((a, b) => a[0] - b[0]).map(([n, x]) => [n, x.line])) }])) }
   h.push('<!DOCTYPE html>', '<html lang="en"><head><meta charset="utf-8"><title>The test world\'s runs</title>', `<style>${STYLE}</style></head><body>`, '<h1>The test world\'s runs</h1>',
     '<p>A seed is one run of the test world: servers and clients under chaos drawn from the seed, then a heal, then every check. It is green when every check held, and red when one failed. A seed always runs the same way, so any one can be run again and looked at.</p>',
@@ -204,7 +205,7 @@ export const page = (r: Read): string => {
       ...s.spread.map((p) => `<tr><td>${esc(p.field)}</td><td class="n">${p.low}</td><td class="n">${p.mid}</td><td class="n">${p.high}</td><td class="n">${p.at}</td></tr>`), '</table>')
     for (const l of [...s.conf.oks, ...s.conf.runReds]) h.push(`<p>The run said: <code>${esc(l)}</code></p>`)
     h.push(`<p>Red seeds: ${s.red === 0 ? 'none.' : s.red}</p>`)
-    for (const [seed, x] of reds(s)) h.push(`<pre class="red">${esc(x.line)}</pre><pre>${esc(command(KEEP, c, seed))}\n${esc(command(VIEW, c, seed))}</pre>`)
+    for (const [seed, x] of reds(s)) h.push(`<pre class="red">${esc(x.line)}</pre><pre>${esc(command(KEEP, c, seed))}\n${esc(command(REPLAY, c, seed))}</pre>`)
   }
   h.push('<h2>The seed line</h2>', '<p><code>&lt;config&gt; &lt;seed&gt; &lt;events&gt; &lt;hash&gt; heal &lt;n&gt; crashes &lt;n&gt; cuts &lt;n&gt; lost &lt;n&gt; gains &lt;n&gt;</code></p><ul>',
     ...Object.entries(WORDS).map(([k, v]) => `<li><code>${esc(k)}</code>: ${esc(v)}</li>`), '</ul>',

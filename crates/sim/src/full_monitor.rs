@@ -72,7 +72,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use kernel::{resource_id, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
-use wire::answer::answer;
+use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{hello, ping};
@@ -98,20 +98,19 @@ struct Open {
     /// Forwarded on a member link: the deadline counts from this Node
     /// time, or from the life's first tick when none yet.
     forwarded: Option<Option<u64>>,
+    /// The kernel thread whose Node read it, and its key: an attempt held
+    /// for a lapse may be forwarded steps after it was read (spec/SHELL.md
+    /// 2.15 item 3).
+    thread: u32,
+    key: HopKey,
 }
 
-/// One server life's view.
+/// What the monitors keep of one kernel thread of a life (spec/SHELL.md
+/// 2.15, as built at HT3, pick 12).
 #[derive(Debug, Default)]
-struct Life {
-    /// The last tick's time Node was given, in milliseconds.
+struct Of {
+    /// The last tick's time its Node was given, in milliseconds.
     now: Option<u64>,
-    /// Open asks, by link and ask number.
-    open: BTreeMap<(u32, u64), Open>,
-    /// The keys of asks that came on a member link.
-    hops: BTreeSet<HopKey>,
-    /// The keys of the copies sent on a member link: a client's copy is
-    /// forwarded once (server/DESIGN.md 2.5, step 6).
-    forwarded: BTreeSet<HopKey>,
     /// Member links up, each its peer's member id.
     members: BTreeMap<u32, [u8; 16]>,
     /// Bytes of `out.frames` handed out on each link the world knows, since
@@ -122,6 +121,31 @@ struct Life {
     due: BTreeMap<u32, (u64, bool)>,
     /// Bytes of `Past` given in a row.
     past_run: u64,
+}
+
+impl Of {
+    /// A link went: what was handed out on it needs no `Sent`.
+    fn link_gone(&mut self, link: u32) {
+        self.members.remove(&link);
+        self.handed.remove(&link);
+        if let Some(d) = self.due.get_mut(&link) {
+            d.1 = true;
+        }
+    }
+}
+
+/// One server life's view.
+#[derive(Debug, Default)]
+struct Life {
+    /// Its kernel threads', by number.
+    threads: BTreeMap<u32, Of>,
+    /// Open asks, by link and ask number.
+    open: BTreeMap<(u32, u64), Open>,
+    /// The keys of asks that came on a member link.
+    hops: BTreeSet<HopKey>,
+    /// The keys of the copies sent on a member link: a client's copy is
+    /// forwarded once (server/DESIGN.md 2.5, step 6).
+    forwarded: BTreeSet<HopKey>,
     /// The tick of the first wake Node set since the server's last turn.
     woken: Option<u32>,
     /// The tick phase 8 gave the server a turn, until the turn's first take
@@ -153,9 +177,12 @@ pub enum Seen<'a> {
     LinkDown {
         link: u32,
     },
+    /// A frame; with the places of the messages the thread takes, as kind
+    /// 25 lists them, when it takes a part.
     Frame {
         link: u32,
         bytes: &'a [u8],
+        list: Option<&'a [u8]>,
     },
     /// A tick, in milliseconds of the steady clock.
     Tick {
@@ -184,6 +211,11 @@ pub type LogEntry<'a> = dyn Fn(([u8; 16], u16), u64) -> Option<(u64, &'a [u8])> 
 /// A row as `one-leader` keys it: its group, index and term.
 type RowKey = (([u8; 16], u16), u64, u64);
 
+/// Under `Inside`, the last index a group's copy on a server really applied
+/// (`after-lapse`): a `#sessions` thread under `group` keeps an entry that
+/// lapses sessions unapplied until every other thread holds them.
+pub type Applied<'a> = dyn Fn(([u8; 16], u16)) -> u64 + 'a;
+
 /// What the world tells the monitors about a step's links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -206,8 +238,14 @@ pub struct Monitor {
     past_cap: u64,
     /// The id of the resource opened as `#sessions`.
     sessions: [u8; 16],
+    /// Whether the servers have several kernel threads, so an attempt held
+    /// for a lapse may go out steps after it was read.
+    split: bool,
     /// Counts for the seed line and the tests.
     pub counts: Counts,
+    /// How many answers a client link or a kind 9 item carried with each
+    /// refusal code (spec/SHELL.md 2.15, as built at HT3, pick 13).
+    pub refused: BTreeMap<u8, u64>,
 }
 
 /// What the monitors saw, for the tests' coverage.
@@ -240,28 +278,33 @@ pub struct Counts {
 
 /// What a server must do with a frame on a link: close it, or keep it with
 /// these asks, each its flags and its legal body; none when the frame holds
-/// a verb slice 1 does not name, whose fate the monitor leaves alone.
-fn expect(bytes: &[u8], role: Role, keys: &mut Keys) -> Option<Expected> {
+/// a verb slice 1 does not name, whose fate the monitor leaves alone. A
+/// thread that takes a part takes the asks at the places `list` names.
+fn expect(bytes: &[u8], role: Role, list: Option<&[u8]>, keys: &mut Keys) -> Option<Expected> {
     let Ok(f) = frame::read(bytes, frame::CAP) else { return Some((true, Vec::new(), false)) };
     if f.head.version != frame::VERSION {
         return Some((true, Vec::new(), false));
     }
     let mut asks = Vec::new();
     let mut again = false;
-    for m in f.messages() {
+    let taken: Option<BTreeSet<u64>> = list.map(|l| wire::tape::rising(l).collect());
+    for (place, m) in (0u64..).zip(f.messages()) {
+        let mine = taken.as_ref().is_none_or(|t| t.contains(&place));
         let ok = match m.verb {
             HELLO | SNAP | DELTA => false,
             ANSWER => role == Role::Member && answer(m.flags, m.body, keys).is_ok(),
             ASK => match wire::ask::ask(m.flags, m.body, keys) {
                 Ok(_) => {
-                    asks.push((m.flags, m.body.to_vec()));
+                    if mine {
+                        asks.push((m.flags, m.body.to_vec()));
+                    }
                     true
                 }
                 Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
                     let mut legal = Vec::new();
                     let ok = wire::again::ask(m.flags, m.body, &mut legal).is_ok()
                         && wire::ask::ask(m.flags, &legal, keys).is_ok();
-                    if ok {
+                    if ok && mine {
                         asks.push((m.flags, legal));
                         again = true;
                     }
@@ -297,8 +340,10 @@ fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
 }
 
 impl Monitor {
-    /// A new seed, whose Nodes have `past_cap` as their dial.
-    pub fn reset(&mut self, past_cap: u64) {
+    /// A new seed, whose Nodes have `past_cap` as their dial; `split` when
+    /// its servers have several kernel threads.
+    pub fn reset(&mut self, past_cap: u64, split: bool) {
+        self.split = split;
         self.lives.clear();
         self.raft.clear();
         self.led.clear();
@@ -306,17 +351,26 @@ impl Monitor {
         self.past_cap = past_cap;
         self.sessions = resource_id(PROJECT, "#sessions");
         self.counts = Counts::default();
+        self.refused.clear();
     }
 
-    /// The world counts the bytes handed out on each link of a server, for
-    /// the `Sent`s it gives before the next `Tick`: each must give what was
-    /// handed out on its link until now.
-    pub fn sents(&mut self, server: u32) {
-        let life = self.lives.entry(server).or_default();
-        for (link, n) in core::mem::take(&mut life.handed) {
+    /// The world counts the bytes a server's kernel thread handed out on
+    /// each link, for the `Sent`s it gives before the thread's next `Tick`:
+    /// each must give what was handed out on its link until now.
+    pub fn sents(&mut self, server: u32, thread: u32) {
+        let of = self.lives.entry(server).or_default().threads.entry(thread).or_default();
+        for (link, n) in core::mem::take(&mut of.handed) {
             if n > 0 {
-                life.due.entry(link).or_insert((0, false)).0 += n;
+                of.due.entry(link).or_insert((0, false)).0 += n;
             }
+        }
+    }
+
+    /// An answer that carried a refusal, `code`; one that says `done` is
+    /// none.
+    fn refusal(&mut self, code: u8) {
+        if code != DONE {
+            *self.refused.entry(code).or_insert(0) += 1;
         }
     }
 
@@ -354,7 +408,8 @@ impl Monitor {
     /// copy applied since the last step, read from `entry` (the server's
     /// log as written: an index's term and batch), and each copy that
     /// leads, in its term. `after-lapse`: what the step did in Node's
-    /// order, `done` (each apply, gain and seal; [`Lapses::done`]).
+    /// order, `done` (each apply, gain and seal; [`Lapses::done`]), an
+    /// entry applied once `real` says its copy did.
     ///
     /// # Panics
     /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
@@ -367,6 +422,7 @@ impl Monitor {
         entry: &LogEntry<'a>,
         rows: &[kernel::Row],
         done: &[kernel::Done],
+        real: &Applied<'_>,
     ) -> Vec<(([u8; 16], u16), u64, u64)> {
         self.one_leader(server, copies, rows);
         let mut applied = Vec::new();
@@ -394,7 +450,7 @@ impl Monitor {
                 self.raft.entry(key).or_default().leads(g, v.term, u64::from(server) + 1);
             }
         }
-        life.lapses.done(server, self.sessions, done, entry, &mut self.keys);
+        life.lapses.done(server, self.sessions, done, entry, real, &mut self.keys);
         applied
     }
 
@@ -537,8 +593,9 @@ impl Monitor {
     /// One kind 9 item a server's main thread took: the answer to own ask
     /// `ask` on local link `link`, its number 0, or, since S7a, to the
     /// write numbered `number` that a run of the call `ask` on `link`
-    /// handed in (`node-asks`).
-    pub fn took_answer(&mut self, server: u32, link: u32, ask: u64, number: u64) {
+    /// handed in (`node-asks`). `code` is its outcome's.
+    pub fn took_answer(&mut self, server: u32, (link, ask, number): (u32, u64, u64), code: u8) {
+        self.refusal(code);
         let life = self.lives.entry(server).or_default();
         if number > 0 {
             assert!(
@@ -565,13 +622,13 @@ impl Monitor {
         l.open.keys().copied().chain(l.hands.iter().map(|h| (h.0, h.1))).collect()
     }
 
-    /// Checks one Node step. `role` gives a link's role, none for a link the
+    /// Checks one step of the Node of kernel thread `thread`. `role` gives a link's role, none for a link the
     /// world does not know (a local link, or one already gone).
-    /// `waiting` says whether other inputs waited in the server's queue
+    /// `waiting` says whether other inputs waited in the thread's queue
     /// when this one went.
     pub fn step(
         &mut self,
-        server: u32,
+        (server, thread): (u32, u32),
         input: &Seen<'_>,
         waiting: bool,
         out: &NodeOut,
@@ -579,21 +636,23 @@ impl Monitor {
         role: &dyn Fn(u32) -> Option<Role>,
     ) {
         let life = self.lives.entry(server).or_default();
+        let of = life.threads.entry(thread).or_default();
+        let mut codes: Vec<u8> = Vec::new();
         match input {
             Seen::Log { past: Some(n) } => {
                 assert!(
-                    !waiting || life.past_run < self.past_cap,
+                    !waiting || of.past_run < self.past_cap,
                     "monitor: world: server {server}: a log read went before inputs waiting after {} bytes of `Past` in a row, past {}",
-                    life.past_run,
+                    of.past_run,
                     self.past_cap
                 );
-                life.past_run += n;
+                of.past_run += n;
             }
             Seen::Log { past: None } => {}
-            _ => life.past_run = 0,
+            _ => of.past_run = 0,
         }
         let closed: BTreeSet<u32> = out.closed.iter().map(|c| c.0).collect();
-        let mut read_now: Vec<(u32, u64, HopKey)> = Vec::new();
+        let mut read_now: BTreeSet<(u32, u64)> = BTreeSet::new();
         // The keys of writes this step read from a client link or a hand-in:
         // such a key may go out on a member link though it came on one before.
         let mut fresh: BTreeSet<HopKey> = BTreeSet::new();
@@ -608,29 +667,29 @@ impl Monitor {
                     );
                 }
                 Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) => {
-                    life.members.insert(*link, hl.member);
+                    of.members.insert(*link, hl.member);
                 }
                 _ => {}
             },
             Seen::LinkDown { link } => {
-                life.open.retain(|(l, _), _| l != link);
-                life.members.remove(link);
-                life.handed.remove(link);
-                if let Some(d) = life.due.get_mut(link) {
-                    d.1 = true;
-                }
+                life.open.retain(|(l, _), o| l != link || o.thread != thread);
+                of.link_gone(*link);
             }
             Seen::Sent { link, count } => {
-                let want = life.due.remove(link).map_or(0, |d| d.0);
+                let want = of.due.remove(link).map_or(0, |d| d.0);
                 assert!(
                     *count == want,
                     "monitor: world: server {server} link {link}: `Sent` gives {count} bytes, {want} were handed out since the last"
                 );
                 self.counts.sents += 1;
             }
-            Seen::Frame { link, bytes } => {
+            Seen::Frame { link, bytes, list } => {
                 if let Some(r) = role(*link) {
-                    if let Some((close, want, again)) = expect(bytes, r, &mut self.keys) {
+                    if let Some((close, want, again)) = expect(bytes, r, *list, &mut self.keys) {
+                        assert!(
+                            !close || list.is_none(),
+                            "monitor: frames: server {server} link {link}: a part of a frame it must refuse was handed on"
+                        );
                         if close {
                             self.counts.refused_frames += 1;
                             assert!(
@@ -667,11 +726,11 @@ impl Monitor {
                             // S7a), and a root call too, until its end's
                             // answer leaves (since S7b).
                             Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) => {
-                                read_now.push((l, a.ask, key_of(&a)));
+                                read_now.insert((l, a.ask));
                                 if a.kind == AskKind::Write {
                                     fresh.insert(key_of(&a));
                                 }
-                                let o = Open { time_left: a.time_left, forwarded: None };
+                                let o = Open { time_left: a.time_left, forwarded: None, thread, key: key_of(&a) };
                                 assert!(
                                     life.open.insert((l, a.ask), o).is_none(),
                                     "monitor: node-asks: server {server} link {l} read ask {} twice",
@@ -685,13 +744,13 @@ impl Monitor {
                 }
             }
             Seen::Tick { ms } => {
-                if let Some((link, (n, _))) = life.due.iter().find(|(_, d)| !d.1) {
+                if let Some((link, (n, _))) = of.due.iter().find(|(_, d)| !d.1) {
                     panic!("monitor: world: server {server} link {link}: {n} bytes handed out had no `Sent` before the tick");
                 }
-                life.due.clear();
+                of.due.clear();
                 let now = *ms;
-                life.now = Some(now);
-                for o in life.open.values_mut() {
+                of.now = Some(now);
+                for o in life.open.values_mut().filter(|o| o.thread == thread) {
                     if o.forwarded == Some(None) {
                         o.forwarded = Some(Some(now));
                     }
@@ -729,7 +788,7 @@ impl Monitor {
                     // An own call, a handler's nested call, is open until
                     // its kind 9 as an own write is (since S7b).
                     if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
-                        let o = Open { time_left: a.time_left, forwarded: None };
+                        let o = Open { time_left: a.time_left, forwarded: None, thread, key: key_of(&a) };
                         assert!(
                             life.open.insert((LOCAL | link, a.ask), o).is_none(),
                             "monitor: node-asks: server {server} local link {link} read own ask {} twice",
@@ -745,7 +804,7 @@ impl Monitor {
         // What the step sent.
         for (link, f) in &out.frames {
             if role(*link).is_some() {
-                *life.handed.entry(*link).or_insert(0) += crate::num::len64(f);
+                *of.handed.entry(*link).or_insert(0) += crate::num::len64(f);
             }
             let read = frame::read(f, frame::CAP).unwrap_or_else(|r| {
                 panic!("monitor: frames: server {server} sent link {link} a frame that does not read: {r:?}")
@@ -767,6 +826,7 @@ impl Monitor {
                             "monitor: frames: server {server} sent `moved` with no `where`"
                         );
                         if r == Some(Role::Client) {
+                            codes.push(a.code);
                             assert!(
                                 life.open.remove(&(*link, a.ask)).is_some(),
                                 "monitor: node-asks: server {server} answered ask {} on link {link}, which is not open",
@@ -781,8 +841,13 @@ impl Monitor {
                         });
                         if r == Some(Role::Member) && matches!(a.kind, AskKind::Write | AskKind::Call) {
                             let k = key_of(&a);
+                            // The ask it copies: read in this step, or, on
+                            // a thread of several, held for a lapse since a
+                            // step before.
+                            let mine = |o: &Open| o.thread == thread && o.key == k;
+                            let held = self.split && life.open.values().any(mine);
                             assert!(
-                                !life.hops.contains(&k) || fresh.contains(&k),
+                                !life.hops.contains(&k) || fresh.contains(&k) || held,
                                 "monitor: frames: server {server} sent on member link {link} an ask that came on one (one member hop): {k:?}, kind {:?}, after {input:?}",
                                 a.kind
                             );
@@ -790,13 +855,10 @@ impl Monitor {
                                 life.forwarded.insert(k),
                                 "monitor: frames: server {server} sent on member link {link} a copy it forwarded before (forwarded once): {k:?}, after {input:?}"
                             );
-                            for (l, n, rk) in &read_now {
-                                if *rk == k {
-                                    if let Some(o) = life.open.get_mut(&(*l, *n)) {
-                                        o.forwarded = Some(life.now);
-                                        self.counts.forwards += 1;
-                                    }
-                                }
+                            let now = |at: &(u32, u64)| read_now.contains(at) || (self.split && at.0 & LOCAL == 0);
+                            for (_, o) in life.open.iter_mut().filter(|(at, o)| now(at) && mine(o)) {
+                                o.forwarded = Some(of.now);
+                                self.counts.forwards += 1;
                             }
                         }
                     }
@@ -859,16 +921,12 @@ impl Monitor {
             }
         }
         for (link, _) in &out.closed {
-            life.open.retain(|(l, _), _| l != link);
-            life.members.remove(link);
-            life.handed.remove(link);
-            if let Some(d) = life.due.get_mut(link) {
-                d.1 = true;
-            }
+            life.open.retain(|(l, _), o| l != link || o.thread != thread);
+            of.link_gone(*link);
         }
         if let Seen::Tick { .. } = input {
-            let now = life.now.unwrap_or(0);
-            for ((l, n), o) in &life.open {
+            let now = of.now.unwrap_or(0);
+            for ((l, n), o) in life.open.iter().filter(|(_, o)| o.thread == thread) {
                 if let Some(Some(base)) = o.forwarded {
                     assert!(
                         base + o.time_left > now,
@@ -879,10 +937,13 @@ impl Monitor {
             }
         }
         let mut peers = BTreeSet::new();
-        for id in life.members.values() {
+        for id in of.members.values() {
             assert!(peers.insert(*id), "monitor: frames: server {server} holds two member links up to one peer");
         }
         assert!(node.faults().is_empty(), "monitor: flow: server {server}: {}", fault_text(node));
+        for code in codes {
+            self.refusal(code);
+        }
     }
 }
 
@@ -901,7 +962,7 @@ mod tests {
     fn step(m: &mut Monitor, server: u32, input: &Seen<'_>, frames: Vec<(u32, Vec<u8>)>) {
         let w = FullWorld::new(FullConfig::SOLO);
         let out = NodeOut { frames, ..NodeOut::default() };
-        m.step(server, input, false, &out, w.node(0).expect("a server up"), &|_| Some(Role::Client));
+        m.step((server, 0), input, false, &out, w.node(0, 0).expect("a server up"), &|_| Some(Role::Client));
     }
 
     /// A step of `server` whose copy of group `g` of resource 7 is seen,
@@ -910,7 +971,7 @@ mod tests {
     fn seen(m: &mut Monitor, server: u32, g: u16, (applied, term, leads): (u64, u64, bool), data: &[u8]) {
         let v = kernel::CopyView { term, leader: None, leads, commit: applied, applied, told: (term, None) };
         let entry = |_: ([u8; 16], u16), _: u64| Some((1, data));
-        let _ = m.inside(server, &[(([7; 16], g), v)], &entry, &[], &[]);
+        let _ = m.inside(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
     }
 
     /// `raft`: copies of a group that apply other entries at one index fail
@@ -1062,7 +1123,7 @@ mod tests {
     )]
     fn node_asks_fails_a_forwarded_ask_open_at_its_deadline() {
         let mut m = Monitor::default();
-        let o = Open { time_left: 40, forwarded: Some(Some(100)) };
+        let o = Open { time_left: 40, forwarded: Some(Some(100)), thread: 0, key: (0, 0, 0, 0) };
         m.lives.entry(0).or_default().open.insert((5, 7), o);
         step(&mut m, 0, &Seen::Tick { ms: 139 }, Vec::new());
         step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
@@ -1111,9 +1172,9 @@ mod tests {
         let w = FullWorld::new(FullConfig::SOLO);
         let mut m = Monitor::default();
         let out = NodeOut { frames: vec![(5, f)], ..NodeOut::default() };
-        let node = w.node(0).expect("a server up");
-        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
-        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
+        let node = w.node(0, 0).expect("a server up");
+        m.step((0, 0), &Seen::Other, false, &out, node, &|_| Some(Role::Member));
+        m.step((0, 0), &Seen::Other, false, &out, node, &|_| Some(Role::Member));
     }
 
     /// `node-asks`: an `ANSWER` on a client link to an ask Node never read
@@ -1183,7 +1244,7 @@ mod tests {
         assert_eq!(m.open_asks(0), [(LOCAL, 3), (LOCAL, 4)]);
         // Its deadline's tick does not end it: its answer waits for a take.
         step(&mut m, 0, &Seen::Tick { ms: 1000 }, Vec::new());
-        m.took_answer(0, 0, 4, 0);
+        m.took_answer(0, (0, 4, 0), DONE);
         assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
         assert_eq!((m.counts.own_asks, m.counts.own_answers), (2, 1));
     }
@@ -1195,8 +1256,8 @@ mod tests {
         let mut m = Monitor::default();
         let hand = own(3);
         step(&mut m, 0, &Seen::HandIn { bytes: &hand }, Vec::new());
-        m.took_answer(0, 0, 3, 0);
-        m.took_answer(0, 0, 3, 0);
+        m.took_answer(0, (0, 3, 0), DONE);
+        m.took_answer(0, (0, 3, 0), DONE);
     }
 
     /// A run's hand-in's entry in call 1 (since S7a): local link 0, verb 0,
@@ -1228,8 +1289,8 @@ mod tests {
         let call1 = [own(3), hand(5, &[1, 2])].concat();
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
         assert_eq!(m.open_asks(0), [(LOCAL, 3), (9, 5), (9, 5)]);
-        m.took_answer(0, 9, 5, 2);
-        m.took_answer(0, 0, 3, 0);
+        m.took_answer(0, (9, 5, 2), DONE);
+        m.took_answer(0, (0, 3, 0), DONE);
         assert_eq!(m.open_asks(0), [(9, 5)]);
         assert_eq!((m.counts.hand_writes, m.counts.hand_answers, m.counts.own_asks), (2, 1, 1));
     }
@@ -1244,8 +1305,8 @@ mod tests {
         let mut m = Monitor::default();
         let call1 = hand(5, &[1]);
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
-        m.took_answer(0, 9, 5, 1);
-        m.took_answer(0, 9, 5, 1);
+        m.took_answer(0, (9, 5, 1), DONE);
+        m.took_answer(0, (9, 5, 1), DONE);
     }
 
     /// An own root call's entry in a hand-in (since S7b): local link 0,
@@ -1288,7 +1349,7 @@ mod tests {
         let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &end].concat()].concat();
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
         assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
-        m.took_answer(0, 0, 3, 0);
+        m.took_answer(0, (0, 3, 0), DONE);
         assert_eq!(m.open_asks(0), []);
         assert_eq!((m.counts.own_asks, m.counts.own_answers, m.counts.hand_writes), (1, 1, 0));
     }
@@ -1304,7 +1365,7 @@ mod tests {
         let mut m = Monitor::default();
         m.lives.entry(0).or_default().hops.insert((1 << 40, 1, 0, 1));
         let out = NodeOut { frames: vec![(5, forward())], ..NodeOut::default() };
-        m.step(0, &Seen::Other, false, &out, w.node(0).expect("a server up"), &|_| Some(Role::Member));
+        m.step((0, 0), &Seen::Other, false, &out, w.node(0, 0).expect("a server up"), &|_| Some(Role::Member));
     }
 
     /// `frames`: the same key read in the step from a hand-in may go out on a
@@ -1317,7 +1378,7 @@ mod tests {
         m.lives.entry(0).or_default().hops.insert((1 << 40, 1, 0, 1));
         let hand = own(3);
         let out = NodeOut { frames: vec![(5, forward())], ..NodeOut::default() };
-        m.step(0, &Seen::HandIn { bytes: &hand }, false, &out, w.node(0).expect("a server up"), &|_| {
+        m.step((0, 0), &Seen::HandIn { bytes: &hand }, false, &out, w.node(0, 0).expect("a server up"), &|_| {
             Some(Role::Member)
         });
         assert_eq!(m.lives[&0].forwarded.len(), 1);

@@ -143,12 +143,15 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
   if (faults.length > 1) return out(`more than one server's replay is not the same: ${line}`)
   const f = faults[0] as { s: number, text: string }
   const tapes = (trace[f.s] as ServerTrace).tapes
-  const last = tapes[tapes.length - 1] as Uint8Array
-  const ev = events(last)
+  // The kernel thread whose step faulted: its tape alone ends in an event with no digest after it.
+  const ends = (tapes[tapes.length - 1] as Uint8Array[]).map((tape) => events(tape))
+  const cut = ends.flatMap((e, t) => (e[e.length - 1]?.kind === DIGEST ? [] : [t]))
+  const thread = cut[0] ?? 0
+  const ev = ends[thread] ?? []
   const kind = ev[ev.length - 1]?.kind ?? 0
-  if (kind !== BOOT) return out(`server ${f.s}'s last tape does not end in a boot piece with no digest after it`)
+  if (cut.length !== 1 || kind !== BOOT) return out(`server ${f.s}'s last life has not one tape that ends in a boot piece with no digest after it`)
   const inputs = ev.filter((e) => e.kind !== DIGEST).length
-  const want = faultText({ life: tapes.length, input: inputs, event: ev.length - 1, kind }, text)
+  const want = faultText({ life: tapes.length, thread, input: inputs, event: ev.length - 1, kind }, text)
   if (f.text !== want) return out(`server ${f.s}'s replay is not the fault at its last input: ${f.text} / want ${want}`)
   return out(null)
 }
@@ -189,11 +192,11 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
       const run = trace?.run
       if (trace === null || run === undefined) throw new Error('a green seed left no trace')
       for (const [s, t] of trace.entries()) {
-        for (const [l, tape] of t.tapes.entries()) {
+        for (const [l, life, k, tape] of t.tapes.flatMap((life, l) => life.map((tape, k) => [l, life, k, tape] as const))) {
           const n = events(tape).filter((e) => e.kind !== DIGEST).length
           if (tapes === 100 || n < 2) continue
           tapes++
-          const one: ServerTrace = { tapes: [swapped(tape, place(tapes, n))], journal: t.journal }
+          const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], journal: t.journal }
           const cell = sim.replayCell()
           try {
             const said = sim.replay(run, s, l + 1, 1, layout(one))

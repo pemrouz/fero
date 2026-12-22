@@ -12,7 +12,7 @@ import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { FAULT, SEEDS, faultSeed, replayTrace, swapped, traceFolders } from '../replay.ts'
 import { type SeedTrace, type ServerTrace, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
-import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 
@@ -24,31 +24,38 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 }
 
 test('a green seed\'s tapes replay the same in the runner, and again from its folder', async (t) => {
-  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
+  for (const threads of THREADS) await green(t, threads)
+})
+
+/** `base` seed 2 under a setting, as the test above holds it. */
+const green = async (t: { after: (f: () => void) => void }, threads: Threads): Promise<void> => {
+  const r = new Runner(module, readArgs(['--clients', 'rust', '--threads', threads], {}))
   try {
     const before = r.tapes.counts.replays
     const line = await r.seed('base', 2)
     const trace = r.tapes.trace as SeedTrace
-    const lives = trace.reduce((n, s) => n + s.tapes.length, 0)
-    assert.equal(r.tapes.counts.replays - before, lives, 'every tape of the seed replayed')
+    const tapes = trace.reduce((n, s) => n + s.tapes.flat().length, 0)
+    assert.equal(r.tapes.counts.replays - before, tapes, 'every tape of the seed replayed')
     assert.ok(r.tapes.counts.replayInputs > 0)
-    assert.deepEqual(trace.run, { config: 'base', seed: 2n, every: 1, ringCap: null, ruleOff: null, rot: null })
+    assert.deepEqual(trace.run, { config: 'base', seed: 2n, every: 1, ringCap: null, ruleOff: null, rot: null, threads })
     const at = writeTrace(scratch(t), 'base', 2, line, trace)
-    assert.equal(readFileSync(path.join(at, 'run.txt'), 'utf8'), 'config base seed 2 every 1 ring-cap none rule-off none rot none\n')
+    assert.equal(readFileSync(path.join(at, 'run.txt'), 'utf8'), `config base seed 2 every 1 ring-cap none rule-off none rot none threads ${threads}\n`)
     const back = readTrace(at).trace
     const replayed = replayTrace(module, back)
     assert.match(replayed, /^server 0 same \(\d+ inputs, \d+ lives\); server 1 same \(\d+ inputs, \d+ lives\); server 2 same \(\d+ inputs, \d+ lives\)$/)
     // A digest's byte changed: the replay names that input's effects.
-    const tape = back[1]?.tapes[0] as Uint8Array
+    const life = back[1]?.tapes[0] as Uint8Array[]
+    const n = life.length - 1
+    const tape = life[n] as Uint8Array
     const ev = events(tape)
     const digest = ev.findIndex((e) => e.kind === 17)
     const d = ev[digest] as { bytes: Uint8Array }
     d.bytes[d.bytes.length - 1] = (d.bytes[d.bytes.length - 1] as number) ^ 1
-    assert.match(replayTrace(module, back), new RegExp(`; server 1 life 1: differs at input 1 \\(event 0, kind ${ev[0]?.kind}\\): its effects; `))
+    assert.match(replayTrace(module, back), new RegExp(`; server 1 life 1${n === 0 ? '' : ` thread ${n}`}: differs at input 1 \\(event 0, kind ${ev[0]?.kind}\\): its effects; `))
   } finally {
     r.close()
   }
-})
+}
 
 test('a trace with readers replays with the ring cap its run.txt names', async () => {
   const r = new Runner(module, readArgs(['--readers'], {}))
@@ -98,15 +105,18 @@ test('the fault seed under Inside: server 1 faults at a boot piece with the run\
   const c = await faultSeed(module, null, { config: 'disk', seed: 2, server: 1 })
   assert.equal(c.red, null, c.red ?? '')
   assert.match(c.text, /^batch-checksum\.1: /)
-  assert.match(c.line, /server 1 fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: /)
+  assert.match(c.line, /server 1 fault at life \d+(?: thread \d+)? input \d+ \(event \d+, kind 6\): batch-checksum\.1: /)
 })
 
 test('run.txt: written and read back; a line of another form is refused; a trace without one is not replayed', (t) => {
-  const run = { config: 'methods' as const, seed: 7n, every: null, ringCap: 1, ruleOff: 'input-recorder.1', rot: 2 }
-  assert.equal(runText(run), 'config methods seed 7 every off ring-cap 1 rule-off input-recorder.1 rot 2')
+  const run = { config: 'methods' as const, seed: 7n, every: null, ringCap: 1, ruleOff: 'input-recorder.1', rot: 2, threads: 'group' as const }
+  assert.equal(runText(run), 'config methods seed 7 every off ring-cap 1 rule-off input-recorder.1 rot 2 threads group')
   assert.deepEqual(readRun(runText(run)), run)
   assert.throws(() => readRun('config nowhere seed 1 every 1 ring-cap none rule-off none rot none'), /run\.txt does not read/)
   assert.throws(() => readRun('config base seed 1'), /run\.txt does not read/)
+  // One kept before a server's groups had threads of their own ran on one Node.
+  assert.equal(readRun('config base seed 1 every 1 ring-cap none rule-off none rot none').threads, 'one')
+  assert.throws(() => readRun('config base seed 1 every 1 ring-cap none rule-off none rot none threads two'), /run\.txt does not read/)
   const at = path.join(scratch(t), 'base-1')
   writeTrace(path.dirname(at), 'base', 1, 'line', [])
   assert.equal(existsSync(path.join(at, 'run.txt')), false)
@@ -116,7 +126,7 @@ test('run.txt: written and read back; a line of another form is refused; a trace
 
 test('RP9\'s swap: two neighbouring inputs change places, the digests stay where they were', () => {
   const kept = readTrace(path.join(SEEDS, 'fault', `${FAULT.config}-${FAULT.seed}`)).trace
-  const tape = kept[0]?.tapes[0] as Uint8Array
+  const tape = kept[0]?.tapes[0]?.[0] as Uint8Array
   const before = events(tape), after = events(swapped(tape, 2))
   assert.equal(after.length, before.length)
   const kinds = (ev: ReturnType<typeof events>): number[] => ev.map((e) => e.kind)
@@ -136,7 +146,7 @@ test('a replay that traps names the fault, and its instance is made fresh, so th
   const faulted = replayServer(sim, run, FAULT.server, kept[FAULT.server] as ServerTrace)
   assert.equal(faulted.same, false)
   // Under `Inside` (since H4c's switch) the bad batch comes in a later life's boot piece, kind 6.
-  assert.match(faulted.text, /^fault at life \d+ input \d+ \(event \d+, kind 6\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
+  assert.match(faulted.text, /^fault at life \d+(?: thread \d+)? input \d+ \(event \d+, kind 6\): batch-checksum\.1: entry \d+ does not read as a batch: BadCrc$/)
   assert.equal(sim.panicText(), '', 'a fresh instance')
   assert.equal(replayServer(sim, run, 0, kept[0] as ServerTrace).same, true)
 })
@@ -152,16 +162,18 @@ test('with --every 16 a seed replays green, a server that restarted too: a tape 
       const trace = r.tapes.trace as SeedTrace
       assert.equal(trace.run?.every, 16)
       for (const s of trace) {
-        lives += s.tapes.length
+        lives += s.tapes.flat().length
         if (s.tapes.length >= 2) restarted++
         // A tape with a digest at each 16th input holds far fewer digests than inputs.
-        const ev = events(s.tapes[0] as Uint8Array)
-        const digests = ev.filter((e) => e.kind === 17).length
-        assert.equal(digests, Math.floor((ev.length - digests) / 16), `seed ${seed}: a digest each 16 inputs`)
+        for (const tape of s.tapes[0] as Uint8Array[]) {
+          const ev = events(tape)
+          const digests = ev.filter((e) => e.kind === 17).length
+          assert.equal(digests, Math.floor((ev.length - digests) / 16), `seed ${seed}: a digest each 16 inputs`)
+        }
       }
     }
     assert.ok(restarted >= 1, 'one of the seeds restarts a server')
-    assert.equal(r.tapes.counts.replays - before, lives, 'every life of every seed replayed, with the replay monitor green')
+    assert.equal(r.tapes.counts.replays - before, lives, 'every tape of every life of every seed replayed, with the replay monitor green')
   } finally {
     r.close()
   }

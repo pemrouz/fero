@@ -436,12 +436,12 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     const run = trace.run
     if (run === undefined) throw new Error('debug: the trace has no run.txt')
     for (const [s, t] of trace.entries()) {
-      for (const [k, tape] of t.tapes.entries()) {
+      for (const [k, life] of t.tapes.entries()) {
         lives++
         const cell = sim.replayCell()
         let r: number | string
         try {
-          r = sim.replay(run, s, k + 1, 1, layout({ tapes: [tape], journal: t.journal }))
+          r = sim.replay(run, s, k + 1, 1, layout({ tapes: [life], journal: t.journal }))
         } catch (e) {
           const text = panicText(sim)
           if (text === '') throw e

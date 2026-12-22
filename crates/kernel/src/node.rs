@@ -482,6 +482,12 @@ impl Resource {
         !self.opened && applied && both
     }
 
+    /// Whether a change a group here applied waits for a gather, so a read
+    /// (call 6) does not give it yet.
+    pub(crate) fn ungathered(&self) -> bool {
+        self.groups.iter().flatten().any(|h| h.made)
+    }
+
     /// Whether this Node holds group `group`.
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
@@ -614,6 +620,9 @@ pub struct Node {
     /// with its resource's number, so a close drops them (on the home
     /// thread); the lapse's two phases (`crate::handoff`).
     pub(crate) halves: BTreeMap<u64, (u64, [Option<bool>; 2])>,
+    /// On group 1's thread: the points whose half was reached and not yet
+    /// handed home, each with its resource's number.
+    pub(crate) reached: Vec<(u64, u64)>,
     pub(crate) lapse: crate::handoff::Lapse,
 }
 
@@ -700,6 +709,7 @@ impl Node {
             },
             handing: Vec::new(),
             halves: BTreeMap::new(),
+            reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
         }
     }
@@ -1234,13 +1244,17 @@ impl Node {
 
     /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
     /// wall clock: while a group is here, or always with
-    /// [`crate::Dials::ping_idle`].
+    /// [`crate::Dials::ping_idle`]. Under `Threads::Group` the front alone,
+    /// every `ping_ms` whatever else it sent, since no thread sees the
+    /// others' frames (spec/SHELL.md 2.15 item 3, "Pings").
     fn pings(&mut self, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
-        if !d.any() && !d.dials().ping_idle {
-            return;
-        }
-        let (ping_ms, most_ms) = (d.dials().ping_ms, d.dials().ping_most_ms);
+        let (ping_ms, most_ms) = match self.thread {
+            Some(crate::hub::FRONT) => (d.dials().ping_ms, d.dials().ping_ms),
+            Some(_) => return,
+            None if !d.any() && !d.dials().ping_idle => return,
+            None => (d.dials().ping_ms, d.dials().ping_most_ms),
+        };
         let mut due = Vec::new();
         for s in self.cluster.iter().filter(|s| s.id != self.member) {
             if let Some(link) = self.links.member(&s.id) {
@@ -1302,9 +1316,7 @@ impl Node {
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.resources.iter().any(|(n, r)| {
-                r.ready()
-                    || r.groups.iter().flatten().any(|h| h.made)
-                    || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
+                r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
 
@@ -1549,7 +1561,11 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         }),
         NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
         NodeIn::Hand(h) => tape.put(&Event::Hand(*h)),
-        NodeIn::Called { call, input, threads } => tape.put(&Event::Called { call: *call, input, threads }),
+        // And the front's record of one, under a thread a group (its parts
+        // are the arm above, on the threads it reached).
+        NodeIn::Called { call, input, threads } => rule!("input-recorder.6", {
+            tape.put(&Event::Called { call: *call, input, threads });
+        }),
         NodeIn::Part { link, list, bytes } => tape.part(*link, list, bytes),
     }
 }

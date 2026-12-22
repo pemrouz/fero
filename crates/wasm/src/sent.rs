@@ -3,9 +3,9 @@
 //! `full.rs`'s buffers.
 //!
 //! - `full_replay_sent(config, seed_lo, seed_hi, server, every, ring_cap,
-//!   life, len) -> len` replays the input buffer's first `len` bytes, in
-//!   `full_trace`'s layout with one tape, life `life`'s, then the server's
-//!   journal, with Node made as `full_replay` makes it. 0 when the life
+//!   threads, life, thread, len) -> len` replays the input buffer's first
+//!   `len` bytes, in `full_trace`'s layout with one life of one tape, the
+//!   one of life `life`'s kernel thread `thread`, then the server's journal, with Node made as `full_replay` makes it. 0 when the life
 //!   replays the same, its sent view in the output buffer
 //!   (`sim::replay::replay_sent`: for each input, each frame Node handed out
 //!   with its link, then each batch it proposed with its group); else the
@@ -33,14 +33,16 @@ pub extern "C" fn full_replay_sent(
     server: u32,
     every: u32,
     ring_cap: u32,
+    threads: u32,
     life: u32,
+    thread: u32,
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
         let (tapes, journal) = split(bytes, 1);
-        let tape = tapes.first().copied().unwrap_or_default();
-        let o = opts(config, whole(seed_lo, seed_hi), server, every, ring_cap, plant);
-        let r = AT.with_borrow_mut(|at| replay_sent(&o, life, tape, journal, at, output));
+        let tape = tapes.iter().flatten().next().copied().unwrap_or_default();
+        let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
+        let r = AT.with_borrow_mut(|at| replay_sent(&o, (life, thread), tape, journal, at, output));
         match r {
             Ok(_) => 0,
             Err(text) => {

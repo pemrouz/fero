@@ -116,16 +116,19 @@ pub struct Disk {
     last: u64,
     /// The last chain number a landed flush covers.
     durable: u64,
-    /// The last durable mark Node was given in this life.
-    posted: u64,
     flush: Option<Flush>,
     /// Whether one more flush was asked while one was under way.
     again: bool,
     /// The flushes started this seed, which name each one's draw.
     count: u64,
-    /// The restores waiting for the mark, in the order asked.
-    waiting: Vec<Restore>,
+    /// The restores waiting for the mark, in the order asked: each its
+    /// thread, the chain number the mark must reach, and what it asks.
+    waiting: Vec<Asked>,
 }
+
+/// A restore a kernel thread asked: the thread, the chain number the
+/// durable mark must reach before it is answered, and what it asks.
+pub type Asked = (u32, u64, Restore);
 
 impl Disk {
     /// The last chain number a landed flush covers.
@@ -148,15 +151,13 @@ impl Disk {
     }
 
     /// A crash: the flush under way and every row past the last landed
-    /// flush are lost, and the next life starts there. Node's marks start
-    /// again at the durable one.
+    /// flush are lost, and the next life starts there.
     pub fn crash(&mut self) {
         self.flush = None;
         self.again = false;
         self.waiting.clear();
         self.written = self.flushed.clone();
         self.last = self.durable;
-        self.posted = self.durable;
     }
 
     /// Rows a step handed out, written.
@@ -209,18 +210,9 @@ impl Disk {
         Some(f.covers)
     }
 
-    /// The durable mark Node is to be given, if it rose since the last one
-    /// it was given: `mark`, and it is given.
-    pub fn post(&mut self, mark: u64) -> Option<u64> {
-        (mark > self.posted).then(|| {
-            self.posted = mark;
-            mark
-        })
-    }
-
-    /// A restore Node asked waits for the mark.
-    pub fn restore(&mut self, r: Restore) {
-        self.waiting.push(r);
+    /// A restore a Node asked waits for the mark to reach `upto`.
+    pub fn restore(&mut self, thread: u32, upto: u64, r: Restore) {
+        self.waiting.push((thread, upto, r));
     }
 
     /// Whether a restore waits for a mark that no flush under way or asked
@@ -229,13 +221,13 @@ impl Disk {
     pub fn owed(&self) -> bool {
         let reach = self.flush.map_or(self.durable, |f| f.covers.max(self.durable));
         let most = if self.again { self.last } else { reach };
-        self.waiting.iter().any(|r| r.last > most)
+        self.waiting.iter().any(|r| r.1 > most)
     }
 
     /// The restores the durable mark now covers, in the order asked.
-    pub fn ready(&mut self) -> Vec<Restore> {
+    pub fn ready(&mut self) -> Vec<Asked> {
         let d = self.durable;
-        let (go, wait): (Vec<Restore>, Vec<Restore>) = self.waiting.drain(..).partition(|r| r.last <= d);
+        let (go, wait): (Vec<Asked>, Vec<Asked>) = self.waiting.drain(..).partition(|r| r.1 <= d);
         self.waiting = wait;
         go
     }
@@ -307,6 +299,26 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
     }
     if let Some(p) = out.last_mut() {
         p.end = true;
+    }
+    out
+}
+
+/// A group's rows in kind 6's pieces, as `io`'s reader cuts them under
+/// `group` (spec/SHELL.md 2.15, as built at HT2, pick 5): [`pieces`], which
+/// tile the chain numbers from `first` to `to`, each from one past the last
+/// one's end and to its last row, the last to `to`. No row: one piece of
+/// none.
+#[must_use]
+pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
+    let mut out = pieces(rows, cap);
+    let mut from = first;
+    for p in &mut out {
+        p.first = from;
+        from = p.last + 1;
+    }
+    match out.last_mut() {
+        Some(p) => p.last = to,
+        None => out.push(Piece { first, last: to, end: true, rows: Vec::new() }),
     }
     out
 }
@@ -443,7 +455,7 @@ mod tests {
         assert_eq!(d.land(10, &j), None, "not yet");
         assert_eq!(d.land(11, &j), Some(1));
         assert!(d.again(), "the one asked meanwhile waits to start");
-        assert_eq!((d.durable(), d.post(1), d.post(1)), (1, Some(1), None));
+        assert_eq!(d.durable(), 1);
         assert_eq!(d.ask(11, 1), Some(2));
         d.wrote(&rows[2..]);
         assert_eq!(d.flushed[&(G.resource, G.group)].entries.len(), 1);
@@ -463,12 +475,13 @@ mod tests {
         let j = journal(&rows);
         let mut d = Disk::default();
         d.wrote(&rows);
-        d.restore(Restore { resource: G.resource, last: 2, group: None });
+        let r = || Restore { resource: G.resource, last: 2, group: None };
+        d.restore(0, 2, r());
         assert!(d.owed() && d.ready().is_empty());
         assert_eq!(d.ask(0, 1), Some(2));
         assert!(!d.owed());
         assert_eq!(d.land(1, &j), Some(2));
-        assert_eq!(d.ready(), [Restore { resource: G.resource, last: 2, group: None }]);
+        assert_eq!(d.ready(), [(0, 2, r())]);
         assert!(!d.busy());
     }
 
