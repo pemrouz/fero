@@ -885,7 +885,7 @@ export class Trace {
             const on = [...took].filter(([, lists]) => lists[n]?.has(place) === true).map(([k]) => k)
             if (on.length === 0) {
               const past = this.#pastEnd(of, link, a, (k) => took.get(k)?.[n] !== undefined)
-              const why = this.real && past.length > 0 ? `; ${where(past[0] as number)}'s tape holds nothing of the link after it: a clean stop can leave the thread's part unread` : ''
+              const why = this.real && past.length > 0 ? `; ${where(past[0] as number)}'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread` : ''
               if (!past.some((k) => of.lost.has(k))) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on no thread's list${why}`)
             }
             if (on.length > 1) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on the lists of threads ${on.join(' and ')}`)

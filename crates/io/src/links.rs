@@ -335,6 +335,10 @@ pub enum Ctl {
         /// Its number.
         number: u64,
     },
+    /// The server stops: the thread accepts, dials and reads nothing more.
+    /// Answered, with nothing, once no link of it holds a part of a frame
+    /// it cut ([`Links::quiet`]).
+    Quiet,
 }
 
 /// A [`Ctl`] with where its answer goes.
@@ -466,6 +470,8 @@ pub struct Links {
     counts: Arc<Counts>,
     /// Under `group`, each thread's queue of what the hub tells it.
     ctls: Vec<Sender<Told>>,
+    /// The links' silence, 10 x `ping_ms`, in nanoseconds.
+    silence_ns: u64,
 }
 
 impl Links {
@@ -496,9 +502,26 @@ impl Links {
     /// spin and then parks of a millisecond, never in a channel; the
     /// answers, in thread order. None when a link thread has stopped.
     pub fn tell(&self, ctl: impl Fn() -> Ctl) -> Option<Vec<Vec<Arrived>>> {
+        self.tell_by(ctl, u64::MAX)
+    }
+
+    /// The links' reads ended, before a stop ends the kernel threads
+    /// (spec/SHELL.md 2.15, "The clean stop: the picks", 1 and 2): every
+    /// frame a link thread cut is handed out to its last message, the
+    /// kernel threads running on meanwhile. Waited for at most the links'
+    /// silence, so a kernel thread that hangs holds no stop here. Whether
+    /// all was handed out.
+    pub fn quiet(&self) -> bool {
+        self.tell_by(|| Ctl::Quiet, clock::steady_ns().saturating_add(self.silence_ns)).is_some()
+    }
+
+    /// [`Links::tell`], given up at `until` on the steady clock.
+    fn tell_by(&self, ctl: impl Fn() -> Ctl, until: u64) -> Option<Vec<Vec<Arrived>>> {
         let (tx, rx) = mpsc::channel();
         for (t, c) in self.ctls.iter().enumerate() {
-            c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() }).ok()?;
+            // A thread that has ended drops its word, and with it its end
+            // of `rx`: the others are told and waited for, then none.
+            let _ = c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() });
             let _ = self.wakers[t].wake();
         }
         drop(tx);
@@ -512,6 +535,7 @@ impl Links {
                     spins += 1;
                     std::hint::spin_loop();
                 }
+                Err(TryRecvError::Empty) if clock::steady_ns() >= until => return None,
                 Err(TryRecvError::Empty) => thread::park_timeout(Duration::from_millis(1)),
             }
         }
@@ -536,6 +560,7 @@ impl Links {
         let mut listener = TcpListener::bind(bind).map_err(|e| system(&format!("hosts: {bind}"), e))?;
         let addr = listener.local_addr().map_err(|e| system("the listener", e))?;
         let n = d.threads;
+        let silence_ns = d.ping_ms.saturating_mul(10 * 1_000_000);
         let threads = usize::try_from(n).unwrap_or(1);
         let counts = Arc::new(Counts {
             closes: Default::default(),
@@ -601,6 +626,8 @@ impl Links {
                 asks: opts.asks.clone(),
                 keys: opts.keys.clone(),
                 accept_again: false,
+                quiet: false,
+                quieted: None,
                 routing,
                 woken: Vec::new(),
             });
@@ -611,13 +638,13 @@ impl Links {
             match spawned {
                 Ok(h) => handles.push(h),
                 Err(e) => {
-                    let mut started = Links { addr, stop, wakers, threads: handles, counts, ctls };
+                    let mut started = Links { addr, stop, wakers, threads: handles, counts, ctls, silence_ns };
                     started.halt();
                     return Err(system("a link thread", e));
                 }
             }
         }
-        Ok((Links { addr, stop, wakers, threads: handles, counts, ctls }, ToLinks { outs }))
+        Ok((Links { addr, stop, wakers, threads: handles, counts, ctls, silence_ns }, ToLinks { outs }))
     }
 
     /// The address the listener is bound to.
@@ -859,6 +886,11 @@ struct Worker {
     /// The listener's last accept failed but with `WouldBlock`: it is
     /// tried again within `retry_ms`, with no event of its own.
     accept_again: bool,
+    /// The server stops: this thread accepts, dials and reads no more
+    /// ([`Ctl::Quiet`]).
+    quiet: bool,
+    /// The stop's word, not yet answered.
+    quieted: Option<Told>,
 }
 
 /// The thread must stop: the kernel side hung up, or a poll failed.
@@ -906,20 +938,35 @@ impl Worker {
         let now = now_ms();
         self.take_told();
         self.take_kernels(now)?;
-        while let Ok(s) = self.handed.try_recv() {
-            // Counted by the thread that took it.
-            self.adopt(s, now, true);
+        if !self.quiet {
+            while let Ok(s) = self.handed.try_recv() {
+                // Counted by the thread that took it.
+                self.adopt(s, now, true);
+            }
+            if accept || self.accept_again {
+                self.accept(now);
+            }
+            self.dial(now);
         }
-        if accept || self.accept_again {
-            self.accept(now);
-        }
-        self.dial(now);
         let links: Vec<u32> = self.conns.keys().copied().collect();
         for link in links {
             self.serve(link, now)?;
         }
         self.post()?;
+        self.give_quiet();
         Ok(self.next_wait(now_ms()))
+    }
+
+    /// The stop's word answered, once every frame cut is handed out: no
+    /// link holds an item, and none has a frame that waits at a `SUB`.
+    fn give_quiet(&mut self) {
+        if self.quieted.is_none() || self.conns.values().any(|c| !c.held.is_empty() || c.waiting.is_some()) {
+            return;
+        }
+        if let Some(t) = self.quieted.take() {
+            let _ = t.back.send(Vec::new());
+            t.hub.unpark();
+        }
     }
 
     /// Moves every frame and close the kernel sent onto its link.
@@ -939,9 +986,7 @@ impl Worker {
             if let Out::Dropped { sub, .. } = out {
                 let Some(mut c) = self.conns.remove(&link) else { continue };
                 if let Some(w) = c.waiting.take_if(|w| w.sub == sub) {
-                    if let Err(why) = self.route(link, &mut c, w.frame, w.parts, w.at) {
-                        self.end_link(link, &mut c, why);
-                    }
+                    self.route(link, &mut c, w.frame, w.parts, w.at);
                 }
                 self.conns.insert(link, c);
                 continue;
@@ -976,6 +1021,11 @@ impl Worker {
         }
         let Some(r) = self.routing.as_mut() else { return };
         while let Ok(t) = r.told.try_recv() {
+            if matches!(t.ctl, Ctl::Quiet) {
+                self.quiet = true;
+                self.quieted = Some(t);
+                continue;
+            }
             let mut answer = Vec::new();
             match t.ctl {
                 Ctl::Thread { thread, ups } => {
@@ -994,6 +1044,7 @@ impl Worker {
                 }
                 Ctl::Open { number, id, name, threads } => r.router.open(number, id, &name, threads),
                 Ctl::Close { number } => r.router.close(number),
+                Ctl::Quiet => {}
             }
             let _ = t.back.send(answer);
             t.hub.unpark();
@@ -1156,7 +1207,7 @@ impl Worker {
         if end.is_none() && c.state == State::Open && c.connected && c.writable && greeting(&c) {
             end = write(&mut c, self.asks.as_deref());
         }
-        if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) {
+        if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) && !self.quiet {
             end = self.read(link, &mut c, now)?;
         }
         if end.is_none() && c.state != State::Shut && c.connected && c.writable {
@@ -1176,11 +1227,15 @@ impl Worker {
                 // The kernel's close: no `LinkDown`, since Node closed it.
                 // Under `group` one thread's Node closed it, and every
                 // thread hears its down; the closer's changes nothing.
+                // What waits for the others goes up before it: they did not
+                // close the link, and one may hold a frame's other part
+                // (spec/SHELL.md 2.15, "The clean stop: the picks", 7).
                 self.shut(&mut c);
                 self.post_sent(link, &mut c)?;
                 end = None;
-                c.held.clear();
-                if self.routing.is_some() && c.up.is_some() {
+                if self.routing.is_none() {
+                    c.held.clear();
+                } else if c.up.is_some() {
                     self.downs(link, &mut c);
                     self.lift(&mut c)?;
                 }
@@ -1262,11 +1317,15 @@ impl Worker {
                         if self.routing.is_none() {
                             c.held.push_back((0, Arrived::Frame { link, frame, parts }));
                         } else {
-                            if let Err(why) = self.route(link, c, frame, parts, 0) {
+                            if rule!("links.3", !calls_rise(c, &parts), off = false) {
                                 self.lift(c)?;
-                                return Ok(Some(why));
+                                return Ok(Some(Close::Shape));
                             }
+                            self.route(link, c, frame, parts, 0);
                             if c.waiting.is_some() {
+                                // Frames behind it may be here already, so
+                                // the link is read again after the wait.
+                                c.readable = true;
                                 break;
                             }
                         }
@@ -1317,7 +1376,14 @@ impl Worker {
     }
 
     /// A link's down, on every kernel thread's inbox; out of the router.
+    /// Under `group`, first the rest of a frame that waits at a `SUB`,
+    /// though its hand-off is not back: nothing more goes out on the link,
+    /// so no two subs of one number can be heard on it (spec/SHELL.md 2.15,
+    /// "The clean stop: the picks", 7).
     fn downs(&mut self, link: u32, c: &mut Conn) {
+        while let Some(w) = c.waiting.take() {
+            self.route(link, c, w.frame, w.parts, w.at);
+        }
         match self.routing.as_mut() {
             None => c.held.push_back((0, Arrived::Down { link })),
             Some(r) => {
@@ -1329,41 +1395,14 @@ impl Worker {
         }
     }
 
-    /// Ends a link under `group` outside its own pass: counted, shut, its
-    /// down on every thread.
-    fn end_link(&mut self, link: u32, c: &mut Conn, why: Close) {
-        self.counts.closes[why.ix()].fetch_add(1, Ordering::Relaxed);
-        self.shut(c);
-        let _ = self.post_sent(link, c);
-        if c.up.is_some() {
-            self.downs(link, c);
-        }
-        let _ = self.lift(c);
-    }
-
     /// Under `group`, a frame read on `link` routed by the table's copy
     /// (pick 7), its messages from place `from` on: whole to its one
     /// thread, or in part to each thread with its places (kind 25); a
-    /// `PING` to every thread. First, `links.3`'s second site (pick 8):
-    /// each call's ask number must rise on a client link across every
-    /// thread, and on a member link for each of the peer's threads.
-    /// At a `SUB` whose number is live at another thread, that thread is
-    /// handed form 9 and the rest of the frame waits (pick 9).
-    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) -> Result<(), Close> {
-        let Some(r) = self.routing.as_mut() else { return Ok(()) };
-        if from == 0 && rule!("links.3", true, off = false) {
-            let member = c.up == Some(Role::Member);
-            for p in &parts.messages {
-                if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
-                    let peer = if member { tagged(p.number) } else { 0 };
-                    match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
-                        Some((_, n)) if p.number <= *n => return Err(Close::Shape),
-                        Some((_, n)) => *n = p.number,
-                        None => c.last_call.push((peer, p.number)),
-                    }
-                }
-            }
-        }
+    /// `PING` to every thread. At a `SUB` whose number is live at another
+    /// thread, that thread is handed form 9 and the rest of the frame waits
+    /// (pick 9).
+    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) {
+        let Some(r) = self.routing.as_mut() else { return };
         let mut to: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let mut pings = Vec::new();
         let mut again = None;
@@ -1405,7 +1444,7 @@ impl Worker {
             if let Some(&t) = to.keys().next() {
                 c.held.push_back((t, Arrived::Frame { link, frame, parts }));
             }
-            return Ok(());
+            return;
         }
         let shared: Arc<[u8]> = Arc::from(frame.as_slice());
         // Each thread takes a copy of the parts, the last the parts
@@ -1433,7 +1472,6 @@ impl Worker {
             c.held.push_back((held, Arrived::Hand(b)));
             c.waiting = Some(Waiting { frame, parts, at, sub });
         }
-        Ok(())
     }
 
     /// Posts a link's `Sent`, if its socket took any of the kernel's
@@ -1492,7 +1530,7 @@ impl Worker {
         let silence = self.silence();
         let mut next: Option<u64> = None;
         let mut at = |t: u64| next = Some(next.map_or(t, |n| n.min(t)));
-        if self.accept_again {
+        if self.accept_again && !self.quiet {
             at(now + self.dials.retry_ms);
         }
         for c in self.conns.values() {
@@ -1501,7 +1539,8 @@ impl Worker {
             }
             match c.state {
                 State::Open => {
-                    if c.readable && c.connected && c.held.is_empty() && c.waiting.is_none() && !greeting(c) {
+                    let more = c.readable && c.connected && c.held.is_empty() && c.waiting.is_none();
+                    if more && !greeting(c) && !self.quiet {
                         at(now);
                     }
                     if c.up.is_none() {
@@ -1515,12 +1554,30 @@ impl Worker {
             }
         }
         for s in &self.slots {
-            if s.link.is_none() {
+            if s.link.is_none() && !self.quiet {
                 at(s.at);
             }
         }
         next.map(|t| Duration::from_millis(t.saturating_sub(now)))
     }
+}
+
+/// `links.3`'s second site under `group` (pick 8), once a frame, as it is
+/// read: whether each call's ask number rises, on a client link across
+/// every thread, and on a member link for each of the peer's threads.
+fn calls_rise(c: &mut Conn, parts: &Parts) -> bool {
+    let member = c.up == Some(Role::Member);
+    for p in &parts.messages {
+        if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
+            let peer = if member { tagged(p.number) } else { 0 };
+            match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
+                Some((_, n)) if p.number <= *n => return false,
+                Some((_, n)) => *n = p.number,
+                None => c.last_call.push((peer, p.number)),
+            }
+        }
+    }
+    true
 }
 
 /// Whether a link's own `HELLO`, always queued first, is not yet written

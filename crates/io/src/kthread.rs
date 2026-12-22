@@ -311,7 +311,7 @@ pub enum Lined {
 pub struct Halting {
     /// The state.
     pub state: AtomicU64,
-    /// Threads that handed or dropped their tape.
+    /// Threads that handed or dropped their tape, or closed it at a stop.
     pub handed: AtomicU64,
 }
 
@@ -629,6 +629,8 @@ struct Run {
     /// The stop was asked and a queue this thread hands work to was found
     /// gone: the pass ends, and the loop ends as at a clean stop.
     ending: bool,
+    /// The last pass of a clean stop: no pause holds an ask.
+    leaving: bool,
     /// A pass since the last park stepped a return, a line item or an
     /// input: the next idle spins.
     worked: bool,
@@ -730,6 +732,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         late: None,
         done: false,
         ending: false,
+        leaving: false,
         worked: false,
         faulted: false,
         marks,
@@ -751,6 +754,11 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
     }
     if !r.done {
         r.close_tape();
+        // A later halt of another thread waits for this one no more
+        // (spec/SHELL.md 2.15, "The clean stop: the picks", 8 (b)).
+        if let Some(g) = &r.k.group {
+            g.halting.handed.fetch_add(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -769,12 +777,7 @@ impl Run {
                 return;
             }
             if self.k.stop.load(Ordering::Acquire) {
-                // Under `group` what the hub put on the line queue before
-                // the stop is stepped first: the front's last records and
-                // a close's hand-offs never wait for an answer.
-                if self.k.group.is_some() {
-                    self.line();
-                }
+                self.last();
                 return;
             }
             if self.k.group.as_ref().is_some_and(|g| g.halting.state.load(Ordering::Acquire) != 0) {
@@ -815,6 +818,24 @@ impl Run {
             if !busy && !self.done {
                 self.idle(seen);
             }
+        }
+    }
+
+    /// Under `group`, a clean stop's last pass (spec/SHELL.md 2.15, "The
+    /// clean stop: the picks", 3): what the hub put on the line queue
+    /// before the stop, since the front's last records and a close's
+    /// hand-offs never wait for an answer; then every item of both
+    /// inboxes, the asks a pause holds too, since the links read no more
+    /// and another thread's tape may hold the other part of a frame. A
+    /// thread found gone ends nothing here: it stopped before this one.
+    fn last(&mut self) {
+        if self.k.group.is_none() {
+            return;
+        }
+        self.leaving = true;
+        self.line();
+        while !self.done && self.input() {
+            self.stepped = 0;
         }
     }
 
@@ -1085,12 +1106,13 @@ impl Run {
     }
 
     /// Step 3: one input, the member inbox and the ask inbox in turn, the
-    /// ask inbox only when it is not paused. Whether one was stepped.
+    /// ask inbox only when it is not paused or at the last pass. Whether
+    /// one was stepped.
     fn input(&mut self) -> bool {
         let order = if self.member_first { [true, false] } else { [false, true] };
         self.member_first = !self.member_first;
         for member in order {
-            if !member && self.paused.is_some() {
+            if !member && self.paused.is_some() && !self.leaving {
                 continue;
             }
             let got = if member { self.take(|k| k.members.try_recv()) } else { self.take(|k| k.asks.try_recv()) };
@@ -1363,11 +1385,26 @@ impl Run {
         }
     }
 
+    /// The journal's outbox tried until it is empty, a park of a
+    /// millisecond between looks, for at most the tape's dial: a clean
+    /// stop's tape names no row that never reached the journal (spec/
+    /// SHELL.md 2.15, "The clean stop: the picks", 4).
+    fn wait_journal(&mut self) {
+        let until = clock::steady_ns().saturating_add(self.k.writer.dials().wait_ns);
+        while let Ok(false) = self.k.journal.flush() {
+            if clock::steady_ns() >= until {
+                return;
+            }
+            thread::park_timeout(Duration::from_millis(1));
+        }
+    }
+
     /// A clean stop's tape (SHELL 2.9, "As built at H7" and "H7's review
     /// fixes"): the last digest on, the rest handed, and the writer waited
     /// for, as a fault's is. The server stops the writer after this
     /// thread, and the writer writes every buffer it was given.
     fn close_tape(&mut self) {
+        self.wait_journal();
         self.k.tape.stop();
         if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
             self.wait_writer();

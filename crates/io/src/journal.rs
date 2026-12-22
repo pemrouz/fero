@@ -495,7 +495,8 @@ impl Journal {
         self.waits.load(Ordering::Acquire)
     }
 
-    /// Stops both threads; a round under way ends first.
+    /// Stops both threads, once every row given is written (spec/SHELL.md
+    /// 2.15, "The clean stop: the picks", 4).
     pub fn stop(mut self) {
         self.halt();
     }
@@ -642,12 +643,10 @@ impl Writer {
             return;
         }
         loop {
-            if self.stop.load(Ordering::Acquire) {
-                return;
-            }
-            if !self.take_queued() && self.queue.is_empty() {
-                return;
-            }
+            // Read before the queue is: what was given before the stop is
+            // written.
+            let stopping = self.stop.load(Ordering::Acquire);
+            let up = self.take_queued();
             if self.queue.is_empty() {
                 if self.owed {
                     if let Err(stop) = self.flush() {
@@ -655,6 +654,9 @@ impl Writer {
                         return;
                     }
                     continue;
+                }
+                if stopping || !up {
+                    return;
                 }
                 thread::park();
                 continue;
@@ -944,10 +946,8 @@ impl Writer {
         let made = loop {
             match self.ends.made.try_recv() {
                 Ok(m) => break m,
+                // Through a stop too: the maker stops after this thread.
                 Err(TryRecvError::Empty) => {
-                    if self.stop.load(Ordering::Acquire) {
-                        return Err(Stop::Condemned("the journal stopped while it waited for a segment".into()));
-                    }
                     if !waited {
                         waited = true;
                         self.waits.fetch_add(1, Ordering::AcqRel);

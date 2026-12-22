@@ -82,6 +82,7 @@ its start check alone, which refuses to start a server with
 | `src/reader.rs` | HT5 | a group's restore held 50 ms at most for its resource's other group's, so a start reads the journal once, and every other ask answered meanwhile (pick 13 and the review's fix 1; `Pairs`, `passed`) |
 | `src/line.rs`, `src/server.rs`, `src/split.rs` | HT5 | the addon's server on shared threads (`Shell::start`; `start_on` a test's), its calls straight into the caller's buffer (`Server::line`); the feature `pins`' `FERO_PINS_THREADS`; the split and the report summed over the threads (pick 10); the panic hook lets a panic inside the hub's call through |
 | `src/tape.rs`, `src/hub.rs`, `src/kthread.rs`, `src/server.rs`, `src/bin/bare.rs` | shared threads | (spec/SHARED.md) `Threads::Shared(T)`, what the addon runs, and `bare` when nothing is said: at most T threads that hold groups, one a processor unless `FERO_BARE_CORES` says; the hub asks `kernel::hub::Seats` which thread each group of an open runs on, under `group` too, with no limit there; a shared thread is told every other's line queue, publishes the first resource's groups alone, and gives a restore's pieces (64 KiB at most) and its other inputs turns of equal time; the node record's `threads=shared cores=<T>` and `group=opened`; `Server::seats(<number>)` and `bare`'s `seats` line; `FERO_BARE_MORE`, more resources |
+| `src/links.rs`, `src/kthread.rs`, `src/journal.rs`, `src/server.rs` | the clean stop | (spec/SHELL.md 2.15, "The clean stop is built") a stop first tells the link threads to read no more (`Links::quiet`) and waits, for at most 10 x `ping_ms`, until each has handed out every frame it cut; then the kernel threads stop, each one's last pass stepping all its queues hold (`Run::last`), its journal outbox emptied before its tape closes; and the journal thread writes every row it was given before it ends. A link's end hands out the rest of a frame that waits at a `SUB`, and what waits for a thread that did not close the link |
 
 ## Its gates
 
@@ -233,6 +234,14 @@ its start check alone, which refuses to start a server with
   thread's buffer is handed at (and that a steady run of such hands makes
   no new buffer), and `tests/recorder.rs` copies a quiet server's dir while
   it runs: each thread's tape there lacks only ticks.
+- Since "The clean stop is built" (SHELL 2.15), `tests/common/grows.rs`,
+  under `group` and on shared threads, holds a clean stop to it: every
+  part of a frame is on its thread's tape though a thread is held through
+  the stop, its inbox is full, or a frame waits at a `SUB`, and so it is
+  when a link ends or one thread closes it; `tests/recorder.rs` holds that
+  every write on a stopped server's tapes is in its journal, that no pause
+  holds an ask in the last pass, and that a halt there waits for no thread
+  that ended; and the journal table that a stop writes every row given.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
