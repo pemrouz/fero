@@ -69,12 +69,13 @@
 //! each notice carries its row after its own record, so each record is
 //! folded alone. Runs are looked for only in a batch that may hold one:
 //! from tail rows, one a merge was judged into (`Tail::may_run`); from
-//! bytes, one with two records in a row on one key, seen as the first
-//! pass hashes the keys. Every other batch, and every batch while
-//! something listens, walks a loop with no look for a run (its `RUNS` is
-//! false). In a loop that looks, a record pays one test, its path's step
-//! count, on a row on a place, and from bytes the next record's key hash
-//! too; the rest is away from the loop, in cold code. From bytes, a run's
+//! bytes, one with two records in a row on one key, seen by a pass over
+//! the keys' hashes once the first pass has hashed them. Every other
+//! batch, and every batch while something listens, walks a loop with no
+//! look for a run (its `RUNS` is false). In a loop that looks, a record
+//! pays one test, its path's step count, on a row on a place, and from
+//! bytes the next record's key hash too; the rest is away from the loop,
+//! in cold code. From bytes, a run's
 //! later records are read once, as the pass takes their sets, and are not
 //! looked up in the key index; from tail rows each later row's path is
 //! read once.
@@ -272,18 +273,19 @@ impl Group {
         time.apply(head.time);
         touch!(self.tally, time, 8);
         // Two records in a row on one key, which a run needs
-        // (spec/SURFACE.md 5.14), are seen as the keys are hashed; runs are
-        // looked for only in such a batch, while nothing listens, so every
-        // other batch walks a loop with no look for one.
+        // (spec/SURFACE.md 5.14), are seen by their hashes, in a pass of its
+        // own once the keys are hashed, so the loop that hashes them is as
+        // it was before runs and the pass compares two numbers a record;
+        // runs are looked for only in such a batch, while nothing listens,
+        // so every other batch walks a loop with no look for one.
         room.hashes.clear();
-        let mut twice = false;
         for rec in batch.records() {
             if let Some((row, ..)) = parts(&rec.body) {
-                let h = index.hash(row.bytes());
-                twice |= room.hashes.last() == Some(&h);
-                room.hashes.push(h);
+                room.hashes.push(index.hash(row.bytes()));
             }
         }
+        let hashes = &room.hashes;
+        let twice = hashes.iter().zip(hashes.iter().skip(1)).fold(false, |t, (a, b)| t | (a == b));
         if twice && !window.listening() {
             self.walk_bytes::<true>(c, e, &batch, fx);
         } else {
