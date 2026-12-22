@@ -455,7 +455,9 @@ pub(crate) struct Drive {
     turns: Vec<Vec<Key>>,
     /// How many turns have passed since `ticked`.
     passed: u64,
-    /// How many entries were given to Node to apply, of every copy.
+    /// How many entries it gave Node to apply, of every copy: a view
+    /// for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
     given: u64,
     /// The next row's chain number.
     next: u64,
@@ -1116,7 +1118,7 @@ impl Drive {
     }
 
     /// How many entries it gave Node to apply, of every copy.
-    pub(crate) fn given(&self) -> u64 {
+    pub(crate) const fn given(&self) -> u64 {
         self.given
     }
 

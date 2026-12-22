@@ -35,8 +35,11 @@
 //! parks the loop sees whether every item sent to it was taken, and does
 //! not park if one was not; a park that runs to its timeout while an item
 //! came during it, whose sender's unpark has still not come 10 ms later,
-//! is a lost wake, counted, and the pin wants 0 (a sender counts and then
-//! unparks, so an unpark may land just after the timeout).
+//! is a block, counted, and the pin wants 0 (a sender counts and then
+//! unparks, so an unpark may land just after the timeout). Every count in
+//! `io` is followed by its wake on the same thread, so a block is a wake
+//! 10 ms late, not a lost one (spec/SHELL.md 2.15, "HT4's second fix
+//! round: the picks", item 4).
 
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
@@ -97,8 +100,9 @@ impl Loop {
     };
 }
 
-/// How long a wake may come after its item's count before it is a lost
-/// wake: 10 ms, a few of the scheduler's slices on a busy box.
+/// How long a wake may come after its item's count before it is counted a
+/// block, a late wake: 10 ms, a few of the scheduler's slices on a busy
+/// box.
 const LATE_NS: u64 = 10_000_000;
 
 /// A line call, owned, as the main thread hands it over (SHELL 2.2, "As
@@ -236,8 +240,9 @@ pub enum Lined {
         /// published (spec/SHARED.md pick 30).
         first: bool,
     },
-    /// A resource closed, by its number: out of this thread's table, after
-    /// the close itself (spec/SHARED.md pick 17).
+    /// A closed resource out of the table, behind its form 10's close
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 5
+    /// (a)).
     Unroute {
         /// The resource's number.
         resource: u64,
@@ -280,6 +285,9 @@ pub struct Grouped {
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
+    /// The front's word to the hub of the line's records it stepped and of
+    /// each link down, in its order; none on another thread.
+    pub downs: Option<crate::hub::Downs>,
 }
 
 impl std::fmt::Debug for Grouped {
@@ -331,7 +339,8 @@ pub struct Stats {
     pub paused: AtomicBool,
     /// Parks begun.
     pub parks: AtomicU64,
-    /// Lost wakes: parks that ran out while an item came (the pin: 0).
+    /// Blocks: parks that ran out while an item came whose wake was still
+    /// not there 10 ms later, a late wake (the pin: 0).
     pub blocks: AtomicU64,
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
@@ -345,7 +354,9 @@ pub struct Stats {
     pub plant: AtomicBool,
     /// A test's plant (spec/SHELL.md 2.15, HT4's review fixes, pick 3):
     /// set to 1, the next pass holds between its line read and its inbox
-    /// take, the switch at 2, until the test sets it to 0 (at most 10 s).
+    /// take, the switch at 2, until the test sets it to 0 (at most 10 s)
+    /// or the stop comes. Set to 3, the hold (the switch at 4) lasts
+    /// through a stop ("HT4's second fix round: the picks", item 1).
     /// Never set in the product.
     pub gap: AtomicU64,
     /// The buffers waiting in the tape's outbox, as the last tick saw them
@@ -384,11 +395,11 @@ pub struct Stats {
     /// applied, as the last tick saw them (`Group::records`; spec/SHELL.md
     /// 2.15, as built at HT4, pick 15).
     pub records: AtomicU64,
-    /// How many resources this thread's table holds, as the last tick saw
-    /// it: the open ones (spec/SHARED.md pick 17).
-    pub routes: AtomicU64,
     /// Ticks stepped.
     pub ticks: AtomicU64,
+    /// Under `group`, the resources in this thread's table (spec/SHELL.md
+    /// 2.15, "HT4's second fix round: the picks", item 5 (a)).
+    pub routes: AtomicU64,
     /// `flow`'s counts as the last tick saw them: batches that joined a
     /// ring, records parts built, and walks again (`flow::Counts`; PERF-11's
     /// "encoded once", spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
@@ -546,17 +557,23 @@ struct Run {
     /// The last chain number planted durable (`early`).
     planted: u64,
     /// A park that ran out while items came whose wakes had not come: the
-    /// sends counted by then, and when it ran out. Judged a lost wake
-    /// `LATE_NS` later, never waited for.
+    /// sends counted by then, and when it ran out. Judged a block, a late
+    /// wake, `LATE_NS` later, never waited for.
     late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
+    /// The stop was asked and a queue this thread hands work to was found
+    /// gone: the pass ends, and the loop ends as at a clean stop.
+    ending: bool,
+    /// A pass since the last park stepped a return, a line item or an
+    /// input: the next idle spins.
+    worked: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
     /// The split's marks, when it is on.
     marks: Option<Marks>,
-    /// With the meter on: how many entries Node had applied after the last
-    /// step.
+    /// With the meter on: the entries Node applied, of every group it
+    /// holds, after the last step.
     applied: u64,
     /// Under `group`, each open resource's two threads, by its number.
     routes: BTreeMap<u64, [u64; 2]>,
@@ -644,6 +661,8 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         planted: mark,
         late: None,
         done: false,
+        ending: false,
+        worked: false,
         faulted: false,
         marks,
         applied: 0,
@@ -704,11 +723,11 @@ impl Run {
             self.pressure();
             let mut busy = self.returns();
             busy |= self.line();
-            if self.k.stats.gap.load(Ordering::Relaxed) == 1 {
+            if matches!(self.k.stats.gap.load(Ordering::Relaxed), 1 | 3) {
                 self.gap();
             }
             let mut n = 0;
-            while n < self.k.dials.inputs && !self.done {
+            while n < self.k.dials.inputs && !self.done && !self.ending {
                 if !self.input() {
                     break;
                 }
@@ -720,6 +739,8 @@ impl Run {
                     self.piece();
                 }
             }
+            // Work, not a tick alone, lets the next idle spin.
+            self.worked |= busy;
             busy |= self.tick();
             self.give_wake(busy);
             if !busy && !self.done {
@@ -860,6 +881,9 @@ impl Run {
             }
             Lined::Record { call, input, threads } => {
                 self.step(Input::Line, NodeIn::Called { call, input: &input, threads: &threads });
+                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                    d.record();
+                }
             }
             Lined::Arrived(a) => self.arrived(Input::Member, a),
             Lined::Peer { thread, lane } => {
@@ -867,12 +891,14 @@ impl Run {
             }
             Lined::Route { resource, threads, first } => {
                 self.routes.insert(resource, threads);
+                self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
                 if first {
                     self.first = resource;
                 }
             }
             Lined::Unroute { resource } => {
                 self.routes.remove(&resource);
+                self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
             }
         }
     }
@@ -985,7 +1011,13 @@ impl Run {
     fn arrived(&mut self, input: Input, a: Arrived) {
         match a {
             Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
-            Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
+            Arrived::Down { link } => {
+                self.step(input, NodeIn::LinkDown { link });
+                // The front's down, told to the hub after its step.
+                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                    d.down(link);
+                }
+            }
             Arrived::Part { link, list, frame, mut parts } => {
                 if let (Input::Client, Some(m)) = (input, &self.k.meter) {
                     meter::add(&m.frames, 1);
@@ -1045,7 +1077,6 @@ impl Run {
         for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
             at.store(n, Ordering::Release);
         }
-        s.routes.store(self.routes.len() as u64, Ordering::Release);
         let me = self.k.thread;
         let on_one = self.routes.get(&self.first).copied();
         // Under `group` the groups of the first resource publish on the front's
@@ -1079,11 +1110,13 @@ impl Run {
                 }
             }
         }
+        // Read by the meter's line alone: with the meter off, not summed
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 5
+        // (b)). Each group this thread holds, walked in place: no
+        // allocation at a tick (HT4's review fixes, pick 8).
         if self.k.meter.is_none() {
             return;
         }
-        // Each group this thread holds, walked in place: no allocation at a
-        // tick (HT4's review fixes, pick 8).
         let node = &self.node;
         let records = |held: &mut dyn Iterator<Item = (u64, u16)>| -> u64 {
             held.filter_map(|(r, g)| node.group(r, g)).map(|(group, _)| group.records()).sum()
@@ -1147,8 +1180,11 @@ impl Run {
         if self.faulted || self.done {
             return;
         }
+        // Every group's entries, not the lowest resource's alone
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item
+        // 5 (c)).
         let now = self.node.entries();
-        let rise = now - self.applied;
+        let rise = now.saturating_sub(self.applied);
         if rise > 0 {
             meter::add(&m.applied, rise);
             meter::add(&m.applying, 1);
@@ -1402,12 +1438,19 @@ impl Run {
     /// item sent is still untaken; while the ask inbox is paused, only an
     /// item counted after `seen`, the count at the pass's start, since
     /// every other untaken item is an ask the pause holds. The spin runs
-    /// to the later of its own length and the wake's window's end.
+    /// to the later of its own length and the wake's window's end, and
+    /// only when a pass since the last park stepped more than a tick: a
+    /// tick says nothing of work to come (spec/SHELL.md 2.15, "HT4's
+    /// second fix round: the picks", item 3).
     fn idle(&mut self, seen: u64) {
-        self.lost_wakes();
+        self.late_wakes();
         let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
-        let until = (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns);
+        let until = if self.worked {
+            (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns)
+        } else {
+            from
+        };
         while clock::steady_ns() < until {
             if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
                 self.spun(from);
@@ -1422,6 +1465,7 @@ impl Run {
         }
         let now = clock::steady_ns();
         let ns = self.tick_at.saturating_sub(now).max(1);
+        self.worked = false;
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
@@ -1436,7 +1480,7 @@ impl Run {
         // have its wake, given or about to be (a sender counts and then
         // unparks, a link thread wakes at the end of its pass, and this
         // thread may run late after its timeout). The items are taken at
-        // once; one whose wake has not come `LATE_NS` later was lost: a
+        // once; one whose wake has not come `LATE_NS` later is late: a
         // block, judged at a later idle.
         let came = self.k.bell.sent();
         if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
@@ -1446,14 +1490,20 @@ impl Run {
     }
 
     /// The test's gap (`Stats::gap`): a hold between the line read and the
-    /// inbox take, until the test lets it go, the stop comes or 10 s pass.
+    /// inbox take, until the test lets it go or 10 s pass, and at 1 until
+    /// the stop comes.
     fn gap(&mut self) {
         let s = Arc::clone(&self.k.stats);
-        if s.gap.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        let through = s.gap.compare_exchange(3, 4, Ordering::AcqRel, Ordering::Acquire).is_ok();
+        if !through && s.gap.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return;
         }
+        let held = if through { 4 } else { 2 };
         let until = clock::steady_ns().saturating_add(10_000_000_000);
-        while s.gap.load(Ordering::Acquire) == 2 && clock::steady_ns() < until && !self.k.stop.load(Ordering::Acquire) {
+        while s.gap.load(Ordering::Acquire) == held
+            && clock::steady_ns() < until
+            && (through || !self.k.stop.load(Ordering::Acquire))
+        {
             thread::park_timeout(Duration::from_millis(1));
         }
         s.gap.store(0, Ordering::Release);
@@ -1468,7 +1518,7 @@ impl Run {
 
     /// Judges a park that ran out while items came: a block once its wakes
     /// are `LATE_NS` late, nothing once they came.
-    fn lost_wakes(&mut self) {
+    fn late_wakes(&mut self) {
         if let Some((came, at)) = self.late {
             if self.k.bell.woken() >= came {
                 self.late = None;
@@ -1500,9 +1550,19 @@ impl Run {
     fn halt(&mut self, h: Halt) {
         // A queue found gone: the journal gives its stop to every thread
         // before it ends, so a stop on the returns names the halt (spec/
-        // SHELL.md 2.15, HT4's review fixes, pick 9).
+        // SHELL.md 2.15, HT4's review fixes, pick 9). With none there and
+        // the stop asked, the thread at the queue's other end stopped for
+        // it: no halt, and this thread ends as at a clean stop, its tape
+        // handed whole ("HT4's second fix round: the picks", item 1).
         let h = match h {
-            Halt::Unnamed(why) => self.stop_said().map_or(Halt::Unnamed(why), Halt::Refused),
+            Halt::Unnamed(why) => match self.stop_said() {
+                Some(r) => Halt::Refused(r),
+                None if self.k.stop.load(Ordering::Acquire) => {
+                    self.ending = true;
+                    return;
+                }
+                None => Halt::Unnamed(why),
+            },
             h => h,
         };
         if !self.done {

@@ -1527,13 +1527,6 @@ impl Node {
         self.drive.as_ref().expect(IN).view((id, group))
     }
 
-    /// How many log entries this Node applied, of every group it held. A
-    /// view, for a server's meter.
-    #[must_use]
-    pub fn entries(&self) -> u64 {
-        self.drive.as_ref().expect(IN).given()
-    }
-
     /// How many Raft ticks the copy of a group took since its resource
     /// opened, by the resource's number. A view, for tests.
     #[must_use]
@@ -1546,6 +1539,14 @@ impl Node {
     /// replays (spec/SHELL.md 5.1, as built at H4c).
     pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
         self.drive.as_ref().expect(IN).views()
+    }
+
+    /// How many log entries this Node applied, of every group it holds. A
+    /// view, for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.drive.as_ref().expect(IN).given()
     }
 
     /// A group of an open resource, by the resource's number. A view, for

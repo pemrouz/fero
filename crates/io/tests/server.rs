@@ -427,6 +427,47 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     assert!(s.stop(), "a clean stop");
 }
 
+/// The meter counts the entries applied of every resource the kernel
+/// thread holds (spec/SHELL.md 2.15, "HT4's second fix round: the picks",
+/// item 5 (c)): under `one`, with two resources open and writes to the one
+/// of the higher id alone, the entries applied rise as the entries handed
+/// to the journal do. It read only the lowest id's copies before, so 0.
+#[test]
+fn the_meter_counts_entries_of_every_resource() {
+    let dir = Scratch::new();
+    let hosts = vec![port()];
+    let halts: Halts = Arc::default();
+    let m = Arc::new(::io::meter::Meter::default());
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.meter = Some(Arc::clone(&m));
+    let s = Server::start(o).unwrap();
+    let mut names = ["orders", "stock"];
+    names.sort_by_key(|n| resource_id(PROJECT, n));
+    for n in names {
+        let _ = s.call(Call::Open { name: n.into(), options: vec![8, 0] });
+    }
+    assert!(turn_until(&s, 10_000, leads), "this server leads");
+    // The elections' entries applied before the count starts.
+    let _ = turn_until(&s, 300, |_| false);
+    let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
+    let (entries0, applied0) = (r(&m.entries), r(&m.applied));
+    let o = load::Opts::new(PROJECT, &hosts, names[1], 0x5eed);
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
+    });
+    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
+    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    let rise = || (r(&m.entries) - entries0, r(&m.applied) - applied0);
+    let settled = turn_until(&s, 5_000, |_| {
+        let (entries, applied) = rise();
+        entries > 0 && applied == entries
+    });
+    assert!(settled, "(entries, applied) since the count began: {:?}", rise());
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop(), "a clean stop");
+}
+
 /// The asks' timing (spec/SHELL.md 5.5, "The server pins"): nothing is
 /// counted before it starts; after, each answered write is counted once,
 /// matched by its link and ask number, in time no longer than the client

@@ -249,7 +249,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
         close(&s, n);
     }
     let left = || s.views().iter().map(|v| v.stats.routes.load(Ordering::Acquire)).collect::<Vec<_>>();
-    assert!(turn_all(&[&s], &mut room, 5_000, || left() == [3, 3, 3]), "each thread's table holds {:?}", left());
+    assert!(turn_all(&[&s], &mut room, 5_000, || left() == [0, 3, 3]), "each thread's table holds {:?}", left());
     assert!(s.stop(), "a clean stop");
     assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
     let records = node_records(dir.path());

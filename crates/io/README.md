@@ -75,6 +75,7 @@ its start check alone, which refuses to start a server with
 | `src/kthread.rs`, `src/wake.rs`, `src/hub.rs`, `src/links.rs` | HT4's review | under `group` a thread steps one Tick before anything else, and takes its whole line queue after it takes each inbox item and before it steps it; a frame in part stepped by `Node::step_part` with the link thread's parts; the wake hook's four atomics `SeqCst`; an unnamed halt named by a journal's stop waiting on the returns; `Stats.gap`, a test's switch that holds a pass between its line read and its inbox take; under `one` no allocation each pass that HT4 added (spec/SHELL.md 2.15, HT4's review fixes) |
 | `src/server.rs` | HT4 | `Opts.threads`: `one` (every group on thread 0, as before) or `group` (the front, thread 0, and a thread a group made at its open); its calls through the hub under `group`; `views()`, each kernel thread's number, group, stats and meter; kernel threads named `fero-kernel-<k>` |
 | `src/meter.rs`, `src/bin/bare.rs` | HT4 | `FERO_BARE_THREADS=one\|group`, `group` when unset (pick 1); under `group` a `meter` line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...` with its counts and `records=<n>`, the journal's counts and the applied indexes on the front's alone (pick 15); the stop line's counts summed over the threads; the listen switch's fields a count of 0 |
+| `src/hub.rs`, `src/kthread.rs`, `src/server.rs` | HT4's second fix round | (SHELL 2.15, "HT4's second fix round is built") a queue found gone once the stop was asked ends the thread as a stop, no halt, and `Stats.gap` at 3 holds through a stop; an open's `Route` to its own two threads and a new thread's line queue to its resource's other thread alone (`#sessions`' threads to every one), the hub counting the line items it gives (`Hub::given`); a pass that stepped only ticks parks with no spin; a close puts `Unroute` on its threads, counted in `Stats.routes`; `records` summed with the meter on alone; the meter's `applied` from `Node::entries`; the front tells the hub its link downs with its count of line records (`Downs`), and a hand-in made while a root call is kept waits for the front to step its record, then lets go the root calls of each link the front saw end before it |
 
 ## Its gates
 
@@ -188,7 +189,12 @@ its start check alone, which refuses to start a server with
   in `tests/plants.rs`, `tests/recorder.rs` runs under `group` (each
   thread's tape replayed on its own, the fault on a group's thread) with
   a row for `bare`'s listen, and `tests/three.rs` holds
-  `FERO_BARE_THREADS`, its node records and its meter lines.
+  `FERO_BARE_THREADS`, its node records and its meter lines. Since HT4's
+  second fix round `tests/opens.rs` holds two timed readings under
+  `group`, ignored in the suite (`opens_answer_in_time`, 1,000 opens and
+  a write on each group; `idle_cpu`, a server's time on a processor with
+  nothing sent): run each alone under the box's timing lock with
+  `-- --ignored --nocapture`; their numbers are provisional (V5-41).
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.

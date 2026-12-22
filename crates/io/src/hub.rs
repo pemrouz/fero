@@ -20,8 +20,17 @@
 //! every copy; it returns once every link thread holds it. A take with the
 //! list empty gathers each woken thread (form 12) and merges their items
 //! (`kernel::hub`).
+//!
+//! The hub forgets a link's root calls in the front's order (spec/SHELL.md
+//! 2.15, "HT4's second fix round: the picks", item 6 (c)): the front tells
+//! it each link down it steps, with the count of records it had stepped
+//! then. A hand-in made while a root call is kept waits until the front
+//! has stepped the hand-in's record; then the root calls of each link
+//! whose down the front stepped before that record go, those brought up
+//! before the down alone, and their ends go to the front.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -46,6 +55,10 @@ use crate::reader::ReaderThread;
 use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
+
+/// The name of the resource whose groups hand forms 2 and 7 to every
+/// other thread, as the kernel names it (`kernel::sessions`).
+const SESSIONS: &str = "#sessions";
 
 /// The threads a new kernel thread is told to, from the server.
 #[derive(Clone, Copy, Debug)]
@@ -199,8 +212,15 @@ impl std::fmt::Debug for Template {
 
 impl Template {
     /// Kernel thread `k` started, its node record's `group` field `group`;
-    /// the threads running are `peers`.
-    fn make(&self, env: Env<'_>, k: u64, group: String, peers: Vec<(u64, Lane<Lined>)>) -> Option<Kt> {
+    /// it is given the line queues of `peers`.
+    fn make(
+        &self,
+        env: Env<'_>,
+        k: u64,
+        group: String,
+        peers: Vec<(u64, Lane<Lined>)>,
+        given: &AtomicU64,
+    ) -> Option<Kt> {
         let bell = Bell::new();
         let (mtx, mrx) = mpsc::sync_channel(self.queue);
         let (atx, arx) = mpsc::sync_channel(self.queue);
@@ -218,6 +238,7 @@ impl Template {
         let lane = Lane::new(ltx, bell.clone());
         for a in before.into_iter().flatten() {
             lane.give(Lined::Arrived(a)).ok()?;
+            given.fetch_add(1, Ordering::Relaxed);
         }
         let mut tape = if self.tape_off { Tape::off() } else { Tape::new(&self.header, DIGEST_EVERY) };
         tape.buf.clear();
@@ -258,6 +279,7 @@ impl Template {
                 peers,
                 shared: self.made.threads.most().is_some(),
                 ticked: None,
+                downs: None,
             }),
         };
         let cluster = self.cluster.clone();
@@ -314,6 +336,8 @@ pub struct Hub {
     threads: Vec<Kt>,
     /// Which thread each group of the life runs on.
     seats: Seats,
+    /// The threads of `#sessions`' groups, under `group`.
+    sessions: Vec<u64>,
     router: Router,
     list: List,
     /// The last resource number and fresh point number given in the life.
@@ -323,6 +347,61 @@ pub struct Hub {
     answers: Receiver<Answer>,
     template: Template,
     project: String,
+    /// The line items given to the kernel threads, every one counted
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
+    /// check).
+    given: AtomicU64,
+    /// The line's records given to the front; 0 with `input-recorder.6`
+    /// off.
+    records: u64,
+    /// Each root call kept: the record of the take that brought it up.
+    born: BTreeMap<(u32, u64), u64>,
+    /// The records the front stepped, as it counts them.
+    stepped: Arc<AtomicU64>,
+    /// Each link down the front stepped, with the records it had stepped
+    /// before it, as it told them.
+    downs: Receiver<(u64, u32)>,
+    /// The downs told and not yet let go: each waits for the hand-in whose
+    /// record the front stepped after it.
+    pending: Vec<(u64, u32)>,
+}
+
+/// What the front tells the hub, so the hub forgets a link's root calls in
+/// the front's order (spec/SHELL.md 2.15, "HT4's second fix round: the
+/// picks", item 6 (c)): the count of line records (kind 24) it stepped,
+/// and at each link down it steps, the link and that count then. Here, not
+/// in the loop's file, which names no channel.
+#[derive(Debug)]
+pub struct Downs {
+    stepped: Arc<AtomicU64>,
+    tx: Sender<(u64, u32)>,
+}
+
+impl Downs {
+    /// The front stepped a line record.
+    pub fn record(&self) {
+        self.stepped.fetch_add(1, Ordering::Release);
+    }
+
+    /// The front stepped `link`'s down, after the records it counted.
+    pub fn down(&self, link: u32) {
+        let _ = self.tx.send((self.stepped.load(Ordering::Relaxed), link));
+    }
+}
+
+/// The hub's ends of what the front tells it ([`Downs`]).
+#[derive(Debug)]
+pub struct Told {
+    stepped: Arc<AtomicU64>,
+    downs: Receiver<(u64, u32)>,
+}
+
+/// What the front tells the hub, and the hub's ends of it.
+#[must_use]
+pub fn downs() -> (Downs, Told) {
+    let stepped = Arc::new(AtomicU64::new(0));
+    let (tx, downs) = mpsc::channel();
+    (Downs { stepped: Arc::clone(&stepped), tx }, Told { stepped, downs })
 }
 
 impl std::fmt::Debug for Hub {
@@ -332,13 +411,15 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Hub {
-    /// A hub over the front, `front`, the line's answers and what makes
-    /// the other threads.
+    /// A hub over the front, `front`, the line's answers, what makes the
+    /// other threads, and the hub's ends of what the front tells it
+    /// ([`downs`]).
     #[must_use]
-    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str) -> Hub {
+    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
         Hub {
             threads: vec![front],
             seats: Seats::new(template.made.threads.most()),
+            sessions: Vec::new(),
             router: Router::new(),
             list: List::default(),
             numbers: (0, 0),
@@ -346,7 +427,25 @@ impl Hub {
             answers,
             template,
             project: project.to_string(),
+            given: AtomicU64::new(0),
+            records: 0,
+            born: BTreeMap::new(),
+            stepped: told.stepped,
+            downs: told.downs,
+            pending: Vec::new(),
         }
+    }
+
+    /// The line items given to the kernel threads so far.
+    #[must_use]
+    pub fn given(&self) -> u64 {
+        self.given.load(Ordering::Relaxed)
+    }
+
+    /// An item on thread `t`'s line queue, counted.
+    fn give(&self, t: u64, item: Lined) {
+        self.given.fetch_add(1, Ordering::Relaxed);
+        let _ = self.threads[ix(t)].lane.give(item);
     }
 
     /// Each kernel thread's view, in number order.
@@ -406,13 +505,14 @@ impl Hub {
     /// When a kernel thread the call waits on has stopped: the process is
     /// stopping.
     pub fn call(&mut self, env: Env<'_>, call: Call) -> Answer {
+        self.told();
         match call {
             Call::Take(mut room) => {
                 let gathered = self.gather_woken();
                 self.record(&Event::Take { room: room.asked() as u64 }, &gathered);
                 if !gathered.is_empty() {
                     for &t in &gathered {
-                        let _ = self.threads[ix(t)].lane.give(Lined::Gather(thread::current()));
+                        self.give(t, Lined::Gather(thread::current()));
                     }
                     let parts = self.wait(gathered.len());
                     let mut views: Vec<Gathered<'_>> = parts
@@ -424,7 +524,14 @@ impl Hub {
                             cuts: &a.cuts,
                         })
                         .collect();
+                    // A call let go and brought up again is born again.
+                    let calls = &self.router.calls;
+                    self.born.retain(|key, _| calls.contains_key(key));
                     self.router.merge(&mut views, &mut self.list);
+                    let at = self.records;
+                    for &k in self.router.calls.keys() {
+                        self.born.entry(k).or_insert(at);
+                    }
                 }
                 let line = take(&mut self.list, room.bytes_mut());
                 self.template.hook.took();
@@ -432,6 +539,9 @@ impl Hub {
             }
             Call::HandIn(bytes) => {
                 self.record(&Event::HandIn(&bytes), &[]);
+                if !self.router.calls.is_empty() {
+                    self.forget_downs();
+                }
                 let split = self.router.split_hand_in(&bytes);
                 for (&t, part) in &split {
                     self.post(t, Call::HandIn(part.clone()));
@@ -470,7 +580,7 @@ impl Hub {
                 let mut b = Vec::new();
                 put_hand(&mut b, &Hand::Fresh { resource, point });
                 for t in ts {
-                    let _ = self.threads[ix(t)].lane.give(Lined::Hand(b.clone()));
+                    self.give(t, Lined::Hand(b.clone()));
                 }
                 Answer { line: point, ..Answer::default() }
             }
@@ -491,6 +601,56 @@ impl Hub {
         }
     }
 
+    /// The downs the front told so far, taken in; with no root call kept
+    /// they are let go, since a call brought up later comes after each.
+    fn told(&mut self) {
+        self.pending.extend(self.downs.try_iter());
+        if self.router.calls.is_empty() {
+            self.pending.clear();
+            self.born.clear();
+        }
+    }
+
+    /// Before a hand-in's routing, while a root call is kept: once the
+    /// front has stepped the hand-in's record, the root calls of each link
+    /// whose down it stepped before that record go, those brought up
+    /// before the down alone. With `input-recorder.6` off there is no
+    /// record to wait for, and every down told goes.
+    fn forget_downs(&mut self) {
+        let k = self.records;
+        let upto = if k == 0 {
+            u64::MAX
+        } else {
+            self.front_stepped(k);
+            k
+        };
+        self.pending.extend(self.downs.try_iter());
+        let born = &self.born;
+        for &(b, link) in self.pending.iter().filter(|(b, _)| *b < upto) {
+            self.router.calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
+        }
+        self.pending.retain(|(b, _)| *b >= upto);
+        let calls = &self.router.calls;
+        self.born.retain(|key, _| calls.contains_key(key));
+    }
+
+    /// Waits until the front has stepped `k` records, by a spin and then
+    /// parks of 100 µs; not once the front has ended.
+    fn front_stepped(&self, k: u64) {
+        let mut spins = 0u32;
+        while self.stepped.load(Ordering::Acquire) < k {
+            if self.threads[ix(FRONT)].handle.as_ref().is_none_or(JoinHandle::is_finished) {
+                return;
+            }
+            if spins < 1_000 {
+                spins += 1;
+                std::hint::spin_loop();
+            } else {
+                thread::park_timeout(Duration::from_micros(100));
+            }
+        }
+    }
+
     /// The call whole to the front, its answer waited for.
     fn whole(&self, call: Call) -> Answer {
         self.post(FRONT, call);
@@ -500,14 +660,15 @@ impl Hub {
     /// A part of a call on thread `t`'s line queue; its answer is owed.
     fn post(&self, t: u64, call: Call) {
         let p = Posted { call, from: thread::current(), at: 0, posted_ns: 0 };
-        let _ = self.threads[ix(t)].lane.give(Lined::Call(p));
+        self.give(t, Lined::Call(p));
     }
 
     /// The call's record on the front's line queue, before any part
     /// (kind 24, `input-recorder.6`'s `io` site): the call's number, its
     /// input as its own kind's body, and a take's threads. Off, none.
-    fn record(&self, e: &Event<'_>, threads: &[u64]) {
+    fn record(&mut self, e: &Event<'_>, threads: &[u64]) {
         rule!("input-recorder.6", {
+            self.records += 1;
             let mut input = Vec::new();
             put_body(&mut input, e);
             let mut list = Vec::new();
@@ -515,7 +676,7 @@ impl Hub {
                 put_rising(&mut list, threads);
             }
             let call = kind_call(e.kind()).expect("io: a line call's event is of a line kind");
-            let _ = self.threads[ix(FRONT)].lane.give(Lined::Record { call, input, threads: list });
+            self.give(FRONT, Lined::Record { call, input, threads: list });
         });
     }
 
@@ -543,12 +704,14 @@ impl Hub {
         let ts = seat.threads;
         for (g, (t, made)) in (0u16..).zip(ts.into_iter().zip(seat.made)) {
             if made {
-                self.made(env, t, (id, g));
+                self.made(env, t, name, (id, g), ts[usize::from(1 - g)]);
             }
         }
         let first = *self.first.get_or_insert(id) == id;
-        for t in &self.threads {
-            let _ = t.lane.give(Lined::Route { resource: number, threads: ts, first });
+        // Its two threads alone: a hand-off names its own step's resource
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2).
+        for t in ts {
+            self.give(t, Lined::Route { resource: number, threads: ts, first });
         }
         let mut lapses = Vec::new();
         // Form 4's lists empty: `io` holds no lapsed set until HT5.
@@ -556,10 +719,9 @@ impl Hub {
         for (g, &t) in (0u16..).zip(&ts) {
             let mut open = Vec::new();
             put_hand(&mut open, &Hand::Open { resource: number, group: g, name, options });
-            let lane = &self.threads[ix(t)].lane;
-            let _ = lane.give(Lined::Hand(open));
+            self.give(t, Lined::Hand(open));
             if self.router.first(t).is_none() {
-                let _ = lane.give(Lined::Hand(lapses.clone()));
+                self.give(t, Lined::Hand(lapses.clone()));
             }
         }
         self.router.open(number, id, name, ts);
@@ -568,21 +730,36 @@ impl Hub {
         number
     }
 
-    /// Thread `k`, made for `group`, the first it holds.
-    fn made(&mut self, env: Env<'_>, k: u64, group: ([u8; 16], u16)) {
+    /// Thread `k`, made for `group`, the first it holds, of resource
+    /// `name`, whose other group's thread is `partner`. It and the threads
+    /// its hand-offs may go to are told each other's line queues: the other
+    /// group's thread of its resource, and every thread of `#sessions`,
+    /// whose forms 2 and 7 go to every other thread; a thread of
+    /// `#sessions` is told every one (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 2). A shared thread is told every one too,
+    /// since any of them may come to hold any group. The front is told
+    /// none: it holds no group and hands nothing.
+    fn made(&mut self, env: Env<'_>, k: u64, name: &str, group: ([u8; 16], u16), partner: u64) {
         assert!(k == self.threads.len() as u64, "io: kernel thread {k} is made out of its turn");
-        let label = if self.template.made.threads.most().is_some() { "opened".into() } else { named(group) };
-        let peers: Vec<(u64, Lane<Lined>)> = (0u64..).zip(&self.threads).map(|(i, t)| (i, t.lane.clone())).collect();
-        let kt = self.template.make(env, k, label, peers).expect("io: the kernel thread has stopped");
-        for t in &self.threads {
-            let _ = t.lane.give(Lined::Peer { thread: k, lane: kt.lane.clone() });
+        let shared = self.template.made.threads.most().is_some();
+        let sessions = name == SESSIONS;
+        let label = if shared { "opened".into() } else { named(group) };
+        let told: Vec<u64> =
+            (1..k).filter(|&t| shared || sessions || t == partner || self.sessions.contains(&t)).collect();
+        let peers: Vec<(u64, Lane<Lined>)> = told.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
+        let kt = self.template.make(env, k, label, peers, &self.given).expect("io: the kernel thread has stopped");
+        for &t in &told {
+            self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
+        if sessions && !shared {
+            self.sessions.push(k);
+        }
     }
 
     /// The close: out of the hub's and the links' tables first, then form
-    /// 10's close to both of its threads, then out of each kernel thread's
-    /// table, behind it.
+    /// 10's close to both of its threads, then out of their
+    /// own tables, behind the hand-offs of every step before it.
     fn close(&mut self, env: Env<'_>, resource: u64) {
         let Some(ts) = self.router.threads(resource) else {
             // A close of no open resource: the front's, as Node's now.
@@ -595,10 +772,8 @@ impl Hub {
         let mut b = Vec::new();
         put_hand(&mut b, &Hand::Close { resource });
         for t in ts {
-            let _ = self.threads[ix(t)].lane.give(Lined::Hand(b.clone()));
-        }
-        for t in &self.threads {
-            let _ = t.lane.give(Lined::Unroute { resource });
+            self.give(t, Lined::Hand(b.clone()));
+            self.give(t, Lined::Unroute { resource });
         }
     }
 
