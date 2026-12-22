@@ -425,7 +425,7 @@ impl Line {
         };
         if let Some(g) = one_group(form, operands) {
             // One thread's rows alone: its answer is the call's.
-            return door.read(threads[usize::from(g)], resource, form, operands, buf);
+            return door.read(threads[ix(u32::from(g))], resource, form, operands, buf);
         }
         let out = match form {
             1 | 2 => {
@@ -473,7 +473,7 @@ impl Line {
         let from = rd.varint().expect(bad);
         if rd.u8().expect(bad) != 0 {
             let slot = rd.steps().expect(bad).slot(MASK).expect("kernel: a partition has its step");
-            return door.read(threads[usize::from(slot >= SPLIT)], resource, 3, operands, buf);
+            return door.read(threads[ix(u32::from(slot >= SPLIT))], resource, 3, operands, buf);
         }
         if from >> 32 > 0 {
             return door.read(threads[1], resource, 3, operands, buf);
