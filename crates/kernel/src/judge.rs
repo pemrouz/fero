@@ -1849,7 +1849,12 @@ impl Group {
             return;
         }
         let rows = w.change.rows();
-        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
+        // A room write's has a code of its own, so every copy keeps its
+        // answer, the record's own version, where a remove of nothing's is
+        // its row's version before it (spec/SURFACE.md 5.9, "The answers").
+        let room = w.room;
+        let outcome = if room { Outcome::RoomNothing } else { Outcome::Nothing };
+        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, outcome));
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
@@ -1861,7 +1866,7 @@ impl Group {
             self.streams.note(sid, Side::End, n.floor, kept, true);
         }
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, None, fx);
+        self.keep(ask, slot, sid, n, Kind::Nothing(room), spot, w, v, None, fx);
         if !self.whole.on {
             judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
         }

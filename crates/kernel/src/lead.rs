@@ -443,7 +443,12 @@ impl Group {
                     (kind, v, path, value)
                 }
                 (None, Body::Outcome { outcome: Outcome::Nothing, .. }) => {
-                    (Kind::Nothing, before, Bytes::default(), Bytes::default())
+                    (Kind::Nothing(false), before, Bytes::default(), Bytes::default())
+                }
+                // A room write that made no record answers its own version
+                // (spec/SURFACE.md 5.9, "The answers").
+                (None, Body::Outcome { outcome: Outcome::RoomNothing, .. }) => {
+                    (Kind::Nothing(true), v, Bytes::default(), Bytes::default())
                 }
                 (None, Body::Outcome { outcome: Outcome::Refusal(code), .. }) => {
                     let current = if *code == CONFLICT { before } else { Version::ZERO };

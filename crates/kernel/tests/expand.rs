@@ -192,13 +192,18 @@ struct J {
 
 impl J {
     fn new() -> J {
-        let mut j =
-            J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 };
+        let mut j = J::follower();
+        j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
+        j
+    }
+
+    /// A copy that does not lead.
+    fn follower() -> J {
+        let j = J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 };
         #[cfg(feature = "switch")]
         if let Some(id) = std::env::var_os(OFF) {
             rule::switch_off(id.to_str().unwrap());
         }
-        j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
 
@@ -556,11 +561,67 @@ fn r2_a_room_remove_removes_every_row_held() {
 fn r2_a_room_write_that_makes_no_record_logs_one_outcome() {
     let mut j = J::new();
     let n = j.ask(room_remove());
-    assert_eq!(j.records(), vec![(1, P.into(), vec!["Nothing".into()], None)]);
+    assert_eq!(j.records(), vec![(1, P.into(), vec!["RoomNothing".into()], None)]);
     let m = j.ask(room_set(&[]));
     assert_eq!(j.records().len(), 2);
     assert_eq!(j.records()[1].0, 2);
     assert_eq!(j.through(1), vec![done(n, 1), done(m, 2)]);
+}
+
+/// R2, its resend (found beside the recorder's tools, 2026-12-22): a room
+/// write that made no record is answered with its outcome record's
+/// version when it is sent, and alike when it is sent again: to the copy
+/// that judged it once the entry is applied, and once it leads again, to a
+/// copy that took the entry
+/// from the log and then leads, and to one that leads with the entry not
+/// yet applied, in the tail it folds. Red before the fix: a copy that
+/// applied the outcome kept the room key's version as a remove of nothing
+/// keeps its row's, (0, 0), since a room's key is no row.
+#[test]
+fn r2_a_room_write_that_made_no_record_is_answered_alike_when_resent() {
+    let mut j = J::new();
+    j.ask(set("x", &[], int(1)));
+    let w = A { room: Q, ..room_remove() }.bytes();
+    let n = j.next;
+    j.next += 1;
+    j.send(&w, n);
+    let w2 = A { room: Q, ..room_set(&[]) }.bytes();
+    let m = j.next;
+    j.next += 1;
+    j.send(&w2, m);
+    j.seal(1);
+    let entry = j.entries[0].1.clone();
+    let sent = j.commit(1);
+    let (first, second) = (j.answer(n), j.answer(m));
+    assert_eq!(sent.iter().filter(|a| a.0 == n || a.0 == m).count(), 2, "both answered at the commit");
+    assert!(first.2.is_some_and(|s| s != 0) && second.2.is_some_and(|s| s != 0), "{first:?} {second:?}");
+    j.apply(1);
+    j.send(&w, n);
+    assert_eq!(j.answer(n), first, "resent to the copy that judged it");
+    j.send(&w2, m);
+    assert_eq!(j.answer(m), second, "resent to the copy that judged it");
+    // The same copy, once it lost and gained again, answers from what it
+    // applied.
+    j.g.step(&mut j.c, Input::Lost, &mut j.fx);
+    j.g.step(&mut j.c, Input::Gained { term: 2, tail: &[] }, &mut j.fx);
+    j.send(&w, n);
+    assert_eq!(j.answer(n), first, "resent to the copy that judged it, leading again");
+    j.send(&w2, m);
+    assert_eq!(j.answer(m), second, "resent to the copy that judged it, leading again");
+    let mut f = J::follower();
+    f.g.step(&mut f.c, Input::Apply(Entry { index: 1, term: 1, data: &entry }), &mut f.fx);
+    f.g.step(&mut f.c, Input::Gained { term: 2, tail: &[] }, &mut f.fx);
+    f.send(&w, n);
+    assert_eq!(f.answer(n), first, "resent to a copy that took it from the log");
+    f.send(&w2, m);
+    assert_eq!(f.answer(m), second, "resent to a copy that took it from the log");
+    let mut t = J::follower();
+    let tail = [Entry { index: 1, term: 1, data: &entry }];
+    t.g.step(&mut t.c, Input::Gained { term: 2, tail: &tail }, &mut t.fx);
+    t.send(&w, n);
+    assert_eq!(t.answer(n), first, "resent to a copy that leads with it in its tail");
+    t.send(&w2, m);
+    assert_eq!(t.answer(m), second, "resent to a copy that leads with it in its tail");
 }
 
 /// R3: all or none. A `room.set` whose second row is `undefined` is
@@ -724,7 +785,7 @@ fn r2_a_row_set_then_removed_in_the_open_batch_is_not_held() {
     j.ask(set("c", &[], int(3)));
     j.ask(A { what: Do::Plain(None), ..set("c", &[], Value::Null) });
     let n = j.ask(room_remove());
-    let nothing = (3, P.into(), vec!["Nothing".into()], None);
+    let nothing = (3, P.into(), vec!["RoomNothing".into()], None);
     assert_eq!(j.records(), vec![row_set(1, "c", &int(3)), row_remove(2, "c"), nothing]);
     assert_eq!(j.answer(n), done(n, 3));
 }

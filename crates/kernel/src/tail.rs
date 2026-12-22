@@ -83,7 +83,12 @@ pub(crate) enum Kind {
     /// expiry (record kind 3, `writer-time.5`; since slice 4's A3).
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
-    Nothing,
+    /// True for a room write that made no record (outcome 4; spec/SURFACE.md
+    /// 5.9, "The answers"), whose answer is its own version on every copy,
+    /// where a remove of nothing's is its row's version before it. A flag,
+    /// not a kind of its own: an eighth kind lays the apply's match of a
+    /// record's kind out as a jump table, 8 instructions a record more.
+    Nothing(bool),
     /// A resend's refusal, logged with its code (`client-sessions.7`), a
     /// deriver's marked write's on any copy (`srchi-marks.6`), or, with
     /// code 60, a session's end in the group, on any copy (stage L,
@@ -205,7 +210,7 @@ impl Row {
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
         let (code, version, current, skipped) = match self.kind {
-            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None, false),
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) => (0, Some(self.version), None, false),
             Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
             // A take record's row holds no reply, so no ask is answered
             // from it; a repeat of its call is told `skipped`.
@@ -359,10 +364,10 @@ impl Tail {
             // A logged refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
-            // A taken write's answer, a remove of nothing's and a bare
-            // mark's leave once their record has committed. Off, they go
-            // at once (X5).
-            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
+            // A taken write's answer, a remove of nothing's, a room write's
+            // that made no record and a bare mark's leave once their record
+            // has committed. Off, they go at once (X5).
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
             // A take record comes by `push_call`: no answer is its own.

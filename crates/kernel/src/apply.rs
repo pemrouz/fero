@@ -479,7 +479,7 @@ impl Group {
                 Kind::Remove => (Type::Remove, false, 0),
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, and it makes no notice.
-                Kind::Nothing | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
+                Kind::Nothing(_) | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
                 Ok(p) => p,
@@ -1031,7 +1031,8 @@ fn end_after(e: Entry<'_>, value: TailBytes) -> u64 {
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match kind {
         Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (0, Some(v), None, false),
-        Kind::Nothing => (0, Some(before), None, false),
+        // A room write's that made no record keeps its own version.
+        Kind::Nothing(room) => (0, Some(if room { v } else { before }), None, false),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
         Kind::Call => (0, None, None, true),
         Kind::Mark => (0, None, None, false),
@@ -1050,10 +1051,12 @@ pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<C
 }
 
 /// The answer kept for a record applied from entry `index`: a change's own
-/// version `v`; for a remove of nothing, the row's version `before` it;
-/// for a resend's refusal, its code, and for a `conflict` the version it
-/// named; for a call taken, `skipped`, since a call's answer is its run's;
-/// for a bare mark, done with no version, since it changes no row.
+/// version `v`, as for a room write that made no record (outcome 4; spec/
+/// SURFACE.md 5.9, "The answers"); for a remove of nothing, the row's
+/// version `before` it; for a resend's refusal, its code, and for a
+/// `conflict` the version it named; for a call taken, `skipped`, since a
+/// call's answer is its run's; for a bare mark, done with no version,
+/// since it changes no row.
 pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match *body {
         Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),
