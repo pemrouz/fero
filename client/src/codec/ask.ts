@@ -6,6 +6,7 @@
 // |---|---|---|
 // | 14 | the change | a kind byte as SHAPES 5.2 field 2, then the change as 5.1; for a bare mark, the kind byte, then the output slot as a u16 |
 // | 15 | the guard | a u8 kind, then its operand; a bare mark has none |
+// | 16 | the op | with more-flags bit 5 only: a u8 kind, then for the bounded add its bounds |
 // | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
 //
 // The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4
@@ -13,11 +14,18 @@
 // kind of 7 or more is refused BadGuard: a guard the leader does not know is never a write
 // taken unguarded.
 //
-// A write's kind byte has record kind 0 and bit 7 clear: an ask's more flags have no fields
-// yet. Change type 3 is refused MustUnderstand before anything else in the byte (SHAPES 11.11
-// rule 3); then another record kind, or bit 7, is refused BadKind. The
+// A write's kind byte has record kind 0. Change type 3 is refused MustUnderstand before anything
+// else in the byte (SHAPES 11.11 rule 3); then another record kind is refused BadKind. The
 // change's bytes are a record's field 11 as they stand, so the leader copies them once, and a
 // resend puts a fresh head before the same bytes (write-surface.2).
+//
+// **Ops** (field 16, since slice 4's step A2; wire's op.rs). A write with an op sets bit 7 of its
+// kind byte, and the more-flags byte after it is exactly bit 5 (MORE_OP); any other more-flags
+// byte is BadKind. The change is an update with no `at` (else BadOp), and its value is the
+// operand. After the guard comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds; for
+// 4, a u8 that says which bounds follow, bit 0 a min and bit 1 a max, then each as a value, the
+// min first. Another kind, or a bounds byte of 0 or with another bit, is BadOp. The bytes say
+// nothing of the operand's kind or a bound's: the leader judges them.
 //
 // **Marks** (SHAPES 7.5 field 14; server/derive/DESIGN.md 3). A deriver's write sets bit 6 of
 // its kind byte (`marked`): the ask's stream is the reader's, bit 63 set, and its number the
@@ -46,8 +54,76 @@ export type Guard =
   | { kind: 'lock', name: string, token: Parts }
   | { kind: 'expired' }
 
-/** One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives it. */
-export interface AskWrite { change: Change, guard: Guard, marked?: boolean }
+/**
+ * An op (field 16): what the leader works out on the number the write's path holds, the
+ * change's value its operand. A bound is boxed, since any value is a bound's bytes (the leader
+ * judges its kind); null when it is not there. The bounded add has at least one.
+ */
+export type Op =
+  | { kind: 'add' }
+  | { kind: 'max' }
+  | { kind: 'min' }
+  | { kind: 'bounded', min: { value: unknown } | null, max: { value: unknown } | null }
+
+/**
+ * One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives
+ * it. `op` is field 16, absent when the write has none; a read gives it only when there is one.
+ */
+export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op }
+
+/** More-flags bit 5 (field 14): an op follows the guard. */
+export const MORE_OP = 0x20
+
+const OP_ADD = 1
+const OP_MAX = 2
+const OP_MIN = 3
+const OP_BOUNDED = 4
+const BOUND_MIN = 1
+const BOUND_MAX = 2
+
+/** An op's field 16: its kind, and for the bounded add which bounds follow, then each. */
+const putOp = (w: Writer, op: Op): void => {
+  switch (op?.kind) {
+    case 'add': w.u8(OP_ADD); return
+    case 'max': w.u8(OP_MAX); return
+    case 'min': w.u8(OP_MIN); return
+    case 'bounded': {
+      const { min, max } = op
+      const boxed = (b: unknown): boolean => b === null || (typeof b === 'object' && 'value' in (b as object))
+      if (!boxed(min) || !boxed(max)) throw new Refused('Unencodable', 'a bound that is not boxed')
+      if (min === null && max === null) throw new Refused('BadOp', 'a bounded add with no bound')
+      w.u8(OP_BOUNDED)
+      w.u8((min === null ? 0 : BOUND_MIN) | (max === null ? 0 : BOUND_MAX))
+      if (min !== null) putValue(w, min.value)
+      if (max !== null) putValue(w, max.value)
+      return
+    }
+    default: throw new Refused('BadOp', `an op of kind ${String((op as { kind?: unknown } | null)?.kind)}`)
+  }
+}
+
+/** An op's field 16, read strictly. A refused read leaves the reader where it was. */
+const readOp = (r: Reader): Op => {
+  const at = r.at
+  try {
+    switch (r.u8()) {
+      case OP_ADD: return { kind: 'add' }
+      case OP_MAX: return { kind: 'max' }
+      case OP_MIN: return { kind: 'min' }
+      case OP_BOUNDED: {
+        const which = r.u8()
+        if (which === 0 || (which & ~(BOUND_MIN | BOUND_MAX)) !== 0) throw new Refused('BadOp', `a bounds byte of ${which}`)
+        const min = which & BOUND_MIN ? { value: readValue(r) } : null
+        const max = which & BOUND_MAX ? { value: readValue(r) } : null
+        return { kind: 'bounded', min, max }
+      }
+      default: throw new Refused('BadOp', 'an op kind other than 1 to 4')
+    }
+  } catch (e) {
+    r.at = at
+    throw e
+  }
+}
 
 /** One item of an ask: a write, or a deriver's bare mark and its output slot. */
 export type AskItem = { kind: 'write', write: AskWrite } | { kind: 'mark', slot: number }
@@ -121,9 +197,18 @@ export const putAskWrite = (w: Writer, a: AskWrite): void => {
   const n = w.n
   try {
     if (a.marked !== undefined && typeof a.marked !== 'boolean') throw new Refused('Unencodable', `marked of ${String(a.marked)}`)
-    w.u8(changeBits(a.change) | (a.marked === true ? HAS_MARK : 0))
+    const op = a.op
+    const bits = changeBits(a.change) | (a.marked === true ? HAS_MARK : 0)
+    if (op === undefined) {
+      w.u8(bits)
+    } else {
+      if (a.change.type !== 'update' || a.change.at !== null) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+      w.u8(bits | HAS_MORE)
+      w.u8(MORE_OP)
+    }
     putChange(w, a.change)
     putGuard(w, a.guard)
+    if (op !== undefined) putOp(w, op)
   } catch (e) {
     w.n = n
     throw e
@@ -138,10 +223,17 @@ export const readAskWrite = (r: Reader): AskWrite => {
     // Change type 3 wins over any other fault in the byte, as in a record (SHAPES 11.11
     // rule 3): a must-understand code first, then the record kind and bit 7.
     const type = typeOf(kind)
-    if (recordKind(kind) !== KIND_CHANGE || kind & HAS_MORE) throw new Refused('BadKind')
+    if (recordKind(kind) !== KIND_CHANGE) throw new Refused('BadKind')
+    const hasOp = (kind & HAS_MORE) !== 0
+    if (hasOp) {
+      if (r.u8() !== MORE_OP) throw new Refused('BadKind', 'a more-flags byte other than bit 5')
+      if (type !== 'update' || kind & HAS_AT) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    }
     const change = readChange(r, type, (kind & HAS_AT) !== 0)
     const guard = readGuard(r)
-    return { change, guard, marked: (kind & HAS_MARK) !== 0 }
+    const write: AskWrite = { change, guard, marked: (kind & HAS_MARK) !== 0 }
+    if (hasOp) write.op = readOp(r)
+    return write
   } catch (e) {
     r.at = at
     throw e

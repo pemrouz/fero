@@ -27,7 +27,7 @@ import { putValue, readValue } from '../src/codec/value.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from '../src/codec/change.ts'
 import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
-import { type Ask, type AskItem, type AskNumbers, type Guard, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
+import { type Ask, type AskItem, type AskNumbers, type AskWrite, type Guard, type Op, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 import { type Message, CAP, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
@@ -194,10 +194,25 @@ const slotsOf = (j: J): SlotAt[] => (j as J[]).map((e) => ({ slot: Number(e.slot
 const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
 const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
 
-const itemOf = (j: J): AskItem => j[0] === 'mark' ? { kind: 'mark', slot: Number(j[1]) }
-  : { kind: 'write', write: { change: changeOf(j[1].change), guard: guardOf(j[1].guard), marked: j[1].mark } }
-const itemJson = (i: AskItem): J => i.kind === 'mark' ? ['mark', String(i.slot)]
-  : ['write', { change: changeJson(i.write.change), guard: guardJson(i.write.guard), mark: i.write.marked }]
+// An op (field 16, since slice 4's A2), as wire's golden_link.rs prints one: a write with no op
+// has no `op` key, so a file of before ops reads as it did.
+const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
+const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
+const opJson = (o: Op): J => o.kind === 'bounded'
+  ? ['bounded', { min: nullOr(o.min, (b) => valueJson(b.value)), max: nullOr(o.max, (b) => valueJson(b.value)) }]
+  : [o.kind]
+const writeOf = (j: J): AskWrite => {
+  const w: AskWrite = { change: changeOf(j.change), guard: guardOf(j.guard), marked: j.mark }
+  if (j.op !== undefined) w.op = opOf(j.op)
+  return w
+}
+const writeJson = (w: AskWrite): J => {
+  const j: J = { change: changeJson(w.change), guard: guardJson(w.guard), mark: w.marked }
+  if (w.op !== undefined) j.op = opJson(w.op)
+  return j
+}
+const itemOf = (j: J): AskItem => j[0] === 'mark' ? { kind: 'mark', slot: Number(j[1]) } : { kind: 'write', write: writeOf(j[1]) }
+const itemJson = (i: AskItem): J => i.kind === 'mark' ? ['mark', String(i.slot)] : ['write', writeJson(i.write)]
 
 const askOf = (m: J): Ask => {
   const stream = BigInt(m.stream)
@@ -417,11 +432,8 @@ const FORMS: Record<string, Form> = {
     },
   },
   'ask-write': {
-    write: (w, m) => putAskWrite(w, { change: changeOf(m.change), guard: guardOf(m.guard), marked: m.mark }),
-    read: (r) => {
-      const a = readAskWrite(r)
-      return { change: changeJson(a.change), guard: guardJson(a.guard), mark: a.marked }
-    },
+    write: (w, m) => putAskWrite(w, writeOf(m)),
+    read: (r) => writeJson(readAskWrite(r)),
   },
   'ask-mark': {
     write: (w, m) => putAskMark(w, Number(m.slot)),
