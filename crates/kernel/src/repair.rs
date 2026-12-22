@@ -401,10 +401,15 @@ impl Repair {
 
     /// A leader's append replaced the log from index `from` on, its rows
     /// flushed: the marks at or past it go, with their asks.
+    #[inline]
     pub fn cut(&mut self, from: u64, fx: &mut Fx) {
-        if self.bad.is_empty() {
-            return;
+        if !self.bad.is_empty() {
+            self.replaced(from, fx);
         }
+    }
+
+    /// The marks at or past `from` go.
+    fn replaced(&mut self, from: u64, fx: &mut Fx) {
         rule!("disk-incarnation.1", {
             let keep = self.bad.partition_point(|b| b.mark.index < from);
             if keep < self.bad.len() {
@@ -529,8 +534,8 @@ impl Repair {
             return;
         }
         rule!("par-repair.2", {
+            let many = self.copies.iter().filter(|c| c.voter).nth(1).is_some();
             let voters = self.copies.iter().filter(|c| c.voter).map(|c| c.peer);
-            let many = voters.clone().nth(1).is_some();
             let mut matches = f.matches.iter().copied();
             let mut best: Option<(u64, u64)> = None;
             for peer in voters {
