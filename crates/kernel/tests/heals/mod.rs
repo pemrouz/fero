@@ -825,7 +825,8 @@ pub fn model(w: &W) -> Got {
                 return Got::Remove(x);
             }
         }
-        if v.len() <= 2 && timed {
+        // Three live machines settle both rules, whatever time does.
+        if v.len() <= 2 && timed && live < 3 {
             wait = true;
         }
         if v.len() == 2 && live < 3 && count > 2 && !retiring(v[0]) && !retiring(v[1]) && v.contains(&me) {

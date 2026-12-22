@@ -103,7 +103,10 @@ impl Codes {
     /// each, back to back. False for a machine that said nothing.
     #[must_use]
     pub fn runs(&self, n: u32, allowed: &[u8]) -> bool {
-        self.rows.get(ix(n)).is_some_and(|said| said.chunks_exact(16).any(|h| allowed.chunks_exact(16).any(|a| a == h)))
+        // Compared as arrays of 16 bytes, two words, not as slices, which
+        // would call `memcmp` for each.
+        let allowed = allowed.as_chunks::<16>().0;
+        self.rows.get(ix(n)).is_some_and(|said| said.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
     }
 
     /// The room its lists hold, in bytes.
@@ -399,7 +402,9 @@ impl Heal {
     }
 
     /// Whether the last step left it at rest: it gave nothing and waits on
-    /// nothing that time or an answer alone can move.
+    /// nothing that time or an answer alone can move. Node asks it at a
+    /// tick before it builds the step's facts, one field read.
+    #[inline]
     #[must_use]
     pub fn at_rest(&self) -> bool {
         self.rest
@@ -566,7 +571,7 @@ impl Heal {
         // machine only by its listing waits: time alone moves it.
         let c = if len64(v) <= 2 { self.count(f, allowed) } else { Count::default() };
         let count = c.all;
-        if c.timed {
+        if c.timed && c.live < 3 {
             *wait = true;
         }
         if let [a, b] = *v {
@@ -685,9 +690,9 @@ impl Heal {
         let r = f.home.record(f.own.group())?;
         let p = f.own.placement();
         let raise = f.own.incarnation() > r.incarnation;
-        let differs = r.voters != f.voters
-            || r.learners != f.learners
-            || (r.placement != p && len64(p) >= len64(r.placement))
+        let differs = !same(r.voters, f.voters)
+            || !same(r.learners, f.learners)
+            || (!same(r.placement, p) && len64(p) >= len64(r.placement))
             || raise;
         if !differs {
             self.asked = None;
@@ -748,25 +753,28 @@ impl Heal {
         if !rule!("healing-self.17", true, off = false) {
             return None;
         }
+        // While the last dial waits its time, no spare is looked for.
+        if self.dial_waits(f) {
+            *wait = true;
+            return None;
+        }
         let mut best: Option<((u64, Rank), u32)> = None;
         for (n, m) in f.machines.rows().skip(1) {
+            // Ranked first, as a pick is: one no better than the best so
+            // far is passed over unread.
+            let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(f, n, m));
+            if best.is_some_and(|(k, _)| key >= k) {
+                continue;
+            }
             if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
                 continue;
             }
             if retiring(n, m) || full(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
-            let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(f, n, m));
-            if best.is_none_or(|(k, _)| key < k) {
-                best = Some((key, n));
-            }
+            best = Some((key, n));
         }
-        let (_, n) = best?;
-        if self.dial_waits(f) {
-            *wait = true;
-            return None;
-        }
-        Some(n)
+        best.map(|(_, n)| n)
     }
 
     /// Whether the last dial still waits its time.
@@ -779,6 +787,9 @@ impl Heal {
     /// members, and each other machine not retiring, able to run an
     /// allowed hash, and not gone nor gone by a hint or listed by a
     /// directory within `evict.after`; the live ones are those not gone.
+    ///
+    /// The walk stops once three live machines are counted: then neither
+    /// rule can hold, whatever the rest of the table says.
     fn count(&self, f: &Facts<'_>, allowed: &[u8]) -> Count {
         let mut c = Count::default();
         for &x in f.voters.iter().chain(f.learners) {
@@ -786,6 +797,9 @@ impl Heal {
             c.live += u64::from(!self.gone(f, x));
         }
         for (n, m) in f.machines.rows() {
+            if c.live >= 3 {
+                break;
+            }
             if member(f, m.peer) || retiring(n, m) || !(n == 0 || f.codes.runs(n, allowed)) {
                 continue;
             }
@@ -895,6 +909,14 @@ fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
 /// Whether `x` is in the group's config.
 fn member(f: &Facts<'_>, x: u64) -> bool {
     f.voters.binary_search(&x).is_ok() || f.learners.binary_search(&x).is_ok()
+}
+
+/// Whether two short lists of peers are the same, compared word by word:
+/// a slice compare calls the C library's `memcmp`, which costs more than
+/// the step's every other read for lists of three (`tests/heal_speed.rs`).
+#[inline]
+fn same(a: &[u64], b: &[u64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y)
 }
 
 /// Whether row `n`, `m`, said it is retiring; this server's own never

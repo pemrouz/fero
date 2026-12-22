@@ -9,7 +9,10 @@
 //! own and able to run the resource's code; a group that heals on three
 //! machines has a fourth, its one spare, so its line says 4. The cases, printed in
 //! nanoseconds an input:
-//! - `tick`: a tick of a healthy group of three voters, at rest;
+//! - `rest?`: Node's ask of a healthy group's heal whether it is at rest,
+//!   which it makes at a tick before it builds the step's facts;
+//! - `tick`: a tick of a healthy group of three voters, at rest, its facts
+//!   built;
 //! - `step`: the full step on that group, every item read, giving nothing;
 //! - `pick`: the step on a group whose third voter is gone, giving a
 //!   placement with a pick in its place, every machine ranked;
@@ -19,16 +22,33 @@
 //!   promotion;
 //! - `update`: the step on a healthy group whose record names an old
 //!   config, giving the record's update, the clock a dial's time on each
-//!   time, so no ask waits.
-//!   After each change, `Heal::dropped`, so the next step gives it again.
+//!   time, so no ask waits;
+//! - `first`: growth's first step, on a group of one voter placed on
+//!   itself whose record took no first placement, giving the first
+//!   placement with two picks, every machine ranked twice, the clock a
+//!   dial's time on;
+//! - `from one`: a group of one voter placed on three, the two others
+//!   learners caught up, giving the first promotion, the machines counted;
+//! - `dial`: a group whose third voter is gone and whose spares a directory
+//!   listed but no link reached, giving a dial of the quietest, the clock a
+//!   dial's time on each time;
+//! - `dial wait`: the same group while the last dial waits its time,
+//!   giving nothing.
+//!   After each change, `Heal::dropped`, so the next step gives it again;
+//!   after the timed runs, one more step must give the case's change.
+//!   (Before G8's review fixes the clock did not move after the first
+//!   update, so `update` timed the step that waits on its ask.)
 //!
 //! The yardsticks. A tick at rest has nothing to stand beside it but the
 //! floor of a step: one index into a plain list of words. A step reads the
 //! group's record and finds each voter's machine, so its yardstick is
 //! those reads alone: the record's lookup in the home table and a lookup
-//! of each placed machine in the table of machines. A pick reads every
-//! machine, so its yardstick is a walk of every machine's copies, the
-//! least kept. Each run of a case is timed right after a run of its
+//! of each placed machine in the table of machines. The step that gives
+//! nothing also compares the record's voters, learners and placement with
+//! the group's, so its yardstick adds those three compares, written as
+//! plain slice compares (`!=`), which call the C library's `memcmp`. A
+//! pick, a count or a dial reads every machine, so its yardstick is a
+//! walk of every machine's copies, the least kept. Each run of a case is timed right after a run of its
 //! yardstick, so a swing of the shared box moves both, and the line prints
 //! the median of 5 of each and the median of the 5 ratios. Before the 5,
 //! the case and the yardstick run in turn until the case's time holds
@@ -63,7 +83,10 @@ use wire::system::{put_group, put_placement, put_record, put_settings, Gate, Gro
 
 const EVICT: u64 = 600_000;
 const AGAIN: u64 = 1_000;
-const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: 200, again_ms: AGAIN };
+/// The heal's `evict.after` is far longer than the table's, so a clock
+/// moved a dial's time on at each input never ages a machine's reach; the
+/// table marks a machine gone at its own tick, which the cases never take.
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAIN };
 const T0: u64 = 7_000_000;
 const NOW: u64 = T0 + EVICT + 100_000;
 const HASH: [u8; 16] = [0x5a; 16];
@@ -133,6 +156,13 @@ enum Shape {
     Learning,
     /// Healthy, its record naming voters 0 and 1 alone.
     Behind,
+    /// One voter, 0, placed on itself, its record founding's alone.
+    Founding,
+    /// One voter, 0, placed on 0, 1 and 2, the two others learners caught
+    /// up, the record the same.
+    OneVoter,
+    /// Gone, every spare listed but on no link.
+    Unreached,
 }
 
 /// A table of `n` machines and a group of `shape` on it.
@@ -141,7 +171,7 @@ fn world(n: u32, shape: Shape) -> World {
     let mut t = Machines::new(&members::Opts { me, address: "me:7000", hosts: &[], evict_ms: EVICT, dial_ms: AGAIN });
     let mut mfx = members::Fx::new();
     t.tick(T0, &mut mfx);
-    let gone = shape != Shape::Healthy && shape != Shape::Behind;
+    let gone = matches!(shape, Shape::Gone | Shape::Healed | Shape::Learning | Shape::Unreached);
     let addresses: Vec<String> = (0..n).map(|k| format!("10.0.{}.{}:7000", k / 250, k % 250)).collect();
     let list = |ks: &[u32]| -> Vec<u8> {
         let entries: Vec<Listed<'_>> = ks
@@ -173,7 +203,7 @@ fn world(n: u32, shape: Shape) -> World {
     }
     let live: Vec<u32> = (1..n).filter(|&k| !(gone && k == 2)).collect();
     take(&mut t, &list(&live), NOW - 1_000, &mut mfx);
-    for &k in &live {
+    for &k in live.iter().filter(|&&k| shape != Shape::Unreached || k < 3) {
         t.up(k, true, machine(k), NOW, &mut mfx).unwrap();
     }
     t.tick(NOW, &mut mfx);
@@ -183,25 +213,38 @@ fn world(n: u32, shape: Shape) -> World {
     }
     let three = [peer(0), peer(1), peer(2)];
     let healed = [peer(0), peer(1), peer(3)];
-    let learning = shape == Shape::Learning;
-    let placement: &[u64] = if matches!(shape, Shape::Healed | Shape::Learning) { &healed } else { &three };
-    let learners: Vec<u64> = if learning { vec![peer(3)] } else { Vec::new() };
-    let config_at = if learning { 13 } else { 10 };
+    let one = [peer(0)];
+    let placement: &[u64] = match shape {
+        Shape::Healed | Shape::Learning => &healed,
+        Shape::Founding => &one,
+        _ => &three,
+    };
+    let (voters, learners): (&[u64], Vec<u64>) = match shape {
+        Shape::Learning => (&three, vec![peer(3)]),
+        Shape::Founding => (&one, Vec::new()),
+        Shape::OneVoter => (&one, vec![peer(1), peer(2)]),
+        _ => (&three, Vec::new()),
+    };
+    let config_at = if learners.is_empty() { 10 } else { 13 };
     let mut home = Home::new();
     let options = [wire::value::OBJECT, 0];
     let mut body = Vec::new();
     put_settings(&mut body, &Settings { version: 1, options: &options, hashes: &HASH, gate: Gate::Open });
     home.apply(1, &record(&body)).unwrap();
     home.apply(1, &group(GroupKind::Founding, &[peer(0)], &[], &[peer(0)], 0)).unwrap();
-    home.apply(2, &group(GroupKind::FirstPlacement, &[], &[], &three, 0)).unwrap();
-    let (rv, rat): (&[u64], u64) = if shape == Shape::Behind { (&three[..2], 8) } else { (&three, config_at) };
-    home.apply(3, &group(GroupKind::Update, rv, &learners, placement, rat)).unwrap();
+    if shape != Shape::Founding {
+        home.apply(2, &group(GroupKind::FirstPlacement, &[], &[], &three, 0)).unwrap();
+        let (rv, rat): (&[u64], u64) = if shape == Shape::Behind { (&three[..2], 8) } else { (voters, config_at) };
+        home.apply(3, &group(GroupKind::Update, rv, &learners, placement, rat)).unwrap();
+    }
     let mut own = Own::new(0);
     let mut body = Vec::new();
     put_placement(&mut body, placement);
     own.apply(9, &record(&body)).unwrap();
-    let mut voters = three.to_vec();
+    let mut voters = voters.to_vec();
     voters.sort_unstable();
+    let mut learners = learners;
+    learners.sort_unstable();
     let mut heal = Heal::new(OPTS);
     heal.lead(config_at);
     for &p in voters.iter().chain(&learners) {
@@ -226,9 +269,14 @@ fn world(n: u32, shape: Shape) -> World {
 }
 
 impl World {
-    /// One step at the world's time; `tick` for a tick.
+    /// One input at the world's time: a step, a tick, or the ask whether
+    /// the heal is at rest, which gives nothing.
     #[inline]
-    fn step(&mut self, tick: bool) -> Option<Out> {
+    fn step(&mut self, how: How) -> Option<Out> {
+        if how == How::Rest {
+            black_box(black_box(&self.heal).at_rest());
+            return None;
+        }
         let f = Facts {
             now: black_box(self.now),
             voters: &self.voters,
@@ -241,7 +289,7 @@ impl World {
             home: &self.home,
             own: &self.own,
         };
-        if tick {
+        if how == How::Tick {
             self.heal.tick(black_box(&f), &mut self.fx)
         } else {
             self.heal.step(black_box(&f), &mut self.fx)
@@ -259,12 +307,21 @@ fn room(_: &World) -> u64 {
     0
 }
 
+/// Which input a case times.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    Step,
+    Tick,
+    /// `Heal::at_rest` alone.
+    Rest,
+}
+
 /// A case: `inputs` steps on a warm world, the change each must give.
 #[derive(Clone, Copy)]
 struct Case {
     name: &'static str,
     shape: Shape,
-    tick: bool,
+    how: How,
     want: Option<Out>,
     yard: Yard,
 }
@@ -275,6 +332,8 @@ enum Yard {
     Word,
     /// The group's record looked up, and each placed machine.
     Reads,
+    /// Those, and the record's three lists compared with the group's.
+    Compared,
     /// A walk of every machine's copies, the least kept.
     Walk,
 }
@@ -282,11 +341,11 @@ enum Yard {
 fn run(w: &mut World, c: &Case, inputs: u32) -> u128 {
     let start = Instant::now();
     for _ in 0..inputs {
-        let out = w.step(c.tick);
+        let out = w.step(c.how);
         if c.want.is_some() {
             w.heal.dropped();
         }
-        if matches!(out, Some(Out::Update { .. })) {
+        if matches!(out, Some(Out::Update { .. } | Out::First | Out::Dial(_))) {
             w.now += AGAIN;
         }
         black_box(out);
@@ -306,6 +365,16 @@ fn yard(w: &World, which: Yard, inputs: u32) -> u128 {
             }
             Yard::Reads => {
                 black_box(w.home.record(black_box(0)));
+                for &p in &w.placed {
+                    black_box(w.machines.server(black_box(p)));
+                }
+            }
+            Yard::Compared => {
+                let r = w.home.record(black_box(0)).unwrap();
+                let p = w.own.placement();
+                black_box(r.voters != black_box(&w.voters[..]));
+                black_box(r.learners != black_box(&w.learners[..]));
+                black_box(r.placement != black_box(p));
                 for &p in &w.placed {
                     black_box(w.machines.server(black_box(p)));
                 }
@@ -331,37 +400,50 @@ fn shown(tenths: u128) -> String {
 #[ignore = "a timed reading: run alone, see the file's head"]
 fn speed() {
     let gone = Some(Out::Place);
+    let step = |name, shape, want, yard| Case { name, shape, how: How::Step, want, yard };
     let cases = [
-        Case { name: "tick", shape: Shape::Healthy, tick: true, want: None, yard: Yard::Word },
-        Case { name: "step", shape: Shape::Healthy, tick: false, want: None, yard: Yard::Reads },
-        Case { name: "pick", shape: Shape::Gone, tick: false, want: gone, yard: Yard::Walk },
-        Case { name: "add", shape: Shape::Healed, tick: false, want: Some(Out::Learner(peer(3))), yard: Yard::Reads },
-        Case {
-            name: "promote",
-            shape: Shape::Learning,
-            tick: false,
-            want: Some(Out::Promote(peer(3))),
-            yard: Yard::Reads,
-        },
-        Case {
-            name: "update",
-            shape: Shape::Behind,
-            tick: false,
-            want: Some(Out::Update { at: 10 }),
-            yard: Yard::Reads,
-        },
+        Case { name: "rest?", shape: Shape::Healthy, how: How::Rest, want: None, yard: Yard::Word },
+        Case { name: "tick", shape: Shape::Healthy, how: How::Tick, want: None, yard: Yard::Word },
+        step("step", Shape::Healthy, None, Yard::Compared),
+        step("pick", Shape::Gone, gone, Yard::Walk),
+        step("add", Shape::Healed, Some(Out::Learner(peer(3))), Yard::Reads),
+        step("promote", Shape::Learning, Some(Out::Promote(peer(3))), Yard::Reads),
+        step("update", Shape::Behind, Some(Out::Update { at: 10 }), Yard::Reads),
+        step("first", Shape::Founding, Some(Out::First), Yard::Walk),
+        step("from one", Shape::OneVoter, Some(Out::Promote(peer(1))), Yard::Walk),
+        step("dial", Shape::Unreached, Some(Out::Dial(0)), Yard::Walk),
+        step("dial wait", Shape::Unreached, None, Yard::Walk),
     ];
     for n in [3u32, 100, 1_000] {
         for c in &cases {
             // Three machines hold no spare: a group that heals has a fourth.
-            let rows = if n == 3 && !matches!(c.shape, Shape::Healthy | Shape::Behind) { 4 } else { n };
+            let rows = if n == 3 && matches!(c.shape, Shape::Gone | Shape::Healed | Shape::Learning | Shape::Unreached)
+            {
+                4
+            } else {
+                n
+            };
             let mut w = world(rows, c.shape);
-            let first = w.step(c.tick);
-            assert_eq!(first, c.want, "{} on {n} machines: the change", c.name);
+            let mut first = w.step(c.how);
+            if c.name == "dial wait" {
+                // The dial is asked; until its time passes, the step waits.
+                assert!(matches!(first, Some(Out::Dial(_))), "{} on {n} machines: the dial first", c.name);
+                first = w.step(c.how);
+                assert!(!w.heal.at_rest(), "{} on {n} machines: waits", c.name);
+            }
+            match c.want {
+                Some(Out::Dial(_)) => assert!(matches!(first, Some(Out::Dial(_))), "{} on {n} machines", c.name),
+                want => assert_eq!(first, want, "{} on {n} machines: the change", c.name),
+            }
             if c.want.is_some() {
                 w.heal.dropped();
             }
-            if c.name == "tick" {
+            // An ask or a dial is made again only a dial's time on.
+            if matches!(first, Some(Out::Update { .. } | Out::First | Out::Dial(_))) {
+                w.now += AGAIN;
+            }
+            if matches!(c.how, How::Tick | How::Rest) {
+                assert_eq!(w.step(How::Step), None, "{} on {n} machines: nothing", c.name);
                 assert!(w.heal.at_rest(), "at rest");
             }
             let inputs: u32 = if c.yard == Yard::Walk { 4_000_000 / (n + 10) } else { 1_000_000 };
@@ -386,14 +468,21 @@ fn speed() {
                 ratios.push(took * 100 / y);
             }
             let grew = room(&w) - before;
+            // The timed inputs gave the change, not a wait.
+            let last = w.step(c.how);
+            assert_eq!(core::mem::discriminant(&last), core::mem::discriminant(&c.want), "{} on {n}: timed", c.name);
+            if let (Some(x), Some(y)) = (last, c.want) {
+                assert_eq!(core::mem::discriminant(&x), core::mem::discriminant(&y), "{} on {n}: timed", c.name);
+            }
             let yard = match c.yard {
                 Yard::Word => "a list's index",
                 Yard::Reads => "the record and the placed machines found",
+                Yard::Compared => "those, and the record's lists compared",
                 Yard::Walk => "a walk of every machine's copies",
             };
             let ratio = median(ratios);
             println!(
-                "{rows:>5} machines {:<8} {:>7} ns, {yard} {:>7} ns, {}.{:02} times; warmed {warmed}, room grew {grew}",
+                "{rows:>5} machines {:<9} {:>7} ns, {yard} {:>7} ns, {}.{:02} times; warmed {warmed}, room grew {grew}",
                 c.name,
                 shown(median(times)),
                 shown(median(yards)),
