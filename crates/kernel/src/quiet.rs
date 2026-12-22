@@ -38,7 +38,6 @@
 //! the wiring waits for it (HEAL 6).
 
 use alloc::vec::Vec;
-use core::iter::repeat;
 
 use rule::rule;
 use wire::num::len32;
@@ -147,6 +146,17 @@ pub struct Quiet {
     due: u64,
 }
 
+/// What one walk over the voters found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Walk {
+    /// The voters heard.
+    count: u32,
+    /// The newest ping time heard.
+    newest: u64,
+    /// Each voter heard holds the commit.
+    held: bool,
+}
+
 /// One other voter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Voter {
@@ -162,11 +172,6 @@ struct Voter {
 /// plant).
 fn heard(election: u64, now: u64, ping: Option<u64>) -> bool {
     rule!("raft-prevote-checkquorum.7", ping.is_some_and(|t| now.saturating_sub(t) < election), off = true)
-}
-
-/// Each voter's ping time, a voter past the end of `pings` never reached.
-fn each(pings: &[Option<u64>]) -> impl Iterator<Item = Option<u64>> + '_ {
-    pings.iter().copied().chain(repeat(None))
 }
 
 impl Quiet {
@@ -235,14 +240,14 @@ impl Quiet {
             return;
         }
         // Every voter heard holds the commit, and a majority is heard (fix 3).
-        let (count, due) = self.hear(now, pings);
-        if !rule!("quiet-groups.2", count >= self.need && self.held(now, f, pings), off = true) {
+        if f.matches.len() != self.voters.len() {
             return;
         }
-        let e = self.election;
-        for (v, p) in self.voters.iter_mut().zip(each(pings)) {
-            v.heard = heard(e, now, p);
+        let w = self.walk(now, pings, f.commit, f.matches, None);
+        if !rule!("quiet-groups.2", w.count >= self.need && w.held, off = true) {
+            return;
         }
+        let due = self.next(now, pings, w.newest);
         self.state = State::Quiet { since: now, at: f.commit, leader: self.me };
         self.due = due;
         fx.slept = true;
@@ -359,20 +364,14 @@ impl Quiet {
             return;
         }
         // No majority heard: it wakes, so Raft's own quorum check runs (fix 3).
-        let (count, due) = self.hear(now, pings);
-        if rule!("raft-prevote-checkquorum.7", count < self.need, off = false) {
+        let named = fx.answers.len();
+        let w = self.walk(now, pings, 0, &[], Some(fx));
+        if rule!("raft-prevote-checkquorum.7", w.count < self.need, off = false) {
+            fx.answers.truncate(named);
             self.wake(now, pings, fx);
             return;
         }
-        let e = self.election;
-        for (v, p) in self.voters.iter_mut().zip(each(pings)) {
-            let now_heard = heard(e, now, p);
-            if now_heard && !v.heard {
-                fx.answers.push(v.peer);
-            }
-            v.heard = now_heard;
-        }
-        self.due = due;
+        self.due = self.next(now, pings, w.newest);
     }
 
     /// A quiet copy wakes: a leader gives a made-up answer for each voter
@@ -380,8 +379,8 @@ impl Quiet {
     /// is.
     fn wake(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
         let State::Quiet { leader, .. } = self.state else { return };
-        if leader == self.me {
-            for (v, p) in self.voters.iter().zip(each(pings)) {
+        if leader == self.me && pings.len() == self.voters.len() {
+            for (v, &p) in self.voters.iter().zip(pings) {
                 if heard(self.election, now, p) {
                     fx.answers.push(v.peer);
                 }
@@ -398,46 +397,77 @@ impl Quiet {
 
     /// The ping time of the voter `peer`, if it is one and was reached.
     fn ping(&self, peer: u64, pings: &[Option<u64>]) -> Option<u64> {
-        self.voters.iter().zip(each(pings)).find(|(v, _)| v.peer == peer).and_then(|(_, p)| p)
+        if pings.len() != self.voters.len() {
+            return None;
+        }
+        self.voters.iter().zip(pings).find(|(v, _)| v.peer == peer).and_then(|(_, &p)| p)
     }
 
-    /// How many other voters are heard at `now`, and when a quiet leader
-    /// next needs a look: the ping time of the heard voter whose silence
-    /// would leave less than a majority, plus `election.ms`; [`NEVER`] for
-    /// a lone voter.
-    fn hear(&self, now: u64, pings: &[Option<u64>]) -> (u32, u64) {
+    /// One walk over the voters at `now`: each voter's mark set to whether
+    /// it is heard, and each voter heard that was not at the last walk
+    /// named in `fresh`'s answers, if given. Gives how many are heard, the
+    /// newest ping time heard, and whether each voter heard holds `commit`
+    /// by its match in `matches` (none given: each holds it). Ping times
+    /// not one a voter hear no voter.
+    fn walk(
+        &mut self,
+        now: u64,
+        pings: &[Option<u64>],
+        commit: u64,
+        matches: &[u64],
+        mut fresh: Option<&mut Fx>,
+    ) -> Walk {
+        let mut w = Walk { count: 0, newest: 0, held: true };
+        if pings.len() != self.voters.len() {
+            return w;
+        }
         let e = self.election;
-        let times = || {
-            self.voters
-                .iter()
-                .zip(each(pings))
-                .filter(move |(_, p)| heard(e, now, *p))
-                .map(move |(_, p)| p.unwrap_or(now))
-        };
-        let count = times().fold(0u32, |n, _| n + 1);
+        let mut held = matches.iter();
+        for (v, &p) in self.voters.iter_mut().zip(pings) {
+            let m = held.next().copied().unwrap_or(u64::MAX);
+            let now_heard = heard(e, now, p);
+            if now_heard {
+                w.count += 1;
+                w.newest = w.newest.max(p.unwrap_or(now));
+                w.held &= m >= commit;
+                if !v.heard {
+                    if let Some(fx) = fresh.as_mut() {
+                        fx.answers.push(v.peer);
+                    }
+                }
+            }
+            v.heard = now_heard;
+        }
+        w
+    }
+
+    /// When a quiet leader next needs a look: the ping time of the heard
+    /// voter whose silence would leave less than a majority, plus
+    /// `election.ms`; [`NEVER`] for a lone voter. `newest` is the newest
+    /// ping time heard, the one with a majority of one.
+    fn next(&self, now: u64, pings: &[Option<u64>], newest: u64) -> u64 {
+        let e = self.election;
         let need = self.need;
         let at = match need {
-            0 => return (count, NEVER),
-            1 => times().max().unwrap_or(now),
-            _ => times()
-                .find(|&t| {
-                    let above = times().filter(|&u| u > t).fold(0u32, |n, _| n + 1);
-                    let from = times().filter(|&u| u >= t).fold(0u32, |n, _| n + 1);
-                    above < need && from >= need
-                })
-                .unwrap_or(now),
+            0 => return NEVER,
+            1 => newest,
+            _ => {
+                let times = || {
+                    self.voters
+                        .iter()
+                        .zip(pings)
+                        .filter(move |&(_, &p)| heard(e, now, p))
+                        .map(move |(_, &p)| p.unwrap_or(now))
+                };
+                times()
+                    .find(|&t| {
+                        let above = times().filter(|&u| u > t).fold(0u32, |n, _| n + 1);
+                        let from = times().filter(|&u| u >= t).fold(0u32, |n, _| n + 1);
+                        above < need && from >= need
+                    })
+                    .unwrap_or(now)
+            }
         };
-        (count, at.saturating_add(e))
-    }
-
-    /// Whether every voter heard holds the commit, by its match.
-    fn held(&self, now: u64, f: &Facts<'_>, pings: &[Option<u64>]) -> bool {
-        f.matches.len() == self.voters.len()
-            && self
-                .voters
-                .iter()
-                .zip(each(pings))
-                .zip(f.matches)
-                .all(|((_, p), &m)| m >= f.commit || !heard(self.election, now, p))
+        at.saturating_add(e)
     }
 }

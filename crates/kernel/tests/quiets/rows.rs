@@ -48,6 +48,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_quiet_copy_asked_for_a_vote_wakes", a_quiet_copy_asked_for_a_vote_wakes),
     ("a_quiet_leader_that_hears_no_majority_wakes", a_quiet_leader_that_hears_no_majority_wakes),
     ("a_quiet_leader_with_a_majority_heard_stays_quiet", a_quiet_leader_with_a_majority_heard_stays_quiet),
+    ("ping_times_not_one_a_voter_hear_no_voter", ping_times_not_one_a_voter_hear_no_voter),
     ("a_voter_heard_again_gets_one_made_up_answer", a_voter_heard_again_gets_one_made_up_answer),
     ("a_quiet_copy_whose_raft_sends_wakes", a_quiet_copy_whose_raft_sends_wakes),
     ("a_link_back_sends_the_log_end", a_link_back_sends_the_log_end),
@@ -384,6 +385,30 @@ fn a_quiet_leader_with_a_majority_heard_stays_quiet() -> Result<(), String> {
     asleep(&q, "a quiet leader that heard one voter 20 ms ago")?;
     same("its next look", q.due(), T0 + 2 * E - 20)?;
     same("what the look gave", &fx, &Fx::new())
+}
+
+/// Ping times are one a voter, in the voters' order; a list of another
+/// length is Node's mistake, and hears no voter, so the copy stays awake
+/// or wakes and never goes quiet on it.
+fn ping_times_not_one_a_voter_hear_no_voter() -> Result<(), String> {
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    let f = leads(AT, &BOTH);
+    for t in 0..3 {
+        let now = T0 + t * 50;
+        q.tick(now, &f, &[Some(now)], &mut fx);
+        awake(&q, "a leader given one ping time for two voters")?;
+        q.tick(now, &f, &[Some(now); 3], &mut fx);
+        awake(&q, "a leader given three ping times for two voters")?;
+    }
+    same("what it gave", &fx, &Fx::new())?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.look(T0 + 100, &[Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet leader given one ping time for two voters")?;
+    same("its made-up answers", &fx.answers, &vec![])?;
+    let (mut q, mut fx) = quiet_follower()?;
+    q.look(T0 + 100, &[Some(T0 + 100)], &mut fx);
+    awake(&q, "a quiet follower given one ping time for two voters")?;
+    same("its QUIETs", fx.sends, vec![(B, Said::Wake)])
 }
 
 fn a_voter_heard_again_gets_one_made_up_answer() -> Result<(), String> {
