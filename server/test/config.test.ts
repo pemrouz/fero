@@ -200,6 +200,20 @@ test('T2: the client pin is sticky: server true above a false of this resource, 
   assert.equal(notError(openConfig('orders', { server: true }, false, sources({ argv: ['--fero.server=false'] }))).server, false)
 })
 
+test('T2: a file\'s keys are read lowercased at every depth, as a flag\'s and a variable\'s are (V4-10)', () => {
+  const file = (o: Record<string, unknown>): Made => ({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt(o) } })
+  assert.equal(notError(openConfig('Orders', {}, false, sources(file({ Orders: { server: true } })))).server, true)
+  assert.equal(notError(openConfig('orders', {}, false, sources(file({ ORDERS: { SERVER: false }, Server: true })))).server, false)
+  assert.equal(notError(serverSettings(without('dir'), sources(file({ DIR: '/p' })))).dir, '/p')
+  // A name's rung of dir is refused in a file as FERO_ORDERS_DIR is, naming it as written.
+  isConfig(openConfig('orders', {}, false, sources(file({ ORDERS: { dir: '/o' } }))), /dir from the project's fero\.opt\.ts .* at ORDERS\.dir, a name's rung/)
+  isConfig(serverSettings(BASE, sources(file({ Me: 1 }))), /me from the project's fero\.opt\.ts .* at Me, a layer that may not carry it/)
+  // One object with two keys that lowercase the same is config, naming both.
+  isConfig(serverSettings(BASE, sources(file({ dir: '/a', DIR: '/b' }))), /the project's fero\.opt\.ts \(\/w\/app\/fero\.opt\.ts\) holds one key twice, as dir and DIR/)
+  isConfig(openConfig('totals', {}, false, sources(file({ orders: { server: true }, Orders: { hosts: ['a:1'] } }))), /holds one key twice, as orders and Orders/)
+  isConfig(openConfig('orders', {}, false, sources({ files: { '/w/app/package.json': '{}', [HOME_FILE]: opt({ orders: { Server: true, server: false } }) } })), /the home folder's fero\.opt\.ts .* holds one key twice, as orders\.Server and orders\.server/)
+})
+
 test('T2: a name that can have no rung reads the global rung alone (config-cascade.1)', () => {
   const m: Made = {
     env: { FERO_SERVER: 'true', FERO_ORDERS_2_SERVER: 'false' },

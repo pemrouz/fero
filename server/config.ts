@@ -216,18 +216,32 @@ const projectFile = (s: Sources, resource: string): string | null | FeroError =>
   }
 }
 
-/** A file's values, as entries: each leaf of its object, arrays being leaves. */
-const fileEntries = (o: Readonly<Record<string, unknown>>, where: string): Entry[] => {
+/**
+ * A file's values, as entries: each leaf of its object, arrays being leaves. Its keys are read
+ * lowercased at every depth, as a flag's and a variable's are (V4-10), and named as written;
+ * gives the two spellings instead when one object holds two keys that lowercase the same.
+ */
+const fileEntries = (o: Readonly<Record<string, unknown>>, where: string): Entry[] | { twice: string } => {
   const out: Entry[] = []
-  const walk = (node: Readonly<Record<string, unknown>>, at: string[]): void => {
+  const walk = (node: Readonly<Record<string, unknown>>, at: readonly string[], written: readonly string[]): string | null => {
+    const seen = new Map<string, string>()
     for (const k of Object.keys(node)) {
+      const low = k.toLowerCase()
+      const had = seen.get(low)
+      if (had !== undefined) return `${[...written, had].join('.')} and ${[...written, k].join('.')}`
+      seen.set(low, k)
       const v = node[k]
-      if (isPlain(v)) walk(v, [...at, k])
-      else out.push({ words: [...at, k], value: v, said: `${where} at ${[...at, k].join('.')}` })
+      if (isPlain(v)) {
+        const twice = walk(v, [...at, low], [...written, k])
+        if (twice !== null) return twice
+      } else {
+        out.push({ words: [...at, low], value: v, said: `${where} at ${[...written, k].join('.')}` })
+      }
     }
+    return null
   }
-  walk(o, [])
-  return out
+  const twice = walk(o, [], [])
+  return twice === null ? out : { twice }
 }
 
 /** One file read: its entries, none when it is not there, or a FeroError naming it. */
@@ -245,7 +259,11 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
   if ('line' in got) {
     return config(resource, `${where} is not data at line ${got.line}: ${got.what}`, 'Write the file as export default { key: value }, with plain values only: fero reads it as data and never runs it.')
   }
-  return fileEntries(got.value, where)
+  const entries = fileEntries(got.value, where)
+  if (!Array.isArray(entries)) {
+    return config(resource, `${where} holds one key twice, as ${entries.twice}: a file's keys are read lowercased, as a flag's and a variable's are`, 'Give each key once, in lowercase.')
+  }
+  return entries
 }
 
 /** Every layer but the call, read. */
