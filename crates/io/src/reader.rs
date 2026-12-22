@@ -527,6 +527,9 @@ pub const ASKS: usize = 64;
 pub struct ReaderThread {
     tx: Option<SyncSender<ReadAsk>>,
     answers: Option<Receiver<ReadAnswer>>,
+    /// Each kernel thread's own queues under a thread a group, told to
+    /// the reader's thread as the thread is made ([`ReaderThread::join`]).
+    joins: Option<Sender<Joined>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -539,11 +542,27 @@ impl ReaderThread {
     pub fn start(reader: JournalReader, bell: Bell) -> io::Result<ReaderThread> {
         let (tx, rx) = mpsc::sync_channel(ASKS);
         let (atx, answers) = mpsc::channel();
+        let (jtx, joins) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let st = Arc::clone(&stop);
-        let thread =
-            thread::Builder::new().name("fero-reader".into()).spawn(move || serve(reader, &rx, &atx, &bell, &st))?;
-        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), stop, thread: Some(thread) })
+        let thread = thread::Builder::new()
+            .name("fero-reader".into())
+            .spawn(move || serve(reader, (rx, atx, bell), &joins, &st))?;
+        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, thread: Some(thread) })
+    }
+
+    /// Kernel thread's own ends under a thread a group (spec/SHELL.md
+    /// 2.15, as built at HT4, pick 13): a queue of its asks, with an
+    /// outbox of `cap` bytes, and a queue of their answers, each rung on
+    /// `bell`. The reader takes every thread's asks queued when it wakes
+    /// into one pass. None once the reader stopped.
+    pub fn join(&self, cap: usize, bell: Bell) -> Option<(PortOut<ReadAsk>, PortIn<ReadAnswer>)> {
+        let t = self.thread.as_ref()?;
+        let (tx, rx) = mpsc::sync_channel(ASKS);
+        let (atx, answers) = mpsc::channel();
+        self.joins.as_ref()?.send((rx, atx, bell)).ok()?;
+        t.thread().unpark();
+        Some((PortOut::new(tx, cap, Some(Taker::Park(t.thread().clone()))), PortIn::new(answers)))
     }
 
     /// The kernel thread's end of the asks, with an outbox of `cap` bytes;
@@ -567,6 +586,7 @@ impl ReaderThread {
     fn halt(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.tx = None;
+        self.joins = None;
         if let Some(t) = self.thread.take() {
             t.thread().unpark();
             let _ = t.join();
@@ -580,35 +600,55 @@ impl Drop for ReaderThread {
     }
 }
 
-/// The reader's thread: every ask queued when it wakes taken at once, the
-/// restores among them read in one pass (spec/SHELL.md 2.15, as built at
-/// HT2, pick 6), and each answered in the order asked.
-fn serve(mut reader: JournalReader, rx: &Receiver<ReadAsk>, tx: &Sender<ReadAnswer>, bell: &Bell, stop: &AtomicBool) {
+/// A kernel thread's queues: its asks, where their answers go, and its
+/// bell.
+type Joined = (Receiver<ReadAsk>, Sender<ReadAnswer>, Bell);
+
+/// The reader's thread: every ask queued when it wakes taken at once, each
+/// kernel thread's, the restores among them read in one pass
+/// (spec/SHELL.md 2.15, as built at HT2, pick 6, and at HT4, pick 13), and
+/// each answered in the order asked, on its thread's queue.
+fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool) {
+    let mut queues = vec![first];
     let mut asks = Vec::new();
+    let mut from = Vec::new();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
         }
+        while let Ok(j) = joins.try_recv() {
+            queues.push(j);
+        }
         asks.clear();
-        let gone = loop {
-            match rx.try_recv() {
-                Ok(ask) => asks.push(ask),
-                Err(TryRecvError::Empty) => break false,
-                Err(TryRecvError::Disconnected) => break true,
+        from.clear();
+        let mut gone = 0;
+        for (i, (rx, _, _)) in queues.iter().enumerate() {
+            loop {
+                match rx.try_recv() {
+                    Ok(ask) => {
+                        asks.push(ask);
+                        from.push(i);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        gone += 1;
+                        break;
+                    }
+                }
             }
-        };
+        }
         if asks.is_empty() {
-            if gone {
+            if gone == queues.len() {
                 return;
             }
             thread::park();
             continue;
         }
-        for answer in answer_all(&mut reader, core::mem::take(&mut asks)) {
-            if tx.send(answer).is_err() {
-                return;
+        for (answer, &i) in answer_all(&mut reader, core::mem::take(&mut asks)).into_iter().zip(&from) {
+            let (_, tx, bell) = &queues[i];
+            if tx.send(answer).is_ok() {
+                bell.ring();
             }
-            bell.ring();
         }
     }
 }

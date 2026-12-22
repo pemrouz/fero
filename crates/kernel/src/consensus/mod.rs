@@ -432,6 +432,10 @@ pub(crate) struct Drive {
     copies: BTreeMap<Key, Copy>,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
+    /// How many entries it gave Node to apply, of every copy: a view
+    /// for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    given: u64,
     /// The next row's chain number.
     next: u64,
     /// The durable mark: the last chain number a flush covers.
@@ -536,6 +540,7 @@ impl Drive {
             seed,
             copies: BTreeMap::new(),
             ticked: None,
+            given: 0,
             next: dials.first_chain,
             durable: dials.first_chain.saturating_sub(1),
             needs: 0,
@@ -990,6 +995,11 @@ impl Drive {
         })
     }
 
+    /// How many entries it gave Node to apply, of every copy.
+    pub(crate) const fn given(&self) -> u64 {
+        self.given
+    }
+
     /// Every copy as [`Drive::view`] gives it, in key order: a view for
     /// tests and replays.
     pub(crate) fn views(&self) -> impl Iterator<Item = (Key, CopyView)> + '_ {
@@ -1188,6 +1198,7 @@ impl Drive {
                 assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
+                self.given += 1;
                 self.said.push((key, Said::Apply(own(e))));
             }
             self.applied.extend(m.responses.drain(..).map(|r| (key, r)));

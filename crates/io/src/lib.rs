@@ -92,6 +92,8 @@ pub mod dir;
 #[cfg(target_os = "linux")]
 pub mod disk;
 #[cfg(target_os = "linux")]
+pub mod hub;
+#[cfg(target_os = "linux")]
 pub mod journal;
 #[cfg(target_os = "linux")]
 pub mod kthread;
@@ -127,3 +129,5 @@ pub mod split;
 pub mod tape;
 #[cfg(target_os = "linux")]
 pub mod timing;
+#[cfg(target_os = "linux")]
+pub mod wake;

@@ -85,6 +85,14 @@ impl<T: Weigh> PortOut<T> {
         PortOut { tx, outbox: VecDeque::new(), held: 0, cap, taker }
     }
 
+    /// Another end of the same queue, with an outbox of its own of the
+    /// same cap: a second kernel thread's (spec/SHELL.md 2.15, as built at
+    /// HT4, pick 3).
+    #[must_use]
+    pub fn another(&self) -> Self {
+        PortOut { tx: self.tx.clone(), outbox: VecDeque::new(), held: 0, cap: self.cap, taker: self.taker.clone() }
+    }
+
     /// Sends `item` without waiting: the outbox goes first, in order, and
     /// what the queue has no room for waits in the outbox.
     ///
@@ -419,5 +427,44 @@ mod tests {
         assert_eq!(got, [item(1, 3), item(2, 3)]);
         let took = Duration::from_nanos(at.saturating_sub(from));
         assert!(took < Duration::from_secs(1), "the moved item came {took:?} after the flush");
+    }
+}
+
+/// A kernel thread's line queue, from any thread (spec/SHELL.md 2.15, as
+/// built at HT4, pick 3): a queue with no bound, each item counted on the
+/// kernel thread's bell, then the thread unparked. The hub on the calling
+/// thread and the other kernel threads each hold one.
+#[derive(Debug)]
+pub struct Lane<T> {
+    tx: Sender<T>,
+    bell: Bell,
+}
+
+impl<T> Clone for Lane<T> {
+    fn clone(&self) -> Self {
+        Lane { tx: self.tx.clone(), bell: self.bell.clone() }
+    }
+}
+
+impl<T> Lane<T> {
+    /// The sending end `tx` of the queue `bell`'s thread takes from.
+    #[must_use]
+    pub fn new(tx: Sender<T>, bell: Bell) -> Self {
+        Lane { tx, bell }
+    }
+
+    /// Gives `item` to the kernel thread and rings its bell; never waits.
+    ///
+    /// # Errors
+    /// [`Gone`] when the kernel thread hung up.
+    pub fn give(&self, item: T) -> Result<(), Gone> {
+        self.tx.send(item).map_err(|_| Gone)?;
+        self.bell.ring();
+        Ok(())
+    }
+
+    /// Unparks the kernel thread with nothing sent: a stop's.
+    pub fn ring(&self) {
+        self.bell.wake();
     }
 }
