@@ -1,0 +1,668 @@
+//! The rows of a group's local snapshot, each named for what it holds. The
+//! ids that turn a row red when switched off are named in
+//! `tests/snap_plants.rs`.
+
+use kernel::index::Key;
+use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};
+use kernel::{Chunks, Input, Share, TableItem};
+use wire::answer::LAPSED;
+use wire::snapshot::{read, Answer as Kept, HAS_CURRENT, HAS_VERSION};
+use wire::value::Value;
+use wire::Version;
+
+use super::*;
+
+/// Every row, by name.
+pub const ROWS: &[(&str, Case)] = &[
+    ("a_cut_reads_back_and_holds_every_row_there", a_cut_reads_back_and_holds_every_row_there),
+    ("a_cut_is_in_slot_then_key_order", a_cut_is_in_slot_then_key_order),
+    ("a_removed_row_is_not_in_the_cut", a_removed_row_is_not_in_the_cut),
+    ("long_rows_are_cut_whole", long_rows_are_cut_whole),
+    ("a_new_group_cuts_no_row_and_every_slot_at_0", a_new_group_cuts_no_row_and_every_slot_at_0),
+    ("a_cut_stands_at_the_applied_index", a_cut_stands_at_the_applied_index),
+    ("the_cursor_is_each_held_slots_sequence", the_cursor_is_each_held_slots_sequence),
+    ("the_cut_holds_each_streams_mark_and_kept_answers", the_cut_holds_each_streams_mark_and_kept_answers),
+    ("the_cut_holds_the_ended_sessions", the_cut_holds_the_ended_sessions),
+    ("the_cut_holds_the_writer_time", the_cut_holds_the_writer_time),
+    ("a_leader_and_a_follower_cut_the_same_bytes", a_leader_and_a_follower_cut_the_same_bytes),
+    (
+        "copies_with_another_index_key_or_chunks_cut_the_same_bytes",
+        copies_with_another_index_key_or_chunks_cut_the_same_bytes,
+    ),
+    ("a_copy_that_takes_and_listens_cuts_the_same_bytes", a_copy_that_takes_and_listens_cuts_the_same_bytes),
+    ("a_copy_loaded_mid_log_cuts_the_same_bytes", a_copy_loaded_mid_log_cuts_the_same_bytes),
+    ("a_cut_in_pieces_of_any_size_gives_the_same_bytes", a_cut_in_pieces_of_any_size_gives_the_same_bytes),
+    ("a_cut_sees_no_edit_made_after_its_index", a_cut_sees_no_edit_made_after_its_index),
+    ("a_cut_on_a_leader_sees_none_of_its_later_writes", a_cut_on_a_leader_sees_none_of_its_later_writes),
+    ("a_place_made_after_the_cut_is_not_in_it", a_place_made_after_the_cut_is_not_in_it),
+    ("a_piece_holds_at_most_its_rows", a_piece_holds_at_most_its_rows),
+    ("a_piece_ends_at_the_row_that_reaches_its_bytes", a_piece_ends_at_the_row_that_reaches_its_bytes),
+    ("a_cut_takes_about_two_steps_a_pieces_rows", a_cut_takes_about_two_steps_a_pieces_rows),
+    ("a_load_then_a_cut_gives_the_same_bytes", a_load_then_a_cut_gives_the_same_bytes),
+    ("a_loaded_copy_holds_the_same_rows_and_tables", a_loaded_copy_holds_the_same_rows_and_tables),
+    ("a_loaded_copy_applies_the_rest_of_the_log", a_loaded_copy_applies_the_rest_of_the_log),
+    ("a_loaded_copy_answers_a_repeat_as_the_first_copy_did", a_loaded_copy_answers_a_repeat_as_the_first_copy_did),
+    ("a_loaded_copy_refuses_an_attempt_of_an_ended_session", a_loaded_copy_refuses_an_attempt_of_an_ended_session),
+    ("a_loaded_copy_reads_its_rows_after_a_take", a_loaded_copy_reads_its_rows_after_a_take),
+    ("a_load_in_pieces_of_any_size_is_the_same", a_load_in_pieces_of_any_size_is_the_same),
+    ("a_load_into_a_group_with_rows_is_refused", a_load_into_a_group_with_rows_is_refused),
+    ("a_load_of_another_groups_snapshot_is_refused", a_load_of_another_groups_snapshot_is_refused),
+    ("an_install_keeps_the_log_after_its_index_and_term", an_install_keeps_the_log_after_its_index_and_term),
+    ("an_install_drops_the_whole_log_when_the_term_differs", an_install_drops_the_whole_log_when_the_term_differs),
+    (
+        "an_install_drops_the_whole_log_when_no_entry_is_at_its_index",
+        an_install_drops_the_whole_log_when_no_entry_is_at_its_index,
+    ),
+    ("no_log_goes_before_a_snapshot_is_flushed", no_log_goes_before_a_snapshot_is_flushed),
+    ("log_goes_only_below_the_flushed_snapshots_index", log_goes_only_below_the_flushed_snapshots_index),
+    ("an_older_flush_never_moves_the_floor_back", an_older_flush_never_moves_the_floor_back),
+    ("the_history_window_holds_the_log_back", the_history_window_holds_the_log_back),
+    ("a_reader_or_a_pin_holds_the_log_back", a_reader_or_a_pin_holds_the_log_back),
+    ("the_newest_segment_never_goes", the_newest_segment_never_goes),
+    ("a_segment_goes_once_its_last_entry_is_below_the_floor", a_segment_goes_once_its_last_entry_is_below_the_floor),
+    ("a_segment_a_reader_needs_stays", a_segment_a_reader_needs_stays),
+    ("the_newest_snapshot_and_one_being_written_stay", the_newest_snapshot_and_one_being_written_stay),
+    ("the_history_windows_snapshot_stays", the_history_windows_snapshot_stays),
+    ("a_snapshot_a_pin_names_stays", a_snapshot_a_pin_names_stays),
+    ("an_older_snapshot_goes", an_older_snapshot_goes),
+];
+
+/// A leader's history and a follower that applied all of it.
+fn both(seed: u64, batches: u32) -> (Copy, Copy) {
+    let l = history(seed, batches);
+    let f = follower(&OPTS, &l.log, l.last());
+    (l, f)
+}
+
+/// The rows of a snapshot file, owned.
+fn rows_of(bytes: &[u8]) -> Result<Vec<Owned>, String> {
+    let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
+    Ok(s.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())).collect())
+}
+
+fn a_cut_reads_back_and_holds_every_row_there() -> Said {
+    let (_, f) = both(1, 60);
+    let file = snapshot(&f, PIECE);
+    let rows = rows_of(&file)?;
+    check(rows.len() > 40, &format!("the history leaves {} rows; the row wants more than 40", rows.len()))?;
+    same(rows, f.rows(), "the cut's rows and the rows there")
+}
+
+fn a_cut_is_in_slot_then_key_order() -> Said {
+    let (_, f) = both(2, 80);
+    let rows = rows_of(&snapshot(&f, PIECE))?;
+    let long = rows.iter().filter(|r| r.0.len() > 30).count();
+    check(long > 3, "the history makes rows whose keys share a long prefix")?;
+    for pair in rows.windows(2) {
+        let (a, b) = (&pair[0].0, &pair[1].0);
+        if (slot(a), a) >= (slot(b), b) {
+            return Err(format!("rows out of order: {a:?} then {b:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn a_removed_row_is_not_in_the_cut() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let set = |row: &str, number, v: i32| W {
+        part: "a".into(),
+        row: row.into(),
+        op: Op::Set(Value::Int(v)),
+        stream: 11,
+        number,
+        before: number - 1,
+        copy: 0,
+    };
+    let remove = |row: &str, number| W { op: Op::Remove, ..set(row, number, 0) };
+    l.write(&[set("x", 1, 1), set("y", 2, 2), set("z", 3, 3)], 10, None);
+    l.write(&[remove("x", 4), remove("y", 5)], 11, None);
+    l.write(&[set("y", 6, 9)], 12, None);
+    let rows = rows_of(&snapshot(&l, PIECE))?;
+    let keys: Vec<Vec<u8>> = rows.iter().map(|r| r.0.clone()).collect();
+    check(!keys.contains(&key("a", "x")), "a removed row is in the cut")?;
+    check(keys.contains(&key("a", "z")), "a row there is not in the cut")?;
+    let y = rows.iter().find(|r| r.0 == key("a", "y")).ok_or("a row set again is not in the cut")?;
+    same(y.2.clone(), bytes(&Value::Int(9)), "the row set again's value")
+}
+
+fn long_rows_are_cut_whole() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let big = Value::Bytes((0..70_000u32).map(|i| u8::try_from(i % 251).unwrap_or(0)).collect());
+    let long = Value::Text("x".repeat(3_000));
+    let w = |row: &str, number, v: Value| W {
+        part: "b".into(),
+        row: row.into(),
+        op: Op::Set(v),
+        stream: 11,
+        number,
+        before: number - 1,
+        copy: 0,
+    };
+    l.write(&[w("big", 1, big.clone()), w("long", 2, long.clone()), w("small", 3, Value::Int(1))], 10, None);
+    l.write(&[w("big2", 4, big.clone())], 11, None);
+    let rows = rows_of(&snapshot(&l, Size { rows: 2, bytes: 100 }))?;
+    same(rows.len(), 4, "rows")?;
+    same(rows, l.rows(), "the long rows")
+}
+
+fn a_new_group_cuts_no_row_and_every_slot_at_0() -> Said {
+    let x = Copy::new(&OPTS);
+    let file = snapshot(&x, PIECE);
+    let s = read(&file).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
+    same(s.rows().count(), 0, "rows")?;
+    same(s.index, 0, "index")?;
+    let cursor: Vec<(u16, Version)> = s.cursor.collect();
+    same(cursor.len(), 4096, "the cursor's slots")?;
+    check(cursor.iter().all(|&(_, v)| v == Version::ZERO), "a slot of a new group at a sequence past 0")
+}
+
+fn a_cut_stands_at_the_applied_index() -> Said {
+    let (l, f) = both(3, 20);
+    let mut x = follower(&OPTS, &l.log, 7);
+    let c = cut_whole(&x, PIECE);
+    same(c.cut.index(), 7, "a follower at 7's cut")?;
+    x.follow(&l.log, 8, l.last());
+    same(cut_whole(&x, PIECE).cut.index(), f.g.applied(), "a follower at the end's cut")?;
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    same((s.index, s.term), (l.last(), 1), "the file's index and term")
+}
+
+fn the_cursor_is_each_held_slots_sequence() -> Said {
+    let (_, f) = both(4, 40);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let cursor: Vec<(u16, Version)> = s.cursor.collect();
+    let seqs: Vec<(u16, Version)> = f
+        .table()
+        .iter()
+        .filter_map(|t| match *t {
+            TableItem::Seq { slot, seq } => Some((u16::try_from(slot).ok()?, Version::new(0, seq).ok()?)),
+            _ => None,
+        })
+        .collect();
+    check(seqs.iter().any(|s| s.1 != Version::ZERO), "the history moves a sequence")?;
+    same(cursor, seqs, "the cursor and the slots' sequences")
+}
+
+/// One kept answer as a test reads it: its number, index, code, version
+/// and current version.
+type Answered = (u64, u64, u8, Option<Version>, Option<Version>);
+
+/// One stream as a test reads it: its slot, stream, mark and answers.
+type Noted = (u16, u64, u64, Vec<Answered>);
+
+/// A group's streams as its table shows them, each with its mark and its
+/// kept answers, by slot then stream; only streams with a kept answer.
+fn streams_of(x: &Copy) -> Vec<Noted> {
+    let mut out: Vec<Noted> = Vec::new();
+    let table = x.table();
+    for t in &table {
+        if let TableItem::Kept { slot, stream, number, code, version, current, index } = *t {
+            let slot = u16::try_from(slot).unwrap_or(u16::MAX);
+            let mark = table
+                .iter()
+                .find_map(|m| match *m {
+                    TableItem::Mark { slot: s, stream: st, mark } if u32::from(slot) == s && st == stream => Some(mark),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            match out.iter_mut().find(|e| e.0 == slot && e.1 == stream) {
+                Some(e) => e.3.push((number, index, code, version, current)),
+                None => out.push((slot, stream, mark, vec![(number, index, code, version, current)])),
+            }
+        }
+    }
+    out.sort_by_key(|e| (e.0, e.1));
+    for e in &mut out {
+        e.3.sort_by_key(|k| k.0);
+    }
+    out
+}
+
+fn the_cut_holds_each_streams_mark_and_kept_answers() -> Said {
+    let (_, f) = both(5, 60);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let got: Vec<_> = s
+        .streams()
+        .iter()
+        .map(|st| {
+            let answers: Vec<_> = st
+                .answers
+                .iter()
+                .map(|a: &Kept| {
+                    let version = a.position.filter(|p| p.0 == HAS_VERSION).map(|p| p.1);
+                    let current = a.position.filter(|p| p.0 == HAS_CURRENT).map(|p| p.1);
+                    (a.number, a.index, a.code, version, current)
+                })
+                .collect();
+            (st.slot, st.stream, st.high, answers)
+        })
+        .collect();
+    let want = streams_of(&f);
+    check(want.len() >= 3, &format!("the history notes {} streams; the row wants 3 or more", want.len()))?;
+    same(got, want, "the cut's streams and the group's")?;
+    for st in s.streams() {
+        let low = st.answers.first().map_or(0, |a| a.number);
+        same(st.floor, low, "a stream's floor, its lowest kept number")?;
+    }
+    Ok(())
+}
+
+fn the_cut_holds_the_ended_sessions() -> Said {
+    let (_, f) = both(6, 30);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    same(s.sessions(), vec![S], "the ended sessions")
+}
+
+fn the_cut_holds_the_writer_time() -> Said {
+    let (_, f) = both(7, 30);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let time = f.table().iter().find_map(|t| if let TableItem::Time(t) = *t { Some(t) } else { None });
+    check(time.is_some_and(|t| t > 1_000), "the history moves writer time")?;
+    same(Some(s.writer_time), time, "the writer time")
+}
+
+fn a_leader_and_a_follower_cut_the_same_bytes() -> Said {
+    let (l, f) = both(8, 80);
+    same_bytes(&snapshot(&l, PIECE), &snapshot(&f, PIECE), "the leader's and the follower's snapshots")
+}
+
+fn copies_with_another_index_key_or_chunks_cut_the_same_bytes() -> Said {
+    let (l, f) = both(9, 80);
+    let keyed = GroupOpts { key: Key::new([0xa5; 16]), ..OPTS };
+    let k = follower(&keyed, &l.log, l.last());
+    // Chunks another group took places from first.
+    let mut shared = Copy::new(&OPTS);
+    shared.c = Chunks::new();
+    let mut other = Share::new();
+    for _ in 0..1_500 {
+        other.give(&mut shared.c);
+    }
+    shared.follow(&l.log, 1, l.last());
+    let want = snapshot(&f, PIECE);
+    same_bytes(&snapshot(&k, PIECE), &want, "another index key")?;
+    same_bytes(&snapshot(&shared, PIECE), &want, "chunks shared with another group")
+}
+
+fn a_copy_that_takes_and_listens_cuts_the_same_bytes() -> Said {
+    let (l, f) = both(10, 60);
+    let mut x = Copy::new(&OPTS);
+    x.step(Input::Listen(true));
+    for e in l.log.clone() {
+        x.apply_entry(&e, None);
+        if e.0 % 3 == 0 {
+            x.step(Input::Take);
+        }
+    }
+    same_bytes(&snapshot(&x, PIECE), &snapshot(&f, PIECE), "a copy that takes and listens")
+}
+
+fn a_copy_loaded_mid_log_cuts_the_same_bytes() -> Said {
+    let (l, f) = both(11, 80);
+    let mid = l.last() / 2;
+    let m = follower(&OPTS, &l.log, mid);
+    let mut x = loaded(&OPTS, &snapshot(&m, PIECE), PIECE)?;
+    x.follow(&l.log, mid + 1, l.last());
+    same_bytes(&snapshot(&x, PIECE), &snapshot(&f, PIECE), "a copy loaded at the middle and the full follower")
+}
+
+fn a_cut_in_pieces_of_any_size_gives_the_same_bytes() -> Said {
+    let (_, f) = both(12, 80);
+    let want = snapshot(&f, PIECE);
+    for size in [
+        Size { rows: 1, bytes: 1 },
+        Size { rows: 1, bytes: u32::MAX },
+        Size { rows: 7, bytes: 1 << 20 },
+        Size { rows: 64, bytes: 300 },
+        Size { rows: u32::MAX, bytes: u32::MAX },
+    ] {
+        same_bytes(&snapshot(&f, size), &want, &format!("pieces of {size:?}"))?;
+    }
+    Ok(())
+}
+
+/// Opens a cut of `x` and, while it is open, applies `log` from `from` on,
+/// one entry before each piece of `size`, the cut given each entry first:
+/// the cut's rows.
+fn cut_while_applying(x: &mut Copy, log: &Log, from: u64, size: Size) -> Result<(Cut, Vec<Owned>), String> {
+    let mut cut = Cut::open(&x.g, &x.c);
+    let mut later = log.iter().filter(|e| e.0 >= from).cloned();
+    let mut piece = Piece::new();
+    let mut rows = Vec::new();
+    let mut steps = 0u32;
+    loop {
+        if let Some(e) = later.next() {
+            x.apply_entry(&e, Some(&mut cut));
+        }
+        piece.clear();
+        let done = cut.piece(&x.g, &x.c, size, &mut piece);
+        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        steps += 1;
+        if steps > 1_000_000 {
+            return Err("a cut that never ends".into());
+        }
+        if done {
+            break;
+        }
+    }
+    for e in later {
+        x.apply_entry(&e, None);
+    }
+    Ok((cut, rows))
+}
+
+fn a_cut_sees_no_edit_made_after_its_index() -> Said {
+    let (l, _) = both(13, 120);
+    let mid = l.last() / 2;
+    let want = snapshot(&follower(&OPTS, &l.log, mid), PIECE);
+    for size in [Size { rows: 1, bytes: 1 }, Size { rows: 3, bytes: 1 << 20 }] {
+        let mut x = follower(&OPTS, &l.log, mid);
+        let (cut, rows) = cut_while_applying(&mut x, &l.log, mid + 1, size)?;
+        check(x.g.applied() > mid + 20, "entries applied while the cut is open")?;
+        same_bytes(&file(&OPTS, &cut, 1, &rows), &want, &format!("a cut in pieces of {size:?} while entries apply"))?;
+    }
+    Ok(())
+}
+
+fn a_cut_on_a_leader_sees_none_of_its_later_writes() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let mut script = Script::new(14);
+    script.run(&mut l, 50, 30, None);
+    let want = snapshot(&l, PIECE);
+    let mut cut = Cut::open(&l.g, &l.c);
+    let mut piece = Piece::new();
+    let mut rows = Vec::new();
+    loop {
+        let ws = script.batch(30);
+        script_write(&mut l, &ws, &mut cut);
+        piece.clear();
+        let done = cut.piece(&l.g, &l.c, Size { rows: 2, bytes: 1 << 20 }, &mut piece);
+        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        if done {
+            break;
+        }
+    }
+    same_bytes(&file(&OPTS, &cut, 1, &rows), &want, "a leader's cut while it writes on")
+}
+
+fn script_write(l: &mut Copy, ws: &[W], cut: &mut Cut) {
+    let clock = 5_000 + l.last();
+    l.write(ws, clock, Some(cut));
+}
+
+fn a_place_made_after_the_cut_is_not_in_it() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let w = |row: &str, number| W {
+        part: "c".into(),
+        row: row.into(),
+        op: Op::Set(Value::Int(1)),
+        stream: 11,
+        number,
+        before: number - 1,
+        copy: 0,
+    };
+    l.write(&[w("old", 1)], 10, None);
+    let mut cut = Cut::open(&l.g, &l.c);
+    l.write(&[w("new", 2), w("newer", 3)], 11, Some(&mut cut));
+    let mut piece = Piece::new();
+    while !cut.piece(&l.g, &l.c, PIECE, &mut piece) {}
+    let keys: Vec<Vec<u8>> = piece.rows().map(|r| r.key.to_vec()).collect();
+    same(keys, vec![key("c", "old")], "the cut's rows")
+}
+
+fn a_piece_holds_at_most_its_rows() -> Said {
+    let (_, f) = both(15, 80);
+    for rows in [1, 2, 5, 16] {
+        let c = cut_whole(&f, Size { rows, bytes: u32::MAX });
+        check(c.pieces.iter().all(|p| p.0 <= rows), &format!("a piece past {rows} rows: {:?}", c.pieces))?;
+        check(
+            c.pieces.iter().rev().skip(1).all(|p| p.0 == rows),
+            &format!("a piece short of {rows} rows but the last"),
+        )?;
+    }
+    Ok(())
+}
+
+fn a_piece_ends_at_the_row_that_reaches_its_bytes() -> Said {
+    let (_, f) = both(16, 80);
+    let bytes = 600;
+    let c = cut_whole(&f, Size { rows: u32::MAX, bytes });
+    let mut at = 0;
+    let n = c.pieces.len();
+    for (i, &(count, size)) in c.pieces.iter().enumerate() {
+        let rows = &c.rows[at..at + usize::try_from(count).unwrap_or(0)];
+        at += rows.len();
+        let sum = |rs: &[Owned]| rs.iter().map(|r| (r.0.len() + r.2.len()) as u64).sum::<u64>();
+        same(size, sum(rows), "a piece's bytes, its keys' and values'")?;
+        if i + 1 < n {
+            check(size >= u64::from(bytes), &format!("piece {i} ends short of its bytes: {size}"))?;
+        }
+        check(
+            sum(&rows[..rows.len() - 1]) < u64::from(bytes),
+            &format!("piece {i} goes on past the row that reaches its bytes"),
+        )?;
+    }
+    same(at, c.rows.len(), "the rows in the pieces")
+}
+
+fn a_cut_takes_about_two_steps_a_pieces_rows() -> Said {
+    let (_, f) = both(17, 120);
+    let rows = u32::try_from(f.rows().len()).unwrap_or(u32::MAX);
+    let places = f.g.key_index().len();
+    let size = Size { rows: 8, bytes: u32::MAX };
+    let c = cut_whole(&f, size);
+    let most = places.div_ceil(8) + rows.div_ceil(8) + 2;
+    check(c.steps <= most, &format!("{} steps for {places} places and {rows} rows; at most {most}", c.steps))
+}
+
+fn a_load_then_a_cut_gives_the_same_bytes() -> Said {
+    let (_, f) = both(18, 80);
+    let want = snapshot(&f, PIECE);
+    let x = loaded(&OPTS, &want, PIECE)?;
+    same_bytes(&snapshot(&x, PIECE), &want, "a load then a cut")
+}
+
+fn a_loaded_copy_holds_the_same_rows_and_tables() -> Said {
+    let (_, f) = both(19, 80);
+    let x = loaded(&OPTS, &snapshot(&f, PIECE), PIECE)?;
+    same(x.g.applied(), f.g.applied(), "the applied index")?;
+    same(x.rows(), f.rows(), "the rows")?;
+    same(x.table(), f.table(), "the tables")
+}
+
+fn a_loaded_copy_applies_the_rest_of_the_log() -> Said {
+    let (l, f) = both(20, 80);
+    let mid = l.last() / 3;
+    let mut x = loaded(&OPTS, &snapshot(&follower(&OPTS, &l.log, mid), PIECE), PIECE)?;
+    x.follow(&l.log, mid + 1, l.last());
+    same(x.g.applied(), f.g.applied(), "the applied index")?;
+    same(x.rows(), f.rows(), "the rows")?;
+    same(x.table(), f.table(), "the tables")
+}
+
+fn a_loaded_copy_answers_a_repeat_as_the_first_copy_did() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let w =
+        W { part: "d".into(), row: "r".into(), op: Op::Set(Value::Int(3)), stream: 12, number: 1, before: 0, copy: 0 };
+    l.write(core::slice::from_ref(&w), 10, None);
+    let first = l.write(&[W { number: 2, ..w.clone() }], 11, None);
+    check(first.is_some(), "the second write is logged")?;
+    let mut x = loaded(&OPTS, &snapshot(&l, PIECE), PIECE)?;
+    x.gain(2);
+    let answers = x.judge(&[W { number: 2, copy: 1, ..w }]);
+    let said: Vec<(u64, u8, bool)> = answers.iter().map(|a| (a.reply.ask, a.code, a.version.is_some())).collect();
+    same(said, vec![(2, 0, true)], "a copy of a logged write, on the loaded copy")?;
+    let v = answers[0].version;
+    let row = x.read(&key("d", "r"));
+    same(v, x.rows().first().map(|r| r.1), "the repeat's version, the row's")?;
+    check(row.is_none() || row.is_some_and(|r| Some(r.0) == v), "the row read")
+}
+
+fn a_loaded_copy_refuses_an_attempt_of_an_ended_session() -> Said {
+    let (_, f) = both(21, 30);
+    let mut x = loaded(&OPTS, &snapshot(&f, PIECE), PIECE)?;
+    x.gain(2);
+    let attempt =
+        W { part: "e".into(), row: "r".into(), op: Op::Set(Value::Int(1)), stream: S, number: 5, before: 4, copy: 0 };
+    let answers = x.judge(&[attempt]);
+    let said: Vec<(u64, u8)> = answers.iter().map(|a| (a.reply.ask, a.code)).collect();
+    same(said, vec![(5, LAPSED)], "an attempt of the ended session, on the loaded copy")
+}
+
+fn a_loaded_copy_reads_its_rows_after_a_take() -> Said {
+    let (_, f) = both(22, 60);
+    let mut x = loaded(&OPTS, &snapshot(&f, PIECE), PIECE)?;
+    x.step(Input::Take);
+    let rows = f.rows();
+    for (k, v, b) in &rows {
+        same(x.read(k), Some((*v, b.clone())), "a row read after the take")?;
+    }
+    same(x.g.count(), u64::try_from(rows.len()).unwrap_or(0), "the rows counted")
+}
+
+fn a_load_in_pieces_of_any_size_is_the_same() -> Said {
+    let (_, f) = both(23, 60);
+    let file = snapshot(&f, PIECE);
+    for size in [Size { rows: 1, bytes: 1 }, Size { rows: 5, bytes: 1 << 20 }, Size { rows: 1 << 20, bytes: 50 }] {
+        let x = loaded(&OPTS, &file, size)?;
+        same(x.rows(), f.rows(), &format!("a load in pieces of {size:?}"))?;
+        same_bytes(&snapshot(&x, PIECE), &file, &format!("a load in pieces of {size:?}, cut again"))?;
+    }
+    Ok(())
+}
+
+fn a_load_into_a_group_with_rows_is_refused() -> Said {
+    let (_, f) = both(24, 20);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let mut x = history(25, 5);
+    panics(
+        || {
+            let _ = Load::begin(&mut x.g, &s);
+        },
+        "a load into a group that holds rows",
+    )
+}
+
+fn a_load_of_another_groups_snapshot_is_refused() -> Said {
+    let (_, f) = both(26, 20);
+    let file = snapshot(&f, PIECE);
+    let s = read(&file).map_err(|e| format!("{e:?}"))?;
+    let mut x = Copy::new(&GroupOpts { group: 2, ..OPTS });
+    panics(
+        || {
+            let _ = Load::begin(&mut x.g, &s);
+        },
+        "a load of another group's snapshot",
+    )
+}
+
+fn an_install_keeps_the_log_after_its_index_and_term() -> Said {
+    let log = Span { first: 3, last: 20 };
+    check(keeps(Some(4), 4), "the log holds the snapshot's index with its term")?;
+    same(installed(log, 12, true), Span { first: 13, last: 20 }, "the log kept after the install")
+}
+
+fn an_install_drops_the_whole_log_when_the_term_differs() -> Said {
+    check(!keeps(Some(3), 4), "the log's entry at the index is of another term")?;
+    same(installed(Span { first: 3, last: 20 }, 12, false), Span { first: 13, last: 12 }, "the log after the install")
+}
+
+fn an_install_drops_the_whole_log_when_no_entry_is_at_its_index() -> Said {
+    check(!keeps(None, 4), "the log holds no entry at the index")?;
+    same(
+        installed(Span { first: 3, last: 9 }, 12, false),
+        Span { first: 13, last: 12 },
+        "a short log after the install",
+    )?;
+    same(
+        installed(Span { first: 1, last: 0 }, 12, false),
+        Span { first: 13, last: 12 },
+        "an empty log after the install",
+    )
+}
+
+const NONE: Keep<'static> = Keep { history: None, pins: &[] };
+
+fn no_log_goes_before_a_snapshot_is_flushed() -> Said {
+    let t = Trim::new();
+    same(t.floor(&NONE), 1, "the floor with no snapshot")?;
+    check(!t.segment_goes(&NONE, 50, false), "a segment goes with no snapshot")
+}
+
+fn log_goes_only_below_the_flushed_snapshots_index() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    same(t.floor(&NONE), 100, "the floor")?;
+    same(t.snapshot(), 100, "the newest snapshot")
+}
+
+fn an_older_flush_never_moves_the_floor_back() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    t.written(60);
+    same(t.floor(&NONE), 100, "the floor after an older flush")
+}
+
+fn the_history_window_holds_the_log_back() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    same(t.floor(&Keep { history: Some(40), pins: &[] }), 40, "the floor with the window at 40")?;
+    same(t.floor(&Keep { history: Some(140), pins: &[] }), 100, "the floor with the window past the snapshot")
+}
+
+fn a_reader_or_a_pin_holds_the_log_back() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    same(t.floor(&Keep { history: None, pins: &[70, 30, 90] }), 30, "the floor with readers at 70, 30 and 90")?;
+    same(t.floor(&Keep { history: Some(50), pins: &[120] }), 50, "the floor with a reader past the snapshot")
+}
+
+fn the_newest_segment_never_goes() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(!t.segment_goes(&NONE, 10, true), "the newest segment goes")
+}
+
+fn a_segment_goes_once_its_last_entry_is_below_the_floor() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(t.segment_goes(&NONE, 99, false), "a segment ending at 99 stays")?;
+    check(!t.segment_goes(&NONE, 100, false), "a segment ending at the snapshot's index goes")
+}
+
+fn a_segment_a_reader_needs_stays() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(!t.segment_goes(&Keep { history: None, pins: &[40] }, 60, false), "a segment a reader at 40 needs goes")?;
+    check(t.segment_goes(&Keep { history: None, pins: &[40] }, 39, false), "a segment below every reader stays")
+}
+
+fn the_newest_snapshot_and_one_being_written_stay() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(!t.snapshot_goes(&NONE, 100), "the newest snapshot goes")?;
+    check(!t.snapshot_goes(&NONE, 150), "a snapshot being written goes")
+}
+
+fn the_history_windows_snapshot_stays() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(!t.snapshot_goes(&Keep { history: Some(40), pins: &[] }, 40), "the history window's snapshot goes")
+}
+
+fn a_snapshot_a_pin_names_stays() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(!t.snapshot_goes(&Keep { history: None, pins: &[60] }, 60), "a snapshot a pin names goes")
+}
+
+fn an_older_snapshot_goes() -> Said {
+    let mut t = Trim::new();
+    t.written(100);
+    check(t.snapshot_goes(&Keep { history: Some(40), pins: &[60] }, 50), "an older snapshot no one names stays")
+}
