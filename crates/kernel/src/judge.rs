@@ -607,7 +607,11 @@ impl Group {
             let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
             let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
             let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
-            self.read_end(c, end.at, ch.path(), remove, want, held)
+            let read = self.read_end(c, end.at, ch.path(), remove, want, held);
+            if equals.is_some() {
+                self.compared();
+            }
+            read
         } else {
             EndRead::NOTHING
         };
@@ -1947,6 +1951,9 @@ impl Group {
     /// op, or for a whole row what the row holds; and whether an `equals`
     /// guard's operand is what the path holds (5.11), compared in the
     /// group's room for keys.
+    ///
+    /// After a compare, [`Group::compared`] gives back what it kept past
+    /// [`COMPARED_KEPT`].
     fn read_end<'s>(
         &mut self,
         c: &Chunks,
@@ -2037,6 +2044,17 @@ impl Group {
         self.row_after(c, path, at, held) > ROW_CAP
     }
 
+    /// After an `equals` compare: what it kept in the room for keys past
+    /// [`COMPARED_KEPT`] goes back, counted (CP1), so one large compare does
+    /// not hold its blocks for the group's life (spec/SURFACE.md 5.11,
+    /// "Fixed at `equals`' review"). A smaller one keeps them warm.
+    #[inline]
+    fn compared(&mut self) {
+        if self.room.keys.give_back_past(COMPARED_KEPT) {
+            count!(self, compares_given_back);
+        }
+    }
+
     /// The length of the row at `at` after the op's result in
     /// `self.warm.made` is set at `path`, as the apply's fold makes it.
     #[cold]
@@ -2053,6 +2071,14 @@ impl Group {
         }
     }
 }
+
+/// What a group's room for keys keeps warm of the blocks an `equals`
+/// compare keeps there, its members and their order: 64 KiB, about 4,000
+/// keys of objects out of step at 16 bytes a member (spec/SURFACE.md 5.11,
+/// "Fixed at `equals`' review"). The builder's: a compare of any size runs,
+/// and past this one gives its blocks back after it, so one large compare
+/// does not hold them for good. Not a cap a user reads.
+pub const COMPARED_KEPT: u64 = 64 << 10;
 
 /// The most bytes one step of a field path adds to a row past its name:
 /// its name's length (a varint, at most 5), the object's tag, and its

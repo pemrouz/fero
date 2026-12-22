@@ -108,6 +108,12 @@ pub struct Tally {
     pub touched: Touched,
     /// What the running calls' list cost (CP11).
     pub call_list: CallList,
+    /// `equals` compares whose blocks in the group's room for keys held
+    /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
+    /// the compare (CP1; spec/SURFACE.md 5.11, "Fixed at `equals`'
+    /// review"): a compare under that keeps its blocks warm, so in steady
+    /// state there are none.
+    pub compares_given_back: u64,
 }
 
 /// CP11's counts: what the running calls' list cost, counted inside the

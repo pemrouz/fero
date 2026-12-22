@@ -118,6 +118,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("time.rs", "use alloc::vec;", "the path that brings `vec!` in, for the readings' list"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
+    (
+        "judge.rs",
+        "fn compared(&mut self) {",
+        "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
+    ),
     ("apply.rs", "mod tests {", "unit tests"),
     ("window.rs", "mod tests {", "unit tests"),
     ("fold.rs", "mod tests {", "unit tests"),
@@ -180,11 +185,13 @@ const MAKES: &[&str] = &[
 /// and no room when it is read empty. `mem::take`, `mem::replace` and
 /// `into_boxed` do the same and are in [`MAKES`]. `shrink_to` is listed
 /// beside `shrink_to_fit` though it is the start of that word, so each
-/// reads here as it is written in the code. A buffer let go with the item
-/// that holds it has no word of its own: a list of buffers cut short
-/// (`truncate`, `clear`, `pop`, `remove`, `drain`), or a field written
-/// over. The scan cannot see those.
-const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop("];
+/// reads here as it is written in the code. `give_back_past` is `wire`'s
+/// `Keys::give_back_past`, which gives the blocks an `equals` compare
+/// kept back past a size. A buffer let go with the item that holds it has
+/// no word of its own: a list of buffers cut short (`truncate`, `clear`,
+/// `pop`, `remove`, `drain`), or a field written over. The scan cannot
+/// see those.
+const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop(", "give_back_past"];
 
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
 /// passed over with its reason: the file, the text, how many times it is
@@ -1481,5 +1488,47 @@ mod expand {
             let keys = 1 + (draw >> 45) % KEYS;
             g.round(rows, keys, n);
         }
+    }
+
+    /// A set of `[part, row]` to `value`, guarded by `equals` of `operand`
+    /// when given, which must pass.
+    fn guarded(g: &mut G, row: &str, value: &Value, operand: Option<&Value>) {
+        let (value, operand) = (enc(value), operand.map(enc));
+        let mut w = Vec::new();
+        let rows = [Step::Text("part"), Step::Text(row)];
+        let guard = operand.as_deref().map_or(Guard::None, Guard::Equals);
+        put_ask_write(&mut w, Type::Update, &rows, &[], None, Some(&value), guard);
+        g.ask(&w);
+    }
+
+    /// `value`'s keys in reverse order, so a compare walks it out of step.
+    fn reversed(value: &Value) -> Value {
+        let Value::Object(fields) = value else { unreachable!("an object") };
+        Value::Object(fields.iter().rev().cloned().collect())
+    }
+
+    /// An `equals` compare keeps its members and their order in the
+    /// apply's room for keys. Past 64 KiB it gives them back after the
+    /// compare, counted, so one large compare does not hold them for the
+    /// group's life; under that it keeps them warm (spec/SURFACE.md 5.11,
+    /// "Fixed at `equals`' review"; CP1).
+    #[test]
+    fn a_large_equals_compare_gives_its_room_back() {
+        let mut g = G::new();
+        let (wide, narrow) = (object(4_000, "k", 0), object(20, "k", 0));
+        guarded(&mut g, "wide", &wide, None);
+        guarded(&mut g, "narrow", &narrow, None);
+        let before = g.g.room().apply;
+        guarded(&mut g, "wide", &wide, Some(&reversed(&wide)));
+        assert_eq!(g.g.tally().compares_given_back, 1, "the large compare gave its blocks back");
+        assert_eq!(g.g.room().apply, before, "nothing of the large compare kept");
+        guarded(&mut g, "narrow", &narrow, Some(&reversed(&narrow)));
+        let warm = g.g.room().apply;
+        assert!(warm > before, "a small compare keeps its blocks: {warm} against {before}");
+        for _ in 0..10 {
+            guarded(&mut g, "narrow", &narrow, Some(&reversed(&narrow)));
+            assert_eq!(g.g.room().apply, warm, "a small compare's blocks kept warm, not made again");
+        }
+        assert_eq!(g.g.tally().compares_given_back, 1, "a small compare gives nothing back");
     }
 }
