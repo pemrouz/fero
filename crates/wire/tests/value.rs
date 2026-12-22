@@ -738,11 +738,25 @@ fn e3_each_value_is_read_at_most_once() {
 /// E4: bytes that do not parse, on either side, deep values among them,
 /// never panic, and equal only a value they still read as strictly:
 /// `equals` and `equals_in` give the reference's answer, and the same as
-/// each other.
+/// each other. First, bytes that name a key twice, which the strict read
+/// refuses: a key of `a` that finds a member of `b` found already equals
+/// nothing (a member found is taken), so `{x:1,x:1,y:1}` is not
+/// `{y:1,x:1,z:1}`, though each of its keys is found there and the two
+/// have the same length. A lookup that does not take what it finds turns
+/// it red.
 #[test]
 fn e4_bytes_that_do_not_parse_equal_nothing() {
-    let mut rng = Rng(0x6a09_e667_f3bc_c908);
     let mut room = Keys::new();
+    let one = || Value::Int(1);
+    let twice = enc(&obj(&[("x", one()), ("x", one()), ("y", one())]));
+    let other = enc(&obj(&[("y", one()), ("x", one()), ("z", one())]));
+    assert_eq!(Reader::new(&twice).value(&mut Keys::new()), Err(Refused::DuplicateKey));
+    assert_eq!(twice.len(), other.len());
+    for (x, y) in [(&twice, &other), (&other, &twice)] {
+        assert!(!equals(x, y), "{x:02x?} {y:02x?}");
+        assert!(!equals_in(x, y, &mut room), "{x:02x?} {y:02x?}");
+    }
+    let mut rng = Rng(0x6a09_e667_f3bc_c908);
     let (mut read, mut refused, mut equal) = (0u32, 0u32, 0u32);
     for (i, equals_common::Pair { v, w, .. }) in deep_pairs(400, false).into_iter().enumerate() {
         let (a, b) = (enc(&v), enc(&w));
