@@ -402,7 +402,7 @@ pub fn replay_views(
     for (thread, t) in (0u32..).zip(threads) {
         let mut parts = Parts::default();
         let line = if o.setting == Setting::One { Calls::View(view) } else { Calls::Parts(&mut parts) };
-        let views = Views { sent: sent.as_mut().and_then(|s| s.get_mut(ix(thread))), line: Some(line) };
+        let views = Views { sent: sent.as_mut().and_then(|s| s.get_mut(ix(thread))), line: Some(line), ahead: None };
         inputs +=
             replay_life(o, (life, thread), t, (&rows.0, rows.1), at, views).map_err(|e| said(life, thread, &e))?;
         parts.end = End::Stopped;
@@ -518,11 +518,81 @@ mod tests {
             .zip(threads)
             .map(|(k, t)| {
                 let mut p = Parts::default();
-                let views = Views { sent: None, line: Some(Calls::Parts(&mut p)) };
+                let views = Views { line: Some(Calls::Parts(&mut p)), ..Views::default() };
                 replay_life(o, (1, k), t, (&rows, first), &mut [0; 4], views).expect("the same");
                 p
             })
             .collect()
+    }
+
+    /// A real life's tape whose journal lost the last rows it names ends
+    /// before the first event that names one, under both settings; a
+    /// world's differs there, and so does one with a digest last, which a
+    /// clean stop's journal holds every row of.
+    #[test]
+    fn a_tape_ahead_of_its_journal_ends_before_the_row_it_lacks() {
+        for (setting, every) in [(Setting::Group, 1 << 20), (Setting::One, 1 << 20), (Setting::Group, 1)] {
+            let cfg = FullConfig::BASE;
+            let (mut e, mut d) = world(cfg);
+            e.world_mut().set_threads(setting);
+            e.world_mut().set_every(Some(every));
+            run_full_seed(&mut e, &mut d, 1);
+            let (w, mut ended) = (e.world(), 0);
+            for s in 0..cfg.servers {
+                let (lives, journal) = (w.trace(s), w.journal(s).bytes());
+                let o = Opts { setting, dials: cfg.dials(setting), every, ..opts(cfg, 1, s) };
+                let segs = read_segments(journal).expect("the journal reads");
+                for (life, threads) in (1u32..).zip(&lives) {
+                    let (rows, first) = rows_of(&segs, life).expect("the life's rows");
+                    for (t, tape) in (0u32..).zip(threads) {
+                        ended += ahead_of(&o, (life, t), tape, (&rows, first));
+                    }
+                }
+            }
+            assert!(ended > 10, "{setting:?} every {every}: {ended} tapes cut from their journals");
+        }
+    }
+
+    /// The row above for one thread's tape: its journal cut before the first
+    /// row a frame in its pointer form names, for the last such frame and
+    /// for the one in the middle. Gives how many it tried.
+    fn ahead_of(o: &Opts, who: (u32, u32), tape: &[u8], (rows, first): (&[&[u8]], u64)) -> usize {
+        let groups = groups_of(PROJECT, tape);
+        // The thread's own rows, each its place in the life's view.
+        let own: Vec<usize> = (0..rows.len())
+            .filter(|&c| {
+                let row = wire::Reader::new(rows[c]).journal_row().expect("a row reads");
+                o.setting == Setting::One || (c + 1 >= ix64(first) && groups.contains(&row.group))
+            })
+            .collect();
+        // Each such frame: its place, the inputs before it and its first row.
+        let (mut inputs, mut named) = (0, Vec::new());
+        for (from, _) in ends(tape) {
+            match wire::Reader::new(&tape[from..]).tape_event().expect("an event reads") {
+                Event::Digest { .. } => continue,
+                Event::Pointed { rows, .. } | Event::PartPointed { rows, .. } => {
+                    named.extend(wire::tape::chains(rows).next().map(|n| (from, inputs, n)));
+                }
+                _ => {}
+            }
+            inputs += 1;
+        }
+        let picked: Vec<_> = [named.last(), named.get(named.len() / 2)].into_iter().flatten().collect();
+        for &&(from, before, n) in &picked {
+            let short = &rows[..own[ix64(n) - 1]].to_vec();
+            let mut ahead = None;
+            let views = Views { ahead: Some(&mut ahead), ..Views::default() };
+            let real = replay_life(o, who, tape, (short, first), &mut [0; 4], views);
+            if o.every == 1 {
+                assert!(real.is_err_and(|why| why.contains("does not put back whole")), "{who:?}: a digest last");
+                assert_eq!(ahead, None);
+            } else {
+                assert_eq!((real, ahead), (Ok(before), Some(from as u64)), "{who:?}: where it ends");
+            }
+            let world = replay_life(o, who, tape, (short, first), &mut [0; 4], Views::default());
+            assert!(world.is_err_and(|why| why.contains("does not put back whole")), "{who:?}: a world's tape");
+        }
+        picked.len()
     }
 
     /// One pass gives each thread's sent view and the life's line view, each

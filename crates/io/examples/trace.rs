@@ -19,7 +19,10 @@
 //! joined, and `<E>-<k>.sent`, or `<E>-<k>.gap`, why it has none: it does
 //! not replay the same or cannot be replayed. For the life: `<E>.lines`, its
 //! line view, or `<E>.gap`, why it has none; and `<E>.end`, when a hard
-//! kill lost a tape's end, where the line view ends and why.
+//! kill lost a tape's end, where the line view ends and why. A tape that a
+//! kill left ahead of its journal, naming a row the journal has not, ends
+//! before that event: it is written so, and a line says it (SHELL 2.9, "A
+//! hard kill").
 //!
 //! Each `s<k>` is new or empty: files of an earlier run left in it would
 //! be read as this one's, a `.gap` or an `.end` among them, so a folder that
@@ -170,13 +173,26 @@ mod linux {
             let (life, trace) = (&lives[l], &traces[lives[l].trace]);
             let thread = &trace.lives[t];
             let file = |ext: &str| life.folder.join(format!("{}-{}.{ext}", life.epoch, thread.thread));
-            put(&file("tape"), &thread.tape)?;
             match viewed(trace, thread) {
                 Ok(mut v) => {
+                    let end = v.ahead.map_or(thread.tape.len(), sim::num::ix64);
+                    put(&file("tape"), &thread.tape[..end])?;
                     put(&file("sent"), &std::mem::take(&mut v.sent))?;
+                    if end < thread.tape.len() {
+                        let _ = writeln!(
+                            std::io::stdout(),
+                            "server {} life {} thread {}: its tape ends {} bytes early, before an event that names a \
+                             row its journal has not",
+                            thread.made.me,
+                            life.epoch,
+                            thread.thread,
+                            thread.tape.len() - end
+                        );
+                    }
                     Ok(Some(v))
                 }
                 Err(why) => {
+                    put(&file("tape"), &thread.tape)?;
                     put(&file("gap"), why.as_bytes())?;
                     Ok(None)
                 }

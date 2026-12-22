@@ -171,8 +171,15 @@ pub fn replay_lines(
     assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
     let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
     view.clear();
-    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Views { sent: None, line: Some(Calls::View(view)) })
-        .map_err(|e| said(life, thread, &e))
+    replay_life(
+        o,
+        (life, thread),
+        tape,
+        (&rows.0, rows.1),
+        at,
+        Views { line: Some(Calls::View(view)), ..Views::default() },
+    )
+    .map_err(|e| said(life, thread, &e))
 }
 
 /// A sent view's record of a frame: `u8` 1, the input's `u32` number, the
@@ -235,7 +242,7 @@ pub fn replay_sent(
     assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
     let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
     view.clear();
-    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Views { sent: Some(view), line: None })
+    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Views { sent: Some(view), ..Views::default() })
         .map_err(|e| said(life, thread, &e))
 }
 
@@ -247,6 +254,10 @@ pub(crate) struct Views<'v> {
     pub(crate) sent: Option<&'v mut Vec<u8>>,
     /// The thread's side of the line's calls.
     pub(crate) line: Option<Calls<'v>>,
+    /// A real life's: where its tape ends when it is ahead of its journal
+    /// ([`Viewed::ahead`]). A world's journal holds every row its tapes
+    /// name, so there one that is missing differs.
+    pub(crate) ahead: Option<&'v mut Option<u64>>,
 }
 
 /// A thread's side of the line's calls.
@@ -395,6 +406,12 @@ impl<'a> Map<'a> {
         }
     }
 
+    /// Whether own row `n` is past the last the life's view holds, `rows`
+    /// rows in all.
+    fn past(&self, n: u64, rows: u64) -> bool {
+        n > if self.own == Own::Chain { rows } else { len64(&self.chains) }
+    }
+
     /// Whether a row is the thread's.
     fn holds(&self, raw: &[u8]) -> bool {
         self.own == Own::Chain || Reader::new(raw).journal_row().is_ok_and(|r| self.of(&r.group))
@@ -432,6 +449,12 @@ pub fn replay_made(made: &Made<'_>, life: u32, tape: &[u8], rows: &[&[u8]], at: 
 pub struct Viewed {
     /// Its sent view, as [`replay_sent`] puts a world thread's.
     pub sent: Vec<u8>,
+    /// Where the tape ends before its last byte: the place of its first
+    /// event that names a row of the thread's past the last its journal
+    /// holds. A hard kill leaves such a tape, since the tape writer and the
+    /// journal thread do not wait for each other (spec/SHELL.md 2.9, "A
+    /// hard kill"); only a tape with no digest last ends so.
+    pub ahead: Option<u64>,
     /// Its side of the line's calls: the line view under `one`, else what
     /// [`crate::replay_hub::line_view`] makes the life's of.
     pub(crate) line: Vec<u8>,
@@ -460,7 +483,14 @@ pub fn replay_made_views(
         Threads::One => Calls::View(&mut seen.line),
         Threads::Group { .. } => Calls::Parts(&mut seen.parts),
     };
-    replay_with(made, u64::from(life), tape, rows, at, Views { sent: Some(&mut seen.sent), line: Some(line) })
+    replay_with(
+        made,
+        u64::from(life),
+        tape,
+        rows,
+        at,
+        Views { sent: Some(&mut seen.sent), line: Some(line), ahead: Some(&mut seen.ahead) },
+    )
 }
 
 /// One thread's replay of one life in the world, on the life's view of the
@@ -560,6 +590,9 @@ fn replay_with(
             // Kind 1's pointer form (R12, since H4c): each batch put back
             // from the row the list names, as the life's view holds it.
             Event::Pointed { link, rows: list, frame, .. } => {
+                if views.ahead(&map, list, len64(rows), (t, rest)) {
+                    return Ok(n - 1);
+                }
                 whole.clear();
                 let batch = |o: u64| map.chain(o).and_then(|c| row_at(rows, c, n).ok()).and_then(batch_of);
                 tape::put_back(frame, list, batch, &mut whole)
@@ -569,6 +602,9 @@ fn replay_with(
             // Kind 25's, since HT2: the listed messages' batches put back
             // through the map, the others in the frame as they came.
             Event::PartPointed { link, list: places, rows: list, frame, .. } => {
+                if views.ahead(&map, list, len64(rows), (t, rest)) {
+                    return Ok(n - 1);
+                }
                 whole.clear();
                 let batch = |o: u64| map.chain(o).and_then(|c| row_at(rows, c, n).ok()).and_then(batch_of);
                 tape::put_back_listed(frame, places, list, batch, &mut whole)
@@ -664,12 +700,35 @@ fn replay_with(
 }
 
 impl Views<'_> {
+    /// Whether a real life's tape `t` ends here, before its bytes `rest`,
+    /// ahead of its journal: the event names, in `list`, an own row past
+    /// the last of the view's `held` rows, and no digest ends the tape, as
+    /// a clean stop's would, whose journal holds every row.
+    fn ahead(&mut self, map: &Map<'_>, list: &[u8], held: u64, (t, rest): (&[u8], &[u8])) -> bool {
+        let Some(at) = self.ahead.as_deref_mut() else { return false };
+        if !tape::chains(list).any(|o| map.past(o, held)) || digest_last(rest) {
+            return false;
+        }
+        *at = Some(len64(t) - len64(rest));
+        true
+    }
+
     /// The tape ends with a digest.
     fn end(&mut self, end: End) {
         if let Some(Calls::Parts(p)) = self.line.as_mut() {
             p.end = end;
         }
     }
+}
+
+/// Whether the last of a tape's events, read before, is a digest.
+fn digest_last(events: &[u8]) -> bool {
+    let (mut r, mut last) = (Reader::new(events), 0);
+    while !r.is_done() {
+        let Ok(e) = r.tape_event() else { return false };
+        last = e.kind();
+    }
+    last == kind::DIGEST
 }
 
 /// One record of a line view (see [`replay_lines`]), for an input of kind
