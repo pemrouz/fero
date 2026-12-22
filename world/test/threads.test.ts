@@ -159,7 +159,7 @@ test('an ask of a frame taken in part, beside another resource\'s asks on the sa
   const cut = frame(ask(7, 'stock', 0), ask(8, 'orders', 1))
   const two = [...start(2), part([1], cut), ...ticks(40, 60)]
   const one = (...steps: Step[]): Step[] => [...start(1), ...steps, ...ticks(40, 60)]
-  const said = /^a frame taken in part: ask 7 on link 5 of server 0 life 1 is on no thread's list; server 0 life 1( thread 1)?'s tape holds nothing of the link after it: a clean stop can leave the thread's part unread$/
+  const said = /^a frame taken in part: ask 7 on link 5 of server 0 life 1 is on no thread's list; server 0 life 1( thread 1)?'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$/
   const [before, after] = [whole(LINK, frame(ask(6, 'orders', 0))), whole(LINK, frame(ask(9, 'orders', 0)))]
   // `stock` is opened on the threads after the frame came, so the front took its ask.
   const late: Step[] = [tick(0), open(1, 0, 'orders'), before, after, ...ticks(10, 30), open(2, 0, 'stock'), ...ticks(40, 60)]

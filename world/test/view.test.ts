@@ -561,8 +561,8 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   }
   const { s, l, k, e: at, link: on, none: other } = inPart(true)
   const onNone = new RegExp(`^a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`)
-  // Its thread's tape holds nothing of the link after it, as a clean stop can leave it: red all the same, and said.
-  const unread = (k: number): RegExp => new RegExp(`${onNone.source.slice(0, -1)}; server ${s} life ${l} thread ${k}'s tape holds nothing of the link after it: a clean stop can leave the thread's part unread$`)
+  // Its thread's tape holds nothing of the link after it, as a clean stop whose wait ran out can leave it: red all the same, and said.
+  const unread = (k: number): RegExp => new RegExp(`${onNone.source.slice(0, -1)}; server ${s} life ${l} thread ${k}'s tape holds nothing of the link after it: a clean stop whose wait ran out can leave the thread's part unread$`)
   const early1 = inPart(false)
   const reds: [string, Trace, RegExp | null][] = [
     ['the tape cut before the frame', real(s, l, { [k]: { keep: (e) => e < at, lost: true } }), null],
