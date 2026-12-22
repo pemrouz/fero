@@ -7,6 +7,9 @@
 //! - `a_quiet_servers_tapes_are_on_disk`: a dir copied while its server
 //!   runs quiet, as a hard kill leaves it, under both settings (2.15, "As
 //!   built at HT6: the picks", 14).
+//! - `a_clean_stop_s_rows_all_reach_the_journal`: a stop while the disk
+//!   holds the journal's write and more buffers wait than its queue takes,
+//!   under each setting (2.15, "The clean stop: the picks", 4).
 //! - `a_root_call_during_a_slow_restore_waits_for_its_open`: pick 16's
 //!   wait (7.5; server/DESIGN.md 7.2).
 //! - `frames_split_on_the_socket_are_whole_on_the_tape`: the split-socket
@@ -232,12 +235,57 @@ fn a_quiet_servers_tapes_are_on_disk() {
     }
 }
 
+/// A clean stop's rows all reach the journal (spec/SHELL.md 2.15, "The
+/// clean stop: the picks", 4): 3,000 frames of a write each stepped while
+/// the disk holds the journal's write, so that most of their rows wait on
+/// the kernel thread's own outbox (the journal's queue takes 1,024), then a
+/// stop, the disk let go 300 ms after it. Each write on the tape is an
+/// entry in the journal. Red on HT5's stop: the thread ended with its
+/// outbox full, and its rows went with it.
+#[test]
+fn a_clean_stop_s_rows_all_reach_the_journal() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    for threads in [tape::Threads::One, tape::Threads::Group, tape::Threads::Shared(2)] {
+        let dir = Scratch::new();
+        let hosts = vec![port()];
+        let halts: Halts = Arc::default();
+        let disk = Arc::new(SlowReads::default());
+        let as_disk: Arc<dyn Disk> = Arc::clone(&disk) as Arc<dyn Disk>;
+        let s = Server::start(Opts { threads, ..opts(&dir, &hosts, as_disk, &halts) }).unwrap();
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        let mut c = TcpStream::connect(&hosts[0]).unwrap();
+        c.write_all(&hello_frame()).unwrap();
+        disk.held.store(true, Ordering::Release);
+        let all: Vec<u8> = (1..=3_000).flat_map(|n| ask_frame(n, false)).collect();
+        c.write_all(&all).unwrap();
+        let asks = |s: &Server| s.views().iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
+        assert!(turn_until(&s, 10_000, |s| asks(s) > 3_000), "{threads:?}: {} inputs stepped", asks(&s));
+        let stopper = thread::spawn(move || s.stop());
+        thread::sleep(Duration::from_millis(300));
+        disk.held.store(false, Ordering::Release);
+        assert!(stopper.join().unwrap(), "{threads:?}: stops cleanly");
+        assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+        let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+        let link = |e: &(u8, u32, Vec<u8>)| e.0 == kind::FRAME;
+        let taken: usize = trace.lives.iter().map(|l| events_of(&l.tape).iter().filter(|e| link(e)).count()).sum();
+        let rows: usize = trace.journals.iter().map(|j| j.2.len()).sum();
+        assert!(taken >= 3_000, "{threads:?}: {taken} frames on the tapes");
+        assert!(rows >= taken, "{threads:?}: {rows} rows in the journal, {taken} writes on the tapes");
+        for (epoch, r) in replay_dir(dir.path()).unwrap() {
+            assert!(matches!(r, Replayed::Same(n) if n > 0), "{threads:?} life {epoch}: {r:?}");
+        }
+    }
+}
+
 /// The real disk, with each read of a journal segment made `ms` long once
-/// `on` is set: a restore that takes its time.
-#[derive(Debug)]
+/// `on` is set, a restore that takes its time; and with each write of rows
+/// (the journal thread alone calls `write_at`) waiting while `held` is set.
+#[derive(Debug, Default)]
 struct SlowReads {
     ms: u64,
     on: AtomicBool,
+    held: AtomicBool,
 }
 
 impl SlowReads {
@@ -271,6 +319,9 @@ impl Disk for SlowReads {
         RealDisk.write_all_at(h, at, bytes)
     }
     fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> stdio::Result<usize> {
+        while self.held.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+        }
         RealDisk.write_at(h, at, bytes)
     }
     fn sync_data(&self, h: &Handle) -> stdio::Result<()> {
@@ -450,7 +501,7 @@ fn a_root_call_during_a_slow_restore_waits_for_its_open() {
 
     // The second life: its boot reads at full speed, its open's restore
     // slowly.
-    let disk = Arc::new(SlowReads { ms: 300, on: AtomicBool::new(false) });
+    let disk = Arc::new(SlowReads { ms: 300, ..SlowReads::default() });
     let s = Server::start(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts)).unwrap();
     disk.on.store(true, Ordering::Release);
     let from = Instant::now();

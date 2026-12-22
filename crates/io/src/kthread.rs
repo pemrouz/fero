@@ -1363,11 +1363,26 @@ impl Run {
         }
     }
 
+    /// The journal's outbox tried until it is empty, a park of a
+    /// millisecond between looks, for at most the tape's dial: a clean
+    /// stop's tape names no row that never reached the journal (spec/
+    /// SHELL.md 2.15, "The clean stop: the picks", 4).
+    fn wait_journal(&mut self) {
+        let until = clock::steady_ns().saturating_add(self.k.writer.dials().wait_ns);
+        while let Ok(false) = self.k.journal.flush() {
+            if clock::steady_ns() >= until {
+                return;
+            }
+            thread::park_timeout(Duration::from_millis(1));
+        }
+    }
+
     /// A clean stop's tape (SHELL 2.9, "As built at H7" and "H7's review
     /// fixes"): the last digest on, the rest handed, and the writer waited
     /// for, as a fault's is. The server stops the writer after this
     /// thread, and the writer writes every buffer it was given.
     fn close_tape(&mut self) {
+        self.wait_journal();
         self.k.tape.stop();
         if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
             self.wait_writer();
