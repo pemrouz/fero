@@ -105,6 +105,10 @@ export { resourceId }
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
+/** One seed in this many rests (server/DESIGN.md 2.5, "Seeds that rest"): its heal goes on until each lease the chaos left has ended. */
+const REST_EVERY = 4
+/** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
+const REST_TICKS = 1_800
 /**
  * The heal's calm ticks on `methods` (2.9, as built at S7, S7a): a call may wait out its 10 s
  * deadline, so a call's deadline and S4a's 300.
@@ -360,6 +364,8 @@ export class Runner {
   #tick = 0
   #inStep = false
   #healing = false
+  /** Whether this seed rests: its heal goes on for `REST_TICKS` calm ticks at least. */
+  #rests = false
   /** The server step running now, for the `turn` monitor. */
   #step: Step | null = null
   /** The seed's history, which the TypeScript clients' apps write. */
@@ -575,6 +581,7 @@ export class Runner {
     this.#config = config
     this.#tick = 0
     this.#healing = false
+    this.#rests = seed % REST_EVERY === 0 && config !== 'still' && config !== 'solo'
     this.#history = new History()
     this.#lag = null
     this.reach = null
@@ -827,6 +834,7 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
+    if (this.#rests && this.sim.count(0) < REST_TICKS) return false
     // On `lapse`, not while client 0 is stopped: what the world filed for it waits for its stop's end.
     if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
