@@ -601,13 +601,19 @@ fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     let rows = r.entries(GA, 3, 100);
     write_all(&j, &rows, 3)?;
     j.stop();
-    let next = d1.calls();
-    d1.cut_at_call(next, Keep::Nothing);
+    // The lease thread waits in a touch until the second open is there, so
+    // its next call is the cut's: planted with the thread free, the cut
+    // could come before the open reached its boot record.
+    let touch = d1.pause(&[Op::SetModified], "*");
+    check!(touch.arrived(), "the first life's lease thread made no touch");
     let d2 = m.process();
     let pause = d2.pause(&[Op::CreateNew], "boot-*");
     let (d, dir) = (Arc::clone(&d2), Arc::clone(&m.dir));
     let opening = thread::spawn(move || super::open(&d, &dir).map(|_| ()).map_err(|e| e.to_string()));
     check!(pause.arrived(), "the second open never came to its boot record");
+    let next = d1.calls();
+    d1.cut_at_call(next, Keep::Nothing);
+    touch.go();
     let end = Instant::now() + Duration::from_secs(3);
     while d1.calls() <= next && Instant::now() < end {
         thread::sleep(Duration::from_millis(1));
