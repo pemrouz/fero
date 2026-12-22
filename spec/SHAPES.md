@@ -715,7 +715,7 @@ A system record is a record of kind 4 (11.3); its first body byte says which (11
 | 3 update | a group's leader, while its record differs from its group (`meta-directory.1`) | its committed config (voters and learners), its leader hint (itself), its placement as its own log holds it (the placement record, code 132), and `at`: the Raft index, in the group's own log, of the newest config or placement entry the update reflects | no voter, a leader hint of 0, an empty placement or an `at` of 0 |
 | 4 lead hint | the leader of a group a lead hint names (`planner-hints.3`; HEAL 2.6) | the preferred member | a preferred member of 0 |
 
-Any other kind does not decode. The kind and `at` go at the body's end, after the fields the record settled, as 11.11 rule 1 asks; the record keeps the highest `at` it took.
+Any other kind does not decode. The kind and `at` go at the body's end, after the fields the record settled, as 11.11 rule 1 asks; the record keeps the highest `at` it took within an incarnation: an update of a higher incarnation is taken whatever its `at`, since after a recover the group's log may be shorter (HEAL 2.2, 2.15).
 
 Codes 5 and 6 are must-understand, as 1 to 4 are: a client that does not know the members cannot follow the group's addresses, and a resource version it has not taken up may change the bytes that follow. Recover is may skip: a client learns its effect from the new incarnation (7.5 field 13). So is the placement, a group's own: a client follows a group by its members and leader, never by where it should be. The group record's two new fields, the placement and the preferred member, go at its body's end, after the fields the record settled (its members, leader hint and incarnation), as 11.11 rule 1 asks.
 
