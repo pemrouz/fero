@@ -919,7 +919,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 66] = [
+const COPY_SITES: [(&str, &str, usize, &str); 67] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -1004,9 +1004,16 @@ const COPY_SITES: [(&str, &str, usize, &str); 66] = [
     (
         "expiry.rs",
         "put",
+        3,
+        "`Expiry::put` made, which sets a row's two ends, and called once; and the expiry record into the open \
+         batch: numbers, and a record that copies a row key and no change",
+    ),
+    (
+        "expiry.rs",
+        "put_place",
         5,
-        "`Expiry::put` made, which sets a row's two ends, and called three times; and the expiry record into the \
-         open batch: numbers, and a record that copies a row key and no change",
+        "`Expiry::put_place` made, `Expiry::put` on a place already found, and called four times: a row's two \
+         ends, numbers",
     ),
     (
         "expiry.rs",

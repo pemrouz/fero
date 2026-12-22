@@ -57,6 +57,7 @@ use crate::end::may_hold;
 use crate::group::Group;
 use crate::hand::OWN;
 use crate::judge::version_of;
+use crate::place::Place;
 use crate::streams::{Kept, Side};
 use crate::tail::{Bytes, Kind, Row, Spot};
 
@@ -99,7 +100,11 @@ pub(crate) struct Expiry {
 impl Expiry {
     /// The place `r`'s ends, applied and at the log end, 0 for none.
     pub(crate) fn of(&self, c: &Chunks, r: u32) -> (u64, u64) {
-        let p = c.place(r);
+        self.of_place(c.place(r), r)
+    }
+
+    /// [`Expiry::of`] on the place `p`, row number `r`, already found.
+    fn of_place(&self, p: &Place, r: u32) -> (u64, u64) {
         if !p.ends() {
             return (0, 0);
         }
@@ -136,8 +141,12 @@ impl Expiry {
     /// Writes the place `r`'s ends, `(applied, log end)`, 0 for none: its
     /// two bits, its table entry, and on the leader the live count and a
     /// pair for a new log-end end.
-    pub(crate) fn put(&mut self, c: &mut Chunks, r: u32, (a, e): (u64, u64)) {
-        let p = c.place_mut(r);
+    pub(crate) fn put(&mut self, c: &mut Chunks, r: u32, ends: (u64, u64)) {
+        self.put_place(c.place_mut(r), r, ends);
+    }
+
+    /// [`Expiry::put`] on the place `p`, row number `r`, already found.
+    fn put_place(&mut self, p: &mut Place, r: u32, (a, e): (u64, u64)) {
         let was = if p.ends_at_end() { self.table.get(&r).map_or(0, |x| x.1) } else { 0 };
         p.set_ends_applied(a != 0);
         p.set_ends_at_end(e != 0);
@@ -255,25 +264,36 @@ impl Expiry {
     /// record. The applied end follows a whole-row record and stays on a
     /// field record; the log-end end follows the applied one where `met`,
     /// else stays.
+    ///
+    /// The apply hands it the place it holds, `p`, so that it finds the
+    /// place once: this and the two below are its only calls on an end,
+    /// each cold.
     #[cold]
-    pub(crate) fn applied(&mut self, c: &mut Chunks, r: u32, whole: bool, end: u64, met: bool) {
-        let (a, e) = self.of(c, r);
+    pub(crate) fn applied(&mut self, p: &mut Place, r: u32, whole: bool, end: u64, met: bool) {
+        let (a, e) = self.of_place(p, r);
         let a = if whole { end } else { a };
-        self.put(c, r, (a, if met { a } else { e }));
+        self.put_place(p, r, (a, if met { a } else { e }));
+    }
+
+    /// The new place `p`, row number `r`, made by a whole-row set whose
+    /// end is `end`, not 0: its end applied and at the log end.
+    #[cold]
+    pub(crate) fn made(&mut self, p: &mut Place, r: u32, end: u64) {
+        self.put_place(p, r, (end, end));
     }
 
     /// A key leaves the overlay `o`'s id `id` for the new place `r`, made
     /// by a whole-row set whose end is `end`, 0 for none: the place's
     /// log-end end is the overlay key's, which leaves the overlay.
     #[cold]
-    pub(crate) fn moved_in(&mut self, c: &mut Chunks, r: u32, end: u64, id: u32) {
+    pub(crate) fn moved_in(&mut self, p: &mut Place, r: u32, end: u64, id: u32) {
         let e = self.overlay.remove(&id).unwrap_or(0);
         // Its end leaves the overlay key, which is no longer live, so the
         // place's is counted below as a new one.
         if e != 0 && self.built {
             self.live = self.live.saturating_sub(1);
         }
-        self.put(c, r, (end, e));
+        self.put_place(p, r, (end, e));
     }
 }
 

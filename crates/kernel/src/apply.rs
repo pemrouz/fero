@@ -474,9 +474,9 @@ impl Rows<'_> {
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
-        // What the row's end needs once the change is made (`writer-time.4`),
-        // read in each arm from what it reads already, and done after them.
-        let mut ends = Ends::None;
+        // What the row's end needs once the change is made (`writer-time.4`)
+        // is read in each arm from what it reads already, and done there, in
+        // one cold call on the place the arm holds.
         let (row, folded, made) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
@@ -504,9 +504,9 @@ impl Rows<'_> {
                     p.set_end(p.applied(), p.here_applied());
                 }
                 // When the record has an end or the row had one: one test of
-                // word 4 on a plain write.
-                if end != 0 || p.ends() {
-                    ends = Ends::Applied { whole, met };
+                // word 4 on a plain write, taken with the end's, not after it.
+                if (end != 0) | p.ends() {
+                    self.expiry.applied(p, r, whole, end, met);
                 }
                 (r, folded, false)
             }
@@ -524,7 +524,7 @@ impl Rows<'_> {
                 // Its end applied, and its end at the log end, which the
                 // overlay key held.
                 if end != 0 || self.expiry.ending(o) != 0 {
-                    ends = Ends::MovedIn(o);
+                    self.expiry.moved_in(p, r, end, o);
                 }
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
@@ -541,7 +541,7 @@ impl Rows<'_> {
                 p.set_bytes_applied(bytes);
                 self.window.made(p);
                 if end != 0 {
-                    ends = Ends::Made;
+                    self.expiry.made(p, r, end);
                 }
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
@@ -551,9 +551,6 @@ impl Rows<'_> {
                 (r, Folded::Moved { same: false }, true)
             }
         };
-        if ends != Ends::None {
-            self.ends(c, row, ends, end);
-        }
         #[cfg(feature = "tally")]
         if !c.place(row).is_inline() {
             self.touched.big += 1;
@@ -566,35 +563,6 @@ impl Rows<'_> {
         let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
         self.window.notice(p, self.big, row, flags, made)
     }
-
-    /// The row `r`'s end after a change whose record's end is `end`, 0 for
-    /// none (`expiry.rs`): off the plain write's path.
-    #[cold]
-    fn ends(&mut self, c: &mut Chunks, r: u32, ends: Ends, end: u64) {
-        match ends {
-            Ends::Applied { whole, met } => self.expiry.applied(c, r, whole, end, met),
-            Ends::MovedIn(o) => self.expiry.moved_in(c, r, end, o),
-            Ends::Made => self.expiry.put(c, r, (end, end)),
-            Ends::None => {}
-        }
-    }
-}
-
-/// What a change does to its row's end (`writer-time.4`; since slice 4's
-/// A3), once it is made: nothing on a plain write to a row with no end.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Ends {
-    None,
-    /// A place's: the applied end follows a whole-row record; the log-end
-    /// end follows it where `met`, the log end not past the record.
-    Applied {
-        whole: bool,
-        met: bool,
-    },
-    /// A key left the overlay id for the place: it takes the key's end.
-    MovedIn(u32),
-    /// A new place, made with the record's end.
-    Made,
 }
 
 /// Checks a batch's head against entry `e` and this group: the resource
