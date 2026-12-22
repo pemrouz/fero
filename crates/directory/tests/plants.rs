@@ -19,12 +19,14 @@ use std::panic::catch_unwind;
 /// `.4`, "an entry kept past its link or 20 silent beats"; `.11`, "an old
 /// announcer's link drops the new entry"; `.12`, "a clean leave leaves a
 /// dead address". Each of a rule's sites has a row of its own: `.4`'s end
-/// of a link (`down_...`) and its beat (`silent_...`); `.11`'s take-over
+/// of a link (`down_...`) and its beat (`silent_...`, and `any_message_is_heard`,
+/// which goes red through the beat's switch alone); `.11`'s take-over
 /// (`later_...`) and its withdrawal (`withdraw_takes_...`, where no entry
 /// is taken over).
 const PLANTS: &[(&str, &str)] = &[
     ("soft-directory.4", "down_drops_every_entry_of_the_link"),
     ("soft-directory.4", "silent_link_is_dropped_after_20_beats"),
+    ("soft-directory.4", "any_message_is_heard"),
     ("soft-directory.11", "later_announcement_takes_the_entry_over"),
     ("soft-directory.11", "silent_old_link_does_not_drop_the_new_entry"),
     ("soft-directory.11", "withdraw_takes_the_entry_out"),
