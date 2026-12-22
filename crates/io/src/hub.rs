@@ -15,9 +15,10 @@
 //! calling thread; a read's and health's parts fill rooms the hub keeps.
 //!
 //! **The front's record** of each call (kind 24, `input-recorder.6`'s `io`
-//! site) goes on the front's queue before any part, with no unpark: nothing
-//! waits on it, and the front takes it at its next pass, a tick later at
-//! most, or, at a fault, before it hands its tape.
+//! site) is left for the front before any part goes out ([`Left`]), with no
+//! unpark: nothing waits on it, and the front steps those left at its next
+//! pass, a tick later at most, or, at a fault, before it hands its tape. An
+//! item for the front itself goes behind the records left before it.
 //!
 //! **The threads.** The front, thread 0, is made with the server; a thread
 //! a group at the first open of its resource in the life, kept for the
@@ -48,7 +49,7 @@ use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -386,6 +387,87 @@ pub struct View {
 pub struct Downs {
     stepped: Arc<AtomicU64>,
     tx: Sender<(u64, u32)>,
+    /// The records left for the front.
+    pub left: Left,
+}
+
+/// The records of line calls (kind 24) the hub left for the front's next
+/// pass, one after another in one buffer both reuse, so a record is a copy
+/// and no more on the calling thread (spec/SHELL.md 2.15, as built at HT5,
+/// pick 3). Its lock is held for one record's copy, or while the front looks
+/// at its queue once and takes the buffer.
+#[derive(Clone, Debug, Default)]
+pub struct Left(Arc<Mutex<Vec<u8>>>);
+
+/// The largest buffer of records kept once they are stepped, in bytes.
+const LEFT_KEPT: usize = 1 << 20;
+
+impl Left {
+    fn held(&self) -> MutexGuard<'_, Vec<u8>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Leaves one record: call `call`, its input, and for a take the
+    /// threads it gathered from.
+    fn leave(&self, call: u8, input: &[u8], threads: &[u64]) {
+        let mut b = self.held();
+        b.push(call);
+        b.extend_from_slice(&u32::try_from(input.len()).expect("io: a call's input fits a tape event").to_le_bytes());
+        b.extend_from_slice(input);
+        let at = b.len();
+        b.extend_from_slice(&[0; 4]);
+        if call == TAKE {
+            put_rising(&mut b, threads);
+        }
+        let len = u32::try_from(b.len() - at - 4).expect("io: a life's threads fit a u32");
+        b[at..at + 4].copy_from_slice(&len.to_le_bytes());
+    }
+
+    /// The records left, given by `give` under the lock, when there are any.
+    fn flush(&self, give: impl FnOnce(Vec<u8>)) {
+        let mut b = self.held();
+        if !b.is_empty() {
+            give(std::mem::take(&mut b));
+        }
+    }
+
+    /// The front's look: the next item of its queue, `queue`; when it has
+    /// none, the records left, taken into `into`, which was empty. Every
+    /// item the hub gave went behind the records left before it, so with
+    /// the queue empty under the lock those left come after every item.
+    pub fn behind<T>(&self, into: &mut Vec<u8>, queue: impl FnOnce() -> Option<T>) -> Option<T> {
+        into.clear();
+        into.shrink_to(LEFT_KEPT);
+        let mut b = self.held();
+        let item = queue();
+        if item.is_none() {
+            std::mem::swap(&mut *b, into);
+        }
+        item
+    }
+}
+
+/// The records of a buffer [`Left`] gave, in order: each its call, its input
+/// and its threads.
+#[derive(Clone, Copy, Debug)]
+pub struct Records<'a>(pub &'a [u8]);
+
+impl<'a> Iterator for Records<'a> {
+    type Item = (u8, &'a [u8], &'a [u8]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (&call, rest) = self.0.split_first()?;
+        let mut rest = rest;
+        let mut part = || {
+            let (len, after) = rest.split_first_chunk::<4>().expect("io: a record left is whole");
+            let (part, after) = after.split_at(usize::try_from(u32::from_le_bytes(*len)).unwrap_or(usize::MAX));
+            rest = after;
+            part
+        };
+        let (input, threads) = (part(), part());
+        self.0 = rest;
+        Some((call, input, threads))
+    }
 }
 
 impl Downs {
@@ -405,14 +487,16 @@ impl Downs {
 pub struct Told {
     stepped: Arc<AtomicU64>,
     downs: Receiver<(u64, u32)>,
+    left: Left,
 }
 
-/// What the front tells the hub, and the hub's ends of it.
+/// What the front and the hub tell each other, each one's ends.
 #[must_use]
 pub fn downs() -> (Downs, Told) {
     let stepped = Arc::new(AtomicU64::new(0));
     let (tx, downs) = mpsc::channel();
-    (Downs { stepped: Arc::clone(&stepped), tx }, Told { stepped, downs })
+    let left = Left::default();
+    (Downs { stepped: Arc::clone(&stepped), tx, left: left.clone() }, Told { stepped, downs, left })
 }
 
 /// The hub: the line, and the kernel threads its calls go to.
@@ -445,6 +529,8 @@ struct Kernels {
     records: u64,
     /// Each root call kept: the record of the take that brought it up.
     born: BTreeMap<(u32, u64), u64>,
+    /// The records left for the front.
+    left: Left,
     /// The records the front stepped, as it counts them.
     stepped: Arc<AtomicU64>,
     /// Each link down the front stepped, with the records it had stepped
@@ -483,6 +569,7 @@ impl Hub {
                 given: AtomicU64::new(0),
                 records: 0,
                 born: BTreeMap::new(),
+                left: told.left,
                 stepped: told.stepped,
                 downs: told.downs,
                 pending: Vec::new(),
@@ -616,20 +703,22 @@ struct At<'a> {
 }
 
 impl Door for At<'_> {
-    /// The call's record on the front's line queue, before any part (kind
-    /// 24, `input-recorder.6`'s `io` site). Off, none.
+    /// The call's record left for the front, before any part (kind 24,
+    /// `input-recorder.6`'s `io` site). Off, none.
     fn record(&mut self, call: u8, input: &[u8], threads: &[u64]) {
         rule!("input-recorder.6", {
             self.k.records += 1;
-            let mut list = Vec::new();
-            if call == TAKE {
-                put_rising(&mut list, threads);
-            }
-            self.k.leave(FRONT, Lined::Record { call, input: input.to_vec(), threads: list });
+            self.k.given.fetch_add(1, Ordering::Relaxed);
+            self.k.left.leave(call, input, threads);
         });
     }
 
-    fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
+    fn step(&mut self, mut parts: Vec<Part>) -> Vec<Got> {
+        // One part, as most reads are: nothing to keep apart.
+        if parts.len() == 1 {
+            let owed = parts.pop().is_some_and(|p| self.k.ask(p.thread, p.ask));
+            return vec![if owed { self.k.next().1 } else { Got::default() }];
+        }
         let mut got = vec![Got::default(); parts.len()];
         // The parts waited for, each its thread and its place in the list,
         // in the order they went out.
@@ -722,16 +811,22 @@ impl Door for At<'_> {
 }
 
 impl Kernels {
-    /// An item on thread `t`'s line queue, counted.
+    /// An item on thread `t`'s line queue, counted; the front's behind the
+    /// records left before it.
     fn give(&self, t: u64, item: Lined) {
         self.given.fetch_add(1, Ordering::Relaxed);
-        let _ = self.threads[ix(t)].lane.give(item);
+        let lane = &self.threads[ix(t)].lane;
+        if t == FRONT {
+            self.records_first();
+        }
+        let _ = lane.give(item);
     }
 
-    /// An item left on thread `t`'s line queue for its next pass, counted.
-    fn leave(&self, t: u64, item: Lined) {
-        self.given.fetch_add(1, Ordering::Relaxed);
-        let _ = self.threads[ix(t)].lane.leave(item);
+    /// The records left put on the front's queue, which it is woken for.
+    fn records_first(&self) {
+        self.left.flush(|records| {
+            let _ = self.threads[ix(FRONT)].lane.give(Lined::Records(records));
+        });
     }
 
     /// One part of a call on its thread's line queue: whether its answer is
@@ -780,17 +875,25 @@ impl Kernels {
     /// brought a room home. A thread answers its parts in the order they
     /// went out, so an answer is its thread's first owed.
     fn back(&mut self, owed: &mut Vec<(u64, usize)>, got: &mut [Got]) -> bool {
-        let a = self.wait();
-        let at = owed.iter().position(|o| o.0 == a.thread).expect("io: an answer no part of the call is owed");
+        let (thread, g, home) = self.next();
+        let at = owed.iter().position(|o| o.0 == thread).expect("io: an answer no part of the call is owed");
         let (_, i) = owed.remove(at);
-        got[i] = Got { line: a.line, items: a.buf, cuts: a.cuts, ..Got::default() };
-        let Some(room) = a.room else { return false };
+        got[i] = g;
+        home
+    }
+
+    /// The next answer: its thread, what it gives, and whether it brought a
+    /// room home.
+    fn next(&mut self) -> (u64, Got, bool) {
+        let a = self.wait();
+        let mut got = Got { line: a.line, items: a.buf, cuts: a.cuts, ..Got::default() };
+        let Some(room) = a.room else { return (a.thread, got, false) };
         // Form 5's marks that do not fit fill none and say what they need.
         if a.line <= room.asked() as u64 {
-            got[i].filled = room.filled(a.line).to_vec();
+            got.filled = room.filled(a.line).to_vec();
         }
         self.rooms.push(room);
-        true
+        (a.thread, got, true)
     }
 
     /// A call whole to the front, its answer waited for.
@@ -885,7 +988,7 @@ impl Kernels {
         if self.stepped.load(Ordering::Acquire) >= k {
             return;
         }
-        front.lane.ring();
+        self.records_first();
         let mut spins = 0u32;
         while self.stepped.load(Ordering::Acquire) < k {
             if front.handle.as_ref().is_none_or(JoinHandle::is_finished) {
@@ -966,4 +1069,39 @@ impl Kernels {
 
 fn ix(t: u64) -> usize {
     usize::try_from(t).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The records of `b`, each its call, its input and its threads.
+    fn read(b: &[u8]) -> Vec<(u8, Vec<u8>, Vec<u8>)> {
+        Records(b).map(|(c, i, t)| (c, i.to_vec(), t.to_vec())).collect()
+    }
+
+    /// Records left come out whole and in order; an item of the queue goes
+    /// before those left behind it, and one given to the front takes those
+    /// left before it along.
+    #[test]
+    fn the_records_left_keep_their_place_among_the_queue_s_items() {
+        let left = Left::default();
+        left.leave(6, b"read", &[]);
+        left.leave(TAKE, b"take", &[0, 2]);
+        let mut threads = Vec::new();
+        put_rising(&mut threads, &[0, 2]);
+        let mut first = Vec::new();
+        left.flush(|b| first = b);
+        assert_eq!(read(&first), [(6, b"read".to_vec(), vec![]), (TAKE, b"take".to_vec(), threads)]);
+        left.leave(9, b"", &[]);
+        // The queue holds an item: it comes first, and nothing is taken.
+        let mut out = b"old".to_vec();
+        assert_eq!(left.behind(&mut out, || Some(7)), Some(7));
+        assert!(out.is_empty());
+        assert_eq!(left.behind(&mut out, || None::<u8>), None);
+        assert_eq!(read(&out), [(9, vec![], vec![])]);
+        assert_eq!(left.behind(&mut out, || None::<u8>), None);
+        assert!(out.is_empty(), "taken once");
+        left.flush(|_| panic!("nothing is left"));
+    }
 }

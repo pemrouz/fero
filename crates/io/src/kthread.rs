@@ -54,6 +54,7 @@ use rule::rule;
 use wire::tape::{kind_call, put_body, Event, Hand};
 
 use crate::clock;
+use crate::hub::Records;
 use crate::journal::{Buffer, Mark, Said, Stop};
 use crate::lapse::Relay;
 use crate::lease::Toucher;
@@ -267,16 +268,10 @@ pub enum Lined {
     /// Form 12, a gather: its items answered on the line's answers, the
     /// thread named unparked.
     Gather(Thread),
-    /// The front's record of a line call (kind 24), left on its queue with
-    /// no unpark (as built at HT5, pick 3).
-    Record {
-        /// The call's number.
-        call: u8,
-        /// Its input, the body of its own tape kind.
-        input: Vec<u8>,
-        /// For a take, the threads it gathered from, a rising list.
-        threads: Vec<u8>,
-    },
+    /// The front's records of line calls (kind 24) that come before the
+    /// items behind this one, as the hub left them ([`crate::hub::Left`];
+    /// as built at HT5, pick 3).
+    Records(Vec<u8>),
     /// What a link brought before this thread was made: a link up with
     /// its `HELLO`, a member link's last `PING` frame (pick 7).
     Arrived(Arrived),
@@ -339,8 +334,9 @@ pub struct Grouped {
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
-    /// The front's word to the hub of the line's records it stepped and of
-    /// each link down, in its order; none on another thread.
+    /// What the front and the hub tell each other: the records the hub left
+    /// for it, those it stepped and each link down, in its order; none on
+    /// another thread.
     pub downs: Option<crate::hub::Downs>,
 }
 
@@ -621,6 +617,8 @@ struct Run {
     peers: BTreeMap<u64, Lane<Lined>>,
     /// Under `one`, each resource number an open answered.
     opened: Vec<u64>,
+    /// The front's buffer of records left, empty between passes.
+    records: Vec<u8>,
 }
 
 /// How many of the last steps the split keeps: more than any line call
@@ -703,6 +701,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         routes: BTreeMap::new(),
         peers: BTreeMap::new(),
         opened: Vec::new(),
+        records: Vec::new(),
     };
     if let Some(g) = r.k.group.as_mut() {
         r.peers.extend(std::mem::take(&mut g.peers));
@@ -868,13 +867,42 @@ impl Run {
         }
         let mut any = false;
         while !self.faulted && !self.done {
-            let Some(item) = self.take(|k| k.line.try_recv()) else { break };
+            let Some(item) = self.next_lined() else { break };
             // A record is no work: nothing follows it that a spin would
             // meet sooner (as built at HT5, pick 3).
-            any |= !matches!(item, Lined::Record { .. });
+            any |= !matches!(item, Lined::Records(_));
             self.lined(item);
         }
         any
+    }
+
+    /// The next item of the line queue; when it is empty, on the front, the
+    /// records left there stepped first, since they are behind every item
+    /// before (as built at HT5, pick 3).
+    fn next_lined(&mut self) -> Option<Lined> {
+        let item = self.take(|k| k.line.try_recv());
+        if item.is_some() || self.faulted {
+            return item;
+        }
+        let left = self.k.group.as_ref()?.downs.as_ref()?.left.clone();
+        let mut records = std::mem::take(&mut self.records);
+        let item = left.behind(&mut records, || self.take(|k| k.line.try_recv()));
+        self.recorded(&records);
+        self.records = records;
+        item
+    }
+
+    /// The front's steps of the records `left`, each counted for the hub.
+    fn recorded(&mut self, left: &[u8]) {
+        for (call, input, threads) in Records(left) {
+            if self.faulted {
+                return;
+            }
+            self.step(Input::Line, NodeIn::Called { call, input, threads });
+            if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                d.record();
+            }
+        }
     }
 
     /// One item of the line queue under `group`.
@@ -892,12 +920,7 @@ impl Run {
                 }
                 from.unpark();
             }
-            Lined::Record { call, input, threads } => {
-                self.step(Input::Line, NodeIn::Called { call, input: &input, threads: &threads });
-                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
-                    d.record();
-                }
-            }
+            Lined::Records(left) => self.recorded(&left),
             Lined::Arrived(a) => self.arrived(Input::Member, a),
             Lined::Peer { thread, lane } => {
                 self.peers.insert(thread, lane);
@@ -1586,11 +1609,11 @@ impl Run {
     /// stepped before its tape goes, so the call that faulted another
     /// thread is on it (spec/SHELL.md 2.15, as built at HT5, pick 3).
     fn records(&mut self) {
-        while self.k.thread == kernel::hub::FRONT && !self.faulted {
-            match self.k.line.try_recv() {
-                Ok(Some(r @ Lined::Record { .. })) => self.lined(r),
-                Ok(Some(_)) => {}
-                _ => return,
+        while self.k.thread == kernel::hub::FRONT {
+            match self.next_lined() {
+                Some(r @ Lined::Records(_)) => self.lined(r),
+                Some(_) => {}
+                None => return,
             }
         }
     }
