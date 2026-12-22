@@ -225,9 +225,10 @@ its start check alone, which refuses to start a server with
   new one: it refuses to write beside an earlier run's files. It ends `ok
   trace: <s> servers, <l> lives, <t> threads, <g> gaps`. `tests/lines.rs`
   holds that line view to what the calling thread was given on a real
-  server, every take's bytes and every read's, under both settings, a
-  closed resource's answer in its place among them; then ends it early on
-  a cut tape and refuses one that ends early for no reason; and reads a
+  server, every take's bytes and every read's, on one thread, a thread a
+  group and two shared ones, a closed resource's answer in its place among
+  them; then ends it early on a cut tape and refuses one that ends early
+  for no reason; holds a shared thread's record to its tape; and reads a
   dir of several journal segments. `tests/tape.rs` holds the age a quiet
   thread's buffer is handed at (and that a steady run of such hands makes
   no new buffer), and `tests/recorder.rs` copies a quiet server's dir while
