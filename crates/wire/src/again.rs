@@ -88,8 +88,20 @@ pub fn ask(flags: u8, body: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
     a.byte()?; // field 11: the stage
     a.steps()?; // field 12: the row key's list
     a.steps()?; // and the field path's
-    a.varint()?; // field 13: the count
+    let count = a.varint()?; // field 13: the count
     match kind {
+        // A batch's writes, each in its legal form (since slice 4's
+        // batches, spec/SURFACE.md 5.8 pick 1). Each takes a byte at
+        // least, so a count past the bytes left stops at their end, for
+        // the strict read to name.
+        1 if count > 1 => {
+            for _ in 0..count {
+                if a.r.is_done() {
+                    break;
+                }
+                a.item()?;
+            }
+        }
         1 => a.item()?,
         2 => {
             a.text()?; // field 18: the method

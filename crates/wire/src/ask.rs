@@ -234,6 +234,50 @@ pub struct Write<'a> {
     /// Field 16, with more-flags bit 5: the op whose operand is the
     /// change's value (since slice 4's step A2).
     pub op: Option<Op<'a>>,
+    /// The bytes of the writes after this one in a batch, an ask of count
+    /// 2 or more (field 13; spec/SURFACE.md 5.8 pick 1), each read
+    /// strictly with the ask; empty for any other write. [`Write::more`]
+    /// walks them.
+    pub next: &'a [u8],
+}
+
+impl<'a> Write<'a> {
+    /// The writes after this one in its batch, in order ([`Write::next`]).
+    #[inline]
+    #[must_use]
+    pub const fn more(&self) -> More<'a> {
+        More { rest: self.next }
+    }
+}
+
+/// A walk over a batch's writes after its first ([`Write::more`]), each
+/// read by its structure, since the ask's read checked them strictly. A
+/// write that does not read ends the walk with its refusal: bytes made by
+/// hand, not by the ask's read.
+#[derive(Clone, Copy, Debug)]
+pub struct More<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for More<'a> {
+    type Item = Result<Write<'a>, Refused>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let mut r = Reader::new(self.rest);
+        match r.ask_write_by_structure() {
+            Ok(w) => {
+                self.rest = r.rest();
+                Some(Ok(w))
+            }
+            Err(why) => {
+                self.rest = &[];
+                Some(Err(why))
+            }
+        }
+    }
 }
 
 /// One item of an ask (SHAPES 7.5 fields 14 to 16), read strictly: a write
@@ -339,7 +383,7 @@ impl<'a> Reader<'a> {
         let guard = r.guard(keys)?;
         let op = if has_op { Some(r.op(keys)?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, next: &[] })
     }
 
     /// The rest of a write's head after its kind byte `kind` of type `ty`:
@@ -426,8 +470,35 @@ impl<'a> Reader<'a> {
         let guard = r.guard_by_structure()?;
         let op = if has_op { Some(r.op_by_structure()?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, next: &[] })
     }
+}
+
+/// The writes of a batch after its first, `item`, read strictly from `r`:
+/// `count` less one, each a write with bit 6 clear, their bytes kept in
+/// the first's [`Write::next`] (SHAPES 7.5 field 13 above 1).
+fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Keys) -> Result<(), Refused> {
+    let Item::Write(first) = item else { return Err(Refused::BadCount) };
+    if first.marked {
+        return Err(Refused::BadMark);
+    }
+    let from = *r;
+    // Each write takes a byte at least, so a count past the bytes left
+    // ends in a refusal, never in a long loop.
+    for _ in 1..count {
+        if r.is_done() {
+            return Err(Refused::BadCount);
+        }
+        let mut probe = *r;
+        if record_kind(probe.u8()?) == KIND_MARK {
+            return Err(Refused::BadCount);
+        }
+        if r.ask_write(keys)?.marked {
+            return Err(Refused::BadMark);
+        }
+    }
+    first.next = r.since(from);
+    Ok(())
 }
 
 /// An `ASK`'s kind (SHAPES 7.5 field 2), of those slice 1 reads.
@@ -547,8 +618,9 @@ pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
 }
 
 /// Appends an item as it was read: a write's kind byte, its change's bytes
-/// as they stand and its guard, or a bare mark. So an ask read can be
-/// written again, or passed on, without its change being built again.
+/// as they stand, its guard and its op, then a batch's later writes
+/// ([`Write::next`]); or a bare mark. So an ask read can be written again,
+/// or passed on, without its change being built again.
 pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
     match item {
         Item::Write(w) => {
@@ -564,6 +636,9 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
             if let Some(op) = w.op {
                 put_op(out, op);
             }
+            // A batch's later writes, as read: a forward of the ask keeps
+            // them (spec/SURFACE.md 5.8 pick 1).
+            out.extend_from_slice(w.next);
         }
         Item::Mark(slot) => put_ask_mark(out, *slot),
     }
@@ -647,7 +722,10 @@ pub const STAGE_MAX: u8 = 2;
 ///
 /// The form, by kind: a write has a count of 1, no path, and its item, a
 /// write or a bare mark, whose bit 6 must agree with the stream's bit 63
-/// ([`check_mark`]); a call has a count of 0 and its method and argument,
+/// ([`check_mark`]); or, a batch (since slice 4's batches, spec/SURFACE.md
+/// 5.8 pick 1), a count of 2 or more and as many writes, none marked and
+/// none a bare mark, the first given as the item and the others' bytes in
+/// its [`Write::next`]; a call has a count of 0 and its method and argument,
 /// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
 /// carries the resource check, and fields 3, 6, 7, 10, 13 and 19 and its
 /// path are 0. A write's and a call's call id (field 19) is a count from
@@ -660,10 +738,12 @@ pub const STAGE_MAX: u8 = 2;
 /// 2; [`Refused::NotZero`] for stage 1 or 2, not built yet;
 /// [`Refused::BadFlags`] for a hint without its check;
 /// [`Refused::BadCount`] for a count that does not fit the kind, or a call
-/// id of 0 on a write or a call;
+/// id of 0 on a write or a call, and for a batch with a bare mark or with
+/// fewer writes than its count;
 /// [`Refused::NotZero`] for a field above that must be 0;
 /// [`Refused::EmptyKey`] for a path with field steps and no row key;
-/// [`Refused::BadMark`] as [`check_mark`]; [`Refused::Trailing`] for bytes
+/// [`Refused::BadMark`] as [`check_mark`], and for a marked write in a
+/// batch (`srchi-marks.15`: a batch takes no mark); [`Refused::Trailing`] for bytes
 /// after the last field; and as the readers of each field.
 pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Refused> {
     let mut r = Reader::new(body);
@@ -704,14 +784,17 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     let no_path = rows.left() == 0 && path.left() == 0;
     let (item, call) = match kind {
         AskKind::Write => {
-            if count != 1 || call_id == 0 {
+            if count == 0 || call_id == 0 {
                 return Err(Refused::BadCount);
             }
             if !no_path {
                 return Err(Refused::NotZero);
             }
-            let item = r.ask_item(keys)?;
+            let mut item = r.ask_item(keys)?;
             check_mark(stream, item.marked())?;
+            if count > 1 {
+                batch(&mut r, &mut item, count, keys)?;
+            }
             (Some(item), None)
         }
         AskKind::Call => {
