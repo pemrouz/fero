@@ -142,7 +142,7 @@ A bound with all three threads, two reads and windows 1 to 4 passed 4 million st
 
 **The tool's twelve choices** are as [models/tools/README.md](../tools/README.md) "Choices where V5-62 says nothing" gives them, with no change here: (1) a site whose drop is ill-formed or unbounded is not a rule; (2) a drop that ends tlc-failed or timeout is unfinished, and the line starts `FAIL`; (3) Java's and TLC's own failures are tlc-failed; (4) a rule's flip or swap that is ill-formed, unbounded, timed out or tlc-failed stays in the denominator, not caught; (5) a rule's own drop is one of its mutants, and the bar is read on the whole; (6) a `later` tag is accepted only if its drop is equivalent on every bound; (7) a mutant runs on each bound until one catches it; (8) equivalence compares first states, states and steps, stuttering left out; (9) swaps only inside one update's ordered list; (10) every kind of property failure counts as caught, but a temporal one in a run that hit the cap is unbounded; (11) a tag covers the sites that start on its line, and text no site covers is a note; (12) the cap is per bound, with one worker.
 
-**The sites** (`mutants.py sites`, before any run): 138 to drop (61 guards, 77 updates), 67 `env`, no `later`, no notes. Twelve comparisons are in sites (`s004`, `s018`, `s028`, `s077`, `s083`, `s108`, `s113`, `s121`, `s146`, `s149`, `s188`, `s194`), so at most twelve flips; no update holds an ordered list, so no swaps.
+**The sites** (`mutants.py sites`, before any run): 138 to drop (61 guards, 77 updates), 67 `env`, no `later`, no notes. Twelve comparisons are in sites (`s004`, `s018`, `s028`, `s081`, `s087`, `s113`, `s118`, `s126`, `s151`, `s154`, `s194`, `s201`), so at most twelve flips; no update holds an ordered list, so no swaps.
 
 **Lines tagged `env`, and why.** The bounds' counters and their guards (`nedit < MaxEdit`, `nread < MaxRead`, `ncut < MaxCut`, `wo < MaxWin`, and their updates). The allocator's books (`lb`, `le`, `nb`, `ne` where a step allocates): which memory is free is the world's, and `NoFreedTouch` reads it. Which places are long (`p \in LongP`, `p \notin LongP`). The plants' frees in `Wake` (`Early`, empty when no plant is on). `COpen`'s "the reader is idle" and the reader's start (one reader, started by the cut). The ghosts only the properties read (`val`, `cval`, `tkval`, `cutval`, `msrc`, `mlook`, `kfin`, `nfin`, `cn`). And the threads' own words set back to their start when an edit or a read ends (`kp`, `kf`, `mp`, `m1`, `mo`, `ms`, `mw`, `co`, `cw`), which keeps equal states equal. No line is tagged `later`: nothing here waits for another slice.
 
@@ -152,13 +152,15 @@ A bound with all three threads, two reads and windows 1 to 4 passed 4 million st
 
 - `s013` (`FirstShort`'s `kf' = TRUE`): a short row is edited in place either way.
 - `s031` (`Again`'s `kf' = FALSE`): `kf` is already false between edits.
-- `s082` (`See`'s "between two kernel steps"): a free in the middle of an edit frees only windows the main thread has taken, which no edit touches.
-- `s083` (`See`'s `ks < tk`): a look at a take already seen changes nothing.
-- `s088` (`COpen`'s "no cut open") and `s098` (`CClose`'s "a cut is open"): the reader is idle exactly when no cut is open, and done only while one is, so each is implied by a reader guard.
-- `s108` (`Take`'s "a window closed since the last take", `main-wake.1`'s "waits for its wake"): a take with nothing new changes nothing here. The rule's other half, the kernel's wake (`s077`), is the one that bounds the windows.
+- `s086` (`See`'s "between two kernel steps"): a free in the middle of an edit frees only windows the main thread has taken, which no edit touches.
+- `s087` (`See`'s `ks < tk`): a look at a take already seen changes nothing.
+- `s092` (`COpen`'s "no cut open") and `s103` (`CClose`'s "a cut is open"): the reader is idle exactly when no cut is open, and done only while one is, so each is implied by a reader guard.
+- `s113` (`Take`'s "a window closed since the last take", `main-wake.1`'s "waits for its wake"): a take with nothing new changes nothing here. The rule's other half, the kernel's wake (`s081`), is the one that bounds the windows.
 - The drops that let a step run with a thread's place or pointer at its start value 0 (`kp' = p`, `mp' = p`, `mo' = p`, and many "where it is in its work" guards: a step taken from idle) may make TLC index out of range: ill-formed, so not a rule (choice 1).
 
 The other sites should be caught, and every flip of a rule. Each is listed after the run with its class.
+
+*A correction to the ids, made while the mutants ran and before their result.* The ids above first came from a listing made before the three ghost counters (`kfin`, `nfin`, `cn`) were added; their `env` lines moved the later ids. The first reading gave `s077`, `s082`, `s083`, `s088`, `s098`, `s108`, `s113`, `s121`, `s146`, `s149`, `s188` and `s194` for the sites now numbered `s081`, `s086`, `s087`, `s092`, `s103`, `s113`, `s118`, `s126`, `s151`, `s154`, `s194` and `s201`. Each was named by its text too, and no site, prediction or setting changed.
 
 ## The runs
 
