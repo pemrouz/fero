@@ -1076,6 +1076,18 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `tests/heal_room.rs` holds the step to no heap word and, with `tally`,
   a warm heal's room, and `tests/heal_speed.rs` is its timed reading,
   ignored in the suite.
+- `quiet.rs` (step G11's kernel half; HEAL 2.9): each copy's quiet state
+  (`Quiet`), fed what its Raft says as plain numbers (`Facts`) and each
+  voter's ping time, giving its effects in `Fx` (the `QUIET`s to send,
+  an empty heartbeat and made-up answers to step into Raft, slept or
+  woke), whether Node ticks the copy (`ticks`) and when a quiet copy
+  next needs a look (`due`). `tests/quiet.rs` runs its rows
+  (`tests/quiets/`, a small world of three voters on a plain Raft
+  stand-in among them, over drawn seeds), `tests/quiet_plants.rs`
+  switches each of its eight marked ids off in turn,
+  `tests/quiet_room.rs` holds every input to no heap word and, with
+  `tally`, warm copies' room, and `tests/quiet_speed.rs` is its timed
+  reading, ignored in the suite.
 
 ## Rules the crate keeps
 
