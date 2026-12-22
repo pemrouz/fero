@@ -78,3 +78,29 @@ Before, the rule failed at 2.1 times. After, it holds at 1.0, with 255 quiet gro
 Before, 4.5 times at 63 and 17 times at 255. After, 1.06 at most. `flow` now keeps the list of the subscriptions that may have something to send, and a seal goes over those alone, in the same order, so its frames are the same bytes. With its feature `tally`, on in the test world, it checks at every seal that nothing it passed over had anything to send. A server of one kernel thread gains the same.
 
 *Under `one` and `group` nothing moves*: their rows, golden files and world lines as before.
+
+## 5. On real threads: the picks
+
+What `crates/io` does for this shape, picked before its code. It is built on step HT4's threads, queues and hub ([SHELL.md](SHELL.md) 2.15, as built at HT4), and changes them only where a line below says so.
+
+14. *One placer for both.* The hub asks `kernel::hub::Seats` for every open and tells it every close: with no limit under `group`, with T under `shared`. So the two settings run the same code, and the test world, which uses the same placer, says the same threads as the shell.
+15. *The setting.* `io::tape::Threads::Shared(T)`, one value, so no setting can hold a T that means nothing. `Threads::shared()` gives the T of pick 1. A T under 2 is refused at the start, `config`.
+16. *The node record.* Under `shared` its `threads` field is `shared`, followed by `cores=<T>`; its `group` field is `opened`, and the front's stays `none`. Under `one` and `group` the record is byte for byte what it was.
+17. *What a thread keeps for its other groups is dropped at a close.* Every kernel thread keeps a table of which thread holds each open resource, for its hand-offs. Under `group` an entry left behind costs little. Here a server may open and close many resources on few threads, so a close takes the entry out, on every thread, after the close's own hand-offs. This is done under `group` too.
+18. *A tick reads no group it has no need of.* At each 5 ms tick a thread published the state of its copies and summed the records of every group it holds. Under `shared` it publishes resource 1's groups alone, by name, and the sum is made only while the meter is on.
+19. *A lapse's forms 2 and 7* go to every other thread (pick 8). Under `group` the thread of `#sessions`' other group is left out, as HT4 built it.
+20. *Form 4* goes to a thread only when no open group is on it, before this open (pick 7). The hub's table knows.
+21. *A take* is merged by the table (`Router::merge`), so each root call is kept under its own resource, and a close of one resource leaves the others' calls their way back.
+22. *Pieces.* The reader's pieces are at most 64 KiB under `shared`, or the journal's dial when that is less (pick 11).
+23. *What can be read from outside.* `Server::seats(<number>)` gives an open resource's two threads. A thread's view names the groups open on it now. `bare` prints `seats <number> <thread of group 0> <thread of group 1>` once its resource is open, and a meter line a thread whose `group=` holds those groups with commas between, or `none`.
+24. *The switches.* `FERO_BARE_THREADS=shared`, and `FERO_BARE_CORES=<T>`, 2 or more, which is refused without it: a run that asks for a T must not silently run another shape.
+25. *A replay* reads which groups a thread held from the opens on its own tape, in the order they first opened, as the test world does.
+
+The rows, on real queues, sockets and dirs, each with the wrong build that must turn it red:
+
+- R1. Every row of HT4 (`tests/groups.rs`) under `group`, T 2 and T 4, with other resources open on the same threads.
+- R2. Three resources opened, closed and opened again on T 2: never more than two threads beside the front, the seats of the placer, a reopen on its old threads with its rows back, and the table on each thread empty of closed ones. Red with the entry left at a close; red with a thread made past T.
+- R3. A root call of one resource answered after another resource of its thread closed. Red with the take merged by the thread's one group.
+- R4. A dir written with T 2, three resources crossed on the threads and one closed and opened again, replays `same` on every thread. Red with the thread's rows counted as one group's.
+- R5. Three servers under `shared`, each with its own T, serve one cluster through leader kills (`tests/three.rs`), and their tapes replay `same` (`tests/recorder.rs`). T is one server's own matter: nothing on a link tells it.
+- R6. `bare`: `shared` with `FERO_BARE_CORES`, its node records, seats line and meter lines; `FERO_BARE_CORES` alone, or 1, refused.
