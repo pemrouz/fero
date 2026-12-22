@@ -152,8 +152,11 @@ impl Group {
         // taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE);
+        // A merge makes a record a key of its operand, more than its bytes
+        // say, so a hand-in that holds one is reckoned change by change
+        // (spec/SURFACE.md 5.9, what changed, item 3).
         let (fit, most) = match self.fit(quick) {
-            Fit::Fits => (Fit::Fits, quick),
+            Fit::Fits if !h.merges() => (Fit::Fits, quick),
             _ => {
                 let most = writes.map(|w| write_most(&w.write)).sum();
                 (self.fit(most), most)

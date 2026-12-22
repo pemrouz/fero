@@ -40,7 +40,7 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::judge::{CROSS_PARTITION, FORBIDDEN, TOO_LARGE};
+use kernel::judge::{CROSS_PARTITION, FORBIDDEN, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::batch::read;
@@ -119,10 +119,21 @@ struct W {
     add: bool,
     /// When above 0, the value set is bytes of this length.
     size: usize,
+    /// A merge of an object of these keys and ints (since the merges'
+    /// step, spec/SURFACE.md 5.9), in place of the value.
+    merge: Option<&'static [(&'static str, i32)]>,
 }
 
 fn set(number: u64, row: &'static str, value: i32) -> W {
-    W { number, part: P, row, field: None, value: Some(value), guard: None, add: false, size: 0 }
+    W { number, part: P, row, field: None, value: Some(value), guard: None, add: false, size: 0, merge: None }
+}
+
+fn merge(number: u64, row: &'static str, fields: &'static [(&'static str, i32)]) -> W {
+    W { merge: Some(fields), ..set(number, row, 0) }
+}
+
+fn object(fields: &[(&str, i32)]) -> Value {
+    Value::Object(fields.iter().map(|(k, n)| (k.to_string(), Value::Int(*n))).collect())
 }
 
 fn remove(number: u64, row: &'static str) -> W {
@@ -162,6 +173,9 @@ fn put_write(out: &mut Vec<u8>, w: &W) {
     let path: Vec<Step<'_>> = w.field.iter().map(|f| Step::Text(f)).collect();
     let guard = w.guard.map_or(Guard::None, |seq| Guard::Version(v(seq)));
     let rows = [Step::Text(w.part), Step::Text(w.row)];
+    if let Some(fields) = w.merge {
+        return put_ask_op_write(out, false, &rows, &path, &bytes(&object(fields)), guard, wire::op::Op::Merge);
+    }
     match (w.add, &value) {
         (true, Some(n)) => put_ask_op_write(out, false, &rows, &path, n, guard, wire::op::Op::Add),
         _ => put_ask_write(out, ty, &rows, &path, None, value.as_deref(), guard),
@@ -628,6 +642,47 @@ fn a_handed_in_ops_answer_carries_its_result() {
     f.apply(1);
     f.apply(index);
     assert_eq!(f.rows(), t.rows(), "a copy that follows applies the plain sets");
+}
+
+/// A handed-in merge (spec/SURFACE.md 5.9, what changed, items 1 and 5):
+/// on a row not there, the whole row; on an object, a field set a key, all
+/// numbered by the slot's next sequence, its first record's, and answered
+/// once, on its last record, with no value. As a whole hand-in's change it
+/// is not built: left out, and nothing of the hand-in is logged.
+#[test]
+fn a_handed_in_merge_is_a_field_record_a_key_numbered_by_its_first() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [merge(1, "a", &[("x", 1)]), merge(2, "a", &[("y", 2), ("x", 3)]), set(3, "b", 4)];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let index = t.seal_append();
+    let data = t.log.last().unwrap().2.clone();
+    assert_eq!(
+        records(&data),
+        [(2, 0, 2, 2, true), (3, 0, 3, 3, true), (4, 0, 3, 3, true), (5, 0, 5, 5, true)],
+        "the call's take is 1; the merge's two records carry its one number"
+    );
+    assert_eq!(t.commit(index), [done(c, 2), done(c, 4), done(c, 5)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)]);
+    assert!(t.ends().is_empty(), "a merge's answer carries no value");
+    t.apply(index);
+    assert_eq!(t.rows()[0], (key(P, "a"), 4, bytes(&object(&[("x", 3), ("y", 2)]))));
+    // Taken whole, a merge is left out, and the hand-in with it: only that
+    // change is answered.
+    let ws = [set(4, "c", 1), merge(5, "a", &[("z", 1)])];
+    assert_eq!(t.whole(c, End::Goes, &ws), [refused(c, LEFT_OUT)]);
+    assert_eq!(t.hands(), [(0, 5)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    // Its records are reckoned a key at a time: a hand-in whose bytes fit
+    // what is left of the batch, but whose merge's records do not, waits
+    // for the seal, nothing of it judged.
+    let keys: Vec<(&'static str, i32)> = (0..1000).map(|k| (&*Box::leak(format!("k{k:03}").into_boxed_str()), 1)).collect();
+    let keys: &'static [(&'static str, i32)] = Box::leak(keys.into_boxed_slice());
+    assert!(t.hand(c, End::Goes, &[set(6, "f", 0).size(1_000_000)]).is_empty());
+    let count = t.g.open().1;
+    assert!(t.hand(c, End::Goes, &[merge(7, "a", keys)]).is_empty());
+    assert_eq!(t.fx.full, Some(0), "it waits for the seal");
+    assert_eq!(t.g.open().1, count, "nothing of it is judged");
 }
 
 #[test]

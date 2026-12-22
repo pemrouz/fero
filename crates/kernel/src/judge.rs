@@ -85,10 +85,10 @@
 use rule::rule;
 use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
-use wire::change::{Steps, Type};
+use wire::change::{put_step, Step, Steps, Type};
 use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
-use wire::num::{ix, len64};
+use wire::num::{ix, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, put_number, Op};
 use wire::record::{key_bytes, Numbers, Outcome};
 use wire::value::{depth, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
@@ -215,6 +215,9 @@ pub(crate) struct Warm {
     /// The row after an op's result, made only to measure it when the
     /// row might pass 64 MiB (`writer-judging.8`).
     edit: alloc::vec::Vec<u8>,
+    /// The change of one record a merge or a room write makes, made here
+    /// and read strictly before it is judged (spec/SURFACE.md 5.9).
+    pub(crate) expand: alloc::vec::Vec<u8>,
 }
 
 impl Warm {
@@ -222,7 +225,13 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + cap(&self.made) + cap(&self.edit)
+        cap(&self.hashes)
+            + cap(&self.order)
+            + cap(&self.found)
+            + cap(&self.keyed)
+            + cap(&self.made)
+            + cap(&self.edit)
+            + cap(&self.expand)
     }
 }
 
@@ -482,6 +491,12 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
+        // A merge as a batch's item or a whole hand-in's change is not
+        // built: left out (spec/SURFACE.md 5.9, what changed, item 1).
+        if B && w.op == Some(Op::Merge) {
+            self.out::<B>(ask, mark, fx);
+            return;
+        }
         // `shape-rule.2` (DESIGN 2.5, V5-59), one site for its three names:
         // `bad-key` here, from the path alone, just before the other
         // inherited names are left out; `bad-shape` and `sparse-hole` by
@@ -589,6 +604,29 @@ impl Group {
         // number, is refused `conflict`, a final refusal. Off, the operand
         // is logged as a plain set and the op is not worked out.
         let made = match w.op {
+            // A merge (`field-records.1`; spec/SURFACE.md 5.8 pick 13, 5.9):
+            // on a row there that is an object, expanded into a field set
+            // a key, all or none; on a row not there, the operand set as
+            // the whole row, by this one record; on a row there that is
+            // not an object, `conflict`. Off, the operand is logged as a
+            // whole-row set on any row (plant M1).
+            Some(Op::Merge) => {
+                if end.here {
+                    match read.found {
+                        Found::Object if rule!("field-records.1", true, off = false) => {
+                            self.merge(c, ask, w, (slot, sid, mark), held, fx);
+                            return;
+                        }
+                        Found::Object => {}
+                        _ => {
+                            count!(self, conflicts);
+                            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                            return;
+                        }
+                    }
+                }
+                None
+            }
             Some(op) if rule!("judged-writes.2", true, off = false) => {
                 let operand = ch.value().and_then(number_of).unwrap_or_default();
                 match work(op, operand, read.found) {
@@ -797,6 +835,84 @@ impl Group {
                 judged(fx, Verdict::Taken(last), Some(last), p.number);
             }
         }
+    }
+
+    /// A merge on a row there that is an object (`field-records.1`;
+    /// spec/SURFACE.md 5.8 pick 13, 5.9), `ask`'s one write `w`, past its
+    /// stream's check and its guard: one field set a key of its operand,
+    /// at path `[key]`, in the order its bytes hold them, each judged as a
+    /// batch's item with the guard none and the ask's numbers, so the
+    /// records go in one entry, all or none (`whole.rs`). Taken, it is
+    /// answered at the commit with its last record's version and no value
+    /// (5.8 pick 15); refused, put back and answered by that key's
+    /// refusal, as the whole merge's.
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn merge(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, at: (u16, u32, u64), held: &dyn Held, fx: &mut Effects) {
+        let (slot, _, mark) = at;
+        let p = &ask.parts;
+        let Some(Ok(Part::Object(fields))) = w.change.value().map(part) else {
+            // `op_left_out` let through only an object with a key.
+            leave_out(ask, mark, fx);
+            return;
+        };
+        let undo = self.undo_mark(slot);
+        self.whole.begin(true);
+        let mut buf = core::mem::take(&mut self.warm.expand);
+        let rows = w.change.rows().bytes();
+        for field in fields {
+            let Ok((key, value)) = field else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            buf.clear();
+            buf.extend_from_slice(rows);
+            buf.push(1);
+            put_step(&mut buf, Step::Text(key));
+            buf.extend_from_slice(value);
+            let Ok(change) = Reader::new(&buf).change(Type::Update, false, &mut self.room.keys) else {
+                self.whole.refuse(Fail::LeftOut);
+                break;
+            };
+            let one = Write { change, guard: Guard::None, op: None, next: &[], ..*w };
+            let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
+            let h = self.index.hash(rows);
+            let found = self.index.first(h);
+            self.judge_one::<true>(c, &a, &one, at, (h, found), false, held, fx);
+            if self.whole.fail.is_some() {
+                break;
+            }
+        }
+        self.warm.expand = buf;
+        self.whole.on = false;
+        if let Some(f) = self.whole.fail {
+            self.undo_batch(c, undo);
+            self.refuse_item(c, ask, w, at, f, fx);
+            return;
+        }
+        self.taken_whole(ask, &undo, fx);
+    }
+
+    /// The end of a merge or a room write taken (spec/SURFACE.md 5.9): its
+    /// stream noted once, its kept answer its last record's, and one
+    /// answer, done with that record's version and no value, on its last
+    /// tail row, given at the commit. `undo` is where the group stood
+    /// before its first record.
+    fn taken_whole(&mut self, ask: &Ask<'_>, undo: &Undo, fx: &mut Effects) {
+        let p = &ask.parts;
+        if let Some(&(sid, floor, kept)) = self.whole.notes.last() {
+            self.streams.note(sid, Side::End, floor, kept, true);
+        }
+        let last = self.whole.taken.last().map_or(Version::ZERO, |t| t.version);
+        if self.tail.pushed() > undo.tail.pushed() {
+            self.tail.reply_plain(ask.reply, p.copy, fx);
+        } else {
+            // No record (a remove of nothing with its record's rule off):
+            // the answer rests on the log end, as alone.
+            let a = answer(ask, DONE, Some(last), None, false);
+            self.tail.rest(a, self.open.count, false, fx);
+        }
+        judged(fx, Verdict::Taken(last), Some(last), p.number);
     }
 
     /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
@@ -1244,8 +1360,40 @@ pub(crate) const OP_MORE: u64 = 8;
 /// fits the batch it is judged into (`writer-judging.8`'s first half; off,
 /// an op is reckoned as a plain write, and its record may pass the cap).
 pub(crate) fn write_most(w: &Write<'_>) -> u64 {
-    let more = if w.op.is_some() { rule!("writer-judging.8", OP_MORE, off = 0) } else { 0 };
+    let more = match w.op {
+        None => 0,
+        Some(Op::Merge) => return merge_most(w),
+        Some(_) => rule!("writer-judging.8", OP_MORE, off = 0),
+    };
     RECORD_MOST + len64(w.change.bytes()) + more
+}
+
+/// The bytes a merge's field set adds past its key's own value bytes: its
+/// path's count and its step's tag (spec/SURFACE.md 5.9, what changed,
+/// item 3).
+const FIELD_MORE: u64 = 2;
+
+/// [`write_most`] of a merge: a record's most and its change's bytes, for
+/// the one record it makes on a row not there, and for each key of its
+/// operand a record's most, the row key's bytes and [`FIELD_MORE`], for
+/// the field set it makes on a row that is an object (`field-records.1`;
+/// spec/SURFACE.md 5.9). So its records fit the batch it is judged into.
+/// Off, it is reckoned as a plain write.
+#[cold]
+fn merge_most(w: &Write<'_>) -> u64 {
+    let plain = RECORD_MOST + len64(w.change.bytes());
+    let keys = keys_of(w.change.value()).unwrap_or(0);
+    let each = RECORD_MOST + len64(w.change.rows().bytes()) + FIELD_MORE;
+    rule!("field-records.1", plain + keys * each, off = plain)
+}
+
+/// How many keys the object at the front of `value` has; `None` for no
+/// value, or one that is not an object.
+fn keys_of(value: Option<&[u8]>) -> Option<u64> {
+    match part(value?) {
+        Ok(Part::Object(f)) => Some(f.left()),
+        _ => None,
+    }
 }
 
 /// The bytes of an ask's row key: its write's row steps. A bare mark has
@@ -1312,8 +1460,9 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
     let bounds = match op {
         Op::Bounded { min, max } => bound(min) && bound(max),
         Op::Add | Op::Max | Op::Min => true,
-        // A merge: left out until the judge expands it.
-        Op::Merge => return true,
+        // A merge: on a row, its operand an object with a key
+        // (spec/SURFACE.md 5.9, what changed, items 1 and 2).
+        Op::Merge => return ch.path().left() != 0 || keys_of(ch.value()).is_none_or(|k| k == 0),
     };
     !bounds || ch.value().and_then(number_of).is_none()
 }
@@ -1326,8 +1475,10 @@ pub(crate) enum Found {
     Missing,
     /// A number, as its bits.
     Number(u64),
-    /// Anything else: a text, an object, an array, bytes, null or a
-    /// boolean, or a part of a text or of bytes.
+    /// An object, which a merge works on (spec/SURFACE.md 5.9).
+    Object,
+    /// Anything else: a text, an array, bytes, null or a boolean, or a
+    /// part of a text or of bytes.
     Other,
 }
 
@@ -1532,6 +1683,7 @@ fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
             Ok(Part::Undefined) => Found::Missing,
             Ok(Part::Int(n)) => Found::Number(of_i32(n)),
             Ok(Part::Float(bits)) => Found::Number(bits),
+            Ok(Part::Object(_)) => Found::Object,
             _ => Found::Other,
         },
         // A text's `length` or unit, bytes' `length` or byte: a part of a
@@ -1558,14 +1710,14 @@ fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
         }
         // What is not a number: `conflict`, the lean of the kernel page's
         // 7.3 item 11 until the owner answers.
-        Found::Other => return Err(CONFLICT),
+        Found::Other | Found::Object => return Err(CONFLICT),
     };
     let made = match (op, now) {
         (Op::Add | Op::Bounded { .. }, n) => add(n.unwrap_or(0), operand),
         (Op::Max, Some(n)) => max(n, operand),
         (Op::Min, Some(n)) => min(n, operand),
         (Op::Max | Op::Min, None) => operand,
-        // A merge is left out before it is worked.
+        // A merge is expanded by the judge, never worked here.
         (Op::Merge, _) => return Err(CONFLICT),
     };
     // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
