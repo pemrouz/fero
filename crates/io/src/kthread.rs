@@ -362,8 +362,6 @@ pub struct Posted {
     /// of a call no answer of which is read (spec/SHELL.md 2.15, as built
     /// at HT5, pick 2).
     pub from: Option<Thread>,
-    /// The loop's steps when it was posted ([`Stats::steps`]).
-    pub at: u64,
     /// When it was posted, on the steady clock, with the hop's split on; 0
     /// otherwise.
     pub posted_ns: u64,
@@ -436,7 +434,8 @@ pub struct Stats {
     pub pieces: AtomicU64,
     /// Parks with a piece of a restore still to step (the pin: 0).
     pub owed: AtomicU64,
-    /// The most steps a line call waited, from its post to its own step.
+    /// The most steps a line call can have waited: from the loop's last
+    /// look that found none to the call's own step.
     pub call_wait: AtomicU64,
     /// Read-backs asked.
     pub backs: AtomicU64,
@@ -598,6 +597,9 @@ struct Run {
     pieces: VecDeque<Piece>,
     /// How many were stepped since the last other input.
     stepped: u64,
+    /// The loop's steps ([`Stats::steps`]) at its last look that found no
+    /// line call.
+    looked: u64,
     /// Under `shared`: until when the other inputs have their share of the
     /// thread after the last piece, in steady nanoseconds
     /// (spec/SHARED.md pick 28).
@@ -715,6 +717,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         asked: Asked::default(),
         pieces: VecDeque::new(),
         stepped: 0,
+        looked: 0,
         share: 0,
         taken: 0,
         tick_at: 0,
@@ -918,12 +921,18 @@ impl Run {
                     true
                 }
                 Some(other) => panic!("io: {other:?} on the line queue of a thread under `one`"),
-                None => false,
+                None => {
+                    self.looked = self.k.stats.steps.load(Ordering::Relaxed);
+                    false
+                }
             };
         }
         let mut any = false;
         while !self.faulted && !self.done {
-            let Some(item) = self.next_lined() else { break };
+            let Some(item) = self.next_lined() else {
+                self.looked = self.k.stats.steps.load(Ordering::Relaxed);
+                break;
+            };
             // A record is no work: nothing follows it that a spin would
             // meet sooner (as built at HT5, pick 3).
             any |= !matches!(item, Lined::Records(_));
@@ -1010,10 +1019,10 @@ impl Run {
 
     /// One line call: one step, its answer back.
     fn call(&mut self, p: Posted) {
-        let Posted { call, from, at, posted_ns } = p;
+        let Posted { call, from, posted_ns } = p;
         let opens = matches!(call, Call::Open { .. });
         let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
-        let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
+        let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(self.looked);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
         let (buf, room) = match call {
             Call::HandIn(bytes) => {
