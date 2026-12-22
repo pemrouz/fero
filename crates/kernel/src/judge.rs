@@ -2123,8 +2123,12 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Bounded { min, max } => bound(min) && bound(max),
         Op::Add | Op::Max | Op::Min => true,
         // A merge: on a row, its operand an object with a key
-        // (spec/SURFACE.md 5.9, what changed, items 1 and 2).
-        Op::Merge => return ch.path().left() != 0 || keys_of(ch.value()).is_none_or(|k| k == 0),
+        // (spec/SURFACE.md 5.9, what changed, items 1 and 2). One on a
+        // field with a ttl is judged on, to be refused `field-ttl` from the
+        // ask alone, as any field write with one (5.13 pick 9).
+        Op::Merge => {
+            return (ch.path().left() != 0 && ttl == 0) || keys_of(ch.value()).is_none_or(|k| k == 0);
+        }
         // A touch with no ttl, which would keep the ttl the row was given,
         // which no record holds (spec/SURFACE.md 5.13 pick 7; 7.3 item 26).
         Op::Touch => return ttl == 0,

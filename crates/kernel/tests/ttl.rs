@@ -972,6 +972,10 @@ fn l10_a_ttl_on_a_field_is_refused() {
     assert_eq!(t.code(m), FIELD_TTL, "a merge on a row there");
     let m = t.ask(set("new", &[], obj(&[("c", Value::Int(3))])).op(O::Merge).ttl(100));
     assert_eq!(t.code(m), FIELD_TTL, "a merge on a row not there");
+    let m = t.ask(set("x", &["f"], obj(&[("c", Value::Int(3))])).op(O::Merge).ttl(100));
+    assert_eq!(t.code(m), FIELD_TTL, "a merge on a field, which is left out with no ttl");
+    let m = t.ask(set("x", &["f"], obj(&[("c", Value::Int(3))])).op(O::Merge));
+    assert_eq!(t.code(m), LEFT_OUT, "a merge on a field with no ttl");
     // A handler's field change.
     let rows = key("x");
     let steps = Reader::new(&rows).steps().unwrap();
