@@ -112,12 +112,15 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// The most bytes a record's fields before its body can take as this
 /// crate's writers write them: field 1's length and fields 4, 6 and 7 at
 /// a `varint`'s widest, 10 bytes each, the kind byte and the stream's 8
-/// (SHAPES 5.2; slice 1 writes no more flags). A record's bytes are this at
-/// most, then its body: a change's bytes, an outcome's row steps and at
-/// most 3 bytes more, or a bare mark's 2. It is loose by up to 9 bytes,
-/// since a record's length never takes a `varint`'s widest; the leader's
-/// seal at 1 MiB reckons an item's bound from it (spec/SHELL.md 2.6,
-/// "Before H4c's switch").
+/// (SHAPES 5.2). Not counted here: the more-flags byte and field 12, a
+/// row's end, which a whole-row set with a ttl carries since slice 4's A3;
+/// whoever reckons such a record adds them, 11 bytes at most (the kernel's
+/// `TTL_MORE`). A record's bytes are this at most, then its body: a
+/// change's bytes, an outcome's row steps and at most 3 bytes more (an
+/// expiry's reason among them), or a bare mark's 2. It is loose by up to
+/// 9 bytes, since a record's length never takes a `varint`'s widest; the
+/// leader's seal at 1 MiB reckons an item's bound from it (spec/SHELL.md
+/// 2.6, "Before H4c's switch").
 pub const HEAD_MOST: u64 = 10 + 1 + 10 + 8 + 10 + 10;
 
 /// The change's type: bits 0 to 1 of a kind byte.

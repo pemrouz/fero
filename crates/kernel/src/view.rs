@@ -354,9 +354,6 @@ impl Group {
         }
     }
 
-    /// The notices made since the last take, in the order made, when the
-    /// tally is built, for a check that two ways of applying make the same:
-    /// the take hands them on.
     /// The ends of the row whose key's bytes are `key` (`writer-time.4`;
     /// since slice 4's A3), applied and at the log end, each 0 for none: a
     /// place's from the group's table of ends, a key in the overlay's log
@@ -376,8 +373,8 @@ impl Group {
         }
     }
 
-    /// The table of ends as it stands (`expiry.rs`): W, the writer time of
-    /// the leader's last seal in its term (none before the first); the
+    /// The table of ends as it stands (`expiry.rs`): W, the largest writer
+    /// time of the leader's seals in its term (none before the first); the
     /// pairs its heap holds, live or not; the two side tables' entries, by
     /// place and by overlay id; and the live ends the heap counts.
     #[must_use]
@@ -386,6 +383,9 @@ impl Group {
         (self.expiry.now, pairs, entries, live)
     }
 
+    /// The notices made since the last take, in the order made, when the
+    /// tally is built, for a check that two ways of applying make the same:
+    /// the take hands them on.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn window(&self) -> &[crate::Notice] {
