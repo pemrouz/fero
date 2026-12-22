@@ -1817,6 +1817,45 @@ mod tests {
         assert_eq!(s.took[2].items.iter().map(|i| i.0).collect::<Vec<_>>(), [7]);
     }
 
+    /// `two_threads_full` with a local reader of group 1 in log mode that
+    /// the main thread ends after its thread applied a batch and before the
+    /// gather that gives it.
+    fn ended_with_a_batch_applied() -> Small {
+        let (mut s, link) = two_threads_full();
+        while s.take(0, ROOM) {}
+        s.e.world_mut().servers[0].hub.taken = false;
+        let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
+        wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
+        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        let _ = s.line(0, &Event::Sub { link: 0, message: &m });
+        s.send(link, &[write(3, "orders", &[&part(1)], 6, 2)]);
+        s.run(30);
+        assert_eq!(s.codes(link), [(3, DONE)]);
+        let _ = s.line(0, &Event::Sub { link: 0, message: &end });
+        s.took.clear();
+        s
+    }
+
+    /// A thread applies after its gather, so a batch it applied before the
+    /// main thread ended its reader comes up after that end, and the `flow`
+    /// monitor lets it. Red with every batch of an ended reader refused.
+    #[test]
+    fn a_batch_applied_before_its_reader_s_end_comes_after_it() {
+        let mut s = ended_with_a_batch_applied();
+        let _ = s.take(0, ROOM);
+        let kinds: Vec<u8> = s.took[0].items.iter().map(|i| i.0).collect();
+        assert!(kinds.contains(&1), "{kinds:?}");
+    }
+
+    /// And one past what its copy had applied at the end is red.
+    #[test]
+    #[should_panic(expected = "monitor: flow: server 0 gave the batch at index")]
+    fn a_batch_past_its_reader_s_end_is_red() {
+        let mut s = ended_with_a_batch_applied();
+        s.e.world_mut().left.get_mut(&(0, 1)).expect("an ended reader").1 = 1;
+        let _ = s.take(0, ROOM);
+    }
+
     /// Row 18: a sub number used again for the resource's other group. The
     /// frame waits while the old sub's thread, not told yet, still sends of
     /// it; then the old sub ends with no `END`, and all that follows is the

@@ -729,6 +729,11 @@ pub struct FullWorld {
     /// Each local reader in log mode (call 3), by its server and sub, for
     /// the `flow` monitor.
     readers: BTreeMap<(u32, u64), Watch>,
+    /// With several threads, each reader the main thread ended, with the
+    /// index its group's copy had applied then: a batch up to it may still
+    /// come up, since a thread applies after its gather, and the main thread
+    /// passes it over (SHAPES 10.3, kind 1).
+    pub(crate) left: BTreeMap<(u32, u64), (Watch, u64)>,
     /// The buffer a take or a read fills: it only grows, and is never
     /// cleared, so a call's room costs nothing until it is filled.
     room: Vec<u8>,
@@ -749,7 +754,7 @@ pub struct FullWorld {
 /// gets must be a later batch of its group's log on its server's disk, and
 /// none skipped when its cursor starts every slot at 0.
 #[derive(Clone, Copy, Debug)]
-struct Watch {
+pub(crate) struct Watch {
     id: [u8; 16],
     group: u16,
     from_zero: bool,
@@ -785,6 +790,7 @@ impl FullWorld {
             trap: vec![0; ix(TRAP_ROW * TRAP_THREADS * MAX_SERVERS)],
             every: Some(1),
             readers: BTreeMap::new(),
+            left: BTreeMap::new(),
             room: Vec::new(),
             rot: Rot::default(),
             fresh: BTreeMap::new(),
@@ -2156,14 +2162,21 @@ impl FullWorld {
             }
             _ => {
                 let e = wire::flow::end(body).expect("a call 3 Node took reads");
-                self.readers.remove(&(server, e.sub));
+                let w = self.readers.remove(&(server, e.sub));
+                if let Some(w) = w.filter(|_| self.setting != Setting::One) {
+                    let s = &self.servers[ix(server)];
+                    let number = s.numbers.iter().filter(|n| *n.1 == w.id).map(|n| *n.0).max();
+                    let copy = number.and_then(|n| s.holder(n, w.group)?.group(n, w.group));
+                    self.left.insert((server, e.sub), (w, copy.map_or(0, |(g, _)| g.applied())));
+                }
             }
         }
     }
 
     /// The `flow` monitor on a take's items of kinds 1 and 11: each batch a
     /// local reader gets is a later batch of its group's log on this
-    /// server's disk, and one from 0 skips none; an end ends its watch.
+    /// server's disk, and one from 0 skips none; an end ends its watch, but
+    /// for the batches its thread had applied by then (`left`).
     /// And `node-asks` on its kind 9 items, each the answer to an own ask
     /// or, since S7a, to a write a run handed in. And `world` on kind 13:
     /// only last, with no body, after another item (SHAPES 10.3).
@@ -2227,9 +2240,10 @@ impl FullWorld {
                 continue;
             }
             self.counters.local_batches += 1;
-            let w = self.readers.get(&(server, sub)).copied();
-            let w =
-                w.unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
+            let open = self.readers.get(&(server, sub)).map(|w| (*w, u64::MAX));
+            let (w, most) = open
+                .or_else(|| self.left.get(&(server, sub)).copied())
+                .unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
             let id = b.take(16).expect("monitor: flow: a batch item names its resource");
             let group = b.u16().expect("monitor: flow: a batch item names its group");
             assert!(id == w.id && group == w.group, "monitor: flow: reader {sub} got a batch of another group");
@@ -2251,7 +2265,13 @@ impl FullWorld {
                 );
                 at += 1;
             }
+            assert!(
+                at <= most,
+                "monitor: flow: server {server} gave the batch at index {at} to reader {sub}, ended with {most} applied"
+            );
             if let Some(w) = self.readers.get_mut(&(server, sub)) {
+                w.last = at;
+            } else if let Some((w, _)) = self.left.get_mut(&(server, sub)) {
                 w.last = at;
             }
         }
@@ -2940,6 +2960,7 @@ impl World for FullWorld {
         self.clients.resize_with(ix(self.cfg.clients), Cli::default);
         self.monitor.reset(self.dials.past_cap, self.setting != Setting::One);
         self.readers.clear();
+        self.left.clear();
         self.fresh.clear();
         self.again.clear();
         self.counters = Counters::default();
@@ -3085,6 +3106,7 @@ impl World for FullWorld {
         }
         self.monitor.life_ends(server);
         self.readers.retain(|(k, _), _| *k != server);
+        self.left.retain(|(k, _), _| *k != server);
     }
 
     fn restart(&mut self, server: u32, _out: &mut Out<'_, Msg>) {
