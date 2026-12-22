@@ -906,7 +906,11 @@ impl Heal {
     /// The watchdog's hand-away (HEAL 2.8, `watchdog.1`): to the preferred
     /// member if it is a voter and a target, else to the target voter with
     /// the highest match, the lower peer id first among equals; with none,
-    /// the leader leads on and waits for an answer or time.
+    /// the leader leads on and waits for an answer or time. The walk reads
+    /// each seat's own fields first, and the config and the machine's row
+    /// only for a seat that answered healthy, now, at the commit: it is
+    /// [`Heal::target`] for each seat, the seats one a peer, with no
+    /// search of the seats again.
     fn hand_away(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
         let to = if voter(f, preferred) && self.target(f, preferred) {
             Some(preferred)
@@ -914,7 +918,8 @@ impl Heal {
             let mut best: Option<(u64, u64)> = None;
             for s in &self.seats {
                 let better = best.is_none_or(|(m, p)| s.matched > m || (s.matched == m && s.peer < p));
-                if better && voter(f, s.peer) && self.target(f, s.peer) {
+                if better && self.holds_now(f, s) && !said_stalled(s) && voter(f, s.peer) && !self.barred_row(f, s.peer)
+                {
                     best = Some((s.matched, s.peer));
                 }
             }
@@ -1020,6 +1025,12 @@ impl Heal {
     /// retiring, its last answer said stalled, or its disk is full. A
     /// hand-back's ask from it is dropped.
     fn barred(&self, f: &Facts<'_>, x: u64) -> bool {
+        self.barred_row(f, x) || self.seats.iter().any(|s| s.peer == x && said_stalled(s))
+    }
+
+    /// [`Heal::barred`] by the table of machines alone: no row, this
+    /// server, says draining or retiring, or its disk is full.
+    fn barred_row(&self, f: &Facts<'_>, x: u64) -> bool {
         let Some((n, m)) = row(f, x) else { return true };
         if n == 0 {
             return true;
@@ -1029,20 +1040,20 @@ impl Heal {
         if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
             return true;
         }
-        // `watchdog.2`: never to one whose last answer said its main
-        // thread is stalled. Off, to one too.
-        if self.seats.iter().any(|s| s.peer == x && rule!("watchdog.2", s.stalled, off = false)) {
-            return true;
-        }
         full(m)
     }
 
     /// Whether follower `x`'s last answer came within two heartbeat
     /// intervals and it holds the commit index: an answer moves it.
     fn caught_up(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.seats
-            .iter()
-            .any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit)
+        self.seats.iter().any(|s| s.peer == x && self.holds_now(f, s))
+    }
+
+    /// Whether seat `s`'s last answer came within two heartbeat intervals
+    /// and it holds the commit index.
+    #[inline]
+    fn holds_now(&self, f: &Facts<'_>, s: &Seat) -> bool {
+        f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
     }
 
     /// The best machine to pick for a new copy, among those `placed` does
@@ -1230,6 +1241,13 @@ impl Heal {
     fn reached(&self, f: &Facts<'_>, n: u32, m: &Machine) -> bool {
         n == 0 || m.reached.is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
     }
+}
+
+/// `watchdog.2`: whether seat `s`'s last answer said its main thread is
+/// stalled, so it takes no transfer. Off, it takes one too.
+#[inline]
+fn said_stalled(s: &Seat) -> bool {
+    rule!("watchdog.2", s.stalled, off = false)
 }
 
 /// Machine `x`'s row and its number, if the table holds one.

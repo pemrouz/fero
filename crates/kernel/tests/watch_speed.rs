@@ -60,14 +60,25 @@
 //! Read on this box: a leader's tick at rest 1.7 to 1.9 ns (4.25 to 4.5
 //! times a list's index); a stalled leader's tick that hands the group
 //! away 44 to 48 ns, then, while its transfer may still run, 42 to 45 ns a
-//! tick, and with no target 57.9 to 61.4 ns a tick. So a group a stalled
+//! tick, and with no target 48 to 52 ns a tick. So a group a stalled
 //! server leads adds about 40 ns a tick over a healthy one's 2 (the whole
-//! step, run since it is never at rest), and about 56 with no target:
+//! step, run since it is never at rest), and about 48 with no target:
 //! from the stall until the group's target wins, about an `election.ms`
 //! when a follower can take it, and for as long as none can at worst.
 //! (The first reading timed the step at rest, about 40 ns, as the rest
 //! case: but at rest Node calls `Heal::tick`, which gives nothing at
 //! once.)
+//!
+//! The walk for a target with none to find (since the step's review)
+//! reads each seat's own fields first, its answer's time, its match and
+//! its stalled flag, and the config and the machine's row only for a seat
+//! that passes them; it searched the seats twice more for each seat
+//! before. Read with the old walk in turn, the tick with no target took
+//! 48 to 52 ns, 119 to 130 times a list's index, against 60 to 61 ns, 150
+//! to 154 times; the hand-away and the tick that waits the same within
+//! the swing. Tried and not kept: a target's two checks the other way
+//! round (its answer before its row), the same within the swing on every
+//! case.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test watch_speed -- --ignored --nocapture`.
