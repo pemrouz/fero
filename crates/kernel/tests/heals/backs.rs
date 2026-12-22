@@ -49,6 +49,17 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_later_lead_hint_replaces_the_first", a_later_lead_hint_replaces_the_first),
     ("a_lead_hints_record_goes_while_a_change_is_in_flight", a_lead_hints_record_goes_while_a_change_is_in_flight),
     ("a_lead_hints_record_waits_for_the_groups_record", a_lead_hints_record_waits_for_the_groups_record),
+    (
+        "a_kept_lead_hint_does_not_undo_the_home_groups_pick_again",
+        a_kept_lead_hint_does_not_undo_the_home_groups_pick_again,
+    ),
+    ("a_lead_hint_is_dropped_once_the_table_names_another", a_lead_hint_is_dropped_once_the_table_names_another),
+    (
+        "a_lead_hint_naming_a_machine_outside_the_group_is_dropped",
+        a_lead_hint_naming_a_machine_outside_the_group_is_dropped,
+    ),
+    ("a_lead_hint_naming_a_gone_machine_is_dropped", a_lead_hint_naming_a_gone_machine_is_dropped),
+    ("a_lead_hint_naming_a_placed_machine_waits_for_its_add", a_lead_hint_naming_a_placed_machine_waits_for_its_add),
     // The preferred member's ask.
     ("the_preferred_member_asks_after_settle_ms", the_preferred_member_asks_after_settle_ms),
     ("a_step_that_does_not_want_settles_again_from_the_start", a_step_that_does_not_want_settles_again_from_the_start),
@@ -317,6 +328,101 @@ fn a_lead_hints_record_goes_while_a_change_is_in_flight() -> Result<(), String> 
 
 fn a_lead_hints_record_waits_for_the_groups_record() -> Result<(), String> {
     expect(&W { record: None, lead_hint: Some(C), ..healthy() }, Got::Wait)
+}
+
+/// The review's case: the record names `A`, `B`, `C`, with `C` preferred
+/// by a hint's record, and the leader still keeps the hint naming `C`,
+/// which retires; healing has moved the group to `A`, `B`, `D`. The
+/// update's apply picks `A` again (`handback.5`); the hint's record must
+/// not make `C` preferred again, and the step rests.
+fn a_kept_lead_hint_does_not_undo_the_home_groups_pick_again() -> Result<(), String> {
+    let w = W {
+        voters: vec![A, B, D],
+        placement: vec![A, B, D],
+        record: Some(updated(&[A, B, C], &[], &[A, B, C], 10)),
+        preferred: Some(C),
+        lead_hint: Some(C),
+        config_at: 20,
+        placed_at: 19,
+        applied: 21,
+        commit: 21,
+        ..healthy()
+    }
+    .says(C, RETIRING);
+    let mut b = w.build();
+    same("the step", b.step(NOW), Got::Update(20))?;
+    b.home.apply(5, &group(0, GroupKind::Update, &[A, B, D], &[], &[A, B, D], 20)).map_err(|e| format!("{e:?}"))?;
+    same("the preferred member after the update", letter(b.home.preferred(0)), A)?;
+    for later in [1, AGAIN, 2 * AGAIN, 100 * AGAIN] {
+        same(&format!("a step {later} ms later"), b.step(NOW + later), Got::Rest)?;
+    }
+    same("the preferred member at the end", letter(b.home.preferred(0)), A)
+}
+
+/// A hint whose machine the table named is dropped once the table names
+/// another: here the update of a placement that left `C` out, while `C`
+/// is still a voter and a change is in flight. Its record is not sent
+/// again.
+fn a_lead_hint_is_dropped_once_the_table_names_another() -> Result<(), String> {
+    let w = W {
+        placement: vec![A, B, D],
+        preferred: Some(C),
+        lead_hint: Some(C),
+        busy: Some(30),
+        placed_at: 19,
+        applied: 21,
+        commit: 21,
+        ..healthy()
+    };
+    let mut b = w.build();
+    same("the step", b.step(NOW), Got::Update(19))?;
+    b.home.apply(5, &group(0, GroupKind::Update, &[A, B, C], &[], &[A, B, D], 19)).map_err(|e| format!("{e:?}"))?;
+    same("the preferred member after the update", letter(b.home.preferred(0)), A)?;
+    for later in [1, AGAIN, 2 * AGAIN] {
+        same(&format!("a step {later} ms later"), b.step(NOW + later), Got::Wait)?;
+    }
+    // Once the change is applied, healing goes on and the step rests
+    // after it: no hint is kept.
+    b.applied = 30;
+    b.commit = 30;
+    same("a step once applied", b.step(NOW + 3 * AGAIN), Got::Learner(D))?;
+    b.heal.proposed(31);
+    b.config(31, &[A, B, C], &[D]);
+    b.heal.answer(peer(D), 31, false, NOW + 3 * AGAIN);
+    same("the next step", b.step(NOW + 3 * AGAIN), Got::Promote(D))?;
+    same("the preferred member at the end", letter(b.home.preferred(0)), A)
+}
+
+/// A hint naming a machine in neither the config nor the stored
+/// placement can never be done: it is dropped at its first step, and the
+/// step rests.
+fn a_lead_hint_naming_a_machine_outside_the_group_is_dropped() -> Result<(), String> {
+    let mut b = W { lead_hint: Some(E), preferred: Some(B), ..healthy() }.with(E, UP).build();
+    same("the step", b.step(NOW), Got::Rest)?;
+    for later in [1, AGAIN, WON, 600_000] {
+        same(&format!("a tick {later} ms later"), b.tick(NOW + later), Got::Rest)?;
+    }
+    // Dropped, not kept: `B`'s hand-back ask is taken.
+    b.heal.asked(peer(B), NOW + 1);
+    same("a step after B's ask", b.step(NOW + 1), Got::Transfer(B, true))
+}
+
+fn a_lead_hint_naming_a_gone_machine_is_dropped() -> Result<(), String> {
+    expect(&W { busy: Some(13), lead_hint: Some(C), ..healthy() }.st(C, St::Gone), Got::Wait)?;
+    // With nothing in flight, healing takes `C`'s place; no record names
+    // it preferred.
+    let w = W { lead_hint: Some(C), ..healthy() }.st(C, St::Gone).with(D, UP);
+    let mut b = w.build();
+    same("the step", b.step(NOW), Got::Place(vec![A, B, D]))?;
+    b.heal.proposed(13);
+    same("a step while it is in flight", b.step(NOW + 1), Got::Wait)
+}
+
+/// A hint naming a machine the placement names, and the config does not
+/// yet, is kept: healing adds it, and the record goes beside.
+fn a_lead_hint_naming_a_placed_machine_waits_for_its_add() -> Result<(), String> {
+    let w = W { placement: vec![A, B, C, D], busy: Some(13), lead_hint: Some(D), ..healthy() };
+    expect(&w, Got::Hint(D))
 }
 
 // The preferred member's ask.

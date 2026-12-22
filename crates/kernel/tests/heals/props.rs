@@ -45,13 +45,21 @@
 //!     step (`handback.1`);
 //! 12. a transfer with no hand-back bit only to the last lead hint's
 //!     machine, once the home table names it preferred: its record first
-//!     (`planner-hints.3`);
-//! 13. while a lead hint fed since the gain has had no transfer, no
-//!     hand-back's transfer to any other machine: a lead hint is never
-//!     undone by a hand-back (`planner-hints.3`);
+//!     (`planner-hints.3`), and never for a hint dropped;
+//! 13. while a lead hint fed since the gain is kept (no transfer for it,
+//!     not dropped), no hand-back's transfer to any other machine: a lead
+//!     hint is never undone by a hand-back (`planner-hints.3`);
 //! 14. a lead hint's record only for the last lead hint's machine, only
-//!     while the home table does not name it, and never again within
-//!     `again` ms.
+//!     until the home table first names it at a step, never for a hint
+//!     dropped, and never again within `again` ms: so never once the home
+//!     group picked again (`handback.5`).
+//!
+//! A lead hint is dropped, by the page's words (HEAL 2.6, "When a lead
+//! hint is dropped"), once the table, having named its machine at a step,
+//! names another, or once its machine is in neither the config nor the
+//! stored placement, or is gone. A gone hint fed for its machine may or may
+//! not make it gone (a stale one is passed over), so from then on this
+//! check holds the hint to no property but 9 to 11.
 
 use kernel::members::DRAINING;
 
@@ -88,14 +96,32 @@ struct Run {
     backs: bool,
     /// Each asker's last ask since the gain, when it came.
     asks: BTreeMap<u8, u64>,
-    /// The last lead hint fed since the gain, and whether its transfer
-    /// was given.
-    hint: Option<(u8, bool)>,
+    /// The last lead hint fed since the gain, and where it stands.
+    hint: Option<(u8, Hinted)>,
+    /// Whether the home table named the last lead hint's machine at a
+    /// step since that hint came.
+    hint_named: bool,
+    /// The gone hints fed since the gain.
+    fed: Vec<u8>,
     /// When the last transfer was given, and the lead hint's last record.
     moved: Option<u64>,
     hinted_at: Option<u64>,
     /// Each follower's last answer's stalled flag, since the gain.
     stalled: BTreeMap<u8, bool>,
+}
+
+/// Where a lead hint stands, as this check reads the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hinted {
+    /// Kept: no transfer for it yet, and not dropped.
+    Kept,
+    /// Its transfer given, or, naming this server, named.
+    Done,
+    /// Dropped by the page's words.
+    Dropped,
+    /// A gone hint named its machine: kept or dropped, the check cannot
+    /// tell.
+    Unsure,
 }
 
 /// The change in flight, as the check saw it given and handled.
@@ -160,7 +186,9 @@ impl Run {
             seen: BTreeMap::new(),
             backs,
             asks,
-            hint: w.lead_hint.map(|h| (h, false)),
+            hint: w.lead_hint.map(|h| (h, if w.gone_hints.contains(&h) { Hinted::Unsure } else { Hinted::Kept })),
+            hint_named: false,
+            fed: w.gone_hints.clone(),
             moved: None,
             hinted_at: None,
             stalled,
@@ -247,8 +275,13 @@ impl Run {
             Got::Hint(h) => {
                 let named = self.one.home.preferred(0) == peer(h);
                 let again = self.hinted_at.is_some_and(|t| self.now < t + AGAIN);
-                if self.hint.map(|(l, _)| l) != Some(h) || named || again {
-                    return Err(format!("14: a lead hint's record for {h}, the hint {:?}, named {named}", self.hint));
+                let kept = matches!(self.hint, Some((l, Hinted::Kept)) if l == h);
+                let unsure = matches!(self.hint, Some((l, Hinted::Unsure)) if l == h);
+                if !unsure && (!kept || named || self.hint_named || again) {
+                    return Err(format!(
+                        "14: a lead hint's record for {h}, the hint {:?}, named {named}, named before {}",
+                        self.hint, self.hint_named
+                    ));
                 }
             }
             _ => {}
@@ -277,12 +310,12 @@ impl Run {
             if !named || !self.asks.get(&x).is_some_and(|&t| self.now < t + WON) {
                 return Err(format!("11: a hand-back to {x}, named {named}, its ask {:?}", self.asks.get(&x)));
             }
-            if let Some((h, false)) = self.hint {
-                if h != x && !(h == self.me && self.one.home.preferred(0) == peer(h)) {
+            if let Some((h, Hinted::Kept)) = self.hint {
+                if h != x {
                     return Err(format!("13: a hand-back to {x} while a lead hint for {h} is kept"));
                 }
             }
-        } else if self.hint.map(|(l, _)| l) != Some(x) || !named {
+        } else if !matches!(self.hint, Some((l, Hinted::Kept | Hinted::Unsure)) if l == x) || !named {
             return Err(format!("12: a transfer to {x} with no bit, the hint {:?}, named {named}", self.hint));
         }
         Ok(())
@@ -307,12 +340,7 @@ impl Run {
             (self.one.step(self.now), self.twin.step(self.now))
         };
         self.trail.push(format!("{} at {}: {got:?}", if tick { "tick" } else { "step" }, self.now - NOW));
-        // A lead hint naming this server is done once the table names it.
-        if let Some((h, false)) = self.hint {
-            if h == self.me && self.one.home.preferred(0) == peer(h) {
-                self.hint = Some((h, true));
-            }
-        }
+        self.hint_stands();
         self.check(&got)?;
         let kind = match got {
             Got::Place(_) => "place",
@@ -336,7 +364,7 @@ impl Run {
         if let Got::Transfer(x, back) = got {
             self.moved = Some(self.now);
             if !back {
-                self.hint = Some((x, true));
+                self.hint = Some((x, Hinted::Done));
             }
         }
         if logged(&got) {
@@ -365,6 +393,38 @@ impl Run {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Where the lead hint stands at a step, by the page's words: one
+    /// naming this server is done once the table names it; one whose
+    /// machine the table named is dropped once it names another; one whose
+    /// machine is in neither the config nor the stored placement, or is
+    /// gone, is dropped.
+    fn hint_stands(&mut self) {
+        let Some((h, at)) = self.hint else { return };
+        if !matches!(at, Hinted::Kept | Hinted::Unsure) {
+            return;
+        }
+        let named = self.one.home.preferred(0) == peer(h);
+        let member = self.one.voters.contains(&peer(h)) || self.one.learners.contains(&peer(h));
+        let placed = self.one.own.placement().contains(&peer(h));
+        let gone = h != self.me && self.row(h).is_some_and(|(_, m)| m.gone);
+        let next = if named && h == self.me {
+            Hinted::Done
+        } else if (!named && self.hint_named) || !(member || placed) || gone {
+            Hinted::Dropped
+        } else {
+            at
+        };
+        if at == Hinted::Unsure && next != Hinted::Done {
+            // A gone hint may have dropped it already.
+            self.hint = Some((h, Hinted::Unsure));
+        } else {
+            self.hint = Some((h, next));
+        }
+        if named {
+            self.hint_named = true;
+        }
     }
 
     fn placed(&self) -> Vec<u8> {
@@ -501,6 +561,12 @@ impl Run {
                 } else {
                     self.one.heal.gone_hint(peer(other));
                     self.hints.push(other);
+                    self.fed.push(other);
+                    if let Some((h, Hinted::Kept)) = self.hint {
+                        if h == other {
+                            self.hint = Some((h, Hinted::Unsure));
+                        }
+                    }
                     self.stale = true;
                     self.trail.push(format!("gone hint {other}"));
                 }
@@ -538,6 +604,8 @@ impl Run {
                 self.place_hint = None;
                 self.asks.clear();
                 self.hint = None;
+                self.hint_named = false;
+                self.fed.clear();
                 self.moved = None;
                 self.hinted_at = None;
                 self.stalled.clear();
@@ -560,11 +628,17 @@ impl Run {
                 // A lead hint, now and then naming this server.
                 let h = if d.one_in(4) { self.me } else { other };
                 self.both(|b| b.heal.lead_hint(peer(h)));
-                // The same hint still kept keeps its record's time.
-                if self.hint != Some((h, false)) {
-                    self.hinted_at = None;
+                // The same hint still kept keeps its record's time and
+                // whether the table named it; any other starts afresh.
+                match self.hint {
+                    Some((l, Hinted::Kept | Hinted::Unsure)) if l == h => {}
+                    _ => {
+                        self.hinted_at = None;
+                        self.hint_named = false;
+                        let unsure = self.fed.contains(&h);
+                        self.hint = Some((h, if unsure { Hinted::Unsure } else { Hinted::Kept }));
+                    }
                 }
-                self.hint = Some((h, false));
                 self.trail.push(format!("lead hint {h}"));
             }
             _ => {

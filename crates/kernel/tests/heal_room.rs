@@ -125,6 +125,7 @@ fn a_step_names_no_heap_word() {
         "pub fn lead_hint(",
         "fn transfer(",
         "fn hint_record(",
+        "fn hint_stands(",
         "fn target(",
         "fn voter(",
         "fn wants(f",

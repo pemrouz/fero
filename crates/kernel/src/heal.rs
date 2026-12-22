@@ -291,6 +291,9 @@ pub struct Heal {
     hint: u64,
     /// When the lead hint's record was last asked.
     hint_at: Option<u64>,
+    /// Whether the home table named the lead hint's machine at a step
+    /// since the hint came: its record is then never sent again.
+    named: bool,
     /// When the last transfer was given.
     moved: Option<u64>,
     /// Whether the last step left it at rest.
@@ -314,6 +317,7 @@ impl Heal {
             ask: None,
             hint: 0,
             hint_at: None,
+            named: false,
             moved: None,
             rest: false,
         }
@@ -333,6 +337,7 @@ impl Heal {
         self.ask = None;
         self.hint = 0;
         self.hint_at = None;
+        self.named = false;
         self.moved = None;
         self.rest = false;
     }
@@ -383,11 +388,13 @@ impl Heal {
     }
 
     /// A planner's lead hint for this group, naming machine `peer`
-    /// (`planner-hints.3`, `.4`): kept until it is done or a later hint
-    /// replaces it.
+    /// (`planner-hints.3`, `.4`): kept until it is done or dropped (HEAL
+    /// 2.6, "When a lead hint is dropped") or a later hint replaces it. A
+    /// hint that names another machine than the one kept starts afresh.
     pub fn lead_hint(&mut self, peer: u64) {
         if self.hint != peer {
             self.hint_at = None;
+            self.named = false;
         }
         self.hint = peer;
         self.rest = false;
@@ -448,12 +455,8 @@ impl Heal {
         if self.busy.is_some_and(|b| f.applied >= b) {
             self.busy = None;
         }
-        // A lead hint naming this server is done once the table names it.
-        if self.hint != 0
-            && f.machines.get(0).is_some_and(|m| m.peer == self.hint)
-            && f.home.preferred(f.own.group()) == self.hint
-        {
-            self.hint = 0;
+        if self.hint != 0 {
+            self.hint_stands(f);
         }
         let mut wait = self.busy.is_some();
         if !wait {
@@ -810,6 +813,31 @@ impl Heal {
         Some(Out::Update { at })
     }
 
+    /// Where the lead hint stands (HEAL 2.6, "A lead hint" and "When a
+    /// lead hint is dropped"). One naming this server is done once the
+    /// table names it. One whose machine the table named at a step is
+    /// dropped once the table names another: the home group picked again
+    /// (`handback.5`) or took a later record, and the record sent again
+    /// would undo that. One whose machine is in neither the config nor the
+    /// stored placement, or is gone, can never take its transfer, and is
+    /// dropped so the step can rest.
+    fn hint_stands(&mut self, f: &Facts<'_>) {
+        let h = self.hint;
+        if f.home.preferred(f.own.group()) == h {
+            self.named = true;
+            if f.machines.get(0).is_some_and(|m| m.peer == h) {
+                self.hint = 0;
+                return;
+            }
+        } else if self.named {
+            self.hint = 0;
+            return;
+        }
+        if (!member(f, h) && !f.own.placement().contains(&h)) || self.gone(f, h) {
+            self.hint = 0;
+        }
+    }
+
     /// After item 7 (HEAL 2.6): a lead hint's transfer, once the home
     /// table names its machine, else a hand-back's; none while a transfer
     /// given within `won` may still run. An ask that cannot be taken is
@@ -867,11 +895,10 @@ impl Heal {
     }
 
     /// Beside item 8 (HEAL 2.6): a lead hint's record for the home group,
-    /// while the table does not name its machine, asked again only after
+    /// until the table first names its machine, asked again only after
     /// `again`. With no record of the group, none: it waits for one.
     fn hint_record(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
-        let g = f.own.group();
-        if f.home.preferred(g) == self.hint || f.home.incarnation(g).is_none() {
+        if self.named || f.home.incarnation(f.own.group()).is_none() {
             return None;
         }
         // `planner-hints.3`: the record goes before the transfer. Off, it

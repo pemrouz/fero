@@ -789,8 +789,10 @@ pub fn model(w: &W) -> Got {
     let target =
         |x: u8| x != me && v.contains(&x) && !draining(x) && !retiring(x) && !w.stalled.contains(&x) && ready(x);
     let named = |x: u8| w.prefers() == Some(x);
-    // A hint naming this server is done once the table names it.
-    let hint = w.lead_hint.filter(|&h| !(h == me && named(h)));
+    // A hint naming this server is done once the table names it; one
+    // naming a machine in neither the config nor the stored placement, or
+    // one gone, is dropped.
+    let hint = w.lead_hint.filter(|&h| !(h == me && named(h))).filter(|&h| (member(h) || p.contains(&h)) && !gone(h));
     let mut known = w.others();
     known.push(me);
     known.sort_unstable();
