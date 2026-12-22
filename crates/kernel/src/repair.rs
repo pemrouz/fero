@@ -11,11 +11,13 @@
 //! `.2`), and one that leads hands its group over (item 3). It asks every
 //! other copy for each bad batch (`REPAIR`), again each `election.ms` until
 //! it keeps an answer (item 6); a peer answers only when its own entry there
-//! has the asked term, and only when its own copy is not marked (`.3`,
-//! item 4, `.4`). An answer (`REPAIRED`) is kept only if its term is the
-//! mark's and its batch's checksum passes, once (`.5`, item 2), as a repair
-//! row of its own (item 5), and the mark clears only once that row is
-//! flushed (`.6`). The unsure mark clears once the copy holds, flushed, its
+//! has the asked term and its commit covers the index, as `.3`'s words say,
+//! and only when its own copy is not marked (`.3`, `.4`); answering on the
+//! term alone (item 4) is a seam, off until the owner answers HEAL 7.3
+//! item 15 ([`Opts::by_term`]). An answer (`REPAIRED`) is kept only if its
+//! term is the mark's and its batch's checksum passes, once (`.5`, item 2),
+//! as a repair row of its own (item 5), and the mark clears only once that
+//! row is flushed (`.6`). The unsure mark clears once the copy holds, flushed, its
 //! leader's log past the index boot cut at, its commit there on an entry of
 //! the leader's term, or once a leader's append or snapshot replaced its log
 //! at or below that index. A leader's append or snapshot that replaces an
@@ -46,17 +48,26 @@ use wire::raft_heal::{Message, Verb};
 /// A time that never comes: a copy that asks nothing needs no look.
 pub const NEVER: u64 = u64::MAX;
 
-/// The repair's dials.
+/// The repair's dials; [`Opts::new`] gives the defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opts {
     /// `election.ms`: an ask with no answer goes again after it, and so
     /// does a leader's hand-over that has not ended.
     pub again_ms: u64,
-    /// HEAL 7.3 item 15's seam. On, as the page writes it (2.12 item 4), a
-    /// peer answers a `REPAIR` when its own entry there has the asked
-    /// term; off, its commit must cover the index too, as `par-repair.3`'s
-    /// words say.
+    /// HEAL 7.3 item 15's seam, off by default. Off, a peer answers a
+    /// `REPAIR` only when its own entry there has the asked term and its
+    /// commit covers the index, as `par-repair.3`'s words say; on (2.12
+    /// item 4), on the term alone, before its commit covers it. On only
+    /// once the owner answers item 15.
     pub by_term: bool,
+}
+
+impl Opts {
+    /// The defaults with `election.ms` as `again_ms`: the seam off.
+    #[must_use]
+    pub const fn new(again_ms: u64) -> Opts {
+        Opts { again_ms, by_term: false }
+    }
 }
 
 /// What the copy's Raft says, as plain numbers, at the input that reads

@@ -15,7 +15,10 @@
 pub mod rows;
 pub mod world;
 
+use core::cell::Cell;
+
 use kernel::repair::{Facts, Fx, Opts, Repair, Unsure};
+
 use wire::marks::Mark;
 use wire::raft_heal::{self, Head, Message, Verb};
 use wire::tape::Group;
@@ -35,14 +38,26 @@ pub const TERM: u64 = 3;
 /// The group every row's messages and batches name.
 pub const GROUP: Group = Group { resource: [7; 16], group: 1 };
 
-/// The dials every row runs with but the seam's: `election.ms`, and a peer
-/// that answers on its entry's term (HEAL 2.12 item 4).
-pub const OPTS: Opts = Opts { again_ms: E, by_term: true };
+std::thread_local! {
+    /// The seam the rows run with (HEAL 7.3 item 15, `Opts::by_term`): the
+    /// runner runs every row with it off, the default, and again on.
+    static BY_TERM: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets the seam the rows that follow run with.
+pub fn set_by_term(on: bool) {
+    BY_TERM.with(|c| c.set(on));
+}
+
+/// The dials every row runs with: `election.ms`, and the seam as set.
+pub fn opts() -> Opts {
+    Opts { by_term: BY_TERM.with(Cell::get), ..Opts::new(E) }
+}
 
 /// A copy of `ME` among the voters `ME`, `B` and `C` and the learner `D`,
 /// holding no mark.
 pub fn copy() -> (Repair, Fx) {
-    copy_with(OPTS)
+    copy_with(opts())
 }
 
 /// As [`copy`], with `opts`.

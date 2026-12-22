@@ -113,7 +113,7 @@ fn read(bytes: &[u8]) -> Message<'_> {
 fn copies(n: usize) -> Copies {
     let rs = (0..n)
         .map(|_| {
-            let mut r = Repair::new(ME, Opts { again_ms: E, by_term: true });
+            let mut r = Repair::new(ME, Opts::new(E));
             r.copies(&VOTERS, &[]);
             r
         })

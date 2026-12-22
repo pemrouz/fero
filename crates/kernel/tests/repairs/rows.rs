@@ -34,6 +34,7 @@ pub const ROWS: &[(&str, Row)] = &[
         a_peer_answers_on_its_entrys_term_before_its_commit_covers_it,
     ),
     ("with_the_seam_off_a_peer_answers_only_below_its_commit", with_the_seam_off_a_peer_answers_only_below_its_commit),
+    ("the_seam_is_off_by_default", the_seam_is_off_by_default),
     ("a_marked_peer_does_not_answer_for_its_mark", a_marked_peer_does_not_answer_for_its_mark),
     ("a_message_of_another_verb_changes_nothing", a_message_of_another_verb_changes_nothing),
     ("a_good_answer_is_kept_and_waits_for_its_flush", a_good_answer_is_kept_and_waits_for_its_flush),
@@ -206,7 +207,7 @@ fn marks_rise_by_index_and_first_is_the_lowest() -> Result<(), String> {
 }
 
 fn the_copies_leave_this_copy_out() -> Result<(), String> {
-    let mut r = Repair::new(ME, OPTS);
+    let mut r = Repair::new(ME, opts());
     r.copies(&[B, ME, C], &[]);
     let mut fx = Fx::new();
     r.boot(T0, &[mark(5, 2)], &[], None, &mut fx);
@@ -291,19 +292,30 @@ fn a_peer_with_no_entry_there_does_not_answer() -> Result<(), String> {
     same("answers", fx.answers.clone(), vec![])
 }
 
+/// Needs the seam on (HEAL 7.3 item 15), so it sets it.
 fn a_peer_answers_on_its_entrys_term_before_its_commit_covers_it() -> Result<(), String> {
-    let (mut r, mut fx) = copy();
+    let (mut r, mut fx) = copy_with(Opts { by_term: true, ..Opts::new(E) });
     r.asked(&read(&ask(B, 12, 3)), Some(3), 10, &mut fx);
     same("answers", fx.answers.clone(), vec![(B, mark(12, 3))])
 }
 
 fn with_the_seam_off_a_peer_answers_only_below_its_commit() -> Result<(), String> {
-    let (mut r, mut fx) = copy_with(Opts { again_ms: E, by_term: false });
+    let (mut r, mut fx) = copy_with(Opts::new(E));
     r.asked(&read(&ask(B, 12, 3)), Some(3), 10, &mut fx);
     same("answers past the commit", fx.answers.clone(), vec![])?;
     r.asked(&read(&ask(B, 8, 3)), Some(3), 10, &mut fx);
     r.asked(&read(&ask(C, 7, 3)), Some(2), 10, &mut fx);
     same("answers below it", fx.answers.clone(), vec![(B, mark(8, 3))])
+}
+
+/// HEAL 7.3 item 15 is the owner's and open, so the defaults keep
+/// `par-repair.3`'s words: a peer whose commit does not cover the index
+/// does not answer.
+fn the_seam_is_off_by_default() -> Result<(), String> {
+    same("the seam", Opts::new(E).by_term, false)?;
+    let (mut r, mut fx) = copy_with(Opts::new(E));
+    r.asked(&read(&ask(B, 12, 3)), Some(3), 10, &mut fx);
+    same("answers past the commit", fx.answers.clone(), vec![])
 }
 
 fn a_marked_peer_does_not_answer_for_its_mark() -> Result<(), String> {
@@ -527,7 +539,7 @@ fn a_leader_still_leading_hands_over_again_to_another() -> Result<(), String> {
 /// matches read for the voters after it.
 fn a_leader_passing_over_the_voter_it_tried_reads_each_voters_own_match() -> Result<(), String> {
     const X: u64 = 55;
-    let mut r = Repair::new(ME, OPTS);
+    let mut r = Repair::new(ME, opts());
     r.copies(&[ME, B, C, X], &[D]);
     let mut fx = Fx::new();
     let matches = [10, 5, 8];
@@ -557,7 +569,7 @@ fn a_follower_with_a_mark_hands_nothing_over() -> Result<(), String> {
 }
 
 fn a_lone_voter_hands_over_to_none_but_asks_its_learner() -> Result<(), String> {
-    let mut r = Repair::new(ME, OPTS);
+    let mut r = Repair::new(ME, opts());
     r.copies(&[ME], &[D]);
     let mut fx = Fx::new();
     r.found(T0, mark(7, 3), &leads(&[]), &mut fx);
@@ -681,7 +693,9 @@ fn an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut() -> Result<(),
 }
 
 /// The world's scripted answer of another term: dropped, and the learner
-/// repaired from the new leader's batch.
+/// repaired from the new leader's batch. Needs the seam on (HEAL 7.3 item
+/// 15), which the world sets: with it off no peer answers for an entry a
+/// later leader can replace.
 fn an_old_leaders_late_answer_after_a_replacement_is_dropped() -> Result<(), String> {
     let w = world::a_late_answer_after_a_replacement();
     if let Some((p, why)) = &w.broke {

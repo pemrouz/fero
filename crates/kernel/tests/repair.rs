@@ -7,13 +7,18 @@ extern crate alloc;
 
 mod repairs;
 
+/// Every row, with HEAL 7.3 item 15's seam off, the default, and on.
 #[test]
 fn every_row_is_green() {
     let mut red = Vec::new();
-    for (name, row) in repairs::rows::ROWS {
-        if let Err(why) = row() {
-            red.push(format!("{name}: {why}"));
+    for by_term in [false, true] {
+        repairs::set_by_term(by_term);
+        for (name, row) in repairs::rows::ROWS {
+            if let Err(why) = row() {
+                red.push(format!("{name}, the seam {}: {why}", if by_term { "on" } else { "off" }));
+            }
         }
     }
+    repairs::set_by_term(false);
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }

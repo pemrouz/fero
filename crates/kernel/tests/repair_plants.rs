@@ -1,7 +1,8 @@
 //! Each marker of repair bites (spec/HEAL.md 4; the kernel's DESIGN 5.4
 //! gate 10, for sites no door input reaches yet): with the rule switched
 //! off, the rows named for it go red, and with every rule on every row is
-//! green.
+//! green. Every row runs with HEAL 7.3 item 15's seam off and on; a row is
+//! red when either way is.
 //!
 //! Node does not call `repair.rs` until step HT ends (HEAL 6), so no world
 //! reaches these sites, and `sim-run kernel-events --off` turns no table
@@ -30,11 +31,14 @@
 //!    `every_drawn_run_ends_repaired_but_at_the_edge` (a leader's own new
 //!    batch goes bad before it is sent, and the group never commits again,
 //!    the model's F3);
-//! 4. a peer that answers only below its commit, as with the seam off:
-//!    `a_peer_answers_on_its_entrys_term_before_its_commit_covers_it`, and
-//!    the drawn `every_drawn_run_ends_repaired_but_at_the_edge` (two copies
+//! 4. a peer that answers only below its commit, as with the seam off,
+//!    now the default (HEAL 7.3 item 15):
+//!    `a_peer_answers_on_its_entrys_term_before_its_commit_covers_it`, the
+//!    world's scripted answer of another term, and, with the seam on, the
+//!    drawn `every_drawn_run_ends_repaired_but_at_the_edge` (two copies
 //!    hold a batch bad before any commit is known, and the one good copy
-//!    never answers, the model's F4);
+//!    never answers, the model's F4, which with the seam off the world
+//!    counts as item 15's edge);
 //! 5. a repair row's flush not tied to its mark (any flush of a kept mark
 //!    at that index clears it): `the_mark_clears_only_at_its_own_rows_flush`;
 //! 6. an ask sent once and never again: nine rows,
@@ -101,6 +105,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("par-repair.3", "a_peer_whose_entry_has_another_term_does_not_answer"),
     ("par-repair.3", "a_peer_with_no_entry_there_does_not_answer"),
     ("par-repair.3", "with_the_seam_off_a_peer_answers_only_below_its_commit"),
+    ("par-repair.3", "the_seam_is_off_by_default"),
     ("par-repair.4", "a_marked_peer_does_not_answer_for_its_mark"),
     ("par-repair.5", "an_ask_goes_again_each_election_ms"),
     ("par-repair.5", "an_answer_of_another_term_is_dropped"),
@@ -116,15 +121,21 @@ const PLANTS: &[(&str, &str)] = &[
     ("par-repair.6", "no_drawn_run_clears_a_mark_before_its_batch_is_flushed"),
 ];
 
-/// The rows that are red now, a panic counted as red.
+/// The rows that are red now, with HEAL 7.3 item 15's seam off or on, a
+/// panic counted as red.
 fn red() -> Vec<&'static str> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let red = repairs::rows::ROWS
-        .iter()
-        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
-        .map(|(name, _)| *name)
-        .collect();
+    let mut red = Vec::new();
+    for by_term in [false, true] {
+        repairs::set_by_term(by_term);
+        for (name, row) in repairs::rows::ROWS {
+            if !red.contains(name) && !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))) {
+                red.push(*name);
+            }
+        }
+    }
+    repairs::set_by_term(false);
     std::panic::set_hook(hook);
     red
 }

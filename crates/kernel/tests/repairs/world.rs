@@ -39,9 +39,14 @@
 //!    writes are committed and no copy holds a mark or the unsure mark;
 //!    unless the voters holding no mark and not unsure are too few for a
 //!    majority and either a voter holds a mark no copy holds good (the
-//!    edge, HEAL 2.12 and 7.3 item 16) or, with no leader, a voter is
+//!    edge, HEAL 2.12 and 7.3 item 16), or, with no leader, a voter is
 //!    unsure (the repair model's F7: only a leader could make it sure, 7.3
-//!    item 18).
+//!    item 18), or, with the seam `Opts::by_term` off, a voter holds a mark
+//!    that only copies whose commit is below it hold good (the model's F4,
+//!    7.3 item 15).
+//!
+//! Every copy's repair runs with the seam as the rows set it; the runner
+//! runs every row with it off, the default, and on.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -76,6 +81,8 @@ pub enum Prop {
     Voted,
     Cleared,
     Stuck,
+    /// A scripted row's steps did not go as it says.
+    Script,
 }
 
 /// What the runs reached, summed for the rows.
@@ -105,6 +112,10 @@ pub struct Reach {
     pub calm: u64,
     pub edge: u64,
     pub edge_unsure: u64,
+    /// With the seam off (7.3 item 15), runs that ended with too few
+    /// voters free and a voter's mark held good only by copies whose
+    /// commit does not cover it, so none answers (the model's F4).
+    pub edge_commit: u64,
 }
 
 impl Reach {
@@ -124,6 +135,7 @@ impl Reach {
         self.calm += o.calm;
         self.edge += o.edge;
         self.edge_unsure += o.edge_unsure;
+        self.edge_commit += o.edge_commit;
     }
 }
 
@@ -181,6 +193,8 @@ pub struct World {
     learner: bool,
     /// A leader's append may be drawn short; off in a scripted row.
     shorts: bool,
+    /// Each copy's repair dials: HEAL 7.3 item 15's seam as the rows set it.
+    opts: Opts,
     copies: Vec<Copy>,
     /// Each `REPAIR` and `REPAIRED` in flight: to whom, and its bytes.
     bag: Vec<(u64, Vec<u8>)>,
@@ -240,9 +254,11 @@ impl World {
         w
     }
 
-    /// A world of three voters and the learner, for a scripted row.
-    fn four(seed: u64) -> World {
+    /// A world of three voters and the learner, for a scripted row, each
+    /// copy's repair with `opts`.
+    fn four(seed: u64, opts: Opts) -> World {
         let mut w = World::new(seed);
+        w.opts = opts;
         w.learner = true;
         w.shorts = false;
         w.copies.clear();
@@ -257,6 +273,7 @@ impl World {
             now: 1_000_000,
             learner: false,
             shorts: true,
+            opts: super::opts(),
             copies: Vec::new(),
             bag: Vec::new(),
             ghost: vec![(1, 1)],
@@ -280,7 +297,7 @@ impl World {
         let n = if self.learner { 4 } else { 3 };
         let first = Entry { term: 1, id: 1, bad: false };
         for id in 1..=n {
-            let mut repair = Repair::new(id, Opts { again_ms: E, by_term: true });
+            let mut repair = Repair::new(id, self.opts);
             repair.copies(&VOTERS, self.learners());
             self.copies.push(Copy {
                 id,
@@ -742,6 +759,7 @@ impl World {
     fn boot(&mut self, id: u64) {
         let now = self.now;
         let learners = self.learners();
+        let opts = self.opts;
         let c = self.c(id);
         if c.up {
             return;
@@ -766,7 +784,7 @@ impl World {
             .collect();
         let unsure = c.unsure_file.then_some(Unsure { end: len(&c.disk) });
         c.told = found.iter().chain(&filed).map(|m| (m.index, m.term)).collect();
-        let mut repair = Repair::new(id, Opts { again_ms: E, by_term: true });
+        let mut repair = Repair::new(id, opts);
         repair.copies(&VOTERS, learners);
         c.repair = repair;
         if cut {
@@ -1105,6 +1123,19 @@ impl World {
             self.reach.edge += 1;
             return;
         }
+        let uncommitted = !self.opts.by_term
+            && VOTERS.iter().any(|&v| {
+                self.cc(v).repair.marks().any(|m| {
+                    self.copies
+                        .iter()
+                        .filter(|o| at(&o.disk, m.index).is_some_and(|e| e.term == m.term && !e.bad))
+                        .all(|o| o.commit < m.index)
+                })
+            });
+        if free < MAJORITY && uncommitted {
+            self.reach.edge_commit += 1;
+            return;
+        }
         if free < MAJORITY && unsure && self.leader().is_none() {
             self.reach.edge_unsure += 1;
             return;
@@ -1183,11 +1214,17 @@ pub fn unsure_after_a_heartbeat_below_its_cut() -> World {
     w.flush(1);
     w.sync(1, 3);
     w.flush(1);
-    assert_eq!((w.cc(1).commit, len(&w.cc(2).log)), (3, 1), "3 is committed on 1 and 3, and 2 never had it");
+    if (w.cc(1).commit, len(&w.cc(2).log)) != (3, 1) {
+        w.fail(Prop::Script, "3 is not committed on 1 and 3 alone".into());
+        return w;
+    }
     w.crash(3);
     w.c(3).disk[2].bad = true;
     w.boot(3);
-    assert!(w.cc(3).repair.unsure(), "3 boots unsure");
+    if !w.cc(3).repair.unsure() {
+        w.fail(Prop::Script, "3 boots sure".into());
+        return w;
+    }
     w.heartbeat(1, 3);
     w.flush(3);
     w.note(format!("3 unsure after the heartbeat: {}", w.cc(3).repair.unsure()));
@@ -1231,26 +1268,35 @@ fn hand_to(w: &mut World, to: u64) {
 /// can replace. Gives the world after the answer, the learner's repair and
 /// a calm part.
 pub fn a_late_answer_after_a_replacement() -> World {
-    let mut w = World::four(9);
+    let mut w = World::four(9, Opts { by_term: true, ..Opts::new(E) });
     w.elect(2, false);
     w.sync(2, LEARNER);
     w.flush(2);
     w.flush(LEARNER);
     spoil(&mut w, LEARNER, 2);
     hand_to(&mut w, 2);
-    let at = w.bag.iter().position(|(to, _)| *to == LEARNER).expect("2 answers the learner");
+    let Some(at) = w.bag.iter().position(|(to, _)| *to == LEARNER) else {
+        w.fail(Prop::Script, "2 does not answer the learner".into());
+        return w;
+    };
     let (_, late) = w.bag.remove(at);
     hand_to(&mut w, 1);
     hand_to(&mut w, 3);
     w.elect(3, false);
-    assert_eq!(w.leader(), Some(3), "3 leads at 3 with 1's vote");
+    if w.leader() != Some(3) {
+        w.fail(Prop::Script, "3 does not lead at 3".into());
+        return w;
+    }
     w.flush(3);
     w.sync(3, LEARNER);
     w.flush(LEARNER);
     w.check();
     spoil(&mut w, LEARNER, 2);
     let marks: Vec<Mark> = w.cc(LEARNER).repair.marks().collect();
-    assert_eq!(marks, [Mark { index: 2, term: 3 }], "the learner marks the new batch");
+    if marks != [Mark { index: 2, term: 3 }] {
+        w.fail(Prop::Script, format!("the learner holds {marks:?}, not the new batch's mark"));
+        return w;
+    }
     w.note(format!("2's answer for 2:2 comes to {LEARNER}"));
     w.take(LEARNER, &read(&late));
     w.flush(LEARNER);
