@@ -580,7 +580,6 @@ test('A2\'s C1: an op A2 does not build, or one given what it does not take, is 
   const encodes = s.client.tally.encodes
   const bad: [unknown, RegExp][] = [
     [op.push(1), /op.push is not built yet/],
-    [op.merge({ a: 1 }), /op.merge is not built yet/],
     [op.now(), /op.now is not built yet/],
     [op.max('a'), /on a text it is not built yet/],
     [op.min('a'), /on a text it is not built yet/],
@@ -609,6 +608,70 @@ test('A2\'s C1: an op A2 does not build, or one given what it does not take, is 
   assert.equal(s.kind('write').length, n, 'nothing sent')
   // An op inside a value reaches the codec, which refuses it; nothing else is encoded.
   assert.ok(s.client.tally.encodes - encodes <= 6, 'only the values an op sits inside are encoded')
+})
+
+test('the merges\' C3: op.merge puts kind 5 on the wire, its fields as the change\'s value, on a row\'s lens, with a guard or none; its ack has no value (spec/SURFACE.md 5.9; field-records.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const sent = (): unknown => {
+    const w = lastWrite(s).write
+    return [w.change.type, w.change.rows.length, w.change.path, w.change.value, w.guard, w.op]
+  }
+  await f.set([k], op.merge({ b: 1, a: 'x' }))
+  assert.deepEqual(sent(), ['update', 1, [], { b: 1, a: 'x' }, { kind: 'none' }, { kind: 'merge' }])
+  await data[k].set(op.merge({ n: [1, { m: 2 }] }), { if: { present: true } })
+  assert.deepEqual(sent(), ['update', 1, [], { n: [1, { m: 2 }] }, { kind: 'present' }, { kind: 'merge' }])
+  const bare = Object.assign(Object.create(null) as object, { z: 1 })
+  await data[k].set(op.merge(bare))
+  assert.deepEqual(sent(), ['update', 1, [], { z: 1 }, { kind: 'none' }, { kind: 'merge' }])
+  data[k] = op.merge({ q: true })
+  await settle()
+  assert.deepEqual(sent(), ['update', 1, [], { q: true }, { kind: 'none' }, { kind: 'merge' }])
+  // Its answer is done with a version and no result: the ack has no value (5.8 pick 15).
+  s.auto.writes = false
+  const h = f.set([k], op.merge({ a: 2 }))
+  await settle()
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 9 } })
+  s.flush()
+  const ack = await h
+  assert.deepEqual([ack.version, ack.value], [versionText(0, 9), undefined])
+})
+
+test('the merges\' C3: a merge on a field\'s lens, or one given what it does not take, is bad-arg at issue; a key no field can take is invalid-key; nothing goes (spec/SURFACE.md 5.9)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const n = s.kind('write').length
+  const bad: [unknown, unknown[], string, RegExp?][] = [
+    [op.merge({ a: 1 }), [k, 'n'], 'bad-arg', /Merge into a row/],
+    [op.merge({ a: 1 }), [k, 'n', 'm'], 'bad-arg', /Merge into a row/],
+    [(op.merge as Any)(), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)({ a: 1 }, { b: 2 }), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)(null), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)(5), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)([1, 2]), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)(new Map([['a', 1]])), [k], 'bad-arg', /one object/],
+    [(op.merge as Any)(new Date(0)), [k], 'bad-arg', /one object/],
+    [op.merge({}), [k], 'bad-arg', /at least one field/],
+    [op.merge({ '': 1 }), [k], 'invalid-key'],
+    [op.merge({ a: 1, constructor: 2 }), [k], 'invalid-key'],
+    [op.merge({ toString: 2 }), [k], 'invalid-key'],
+    [op.merge({ a: op.incr(1) }), [k], 'bad-arg', /whole value/],
+    [op.merge({ a: { b: [op.max(1)] } }), [k], 'bad-arg', /whole value/],
+    [op.merge({ a: 1n }), [k], 'unencodable'],
+  ]
+  for (const [v, key, code, hint] of bad) {
+    const e = await fails(f.set(key as Any, v))
+    assert.deepEqual([e.code, e.outcome], [code, 'refused'], `${JSON.stringify(key)} ${String(hint)}`)
+    if (hint !== undefined) assert.match(e.hint, hint)
+  }
+  const data = f.data as Any
+  assert.equal((await fails(data[k].n.set(op.merge({ a: 1 })))).code, 'bad-arg', 'a field\'s lens')
+  assert.throws(() => { data[k].n = op.merge({ a: 1 }) }, (e: unknown) => e instanceof FeroError && e.code === 'bad-arg', 'an assignment to a field throws')
+  await settle()
+  assert.equal(s.kind('write').length, n, 'nothing sent')
 })
 
 test('A2\'s C1: an op is frozen and does nothing until a write takes it', () => {

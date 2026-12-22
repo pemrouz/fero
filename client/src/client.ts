@@ -30,7 +30,7 @@ import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
 import { Ack, Handle, type Tally, bodyOf, carriesOp, depthOf, encodeMark, encodeWrite, ended, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { acksOf, batchAtIssue, encodeItems } from './batch.ts'
-import { opAtIssue } from './op.ts'
+import { mergeAtIssue, opAtIssue } from './op.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
@@ -429,6 +429,9 @@ export class Client {
     const set = made === null ? value : made.operand
     const key = keyAtIssue(name, steps, { type, value: set })
     if (key instanceof FeroError) return key
+    // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
+    const merged = mergeAtIssue(name, made, key.path.length > 0, false)
+    if (merged !== null) return merged
     const stream = given?.stream ?? this.session
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
     const op = made?.op

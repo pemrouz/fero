@@ -339,6 +339,38 @@ test('A2\'s S1: an op a handler gives that A2 does not build is bad-arg there, a
   })
 })
 
+test('the merges\' S2: a handler\'s ctx.at.set(op.merge(fields)) goes in its hand-in as op kind 5, its fields the change\'s value, and its ack has no value; on a field or as a batch item it is bad-arg there (spec/SURFACE.md 5.9)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    let bad: Promise<unknown> | null = null
+    await open(line, m, {
+      async fill(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { set(v: unknown): PromiseLike<Ack> } & Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        const many: PromiseLike<unknown>[] = [
+          at.n!.set(op.merge({ a: 1 })),
+          (ctx.batch as Batch)([{ key: [P0], value: op.merge({ a: 1 }) }, { key: [P0, 'c'], value: 1 }]),
+        ]
+        bad = Promise.all(many.map((r) => outcome(r).then(code)))
+        w = at.set(op.merge({ b: 1, a: 'x' }))
+        const ack = await w
+        return ack.value === undefined
+      },
+    })
+    await call(line, m, 6, 'fill', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [['goes', [[1, [P0], [], { b: 1, a: 'x' }]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => c.write.op), [{ kind: 'merge' }])
+    line.takes.push(take([ANSWERS, answerItem(9, answer(6, DONE, { version: { epoch: 0, seq: 4 } }), 6, 1)]))
+    m.turn()
+    await settle()
+    const ack = await outcome(w!) as Ack
+    assert.deepEqual([ack.key, ack.version, ack.value], [[P0], versionText(0, 4), undefined])
+    assert.deepEqual(await bad, ['bad-arg refused', 'bad-arg refused'])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', true], []]])
+  })
+})
+
 test('a method the table does not hold, or a resource opened with none, ends the call no-such-method', async () => {
   await withMain(async (line, m) => {
     await open(line, m, { a() { return 1 } })

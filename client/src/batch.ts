@@ -24,7 +24,7 @@ import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key, guardOf, keyAtIssue, pastCap } from './write.ts'
-import { holdsOp, opAtIssue } from './op.ts'
+import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
 import { isLens } from './lens.ts'
 
 /** One item of a batch, checked: its key, its change, its guard and its op. */
@@ -86,6 +86,9 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
   if (key instanceof FeroError) return key
   // A field item's ttl or while is field-ttl before it is looked at as not built (pick 10).
   const field = key.path.length > 0
+  // A merge as an item is not built yet (spec/SURFACE.md 5.9, what changed, item 1).
+  const merged = mergeAtIssue(resource, made, field, true)
+  if (merged !== null) return merged
   for (const k of ['ttl', 'while']) {
     if (!Object.hasOwn(o, k)) continue
     if (field && rule('field-records.2', () => true, false)) {

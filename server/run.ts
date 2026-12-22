@@ -31,7 +31,7 @@ import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
 import { Ack, Handle, type Tally, carriesOp, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
-import { opAtIssue } from '../client/src/op.ts'
+import { mergeAtIssue, opAtIssue } from '../client/src/op.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
@@ -273,6 +273,9 @@ export class Run {
     const set = made === null ? value : made.operand
     const key = keyAtIssue(name, steps, { type, value: set })
     if (key instanceof FeroError) return key
+    // A merge on a row's lens only, as a client's (spec/SURFACE.md 5.9, what changed, item 1).
+    const merged = mergeAtIssue(name, made, key.path.length > 0, false)
+    if (merged !== null) return merged
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`, S7b). A root call's run has no
     // group, so every write of it is an own ask.
