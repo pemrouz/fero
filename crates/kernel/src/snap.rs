@@ -99,10 +99,13 @@ pub struct Size {
     pub keys: u32,
 }
 
-/// The dial's first value, from the timed reading (HEAL 2.10): a row
-/// handed out costs about three times a place walked, so a piece hands
-/// out a quarter of the places a walk takes.
-pub const PIECE: Size = Size { rows: 256, bytes: 16 << 10, places: 1024, keys: 64 << 10 };
+/// The dial's first value, from the timed reading (HEAL 2.10,
+/// `tests/snap_speed.rs`): a row handed out costs about four times a place
+/// walked, so a piece hands out a quarter of the places a walk takes; and
+/// pieces of 128 rows with walks of 512 places keep a step's 99th
+/// percentile near 0.1 ms on 1,000,000 rows, where 256 and 1,024 took
+/// about 0.15 to 0.2 ms.
+pub const PIECE: Size = Size { rows: 128, bytes: 8 << 10, places: 512, keys: 32 << 10 };
 
 /// One piece of a cut: its rows, in order, their bytes in one buffer the
 /// caller owns and reuses.
