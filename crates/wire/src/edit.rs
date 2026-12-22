@@ -83,6 +83,13 @@
 //! second walk of the path (the kernel's design, 2.3). A write the span
 //! does not find runs `set_at`.
 //!
+//! **A run written in one pass.** [`set_each`] writes a run of field sets,
+//! each one step deep, on an object, in one pass: the row `set_at` of each
+//! in turn gives, byte for byte. The kernel's walk of the log end folds a
+//! merge's sets with it (spec/SURFACE.md 5.12), where one `set_at` a set
+//! copies the row once a key. Its names are sorted, with no hash, in a
+//! room the caller keeps.
+//!
 //! **What is not copied.** Below a number or a text, the names their own
 //! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
 //! and undefined here, so a write of undefined to one is [`Edit::Same`]
@@ -95,7 +102,7 @@
 use alloc::vec::Vec;
 
 use crate::change::Steps;
-use crate::num::{ix, len64, put_int, put_varint, Reader};
+use crate::num::{ix, len32, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
 use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
@@ -526,6 +533,202 @@ pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Ve
         out.truncate(mark);
     }
     done.map(|()| Edit::Changed)
+}
+
+/// No set: a field the row holds that no set of a run changes, or one no
+/// set adds.
+const NO_SET: u32 = u32::MAX;
+
+/// The room [`set_each`] works in, kept by its caller between calls: it
+/// grows to the longest run and keeps its room, so a caller that keeps it
+/// makes no heap call once it has grown (the kernel's CP1).
+#[derive(Debug, Default)]
+pub struct EachRoom {
+    /// The run's names, one after another.
+    names: Vec<u8>,
+    /// Each set of the run, sorted by its name and then by its place in
+    /// the run; the first of each name holds what the run does to it.
+    sets: Vec<OneSet>,
+    /// Each field the run adds: the set that adds it, and the set that
+    /// names it first.
+    fresh: Vec<(u32, u32)>,
+}
+
+impl EachRoom {
+    /// The bytes its buffers hold room for.
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        let size = |n: u64, each: u64| n.saturating_mul(each);
+        let cap = |c| u64::try_from(c).unwrap_or(u64::MAX);
+        size(cap(self.names.capacity()), 1)
+            .saturating_add(size(cap(self.sets.capacity()), cap(size_of::<OneSet>())))
+            .saturating_add(size(cap(self.fresh.capacity()), 8))
+    }
+}
+
+/// One set of a run, in [`EachRoom`].
+#[derive(Clone, Copy, Debug)]
+struct OneSet {
+    /// Where its name sits in the room's names, and its length.
+    at: u32,
+    len: u32,
+    /// Its place in the run.
+    i: u32,
+    /// Whether `set_at` would write it: its name is not inherited, and its
+    /// value reads and nests at most 59 deep. Any other set changes
+    /// nothing.
+    writes: bool,
+    /// For the first set of a name: where the row's field of that name
+    /// holds its value, as a start and a length, if the row holds one.
+    held: Option<(u32, u32)>,
+    /// For the first set of a name: the last set of the name that changes
+    /// the field, and the set that adds it to a row that lacks it, or
+    /// [`NO_SET`].
+    last: u32,
+    made: u32,
+}
+
+/// Writes a run of `count` field sets, each at a path of one step, on the
+/// object `row`, in one pass, and appends the new row's bytes to `out`:
+/// the row [`set_at`] of each set in turn gives, byte for byte, a refusal
+/// changing nothing. `set(i)` gives the run's `i`th set: its step's name
+/// (a text's bytes, or a number's decimal digits) and its new value, one
+/// value read strictly already.
+///
+/// A field the row holds takes the last value the run sets it to, where it
+/// sits; a field the row lacks goes after the others, in the order of the
+/// set that first adds it, and holds the last value the run sets it to.
+/// As `set_at` does, a set changes nothing when its name is one every
+/// value inherits ([`names_inherited`]), when its value would nest past
+/// 60, or when it leaves the field as it was by `Object.is` (so a set of
+/// undefined to a field the row lacks adds nothing). The names are sorted
+/// in `room`, with no hash, so the pass is `n log n` for a run of `n`
+/// whatever the names, and the row is read twice and copied once.
+///
+/// `None` when `row` is not an object, or does not read, or the run's
+/// names pass 4 GiB: `out` is as it was, and the caller writes the sets
+/// one by one with `set_at`, which gives what it gives. On
+/// [`Edit::Same`], `out` is as it was too.
+pub fn set_each<'v>(
+    row: &[u8],
+    count: u32,
+    set: impl Fn(u32) -> (&'v [u8], &'v [u8]),
+    room: &mut EachRoom,
+    out: &mut Vec<u8>,
+) -> Option<Edit> {
+    if row.first() != Some(&OBJECT) {
+        return None;
+    }
+    let EachRoom { names, sets, fresh } = room;
+    names.clear();
+    sets.clear();
+    fresh.clear();
+    for i in 0..count {
+        let (name, new) = set(i);
+        let at = u32::try_from(names.len()).ok()?;
+        let len = u32::try_from(name.len()).ok()?;
+        names.extend_from_slice(name);
+        // One step around the value, which nests at most 60 deep with it.
+        let writes = !INHERITED.contains(&name) && depth(new).is_ok_and(|d| d < DEPTH_MAX);
+        sets.push(OneSet { at, len, i, writes, held: None, last: NO_SET, made: NO_SET });
+    }
+    let name_of = |s: &OneSet| &names[ix(s.at)..ix(s.at) + ix(s.len)];
+    sets.sort_unstable_by(|a, b| name_of(a).cmp(name_of(b)).then(a.i.cmp(&b.i)));
+    // The place of the first set of `name` in the sorted sets, if the run
+    // names it.
+    let first = |sets: &[OneSet], name: &[u8]| {
+        let k = sets.partition_point(|s| name_of(s) < name);
+        sets.get(k).filter(|s| name_of(s) == name).and_then(|_| u32::try_from(k).ok())
+    };
+    // The row's fields: the first of each name the run names holds its
+    // value, as `set_at` finds a field.
+    let mut r = Reader::new(row);
+    r.u8().ok()?;
+    let fields = r.varint().ok()?;
+    let start = r;
+    for _ in 0..fields {
+        let key = r.bytes().ok()?;
+        let at = u32::try_from(len64(row) - len64(r.rest())).ok()?;
+        let value = r.skip_value().ok()?;
+        if let Some(k) = first(sets, key) {
+            let head = &mut sets[ix(k)];
+            if head.held.is_none() {
+                head.held = Some((at, len32(value)?));
+            }
+        }
+    }
+    if !r.is_done() {
+        return None;
+    }
+    // Each name's sets in the run's order: what the field holds after each.
+    let mut changed = false;
+    let mut k = 0;
+    while k < count {
+        let head = sets[ix(k)];
+        let mut now: Option<&[u8]> = head.held.map(|(at, len)| &row[ix(at)..ix(at) + ix(len)]);
+        let (mut last, mut made) = (NO_SET, NO_SET);
+        let mut j = k;
+        while j < count && name_of(&sets[ix(j)]) == name_of(&head) {
+            let s = sets[ix(j)];
+            j += 1;
+            if !s.writes {
+                continue;
+            }
+            let new = set(s.i).1;
+            let same = match now {
+                Some(v) => Leaf::Value(v).is(new),
+                None => Leaf::Undefined.is(new),
+            };
+            if same {
+                continue;
+            }
+            if now.is_none() {
+                made = s.i;
+            }
+            now = Some(new);
+            last = s.i;
+        }
+        changed |= last != NO_SET;
+        if head.held.is_none() && made != NO_SET {
+            fresh.push((made, k));
+        }
+        sets[ix(k)].last = last;
+        sets[ix(k)].made = made;
+        k = j;
+    }
+    if !changed {
+        return Some(Edit::Same);
+    }
+    fresh.sort_unstable();
+    let mark = out.len();
+    out.push(OBJECT);
+    put_varint(out, fields + len64(fresh));
+    let mut r = start;
+    for _ in 0..fields {
+        let from = r;
+        let Ok(key) = r.bytes() else { break };
+        let key_end = r;
+        let at = u32::try_from(len64(row) - len64(r.rest())).ok();
+        let Ok(_) = r.skip_value() else { break };
+        let to = first(sets, key).map(|k| sets[ix(k)]).filter(|s| s.last != NO_SET && s.held.map(|h| h.0) == at);
+        match to {
+            Some(s) => {
+                out.extend_from_slice(key_end.since(from));
+                out.extend_from_slice(set(s.last).1);
+            }
+            None => out.extend_from_slice(r.since(from)),
+        }
+    }
+    for &(_, k) in fresh.iter() {
+        let s = sets[ix(k)];
+        put_bytes(out, name_of(&s));
+        out.extend_from_slice(set(s.last).1);
+    }
+    if !r.is_done() {
+        out.truncate(mark);
+        return None;
+    }
+    Some(Edit::Changed)
 }
 
 /// Where a field write's old leaf sits in the row, as [`leaf_span`] finds
