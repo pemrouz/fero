@@ -345,7 +345,7 @@ test('too-large counts the whole ASK: its head at its most, the resource\'s name
   const f = await opened(s, name)
   const k = keyIn(0)
   const head = HEAD_MOST + varintLen(long) + long + 2
-  // A string of n bytes takes n and its length's varint, 4 bytes at this size.
+  // A string of n bytes takes n and its length's varint, 3 bytes at this size (about 900 KB).
   let n = CAP - head - 64
   n += CAP - (head + itemBytes(k, 'x'.repeat(n)))
   assert.equal(head + itemBytes(k, 'x'.repeat(n)), CAP, 'a write whose ASK is at most the cap')
@@ -746,7 +746,7 @@ test('Q1: with 512 app writes unanswered the next is backpressure, retryAfter 50
   assert.equal((await fails(f.set([k], 'again'))).code, 'backpressure', 'full again')
 })
 
-test('Q1: the waiting writes\' bytes count too: 64 writes near 1 MiB, and the next past 64 MiB is backpressure, while a small one goes; the line has no limit (write-surface.12)', async () => {
+test('Q1: the waiting writes\' bytes count too: 64 writes near 1 MiB, and the next past 64 MiB is backpressure, while a small one goes; one that takes them to 2^26 exactly goes, one byte more is refused; the line has no limit (write-surface.12)', async () => {
   const s = new Script()
   const f = await opened(s)
   s.auto.writes = false
@@ -761,6 +761,17 @@ test('Q1: the waiting writes\' bytes count too: 64 writes near 1 MiB, and the ne
   void f.set([k], 'small')
   await settle()
   assert.equal(s.kind('write').length, 65, 'a write that fits goes')
+  // The edge: the bytes left to 2^26, as one write's item.
+  const left = QUEUE_BYTES - 64 * itemBytes(k, big) - itemBytes(k, 'small')
+  let n = left - 16
+  while (itemBytes(k, 'x'.repeat(n)) < left) n++
+  const edge = 'x'.repeat(n)
+  assert.deepEqual([itemBytes(k, edge), itemBytes(k, `${edge}x`)], [left, left + 1])
+  assert.equal((await fails(f.set([k], `${edge}x`))).code, 'backpressure', 'one byte past 2^26')
+  void f.set([k], edge)
+  await settle()
+  assert.equal(s.kind('write').length, 66, 'at 2^26 exactly, it goes')
+  assert.equal((await fails(f.set([k], 0))).code, 'backpressure', 'and then the smallest write is past it')
   // On the line, a server's own asks, nothing is counted.
   const line = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
   const held = line.hold(line.resource('orders', ['line']))
