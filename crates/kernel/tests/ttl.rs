@@ -743,6 +743,33 @@ fn l8_touch() {
     assert_eq!(t.code(e), TOO_LARGE);
 }
 
+/// L8, the fit: a touch whose record fits an empty batch but not what is
+/// left of one that holds records is `retry`, and the batch sealed stays
+/// under the cap; sent again into the next batch, it is taken.
+#[test]
+fn l8_a_touch_that_does_not_fit_what_is_left_is_retry() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.ask(set("big", &[], Value::Bytes(vec![0; filling("big", 64)])));
+    assert_eq!(t.through(1_100).len(), 1, "the set fits an empty batch");
+    let s = t.ask(set("s", &[], Value::Bytes(vec![1; 1_000])));
+    assert_eq!(t.code(s), 0);
+    let n = t.ask(touch("big", 100));
+    assert_eq!(t.code(n), RETRY, "the touch does not fit what is left");
+    assert_eq!(t.end_at_end("big"), 0, "a touch refused moves no end");
+    let data = t.seal(1_200).expect("s's set");
+    assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
+    assert_eq!(records(&data).iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("s")]);
+    let n = t.ask(touch("big", 100));
+    assert_eq!(t.code(n), 0, "an empty batch takes it");
+    let data = t.seal(1_300).expect("the touch");
+    assert!(u64::try_from(data.len()).unwrap() <= CAP, "a batch of {} bytes", data.len());
+    let recs = records(&data);
+    assert_eq!((recs.len(), recs[0].end), (1, Some(1_300)));
+    t.apply_all();
+    assert_eq!((t.ends(0, "big"), t.ends(1, "big")), (Some((1_300, 1_300)), Some((1_300, 1_300))));
+}
+
 /// L9: the `expired` guard, judged on the row's end at the log end.
 #[test]
 fn l9_the_expired_guard() {
