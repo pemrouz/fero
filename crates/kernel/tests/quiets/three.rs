@@ -16,9 +16,10 @@
 //! What Node does, here as `World`'s methods: it skips a quiet copy's Raft
 //! tick and calls `look` once its `due` has passed; it calls `write` before
 //! a write, `asked` before a vote, `led` before a leader's frame, `sends`
-//! when a quiet copy's Raft hands out a message, `back` when a link comes
-//! back; it steps the made-up heartbeat into a follower's Raft and drops
-//! its answer, and steps each made-up heartbeat answer into a leader's.
+//! when a quiet copy's Raft hands out a message (but its answer to an older
+//! leader's frame), `back` when a link comes back; it steps the made-up
+//! heartbeat into a follower's Raft and drops its answer, and steps each
+//! made-up heartbeat answer into a leader's.
 
 use alloc::collections::VecDeque;
 
@@ -279,17 +280,23 @@ impl World {
         c.active = [false; 3];
     }
 
-    /// A leader's frame reaches `f`: Node wakes a quiet copy before Raft
-    /// steps it. False if `f`'s term is higher: `l` steps down.
+    /// A leader's frame reaches `f`: Node tells `f`'s quiet state before
+    /// Raft steps it, which wakes a quiet copy if the frame's term is its
+    /// own or above. False if `f`'s term is higher: Raft answers with it,
+    /// and `l` steps down. That answer goes, but a quiet copy's answer to
+    /// an older leader does not wake it (the model's `Rebuff`), so Node
+    /// does not call `sends` for it.
     fn frame_from_leader(&mut self, l: usize, f: usize) -> bool {
+        let matches = self.matches(f);
+        let facts = self.facts(f, &matches);
         let pings = self.pings(f);
-        let now = self.now;
+        let (now, term) = (self.now, self.m[l].term);
         let c = &mut self.m[f];
-        c.q.led(now, &pings, &mut c.fx);
+        c.q.led(now, term, &facts, &pings, &mut c.fx);
         self.after(f);
         if self.m[f].term > self.m[l].term {
             let term = self.m[f].term;
-            self.raft_sends(f);
+            self.sent += 1;
             self.step_down(l, term);
             return false;
         }

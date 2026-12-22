@@ -10,9 +10,10 @@
 //! (`.3`). A follower that holds that index goes quiet; one below it asks
 //! the leader to wake (`.4`). A write wakes a quiet copy (`.5`), and so do
 //! a leader whose pings went silent (`.6`), a log end that is not the
-//! leader's own (`.7`), a vote asked, a frame from the leader, its Raft
-//! sending, and a leader that no longer hears a majority. A voter is
-//! **heard** while its ping time is less than `election.ms` old
+//! leader's own (`.7`), a vote asked (which a quiet follower also hands
+//! on to its leader, `.6`), a frame from a leader at its term or above,
+//! its Raft sending, and a leader that no longer hears a majority. A voter
+//! is **heard** while its ping time is less than `election.ms` old
 //! (`raft-prevote-checkquorum.7`).
 //!
 //! It is pure state: each input is a method, time comes in as a number
@@ -317,18 +318,31 @@ impl Quiet {
     }
 
     /// A pre-vote or a vote asked, before Raft answers it: a quiet copy
-    /// wakes.
+    /// wakes, and a quiet follower asks its leader to wake too.
     pub fn asked(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        // A copy that may stand is answered by copies that are awake (fix 1).
+        // A copy that may stand is answered by copies that are awake (fix 1),
+        // and its leader is woken with them: a leader cut off from the copy
+        // that stands, and from it alone, then heartbeats the others, who
+        // stay in its lease, as they would had it never gone quiet.
         rule!("quiet-groups.6", {
+            if let State::Quiet { leader, .. } = self.state {
+                if leader != self.me {
+                    fx.sends.push((leader, raft_heal::Quiet::Wake));
+                }
+            }
             self.wake(now, pings, fx);
         });
     }
 
-    /// A frame from a leader (an append, a heartbeat, a snapshot or a
-    /// timeout-now), before Raft steps it: a quiet copy wakes.
-    pub fn led(&mut self, now: u64, pings: &[Option<u64>], fx: &mut Fx) {
-        self.wake(now, pings, fx);
+    /// A frame from a leader at `term` (an append, a heartbeat, a snapshot
+    /// or a timeout-now), before Raft steps it: a quiet copy wakes if the
+    /// frame's term is the copy's or above. One from a leader of an older
+    /// term leaves it quiet: Raft answers it with the newer term, and that
+    /// leader steps down.
+    pub fn led(&mut self, now: u64, term: u64, f: &Facts<'_>, pings: &[Option<u64>], fx: &mut Fx) {
+        if term >= f.term {
+            self.wake(now, pings, fx);
+        }
     }
 
     /// Its Raft handed out a message while the copy is quiet, other than

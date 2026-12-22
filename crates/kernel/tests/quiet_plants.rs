@@ -27,10 +27,12 @@ use std::panic::catch_unwind;
 /// below the commit and no heard majority (fix 3), and so a cut-off leader
 /// past `3E - 1` ticks (`NoDeafLeader`); `.3`, no "quiet at" sent, and a
 /// quiet copy whose Raft sends (fix 5), so a group never settles
-/// (`NoStuck`); `.4`, a follower below i that holds, and no made-up
-/// heartbeat (fix 4); `.5`, a write that leaves a quiet copy quiet; `.6`, a
-/// silent leader and a vote asked (fix 1), so a crashed quiet leader is
-/// never replaced; `.7`, no log end sent or one left unread; and
+/// (`NoStuck`); `.4`, a follower below i that holds, no made-up heartbeat
+/// (fix 4), and a wake the leader does not take, so a cut link moves the
+/// leader; `.5`, a write that leaves a quiet copy quiet; `.6`, a silent
+/// leader and a vote asked (fix 1, and the leader's wake sent with it), so
+/// a crashed quiet leader is never replaced; `.7`, no log end sent or one
+/// left unread; and
 /// `raft-prevote-checkquorum.7`'s plant, every voter heard, live or dead
 /// (HEAL 7.1 item 3), so a cut-off quiet leader leads on (`NoDeafLeader`),
 /// and a leader whose voters grew stays quiet on too few.
@@ -51,10 +53,12 @@ const PLANTS: &[(&str, &str)] = &[
     ("quiet-groups.4", "a_follower_going_quiet_hears_its_leader_once_more"),
     ("quiet-groups.4", "a_follower_below_i_asks_the_leader_to_wake"),
     ("quiet-groups.4", "a_quiet_leader_asked_to_wake_wakes"),
+    ("quiet-groups.4", "a_cut_link_moves_no_leader_and_leaves_none_stale"),
     ("quiet-groups.5", "a_write_wakes_a_quiet_leader"),
     ("quiet-groups.5", "a_write_wakes_a_quiet_follower"),
     ("quiet-groups.6", "a_follower_whose_leader_is_silent_wakes_and_asks_a_wake"),
     ("quiet-groups.6", "a_quiet_copy_asked_for_a_vote_wakes"),
+    ("quiet-groups.6", "a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake"),
     ("quiet-groups.6", "a_crashed_quiet_leader_is_replaced"),
     ("quiet-groups.6", "no_drawn_seed_leaves_the_group_stuck"),
     ("quiet-groups.7", "a_link_back_sends_the_log_end"),

@@ -2,6 +2,7 @@
 //! turn a row red when switched off are named in `tests/quiet_plants.rs`.
 
 use kernel::quiet::{Facts, Fx, State, NEVER};
+use wire::num::ix64;
 use wire::raft_heal::Quiet as Said;
 
 use super::three::{self, World, DEAF, E as TICKS_E};
@@ -46,6 +47,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ),
     ("silence_of_election_ms_is_not_heard", silence_of_election_ms_is_not_heard),
     ("a_quiet_copy_asked_for_a_vote_wakes", a_quiet_copy_asked_for_a_vote_wakes),
+    (
+        "a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake",
+        a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake,
+    ),
     ("a_quiet_leader_that_hears_no_majority_wakes", a_quiet_leader_that_hears_no_majority_wakes),
     ("a_quiet_leader_with_a_majority_heard_stays_quiet", a_quiet_leader_with_a_majority_heard_stays_quiet),
     ("ping_times_not_one_a_voter_hear_no_voter", ping_times_not_one_a_voter_hear_no_voter),
@@ -56,6 +61,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_leader_told_its_own_log_end_stays_quiet", a_leader_told_its_own_log_end_stays_quiet),
     ("a_follower_told_a_log_end_does_nothing", a_follower_told_a_log_end_does_nothing),
     ("a_frame_from_the_leader_wakes_a_quiet_follower", a_frame_from_the_leader_wakes_a_quiet_follower),
+    ("a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet", a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet),
     ("a_quiet_follower_takes_a_config_change", a_quiet_follower_takes_a_config_change),
     ("a_quiet_leader_whose_voters_change_counts_again", a_quiet_leader_whose_voters_change_counts_again),
     ("the_state_says_since_when", the_state_says_since_when),
@@ -65,6 +71,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_quiet_leader_cut_off_steps_down_in_time", a_quiet_leader_cut_off_steps_down_in_time),
     ("a_follower_back_behind_a_quiet_leader_catches_up", a_follower_back_behind_a_quiet_leader_catches_up),
     ("a_crashed_quiet_leader_is_replaced", a_crashed_quiet_leader_is_replaced),
+    ("a_cut_link_moves_no_leader_and_leaves_none_stale", a_cut_link_moves_no_leader_and_leaves_none_stale),
     ("no_drawn_seed_leaves_the_group_stuck", no_drawn_seed_leaves_the_group_stuck),
     ("no_drawn_seed_leaves_a_leader_deaf", no_drawn_seed_leaves_a_leader_deaf),
     ("no_drawn_seed_stands_against_a_known_leader", no_drawn_seed_stands_against_a_known_leader),
@@ -370,6 +377,22 @@ fn a_quiet_copy_asked_for_a_vote_wakes() -> Result<(), String> {
     same("its made-up answers", fx.answers, vec![B, C])
 }
 
+/// A quiet follower asked for a vote also asks its leader to wake, so a
+/// leader cut off from the copy that stands, and from it alone, wakes and
+/// heartbeats the others; a quiet leader asked sends no wake.
+fn a_quiet_follower_asked_for_a_vote_asks_its_leader_to_wake() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    awake(&q, "a quiet follower asked for a vote")?;
+    same("its QUIETs", fx.sends, vec![(B, Said::Wake)])?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    same("a quiet leader's QUIETs", fx.sends, vec![])?;
+    let (mut q, mut fx) = copy(ME, &[B, C]);
+    q.asked(T0 + 10, &pinged(T0 + 10), &mut fx);
+    same("what an awake copy asked gave", &fx, &Fx::new())
+}
+
 // A deaf leader (fix 3, `raft-prevote-checkquorum.7`).
 
 fn a_quiet_leader_that_hears_no_majority_wakes() -> Result<(), String> {
@@ -477,10 +500,27 @@ fn a_follower_told_a_log_end_does_nothing() -> Result<(), String> {
 
 fn a_frame_from_the_leader_wakes_a_quiet_follower() -> Result<(), String> {
     let (mut q, mut fx) = quiet_follower()?;
-    q.led(T0 + 10, &pinged(T0 + 10), &mut fx);
+    q.led(T0 + 10, TERM, &follows(B, AT), &pinged(T0 + 10), &mut fx);
     awake(&q, "a quiet follower sent an append")?;
     hold(fx.woke, "the frame did not say woke")?;
     same("a follower's made-up answers", fx.answers, vec![])
+}
+
+/// A frame from a leader of an older term leaves a quiet copy quiet: Raft
+/// answers it with the newer term, which steps that leader down, as the
+/// model's `Rebuff` does; a frame of a newer term wakes it, so its Raft
+/// takes the term and follows.
+fn a_frame_from_an_older_leader_leaves_a_quiet_copy_quiet() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.led(T0 + 10, TERM - 1, &follows(B, AT), &pinged(T0 + 10), &mut fx);
+    asleep(&q, "a quiet follower sent a heartbeat from a leader of an older term")?;
+    same("what it gave", &fx, &Fx::new())?;
+    q.led(T0 + 20, TERM + 1, &follows(B, AT), &pinged(T0 + 20), &mut fx);
+    awake(&q, "a quiet follower sent an append from a leader of a newer term")?;
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.led(T0 + 10, TERM - 1, &leads(AT, &BOTH), &pinged(T0 + 10), &mut fx);
+    asleep(&q, "a quiet leader sent a heartbeat from a leader of an older term")?;
+    same("what the quiet leader gave", &fx, &Fx::new())
 }
 
 // A config change applied while quiet.
@@ -634,6 +674,33 @@ fn a_crashed_quiet_leader_is_replaced() -> Result<(), String> {
         hold(led, &format!("seed {seed}: no new leader after the quiet leader crashed: {}", w.brief()))?;
         w.restart(l);
         settle(&mut w, &format!("seed {seed}: the old leader back"))?;
+    }
+    Ok(())
+}
+
+/// One link cut between a settled group's quiet leader and a follower,
+/// for `40E` ticks: the follower cut off stands again and again, and each
+/// time the other follower, asked, wakes and asks the leader to wake, so
+/// the leader heartbeats it and it refuses (it is in the leader's lease).
+/// So the leader never moves and no old leader is left leading, as with
+/// Raft awake; then the link comes back and the group settles.
+fn a_cut_link_moves_no_leader_and_leaves_none_stale() -> Result<(), String> {
+    for seed in 1..=100 {
+        let mut w = World::new(seed);
+        settle(&mut w, "three voters from the start")?;
+        let l = w.leader().ok_or("no leader")?;
+        let f = three::others(l)[ix64(w.below(2))];
+        w.cut(l, f);
+        for _ in 0..40 * TICKS_E {
+            w.tick();
+            let leaders: Vec<usize> = (0..3).filter(|&i| w.m[i].role == three::Role::Leader).collect();
+            hold(
+                leaders == [l],
+                &format!("seed {seed}: link {l}-{f} cut, the leaders are {leaders:?}: {}", w.brief()),
+            )?;
+        }
+        w.restore(l, f);
+        settle(&mut w, &format!("seed {seed}: the link back"))?;
     }
     Ok(())
 }
