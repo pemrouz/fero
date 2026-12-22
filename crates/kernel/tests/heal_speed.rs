@@ -36,6 +36,13 @@
 //! division; the inputs go through `black_box`, so none is worked out
 //! ahead.
 //!
+//! The faster form tried, and kept: the pick ranks each machine first and
+//! reads its filters (placed, gone, full, reached, retiring, its code)
+//! only when it ranks better than the best so far, which gives the same
+//! pick. Read on this box, the pick at 1,000 machines took 13.1 times its
+//! walk with the filters read first, and 3.4 to 3.8 times with the rank
+//! first; at 100, 12.4 times and 4.3 to 5.2.
+//!
 //! Beside each time, the room the case grew (`Heal::room`, `Fx::room`),
 //! the stand-in for a heap call that tests/heal_room.rs explains; it reads
 //! 0 when built with the `tally` feature, and is not counted without it.

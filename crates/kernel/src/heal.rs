@@ -619,6 +619,15 @@ impl Heal {
     fn pick(&self, f: &Facts<'_>, placed: &[u64], allowed: &[u8]) -> Option<u64> {
         let mut best: Option<(Rank, u64)> = None;
         for (n, m) in f.machines.rows() {
+            // `healing-self.19`: the quieter first, by the load a directory
+            // listed: the fewest copies, then the most room. Off, by peer
+            // id alone.
+            let key = rule!("healing-self.19", rank(m), off = (0, 0, m.peer));
+            // A machine that ranks no better than the best so far cannot
+            // be the pick, so its filters are not read.
+            if best.is_some_and(|(k, _)| key >= k) {
+                continue;
+            }
             if placed.contains(&m.peer) || self.gone_row(n, m) || full(m) {
                 continue;
             }
@@ -631,13 +640,7 @@ impl Heal {
             if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
                 continue;
             }
-            // `healing-self.19`: the quieter first, by the load a directory
-            // listed: the fewest copies, then the most room. Off, by peer
-            // id alone.
-            let key = rule!("healing-self.19", rank(m), off = (0, 0, m.peer));
-            if best.is_none_or(|(k, _)| key < k) {
-                best = Some((key, m.peer));
-            }
+            best = Some((key, m.peer));
         }
         best.map(|(_, q)| q)
     }
