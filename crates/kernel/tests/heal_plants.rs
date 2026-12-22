@@ -30,10 +30,12 @@ use std::panic::catch_unwind;
 /// makes the change `voters`, `one-change` or `promote-now` would catch in
 /// the world (a voter that joins unheld, an add before its placement, a
 /// live voter removed, a removal from three voters, a standby kept, a
-/// stale hint taken). The page's model row is red for every id but
-/// `meta-directory.1`, whose off form panics in the world builder first;
-/// its one row red through the step is a walk that ends at the record's
-/// update.
+/// stale hint taken); for seven of them also the row that holds the
+/// page's safety properties on drawn runs (`heals/props.rs`), red by a
+/// property, not by its reach. The page's model row is red for every id
+/// but `meta-directory.1`, whose off form panics in the world builder
+/// first; its one row red through the step is a walk that ends at the
+/// record's update.
 const PLANTS: &[(&str, &str)] = &[
     ("growth.1", "growth_sends_a_first_placement_of_three"),
     ("growth.1", "two_voters_grow_again_when_a_machine_comes"),
@@ -49,6 +51,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("learners.3", "a_learner_behind_the_commit_waits"),
     ("learners.3", "one_voter_waits_for_both_learners"),
     ("learners.3", "the_step_follows_the_pages_model"),
+    ("learners.3", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("healing-self.1", "a_healthy_group_rests"),
     ("healing-self.1", "the_step_follows_the_pages_model"),
     ("healing-self.2", "the_placed_machine_is_added_as_a_learner"),
@@ -66,6 +69,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.8", "with_no_spare_three_voters_rest"),
     ("healing-self.8", "a_learner_behind_the_commit_waits"),
     ("healing-self.8", "the_step_follows_the_pages_model"),
+    ("healing-self.8", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("healing-self.10", "three_voters_keep_a_voter_the_placement_leaves_out"),
     ("healing-self.10", "the_step_follows_the_pages_model"),
     ("healing-self.11", "four_voters_remove_the_one_the_placement_leaves_out"),
@@ -75,9 +79,11 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.14", "a_learner_that_answered_long_ago_waits"),
     ("healing-self.14", "a_full_learner_does_not_answer_now"),
     ("healing-self.14", "the_step_follows_the_pages_model"),
+    ("healing-self.14", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("healing-self.15", "a_gone_voters_place_goes_to_a_pick"),
     ("healing-self.15", "a_retiring_machines_place_goes_to_a_pick"),
     ("healing-self.15", "the_step_follows_the_pages_model"),
+    ("healing-self.15", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("healing-self.16", "a_pick_passes_over_a_machine_not_reached"),
     ("healing-self.16", "a_placed_machine_not_reached_is_dialled_before_its_add"),
     ("healing-self.16", "the_step_follows_the_pages_model"),
@@ -94,12 +100,15 @@ const PLANTS: &[(&str, &str)] = &[
     ("meta-members.2", "a_retiring_learner_is_not_promoted"),
     ("meta-members.2", "growth_places_picks_before_a_retiring_voter"),
     ("meta-members.2", "the_step_follows_the_pages_model"),
+    ("meta-members.2", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("meta-catalog.3", "a_pick_passes_over_a_machine_with_no_allowed_hash"),
     ("meta-catalog.3", "a_placed_machine_with_no_allowed_hash_gives_its_place"),
     ("meta-catalog.3", "the_step_follows_the_pages_model"),
+    ("meta-catalog.3", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("planner-hints.1", "a_gone_hint_for_a_machine_linked_is_passed_over"),
     ("planner-hints.1", "a_gone_hint_stays_stale_after_its_link_came"),
     ("planner-hints.1", "the_step_follows_the_pages_model"),
+    ("planner-hints.1", "the_pages_safety_properties_hold_on_drawn_runs"),
     ("planner-hints.2", "a_gone_hint_heals_at_once"),
     ("planner-hints.2", "the_step_follows_the_pages_model"),
     ("planner-hints.5", "a_place_hint_is_written"),

@@ -107,6 +107,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_record_is_written_while_a_change_is_in_flight", the_record_is_written_while_a_change_is_in_flight),
     // The page's model, and the rest.
     ("the_step_follows_the_pages_model", the_step_follows_the_pages_model),
+    ("the_pages_safety_properties_hold_on_drawn_runs", the_pages_safety_properties_hold_on_drawn_runs),
     ("a_step_at_rest_stays_at_rest_as_time_passes", a_step_at_rest_stays_at_rest_as_time_passes),
 ];
 
@@ -882,6 +883,12 @@ fn the_step_follows_the_pages_model() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The page's safety properties hold on drawn worlds and on drawn runs of
+/// inputs after each, read apart from the model (`heals/props.rs`).
+fn the_pages_safety_properties_hold_on_drawn_runs() -> Result<(), String> {
+    props::hold(&[11, 12, 13], 1_000, 40, 10)
 }
 
 /// A step at rest gives nothing later too, with no new fact: time alone

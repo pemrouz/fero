@@ -15,10 +15,14 @@
 //!
 //! Beside the rows, a plain model of HEAL 2.5's order ([`model`]), written
 //! from the page's words with nothing of the kernel's: it reads the world's
-//! words, never the tables.
+//! words, never the tables. A model written beside the code can share its
+//! mistakes and sees one step alone, so apart from it [`props`] holds the
+//! page's safety properties on drawn runs of inputs: what a change may
+//! never be, not which change.
 
 #![allow(dead_code)]
 
+pub mod props;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
