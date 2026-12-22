@@ -221,6 +221,31 @@ test('F5: held, the retry waits for the fold to pass the conflict\'s current, th
   void h
 })
 
+test('F5: held, the read after the wait is made once the whole frame is folded, never inside the fold: fn gets the row of the frame\'s last DELTA (spec/SURFACE.md 5.10 pick 3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  s.auto.deltas = false
+  const seen: unknown[] = []
+  const h = f.set([K], (now: { n: number }) => {
+    seen.push(now)
+    return { n: now.n + 1 }
+  })
+  await settle()
+  const b = s.put({ [K]: { n: 5 } })
+  const b2 = s.put({ [K]: { n: 7 } })
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
+  // One frame with two DELTAs: the first passes current, the second changes the row again.
+  const whole = s.subs.filter((x) => x.sub.selector === WHOLE && x.sub.group === 0).at(-1)!
+  s.deltaOf(whole, [b, b2])
+  s.flush()
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }, { n: 7 }], 'the row after the frame, not the row inside it')
+  assert.deepEqual(itemOf(writes(s)[1]!).write.guard, { kind: 'version', version: at(b2) })
+  void h
+})
+
 test('F5: a destroy() while set(fn) waits for the fold ends it destroyed, with nothing more sent, and the process waits no more (write-surface.9)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })

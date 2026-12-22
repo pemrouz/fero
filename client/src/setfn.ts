@@ -83,11 +83,14 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     if (handle.settled) return
     host.read().then(take, (e: unknown) => { end(false, e) })
   }
+  // A read the fold lets go is made in a later microtask, once the frame is folded, so no read
+  // is made inside the fold.
+  const readLater = (): void => { void Promise.resolve().then(readNow) }
   const read = (current: Parts | null): void => {
     // Where a selection here holds the row, wait until its fold has passed the conflict's current,
     // so the store answers and no trip is made. Off, read at once: the store is behind the
     // position seen, so the read is a trip, still at or past current (`positions.2`).
-    if (current !== null && rule('write-surface.9', () => host.wait(current, readNow, (e) => { end(false, e) }), false)) return
+    if (current !== null && rule('write-surface.9', () => host.wait(current, readLater, (e) => { end(false, e) }), false)) return
     readNow()
   }
   const take = (got: unknown): void => {
