@@ -703,6 +703,52 @@ fn e2_a_warm_room_keeps_its_block() {
     }
 }
 
+/// E5 (spec/SURFACE.md 5.11, "Fixed at `equals`' review"): the room keeps
+/// a member for each key of an object out of step, and none for an
+/// array's items, which are in order and are walked in `b` in step. So
+/// `{a:1, b:[null, ...]}` against the same value with its two keys the
+/// other way round leaves the room small at 1 MiB and at 4 MiB of nulls,
+/// where a member an item took 48 bytes for each null. And arrays below a
+/// key out of step, of objects out of order among them, at any depth, give
+/// the reference's answer: the same value, an item changed, two items
+/// swapped, an object's value changed inside an item.
+#[test]
+fn e5_the_room_keeps_no_member_for_an_arrays_items() {
+    for n in [1u32 << 20, 1 << 22] {
+        let items = Value::Array((0..n).map(|_| Value::Null).collect());
+        let ab = obj(&[("a", Value::Int(1)), ("b", items.clone())]);
+        let ba = obj(&[("b", items), ("a", Value::Int(1))]);
+        let mut room = Keys::new();
+        assert!(equals_in(&enc(&ab), &enc(&ba), &mut room));
+        assert!(room.room() <= 1 << 10, "{n} nulls: the room holds {} bytes", room.room());
+    }
+    let item = |k: i32| {
+        obj(&[("x", Value::Int(k)), ("y", Value::Array(vec![obj(&[("p", Value::Int(k)), ("q", Value::Null)])]))])
+    };
+    let list = |items: Vec<Value>| Value::Array(items);
+    let row = |items: Vec<Value>| obj(&[("a", Value::Int(1)), ("b", list(items)), ("c", text("c"))]);
+    let base = row(vec![item(1), list(vec![item(2), Value::Int(3)]), item(4), Value::Null]);
+    let mut rng = Rng(0x510e_527f_ade6_82d1);
+    let mut room = Keys::new();
+    let changes: Vec<Value> = vec![
+        base.clone(),
+        row(vec![item(1), list(vec![item(2), Value::Int(3)]), item(5), Value::Null]),
+        row(vec![list(vec![item(2), Value::Int(3)]), item(1), item(4), Value::Null]),
+        row(vec![item(1), list(vec![Value::Int(3), item(2)]), item(4), Value::Null]),
+        row(vec![item(1), list(vec![item(2), Value::Int(3)]), item(4), Value::Undefined]),
+        row(vec![item(1), list(vec![item(9), Value::Int(3)]), item(4), Value::Null]),
+    ];
+    for other in &changes {
+        for _ in 0..8 {
+            let w = shuffled(other, &mut rng);
+            let want = sorted(&base) == sorted(other);
+            let (a, b) = (enc(&base), enc(&w));
+            assert_eq!(equals_in(&a, &b, &mut room), want, "{w:?}");
+            assert_eq!(equals_in(&b, &a, &mut room), want, "{w:?}");
+        }
+    }
+}
+
 // E3, the count of the bytes `equals_in` reads, is the crate's own unit
 // test, in `src/value.rs`: only that build keeps the count of every byte a
 // reader steps over.

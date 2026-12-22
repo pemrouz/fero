@@ -269,17 +269,24 @@ fn whole_i32(minus: bool, exp: u64, fraction: u64) -> bool {
 /// design, 5.5, CP1). A new room makes none until an object past 16 keys
 /// needs it.
 ///
-/// [`equals_in`] keeps its members here too, in a block of their own, once
-/// two objects' keys are out of step; a room kept between compares keeps
-/// that block as well, and a compare once warm makes no heap call.
+/// [`equals_in`] keeps its members here too, in blocks of their own, once
+/// two objects' keys are out of step: a member for each key, none for an
+/// array's items. A room kept between compares keeps those blocks as
+/// well, so a compare once warm makes no heap call; its caller may give
+/// them back past a size ([`Keys::give_back_past`]).
 #[derive(Debug, Default)]
 pub struct Keys {
     /// For each key kept: its first 16 bytes as a number, then where it
     /// starts and ends in its object's fields.
     kept: Vec<(u128, u64, u64)>,
-    /// The members of `b` that [`equals_in`] keeps. Each compare writes
-    /// over what the last one left, so the block only grows.
+    /// The members of `b` that [`equals_in`] keeps, and their blocks'
+    /// heads. Each compare writes over what the last one left, so the block
+    /// only grows, until its caller gives it back
+    /// ([`Keys::give_back_past`]).
     members: Vec<Member>,
+    /// The order by key of the members of each block past 16 keys: each
+    /// key's first 16 bytes as a number, and its member's place.
+    order: Vec<(u128, u32)>,
 }
 
 impl Keys {
@@ -287,7 +294,7 @@ impl Keys {
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
-        Keys { kept: Vec::new(), members: Vec::new() }
+        Keys { kept: Vec::new(), members: Vec::new(), order: Vec::new() }
     }
 
     /// How many keys the room holds without a heap call. A read never makes
@@ -298,13 +305,37 @@ impl Keys {
         u64::try_from(self.kept.capacity()).unwrap_or(u64::MAX)
     }
 
-    /// The room's blocks in bytes: the keys a read keeps and the members a
-    /// compare keeps. Neither a read nor a compare makes it smaller.
+    /// The room's blocks in bytes: the keys a read keeps, and the members
+    /// and the order a compare keeps. Neither a read nor a compare makes it
+    /// smaller; only [`Keys::give_back_past`] does.
     #[must_use]
     pub fn room(&self) -> u64 {
         let kept = self.kept.capacity() * size_of::<(u128, u64, u64)>();
+        u64::try_from(kept).unwrap_or(u64::MAX).saturating_add(self.compared())
+    }
+
+    /// The bytes of the blocks a compare keeps: the members and the order.
+    fn compared(&self) -> u64 {
         let members = self.members.capacity() * size_of::<Member>();
-        u64::try_from(kept).unwrap_or(u64::MAX).saturating_add(u64::try_from(members).unwrap_or(u64::MAX))
+        let order = self.order.capacity() * size_of::<(u128, u32)>();
+        u64::try_from(members).unwrap_or(u64::MAX).saturating_add(u64::try_from(order).unwrap_or(u64::MAX))
+    }
+
+    /// Gives back the blocks a compare keeps, the members and the order,
+    /// when together they hold more than `most` bytes, and says whether it
+    /// did. No read and no compare calls it: a caller that keeps the room
+    /// calls it after a compare, so one compare of a large value does not
+    /// hold its block for good, while a compare under `most` keeps its
+    /// block warm. The keys a strict read keeps stay as they are.
+    pub fn give_back_past(&mut self, most: u64) -> bool {
+        if self.compared() <= most {
+            return false;
+        }
+        self.members.clear();
+        self.members.shrink_to(0);
+        self.order.clear();
+        self.order.shrink_to(0);
+        true
     }
 
     /// Where the next object's keys will start.
@@ -765,24 +796,31 @@ pub fn equals(a: &[u8], b: &[u8]) -> bool {
 /// between calls keeps its block, so a compare once warm makes no heap
 /// call).
 ///
-/// **How** (spec/SURFACE.md 5.11, item 5 of the speed work's frame). It
-/// walks two objects in step, the faster form SHAPES 4 names, so values
-/// whose keys keep their order pay nothing more. At the first key out of
-/// step in an object, `b`'s fields left, with every value below them, are
-/// read once into the room: each object's and each array's members, where
-/// each key and value sits, and where the members of a value that holds
-/// any sit; an object past 16 keys has its members sorted by key. Then
-/// `a`'s fields left are walked once, each key looked up there (one by one
-/// in up to 16 members, from the place it would hold in step; by halves
-/// past that), and each value compared against the member found: a scalar
-/// by its bytes, which one legal form makes enough (SHAPES 4), and an
-/// object's or an array's members against the members kept for it. So
-/// each value of either side is read at most once, a value found is never
-/// walked again, and a deep row costs what a strict read of it does, a few
-/// times over, never a walk a level. E3, the unit test at this file's end,
-/// pins that by the bytes every reader steps over, which the compare does
-/// not count itself: at most twice what the two values hold;
-/// `tests/equals_time.rs` reads the bar of 5 (V5-70).
+/// **How** (spec/SURFACE.md 5.11, item 5 of the speed work's frame, and
+/// "Fixed at `equals`' review"). It walks two objects in step, the faster
+/// form SHAPES 4 names, so values whose keys keep their order pay nothing
+/// more. At the first key out of step in an object, `b`'s fields left,
+/// with every value below them, are read once into the room: a block for
+/// each object, its head and a member for each field, which says where
+/// the key and the value sit and, for a value that holds objects, where
+/// their blocks are; an array keeps no member, since its items are in
+/// order, so it costs the room nothing however long it is. An object past
+/// 16 keys has its members put in order by key. Then `a`'s fields left
+/// are walked once, each key looked up there (one by one in up to 16
+/// members, from the place it would hold in step; by halves past that),
+/// and each value compared against the member found: a scalar by its
+/// bytes, which one legal form makes enough (SHAPES 4); an object by its
+/// block; an array item by item in step with `b`'s, an object among them
+/// by the next block below the array. So `a` is read once, `b` once to
+/// keep it and its arrays' items once more to compare them, a value found
+/// is never walked again, and a deep row costs what a strict read of it
+/// does, a few times over, never a walk a level. E3, the unit test at
+/// this file's end, pins that by the bytes every reader steps over, which
+/// the compare does not count itself: at most twice what the two values
+/// hold. `tests/equals_time.rs` reads the bar of 5 (V5-70). A member or a
+/// head is 16 bytes, each place a `u32`: so `b` past `u32::MAX` bytes,
+/// past any value fero holds (a row is at most 64 MiB), equals only the
+/// same bytes.
 ///
 /// A member found is taken, and a key that finds a member taken equals
 /// nothing: so bytes that name a key twice equal nothing a strict read
@@ -797,73 +835,88 @@ pub fn equals_in(a: &[u8], b: &[u8], keys: &mut Keys) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let mut cx = Compare { b, keys, top: 0 };
+    // Places in `b` are kept as `u32`s: past that, bytes not the same are
+    // not equal (a row fero holds is at most 64 MiB).
+    if u32::try_from(b.len()).is_err() {
+        return false;
+    }
+    let mut cx = Compare { b, keys, top: 0, order: 0 };
     let (mut ra, mut rb) = (Reader::new(a), Reader::new(b));
     cx.same(&mut ra, &mut rb, 0) && ra.is_done() && rb.is_done()
 }
 
-/// One member of an object or an array in `b`, kept by [`equals_in`] once
-/// it is out of step: where its key starts (an array's item has none, so
-/// its key starts and ends where its value starts), where its value starts,
-/// and where it ends or, for an object or an array, where its own members
-/// start in the room.
+/// One slot of the room [`equals_in`] keeps once two objects are out of
+/// step: a member of an object in `b`, or a block's head. Each place in
+/// `b` is a `u32`, so a slot is 16 bytes ([`equals_in`] takes `b` of at
+/// most `u32::MAX` bytes into the room).
+///
+/// An object's block is its head, then a member a field, in `b`'s order.
+/// A member says where its key starts (it ends where the value starts),
+/// where its value starts, at its tag, and: a scalar's end in `b`; an
+/// object's head in the room; for an array, where the blocks of the
+/// objects inside it start in the room, one after another in `b`'s order,
+/// since an array's items are walked in step and keep no member. A head
+/// says where its object ends in `b` (`key`), where the blocks below it end
+/// in the room (`at`), and, past 16 keys, where its keys' order starts in
+/// [`Keys`]' order (`to`).
 #[derive(Clone, Copy, Debug)]
 struct Member {
-    /// Its key's first 16 bytes as a number ([`first16`]), in an object of
-    /// more than 16 keys, which is sorted by it; else 0.
-    head: u128,
-    /// Where its key starts in `b`. The key ends where the value starts.
-    key: u64,
-    /// Where its value starts in `b`, at its tag.
-    at: u64,
-    /// A scalar's end in `b`; an object's or an array's first member in the
-    /// room.
-    to: u64,
+    key: u32,
+    at: u32,
+    to: u32,
     /// Whether a key of `a` found it already.
     taken: bool,
 }
 
-/// A member not filled in yet.
-const BLANK: Member = Member { head: 0, key: 0, at: 0, to: 0, taken: false };
+/// A slot not filled in yet.
+const BLANK: Member = Member { key: 0, at: 0, to: 0, taken: false };
 
-/// One compare: `b`'s bytes, which the members' places are in, the room,
-/// and how many of its members this compare holds. A member past that is
-/// one an earlier compare left, written over before it is read.
+/// One compare: `b`'s bytes, which the slots' places are in, the room, and
+/// how many slots and how much of the order this compare holds. A slot past
+/// that is one an earlier compare left, written over before it is read.
 struct Compare<'b, 'k> {
     b: &'b [u8],
     keys: &'k mut Keys,
-    top: u64,
+    top: u32,
+    order: u32,
 }
 
-impl Compare<'_, '_> {
-    /// Where `r`, a reader of `b`, stands in `b`.
-    fn at(&self, r: &Reader<'_>) -> u64 {
-        len64(self.b) - r.left()
+impl<'b> Compare<'b, '_> {
+    /// Where `r`, a reader of `b`, stands in `b`. `b` fits a `u32`.
+    fn at(&self, r: &Reader<'_>) -> u32 {
+        u32::try_from(len64(self.b) - r.left()).unwrap_or(u32::MAX)
     }
 
     /// The bytes of `b` from `from` to `to`; none if that is not in `b`.
-    fn bytes(&self, from: u64, to: u64) -> &[u8] {
-        self.b.get(ix64(from)..ix64(to)).unwrap_or(&[])
+    fn bytes(&self, from: u32, to: u32) -> &[u8] {
+        self.b.get(ix(from)..ix(to)).unwrap_or(&[])
     }
 
-    /// A block of `count` members at the top of the room, which grows to
-    /// hold it: where it starts and ends. Its members are written as they
-    /// are kept, each whole. `None` past one member a byte of `b`: a value
-    /// is at least a byte, so bytes read strictly never ask that many, and
-    /// bytes that claim more than they hold never grow the room past it.
-    fn block(&mut self, count: u64) -> Option<(u64, u64)> {
+    /// A reader of `b` from `from`.
+    fn reader(&self, from: u32) -> Reader<'b> {
+        Reader::new(self.b.get(ix(from)..).unwrap_or(&[]))
+    }
+
+    /// A block of `count` slots at the top of the room, which grows to hold
+    /// it: where it starts and ends. Its slots are written as they are
+    /// kept, each whole. `None` past one slot a byte of `b`: a field and an
+    /// object are each two bytes at least, so bytes read strictly never ask
+    /// that many, and bytes that claim more than they hold never grow the
+    /// room past it.
+    fn block(&mut self, count: u64) -> Option<(u32, u32)> {
         let first = self.top;
-        let end = first.checked_add(count).filter(|&end| end <= len64(self.b))?;
+        let end = u64::from(first).checked_add(count).filter(|&end| end <= len64(self.b))?;
+        let end = u32::try_from(end).ok()?;
         self.top = end;
-        if len64(&self.keys.members) < end {
-            self.keys.members.resize(ix64(end), BLANK);
+        if len64(&self.keys.members) < u64::from(end) {
+            self.keys.members.resize(ix(end), BLANK);
         }
         Some((first, end))
     }
 
-    /// Member `i` in the room, or a member that matches nothing.
-    fn member(&self, i: u64) -> Member {
-        self.keys.members.get(ix64(i)).copied().unwrap_or(BLANK)
+    /// Slot `i` in the room, or a slot that matches nothing.
+    fn member(&self, i: u32) -> Member {
+        self.keys.members.get(ix(i)).copied().unwrap_or(BLANK)
     }
 
     /// Whether the values at the front of `a` and `b` are equal, each
@@ -916,48 +969,72 @@ impl Compare<'_, '_> {
         }
         // Out of step: b's fields left, and all below them, read once into
         // the room; then a's looked up there. The room is given back after.
-        let mark = self.top;
-        let same = self.keep_fields(b, left, around) && self.found_fields(a, mark, left, around);
-        self.top = mark;
+        let (mark, order) = (self.top, self.order);
+        let same = match self.keep_fields(b, left, around) {
+            Some(head) => self.found_fields(a, head, left, around),
+            None => false,
+        };
+        (self.top, self.order) = (mark, order);
         same
     }
 
     /// Keeps the `count` fields at the front of `b`, an object's inside
-    /// `around` objects and arrays, as a block of members at the room's end,
-    /// with every value below them after it; sorted by key past 16. False
-    /// if they do not parse.
-    fn keep_fields(&mut self, b: &mut Reader<'_>, count: u64, around: u32) -> bool {
+    /// `around` objects and arrays, as a block at the room's top, its head
+    /// first, with every block below them after it; past 16 keys, their
+    /// order by key. The head's place, or `None` if they do not parse.
+    fn keep_fields(&mut self, b: &mut Reader<'_>, count: u64, around: u32) -> Option<u32> {
         // A field is at least two bytes, its key's length and its value's
         // tag: so a count past that is refused before the room grows.
         if count > b.left() / 2 {
-            return false;
+            return None;
         }
-        let Some((first, end)) = self.block(count) else { return false };
-        for i in first..end {
-            let Ok(key) = b.bytes() else { return false };
+        let (head, end) = self.block(count + 1)?;
+        for i in head + 1..end {
+            let key = b.bytes().ok()?;
             let at = self.at(b);
-            let Some(to) = self.keep_value(b, around + 1) else { return false };
-            if let Some(m) = self.keys.members.get_mut(ix64(i)) {
-                *m = Member { head: 0, key: at - len64(key), at, to, taken: false };
+            let to = self.keep_value(b, around + 1)?;
+            let key = at - u32::try_from(key.len()).ok()?;
+            if let Some(m) = self.keys.members.get_mut(ix(i)) {
+                *m = Member { key, at, to, taken: false };
             }
         }
-        if count > u64::from(FEW_KEYS) {
-            let bytes = self.b;
-            let key = |m: &Member| bytes.get(ix64(m.key)..ix64(m.at)).unwrap_or(&[]);
-            let block = self.keys.members.get_mut(ix64(first)..ix64(end)).unwrap_or(&mut []);
-            for m in &mut *block {
-                m.head = first16(key(m));
-            }
-            block.sort_unstable_by(|x, y| x.head.cmp(&y.head).then_with(|| key(x).cmp(key(y))));
+        let order = if count > u64::from(FEW_KEYS) { self.put_in_order(head + 1, end)? } else { 0 };
+        let (ends, below) = (self.at(b), self.top);
+        if let Some(m) = self.keys.members.get_mut(ix(head)) {
+            *m = Member { key: ends, at: below, to: order, taken: false };
         }
-        true
+        Some(head)
+    }
+
+    /// The members from `first` to `end`, past 16, put in order by key in
+    /// [`Keys`]' order, at its top: by the key's first 16 bytes as a
+    /// number, then by the whole key, as the strict read sorts its keys.
+    /// Where that order starts.
+    fn put_in_order(&mut self, first: u32, end: u32) -> Option<u32> {
+        let start = self.order;
+        let stop = start.checked_add(end - first)?;
+        self.order = stop;
+        let bytes = self.b;
+        let key = |m: &Member| bytes.get(ix(m.key)..ix(m.at)).unwrap_or(&[]);
+        let (members, order) = (&self.keys.members, &mut self.keys.order);
+        if len64(order) < u64::from(stop) {
+            order.resize(ix(stop), (0, 0));
+        }
+        let block = order.get_mut(ix(start)..ix(stop)).unwrap_or(&mut []);
+        for (slot, i) in block.iter_mut().zip(first..end) {
+            let m = members.get(ix(i)).copied().unwrap_or(BLANK);
+            *slot = (first16(key(&m)), i);
+        }
+        let key_of = |i: u32| members.get(ix(i)).map_or(&[][..], key);
+        block.sort_unstable_by(|x, y| x.0.cmp(&y.0).then_with(|| key_of(x.1).cmp(key_of(y.1))));
+        Some(start)
     }
 
     /// Keeps the value at the front of `b`, inside `around` objects and
-    /// arrays, and every value below it: a scalar's end, or where an
-    /// object's or an array's members start in the room. `None` if it does
-    /// not parse.
-    fn keep_value(&mut self, b: &mut Reader<'_>, around: u32) -> Option<u64> {
+    /// arrays, and every block below it: a scalar's end, an object's head,
+    /// or for an array where the blocks of the objects inside it start.
+    /// `None` if it does not parse.
+    fn keep_value(&mut self, b: &mut Reader<'_>, around: u32) -> Option<u32> {
         let tag = b.u8().ok()?;
         match tag {
             NULL | UNDEFINED | FALSE | TRUE => {}
@@ -972,8 +1049,7 @@ impl Compare<'_, '_> {
             }
             OBJECT if around < DEPTH_MAX => {
                 let count = b.varint().ok()?;
-                let first = self.top;
-                return self.keep_fields(b, count, around).then_some(first);
+                return self.keep_fields(b, count, around);
             }
             ARRAY if around < DEPTH_MAX => {
                 let count = b.varint().ok()?;
@@ -981,13 +1057,9 @@ impl Compare<'_, '_> {
                 if count > b.left() {
                     return None;
                 }
-                let (first, end) = self.block(count)?;
-                for i in first..end {
-                    let at = self.at(b);
-                    let to = self.keep_value(b, around + 1)?;
-                    if let Some(m) = self.keys.members.get_mut(ix64(i)) {
-                        *m = Member { head: 0, key: at, at, to, taken: false };
-                    }
+                let first = self.top;
+                for _ in 0..count {
+                    self.keep_value(b, around + 1)?;
                 }
                 return Some(first);
             }
@@ -997,18 +1069,19 @@ impl Compare<'_, '_> {
     }
 
     /// Whether the `count` fields at the front of `a`, an object's inside
-    /// `around` objects and arrays, are the block of members kept from
-    /// `first`: each key found there, not found before, and its value the
-    /// member's.
-    fn found_fields(&mut self, a: &mut Reader<'_>, first: u64, count: u64, around: u32) -> bool {
+    /// `around` objects and arrays, are the block of members kept after
+    /// the head `head`: each key found there, not found before, and its
+    /// value the member's.
+    fn found_fields(&mut self, a: &mut Reader<'_>, head: u32, count: u64, around: u32) -> bool {
+        let Ok(count) = u32::try_from(count) else { return false };
         for i in 0..count {
             let Ok(key) = a.bytes() else { return false };
-            let Some(found) = self.find(key, first, count, i) else { return false };
+            let Some(found) = self.find(key, head, count, i) else { return false };
             let m = self.member(found);
             if m.taken {
                 return false;
             }
-            if let Some(m) = self.keys.members.get_mut(ix64(found)) {
+            if let Some(m) = self.keys.members.get_mut(ix(found)) {
                 m.taken = true;
             }
             if !self.same_as(a, m, around + 1) {
@@ -1018,55 +1091,93 @@ impl Compare<'_, '_> {
         true
     }
 
-    /// Where `key` is in the block of `count` members from `first`: looked
-    /// at one by one up to 16, from `i`, where it sits when in step; by
-    /// halves past that, the block being sorted.
-    fn find(&self, key: &[u8], first: u64, count: u64, i: u64) -> Option<u64> {
-        if count <= u64::from(FEW_KEYS) {
+    /// Where `key` is among the `count` members after the head `head`:
+    /// looked at one by one up to 16, from `i`, where it sits when in step;
+    /// by halves past that, in the block's order.
+    fn find(&self, key: &[u8], head: u32, count: u32, i: u32) -> Option<u32> {
+        let first = head + 1;
+        if count <= FEW_KEYS {
             return (i..count).chain(0..i).map(|j| first + j).find(|&j| {
                 let m = self.member(j);
                 self.bytes(m.key, m.at) == key
             });
         }
-        let block = self.keys.members.get(ix64(first)..ix64(first + count)).unwrap_or(&[]);
-        let head = first16(key);
-        let below = |m: &Member| m.head < head || (m.head == head && self.bytes(m.key, m.at) < key);
-        let at = u64::try_from(block.partition_point(below)).unwrap_or(u64::MAX);
-        let m = block.get(ix64(at))?;
-        (m.head == head && self.bytes(m.key, m.at) == key).then_some(first + at)
+        let start = self.member(head).to;
+        let order = self.keys.order.get(ix(start)..ix(start + count)).unwrap_or(&[]);
+        let wanted = first16(key);
+        let key_of = |i: u32| {
+            let m = self.member(i);
+            self.bytes(m.key, m.at)
+        };
+        let below = |&(h, i): &(u128, u32)| h < wanted || (h == wanted && key_of(i) < key);
+        let (h, found) = *order.get(order.partition_point(below))?;
+        (h == wanted && key_of(found) == key).then_some(found)
     }
 
     /// Whether the value at the front of `a`, inside `around` objects and
     /// arrays, is the member `m`. When it is, `a` ends after it.
     fn same_as(&mut self, a: &mut Reader<'_>, m: Member, around: u32) -> bool {
         let Ok(tag) = a.u8() else { return false };
-        if self.b.get(ix64(m.at)) != Some(&tag) {
+        if self.b.get(ix(m.at)) != Some(&tag) {
             return false;
         }
         match tag {
             OBJECT | ARRAY => {
-                let (Ok(n), Ok(count)) = (a.varint(), Reader::new(self.bytes(m.at + 1, len64(self.b))).varint()) else {
-                    return false;
-                };
+                let mut b = self.reader(m.at + 1);
+                let (Ok(n), Ok(count)) = (a.varint(), b.varint()) else { return false };
                 if n != count || around >= DEPTH_MAX {
                     return false;
                 }
                 if tag == OBJECT {
                     return self.found_fields(a, m.to, n, around);
                 }
-                (0..n).all(|i| {
-                    let item = self.member(m.to + i);
-                    self.same_as(a, item, around + 1)
-                })
+                // An array's items in step, from the first block below it.
+                let mut next = m.to;
+                (0..n).all(|_| self.same_in(a, &mut b, &mut next, around + 1))
             }
             // A scalar: its bytes, the tag's among them, which one legal form
             // makes enough. So a's are taken as many as b's, and if they are
             // the same, a's value ends where they do.
             _ => {
                 let Some(body) = m.to.checked_sub(m.at + 1) else { return false };
-                let Ok(rest) = a.take(body) else { return false };
+                let Ok(rest) = a.take(u64::from(body)) else { return false };
                 self.bytes(m.at + 1, m.to) == rest
             }
+        }
+    }
+
+    /// Whether the value at the front of `a` is the one at the front of
+    /// `b`, an item of an array kept in the room, each inside `around`
+    /// objects and arrays: walked in step, an object found by its block,
+    /// the next of those below the array, `next`. When they are, both
+    /// readers end after them, and `next` is the block after the item's.
+    fn same_in(&mut self, a: &mut Reader<'_>, b: &mut Reader<'b>, next: &mut u32, around: u32) -> bool {
+        let (Ok(tag), Ok(other)) = (a.u8(), b.u8()) else { return false };
+        if tag != other {
+            return false;
+        }
+        match tag {
+            NULL | UNDEFINED | FALSE | TRUE => true,
+            INT => matches!((a.varint(), b.varint()), (Ok(x), Ok(y)) if x == y),
+            FLOAT => matches!((a.u64(), b.u64()), (Ok(x), Ok(y)) if x == y),
+            TEXT | BYTES => matches!((a.bytes(), b.bytes()), (Ok(x), Ok(y)) if x == y),
+            ARRAY => {
+                let (Ok(n), Ok(m)) = (a.varint(), b.varint()) else { return false };
+                n == m && around < DEPTH_MAX && (0..n).all(|_| self.same_in(a, b, next, around + 1))
+            }
+            OBJECT => {
+                let (Ok(n), Ok(m)) = (a.varint(), b.varint()) else { return false };
+                let head = *next;
+                let h = self.member(head);
+                if n != m || around >= DEPTH_MAX || !self.found_fields(a, head, n, around) {
+                    return false;
+                }
+                // b's object is in the room: step to its end, and to the
+                // block after the ones below it.
+                (*b, *next) = (self.reader(h.key), h.at);
+                true
+            }
+            _ => false,
         }
     }
 }

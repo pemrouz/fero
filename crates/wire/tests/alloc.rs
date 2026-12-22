@@ -18,8 +18,9 @@
 //!   room's push and its sort included;
 //! - given a buffer with room, the writers keep its block: its place in
 //!   memory and its capacity stay the same. Given a warm room, the reads
-//!   keep its capacity; the room never gives its block back, so a heap call
-//!   by it would show as a larger capacity.
+//!   keep its capacity; no read gives the room's block back (only its
+//!   caller does, by `Keys::give_back_past`, after a compare), so a heap
+//!   call by a read would show as a larger capacity.
 //!
 //! **No read makes a room for keys.** A room made inside a read takes a
 //! block once a wide object fills it, and no caller could keep it warm; the
