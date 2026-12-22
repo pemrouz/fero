@@ -39,6 +39,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("judging-state.1", "the_cut_holds_the_ended_sessions"),
     ("judging-state.1", "the_cut_holds_the_writer_time"),
     ("judging-state.1", "the_cut_holds_a_sessions_groups_lapses_and_lease_times"),
+    ("judging-state.1", "a_calls_kept_answer_crosses_a_load"),
     ("judging-state.1", "a_loaded_copy_answers_a_repeat_as_the_first_copy_did"),
     ("judging-state.1", "a_loaded_copy_refuses_an_attempt_of_an_ended_session"),
     ("tier.8", "the_history_window_holds_the_log_back"),

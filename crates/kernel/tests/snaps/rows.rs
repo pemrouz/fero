@@ -4,7 +4,7 @@
 
 use kernel::index::Key;
 use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};
-use kernel::{Chunks, Input, Share, TableItem};
+use kernel::{Chunks, Input, Share, TableItem, BAD_SHAPE};
 use wire::answer::LAPSED;
 use wire::snapshot::{read, Answer as Kept, HAS_CURRENT, HAS_VERSION};
 use wire::value::Value;
@@ -49,6 +49,8 @@ pub const ROWS: &[(&str, Case)] = &[
     ("a_loaded_copy_answers_a_repeat_as_the_first_copy_did", a_loaded_copy_answers_a_repeat_as_the_first_copy_did),
     ("a_loaded_copy_refuses_an_attempt_of_an_ended_session", a_loaded_copy_refuses_an_attempt_of_an_ended_session),
     ("a_loaded_copy_reads_its_rows_after_a_take", a_loaded_copy_reads_its_rows_after_a_take),
+    ("a_calls_kept_answer_crosses_a_load", a_calls_kept_answer_crosses_a_load),
+    ("a_loaded_leader_refuses_a_field_write_below_bytes", a_loaded_leader_refuses_a_field_write_below_bytes),
     (
         "a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before",
         a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before,
@@ -653,6 +655,51 @@ fn a_loaded_copy_reads_its_rows_after_a_take() -> Said {
         same(x.read(k), Some((*v, b.clone())), "a row read after the take")?;
     }
     same(x.g.count(), u64::try_from(rows.len()).unwrap_or(0), "the rows counted")
+}
+
+/// A call's kept answer crosses a load whole: a copy of a logged call is
+/// answered by a loaded copy as by the copy that applied the log,
+/// `skipped`, since a call's answer is its run's. Since G2's review: the
+/// cut could drop a kept answer's `skipped` with no row red.
+fn a_calls_kept_answer_crosses_a_load() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let at_once = l.call("c", "x", 14, 1, 0);
+    check(at_once.is_empty(), "a call is answered by its run, not at once")?;
+    l.log_batch(10, None).ok_or("the call is logged")?;
+    let mut x = loaded(&OPTS, &snapshot(&l, PIECE), PIECE)?;
+    let mut f = follower(&OPTS, &l.log, l.last());
+    let mut said = Vec::new();
+    for c in [&mut x, &mut f] {
+        c.gain(2);
+        let index = c.last();
+        c.step(Input::Committed { index });
+        let answers = c.call("c", "x", 14, 1, 1);
+        said.push(answers.iter().map(|a| (a.reply.ask, a.code, a.skipped)).collect::<Vec<_>>());
+    }
+    same(said[1].clone(), vec![(1, 0, true)], "the full copy's answer to a copy of the call")?;
+    same(said[0].clone(), said[1].clone(), "the loaded copy's answer and the full copy's")
+}
+
+/// A loaded copy knows which rows hold bytes, as the copy that applied
+/// their writes does: a field write below a bytes field is refused
+/// `bad-shape` by both when they lead (`shape-rule.3`). Since G2's
+/// review: the load could take every row as holding no bytes with no row
+/// red.
+fn a_loaded_leader_refuses_a_field_write_below_bytes() -> Said {
+    let mut l = Copy::leader(&OPTS);
+    let w = |op, number| W { part: "b".into(), row: "x".into(), op, stream: 13, number, before: number - 1, copy: 0 };
+    let v = Value::Object(vec![("f".into(), Value::Int(7)), ("b".into(), Value::Bytes(vec![1, 2, 3]))]);
+    l.write(&[w(Op::Set(v), 1)], 10, None).ok_or("the set is logged")?;
+    let mut x = loaded(&OPTS, &snapshot(&l, PIECE), PIECE)?;
+    let mut f = follower(&OPTS, &l.log, l.last());
+    let mut said = Vec::new();
+    for c in [&mut x, &mut f] {
+        c.gain(2);
+        let answers = c.judge(&[w(Op::Deep("b", "x", Value::Int(1)), 2)]);
+        said.push(answers.iter().map(|a| (a.reply.ask, a.code)).collect::<Vec<_>>());
+    }
+    same(said[1].clone(), vec![(2, BAD_SHAPE)], "the full copy's answer to a write below bytes")?;
+    same(said[0].clone(), said[1].clone(), "the loaded copy's answer and the full copy's")
 }
 
 /// Found at G2's review: a remove that took a row out leaves its place

@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 
 use kernel::index::Key;
 use kernel::snap::{Cut, Load, Piece, Size};
-use kernel::{Answer, Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
+use kernel::{Answer, Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::file::Header;
@@ -56,6 +56,8 @@ pub enum Op {
     Remove,
     /// A set of one field of the row.
     Field(&'static str, Value),
+    /// A set of a field of a field of the row.
+    Deep(&'static str, &'static str, Value),
 }
 
 /// One write: its row `[part, row]`, what it does, its stream, its number,
@@ -195,6 +197,17 @@ impl Copy {
                             Guard::None,
                         );
                     }
+                    Op::Deep(f, g, v) => {
+                        put_ask_write(
+                            &mut out,
+                            Type::Update,
+                            &rows,
+                            &[Step::Text(f), Step::Text(g)],
+                            None,
+                            Some(&bytes(v)),
+                            Guard::None,
+                        );
+                    }
                 }
                 out
             })
@@ -221,11 +234,36 @@ impl Copy {
         self.fx.answers.clone()
     }
 
+    /// Judges a call of `stream`'s `number` to row `row` of partition
+    /// `part`, its `copy`th copy: the answers that went at once.
+    pub fn call(&mut self, part: &str, row: &str, stream: u64, number: u64, copy: u64) -> Vec<Answer> {
+        let mut rows = Vec::new();
+        put_steps(&mut rows, &[Step::Text(part), Step::Text(row)]);
+        let ask = CallAsk {
+            reply: Reply { link: 3, tag: 4, ask: number, session: stream },
+            stream,
+            number,
+            floor: number.saturating_sub(2),
+            copy,
+            before: number - 1,
+            rows: Reader::new(&rows).steps().expect("a test's row key reads strictly"),
+        };
+        self.step(Input::Call(ask));
+        self.fx.answers.clone()
+    }
+
     /// Judges `ws`, seals at `clock`, appends, commits and applies the
     /// batch, handing it to `cut` first if one is open: its index, none
     /// when the batch holds no record.
     pub fn write(&mut self, ws: &[W], clock: u64, cut: Option<&mut Cut>) -> Option<u64> {
         self.judge(ws);
+        self.log_batch(clock, cut)
+    }
+
+    /// Seals what the copy judged at `clock`, appends, commits and applies
+    /// the batch, handing it to `cut` first if one is open: its index,
+    /// none when the batch holds no record.
+    pub fn log_batch(&mut self, clock: u64, cut: Option<&mut Cut>) -> Option<u64> {
         self.step(Input::Seal { clock });
         let data = core::mem::take(&mut self.fx.batch);
         if data.is_empty() {
@@ -382,7 +420,7 @@ impl Script {
                     Op::Set(v) => {
                         self.there.insert(at, matches!(v, Value::Object(_)));
                     }
-                    Op::Field(..) => {}
+                    Op::Field(..) | Op::Deep(..) => {}
                 }
                 let (stream, number) = (WRITERS[w], self.numbers[w]);
                 let before = self.last.insert((stream, slot(&key(&part, &row))), number).unwrap_or(0);
