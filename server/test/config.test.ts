@@ -119,13 +119,17 @@ test('T1: each rung of fero.server\'s keys is beaten by the one above it, and no
 })
 
 test('T1: the open\'s server and a client\'s hosts, each rung beaten by the one above it (config-cascade.1)', () => {
-  // The call's own value is the open's to read: the cascade gives none over it.
-  const server: unknown[] = [true, undefined, true, false, true, undefined]
-  const vals = { flag: true, call: false, env: true, project: false, home: true }
-  for (let top = 0; top <= ORDER.length; top++) {
-    const { s, call } = rungs('server', vals, top, {})
-    assert.equal(notError(openConfig('orders', call, false, s)).server, server[top], `server from ${ORDER[top] ?? 'nothing'}`)
+  // The call's own value is the open's to read: the cascade gives none over it. A true above a
+  // false of this resource is the sticky pin's refusal (T2), so the order is read as a false
+  // above trues, and a true with nothing below it.
+  for (let top = 0; top < ORDER.length; top++) {
+    const rung = ORDER[top] as Rung
+    const over = rungs('server', Object.fromEntries(ORDER.map((r) => [r, r !== rung])), top, {})
+    assert.equal(notError(openConfig('orders', over.call, false, over.s)).server, rung === 'call' ? undefined : false, `server false from ${rung}, over trues`)
+    const alone = rungs('server', { [rung]: true }, top, {})
+    assert.equal(notError(openConfig('orders', alone.call, false, alone.s)).server, rung === 'call' ? undefined : true, `server true from ${rung}`)
   }
+  assert.equal(notError(openConfig('orders', {}, false, sources())).server, undefined, 'server from nothing')
   const hosts: unknown[] = [['f:1'], undefined, ['e:1', 'e:2'], ['p:1'], ['h:1'], undefined]
   const lists = { flag: ['f:1'], call: ['c:1'], env: ['e:1', 'e:2'], project: ['p:1'], home: ['h:1'] }
   for (let top = 0; top <= ORDER.length; top++) {
@@ -168,10 +172,29 @@ test('T2: orders\' rung beats the global one in every layer; another name\'s run
     assert.deepEqual(t.seeds(), ['g:1'])
   }
   // The layer comes first, then the rung inside it: a global flag beats a variable's rung.
-  const mixed = sources({ argv: ['--fero.server=true'], env: { FERO_ORDERS_SERVER: 'false' } })
-  assert.equal(notError(openConfig('orders', {}, false, mixed)).server, true)
+  const mixed = sources({ argv: ['--fero.server=false'], env: { FERO_ORDERS_SERVER: 'true' } })
+  assert.equal(notError(openConfig('orders', {}, false, mixed)).server, false)
   // A rung beats the global one below it in the same layer, not the call above it.
-  assert.equal(notError(openConfig('orders', { server: true }, false, sources({ env: { FERO_ORDERS_SERVER: 'false' } }))).server, undefined)
+  assert.equal(notError(openConfig('orders', { server: false }, false, sources({ env: { FERO_ORDERS_SERVER: 'true' } }))).server, undefined)
+})
+
+test('T2: the client pin is sticky: server true above a false of this resource, from any layer or rung, is config naming both (config-cascade.2)', () => {
+  const pinned: [Record<string, unknown>, Made, RegExp][] = [
+    [{ server: false }, { argv: ['--fero.server'] }, /server true from --fero\.server, while server false from the call keeps it a client/],
+    [{}, { argv: ['--fero.server'], env: { FERO_ORDERS_SERVER: 'false' } }, /server true from --fero\.server, while server false from FERO_ORDERS_SERVER/],
+    [{}, { env: { FERO_ORDERS_SERVER: 'true', FERO_SERVER: 'false' } }, /server true from FERO_ORDERS_SERVER, while server false from FERO_SERVER/],
+    [{ server: true }, { env: { FERO_SERVER: 'false' } }, /server true from the call, while server false from FERO_SERVER/],
+    [{}, { argv: ['--fero.orders.server=1'], files: { '/w/app/package.json': '{}', [HOME_FILE]: opt({ server: false }) } }, /server true from --fero\.orders\.server, while server false from the home folder's fero\.opt\.ts/],
+  ]
+  for (const [call, m, re] of pinned) {
+    const e = openConfig('orders', call, false, sources(m))
+    isConfig(e, re)
+    assert.match((e as FeroError).hint, /server: false keeps a resource a client from any layer/)
+    assert.equal((e as FeroError).resource, 'orders')
+  }
+  // Another resource's false is not this one's pin, and a false above a true is the pin itself.
+  assert.equal(notError(openConfig('orders', {}, false, sources({ argv: ['--fero.server'], env: { FERO_TOTALS_SERVER: 'false' } }))).server, true)
+  assert.equal(notError(openConfig('orders', { server: true }, false, sources({ argv: ['--fero.server=false'] }))).server, false)
 })
 
 test('T2: a name that can have no rung reads the global rung alone (config-cascade.1)', () => {
@@ -520,6 +543,13 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
   sourcesSeam(sources({ env: { FERO_SERVER: 'yes' } }))
   await withMain(3, async (line) => {
     isConfig(await outcome(fero('totals')), /server "yes" from FERO_SERVER/)
+    assert.deepEqual(line.calls, [])
+  })
+  // The pin from a variable, and a server's key in the call: config naming both, no call made.
+  sourcesSeam(sources({ env: { FERO_SERVER: 'false' } }))
+  await withMain(3, async (line) => {
+    isConfig(await outcome(fero('orders', { dir: '/d' })), /dir in the call makes a server, while server false from FERO_SERVER keeps it a client/)
+    isConfig(await outcome(fero('orders', { listen: false })), /listen in the call makes a server, while server false from FERO_SERVER/)
     assert.deepEqual(line.calls, [])
   })
 })

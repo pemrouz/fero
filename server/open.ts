@@ -25,13 +25,15 @@
 // longer asks more: outside a world it needs a running main thread, as under one. Since slice
 // 4's A1 it also asks `worldOn` for the config reader (config.ts; spec/SURFACE.md 5.7): outside
 // a world an open's `server`, and a client's `hosts`, may come from a flag, a variable or a
-// `fero.opt.ts` file too, each refused `config` in a wrong layer or with a bad value, and a
-// process key in the call unlike one this process runs with is refused `config`
+// `fero.opt.ts` file too, each refused `config` in a wrong layer or with a bad value; a
+// `server: false` from any of them keeps the resource a client, a server's key in the call
+// beside it refused `config` (V4-10's pin, since A1's review); and a process key in the call
+// unlike one this process runs with is refused `config`
 // (`config-cascade.3`); under a world the call is read alone, so a seed never reads the
 // machine's variables or files.
 import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
-import { openConfig, unlike } from './config.ts'
+import { PIN_HINT, openConfig, unlike } from './config.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/client.ts'
@@ -124,6 +126,12 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
   const c = openConfig(name, call, worldOn())
   if (c instanceof FeroError) return Promise.reject(c)
   const o = c.server === undefined ? call : { ...call, server: c.server }
+  // The client pin (V4-10): `server: false` from a flag, a variable or a file, and a server's
+  // key in the call, is refused naming both. Off, the open goes on as a client's, as `open.1` reads it.
+  if (c.server === false && c.from !== undefined) {
+    const key = rule('config-cascade.2', () => SERVER_KEYS.find((k) => Object.hasOwn(call, k)), undefined)
+    if (key !== undefined) return Promise.reject(refused('config', String(name), { detail: `${key} in the call makes a server, while server false from ${c.from} keeps it a client`, hint: PIN_HINT }))
+  }
   // Off, every open is a client's, whatever its options say.
   if (!rule('open.1', () => isServer(o), false)) {
     const seeds = c.seeds()

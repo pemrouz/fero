@@ -7,9 +7,11 @@
 // (`--fero.orders.server`, `FERO_ORDERS_SERVER`, `{ orders: { server } }`) comes before the
 // global one. Each key names the layers that may carry it, and a key met in another layer, a
 // key no row holds, or a bad value is refused `config`, naming the key and the layer
-// (`config-cascade.2`). A process key unlike one this process already runs with is refused
-// `config` too (`config-cascade.3`): this file keeps the keys a started server or client runs
-// with.
+// (`config-cascade.2`); so is a `server: true` above a `false` that any rung of the resource
+// holds, since `server: false` keeps it a client from any layer (V4-10's sticky pin, which
+// open.ts also holds against a server's key in the call). A process key unlike one this
+// process already runs with is refused `config` too (`config-cascade.3`): this file keeps the
+// keys a started server or client runs with.
 //
 // Three entries read it: `fero.server(opts)` and `fero.connect(project)` through index.ts, and
 // `fero(name, opts)` through open.ts, which under a test world gives it the call alone (5.7
@@ -323,20 +325,30 @@ interface Found { readonly value: unknown, readonly said: string, readonly call:
 const empty = (key: string, v: unknown): boolean =>
   typeof v === 'string' && (key === 'hosts' ? v.split(',').every((x) => x.trim() === '') : v.trim() === '')
 
-/** The first rung that holds `key`: the flag, the call, the variable, the project's file, the home folder's. */
-const take = (read: Read | null, call: Readonly<Record<string, unknown>>, key: string, rung: string | null): Found | undefined => {
-  const on = (layer: Layer): Found | undefined => {
-    if (read === null) return undefined
+/**
+ * Every rung that holds `key`, first to last: the flag, the call, the variable, the project's
+ * file, the home folder's, and inside each but the call this resource's name rung first.
+ */
+const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key: string, rung: string | null): Found[] => {
+  const out: Found[] = []
+  const on = (layer: Layer): void => {
+    if (read === null) return
     for (const name of rung === null || !rowOf(key).rung ? [null] : [rung, null]) {
       const e = read[layer].find((x) => (name === null ? x.words.length === 1 && x.words[0] === key : x.words.length === 2 && x.words[0] === name && x.words[1] === key))
-      if (e !== undefined && !empty(key, e.value)) return { value: e.value, said: e.said, call: false }
+      if (e !== undefined && !empty(key, e.value)) out.push({ value: e.value, said: e.said, call: false })
     }
-    return undefined
   }
-  return on('flag')
-    ?? (Object.hasOwn(call, key) && call[key] !== undefined ? { value: call[key], said: 'the call', call: true } : undefined)
-    ?? on('env') ?? on('project') ?? on('home')
+  on('flag')
+  if (Object.hasOwn(call, key) && call[key] !== undefined) out.push({ value: call[key], said: 'the call', call: true })
+  on('env')
+  on('project')
+  on('home')
+  return out
 }
+
+/** The first rung that holds `key`, which gives its value. */
+const take = (read: Read | null, call: Readonly<Record<string, unknown>>, key: string, rung: string | null): Found | undefined =>
+  holders(read, call, key, rung)[0]
 
 /** A value shown in a message. */
 const show = (v: unknown): string => {
@@ -442,11 +454,23 @@ export const connectProject = (project: unknown, sources?: Sources): string | Fe
 export interface OpenConfig {
   /** `server` from a flag, a variable or a file; undefined when the call gives it, or nothing. */
   readonly server: boolean | undefined
+  /** Where `server` came from, as it is written there, when a layer but the call gave it. */
+  readonly from: string | undefined
   /** A client's `hosts` from a flag, a variable or a file; undefined when the call gives them, or nothing. */
   seeds(): readonly string[] | undefined | FeroError
 }
 
-const CALL_ALONE: OpenConfig = { server: undefined, seeds: () => undefined }
+const CALL_ALONE: OpenConfig = { server: undefined, from: undefined, seeds: () => undefined }
+
+/** The words of the client pin's refusals (V4-10): `server: false` keeps a resource a client. */
+export const PIN_HINT = 'server: false keeps a resource a client from any layer: drop one of the two.'
+
+/** Whether a rung's `server` reads `false`: the call's as it is, another layer's as its row reads it. */
+const readsFalse = (f: Found): boolean => {
+  if (f.call) return f.value === false
+  const r = valueOf('server', f)
+  return 'ok' in r && r.ok === false
+}
 
 /** An open's keys from the layers: `world` says a test world is on, and then the call is read alone. */
 export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>>, world: boolean, sources?: Sources): OpenConfig | FeroError => {
@@ -459,9 +483,18 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     const f = take(read, call, key, rung)
     return f === undefined || f.call ? undefined : checked(key, f, resource)
   }
-  const server = one('server')
+  const all = holders(read, call, 'server', rung)
+  const top = all[0]
+  const server = top === undefined ? undefined : top.call ? top.value : checked('server', top, resource)
   if (server instanceof FeroError) return server
-  return { server: server as boolean | undefined, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  // The client pin is sticky (V4-10): `server: true` over a `false` that any rung of this
+  // resource holds is refused, naming both. Off, the higher rung's true is read, as the order says.
+  if (server === true) {
+    const pin = rule('config-cascade.2', () => all.find((f) => f !== top && readsFalse(f)), undefined)
+    if (pin !== undefined) return config(resource, `server true from ${top?.said}, while server false from ${pin.said} keeps it a client`, PIN_HINT)
+  }
+  if (top === undefined || top.call) return { server: undefined, from: undefined, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  return { server: server as boolean, from: top.said, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
 }
 
 /** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13 pick 10), for server/line.ts; undefined for none. */
