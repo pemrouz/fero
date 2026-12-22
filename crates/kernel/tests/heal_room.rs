@@ -1,9 +1,10 @@
-//! Growth's and healing's step takes no heap room at rest, and a warm heal
-//! makes no heap call for a change like the last (spec/HEAL.md 2.5; steps
-//! G5's later part and G8's speed). The step runs at each tick of every
-//! group a process leads and at each machine fact, so at rest it must be a
-//! few reads with no heap call; a change writes its placement into the
-//! caller's room, which a warm heal has already grown.
+//! Growth's, healing's and the hand-back's step takes no heap room at
+//! rest, and a warm heal makes no heap call for a change like the last
+//! (spec/HEAL.md 2.5 and 2.6; steps G5's later part, G8's and G9's speed).
+//! The step runs at each tick of every group a process leads and at each
+//! machine fact, so at rest it must be a few reads with no heap call; a
+//! change writes its placement into the caller's room, which a warm heal
+//! has already grown.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as
@@ -13,14 +14,18 @@
 //!   gives back a heap block, but in `change`, whose one heap word writes
 //!   a change's placement into [`Fx`], a list that keeps its room, which
 //!   the second check watches; nor do the calls Node makes at each answer
-//!   and each proposal;
+//!   and each proposal, an ask or a lead hint; nor does the preferred
+//!   member's ask (`Pull`, plain words with no list), nor the front's
+//!   count but where an ask or a grant pushes into its lists;
 //! - with the `tally` feature, one warm heal, its room and its caller's,
 //!   steps through rounds of every change it gives (a placement with a
 //!   pick, an add, a promotion, a removal, an update of the record, a
 //!   dial, a place hint and a gone hint written), each round on the same
 //!   worlds, and holds the same room (`Heal::room`, `Fx::room`,
 //!   `Codes::room`) through 100 rounds, and then through a long term of
-//!   1,000 turns of answers, gone hints and steps after one gain. Run as
+//!   1,000 turns of answers, gone hints and steps after one gain; and a
+//!   warm front's count, through 100 rounds of asks, grants and returns,
+//!   holds the same room (`Cap::room`). Run as
 //!   the kernel's alloc test is:
 //!   `cargo test --release -p kernel --features switch,tally --test heal_room`.
 
@@ -70,12 +75,13 @@ fn body<'a>(text: &'a str, head: &str) -> &'a str {
 }
 
 /// The heap words a body's code names, comments left out. A number's
-/// widening (`u64::from(`) makes no block, so it is not read as `from(`.
+/// widening (`u64::from(`) or narrowing (`u32::try_from(`) makes no
+/// block, so it is not read as `from(`.
 fn heap_words(body: &str) -> Vec<String> {
     let mut found = Vec::new();
     for line in body.lines() {
         let mut code = line.split("//").next().unwrap().to_string();
-        for widen in ["u16::from(", "u32::from(", "u64::from("] {
+        for widen in ["u16::from(", "u32::from(", "u64::from(", "u32::try_from("] {
             code = code.replace(widen, "");
         }
         for word in HEAP {
@@ -115,9 +121,39 @@ fn a_step_names_no_heap_word() {
         "fn retiring(n",
         "fn full(",
         "fn rank(",
+        "pub fn asked(",
+        "pub fn lead_hint(",
+        "fn transfer(",
+        "fn hint_record(",
+        "fn target(",
+        "fn voter(",
+        "fn wants(f",
+        "fn halved(",
+        "pub fn returned(",
+        "pub fn held(",
+        "pub fn waiting(",
     ] {
         let found = heap_words(body(&text, head));
         assert!(found.is_empty(), "{head}: {}", found.join("\n"));
+    }
+    // The preferred member's ask, every call.
+    let pull = &text[text.find("impl Pull {").expect("Pull's calls")..];
+    for head in [
+        "pub fn new(",
+        "pub fn step(",
+        "pub fn granted(",
+        "pub fn takes(",
+        "pub fn wrote(",
+        "pub fn writes(",
+        "pub fn due(",
+        "pub fn state(",
+        "pub fn close(",
+        "fn settle(",
+        "fn idle(",
+        "fn back(",
+    ] {
+        let found = heap_words(body(pull, head));
+        assert!(found.is_empty(), "Pull's {head}: {}", found.join("\n"));
     }
     // `answer` and `refused` push only a seat they have not made: once an
     // answer, the seat found first.
@@ -174,6 +210,8 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         w: W,
         gone: Vec<u64>,
         place: Vec<u64>,
+        ask: Option<u64>,
+        hint: u64,
         want: Option<Out>,
         placement: Vec<u64>,
     }
@@ -181,6 +219,8 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         w,
         gone: Vec::new(),
         place: Vec::new(),
+        ask: None,
+        hint: 0,
         want,
         placement: placement.to_vec(),
     };
@@ -198,6 +238,16 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         Case { place: abd.clone(), ..case(healthy().with(D, UP), Some(Out::Place), &abd) },
         Case { gone: vec![peer(C)], ..case(healthy().st(C, St::Down(10)).with(D, UP), Some(Out::Place), &abd) },
         Case { gone: many, ..case(healthy().with(D, UP), None, &[]) },
+        // A hand-back, a lead hint's record and its transfer.
+        Case {
+            ask: Some(peer(B)),
+            ..case(W { preferred: Some(B), ..healthy() }, Some(Out::Transfer { to: peer(B), hand_back: true }), &[])
+        },
+        Case { hint: peer(C), ..case(W { preferred: Some(B), ..healthy() }, Some(Out::Hint(peer(C))), &[]) },
+        Case {
+            hint: peer(C),
+            ..case(W { preferred: Some(C), ..healthy() }, Some(Out::Transfer { to: peer(C), hand_back: false }), &[])
+        },
     ];
     // A dial: the one spare known only by the directory.
     let dial = healthy().st(C, St::Gone).st(D, St::Listed);
@@ -223,12 +273,22 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
             if !c.place.is_empty() {
                 heal.place_hint(&c.place);
             }
+            if let Some(p) = c.ask {
+                heal.asked(p, NOW);
+            }
+            if c.hint != 0 {
+                heal.lead_hint(c.hint);
+            }
             let out = heal.step(&b.facts(NOW), fx);
             assert_eq!(out, c.want, "{:?}", c.w);
             if out == Some(Out::Place) {
                 assert_eq!(fx.placement, c.placement, "the placement");
             }
             assert_eq!(heal.at_rest(), out.is_none(), "at rest when it gives nothing");
+            if c.hint != 0 {
+                // A hint is kept until done; the next gain forgets it.
+                heal.lead(b.applied);
+            }
             if out.is_some() {
                 heal.dropped();
             }
@@ -261,5 +321,40 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         assert_eq!(heal.tick(&b.facts(now), &mut fx), None, "turn {k}: the tick");
         assert!(heal.at_rest(), "turn {k}: at rest");
         assert_eq!(room(&heal, &fx, &built), warm, "turn {k}: the room");
+    }
+}
+
+/// With the tally: a warm front's count, through rounds of asks past its
+/// cap, grants until it gives none, and returns, holds the same room.
+#[cfg(feature = "tally")]
+#[test]
+fn a_warm_front_takes_no_room_on_a_round_like_the_last() {
+    use kernel::heal::{Cap, Key};
+
+    let mut cap = Cap::new(4);
+    let round = |cap: &mut Cap| {
+        for g in 0..64u16 {
+            cap.ask(Key { resource: u64::from(g % 3), group: g }, u64::from(g % 7));
+        }
+        let mut given = 0;
+        while given < 64 {
+            let mut held = Vec::new();
+            while let Some(k) = cap.grant() {
+                held.push(k);
+            }
+            assert!(cap.held() <= 4, "the cap");
+            given += held.len();
+            for k in held {
+                assert!(cap.returned(k), "a return finds its place");
+            }
+        }
+        assert_eq!((cap.held(), cap.waiting()), (0, 0), "every place back");
+    };
+    round(&mut cap);
+    let warm = cap.room();
+    assert!(warm > 0, "the count holds room");
+    for k in 1..100 {
+        round(&mut cap);
+        assert_eq!(cap.room(), warm, "round {k}: the room");
     }
 }
