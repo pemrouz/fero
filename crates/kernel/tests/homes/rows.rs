@@ -76,6 +76,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_index_that_falls_is_the_callers_fault", an_index_that_falls_is_the_callers_fault),
     ("the_table_follows_the_pages_model", the_table_follows_the_pages_model),
     ("two_copies_fed_one_log_hold_one_table", two_copies_fed_one_log_hold_one_table),
+    ("a_count_at_zero_is_no_count", a_count_at_zero_is_no_count),
 ];
 
 /// Founding's first entry makes every record: the members, the settings,
@@ -773,6 +774,23 @@ fn the_table_follows_the_pages_model() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The counts of preferred members are derived: a peer whose count fell to
+/// 0 stays in the list, so a pick back and forth makes no heap call, and
+/// the table's equality reads it as no count. So a copy whose counts were
+/// rebuilt from the records, as a snapshot's load will, equals one fed the
+/// log.
+fn a_count_at_zero_is_no_count() -> Result<(), String> {
+    let mut fed = founded(2)?;
+    apply(&mut fed, 2, &hint(1, 0, C))?;
+    apply(&mut fed, 3, &hint(1, 0, D))?;
+    same("groups that prefer C and D", (fed.prefers(C), fed.prefers(D)), (0, 1))?;
+    let mut rebuilt = founded(2)?;
+    apply(&mut rebuilt, 3, &hint(1, 0, D))?;
+    hold(fed == rebuilt, "the copy fed the log equals the one with no count of C")?;
+    apply(&mut rebuilt, 3, &hint(0, 0, D))?;
+    hold(fed != rebuilt, "a record that differs still differs")
 }
 
 /// Every copy keeps the home records alike (`home-records.1`): two tables

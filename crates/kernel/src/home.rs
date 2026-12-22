@@ -163,8 +163,11 @@ struct Rec {
 }
 
 /// The home table: a resource's home records, as the home log's applied
-/// records made them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// records made them. Two tables are equal when their records are: the
+/// slots' list, made from the runs, is not compared, and a peer's count of
+/// preferred groups at 0 is no count, so a table whose counts were rebuilt
+/// from the records equals one fed the log.
+#[derive(Clone, Debug, Default)]
 pub struct Home {
     /// The index of the first entry the table took a record from: the
     /// resource's first entry.
@@ -185,6 +188,23 @@ pub struct Home {
     /// many records name it now.
     prefers: Vec<(u64, u32)>,
 }
+
+impl PartialEq for Home {
+    fn eq(&self, other: &Home) -> bool {
+        let counted = |c: &&(u64, u32)| c.1 != 0;
+        self.first == other.first
+            && self.index == other.index
+            && self.members == other.members
+            && self.record == other.record
+            && self.settings == other.settings
+            && self.runs == other.runs
+            && self.version == other.version
+            && self.groups == other.groups
+            && self.prefers.iter().filter(counted).eq(other.prefers.iter().filter(counted))
+    }
+}
+
+impl Eq for Home {}
 
 impl Home {
     /// A table with no record.
