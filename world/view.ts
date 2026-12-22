@@ -56,7 +56,9 @@ import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
 import { CONFIG, ROOT, type RunInfo, START_MS, Sim, loadModule, modulePath } from './wasm.ts'
 
 /** The tape's kinds the viewer reads (SHAPES 11.10). */
-const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17, HAND = 23, PART = 25
+const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, LINK_DOWN = 10, TAKE = 11, DIGEST = 17, HAND = 23, PART = 25
+/** The inputs between two digests of a real tape (`io::server::DIGEST_EVERY`). */
+const DIGEST_EVERY = 1024n
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
@@ -280,6 +282,8 @@ interface LifeOf {
   /** The highest number of the asks each thread took of a link and a peer's thread (`askKey`), and the lowest of a resource's among them, by its name or id. */
   readonly highest: Map<string, number>
   readonly lowest: Map<string, number>
+  /** Each link whose end a thread took, by `<thread>/<link>`. */
+  readonly downs: Set<string>
   readonly sent: { at: At, to: number, resource: number, group: number, body: Uint8Array }[]
   readonly took: { at: At, body: Uint8Array }[]
   /** Each frame with an ask that a thread took in part, by what makes it that frame: the asks of its places, and the places each thread took. */
@@ -372,7 +376,7 @@ export class Trace {
         s, l: x.l,
         threads: threads.map((t) => t.k),
         lost: this.real ? cutEnds(threads) : new Set(),
-        route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), sent: [], took: [], parts: new Map(),
+        route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), downs: new Set(), sent: [], took: [], parts: new Map(),
       }))
       this.#lives.push(...of)
       for (const [i, { threads }] of lives.entries()) for (const t of threads) this.#life(of[i] as LifeOf, t.k, t.evs, raw)
@@ -427,7 +431,7 @@ export class Trace {
       if (ev.kind === DIGEST) continue
       if (ev.kind === TICK) t = this.#tick(ev.body)
       inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
-      if (ev.kind !== LINK_UP && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
+      if (ev.kind !== LINK_UP && ev.kind !== LINK_DOWN && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
       const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
       try {
@@ -437,7 +441,8 @@ export class Trace {
           roles.set(link, h.role)
           this.roles.set(`${s}/${l}/${link}`, h.role)
           if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
-        } else if (ev.kind === FRAME || ev.kind === PART) {
+        } else if (ev.kind === LINK_DOWN) of.downs.add(`${k}/${r.u32()}`)
+        else if (ev.kind === FRAME || ev.kind === PART) {
           const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === PART)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
           const asks: { place: number, a: Ask, mine: boolean }[] = []
@@ -447,7 +452,7 @@ export class Trace {
               asks.push({ place: m.place, a, mine: m.mine })
               if (m.mine) {
                 this.#ask(at, link, via, a, raw)
-                if (of.lost.size > 0) tookAsk(of, k, link, a)
+                if (this.real) tookAsk(of, k, link, a)
               }
             } else if (m.verb === SUB && m.mine) {
               const sb = readSub(m.body)
@@ -759,7 +764,7 @@ export class Trace {
    * was passed over, never taken with a later one of the same sender's taken there. A tape's end
    * lost to a hard kill may hold the other side: such an ask, or a hand-off with no sender, passes
    * only when a thread it can have been on lost its tape's end, and nothing later of the same order
-   * is on that tape (`#askLost`, `senders`).
+   * is on that tape (`#pastEnd`, `senders`).
    */
   threads(): Threads {
     if (this.#threads !== null) return this.#threads
@@ -773,7 +778,11 @@ export class Trace {
           for (const [place, a] of asks) {
             const { ask } = a
             const on = [...took].filter(([, lists]) => lists[n]?.has(place) === true).map(([k]) => k)
-            if (on.length === 0 && !this.#askLost(of, link, a, (k) => took.get(k)?.[n] !== undefined)) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on no thread's list`)
+            if (on.length === 0) {
+              const past = this.#pastEnd(of, link, a, (k) => took.get(k)?.[n] !== undefined)
+              const why = this.real && past.length > 0 ? `; ${where(past[0] as number)}'s tape holds nothing of the link after it: a clean stop can leave the thread's part unread` : ''
+              if (!past.some((k) => of.lost.has(k))) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on no thread's list${why}`)
+            }
             if (on.length > 1) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on the lists of threads ${on.join(' and ')}`)
           }
         }
@@ -827,20 +836,21 @@ export class Trace {
   }
 
   /**
-   * Whether the end a kill cut from a tape can hold a link's ask that is on no thread's list. Its
-   * threads are its group's (`threadsOf`), and the front, which takes an ask for a resource not
-   * open: not once an ask with a lower number for the same open was on the group's thread. A
-   * link's ask numbers rise, for each of a member's threads, and each thread takes a link's frames
-   * in order, so a tape with a higher one, or with its own part of the same frame (`holds`), is past it.
+   * The threads a link's ask that is on no thread's list can have been on whose tapes hold nothing
+   * of the link after it: the ask is past their ends, or was dropped. Its threads are its group's
+   * (form 10 names it), and the front, which takes an ask for a resource not open: not once an ask with a
+   * lower number for the same open was on the group's thread. A link's ask numbers rise, for each of
+   * a member's threads, and each thread takes a link's frames in order and its end last, so a tape
+   * with a higher one, with its own part of the same frame (`holds`) or with the link's down is past it.
    */
-  #askLost(of: LifeOf, link: number, a: Ask, holds: (k: number) => boolean): boolean {
+  #pastEnd(of: LifeOf, link: number, a: Ask, holds: (k: number) => boolean): number[] {
     const name = a.check?.name ?? this.names.get(hex(a.resource))
     const mine = name === undefined ? undefined : of.named.get(`${name}/${groupOf(a)}`)
-    const can = (k: number): boolean => of.lost.has(k) && !holds(k) && (of.highest.get(askKey(k, link, a.ask)) ?? -1) < a.ask
-    if (name === undefined || mine === undefined) return of.threads.some(can)
+    const ends = (k: number): boolean => !holds(k) && !of.downs.has(`${k}/${link}`) && (of.highest.get(askKey(k, link, a.ask)) ?? -1) < a.ask
+    if (name === undefined || mine === undefined) return of.threads.filter(ends)
     const before = [name, hex(a.resource)].some((x) => (of.lowest.get(`${askKey(mine, link, a.ask)}/${x}`) ?? Infinity) < a.ask)
     const open = before && (of.numbers.get(name) ?? []).every((n) => !of.closed.has(n))
-    return can(mine) || (!open && can(0))
+    return (open || mine === 0 ? [mine] : [mine, 0]).filter(ends)
   }
 
   /** Whether the tape of a server life's thread lost its end to a hard kill. */
@@ -917,7 +927,7 @@ const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: re
 /** One order of ask numbers a thread sees: a link's, for each thread of the peer its numbers carry in their high bits (spec/SHELL.md 2.15 item 10; a client's carry 0). */
 const askKey = (k: number, link: number, ask: number): string => `${k}/${link}/${Math.floor(ask / 2 ** 40)}`
 
-/** An ask on its thread's list, kept for `#askLost`. */
+/** An ask on its thread's list, kept for `#pastEnd`. */
 const tookAsk = (of: LifeOf, k: number, link: number, a: Ask): void => {
   const key = askKey(k, link, a.ask)
   if ((of.highest.get(key) ?? -1) < a.ask) of.highest.set(key, a.ask)
@@ -952,17 +962,17 @@ const senders = (of: LifeOf, body: Uint8Array): readonly number[] => {
 /**
  * The threads of a real life whose tapes lost their ends. A clean stop ends each tape with a digest
  * (RECORDER 2.4), so a tape without one lost its end. A kill cuts every tape, and one may end by
- * chance behind a digest its steps put at their fixed spacing, which the tape's first digest's
- * count gives: beside a tape cut so, it lost its end too.
+ * chance behind a digest its steps put at their fixed spacing: beside a tape cut so, it lost its
+ * end too. The spacing is one for the life, the count of the first of a tape's several digests, and
+ * the shell's where no tape holds two; a digest off it is the clean stop's own.
  */
 const cutEnds = (threads: readonly { readonly k: number, readonly evs: ReturnType<typeof events> }[]): Set<number> => {
   const steps = (body: Uint8Array): bigint => new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0, true)
   const cut = threads.filter((t) => t.evs.at(-1)?.kind !== DIGEST)
-  const spaced = threads.filter((t) => {
-    const last = t.evs.at(-1)
-    const first = t.evs.find((ev) => ev.kind === DIGEST)
-    return cut.length > 0 && last?.kind === DIGEST && first !== undefined && steps(last.body) % steps(first.body) === 0n
-  })
+  if (cut.length === 0) return new Set()
+  const digests = threads.map((t) => t.evs.filter((ev) => ev.kind === DIGEST).map((ev) => steps(ev.body)))
+  const every = digests.find((d) => d.length > 1)?.[0] ?? DIGEST_EVERY
+  const spaced = threads.filter((t, i) => t.evs.at(-1)?.kind === DIGEST && (digests[i]?.at(-1) as bigint) % every === 0n)
   return new Set([...cut, ...spaced].map((t) => t.k))
 }
 

@@ -360,7 +360,7 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
     r.close()
   }
   const src = worldSource(sim, 'base-1', trace)
-  const FRAME = 1, PART = 25, HAND = 23, DIGEST = 17
+  const FRAME = 1, LINK_DOWN = 10, PART = 25, HAND = 23, DIGEST = 17
   type Events = ReturnType<typeof events>
   const lives = src.servers.map((ls) => ls.map((x) => ({ x, views: x.views(), evs: x.threads.map((th) => events(th.tape)) })))
   const headOf = (tape: Uint8Array, evs: Events): Uint8Array => tape.subarray(0, (evs[0] as Events[number]).bytes.byteOffset - tape.byteOffset)
@@ -378,9 +378,10 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
   }
   /**
    * The seed read as a real run. `change`, for one life's thread: the events kept, whether its tape
-   * lost its end, one whose list of asks names none, and its sent view.
+   * lost its end, one whose list of asks names none, a link whose down comes last, whether its one
+   * digest is the clean stop's own, and its sent view.
    */
-  interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
+  interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
   const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
     run: null,
     history: undefined,
@@ -391,7 +392,9 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
         threads: x.threads.map((th, at) => {
           const c = of(th.k), own = evs[at] as Events
           const kept = own.filter((ev, e) => ev.kind !== DIGEST && (c.keep?.(e) ?? true)).map((ev) => (ev === own[c.bare ?? -1] ? bare(ev) : ev.bytes))
-          return { ...th, tape: new Uint8Array(Buffer.concat([headOf(th.tape, own), digest(64n), ...kept, c.lost === true ? Uint8Array.from([HAND, 1, 10]) : digest(64_001n)])) }
+          if (c.down !== undefined) kept.push(Uint8Array.from([LINK_DOWN, 4, ...new Uint8Array(Uint32Array.of(c.down).buffer)]))
+          const first = c.short === true ? [] : [digest(64n)]
+          return { ...th, tape: new Uint8Array(Buffer.concat([headOf(th.tape, own), ...first, ...kept, c.lost === true ? Uint8Array.from([HAND, 1, 10]) : digest(c.short === true ? 63n : 64_001n)])) }
         }),
         views: () => ({ ...views, sent: views.sent.map((v, k) => (of(k).sent === undefined ? v : new Uint8Array(Buffer.concat(records(v as Uint8Array).filter((y, n) => of(k).sent?.(y, n) ?? true).map((y) => y.bytes))))) }),
       }
@@ -419,28 +422,31 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
     }
   })
   // A client's link: a member's holds asks of several threads, each numbered on its own.
-  type Found = { s: number, l: number, k: number, e: number, none: number }
+  type Found = { s: number, l: number, k: number, e: number, link: number, none: number }
   const inPart = (earlier: boolean): Found => {
     for (const [s, ls] of lives.entries()) for (const { x, evs } of ls) for (const [at, th] of x.threads.entries()) {
       const asks = asksOf(evs[at] as Events).filter((q) => q.highest < 2 ** 40)
       const one = asks.find((p) => p.part && p.others && asks.some((q) => q.link === p.link && q.e > p.e && q.highest > p.highest) && asks.some((q) => q.link === p.link && q.e < p.e) === earlier)
       // A thread but the front with no ask of that link at all.
       const none = x.threads.find((o, i) => o.k > 0 && o.k !== th.k && !asksOf(evs[i] as Events).some((q) => q.link === one?.link))
-      if (th.k > 0 && one !== undefined && none !== undefined) return { s, l: x.l, k: th.k, e: one.e, none: none.k }
+      if (th.k > 0 && one !== undefined && none !== undefined) return { s, l: x.l, k: th.k, e: one.e, link: one.link, none: none.k }
     }
     throw new Error(`no frame taken in part with a later ask of its link, and ${earlier ? 'an' : 'no'} earlier one`)
   }
-  const { s, l, k, e: at, none: other } = inPart(true)
+  const { s, l, k, e: at, link: on, none: other } = inPart(true)
   const onNone = new RegExp(`^a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`)
+  // Its thread's tape holds nothing of the link after it, as a clean stop can leave it: red all the same, and said.
+  const unread = (k: number): RegExp => new RegExp(`${onNone.source.slice(0, -1)}; server ${s} life ${l} thread ${k}'s tape holds nothing of the link after it: a clean stop can leave the thread's part unread$`)
   const early1 = inPart(false)
   const reds: [string, Trace, RegExp | null][] = [
     ['the tape cut before the frame', real(s, l, { [k]: { keep: (e) => e < at, lost: true } }), null],
-    ['the same tape, but ended as a clean stop ends it', real(s, l, { [k]: { keep: (e) => e < at } }), onNone],
-    ['another thread\'s tape cut, not the one it was on', real(s, l, { [k]: { keep: (e) => e < at }, [other]: { lost: true } }), onNone],
+    ['the same tape, the link\'s end on it', real(s, l, { [k]: { keep: (e) => e < at, down: on, lost: true } }), onNone],
+    ['the same tape, but ended as a clean stop ends it', real(s, l, { [k]: { keep: (e) => e < at } }), unread(k)],
+    ['another thread\'s tape cut, not the one it was on', real(s, l, { [k]: { keep: (e) => e < at }, [other]: { lost: true } }), unread(k)],
     ['taken from the middle of a tape that lost its end', real(s, l, { [k]: { keep: (e) => e !== at, lost: true } }), onNone],
     ['left off the list of its own thread, whose tape lost its end after', real(s, l, { [k]: { keep: (e) => e <= at, bare: at, lost: true } }), onNone],
     // The front takes an ask for a resource not open: not once the group's thread has taken one of the link.
-    ['the front\'s tape cut, the resource known open', real(s, l, { [k]: { keep: (e) => e < at }, 0: { lost: true } }), onNone],
+    ['the front\'s tape cut, the resource known open', real(s, l, { [k]: { keep: (e) => e < at }, 0: { lost: true } }), unread(k)],
     ['the front\'s tape cut, the resource not known open', real(early1.s, early1.l, { [early1.k]: { keep: (e) => e < early1.e }, 0: { lost: true } }), null],
   ]
 
@@ -453,6 +459,7 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
     ['a hand-off its sender\'s lost end held', real(0, 1, { 1: { sent: (_, i) => i < late, lost: true } }), null],
     ['a hand-off with no sender, its sender\'s tape whole', real(0, 1, { 1: { sent: (_, i) => i !== late } }), unsent],
     ['a hand-off with no sender, another thread\'s end lost', real(0, 1, { 1: { sent: (_, i) => i !== late }, 3: { lost: true } }), unsent],
+    ['a hand-off with no sender, its sender\'s tape short and ended by a clean stop, another\'s end lost', real(0, 1, { 1: { sent: (_, i) => i < late, short: true }, 3: { lost: true } }), unsent],
     ['a hand-off with no sender, a later one of its sender\'s taken', real(0, 1, { 1: { sent: (_, i) => i !== early, lost: true } }), unsent],
   )
   for (const [name, tr, want] of reds) {
