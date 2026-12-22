@@ -1,0 +1,15 @@
+= {"form":"journal","shape":"bad-marks","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"marks":[{"index":"5","term":"2"},{"index":"9","term":"3"},{"index":"300","term":"3"}]}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+07                        # SHAPES 6.2 field 2 file kind: 7 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+25 c9 06 87               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x8706c925
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.11 field 2 group: the resource id, 16 bytes
+01 00                     # SHAPES 6.11 field 2 group: the group number u16, 1
+03                        # SHAPES 6.11 field 3 count: varint, 3
+05 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00  # SHAPES 6.11 field 4 a mark: index 5, term 2
+09 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00  # SHAPES 6.11 field 4 a mark: index 9, term 3
+2c 01 00 00 00 00 00 00 03 00 00 00 00 00 00 00  # SHAPES 6.11 field 4 a mark: index 300, term 3
+df cd 72 34               # SHAPES 6.11 field 5 checksum over fields 2 to 4: crc 0x3472cddf

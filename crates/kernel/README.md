@@ -38,7 +38,9 @@ with read-backs below it for voters recently active. Since H4b's review
 a resource closed and opened again in one life restores its copies from
 the journal: Node asks for its rows (`NodeOut.restores`) and replays the
 answer, boot's input (tape kind 6), before its copies start. Only
-`src/consensus/` names the `raft` crate (`tests/rules.rs`), and
+`src/consensus/` names the `raft` crate (`tests/rules.rs`, which reads the
+word outside strings, so a marker's id such as `raft-config.15` may
+name it anywhere), and
 `tests/raft_door.rs` is its table. Under `Inside` the kernel stays
 deterministic: the copies' election timeouts come from a source seeded by
 the life's seed.
@@ -1059,6 +1061,101 @@ the lapse's two phases; since HT2, row 13's kernel part, kind 25's
 pointer form and the bite of `input-recorder.3` at kind 25. With the `switch` feature each of the seventeen markers above
 (`input-recorder.3` at both its sites), and the five of `sessions.rs`, is
 switched off in a copy of its test binary, which must fail.
+
+## Slice 2's parts, before Node calls them
+
+Pure state, no I/O, time as an input; Node calls them once step HT ends
+([spec/HEAL.md](../../spec/HEAL.md) 6).
+
+- `members.rs` (step G4's kernel half; HEAL 2.1): the table of machines,
+  a row a peer id, made at a `HELLO`, a members record or a listing and
+  never taken away in a life; any frame a sign of life, a machine silent
+  past `evict.after` gone, its reached time for a pick, and one link of
+  two kept the same way on every kernel thread. `tests/members.rs` runs
+  its rows (`tests/machines/`), `tests/members_plants.rs` switches each of its
+  five marked ids off in turn (`--features switch`),
+  `tests/members_room.rs` holds its hot path to no heap call and, with
+  `tally`, a tick at rest to look at no row; `tests/members_speed.rs` is its timed reading, ignored
+  in the suite.
+- `snap.rs` (step G2's kernel half; HEAL 2.10): a group's snapshot cut at
+  its applied index, read a piece a step; the load; the install row's
+  apply; the trim floor. `tests/snap.rs` runs its rows (`tests/snaps/`),
+  `tests/snap_plants.rs` switches each of its seven marked ids off in turn,
+  `tests/snap_room.rs` and `tests/snap_speed.rs` hold its heap calls and
+  time it.
+- `home.rs` (step G5's home records; HEAL 2.2): the home table a thread
+  keeps for a resource (`Home`: the members, the settings, the slot
+  table, the version and each group's record, by its four kinds, with
+  the first placement's order and pick, and each peer's count of
+  preferred groups) and a group's own records (`Own`), each applied one
+  system record at a time in log order, with lookups by group number,
+  by slot and by peer id. `tests/home.rs` runs its rows
+  (`tests/homes/`, a plain model of the page's rules among them),
+  `tests/home_plants.rs` switches each of its six marked ids off in
+  turn, `tests/home_room.rs` holds its lookups to no heap word and, with
+  `tally`, a warm table's room and a small table's, and
+  `tests/home_speed.rs` is its timed reading, ignored in the suite.
+- `heal.rs` (step G5's later part, G8's and G9's kernel halves; HEAL
+  2.4, 2.5 and 2.6): growth and healing, the step a group's leader
+  takes, and the hand-back. A `Heal` for each group this copy leads
+  reads the group's config, its own records, the home table, the table
+  of machines, the code hashes each machine said it can run and when a
+  directory last listed it (`Codes`) and the time, and gives at most one
+  change (a placement entry, an add as learner, a promotion, a voter
+  made a learner again, a removal, a first placement or an update for
+  the home group, or a dial), none for the group's log while one is in
+  flight; then, with nothing else to do, a transfer of the leadership,
+  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), and
+  a lead hint's record for the home group; at rest a tick gives nothing
+  at once, and `Heal::at_rest` says so before Node builds the facts.
+  `Pull`, one a copy of a group, is the preferred member's ask: it
+  settles, asks the front for a place, sends `TRANSFER` once granted,
+  gives the place back once won, at its time or once it no longer
+  wants, withdraws an ask that waits when the copy goes, and checks each
+  `TIMEOUT-NOW`'s bit (`Pull::takes`). `Cap`, on the front thread,
+  counts the places held, at most the cap, and grants the busiest
+  waiting ask first, by a rank fixed when it takes the ask. `tests/heal.rs` runs its rows
+  (`tests/heals/`: a plain model of the page's order among them, and
+  apart from it the page's safety properties on drawn runs of inputs,
+  `heals/props.rs`; the hand-back's in `heals/backs.rs`, and a member's
+  threads and front on drawn runs in `heals/pulls.rs`),
+  `tests/heal_plants.rs` switches each of its 35 marked ids off in turn,
+  each named row red by a failed check, a panic counted apart,
+  `tests/heal_room.rs` holds the step, `Pull` and the cap's lookups to
+  no heap word and, with `tally`, a warm heal's room and a warm cap's,
+  and `tests/heal_speed.rs` is its timed reading, ignored in the suite.
+- `quiet.rs` (step G11's kernel half; HEAL 2.9): each copy's quiet state
+  (`Quiet`), fed what its Raft says as plain numbers (`Facts`) and each
+  voter's ping time, giving its effects in `Fx` (the `QUIET`s to send,
+  an empty heartbeat and made-up answers to step into Raft, slept or
+  woke), whether Node ticks the copy (`ticks`), when a quiet copy
+  next needs a look (`due`) and, for health, how many inputs read a
+  list not one a voter (`bad_lists`). `tests/quiet.rs` runs its rows
+  (`tests/quiets/`, a small world of three voters on a plain Raft
+  stand-in among them, over drawn seeds), `tests/quiet_plants.rs`
+  switches each of its eight marked ids off in turn,
+  `tests/quiet_room.rs` holds every input to no heap word and, with
+  `tally`, warm copies' room, and `tests/quiet_speed.rs` is its timed
+  reading, with what parked threads cost, ignored in the suite.
+- `repair.rs` (step G13's kernel half; HEAL 2.12): each copy's bad
+  batches, its unsure mark and the repair's steps (`Repair`), fed what
+  its Raft says as plain numbers (`Facts`), boot's findings, a read-back's
+  bad batch, each `REPAIR` and `REPAIRED` as `wire` reads them, a repair
+  row's flush, a leader's append and snapshot, and the time, giving its
+  effects in `Fx` (the `REPAIR`s and `REPAIRED`s to send, the marks'
+  files to write, the voter a marked leader hands over to); whether the
+  copy may vote (`votes`) and stand (`stands`), one field read each,
+  when it next needs a look (`due`, never while it may stand), the
+  lowest index above the applied one Node may not apply (`first`),
+  whether an unsure copy takes a leader's message of a term (`takes`)
+  and whether a repair row's flush cleared its mark (`flushed`). `tests/repair.rs` runs its
+  rows (`tests/repairs/`, a small group drawn at random on a plain Raft
+  stand-in among them, with the page's properties read from the world's
+  truth), `tests/repair_plants.rs` switches each of its seven marked ids
+  off in turn and lists the page's six changes left out by hand,
+  `tests/repair_room.rs` holds every input to no heap word but the one
+  that takes a new mark and, with `tally`, warm copies' room, and
+  `tests/repair_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 

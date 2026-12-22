@@ -40,9 +40,9 @@ A **bar** is a requirement with an id; the bars are the rows REQUIREMENTS marks 
 
 ## The slices, in order
 
-**0** ground: seven probes with kill lines. **1** one write through every layer. **2** groups that heal. **3** the slot move. **4** the read surface and the examples. **5** served views. **6** the libraries. **7** the door, the tools, the rival runs. **8** work past one process's memory. Until slice 7, v5 runs only on a trusted network. After the first build: **9** the hosted version, and **10** the agent platform, each given its rules and budget by a card at its start; until slice 9, each slice's page checks the host's needs in [HOSTED.md](HOSTED.md). <sub>V5-24.1, .2; V5-65</sub>
+**0** ground: seven probes with kill lines. **1** one write through every layer. **2** groups that heal ([HEAL.md](HEAL.md), the slice's page). **3** the slot move. **4** the read surface and the examples. **5** served views. **6** the libraries. **7** the door, the tools, the rival runs. **8** work past one process's memory. Until slice 7, v5 runs only on a trusted network. After the first build: **9** the hosted version, and **10** the agent platform, each given its rules and budget by a card at its start; until slice 9, each slice's page checks the host's needs in [HOSTED.md](HOSTED.md). <sub>V5-24.1, .2; V5-65</sub>
 
-Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger's 79 Raft records (58 from Raft's spec, 13 model-checked); slice 1 turns them on *(counted)*. The other 8 have no code in the port: three are fero's own rules on top of it, and five are the host's duty, the fold's, the journal's or the link's (probe P6). They go on at first use, though four of them wait in slice 1 for the owner's answer on slice 2's budget.
+Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger's 79 Raft records (58 from Raft's spec, 13 model-checked); slice 1 turns them on *(counted)*. The other 8 have no code in the port: three are fero's own rules on top of it, and five are the host's duty, the fold's, the journal's or the link's (probe P6). They go on at first use; four of them, the snapshot's, moved to slice 2 with their budget (V5-62), where the local snapshot first uses them.
 
 ## One write
 

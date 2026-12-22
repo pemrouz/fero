@@ -82,8 +82,10 @@ pub const EMPTY: u32 = HEAD + CRC_LEN;
 
 /// Entry kind 0: records.
 pub const ENTRY_RECORDS: u8 = 0;
-/// Entry kind 1: a member change. Its bytes are open (SHAPES question 11),
-/// so this crate writes none and reads none yet.
+/// Entry kind 1: was a member change, now out of use and not reused
+/// (SHAPES 5.3 field 7; HEAL 3.3). A member change is Raft's own entry of
+/// type 2, never a batch (SHAPES 6.3, 7.4), so a batch of kind 1 does not
+/// decode, and this crate writes none.
 pub const ENTRY_MEMBER_CHANGE: u8 = 1;
 
 /// A batch's head fields, those the writer gives: fields 2, 3, 5 and 6.

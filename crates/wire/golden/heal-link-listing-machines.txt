@@ -1,0 +1,20 @@
+= {"form":"raft","shape":"link","verb":"listing","number":"7","listing":["machines",[{"peer":"5","address":"host-a:1","copies":"3","room":"128","hashes":["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"]},{"peer":"2","address":"host-b:1","copies":"0","room":"255","hashes":[]}]]}
+08                        # SHAPES 7.2 field 1 verb: 0x08, LISTING (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+3b 00 00 00               # SHAPES 7.2 field 3 length: u32, 59 bytes of body
+07                        # SHAPES 7.3 LISTING: the lookup number, varint, 7
+02                        # SHAPES 7.3 LISTING kind: u8, 2, machines
+02                        # SHAPES 7.3 LISTING: a varint count, 2
+05 00 00 00 00 00 00 00   # SHAPES 7.3 LISTING kind 2: the peer id u64, 5
+08                        # SHAPES 7.3 LISTING kind 2 the member address: text, varint length 8
+68 6f 73 74 2d 61 3a 31   # SHAPES 7.3 LISTING kind 2 the member address: its UTF-8
+03                        # SHAPES 7.3 LISTING kind 2: the copies it holds, varint, 3
+80                        # SHAPES 7.3 LISTING kind 2: its room u8, 128 of 256 free
+01                        # SHAPES 7.3 LISTING kind 2: its code hashes as HELLO field 8, varint count 1
+a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1  # SHAPES 7.3 HELLO field 8: one code hash, 16 bytes
+02 00 00 00 00 00 00 00   # SHAPES 7.3 LISTING kind 2: the peer id u64, 2
+08                        # SHAPES 7.3 LISTING kind 2 the member address: text, varint length 8
+68 6f 73 74 2d 62 3a 31   # SHAPES 7.3 LISTING kind 2 the member address: its UTF-8
+00                        # SHAPES 7.3 LISTING kind 2: the copies it holds, varint, 0
+ff                        # SHAPES 7.3 LISTING kind 2: its room u8, 255 of 256 free
+00                        # SHAPES 7.3 LISTING kind 2: its code hashes as HELLO field 8, varint count 0

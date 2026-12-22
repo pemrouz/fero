@@ -13,8 +13,9 @@
 // group's in one queue in the order they came, which keeps each slot's order; an outcome or a bare
 // mark only moves the place read. The first end, a SUB's or a batch that does not read, stops the
 // reader, and the life ends with it.
+import { rule } from '../../client/src/rule.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { type End, LOG, WHOLE, putSub } from '../../client/src/codec/flow.ts'
+import { type End, EXPIRED, LOG, WHOLE, putSub } from '../../client/src/codec/flow.ts'
 import { readBatch } from '../../client/src/codec/batch.ts'
 import { type Change } from '../../client/src/codec/change.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'
@@ -122,6 +123,9 @@ export class Reader {
       this.#feed.sub(w.copy(), {
         batch: (_group, b) => { this.#batch(g, first, past, b) },
         end: (e) => {
+          // Expired ends the reader: it reads no further, and `stopped` tells its caller
+          // (`subscribe.22`). Off, the reader passes it over and reads on.
+          if (!rule('subscribe.22', () => true, e.code !== EXPIRED)) return
           ended = true
           this.#open.delete(sub)
           this.#halt({ kind: 'end', end: e })

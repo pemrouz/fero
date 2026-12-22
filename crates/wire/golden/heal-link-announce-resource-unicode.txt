@@ -1,0 +1,9 @@
+= {"form":"raft","shape":"link","verb":"announce","announce":["resource",{"name":"caf\u00e9 \ud83d\ude00","id":"606162636465666768696a6b6c6d6e6f","address":""}]}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+1d 00 00 00               # SHAPES 7.2 field 3 length: u32, 29 bytes of body
+01                        # SHAPES 7.3 ANNOUNCE kind: u8, 1, a resource held
+0a                        # SHAPES 7.3 ANNOUNCE kind 1 the name: text, varint length 10
+63 61 66 c3 a9 20 f0 9f 98 80  # SHAPES 7.3 ANNOUNCE kind 1 the name: its UTF-8
+60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f  # SHAPES 7.3 ANNOUNCE kind 1: its id, id16
+00                        # SHAPES 7.3 ANNOUNCE kind 1 the address to dial: text, varint length 0

@@ -1,0 +1,18 @@
+ok crash: pass (want pass); 5059 generated, 427 distinct; depth 19; 1 s
+ok down: pass (want pass); 207136 generated, 17056 distinct; depth 34; 11 s
+ok drain: pass (want pass); 117385 generated, 9128 distinct; depth 26; 6 s
+ok stall: pass (want pass); 262399 generated, 20094 distinct; depth 30; 12 s
+ok wire: pass (want pass); 409547 generated, 28475 distinct; depth 29; 20 s
+ok vote: pass (want pass); 380352 generated, 29923 distinct; depth 33; 19 s
+ok hint: pass (want pass); 446853 generated, 34337 distinct; depth 28; 21 s
+ok both: pass (want pass); 645507 generated, 50236 distinct; depth 43; 28 s
+ok asis-leave: violated (want violated); 23539 generated, 2817 distinct; depth 10; 2 s; fails: Action property NoBadWin, 10 states in the trace
+ok asis-late: violated (want violated); 14243 generated, 1277 distinct; depth 15; 1 s; fails: Action property CapPulls, 15 states in the trace
+ok asis-crash: violated (want violated); 38193 generated, 4728 distinct; depth 12; 3 s; fails: Action property PullsUnderCap, 12 states in the trace
+ok reach-elect: violated (want violated); 26 generated, 8 distinct; depth 4; 1 s; fails: Invariant NotReElected, 4 states in the trace
+ok reach-pref: violated (want violated); 4847 generated, 417 distinct; depth 16; 0 s; fails: Invariant NotPrefBack, 16 states in the trace
+ok reach-cap: violated (want violated); 2590 generated, 268 distinct; depth 10; 1 s; fails: Invariant NotCapFull, 10 states in the trace
+ok reach-away: violated (want violated); 713 generated, 92 distinct; depth 9; 1 s; fails: Invariant NotAllAway, 9 states in the trace
+ok reach-loss: violated (want violated); 124860 generated, 11927 distinct; depth 15; 1 s; fails: Invariant NotBackAfterLoss, 15 states in the trace
+ok reach-vote: violated (want violated); 104 generated, 34 distinct; depth 4; 1 s; fails: Action property NoStalledVote, 4 states in the trace
+ok reach-lag: violated (want violated); 421 generated, 110 distinct; depth 5; 1 s; fails: Action property NoLagWin, 5 states in the trace

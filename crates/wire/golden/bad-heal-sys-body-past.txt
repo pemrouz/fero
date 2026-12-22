@@ -1,0 +1,6 @@
+= {"form":"journal-row","shape":"system","refused":"PastEnd"}
+04                        # SHAPES 5.2 field 1 length: varint, 4 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+04                        # SHAPES 8 body code: u8, 4 (11.11)
+04                        # SHAPES 8 code 4: data's schedule version, varint, 4; the fold version is past the length

@@ -467,6 +467,40 @@ test('a batch that does not read ends the life at once (pick 4)', async () => {
   await w.loop.stop()
 })
 
+test('only the server\'s END says expired: a batch that does not read ends the life as a failure, with a pause, and no expired path (subscribe.21)', async () => {
+  const w = await world(() => undefined)
+  await go(w, 8)
+  const x = w.src.live().find((y) => y.sub.group === 0) as { fed: Fed }
+  x.fed.batch({ id: SRC, group: 0 }, new Uint8Array([9, 9, 9]))
+  await go(w, 6)
+  assert.equal(w.loop.counts.jumps, 0, 'not read as expired')
+  assert.doesNotMatch(w.said.join('\n'), /no longer keeps/)
+  assert.equal(w.loop.counts.lives, 1, 'the next life waits for the pause, as after any failure')
+  await w.loop.stop()
+})
+
+test('expired ends the reader: nothing read or queued runs after it, and the caller is told (subscribe.22)', async () => {
+  let open: () => void = () => undefined
+  const gate = new Promise<void>((ok) => { open = ok })
+  const runs: string[] = []
+  const w = await world(async (e) => {
+    runs.push(e.partition)
+    await gate
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A1, 1)]) } })
+  await go(w, 6)
+  const x = w.src.live().find((y) => y.sub.group === 0) as { fed: Fed }
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  // A batch that still arrives on the ended SUB is not read.
+  w.src.commit(0, [set(A0, 2)])
+  x.fed.batch({ id: SRC, group: 0 }, (w.src.batches[w.src.batches.length - 1] as { bytes: Uint8Array }).bytes)
+  open()
+  await go(w, 10)
+  assert.deepEqual(runs, [A0], 'the record queued behind it never runs')
+  assert.equal(w.loop.counts.expired, 1)
+  assert.match(w.said.join('\n'), /stopped \(expired\)/, 'told')
+  assert.ok(await settled(w.loop.done))
+})
+
 test('a SUB the server ends while fn waits ends the life at once; fn\'s later writes are refused (pick 7)', async () => {
   let open: () => void = () => undefined
   const gate = new Promise<void>((ok) => { open = ok })

@@ -1,0 +1,13 @@
+= {"form":"journal-row","shape":"row","refused":"BodyLength"}
+05                        # SHAPES 6.3 field 1 kind: 5 (11.5)
+00 00 00                  # SHAPES 6.3 field 2 reserved: zero
+12 00 00 00               # SHAPES 6.3 field 3 body length: u32, 18
+08 00 00 00 00 00 00 00   # SHAPES 6.3 field 4 chain number: u64, 8
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                     # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                     # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+73 d6 53 46               # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and 18 bytes of the body, 0x4653d673
+09 00 00 00 00 00 00 00   # SHAPES 6.7 install row field 1 index: u64, 9, the snapshot's last index
+04 00 00 00 00 00 00 00   # SHAPES 6.7 install row field 2 term: u64, 4
+01                        # SHAPES 6.7 install row field 3 log kept: 1
+00                        # SHAPES 6.7 install row: a byte past its 17

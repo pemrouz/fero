@@ -1,0 +1,9 @@
+= {"form":"raft","shape":"link","refused":"PastEnd"}
+08                        # SHAPES 7.2 field 1 verb: 0x08, LISTING (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+05 00 00 00               # SHAPES 7.2 field 3 length: u32, 5 bytes of body
+07                        # SHAPES 7.3 LISTING: the lookup number, varint, 7
+01                        # SHAPES 7.3 LISTING kind: u8, 1, addresses
+02                        # SHAPES 7.3 LISTING: a varint count, 2, with one address after it
+01                        # SHAPES 7.3 LISTING kind 1 an address: text, varint length 1
+61                        # SHAPES 7.3 LISTING kind 1 an address: its UTF-8

@@ -1,0 +1,10 @@
+= {"form":"raft","shape":"link","refused":"NotUtf8"}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+15 00 00 00               # SHAPES 7.2 field 3 length: u32, 21 bytes of body
+01                        # SHAPES 7.3 ANNOUNCE kind: u8, 1, a resource held
+01                        # SHAPES 7.3 ANNOUNCE kind 1 the name: text, varint length 1
+ff                        # SHAPES 1 text: a byte that is not UTF-8
+60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f  # SHAPES 7.3 ANNOUNCE kind 1: its id, id16
+01                        # SHAPES 7.3 ANNOUNCE kind 1 the address to dial: text, varint length 1
+61                        # SHAPES 7.3 ANNOUNCE kind 1 the address to dial: its UTF-8

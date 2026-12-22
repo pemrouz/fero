@@ -1,0 +1,10 @@
+= {"form":"journal-row","shape":"system","code":"131","body":{"group":"1","incarnation":"1","kept":["3","9"]},"tail":""}
+17                        # SHAPES 5.2 field 1 length: varint, 23 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+83                        # SHAPES 8 body code: u8, 131 (11.11)
+01 00                     # SHAPES 8 code 131 group: u16, 1
+01                        # SHAPES 8 code 131 new incarnation: varint, 1
+02                        # SHAPES 8 code 131 copies kept: a varint count, 2
+03 00 00 00 00 00 00 00   # SHAPES 8 code 131 copies kept: a peer id u64, 3
+09 00 00 00 00 00 00 00   # SHAPES 8 code 131 copies kept: a peer id u64, 9

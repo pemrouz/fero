@@ -1,0 +1,12 @@
+= {"form":"journal","shape":"resource-id","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"state":"id","id":"303132333435363738393a3b3c3d3e3f","name":"caf\u00e9"}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+06                        # SHAPES 6.2 field 2 file kind: 6 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+38 34 b3 86               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x86b33438
+02                        # SHAPES 6.10 field 2 state: u8, 2
+30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f  # SHAPES 6.10 field 3 id: 16 bytes
+05 63 61 66 c3 a9         # SHAPES 6.10 field 4 name: text, 5 bytes
+dd 71 5b 9b               # SHAPES 6.10 field 5 checksum over fields 2 to 4: crc 0x9b5b71dd

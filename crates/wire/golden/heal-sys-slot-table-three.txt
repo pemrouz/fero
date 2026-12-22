@@ -1,0 +1,18 @@
+= {"form":"journal-row","shape":"system","code":"1","body":{"runs":[{"first":"0","len":"100","group":"1"},{"first":"100","len":"3900","group":"0"},{"first":"4000","len":"96","group":"1"}]},"tail":""}
+20                        # SHAPES 5.2 field 1 length: varint, 32 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+01                        # SHAPES 8 body code: u8, 1 (11.11)
+03                        # SHAPES 8 code 1 slot table: a varint count of runs, 3
+00 00                     # SHAPES 7.5 ANSWER field 12 (5) run: first slot u16, 0
+64                        # SHAPES 7.5 ANSWER field 12 (5) run: length varint, 100
+01 00                     # SHAPES 7.5 ANSWER field 12 (5) run: group number u16, 1
+00 00 00 00               # SHAPES 7.5 ANSWER field 12 (5) run: the slot's version, four zero bytes until question 13
+64 00                     # SHAPES 7.5 ANSWER field 12 (5) run: first slot u16, 100
+bc 1e                     # SHAPES 7.5 ANSWER field 12 (5) run: length varint, 3900
+00 00                     # SHAPES 7.5 ANSWER field 12 (5) run: group number u16, 0
+00 00 00 00               # SHAPES 7.5 ANSWER field 12 (5) run: the slot's version, four zero bytes until question 13
+a0 0f                     # SHAPES 7.5 ANSWER field 12 (5) run: first slot u16, 4000
+60                        # SHAPES 7.5 ANSWER field 12 (5) run: length varint, 96
+01 00                     # SHAPES 7.5 ANSWER field 12 (5) run: group number u16, 1
+00 00 00 00               # SHAPES 7.5 ANSWER field 12 (5) run: the slot's version, four zero bytes until question 13

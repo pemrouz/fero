@@ -1,0 +1,9 @@
+= {"form":"raft","shape":"link","refused":"BadCount"}
+09                        # SHAPES 7.2 field 1 verb: 0x09, HINT (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+15 00 00 00               # SHAPES 7.2 field 3 length: u32, 21 bytes of body
+03                        # SHAPES 7.3 HINT field 1 kind: u8, 3, place
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 7.3 HINT field 2 resource: id16
+01                        # SHAPES 7.3 HINT field 3 groups: varint count, 1
+01 00                     # SHAPES 7.3 HINT field 3 groups: a group number u16, 1
+00                        # SHAPES 7.3 HINT field 4 machines: varint count, 0

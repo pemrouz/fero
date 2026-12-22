@@ -338,6 +338,16 @@ impl Place {
         }
     }
 
+    /// Appends the key's bytes to `out`, as [`Place::key`] reads them,
+    /// keeping what `out` holds: a snapshot cut's room of keys (`snap.rs`).
+    pub fn copy_key(&self, big: &Big, out: &mut Vec<u8>) {
+        let klen = self.key_len();
+        match self.big() {
+            Some(n) => out.extend_from_slice(&big.bytes(n)[..ix(klen)]),
+            None => get(self.bytes(), 0, klen, out),
+        }
+    }
+
     /// The value's bytes: from the long row's buffer, or unpacked into
     /// `out` (emptied first).
     #[must_use]

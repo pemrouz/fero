@@ -1,0 +1,6 @@
+= {"form":"raft","shape":"link","refused":"BadCode"}
+08                        # SHAPES 7.2 field 1 verb: 0x08, LISTING (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+02 00 00 00               # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+07                        # SHAPES 7.3 LISTING: the lookup number, varint, 7
+00                        # SHAPES 7.3 LISTING kind: u8, 0, which the verb does not name

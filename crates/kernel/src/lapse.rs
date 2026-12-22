@@ -113,6 +113,13 @@ impl Lapses {
     pub(crate) fn reset_end(&mut self) {
         self.end.clear();
     }
+
+    /// The sessions whose end this copy has applied, rising: a snapshot's
+    /// table of them (`snap.rs`; `client-sessions.5`'s need, SHAPES 9
+    /// field 8 table 5).
+    pub(crate) fn applied(&self) -> impl Iterator<Item = u64> + '_ {
+        self.applied.iter().copied()
+    }
 }
 
 /// The session a record ends, if it is a session's end: a refusal outcome
