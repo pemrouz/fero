@@ -415,7 +415,7 @@ impl Shell {
                 }
                 Buf::Own(b) => b,
             };
-            return Ok(self.server.line(number, input, out).expect("io: a server under `group` has a hub"));
+            return Ok(self.server.line(&e, number, input, out).expect("io: a server under `group` has a hub"));
         }
         let room = match (&e, in_place) {
             (Event::Take { .. }, true) => {

@@ -31,7 +31,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::{Node, Tape};
-use wire::tape::Header;
+use wire::tape::{Event, Header};
 
 use crate::boot::{self, Error as BootError};
 use crate::clock;
@@ -504,31 +504,37 @@ impl Server {
     fn through(&self, hub: &Mutex<Hub>, call: Call) -> Answer {
         let (number, input) = call.drawn();
         let (mut room, buf) = call.back();
-        let line = self.at_hub(hub, number, &input, room.as_mut().map_or(&mut [][..], Room::bytes_mut));
+        let into = room.as_mut().map_or(&mut [][..], Room::bytes_mut);
+        let line = self.at(hub).call(self.env(), number, &input, into);
         Answer { line, room, buf, ..Answer::default() }
     }
 
     /// Under `group`, call `call` of SHAPES 10.1, its input as 10.1 draws
-    /// it, into the caller's buffer, filled on this thread; what the call
-    /// gives (spec/SHELL.md 2.15, as built at HT5, pick 4). None under
-    /// `one`, where a call goes by [`Server::call`].
+    /// it and `e` as `wire::tape::called` read it, into the caller's
+    /// buffer, filled on this thread; what the call gives (spec/SHELL.md
+    /// 2.15, as built at HT5, pick 4). None under `one`, where a call goes
+    /// by [`Server::call`].
     ///
     /// # Panics
     /// When a kernel thread it waits on has stopped: the process is
     /// stopping; and by the caller's own fault, which halts the process.
-    pub fn line(&self, call: u8, input: &[u8], buf: &mut [u8]) -> Option<u64> {
-        self.hub.as_ref().map(|h| self.at_hub(h, call, input, buf))
+    pub fn line(&self, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> Option<u64> {
+        self.hub.as_ref().map(|h| self.at(h).step(self.env(), e, call, input, buf))
     }
 
-    fn at_hub(&self, hub: &Mutex<Hub>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+    fn at<'a>(&self, hub: &'a Mutex<Hub>) -> MutexGuard<'a, Hub> {
+        hub.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the hub hands a new kernel thread to.
+    fn env(&self) -> Env<'_> {
         let bad = "io: the kernel thread has stopped";
-        let env = Env {
+        Env {
             journal: self.journal.as_ref().expect(bad),
             reader: self.reader.as_ref().expect(bad),
             writer: self.tape.as_ref().expect(bad),
             links: self.links.as_ref().expect(bad),
-        };
-        hub.lock().unwrap_or_else(PoisonError::into_inner).call(env, call, input, buf)
+        }
     }
 
     fn stash(&self) -> MutexGuard<'_, Option<Answer>> {
@@ -542,12 +548,19 @@ impl Server {
         self.hub.is_some()
     }
 
+    /// How many rooms the line's hub keeps at home (none under `one`), for
+    /// a test ([`Hub::rooms`]).
+    #[must_use]
+    pub fn rooms(&self) -> usize {
+        self.hub.as_ref().map_or(0, |h| self.at(h).rooms())
+    }
+
     /// Each kernel thread's view: under `one` the one thread's, under
     /// `group` the front's and each group's, in number order.
     #[must_use]
     pub fn views(&self) -> Vec<View> {
         match &self.hub {
-            Some(h) => h.lock().unwrap_or_else(PoisonError::into_inner).views(),
+            Some(h) => self.at(h).views(),
             None => {
                 vec![View {
                     thread: 0,
@@ -565,7 +578,7 @@ impl Server {
     /// check); none under `one`.
     #[must_use]
     pub fn given(&self) -> Option<u64> {
-        self.hub.as_ref().map(|h| h.lock().unwrap_or_else(PoisonError::into_inner).given())
+        self.hub.as_ref().map(|h| self.at(h).given())
     }
 
     /// The segments the restore passes of this life's opens read so far
@@ -579,7 +592,7 @@ impl Server {
     /// another thread's step puts it there: a test's, to have one come late.
     pub fn hand(&self, t: u64, body: Vec<u8>) {
         if let Some(h) = &self.hub {
-            h.lock().unwrap_or_else(PoisonError::into_inner).hand(t, body);
+            self.at(h).hand(t, body);
         }
     }
 
@@ -815,7 +828,7 @@ impl Server {
     #[must_use]
     pub fn ended(&self) -> bool {
         self.kthread.as_ref().is_none_or(JoinHandle::is_finished)
-            && self.hub.as_ref().is_none_or(|h| h.lock().unwrap_or_else(PoisonError::into_inner).ended())
+            && self.hub.as_ref().is_none_or(|h| self.at(h).ended())
     }
 
     /// Stops cleanly: the kernel thread, the links, the reader and the

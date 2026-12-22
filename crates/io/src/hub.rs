@@ -499,10 +499,12 @@ pub fn downs() -> (Downs, Told) {
     (Downs { stepped: Arc::clone(&stepped), tx, left: left.clone() }, Told { stepped, downs, left })
 }
 
-/// The hub: the line, and the kernel threads its calls go to.
+/// The hub: the line, the kernel threads its calls go to, and the server's
+/// lapses, which an open and a close speak to.
 pub struct Hub {
     line: Line,
     kernels: Kernels,
+    relay: Arc<Relay>,
 }
 
 /// The kernel threads, and what the hub keeps beside the line.
@@ -520,6 +522,8 @@ struct Kernels {
     gather: Vec<u8>,
     /// The rooms a read's and health's parts fill, at home.
     rooms: Vec<Room>,
+    /// The memory a read's operands went in, back with its answer.
+    operands: Vec<u8>,
     /// The line items given to the kernel threads, every one counted
     /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
     /// check).
@@ -557,6 +561,7 @@ impl Hub {
         put_hand(&mut gather, &Hand::Gather);
         Hub {
             line: Line::new(project),
+            relay: Arc::clone(&template.relay),
             kernels: Kernels {
                 threads: vec![front],
                 names: BTreeMap::new(),
@@ -566,6 +571,7 @@ impl Hub {
                 project: project.to_string(),
                 gather,
                 rooms: Vec::new(),
+                operands: Vec::new(),
                 given: AtomicU64::new(0),
                 records: 0,
                 born: BTreeMap::new(),
@@ -604,6 +610,13 @@ impl Hub {
             .collect()
     }
 
+    /// How many rooms are at home, for a test: at most [`ROOMS`] once health
+    /// has asked every thread.
+    #[must_use]
+    pub fn rooms(&self) -> usize {
+        self.kernels.rooms.len()
+    }
+
     /// Each thread's bell rung: a stop's.
     pub fn wake_all(&self) {
         for t in &self.kernels.threads {
@@ -631,43 +644,58 @@ impl Hub {
     /// thread's tape written first; the panic goes on only where the
     /// server's halt comes back, a test's.
     pub fn call(&mut self, env: Env<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+        self.caught(|h| {
+            // One that does not read is the line's to refuse.
+            let e = called(call, input);
+            let e = e.unwrap_or_else(|b| panic!("io: a line call {call} whose input does not read: {b:?}"));
+            h.run(env, &e, call, input, buf)
+        })
+    }
+
+    /// [`Hub::call`] for a caller that has read the call's input: `e` is
+    /// what `wire::tape::called` gave of it.
+    ///
+    /// # Panics
+    /// As [`Hub::call`].
+    pub fn step(&mut self, env: Env<'_>, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+        self.caught(|h| h.run(env, e, call, input, buf))
+    }
+
+    /// A call's run inside the catch.
+    fn caught(&mut self, run: impl FnOnce(&mut Hub) -> u64) -> u64 {
         INSIDE.set(true);
-        let n = panic::catch_unwind(AssertUnwindSafe(|| self.run(env, call, input, buf)));
+        let n = panic::catch_unwind(AssertUnwindSafe(|| run(self)));
         INSIDE.set(false);
         n.unwrap_or_else(|p| self.kernels.fault(p))
     }
 
-    fn run(&mut self, env: Env<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
-        let Hub { line, kernels: k } = self;
+    fn run(&mut self, env: Env<'_>, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+        let Hub { line, kernels: k, relay } = self;
         k.told(&line.router);
-        let relay = Arc::clone(&k.template.relay);
         // A call that names a resource not open goes whole to the front
         // behind its record: the front's Node faults on it, as a Node does
         // under `one` (as built at HT5, pick 5).
-        let e = called(call, input).ok();
-        let named = match &e {
-            Some(
-                Event::Read { resource, .. }
-                | Event::Listen { resource, .. }
-                | Event::Close { resource }
-                | Event::Fresh { resource },
-            ) => Some(*resource),
+        let named = match e {
+            Event::Read { resource, .. }
+            | Event::Listen { resource, .. }
+            | Event::Close { resource }
+            | Event::Fresh { resource } => Some(*resource),
             _ => None,
         };
         let threads = named.map(|n| line.router.threads(n));
-        if let (Some(e), Some(None)) = (&e, threads) {
-            At { env, k, relay: &relay, opening: None, change: None }.record(call, input, &[]);
+        if threads == Some(None) {
+            At { env, k, relay, opening: None, change: None }.record(call, input, &[]);
             return k.whole(e, buf);
         }
-        let closed = match (&e, threads) {
-            (Some(Event::Close { resource }), Some(Some(threads))) => Some((*resource, threads)),
+        let closed = match (e, threads) {
+            (Event::Close { resource }, Some(Some(threads))) => Some((*resource, threads)),
             _ => None,
         };
         if call == TAKE {
             k.forget_born(&line.router);
         }
         let change = closed.map(|(number, _)| Change::Close(number));
-        let n = line.call(call, input, buf, &mut At { env, k, relay: &relay, opening: None, change });
+        let n = line.step(e, call, input, buf, &mut At { env, k, relay, opening: None, change });
         if call == TAKE {
             k.bear(&line.router);
             k.template.hook.took();
@@ -740,6 +768,24 @@ impl Door for At<'_> {
             self.k.back(&mut owed, &mut got);
         }
         got
+    }
+
+    /// A read of one thread's rows, as most reads are: the bytes the thread
+    /// filled go once from its room into the caller's buffer, and the
+    /// operands into the memory the last such read brought back.
+    fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let mut own = std::mem::take(&mut self.k.operands);
+        own.clear();
+        own.extend_from_slice(operands);
+        let room = self.k.lend(buf.len() as u64);
+        self.k.post(thread, Call::Read { resource, form, operands: own, room }, true);
+        let a = self.k.wait();
+        self.k.operands = a.buf;
+        let room = a.room.expect("io: a read's room comes back with its answer");
+        let filled = room.filled(a.line);
+        buf[..filled.len()].copy_from_slice(filled);
+        self.k.rooms.push(room);
+        a.line
     }
 
     fn ended(&mut self, calls: &mut Calls) {
