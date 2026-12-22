@@ -1818,6 +1818,11 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     if ch.ty() == Type::Insert || ch.at().is_some() {
         return true;
     }
+    // A ttl (spec/SURFACE.md 5.13): left out until the kernel's half of the
+    // ttl step.
+    if w.ttl != 0 {
+        return true;
+    }
     if let Some(op) = w.op {
         if op_left_out(op, ch) {
             return true;
@@ -1842,6 +1847,9 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>) -> bool {
         // A merge: on a row, its operand an object with a key
         // (spec/SURFACE.md 5.9, what changed, items 1 and 2).
         Op::Merge => return ch.path().left() != 0 || keys_of(ch.value()).is_none_or(|k| k == 0),
+        // A touch (spec/SURFACE.md 5.13 pick 7): left out until the
+        // kernel's half of the ttl step.
+        Op::Touch => return true,
     };
     !bounds || ch.value().and_then(number_of).is_none()
 }
@@ -2155,8 +2163,9 @@ fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
         (Op::Max, Some(n)) => max(n, operand),
         (Op::Min, Some(n)) => min(n, operand),
         (Op::Max | Op::Min, None) => operand,
-        // A merge is expanded by the judge, never worked here.
-        (Op::Merge, _) => return Err(CONFLICT),
+        // A merge is expanded by the judge, and a touch logs the row as it
+        // stands: neither is worked here.
+        (Op::Merge | Op::Touch, _) => return Err(CONFLICT),
     };
     // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
     // taken, and `NaN` crosses none; a `min` above the `max` refuses every

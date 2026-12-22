@@ -9,7 +9,10 @@
 //! that says which bounds follow, bit 0 `min` and bit 1 `max`, then each
 //! bound as a value, `min` first. A merge has no bytes past its kind: its
 //! operand, an object, is the change's value. The bytes say nothing of the
-//! operand's kind: the judge reads it.
+//! operand's kind: the judge reads it. Since slice 4's A3, kind 6 is
+//! `touch`, with no operand: its change is an update of a whole row with
+//! no `at` and the value `undefined`, in an ask of one write
+//! (spec/SURFACE.md 5.13 pick 8; the read of the write checks it).
 //!
 //! **The numbers.** The leader computes with JavaScript's numbers: add is
 //! the sum of two doubles, rounded to nearest with ties to even, as `a + b`
@@ -40,6 +43,8 @@ const MIN: u8 = 3;
 const BOUNDED: u8 = 4;
 /// Op kind 5: merge (`field-records.1`).
 const MERGE: u8 = 5;
+/// Op kind 6: `touch` (spec/SURFACE.md 5.13 pick 7), no operand.
+const TOUCH: u8 = 6;
 /// The bounds byte's bit 0: a `min` follows.
 const HAS_MIN: u8 = 1;
 /// The bounds byte's bit 1: a `max` follows.
@@ -66,6 +71,11 @@ pub enum Op<'a> {
     /// object, set as a field of its own; on a row not there, the operand
     /// as the whole row (`field-records.1`; spec/SURFACE.md 5.8 pick 13).
     Merge,
+    /// 6: `touch` (`judged-writes.5`, since slice 4's A3; spec/SURFACE.md
+    /// 5.13 picks 7 and 8): no operand. Its change is an update of a whole
+    /// row with no `at`, its value `undefined`, in an ask of one write;
+    /// the leader logs the row's value at the log end with a new end.
+    Touch,
 }
 
 /// Appends an op's field 16: its kind, and for the bounded add which
@@ -76,6 +86,7 @@ pub fn put_op(out: &mut Vec<u8>, op: Op<'_>) {
         Op::Max => out.push(MAX),
         Op::Min => out.push(MIN),
         Op::Merge => out.push(MERGE),
+        Op::Touch => out.push(TOUCH),
         Op::Bounded { min, max } => {
             out.push(BOUNDED);
             out.push(if min.is_some() { HAS_MIN } else { 0 } | if max.is_some() { HAS_MAX } else { 0 });
@@ -115,6 +126,7 @@ impl<'a> Reader<'a> {
             MAX => Op::Max,
             MIN => Op::Min,
             MERGE => Op::Merge,
+            TOUCH => Op::Touch,
             BOUNDED => {
                 let which = r.u8()?;
                 if which == 0 || which & !(HAS_MIN | HAS_MAX) != 0 {

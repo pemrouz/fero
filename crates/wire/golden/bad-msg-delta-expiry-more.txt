@@ -1,0 +1,20 @@
+= {"form":"delta","refused":"BadKind"}
+32                       # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
+00                       # SHAPES 7.2 field 2 flags: none named; zero
+1d 00 00 00              # SHAPES 7.2 field 3 length: u32, 29 bytes of body
+02                       # SHAPES 7.6 DELTA field 1 sub number: 2
+01                       # SHAPES 7.6 DELTA field 2 slots touched: count, 1
+0b 05                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 1291
+00 08                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 8
+01                       # SHAPES 7.6 DELTA field 3 runs: 1
+00                       # SHAPES 7.6 DELTA field 4 time step: 0 ms
+01                       # SHAPES 7.6 DELTA field 5 count: 1 record
+13                       # SHAPES 5.2 field 1 length: 19 bytes follow
+8e                       # SHAPES 5.2 field 2 kind: type 2 remove, record kind 3, bit 7 more flags, which an expiry never has; refused
+01                       # SHAPES 5.2 field 3 more flags: bit 0
+08                       # SHAPES 5.2 field 4 slot sequence: 8
+00 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 0, the slot leader's own
+08                       # SHAPES 5.2 field 6 number: 8, the slot sequence
+08                       # SHAPES 5.2 field 7 floor: 8, the slot sequence
+01 01 01 6c 00           # SHAPES 5.2 field 11 the remove, as SHAPES 5.1: row key "l", no field path
+01                       # SHAPES 5.2 field 11 the reason: 1, ttl

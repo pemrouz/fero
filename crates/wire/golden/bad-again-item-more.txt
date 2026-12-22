@@ -1,7 +1,7 @@
 = {"form":"again","refused":"BadKind"}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, the resource check follows
-43 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 67 bytes of body
+44 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 68 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
@@ -19,7 +19,8 @@
 00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
 00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
 01                                               # SHAPES 7.5 ASK field 13 count: 1
-80                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: bit 7, more flags, none drawn
+80                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: bit 7, more flags
+02                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 1, a session tie, whose field an ask has not drawn yet; refused
 01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
 01 01 04 6e 61 6d 65                             # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "name"
 07 02 61 62                                      # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, text "ab"

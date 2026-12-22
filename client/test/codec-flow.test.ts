@@ -240,9 +240,9 @@ test('DELTA: the read refuses by wire\'s names, and a number past 2^53 only at i
     w.raw(delta('02' + '00' + '01'))
     w.varint(inner.length)
     w.raw(inner)
-    w.raw(bytes('00' + '01' + '03' + '0c' + '0000'))
+    w.raw(bytes('00' + '01' + '03' + '1c' + '0000'))
   })
-  // The second run's record is a kind 3, must-understand: wire's name wins over the first's 2^53.
+  // The second run's record is a kind 7, must-understand: wire's name wins over the first's 2^53.
   refuses(() => readDelta(wideSeq), 'MustUnderstand')
   // A sub number, a record's slot sequence, its number and its floor of 2^53, each alone:
   // UnsafeNumber, but only once a byte after the runs is named Trailing.
@@ -259,15 +259,15 @@ test('DELTA: the read refuses by wire\'s names, and a number past 2^53 only at i
 })
 
 test('C-codec: a DELTA\'s must-understand record stops the read, and with subscribe.42 switched off is stepped over', () => {
-  // One run: a record of kind 3 (an expiry, slice 4), then a plain change.
-  const kind3 = '04' + '0c' + '05' + 'aabb'
-  const body = bytes('01' + '01' + '0300' + '0007' + '01' + '00' + '02' + kind3 + hex(write((w) => putRecord(w, rec(5)))))
+  // One run: a record of kind 7, which no slice draws yet, then a plain change.
+  const kind7 = '04' + '1c' + '05' + 'aabb'
+  const body = bytes('01' + '01' + '0300' + '0007' + '01' + '00' + '02' + kind7 + hex(write((w) => putRecord(w, rec(5)))))
   refuses(() => readDelta(body), 'MustUnderstand')
   try {
     switchOff('subscribe.42')
     const d = readDelta(body)
     assert.deepEqual(d.runs[0]?.records.map((r) => r.body.kind), ['skipped', 'change'])
-    assert.deepEqual(d.runs[0]?.records[0]?.body, { kind: 'skipped', code: 3, bits: 0 })
+    assert.deepEqual(d.runs[0]?.records[0]?.body, { kind: 'skipped', code: 7, bits: 0 })
     assert.ok(offHits() > 0, 'the marker was not reached')
   } finally { switchAllOn() }
   // Change type 3 in a record of a kind a reader may skip still stops it (SHAPES 11.11 rule 3).

@@ -683,12 +683,12 @@ test('a must-understand record: a fresh picture at the same server; one in that 
   const h = f.data.connect()
   await h.ready
   const w0 = whole(s, 0)
-  // A skipped record of kind 5, its kind byte made kind 3, which must be understood.
+  // A skipped record of kind 5, its kind byte made kind 7, which must be understood.
   const w = new Writer(64)
   putDelta(w, { sub: w0.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }], runs: [{ timeStep: 1, records: [{ seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: NONE }] }] })
   const delta = w.copy()
   assert.equal(delta[delta.length - 2], 5 << 2)
-  delta[delta.length - 2] = 3 << 2
+  delta[delta.length - 2] = 7 << 2
   s.deliver(w0.link, frameOf(delta))
   await settle()
   const fresh = whole(s, 0)

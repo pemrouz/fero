@@ -43,7 +43,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ask::{HAS_CHECK, MORE_OP, MORE_ROOM};
+use crate::ask::{HAS_CHECK, MORE_OP, MORE_ROOM, MORE_TTL};
 use crate::change::{Type, STEP_NUMBER, STEP_TEXT};
 use crate::num::{put_int, put_varint, Reader};
 use crate::record::{record_kind, HAS_AT, HAS_MORE, KIND_CHANGE, KIND_MARK};
@@ -190,7 +190,8 @@ impl Again<'_, '_> {
 
     /// A write's one item: a bare mark's kind byte and slot as they stand,
     /// or a write's kind byte, its more-flags byte when bit 7 is set, its
-    /// change, its guard and, since slice 4's step A2, its op.
+    /// change, its guard, since slice 4's A3 its ttl, and since its step A2
+    /// its op.
     fn item(&mut self) -> Result<(), Refused> {
         let kind = self.byte()?;
         if record_kind(kind) == KIND_MARK {
@@ -204,9 +205,13 @@ impl Again<'_, '_> {
         }
         // The more flags an ask has: an op, on an update with no `at`, as
         // the strict read takes it; or a room write, written as it was
-        // read, its form left for the strict read (spec/SURFACE.md 5.9).
+        // read, its form left for the strict read (spec/SURFACE.md 5.9);
+        // or since slice 4's A3 a ttl, alone or with an op, on an update
+        // with no `at` (5.13 pick 8), its value's bounds left for the
+        // strict read.
         let more = if kind & HAS_MORE != 0 { self.byte()? } else { 0 };
-        let op = more == MORE_OP;
+        let op = more & MORE_OP != 0 && more != MORE_ROOM;
+        let ttl = more & MORE_TTL != 0;
         match more {
             0 if kind & HAS_MORE == 0 => {}
             MORE_OP => {
@@ -215,6 +220,11 @@ impl Again<'_, '_> {
                 }
             }
             MORE_ROOM => {}
+            m if m == MORE_TTL || m == MORE_TTL | MORE_OP => {
+                if ty != Type::Update || kind & HAS_AT != 0 {
+                    return Err(Refused::BadTtl);
+                }
+            }
             _ => return Err(Refused::BadKind),
         }
         self.steps()?; // the row key
@@ -226,17 +236,21 @@ impl Again<'_, '_> {
             self.value(0)?;
         }
         self.guard()?;
+        if ttl {
+            self.varint()?;
+        }
         if op {
             self.op()?;
         }
         Ok(())
     }
 
-    /// An op (SHAPES 7.5 field 16): its kind, 1 to 5, and for 4 which
-    /// bounds follow, then each. A merge, 5, has no bytes past its kind.
+    /// An op (SHAPES 7.5 field 16): its kind, 1 to 6, and for 4 which
+    /// bounds follow, then each. A merge, 5, and a touch, 6, have no bytes
+    /// past their kind; a touch's form is left for the strict read.
     fn op(&mut self) -> Result<(), Refused> {
         match self.byte()? {
-            1..=3 | 5 => Ok(()),
+            1..=3 | 5 | 6 => Ok(()),
             4 => {
                 let which = self.byte()?;
                 if which == 0 || which & !3 != 0 {
