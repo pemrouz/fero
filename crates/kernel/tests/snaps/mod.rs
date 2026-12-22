@@ -113,12 +113,28 @@ pub struct Copy {
     pub keys: Keys,
 }
 
+/// The rule `tests/snap_plants.rs` switches off, if any, switched off
+/// again after each group is made, since `common::group` switches every
+/// rule on first.
+#[cfg(feature = "switch")]
+pub static OFF: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// A group of `o`, made through `common`, with the plant's rule off again.
+fn group(o: &GroupOpts) -> Group {
+    let g = crate::common::group(o);
+    #[cfg(feature = "switch")]
+    if let Some(id) = *OFF.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        rule::switch_off(id);
+    }
+    g
+}
+
 impl Copy {
     /// A copy with nothing applied.
     pub fn new(o: &GroupOpts) -> Copy {
         Copy {
             o: *o,
-            g: crate::common::group(o),
+            g: group(o),
             c: Chunks::new(),
             fx: Effects::new(),
             term: None,

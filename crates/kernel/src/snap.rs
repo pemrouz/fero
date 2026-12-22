@@ -14,18 +14,53 @@
 //! - [`Trim`]: the least log index the group must keep, and which group
 //!   segment and snapshot files may go.
 //!
+//! The rows are copied from the row store as key, version and bytes, and
+//! loaded back into it, never through `data` (`row-store.5`, no switch:
+//! nothing else could write them; the rows of `tests/snaps/` hold it).
+//!
+//! **The cut** has two passes, each a piece a step. The first walks the
+//! places given before the open, a piece of places at a time: it copies
+//! the key of each row there into the cut's own room and sorts the piece's
+//! rows into a run, by slot, then by the key's bytes, a 16-byte prefix
+//! first (the slot and the key's first 14 bytes) so most compares never
+//! leave the run's own list. The second merges the runs, a heap of them,
+//! and hands the rows out in order, each with its version and value. The
+//! row store keeps no order (a key's place is where its first apply put
+//! it), so a sorted cut needs a sort, and runs sorted a piece at a time
+//! keep each step bounded.
+//!
+//! **Copy before the first edit** (ROWSTORE part 3). The cut keeps a word
+//! for each place given before its open: untouched, saved (with the
+//! number of its copy) or passed. [`Cut::keep`] reads each entry before
+//! the group applies it, as Node's picture does (`live.rs`), and saves the
+//! version, presence and value of each place it changes that is still
+//! untouched. A place the first pass finds not there, and a place the cut
+//! has handed out, is passed, so it is never saved. Every read and every
+//! save is on the kernel thread, between two steps (HEAL pick 8), so the
+//! cut needs no atomics and no lock: it relies on no other thread reading
+//! the row store.
+//!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
 
+use alloc::vec;
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::batch::Checked;
+use wire::change::STEP_TEXT;
 use wire::num::{ix, len32, len64};
-use wire::snapshot::{Read, Row, Stream};
-use wire::{Keys, Version};
+use wire::slot::{slot_of, SLOT_MASK};
+use wire::snapshot::{Answer, Read, Row, Stream, HAS_CURRENT, HAS_VERSION};
+use wire::value::{ARRAY, BYTES, OBJECT};
+use wire::{Keys, Reader, Version};
 
+use crate::apply::{parts, version};
 use crate::chunks::Chunks;
 use crate::group::Group;
+use crate::index::Id;
+use crate::place::KeyWords;
+use crate::streams::{Kept, Side};
 
 /// How much one piece of a cut or a load may do in a step: a piece ends
 /// after `rows` rows, or after the row that brings its bytes to `bytes` or
@@ -86,6 +121,12 @@ impl Piece {
     pub fn rows(&self) -> PieceRows<'_> {
         PieceRows { bytes: &self.bytes, rows: &self.rows }
     }
+
+    /// Its room in bytes, for the room test.
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        room(&self.bytes) + room(&self.rows)
+    }
 }
 
 /// The rows of a [`Piece`], in order.
@@ -99,19 +140,32 @@ impl<'a> Iterator for PieceRows<'a> {
     type Item = Row<'a>;
 
     fn next(&mut self) -> Option<Row<'a>> {
-        let &(key, value, version) = self.rows.first()?;
-        let (k, rest) = self.bytes.split_at(ix(key));
-        let (v, rest) = rest.split_at(ix(value));
-        self.rows = &self.rows[1..];
-        self.bytes = rest;
+        let (&(key, value, version), rest) = self.rows.split_first()?;
+        let (k, after) = self.bytes.split_at(ix(key));
+        let (v, after) = after.split_at(ix(value));
+        self.rows = rest;
+        self.bytes = after;
         Some(Row { key: k, version, bytes: v })
     }
+}
+
+/// One stream of a cut's tables: its kept answers are
+/// `Tables::answers[from..to]`.
+#[derive(Clone, Copy, Debug)]
+struct Noted {
+    slot: u16,
+    stream: u64,
+    high: u64,
+    from: u32,
+    to: u32,
 }
 
 /// L2's tables as of a cut's index (`judging-state.1`).
 #[derive(Debug, Default)]
 pub struct Tables {
     cursor: Vec<(u16, Version)>,
+    streams: Vec<Noted>,
+    answers: Vec<Answer>,
     writer_time: u64,
     sessions: Vec<u64>,
 }
@@ -124,10 +178,20 @@ impl Tables {
     }
 
     /// The streams, by slot then stream, each with its high mark, its
-    /// floor and its kept answers, as `wire`'s writer takes them.
+    /// floor and its kept answers, as `wire`'s writer takes them: one list
+    /// a stream, which a writer in pieces owes `wire` (HEAL 2.10).
     #[must_use]
     pub fn streams(&self) -> Vec<Stream> {
-        Vec::new()
+        self.streams
+            .iter()
+            .map(|s| {
+                let answers = self.answers[ix(s.from)..ix(s.to)].to_vec();
+                // The kernel keeps no floor of its own, only the answers a
+                // floor has not passed: the floor is the lowest of them.
+                let floor = answers.first().map_or(0, |a| a.number);
+                Stream { slot: s.slot, stream: s.stream, high: s.high, floor, answers }
+            })
+            .collect()
     }
 
     /// The last writer time.
@@ -141,21 +205,159 @@ impl Tables {
     pub fn sessions(&self) -> &[u64] {
         &self.sessions
     }
+
+    /// Its room in bytes, for the room test.
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        room(&self.cursor) + room(&self.streams) + room(&self.answers) + room(&self.sessions)
+    }
+
+    /// The tables of `g` as applied now.
+    fn of(g: &Group) -> Tables {
+        let all = g.seq.applied_all();
+        let (first, count) = g.opts.held;
+        let cursor: Vec<(u16, Version)> = (first..first + count)
+            .map(|slot| {
+                let s = u16::try_from(slot).expect("kernel: a slot is a u16");
+                (s, version(g.applied, all[ix(slot)]))
+            })
+            .collect();
+        // SHAPES 9 holds no record offset: a load takes it as one past the
+        // sum of the cursor's sequences, since every record takes its
+        // slot's next sequence (`batch.rs`). Here it is checked, so a
+        // record that takes none can never pass unseen.
+        let held: u64 = cursor.iter().map(|&(_, v)| v.seq()).sum();
+        let every: u64 = all.iter().sum();
+        assert!(
+            held == every && every + 1 == g.next,
+            "kernel: a cut at {} finds the next record at offset {}, the held slots' sequences summing to {held} \
+             and every slot's to {every}; a snapshot carries the offset only as that sum (SHAPES 9)",
+            g.applied,
+            g.next
+        );
+        // The judging state rides beside the rows (`judging-state.1`).
+        // Off, the streams, the writer time and the ended sessions are
+        // left out.
+        if !rule!("judging-state.1", true, off = false) {
+            return Tables { cursor, ..Tables::default() };
+        }
+        let mut streams = Vec::new();
+        let mut answers = Vec::new();
+        for (id, s) in (0u32..).zip(g.streams.all()).filter(|(_, s)| s.applied.noted) {
+            let from = len32(&answers).expect("kernel: fewer than 2^32 kept answers");
+            answers.extend(g.streams.each(id, Side::Applied).map(answer));
+            let to = len32(&answers).expect("kernel: fewer than 2^32 kept answers");
+            streams.push(Noted { slot: s.slot, stream: s.stream, high: s.applied.mark, from, to });
+        }
+        streams.sort_unstable_by_key(|s| (s.slot, s.stream));
+        Tables {
+            cursor,
+            streams,
+            answers,
+            writer_time: g.time.applied,
+            // The sessions the group's log has ended (`client-sessions.5`'s
+            // need): a copy loaded after a trim has no log to find them in.
+            sessions: g.lapses.applied().collect(),
+        }
+    }
+}
+
+/// A kept answer as SHAPES 9 writes it.
+fn answer(k: &Kept) -> Answer {
+    let position = match (k.version(), k.current()) {
+        (Some(v), _) => Some((HAS_VERSION, v)),
+        (None, Some(c)) => Some((HAS_CURRENT, c)),
+        (None, None) => None,
+    };
+    Answer { number: k.number, index: k.at, code: k.code, skipped: k.skipped, position }
+}
+
+/// A place's word in a cut: untouched, passed, or else its saved copy's
+/// number plus 1.
+const UNTOUCHED: u32 = 0;
+const PASSED: u32 = u32::MAX;
+
+/// A place's row as of the cut's index, saved before its first edit: its
+/// version, whether it was there, and its value's bytes in `Cut::values`.
+#[derive(Clone, Copy, Debug)]
+struct Saved {
+    version: Version,
+    here: bool,
+    at: u32,
+    len: u32,
+}
+
+/// One row the first pass found there: its order's prefix (the slot, then
+/// the key's first 14 bytes, zeros past its end), where its key sits in
+/// `Cut::keys`, and its place.
+#[derive(Clone, Copy, Debug)]
+struct Found {
+    pre: u128,
+    key: u32,
+    len: u32,
+    place: u32,
+}
+
+/// One sorted run of the first pass: `Cut::found[at..end]`, `at` the next
+/// row to hand out.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    at: u32,
+    end: u32,
 }
 
 /// A cut of one group's row store at its applied index.
 #[derive(Debug)]
 pub struct Cut {
     index: u64,
+    /// The places given at the open: a place past them is not the cut's.
+    to: u32,
     tables: Tables,
+    /// A word for each of those places.
+    state: Vec<u32>,
+    saved: Vec<Saved>,
+    values: Vec<u8>,
+    /// The first pass's room: each row's key, and the rows found, sorted
+    /// a run at a time.
+    keys: Vec<u8>,
+    found: Vec<Found>,
+    runs: Vec<Run>,
+    /// The places walked by the first pass.
+    walked: u32,
+    /// The second pass: a heap of the runs not yet ended, by their next
+    /// row, the least first.
+    heap: Vec<u32>,
+    merging: bool,
 }
 
 impl Cut {
-    /// Opens a cut of `g` at its applied index. Node calls it between two
-    /// steps.
+    /// Opens a cut of `g` at its applied index (`raft-snapshot.1`: a cut is
+    /// only ever of what the group has applied; held by how it is built,
+    /// its marker owed to the kernel's wall), with its tables as of now.
+    /// Node calls it between two steps.
+    ///
+    /// # Panics
+    /// If the next record's offset is not one past the sum of the slots'
+    /// sequences, or a slot the group does not hold has a sequence: a
+    /// snapshot could not carry the offset (SHAPES 9).
     #[must_use]
     pub fn open(g: &Group, _c: &Chunks) -> Cut {
-        Cut { index: g.applied, tables: Tables::default() }
+        let to = g.share.given();
+        Cut {
+            index: g.applied,
+            to,
+            tables: Tables::of(g),
+            // Zeroed room, so the open writes none of it.
+            state: vec![UNTOUCHED; ix(to)],
+            saved: Vec::new(),
+            values: Vec::new(),
+            keys: Vec::new(),
+            found: Vec::with_capacity(ix(to)),
+            runs: Vec::new(),
+            walked: 0,
+            heap: Vec::new(),
+            merging: false,
+        }
     }
 
     /// The index it stands at.
@@ -170,63 +372,353 @@ impl Cut {
         &self.tables
     }
 
-    /// One piece: rows added to `out` in order, at most `size`'s. True once
-    /// every row has been handed out.
-    pub fn piece(&mut self, _g: &Group, _c: &Chunks, _size: Size, _out: &mut Piece) -> bool {
-        true
-    }
-
     /// Whether every row has been handed out.
     #[must_use]
     pub fn done(&self) -> bool {
-        true
+        self.merging && self.heap.is_empty()
+    }
+
+    /// Its room in bytes, for the room test.
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        self.tables.room()
+            + room(&self.state)
+            + room(&self.saved)
+            + room(&self.values)
+            + room(&self.keys)
+            + room(&self.found)
+            + room(&self.runs)
+            + room(&self.heap)
+    }
+
+    /// One piece: in the first pass, `size.rows` places walked and their
+    /// rows sorted into a run; in the second, rows added to `out` in
+    /// order, at most `size`'s. True once every row has been handed out.
+    pub fn piece(&mut self, g: &Group, c: &Chunks, size: Size, out: &mut Piece) -> bool {
+        if !self.merging {
+            self.walk(g, c, size.rows.max(1));
+            if self.walked == self.to {
+                self.merging = true;
+                let n = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
+                self.heap = (0..n).collect();
+                for k in (0..n).rev() {
+                    self.down(k);
+                }
+            }
+            return self.done();
+        }
+        self.hand_out(g, c, size, out);
+        self.done()
+    }
+
+    /// The first pass: the next `most` places walked, each row there as of
+    /// the cut's index found, and the run sorted.
+    fn walk(&mut self, g: &Group, c: &Chunks, most: u32) {
+        let end = self.walked.saturating_add(most).min(self.to);
+        let start = len32(&self.found).expect("kernel: fewer than 2^32 rows");
+        for k in self.walked..end {
+            let s = self.state[ix(k)];
+            let Some(row) = g.share.row(k) else { break };
+            let p = c.place(row);
+            let here = match s {
+                UNTOUCHED => p.here_applied(),
+                _ => self.saved[ix(s - 1)].here,
+            };
+            if !here {
+                // Not there as of the cut: never handed out, never saved.
+                self.state[ix(k)] = PASSED;
+                continue;
+            }
+            let at = len32(&self.keys).expect("kernel: a cut's keys are under 4 GiB");
+            p.copy_key(&g.big, &mut self.keys);
+            let key = &self.keys[ix(at)..];
+            let len = len32(key).expect("kernel: a key is under 4 GiB");
+            self.found.push(Found { pre: prefix(key), key: at, len, place: k });
+        }
+        self.walked = end;
+        let Cut { found, keys, runs, .. } = self;
+        found[ix(start)..]
+            .sort_unstable_by(|a, b| a.pre.cmp(&b.pre).then_with(|| key_of(keys, a).cmp(key_of(keys, b))));
+        let end = len32(found).expect("kernel: fewer than 2^32 rows");
+        if end > start {
+            runs.push(Run { at: start, end });
+        }
+    }
+
+    /// The second pass: rows handed out in order into `out`, at most
+    /// `size`'s.
+    fn hand_out(&mut self, g: &Group, c: &Chunks, size: Size, out: &mut Piece) {
+        let from = len64(&out.bytes);
+        let mut rows = 0u32;
+        while let Some(&r) = self.heap.first() {
+            if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes) {
+                break;
+            }
+            let run = &mut self.runs[ix(r)];
+            let f = self.found[ix(run.at)];
+            run.at += 1;
+            if run.at == run.end {
+                let last = self.heap.pop().unwrap_or(r);
+                if let Some(top) = self.heap.first_mut() {
+                    *top = last;
+                }
+            }
+            self.down(0);
+            out.bytes.extend_from_slice(key_of(&self.keys, &f));
+            let s = self.state[ix(f.place)];
+            let (v, len) = if s == UNTOUCHED {
+                let p = g.share.row(f.place).map(|row| c.place(row)).expect("kernel: a cut's place is given");
+                let at = len64(&out.bytes);
+                p.copy_value(&g.big, &mut out.bytes);
+                (p.applied(), u32::try_from(len64(&out.bytes) - at).expect("kernel: a value is under 4 GiB"))
+            } else {
+                let saved = self.saved[ix(s - 1)];
+                out.bytes.extend_from_slice(&self.values[ix(saved.at)..ix(saved.at) + ix(saved.len)]);
+                (saved.version, saved.len)
+            };
+            out.rows.push((f.len, len, v));
+            self.state[ix(f.place)] = PASSED;
+            rows += 1;
+        }
+    }
+
+    /// Whether run `a`'s next row comes before run `b`'s.
+    fn before(&self, a: u32, b: u32) -> bool {
+        let (x, y) = (&self.found[ix(self.runs[ix(a)].at)], &self.found[ix(self.runs[ix(b)].at)]);
+        x.pre < y.pre || x.pre == y.pre && key_of(&self.keys, x) < key_of(&self.keys, y)
+    }
+
+    /// Sifts the heap's entry at `k` down to its place.
+    fn down(&mut self, mut k: u32) {
+        let n = len32(&self.heap).expect("kernel: fewer than 2^32 runs");
+        loop {
+            let (l, r) = (2 * k + 1, 2 * k + 2);
+            let mut least = k;
+            if l < n && self.before(self.heap[ix(l)], self.heap[ix(least)]) {
+                least = l;
+            }
+            if r < n && self.before(self.heap[ix(r)], self.heap[ix(least)]) {
+                least = r;
+            }
+            if least == k {
+                return;
+            }
+            self.heap.swap(ix(k), ix(least));
+            k = least;
+        }
     }
 
     /// The entry `data`, which the group applies next: each place it
-    /// changes that the cut has not handed out is saved first. `mark` is
-    /// the mark of an earlier strict read of `data`, if any; gives the
-    /// mark of this one.
+    /// changes that the cut has not handed out or passed is saved first,
+    /// as it stands at the cut's index. `mark` is the mark of an earlier
+    /// strict read of `data`, if any; gives the mark of this one. An
+    /// entry that does not read changes no row, and is passed by.
     pub fn keep(
         &mut self,
-        _g: &Group,
-        _c: &Chunks,
-        _data: &[u8],
+        g: &Group,
+        c: &Chunks,
+        data: &[u8],
         mark: Option<Checked>,
-        _keys: &mut Keys,
+        keys: &mut Keys,
     ) -> Option<Checked> {
-        mark
+        if data.is_empty() || self.done() {
+            return mark;
+        }
+        let read = match mark {
+            Some(m) => wire::batch::open(data, m),
+            None => wire::batch::read(data, keys),
+        };
+        let Ok(b) = read else { return mark };
+        for rec in b.records() {
+            let Some((row, _, Some(_))) = parts(&rec.body) else { continue };
+            let Some(k) = g.place_of(c, row.bytes()) else { continue };
+            if k >= self.to || self.state[ix(k)] != UNTOUCHED {
+                continue;
+            }
+            let Some(p) = g.share.row(k).map(|r| c.place(r)) else { continue };
+            let at = len32(&self.values).expect("kernel: a cut's saved values are under 4 GiB");
+            p.copy_value(&g.big, &mut self.values);
+            self.saved.push(Saved { version: p.applied(), here: p.here_applied(), at, len: p.value_len() });
+            self.state[ix(k)] = len32(&self.saved).expect("kernel: fewer saved copies than places");
+        }
+        Some(b.checked())
     }
+}
+
+/// A found row's key.
+fn key_of<'k>(keys: &'k [u8], f: &Found) -> &'k [u8] {
+    &keys[ix(f.key)..ix(f.key) + ix(f.len)]
+}
+
+/// A key's order prefix: its slot (SHAPES 9 orders by it first), then the
+/// key's first 14 bytes, zeros past its end. Two keys whose prefixes
+/// differ are in the prefixes' order; two whose prefixes are equal are in
+/// their whole bytes' order.
+fn prefix(key: &[u8]) -> u128 {
+    let mut b = [0u8; 16];
+    let n = key.len().min(14);
+    b[2..2 + n].copy_from_slice(&key[..n]);
+    b[..2].copy_from_slice(&key_slot(key).to_be_bytes());
+    u128::from_be_bytes(b)
+}
+
+/// The slot of a row key's list, as SHAPES 9 orders rows: its first
+/// step's payload's, as `wire::change::Steps::payload` gives it, read by
+/// structure, since the key was read strictly when it was applied.
+fn key_slot(key: &[u8]) -> u16 {
+    let mut r = Reader::new(key);
+    let payload = (|| {
+        r.varint().ok()?;
+        if r.u8().ok()? == STEP_TEXT {
+            r.bytes().ok()
+        } else {
+            let from = r;
+            r.varint().ok()?;
+            Some(r.since(from))
+        }
+    })();
+    payload.map_or(0, |p| slot_of(p, SLOT_MASK))
 }
 
 /// A snapshot loaded into a new group, a piece a step.
 #[derive(Debug, Default)]
 pub struct Load {
     rows: u64,
+    /// The room a value's tags are read with.
+    keys: Keys,
 }
 
 impl Load {
-    /// Loads `s`'s tables into `g`, which holds nothing.
+    /// Loads `s`'s tables into `g`, a new group with nothing in it: the
+    /// applied index and the commit, each slot's sequence and the offset of
+    /// the next record, the streams with their kept answers, the writer time and
+    /// the ended sessions. Node steps no other input of the group until
+    /// [`Load::piece`] has taken every row.
+    ///
+    /// # Panics
+    /// If `g` holds anything, `s` is another group's, a cursor's slot is
+    /// not one `g` holds, or a stream's high mark is not its highest kept
+    /// answer: each the caller's fault, or a file `wire`'s checks passed
+    /// that no cut wrote.
     #[must_use]
-    pub fn begin(_g: &mut Group, _s: &Read<'_>) -> Load {
+    pub fn begin(g: &mut Group, s: &Read<'_>) -> Load {
+        assert!(
+            g.applied == 0 && g.next == 1 && g.share.given() == 0 && g.index.is_empty() && g.streams.all().is_empty(),
+            "kernel: a snapshot loads into a new group with nothing in it, not one at {}",
+            g.applied
+        );
+        assert!(
+            s.group.resource == g.opts.resource && s.group.group == g.opts.group,
+            "kernel: a snapshot of group {} of another resource or group loads into group {}",
+            s.group.group,
+            g.opts.group
+        );
+        let (first, count) = g.opts.held;
+        let mut next = 1u64;
+        for (slot, v) in s.cursor {
+            assert!(
+                u32::from(slot).wrapping_sub(first) < count,
+                "kernel: a snapshot's cursor names slot {slot}, which group {} does not hold",
+                g.opts.group
+            );
+            g.seq.apply(slot, v.seq());
+            next += v.seq();
+        }
+        g.seq.reset_ends();
+        // What a snapshot holds is committed: the commit starts at its
+        // index, as an install resets it (`raft-snapshot.10`, slice 1's).
+        g.applied = s.index;
+        g.tail.commit = g.tail.commit.max(s.index);
+        g.next = next;
+        g.next_end = next;
+        for st in s.streams() {
+            let id = g.streams.find(st.slot, st.stream);
+            for a in &st.answers {
+                let (version, current) = match a.position {
+                    Some((HAS_VERSION, v)) => (Some(v), None),
+                    Some((_, c)) => (None, Some(c)),
+                    None => (None, None),
+                };
+                let k = Kept::new(a.number, a.code, a.skipped, version, current, a.index);
+                g.streams.note(id, Side::Applied, 0, k, true);
+            }
+            let mark = g.streams.all()[ix(id)].applied.mark;
+            assert!(
+                mark == st.high,
+                "kernel: a snapshot's stream {} of slot {} has high mark {} and highest kept answer {mark}",
+                st.stream,
+                st.slot,
+                st.high
+            );
+        }
+        g.streams.reset_ends();
+        g.time.applied = s.writer_time;
+        g.time.end = s.writer_time;
+        for session in s.sessions() {
+            g.lapses.ended_applied(session);
+        }
         Load::default()
     }
 
-    /// One piece of rows from `rows` into `g`, at most `size`'s. True once
-    /// `rows` has ended.
+    /// One piece of rows from `rows` into `g`, at most `size`'s: each into
+    /// a new place and the key index, made in the open window, with no
+    /// notice. True once `rows` has ended.
+    ///
+    /// # Panics
+    /// If a key comes twice: a file `wire`'s checks passed that no cut
+    /// wrote.
     pub fn piece<'a>(
         &mut self,
-        _g: &mut Group,
-        _c: &mut Chunks,
-        _rows: &mut impl Iterator<Item = Row<'a>>,
-        _size: Size,
+        g: &mut Group,
+        c: &mut Chunks,
+        rows: &mut impl Iterator<Item = Row<'a>>,
+        size: Size,
     ) -> bool {
-        true
+        let (mut n, mut bytes) = (0u32, 0u64);
+        while n < size.rows.max(1) && bytes < u64::from(size.bytes) {
+            let Some(r) = rows.next() else { return true };
+            self.put(g, c, r);
+            n += 1;
+            bytes += len64(r.key) + len64(r.bytes);
+        }
+        false
+    }
+
+    /// One row into a new place.
+    fn put(&mut self, g: &mut Group, c: &mut Chunks, r: Row<'_>) {
+        let h = g.index.hash(r.key);
+        let found = g.index.find(h, |id| match id {
+            Id::Row(x) => c.place(x).key_is(&g.big, &KeyWords::pack(r.key)),
+            Id::Overlay(_) => false,
+        });
+        let Err(hole) = found else {
+            panic!("kernel: a snapshot holds a key twice, the row of version {:?}", r.version)
+        };
+        let row = g.share.give(c);
+        let p = c.place_mut(row);
+        p.make(&mut g.big, r.key, r.bytes, r.version, (r.version, true));
+        p.set_bytes_applied(holds_bytes(r.bytes, &mut self.keys));
+        g.window.made(p);
+        g.index.put(hole, Id::Row(row));
+        self.rows += 1;
     }
 
     /// How many rows it has loaded.
     #[must_use]
     pub fn rows(&self) -> u64 {
         self.rows
+    }
+}
+
+/// Whether a value holds bytes (value tag 10) at any depth, as the apply
+/// marks a whole-row set's. A scalar's tag is its first byte; an object or
+/// an array is walked, strictly, since `wire`'s walk by structure alone
+/// is its own (owed to `wire`, HEAL 2.10).
+fn holds_bytes(value: &[u8], keys: &mut Keys) -> bool {
+    match value.first() {
+        Some(&BYTES) => true,
+        Some(&(OBJECT | ARRAY)) => Reader::new(value).value_tags(keys).is_ok_and(|(_, tags)| tags & (1 << BYTES) != 0),
+        _ => false,
     }
 }
 
@@ -241,19 +733,26 @@ pub struct Log {
 }
 
 /// Whether an install of a snapshot at `index` and `term` keeps the log
-/// after it: only when the log holds `index` with `term`. `term_at` is
-/// the term of the log's entry at `index`, none when it holds none.
+/// after it: only when the log holds `index` with `term`
+/// (`raft-snapshot.9`, held by its rows; its marker is owed to the
+/// kernel's wall). `term_at` is the term of the log's entry at `index`,
+/// none when it holds none.
 #[must_use]
-pub fn keeps(_term_at: Option<u64>, _term: u64) -> bool {
-    false
+pub fn keeps(term_at: Option<u64>, term: u64) -> bool {
+    term_at == Some(term)
 }
 
 /// The group's log once an install row of a snapshot at `index` is
-/// applied: it starts after `index`, with the entries after it when the
-/// row says they are kept, and none when not.
+/// applied, at the install and at boot: it starts after `index`, with the
+/// entries after it when the row says they are kept, and none when not.
 #[must_use]
-pub fn installed(log: Log, _index: u64, _kept: bool) -> Log {
-    log
+pub fn installed(log: Log, index: u64, kept: bool) -> Log {
+    let first = index + 1;
+    if kept {
+        Log { first, last: log.last.max(index) }
+    } else {
+        Log { first, last: index }
+    }
 }
 
 /// What holds a group's log and files back beside its snapshot: the
@@ -262,9 +761,11 @@ pub fn installed(log: Log, _index: u64, _kept: bool) -> Log {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Keep<'a> {
     /// The index the history window starts at, if the resource keeps a
-    /// history.
+    /// history: a plain index, since the history setting's words for users
+    /// are the owner's (HEAL 7.3 item 9).
     pub history: Option<u64>,
-    /// The lowest index each reader and pin still needs.
+    /// The lowest index each reader and pin still needs, and the index of
+    /// each snapshot a send still reads.
     pub pins: &'a [u64],
 }
 
@@ -281,8 +782,11 @@ impl Trim {
         Trim::default()
     }
 
-    /// `io` flushed a snapshot file at `index`.
-    pub fn written(&mut self, _index: u64) {}
+    /// `io` flushed a snapshot file at `index`: a cut in flight never
+    /// counts, and an older one never moves the floor back.
+    pub fn written(&mut self, index: u64) {
+        self.written = self.written.max(index);
+    }
 
     /// The newest snapshot flushed, 0 for none.
     #[must_use]
@@ -292,20 +796,45 @@ impl Trim {
 
     /// The least log index the group must keep: entries below it may go.
     #[must_use]
-    pub fn floor(&self, _keep: &Keep<'_>) -> u64 {
-        0
+    pub fn floor(&self, keep: &Keep<'_>) -> u64 {
+        // No log goes before a snapshot is flushed, and then only below its
+        // index (`raft-snapshot.4`, `.5`: held by their rows; their markers
+        // are owed to the kernel's wall).
+        let mut floor = self.written.max(1);
+        // The history setting holds the log back to its window's start.
+        // Off, the window holds nothing.
+        if let Some(h) = keep.history {
+            floor = rule!("tier.8", floor.min(h), off = floor);
+        }
+        // A reader or a pin holds the log back to what it needs. Off, they
+        // hold nothing.
+        let pinned = keep.pins.iter().copied().min().unwrap_or(u64::MAX);
+        rule!("tier.10", floor.min(pinned), off = floor)
     }
 
-    /// Whether a group segment whose last entry is `last` may go. `newest`:
-    /// it is the group's newest segment.
+    /// Whether a group segment whose last entry is `last` may go: never
+    /// the newest, which holds the group's newest hard state, and else
+    /// only once no entry it holds is one the group keeps (`tier.10`).
     #[must_use]
-    pub fn segment_goes(&self, _keep: &Keep<'_>, _last: u64, _newest: bool) -> bool {
-        true
+    pub fn segment_goes(&self, keep: &Keep<'_>, last: u64, newest: bool) -> bool {
+        !newest && last < self.floor(keep)
     }
 
-    /// Whether the snapshot file at `index` may go.
+    /// Whether the snapshot file at `index` may go: never the newest
+    /// flushed one or one being written, never the history window's, and
+    /// never one a pin names.
     #[must_use]
-    pub fn snapshot_goes(&self, _keep: &Keep<'_>, _index: u64) -> bool {
-        true
+    pub fn snapshot_goes(&self, keep: &Keep<'_>, index: u64) -> bool {
+        if index >= self.written || keep.history == Some(index) {
+            return false;
+        }
+        // A snapshot a pin names stays (`tier.10`). Off, a pin holds none.
+        !rule!("tier.10", keep.pins.contains(&index), off = false)
     }
+}
+
+/// A buffer's room in bytes.
+fn room<T>(v: &Vec<T>) -> u64 {
+    let each = u64::try_from(size_of::<T>()).unwrap_or(u64::MAX);
+    u64::try_from(v.capacity()).unwrap_or(u64::MAX).saturating_mul(each)
 }

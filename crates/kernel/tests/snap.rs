@@ -8,7 +8,6 @@ mod common;
 mod snaps;
 
 #[test]
-#[ignore = "the rows come before the code: snap.rs's door gives nothing yet"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in snaps::rows::ROWS {
