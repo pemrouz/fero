@@ -38,10 +38,10 @@
 //! and the effects' (`Fx::room`), the stand-in for a heap call that
 //! `tests/quiet_room.rs` explains; read only with the `tally` feature.
 //!
-//! The last line times a thread parked and woken again, and parked again:
-//! what a quiet group's look costs when its thread must wake for it, under
-//! the reading that counts the whole process (HEAL 2.9, "What a quiet copy
-//! costs").
+//! The last line times two threads that wake each other in turn, each
+//! parked between: a round is two wakes, and half a round is what a quiet
+//! group's look costs when its thread must wake for it, under the reading
+//! that counts the whole process (HEAL 2.9, "What a quiet copy costs").
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --features tally --test quiet_speed -- --ignored --nocapture`.
@@ -322,8 +322,9 @@ fn time(g: &mut Groups, case: Case, batched: bool) -> Read {
     Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed, grew }
 }
 
-/// A thread parked and woken by another, then parked again, in
-/// nanoseconds a wake: the median of 5 runs of 20,000.
+/// Two threads that wake each other in turn through channels, each parked
+/// between, in nanoseconds a round of two wakes: the median of 5 runs of
+/// 20,000 rounds.
 fn thread_wake() -> u128 {
     use std::sync::mpsc;
     use std::thread;
@@ -385,5 +386,6 @@ fn speed() {
         all_awake(&mut g);
         println!("{n:>5} groups  the clock read twice {} ns; a copy {} bytes", floor(), size_of::<Quiet>());
     }
-    println!("a thread woken and parked again: {} ns", thread_wake());
+    let round = thread_wake();
+    println!("two threads waking each other: {round} ns a round, {} ns a wake", round / 2);
 }
