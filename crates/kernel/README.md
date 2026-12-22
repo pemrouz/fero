@@ -253,10 +253,10 @@ Built in step B5.
      that does not match the stream's bit 63, which is wrong in any slice
      (a deriver's marked write is judged since stage M's M2: below), a
      guard past `version` (but, since AV, a whole row's `absent` and
-     `present`, and since A2 a field's too; `equals`, `lock` and
-     `expired` stay left out), an op whose operand or bound is not a
-     number (since A2), an insert
-     or an order step, a write that would nest past 60, whatever the path
+     `present`, and since A2 a field's too, and since A2's last part
+     `equals` on a row and on a field; `lock` and `expired` stay left
+     out), an op whose operand or bound is not a number (since A2), an
+     insert or an order step, a write that would nest past 60, whatever the path
      names; then, since SR2b, a step `__proto__` is refused `bad-key`
      (`shape-rule.2`); then a name every JavaScript value inherits but
      `__proto__` is left out too (the order since SR2b's review). A

@@ -79,9 +79,11 @@ for a heap call. In its place the test scans the files these writers
 and readers run through, `value.rs` among them, for any word that makes
 a heap block, the stable sorts and `concat` among them. It leaves out by
 name the few items that make one on purpose: the owned `Value` tree and
-its reader, the room's type and its maker, and the deep compare
-(`equals`, an `Equals` guard's), which keeps a list of one object's keys
-past 16. An item is left out from its first line to the bracket that
+its reader, the room's type and its maker, and `equals(a, b)`, the deep
+compare with a room of its own for a caller with none (since slice 4's
+`equals` step; the judge calls `equals_in`, which keeps its members in
+the caller's room, so a warm compare makes no heap call). An item is
+left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are
 scanned.
 No read makes a room for keys of its own: such a room takes a block at
