@@ -3,13 +3,16 @@
 // answer.test.ts, that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FeroError, codeName, refused } from '../src/error.ts'
-import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
+import { CONFLICT, FeroError, TIMEOUT, codeName, refused } from '../src/error.ts'
+import { FROM, HEAD_MOST, type Issued, OP_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
-import { NOT_NOW_MS } from '../src/client.ts'
+import { Client, NOT_NOW_MS, QUEUE_BYTES, QUEUE_MOST, SESSIONS, WRITE_MS } from '../src/client.ts'
+import { MARK_STREAM } from '../src/codec/record.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
+import { type Change } from '../src/codec/change.ts'
+import { varintLen } from '../src/codec/num.ts'
 import { Script, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -200,6 +203,26 @@ test('the root takes no write: bad-path', async () => {
   assert.equal((await fails(f.set('a' as never, 1))).code, 'bad-path', 'a path that is not an array')
 })
 
+test('W2: a write at the root, in every form, is bad-path with nothing sent, its hint naming the ways and fero.drop (write-surface.5; spec/SURFACE.md 5.10 pick 2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const data = f.data as Any
+  const root = (e: FeroError, form: string): void => {
+    assert.equal(e.code, 'bad-path', form)
+    assert.match(e.hint, /each row, or each room, on its own/, form)
+    assert.match(e.hint, /fero\.drop\(name\), which is not built yet/, form)
+  }
+  root(await fails(f.set([], 1)), 'f.set([], v)')
+  root(await fails(f.remove([])), 'f.remove([])')
+  root(await fails(data.set(1)), 'f.data.set(v)')
+  root(await fails(data.remove()), 'f.data.remove()')
+  root(await fails(f.batch([{ key: [], value: 1 }])), 'a batch item of key []')
+  root(await fails(f.batch([{ key: [keyIn(0)], value: 1 }, { key: [], remove: true }])), 'a second item of key []')
+  root(await fails(f.set([], () => 1)), 'set(fn) at the root')
+  root(await fails(data.set(() => 1)), 'f.data.set(fn)')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+})
+
 test('an assignment throws a refusal at issue, and so does delete', async () => {
   const s = new Script()
   const f = await opened(s)
@@ -214,12 +237,11 @@ test('an assignment throws a refusal at issue, and so does delete', async () => 
   assert.deepEqual(remove, { type: 'remove', rows: ['k'], path: ['m'], at: null, value: undefined })
 })
 
-test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-arg', async () => {
+test('what the codec refuses is unencodable; a float goes out', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
   for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, { a: 'a\ud800' }]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
-  assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
   assert.equal(s.kind('write').length, 0)
   const hint = (await fails(f.set([k], 1n))).hint
   assert.doesNotMatch(hint, /whole numbers|32 bits/, 'the hint names every number, as the codec writes them')
@@ -253,17 +275,77 @@ test('an item that would not fit one frame is too-large', async () => {
   assert.equal((await fails(f.set([keyIn(0)], 'x'.repeat(CAP)))).code, 'too-large')
 })
 
+/** The length `n` at which `make(n)`'s change takes exactly `most` bytes: a text of about 1 MiB takes its length's varint of 3 bytes. */
+const sized = (make: (n: number) => Change, most: number): number => {
+  const n = most - 64 + (most - changeBytes(make(most - 64)))
+  assert.equal(changeBytes(make(n)), most)
+  return n
+}
+
+test('W1: a write whose record could never fit an empty batch is too-large at issue, nothing sent; one at the bound goes (write-surface.4; spec/SURFACE.md 5.10 pick 1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const most = ROOM_MOST - RECORD_MOST
+  assert.equal([RECORD_MOST, OP_MORE, ROOM_MOST].join(), [52, 8, 2 ** 20 - 55].join(), 'the kernel\'s bounds')
+  const big = (e: FeroError, what: string): void => {
+    assert.equal(e.code, 'too-large', what)
+    assert.match(e.hint, /at most 1 MiB/, what)
+  }
+  // A row's write: the largest the kernel takes goes, one byte more does not.
+  const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), most)
+  big(await fails(f.set([k], 'x'.repeat(row + 1))), 'a row one byte past')
+  assert.throws(() => { (f.data as Any)[k] = 'x'.repeat(row + 1) }, (e: unknown) => e instanceof FeroError && e.code === 'too-large')
+  // A field's write, and a remove whose path is long.
+  const field = sized((n) => ({ type: 'update', rows: [k], path: ['f'], at: null, value: 'x'.repeat(n) }), most)
+  big(await fails(f.set([k, 'f'], 'x'.repeat(field + 1))), 'a field one byte past')
+  const gone = sized((n) => ({ type: 'remove', rows: [k], path: ['p'.repeat(n)], at: null, value: undefined }), most)
+  big(await fails(f.remove([k, 'p'.repeat(gone + 1)])), 'a remove one byte past')
+  // An op: 8 bytes less, since its record holds its result.
+  const opAt = sized((n) => ({ type: 'update', rows: [k], path: ['p'.repeat(n)], at: null, value: 1 }), most - OP_MORE)
+  big(await fails(f.set([k, 'p'.repeat(opAt + 1)], op.incr(1))), 'an op one byte past')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.set([k], 'x'.repeat(row))
+  await f.set([k, 'f'], 'x'.repeat(field))
+  await f.remove([k, 'p'.repeat(gone)])
+  await f.set([k, 'p'.repeat(opAt)], op.incr(1))
+  await f.set([k, 'p'.repeat(opAt + 1)], 1)
+  assert.equal(s.kind('write').length, 5, 'at the bound each goes; a plain write of the op\'s key one byte past goes too')
+  assert.equal(s.last().ask.numbers.number, 5, 'no number taken by a refusal')
+})
+
+test('W1: a batch is reckoned with its items summed: past the bound it is too-large, nothing sent (write-surface.4)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const a = 'x'.repeat(500_000)
+  const first = changeBytes({ type: 'update', rows: [k], path: ['a'], at: null, value: a })
+  const b = sized((n) => ({ type: 'update', rows: [k], path: ['b'], at: null, value: 'x'.repeat(n) }), ROOM_MOST - 2 * RECORD_MOST - first)
+  const e = await fails(f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }]))
+  assert.equal(e.code, 'too-large')
+  assert.match(e.hint, /a batch holds at most 1 MiB/)
+  // An op's item counts 8 more.
+  const ops = sized((n) => ({ type: 'update', rows: [k], path: ['b'.repeat(n)], at: null, value: 1 }), ROOM_MOST - 2 * RECORD_MOST - first - OP_MORE)
+  assert.equal((await fails(f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'.repeat(ops + 1)], value: op.incr(1) }]))).code, 'too-large')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'], value: 'x'.repeat(b) }])
+  await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'.repeat(ops)], value: op.incr(1) }])
+  assert.equal(s.kind('write').length, 2, 'at the bound each goes')
+})
+
 /** The bytes of a write of `value` at row `k`, as encoded once at issue. */
 const itemBytes = (k: string, value: unknown): number =>
   encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
 
 test('too-large counts the whole ASK: its head at its most, the resource\'s name in the check, and the item, against the frame cap', async () => {
   const s = new Script()
-  const name = 'n'.repeat(3000)
+  // A name this long leaves the item under a record's bound (write-surface.4), so the frame's cap is what refuses.
+  const long = CAP - 900_000
+  const name = 'n'.repeat(long)
   const f = await opened(s, name)
   const k = keyIn(0)
-  const head = HEAD_MOST + 2 + 3000 + 2
-  // A string of n bytes takes n and its length's varint, 4 bytes at this size.
+  const head = HEAD_MOST + varintLen(long) + long + 2
+  // A string of n bytes takes n and its length's varint, 3 bytes at this size (about 900 KB).
   let n = CAP - head - 64
   n += CAP - (head + itemBytes(k, 'x'.repeat(n)))
   assert.equal(head + itemBytes(k, 'x'.repeat(n)), CAP, 'a write whose ASK is at most the cap')
@@ -336,7 +418,10 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
-  for (const w of [f.set(['k'], 1n), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
+  for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
+  take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))
   const h = f.set(['k'], 1)
   take(await fails(h.received))
   take(await fails(h.replicated))
@@ -680,4 +765,225 @@ test('A2\'s C1: an op is frozen and does nothing until a write takes it', () => 
   assert.equal(o.__op, 'incr')
   assert.equal(Object.prototype.toString.call(o), '[object fero.op]')
   assert.equal(Object.keys(o).join(), '__op')
+})
+
+// ---- A8's queue limit and methods-only (spec/SURFACE.md 5.10 picks 8 and 9; tests Q1 and M1) ----
+
+test('Q1: with 512 app writes unanswered the next is backpressure, retryAfter 50, nothing sent and no number taken; a call and a marked write go; one answer lets the next go (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const data = f.data as Any
+  const k = keyIn(0)
+  assert.equal(QUEUE_MOST, 512)
+  for (let i = 0; i < QUEUE_MOST; i++) void f.set([k], i)
+  await settle()
+  assert.equal(s.kind('write').length, 512)
+  const e = await fails(f.set([k], 'next'))
+  assert.deepEqual([e.code, e.outcome, e.retryAfter, e.key], ['backpressure', 'refused', NOT_NOW_MS, [k]])
+  assert.equal(NOT_NOW_MS, 50)
+  throwsCode(() => { data[k] = 1 }, 'backpressure')
+  assert.equal((await fails(f.remove([k]))).code, 'backpressure')
+  assert.equal((await fails(f.set([k, 'n'], op.incr(1)))).code, 'backpressure')
+  assert.equal((await fails(f.batch([{ key: [k, 'a'], value: 1 }, { key: [k, 'b'], value: 2 }]))).code, 'backpressure')
+  assert.equal((await fails(f.batch([{ key: [k, 'a'], value: 1 }]))).code, 'backpressure')
+  await settle()
+  assert.equal(s.kind('write').length, 512, 'nothing sent')
+  // A call is the door, and a deriver's marked write waits on its own pacing: both go.
+  const c = data[k].m(1)
+  const st = s.client.stream(MARK_STREAM | 0x31n)
+  const marked = s.client.write(s.client.resource('orders', []), [k], 'update', 1, undefined, { stream: st, number: 1n << 20n })
+  assert.ok(!(marked instanceof FeroError))
+  await settle()
+  assert.equal(s.kind('write').length, 513, 'the marked write goes')
+  assert.equal(await settled(c), true, 'the call goes, and is answered')
+  assert.equal(s.kind('call').at(-1)!.ask.numbers.number, 513, 'its number the next in the slot: no refusal took one')
+  // One answer, and the next write goes, with the next number.
+  s.reply(s.kind('write')[0]!, { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await settle()
+  void f.set([k], 'next')
+  await settle()
+  assert.equal(s.kind('write').length, 514)
+  assert.equal(s.last().ask.numbers.number, 514)
+  assert.equal((await fails(f.set([k], 'again'))).code, 'backpressure', 'full again')
+})
+
+test('Q1: the waiting writes\' bytes count too: 64 writes near 1 MiB, and the next past 64 MiB is backpressure, while a small one goes; one that takes them to 2^26 exactly goes, one byte more is refused; the line has no limit (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  const big = 'x'.repeat(1_040_000)
+  for (let i = 0; i < 64; i++) void f.set([k], big)
+  await settle()
+  assert.equal(s.kind('write').length, 64)
+  assert.ok(64 * itemBytes(k, big) <= QUEUE_BYTES && 65 * itemBytes(k, big) > QUEUE_BYTES)
+  const e = await fails(f.set([k], big))
+  assert.deepEqual([e.code, e.retryAfter], ['backpressure', NOT_NOW_MS])
+  void f.set([k], 'small')
+  await settle()
+  assert.equal(s.kind('write').length, 65, 'a write that fits goes')
+  // The edge: the bytes left to 2^26, as one write's item.
+  const left = QUEUE_BYTES - 64 * itemBytes(k, big) - itemBytes(k, 'small')
+  let n = left - 16
+  while (itemBytes(k, 'x'.repeat(n)) < left) n++
+  const edge = 'x'.repeat(n)
+  assert.deepEqual([itemBytes(k, edge), itemBytes(k, `${edge}x`)], [left, left + 1])
+  assert.equal((await fails(f.set([k], `${edge}x`))).code, 'backpressure', 'one byte past 2^26')
+  void f.set([k], edge)
+  await settle()
+  assert.equal(s.kind('write').length, 66, 'at 2^26 exactly, it goes')
+  assert.equal((await fails(f.set([k], 0))).code, 'backpressure', 'and then the smallest write is past it')
+  // On the line, a server's own asks, nothing is counted.
+  const line = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
+  const held = line.hold(line.resource('orders', ['line']))
+  for (let i = 0; i <= QUEUE_MOST; i++) assert.ok(!(line.write(held, [k], 'update', i, undefined) instanceof FeroError), String(i))
+})
+
+test('Q1: with 512 app writes unanswered, set(fn) is backpressure where it is issued: the verb rejects and the assignment throws, fn is never called and nothing is sent (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const data = f.data as Any
+  const k = keyIn(0)
+  for (let i = 0; i < QUEUE_MOST; i++) void f.set([k], i)
+  await settle()
+  const frames = s.frames.length
+  const subs = s.subs.length
+  let calls = 0
+  const fn = (): number => {
+    calls++
+    return 1
+  }
+  const e = await fails(f.set([k], fn))
+  assert.deepEqual([e.code, e.outcome, e.retryAfter, e.key], ['backpressure', 'refused', NOT_NOW_MS, [k]])
+  throwsCode(() => { data[k] = fn }, 'backpressure')
+  throwsCode(() => { data[k].n = fn }, 'backpressure')
+  await settle()
+  assert.equal(calls, 0, 'fn is never called')
+  assert.equal(s.subs.length, subs, 'no read is sent')
+  assert.equal(s.frames.length, frames, 'nothing is sent')
+})
+
+test('Q1: any end of a waiting write frees its place, not done alone: a conflict, an unknown outcome, a destroy and a timeout each let one more write go (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const g = await opened(s)
+  s.auto.writes = false
+  // Group 1's leader never comes up, so a write there is never sent and times out.
+  s.hold.add('b')
+  const k = keyIn(0)
+  void g.set([k], 'on the second handle')
+  void f.set([keyIn(1)], 'never sent')
+  for (let i = 0; i < QUEUE_MOST - 2; i++) void f.set([k], i)
+  await settle()
+  assert.equal((await fails(f.set([k], 'next'))).code, 'backpressure', 'full')
+  /** One more write goes, and then the queue is full again. */
+  const oneGoes = async (after: string): Promise<void> => {
+    const h = f.set([k], after)
+    await settle()
+    assert.equal(await settled(h), false, `after ${after}, the next write goes`)
+    assert.equal((await fails(f.set([k], 'more'))).code, 'backpressure', `after ${after}, one place alone`)
+  }
+  const sent = s.kind('write')
+  s.reply(sent[1]!, { code: CONFLICT })
+  s.flush()
+  await settle()
+  await oneGoes('a conflict')
+  // Code 90 from the leader: it may have committed, so its outcome is unknown.
+  s.reply(sent[2]!, { code: TIMEOUT })
+  s.flush()
+  await settle()
+  await oneGoes('an unknown outcome')
+  await g.destroy()
+  await oneGoes('a destroy')
+  s.tick(WRITE_MS)
+  await settle()
+  await oneGoes('a timeout')
+})
+
+test('Q1: each write of a set(fn) holds a place: with 511 others it fills the queue, and its answer frees it (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  for (let i = 0; i < QUEUE_MOST - 1; i++) void f.set([k], i)
+  const j = keyIn(0, 1)
+  const h = f.set([j], () => ({ n: 1 }))
+  await settle()
+  const w = s.kind('write').at(-1)!
+  const item = w.ask.item
+  assert.ok(item !== null && item.kind === 'write')
+  assert.deepEqual([s.kind('write').length, item.write.change.rows], [QUEUE_MOST, [j]], 'the set(fn)\'s write went, the 512th')
+  assert.equal((await fails(f.set([k], 'next'))).code, 'backpressure', 'it fills the queue')
+  s.reply(w, { code: 0, version: { epoch: 0, seq: 9 } })
+  s.flush()
+  await settle()
+  assert.equal(await settled(h), true)
+  const next = f.set([k], 'next')
+  await settle()
+  assert.equal(await settled(next), false, 'its answer freed its place')
+})
+
+test('Q1: the lease\'s writes are fero\'s own and never count: a renew goes while 512 app writes wait (write-surface.12)', async () => {
+  const s = new Script({ lease: true, sessionMs: 3_000 })
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  for (let i = 0; i < QUEUE_MOST; i++) void f.set([k], i)
+  await settle()
+  assert.equal((await fails(f.set([k], 'next'))).code, 'backpressure', 'full')
+  const id = s.idOf(SESSIONS)
+  const lease = (): number => s.kind('write').filter((g) => g.ask.resource.every((b, i) => b === id[i])).length
+  assert.equal(lease(), 1, 'the register, answered at the open')
+  s.tick(1_000)
+  await settle()
+  assert.equal(lease(), 2, 'the renew goes')
+})
+
+test('M1: with a method table known, a client\'s plain write in each form is methods-only, its hint naming the methods, and no frame is sent; a call and a get go (write-surface.14)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const data = f.data as Any
+  const k = keyIn(0)
+  s.client.resource('orders', []).methods = ['add', 'close']
+  const frames = s.frames.length
+  const only = (e: FeroError, form: string): void => {
+    assert.deepEqual([e.code, e.outcome], ['methods-only', 'refused'], form)
+    assert.equal(e.hint, 'Call one of its methods: add, close.', form)
+  }
+  only(await fails(f.set([k], 1)), 'set')
+  only(await fails(f.remove([k])), 'remove')
+  only(await fails(data[k].n.set(op.incr(1))), 'an op')
+  only(await fails(f.batch([{ key: [k], value: 1 }, { key: [k, 'a'], value: 2 }])), 'a batch')
+  only(await fails(f.set([k], () => 1)), 'set(fn)')
+  only(await fails(f.set([k], 1, { from: { [FROM]: () => 'taken' } }) as PromiseLike<unknown>), 'a deriver\'s marked write')
+  assert.throws(() => { data[k] = 1 }, (e: unknown) => e instanceof FeroError && e.code === 'methods-only')
+  only(await fails(f.set([''], 1)), 'before any other check')
+  await settle()
+  assert.equal(s.frames.length, frames, 'no frame sent')
+  assert.equal(await data[k].add(1), 'add:ok', 'a call goes')
+  assert.equal(await data[k].get(), undefined, 'a read goes')
+  // On the line nothing is refused so: a server's own write is its handler's.
+  const line = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
+  const res = line.resource('orders', ['line'])
+  res.methods = ['add']
+  assert.ok(!(line.write(line.hold(res), [k], 'update', 1, undefined) instanceof FeroError))
+})
+
+test('M1: with a method table known, a bare mark is methods-only, and no frame is sent (write-surface.15)', async () => {
+  const s = new Script()
+  await opened(s)
+  const res = s.client.resource('orders', [])
+  res.methods = ['add']
+  const frames = s.frames.length
+  const st = s.client.stream(MARK_STREAM | 0x31n)
+  const m = s.client.mark(res, st, 3000, 1n << 20n)
+  assert.ok(m instanceof FeroError)
+  assert.deepEqual([m.code, m.hint], ['methods-only', 'Call one of its methods: add.'])
+  await settle()
+  assert.equal(s.frames.length, frames)
+  res.methods = []
+  assert.ok(!(s.client.mark(res, st, 3000, 1n << 20n) instanceof FeroError), 'with no table, it goes')
 })

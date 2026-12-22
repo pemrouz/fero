@@ -41,6 +41,7 @@ import { atOrPast } from './positions.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
+import { runSetFn, setFnOpts } from './setfn.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
@@ -62,6 +63,13 @@ export const GAP_MS = 1
  * line's wait (client DESIGN 2.4, "The wait after not now"; spec/SHELL.md 2.8, H8 pick 13).
  */
 export const NOT_NOW_MS = 50
+/**
+ * The most app writes a client holds unanswered, and their most bytes, 2^26 (64 MiB): past
+ * either a write is refused `backpressure` where it is issued (`write-surface.12`; spec/SURFACE.md
+ * 5.10 pick 8). Its `retryAfter` is `NOT_NOW_MS`, the client's own wait after a not-now refusal.
+ */
+export const QUEUE_MOST = 512
+export const QUEUE_BYTES = 2 ** 26
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -89,6 +97,12 @@ export interface Resource {
   /** Its handles not destroyed: the resource ends at its last (`open.6`). */
   handles: number
   destroyed: boolean
+  /**
+   * Its method table's names, empty while none is known: a client's plain write and bare mark
+   * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
+   * fills it once A9 draws the table's bytes (`methods.6`).
+   */
+  methods: readonly string[]
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
@@ -124,6 +138,17 @@ interface Hint {
 
 /** A write's `done` that waits for a selection here to reach its version (`subscribe.25`). */
 interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack | Ack[] }
+
+/** A `set(fn)`'s next read, waiting for a selection here to pass a conflict's `current` (`write-surface.9`). */
+interface Later {
+  readonly res: string
+  readonly holder: Holder | null
+  readonly slot: number
+  readonly key: string
+  readonly at: Parts
+  readonly go: () => void
+  readonly stop: (e: unknown) => void
+}
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -215,6 +240,16 @@ export class Client {
   #close: Drained['close'] = []
   /** The writes' answers that wait for a selection (`subscribe.25`). */
   #parked: Parked[] = []
+  /** `set(fn)`s whose next read waits for a selection here (`write-surface.9`). */
+  #later: Later[] = []
+  /** `set(fn)`s not ended: each holds the process, as a write does. */
+  #setFns = 0
+  /**
+   * The app's writes not yet answered, and their encoded bytes (`write-surface.12`): each such
+   * attempt holds its bytes in `queued` until its end.
+   */
+  #queued = 0
+  #queueBytes = 0
   /** What the selections are given (select.ts). */
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
@@ -317,7 +352,7 @@ export class Client {
   }
 
   #register(name: string, seeds: readonly string[]): Resource {
-    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, listeners: [] }
+    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, methods: [], listeners: [] }
     this.#resources.set(name, res)
     this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null, fixed: null })
     return res
@@ -405,13 +440,24 @@ export class Client {
    * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
    * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
    * (pick 19); a session's number is taken here, and so is one for a stream given with no number
-   * (a server's run stream: the server page's 2.9, as built at S7b).
+   * (a server's run stream: the server page's 2.9, as built at S7b). `assign`: an assignment made
+   * it, so no one reads its handle.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number?: bigint }, told?: Told): unknown {
+    given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const plain = this.#methodsOnly(res, false)
+    if (plain !== null) return plain
+    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+      // An app's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7). A caller's stream, the lease's
+      // write and the line take none: a handler's reads are A9's.
+      if (given !== undefined || told !== undefined || this.#line !== null) {
+        return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
+      }
+      return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts, assign)
+    }
     // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
@@ -420,9 +466,6 @@ export class Client {
     const hook = hookOf(o.from)
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    }
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
     // An op as the set's whole value: its kind and bounds, its operand the change's value (op.ts).
     const made = type === 'update' ? opAtIssue(name, value) : null
@@ -441,12 +484,97 @@ export class Client {
     const body = encodeWrite(name, key, change, guard, marked, this.tally, op)
     if (body instanceof FeroError) return body
     if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, ...(op === undefined ? {} : { op }), body })
+    // An app's write counts in the queue; a marked one, the lease's and the line's do not.
+    const counted = !marked && this.#counts(res)
+    const full = counted ? this.#full(name, key.text, body.bytes.length) : null
+    if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     const again = (): typeof body => {
       const b = encodeWrite(name, key, change, guard, marked, this.tally, op)
       return b instanceof FeroError ? body : b
     }
-    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told)
+    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told, undefined, counted)
+  }
+
+  /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
+  #counts(res: Resource): boolean { return this.#line === null && res.name !== SESSIONS }
+
+  /**
+   * `backpressure` for a write of `bytes` while 512 writes wait, or when it would take their
+   * bytes past 64 MiB (`write-surface.12`; spec/SURFACE.md 5.10 pick 8); else null. Nothing is
+   * sent and no number taken.
+   */
+  #full(name: string, key: readonly string[] | undefined, bytes: number): FeroError | null {
+    // Off, there is no limit.
+    if (!rule('write-surface.12', () => this.#queued >= QUEUE_MOST || this.#queueBytes + bytes > QUEUE_BYTES, false)) return null
+    const detail = this.#queued >= QUEUE_MOST ? `${QUEUE_MOST} writes wait for their answers` : 'the writes that wait for their answers would pass 64 MiB'
+    return refused('backpressure', name, { ...(key === undefined ? {} : { key }), retryAfter: NOT_NOW_MS, detail })
+  }
+
+  /**
+   * `methods-only` for a client's plain write (`write-surface.14`), or bare mark (`mark`,
+   * `write-surface.15`), to a resource whose method table is known and not empty: its hint lists
+   * the methods (spec/SURFACE.md 5.10 pick 9). Never on the line: a server's own write is its
+   * handler's. Null when it goes.
+   */
+  #methodsOnly(res: Resource, mark: boolean): FeroError | null {
+    if (this.#line !== null || res.methods.length === 0) return null
+    // Off, the write goes.
+    const on = mark ? rule('write-surface.15', () => true, false) : rule('write-surface.14', () => true, false)
+    if (!on) return null
+    return refused('methods-only', res.name, {
+      detail: mark ? 'a bare mark on a resource written through its methods' : 'a write on a resource written through its methods',
+      hint: `Call one of its methods: ${res.methods.join(', ')}.`,
+    })
+  }
+
+  /**
+   * `set(fn)` at issue (spec/SURFACE.md 5.10 picks 3 to 7; setfn.ts): its options and its key
+   * checked here, a FeroError when they refuse it; else its handle, and its first read. Each try
+   * reads as `get({ version: true })` does, calls `fn` and writes through `write`, guarded by
+   * what it read, so a write of it is checked and counted as a set's. An assignment's has no
+   * reader, so what ends it refused goes to the fault printer instead (`fault.1`).
+   */
+  #setFn(res: Resource, holder: Holder | null, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown,
+    assign: boolean): Handle<unknown> | FeroError {
+    const name = res.name
+    const bad = setFnOpts(name, opts, steps.length > depthOf(name))
+    if (bad !== null) return bad
+    const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
+    if (key instanceof FeroError) return key
+    // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
+    if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', name, { key: key.text, detail: 'a number step in set(fn)' })
+    // A full queue refuses it here, before its first read, with nothing sent and `fn` not called
+    // (`write-surface.12`; spec/SURFACE.md 5.10 pick 8): its first write's bytes are not known
+    // yet, so they count as none. Each of its writes is checked again as it is issued.
+    const full = this.#counts(res) ? this.#full(name, key.text, 0) : null
+    if (full !== null) return full
+    const rows = key.rows as string[]
+    const path = key.path as string[]
+    const row = rows[0] as string
+    const slot = slotOfStep(row)
+    const at = holder ?? res
+    const handle = new Handle<unknown>(name)
+    this.#setFns++
+    runSetFn(name, key.text, path.length > 0, fn, {
+      read: () => {
+        if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: key.text, detail: 'set(fn) on a destroyed handle' }))
+        return this.reads.get(this.#net, res, rows, path, true)
+      },
+      wait: (current, go, stop) => {
+        const held = this.reads.heldAt(name, slot, row)
+        if (held === null || (held.at !== null && atOrPast(held.at, current))) return false
+        this.#later.push({ res: name, holder, slot, key: row, at: current, go, stop })
+        return true
+      },
+      write: (value, cond, told) => {
+        const w = this.write(at, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
+        return w instanceof FeroError ? w : null
+      },
+      over: () => { this.#setFns-- },
+      print: (where, e) => { this.#net.print(where, e) },
+    }, handle, assign)
+    return handle
   }
 
   /**
@@ -484,6 +612,8 @@ export class Client {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a batch on a destroyed handle' })
+    const plain = this.#methodsOnly(res, false)
+    if (plain !== null) return plain
     const stream = given?.stream ?? this.session
     // A batch takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a batch goes on a stream with no mark')
@@ -497,14 +627,18 @@ export class Client {
       // One item: the one write it is, its Ack the batch's one.
       const body = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
       if (body instanceof FeroError) return body
+      const full = this.#counts(res) ? this.#full(name, undefined, body.bytes.length) : null
+      if (full !== null) return full
       const again = (): typeof body => {
         const e = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
         return e instanceof FeroError ? body : e
       }
-      return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys) as Handle<Ack[]>
+      return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys, this.#counts(res)) as Handle<Ack[]>
     }
     this.tally.encodes++
     const body = b.body
+    const full = this.#counts(res) ? this.#full(name, undefined, body.bytes.length) : null
+    if (full !== null) return full
     const items = b.items
     const again = (): typeof body => {
       try {
@@ -515,7 +649,7 @@ export class Client {
         throw e
       }
     }
-    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys) as Handle<Ack[]>
+    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys, this.#counts(res)) as Handle<Ack[]>
   }
 
   /**
@@ -547,6 +681,8 @@ export class Client {
   mark(at: Resource | Holder, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
     const { res, holder } = whose(at)
     if (res.destroyed || holder?.closed === true) return refused('destroyed', res.name, { detail: 'a mark on a destroyed handle' })
+    const plain = this.#methodsOnly(res, true)
+    if (plain !== null) return plain
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
     const body = encodeMark(res.name, slot, this.tally)
@@ -601,7 +737,8 @@ export class Client {
   }
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
-    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told, items?: readonly (readonly string[])[]): Handle<unknown> {
+    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told, items?: readonly (readonly string[])[],
+    counted = false): Handle<unknown> {
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
     if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
@@ -621,13 +758,18 @@ export class Client {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
       ...(items === undefined ? {} : { items }),
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, made: this.#now, queued: counted ? body.bytes.length : -1, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
       },
     }
     this.#open.push(a)
+    // An app's write waits in the queue until its answer (`write-surface.12`).
+    if (counted) {
+      this.#queued++
+      this.#queueBytes += body.bytes.length
+    }
     this.#poke()
     return handle
   }
@@ -805,6 +947,10 @@ export class Client {
       const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' })
       this.#end(a, false, error, true)
     }
+    // A set(fn) waiting to read again: none of its writes is out, so it ends refused.
+    const stopped = this.#later.filter((w) => w.holder === h || (last && w.res === h.res.name))
+    this.#later = this.#later.filter((w) => !stopped.includes(w))
+    for (const w of stopped) w.stop(refused('destroyed', w.res, { key: [w.key], detail: 'destroy() while set(fn) waited to read again' }))
   }
 
   /**
@@ -908,7 +1054,7 @@ export class Client {
   waits(): boolean {
     for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
     for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
-    return this.#parked.length > 0 || this.reads.waiting() || this.reads.watching()
+    return this.#parked.length > 0 || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
 
   /**
@@ -1339,6 +1485,11 @@ export class Client {
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, parked = false): void {
     if (a.state === 'done') return
     a.state = 'done'
+    if (a.queued >= 0) {
+      this.#queued--
+      this.#queueBytes -= a.queued
+      a.queued = -1
+    }
     // An old life's number is forgotten with its life: it settles nothing in the new one.
     if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
     if (!parked) a.end(ok, value)
@@ -1355,16 +1506,32 @@ export class Client {
     return held !== null && (held.at === null || !atOrPast(held.at, v))
   }
 
-  /** A selection of `res` moved or ended: each write's answer that waited on it and need not now resolves. */
+  /**
+   * A selection of `res` moved or ended: each write's answer that waited on it and need not now
+   * resolves, and each `set(fn)` that waited on it to read again reads (`write-surface.9`).
+   */
   #settle(res: string): void {
-    if (this.#parked.length === 0) return
-    const go: Parked[] = []
-    this.#parked = this.#parked.filter((p) => {
-      if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
-      go.push(p)
-      return false
-    })
-    for (const p of go) p.a.end(true, p.ack)
+    if (this.#parked.length > 0) {
+      const go: Parked[] = []
+      this.#parked = this.#parked.filter((p) => {
+        if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
+        go.push(p)
+        return false
+      })
+      for (const p of go) p.a.end(true, p.ack)
+    }
+    // Each set(fn) whose selection has passed its conflict's current, or holds the row no more, reads again.
+    if (this.#later.length > 0) {
+      const go: Later[] = []
+      this.#later = this.#later.filter((w) => {
+        if (w.res !== res) return true
+        const held = this.reads.heldAt(res, w.slot, w.key)
+        if (held !== null && (held.at === null || !atOrPast(held.at, w.at))) return true
+        go.push(w)
+        return false
+      })
+      for (const w of go) w.go()
+    }
   }
 
   /**

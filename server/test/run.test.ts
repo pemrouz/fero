@@ -327,6 +327,28 @@ test('A2\'s S1: a handler\'s ctx.at.stock.set(op.incr(-n, { min: 0 })) goes in i
   })
 })
 
+test('A8\'s W1: a handler\'s write, or batch, whose record could never fit an empty batch is too-large there, and nothing goes down (write-surface.4; spec/SURFACE.md 5.10 pick 1)', async () => {
+  await withMain(async (line, m) => {
+    const got: unknown[] = []
+    await open(line, m, {
+      async big(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        const batch = ctx.batch as Batch
+        const half = 'x'.repeat(600_000)
+        const all = [at.n!.set('x'.repeat(2 ** 20)), batch([{ key: [P0, 'a'], value: half }, { key: [P0, 'b'], value: half }])]
+        for (const p of all) got.push(await Promise.resolve(p).then((v) => v, (e: unknown) => e))
+        return 'ok'
+      },
+    })
+    await call(line, m, 7, 'big', null)
+    assert.deepEqual(got.map(code), ['too-large refused', 'too-large refused'])
+    assert.match((got[0] as FeroError).hint, /a write holds at most 1 MiB/)
+    const s = step(line, m)
+    assert.deepEqual(s.hands.map(brief), [[['ended', 'ok'], []]], 'nothing but the end goes down')
+    assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])
+  })
+})
+
 test('A2\'s S1: an op a handler gives that A2 does not build is bad-arg there, and nothing goes down', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {

@@ -69,10 +69,9 @@ test('one frame a link a turn, whatever the asks (write-surface.13; CL1)', async
 test('past the frame cap a turn\'s messages take more frames, each under the cap', async () => {
   const s = new Script()
   const f = await opened(s)
-  const big = 'x'.repeat(2_500_000)
-  const a = f.set([keyIn(0, 0)], big)
-  const b = f.set([keyIn(0, 1)], big)
-  await Promise.all([a, b])
+  // Five writes, each under a record's bound of about 1 MiB (write-surface.4), pass the cap together.
+  const big = 'x'.repeat(1_000_000)
+  await Promise.all([0, 1, 2, 3, 4].map((i) => f.set([keyIn(0, i)], big)))
   const frames = s.frames.filter((x) => x.bytes.length > 1_000_000)
   assert.equal(frames.length, 2)
   for (const x of frames) assert.ok(x.bytes.length - HEAD <= CAP)

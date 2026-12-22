@@ -112,7 +112,7 @@ const handleOf = (c: Client, res: Resource): Opened => {
   const name = res.name
   const holder = c.hold(res)
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
-    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts, undefined, undefined, assign)
     if (!(r instanceof FeroError)) return r
     if (assign) throw r
     return ended(name, false, r)

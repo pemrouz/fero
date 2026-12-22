@@ -23,7 +23,7 @@ import { type AskBody, type AskWrite, type Guard, type Op, encodeAskItems } from
 import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key, guardOf, keyAtIssue, pastCap } from './write.ts'
+import { type Key, changeBytes, guardOf, keyAtIssue, pastCap, pastRoom } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
 import { isLens } from './lens.ts'
 
@@ -77,7 +77,7 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
   const type = hasRemove ? 'remove' : 'update'
   const value = o['value']
   if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-    return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Set a value: set(fn) is not built yet.' })
+    return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
   const made = type === 'update' ? opAtIssue(resource, value) : null
   if (made instanceof FeroError) return made
@@ -137,6 +137,12 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
   if (items.length < 2) return { items, body: null }
   try {
     const body = encodeItems(items)
+    // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
+    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
+    const ops = items.filter((i) => i.op !== undefined).length
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0)), false)) {
+      return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
+    }
     // The count takes a byte in the head already; one of 128 items or more takes more.
     if (pastCap(resource, 2, body.bytes.length + varintLen(items.length) - 1)) {
       return refused('too-large', resource, { detail: `a batch of ${body.bytes.length} bytes, past one frame with its head`, hint: 'Write less in one batch: it must fit one frame.' })

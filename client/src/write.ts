@@ -20,9 +20,10 @@
 import { rule } from './rule.ts'
 import { Refused, Writer, varintLen } from './codec/num.ts'
 import { type AskBody, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
-import { type Change, type ChangeType, type Step, HAS_MORE, putSteps } from './codec/change.ts'
+import { type Change, type ChangeType, type Step, HAS_MORE, putChange, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
+import { EMPTY } from './codec/batch.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
 import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
@@ -67,6 +68,35 @@ export const stepBytes = (rows: readonly Step[], path: readonly Step[]): number 
 /** Whether an ASK on `name` whose path takes `steps` bytes and whose body takes `body` would pass one frame's cap. */
 export const pastCap = (name: string, steps: number, body: number): boolean =>
   HEAD_MOST + (nameBytes(name) ?? CAP) + steps + body > CAP
+
+/**
+ * The most bytes a record adds to a batch past its change's (SHAPES 5.2): `wire`'s
+ * `record::HEAD_MOST`, 49, and 3 for an outcome's own bytes, as the kernel's `RECORD_MOST`.
+ */
+export const RECORD_MOST = 52
+/** The most an op's result adds past its operand, as the kernel's `OP_MORE` (spec/SURFACE.md 5.6 pick 9). */
+export const OP_MORE = 8
+/** The most bytes an empty batch takes in: 2^20 less its head and checksum, as the kernel's `ROOM_MOST` (`links.4`). */
+export const ROOM_MOST = 2 ** 20 - EMPTY
+
+/** The bytes of a change's fields 2 to 4 (SHAPES 5.1), as a record takes it whole. */
+export const changeBytes = (change: Change): number => {
+  const w = new Writer(64)
+  putChange(w, change)
+  return w.n
+}
+
+/**
+ * Whether changes whose items took `item` bytes, `ops` of them ops, would make records past an
+ * empty batch's room, as the kernel's batch cut reckons them (spec/SURFACE.md 5.10 pick 1): each
+ * a record's most past its change's bytes, and 8 more for an op. `changes` measures them, and is
+ * called only near the bound, since an item's bytes hold its change's.
+ */
+export const pastRoom = (item: number, count: number, ops: number, changes: () => number): boolean =>
+  item + count * RECORD_MOST + ops * OP_MORE > ROOM_MOST && changes() + count * RECORD_MOST + ops * OP_MORE > ROOM_MOST
+
+/** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
+export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
 
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
@@ -215,6 +245,16 @@ const textOf = (s: unknown): string => {
 }
 
 /**
+ * A write at the root (`write-surface.5`, its root half; spec/SURFACE.md 5.10 pick 2): `bad-path`,
+ * its hint naming the ways. Off, the plain hint of `bad-path`.
+ */
+export const rootWrite = (resource: string): FeroError =>
+  rule('write-surface.5', () => refused('bad-path', resource, {
+    detail: 'a write at the root',
+    hint: 'Write each row, or each room, on its own; to empty the whole resource, use fero.drop(name), which is not built yet.',
+  }), refused('bad-path', resource, { detail: 'a write at the root' }))
+
+/**
  * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
  * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
  * names is `invalid-key`, and so is a number step at or past 2^53 as the app gave it (V5-61); a field write
@@ -227,7 +267,7 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   const text = made.map(textOf)
   // Off, nothing is checked at issue but what the codec refuses.
   const fault = rule('write-surface.3', () => {
-    if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
+    if (made.length === 0) return rootWrite(resource)
     if (made.length < depth) {
       const plain = refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
       // A room's key, one step on a resource held at depth 2: its hint names the way to write a
@@ -325,6 +365,11 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
   try {
     tally.encodes++
     const body = encodeAskItem({ kind: 'write', write: op === undefined ? { change, guard, marked } : { change, guard, marked, op } })
+    // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
+    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting. Off, only the frame's cap.
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, op === undefined ? 0 : 1, () => changeBytes(change)), false)) {
+      return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
+    }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
     return body
   } catch (e) {
