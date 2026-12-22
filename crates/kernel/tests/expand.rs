@@ -1042,3 +1042,101 @@ fn s2_a_write_after_a_merge_reads_the_merged_row() {
     j.drop_batch();
     s2_reads_the_merged_row(&mut j, Some(7), "after a cut");
 }
+
+/// The last record of the open batch: its field path and value.
+fn last(j: &J) -> Option<(Vec<String>, Option<Vec<u8>>)> {
+    j.records().last().map(|r| (r.2.clone(), r.3.clone()))
+}
+
+/// S2: the record right after a run, in the same fold, is folded too: a
+/// whole-row set the walk meets after the merge's run, with no read
+/// between (the write before the merge keeps a fold, so the next read
+/// folds the run and the set from it). Fixed at the speed items' review:
+/// planted, the walk skipping the record after a run
+/// (`i = i.saturating_sub(m)` in `Ends::fold`) turns it red, where the
+/// suite was green on it.
+#[test]
+fn s2_a_whole_row_set_right_after_a_run_is_folded() {
+    let mut j = J::new();
+    j.ask(set("o", &[], obj(&[("a", int(1))])));
+    j.through(1);
+    j.ask(set("o", &["z"], int(7)));
+    j.ask(merge("o", obj(&[("a", int(10)), ("b", int(2))])));
+    j.ask(set("o", &[], obj(&[("a", int(1))])));
+    let n = s2_ask(&mut j, &["a"], &int(5), Guard::None, true);
+    assert_eq!(j.answer(n).1, 0, "the op taken");
+    assert_eq!(last(&j), Some((vec!["a".into()], Some(enc(&int(6))))), "the whole-row set after the run: 1 and 5");
+}
+
+/// A group whose row `o`, `{ a: 1, n: {} }` applied, took a merge and then
+/// the write `after`, in a batch placed, the batch after it dropped: a cut,
+/// so the next read folds every record from the applied row in one walk,
+/// the merge's run and the record right after it.
+fn after_a_run_past_a_cut(after: A) -> J {
+    let mut j = J::new();
+    j.ask(set("o", &[], obj(&[("a", int(1)), ("n", obj(&[]))])));
+    j.through(1);
+    j.ask(merge("o", obj(&[("a", int(10)), ("b", int(2))])));
+    j.ask(after);
+    j.seal(2);
+    j.ask(set("p", &[], int(1)));
+    j.seal_waits();
+    j.drop_batch();
+    j
+}
+
+/// S2, past a cut: a field write two steps deep right after the run is
+/// folded. Planted as above, red.
+#[test]
+fn s2_past_a_cut_a_deeper_write_right_after_a_run_is_folded() {
+    let mut j = after_a_run_past_a_cut(set("o", &["n", "x"], int(1)));
+    let n = s2_ask(&mut j, &["n", "x"], &int(2), Guard::Present, false);
+    assert_eq!(j.answer(n).1, 0, "n.x is there");
+    let n = s2_ask(&mut j, &["a"], &int(5), Guard::None, true);
+    assert_eq!(j.answer(n).1, 0, "the op taken");
+    assert_eq!(last(&j), Some((vec!["a".into()], Some(enc(&int(15))))), "the run folded before it");
+}
+
+/// S2, past a cut: a field remove right after the run is folded. Planted
+/// as above, red.
+#[test]
+fn s2_past_a_cut_a_field_remove_right_after_a_run_is_folded() {
+    let mut j = after_a_run_past_a_cut(A { what: Do::Plain(None), ..set("o", &["a"], Value::Null) });
+    let n = s2_ask(&mut j, &["a"], &int(1), Guard::Absent, false);
+    assert_eq!(j.answer(n).1, 0, "a is not there");
+    let n = s2_ask(&mut j, &["b"], &int(1), Guard::Present, false);
+    assert_eq!(j.answer(n).1, 0, "b, the run's, is");
+}
+
+/// S2: a set at a number step is never a run's name, though its step is
+/// one step deep: the walk folds it by `set_at`, as field `0`, and the
+/// sets after it as a run. Past a cut, so one walk folds the three. Fixed
+/// at the speed items' review: planted, the walk reading the step's
+/// number as a text's length (the step's tag not checked), so field `0`
+/// is written as a field named by the empty text, turns it red, where the
+/// suite was green on it.
+#[test]
+fn s2_a_number_step_is_never_a_run_s_name() {
+    let mut j = J::new();
+    j.ask(set("o", &[], obj(&[("a", int(1))])));
+    j.through(1);
+    let rows = [Step::Text(P), Step::Text("o")];
+    let mut w = Vec::new();
+    put_ask_write(&mut w, Type::Update, &rows, &[Step::Number(0)], None, Some(&enc(&int(5))), Guard::None);
+    let number = j.next;
+    j.next += 1;
+    j.send(&w, number);
+    assert_eq!(j.answer(number).1, 0, "the set at a number step taken");
+    j.ask(set("o", &["b"], int(2)));
+    j.ask(set("o", &["c"], int(3)));
+    j.seal(2);
+    j.ask(set("p", &[], int(1)));
+    j.seal_waits();
+    j.drop_batch();
+    let n = s2_ask(&mut j, &["0"], &int(1), Guard::Present, false);
+    assert_eq!(j.answer(n).1, 0, "field 0 is there");
+    let n = s2_ask(&mut j, &[""], &int(1), Guard::Absent, false);
+    assert_eq!(j.answer(n).1, 0, "no field named by the empty text");
+    let n = s2_ask(&mut j, &["c"], &int(1), Guard::Present, false);
+    assert_eq!(j.answer(n).1, 0, "the run after it folded");
+}
