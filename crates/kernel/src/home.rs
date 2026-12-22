@@ -247,13 +247,20 @@ impl Home {
 
     /// Whether group `group`'s record shows a config that leaves `peer`
     /// out, so `peer`'s removed copy may delete its files
-    /// (`meta-directory.4`). False for a group with no record.
+    /// (`meta-directory.4`). `joined` is the incarnation and the group's
+    /// own log index of the config entry that last made `peer` a member:
+    /// the record must reflect it or a later one (its incarnation and `at`
+    /// at or above it, `at` read within an incarnation), or a copy added
+    /// after the record's `at` would look removed before the record
+    /// catches up. False for a group with no record.
     #[must_use]
-    pub fn without(&self, group: u16, peer: u64) -> bool {
+    pub fn without(&self, group: u16, peer: u64, joined: (u64, u64)) -> bool {
         self.rec(group).is_some_and(|r| {
             rule!(
                 "meta-directory.4",
-                r.voters.binary_search(&peer).is_err() && r.learners.binary_search(&peer).is_err(),
+                (r.incarnation, r.at) >= joined
+                    && r.voters.binary_search(&peer).is_err()
+                    && r.learners.binary_search(&peer).is_err(),
                 off = true
             )
         })

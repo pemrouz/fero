@@ -52,6 +52,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("meta-directory.1", "an_update_with_a_shorter_placement_takes_its_config_alone"),
     ("meta-directory.1", "the_table_follows_the_pages_model"),
     ("meta-directory.4", "a_removed_copy_may_delete_once_the_record_leaves_it_out"),
+    ("meta-directory.4", "a_copy_added_after_the_records_at_is_not_removed"),
 ];
 
 /// The rows that are red now, a panic counted as red.

@@ -62,6 +62,7 @@ pub const ROWS: &[(&str, Row)] = &[
         "a_removed_copy_may_delete_once_the_record_leaves_it_out",
         a_removed_copy_may_delete_once_the_record_leaves_it_out,
     ),
+    ("a_copy_added_after_the_records_at_is_not_removed", a_copy_added_after_the_records_at_is_not_removed),
     ("the_members_record_is_taken_whole_each_time", the_members_record_is_taken_whole_each_time),
     ("the_members_record_feeds_a_table_of_machines", the_members_record_feeds_a_table_of_machines),
     ("the_slot_table_gives_each_slot_its_group", the_slot_table_gives_each_slot_its_group),
@@ -481,12 +482,38 @@ fn a_lead_hint_sets_the_preferred_member() -> Result<(), String> {
 fn a_removed_copy_may_delete_once_the_record_leaves_it_out() -> Result<(), String> {
     let mut h = founded(2)?;
     apply(&mut h, 2, &update(1, 0, &[A, B, C], &[D], A, &[A, B, C, D], 5))?;
-    same("D, a learner", h.without(1, D), false)?;
-    same("C, a voter", h.without(1, C), false)?;
+    // Each copy joined at or before the update at 5.
+    same("D, a learner", h.without(1, D, (0, 5)), false)?;
+    same("C, a voter", h.without(1, C, (0, 5)), false)?;
     apply(&mut h, 3, &update(1, 0, &[A, B, D], &[], A, &[A, B, D], 6))?;
-    same("C, removed", h.without(1, C), true)?;
-    same("D, now a voter", h.without(1, D), false)?;
-    same("a group with no record", h.without(7, C), false)
+    same("C, removed", h.without(1, C, (0, 5)), true)?;
+    same("D, now a voter", h.without(1, D, (0, 5)), false)?;
+    same("a group with no record", h.without(7, C, (0, 0)), false)
+}
+
+/// `meta-directory.4`: a copy added after the record's `at` is not named
+/// by the record yet, and is not removed. The lookup says yes only once
+/// the record reflects the config entry that last made the copy a member,
+/// or a later one: its `at` at or above that entry's index, within an
+/// incarnation, or a record of a higher incarnation, whose `at` may be
+/// lower after a recover.
+fn a_copy_added_after_the_records_at_is_not_removed() -> Result<(), String> {
+    let mut h = founded(2)?;
+    apply(&mut h, 2, &update(1, 0, &[A, B, C], &[], A, &[A, B, C], 5))?;
+    // E is added as a learner at the group's index 7; the record is at 5.
+    same("E, added at 7, the record at 5", h.without(1, E, (0, 7)), false)?;
+    apply(&mut h, 3, &update(1, 0, &[A, B, C], &[E], A, &[A, B, C, E], 7))?;
+    same("E, named at 7", h.without(1, E, (0, 7)), false)?;
+    // E is taken out at 9: once the record reflects 9, it may delete.
+    apply(&mut h, 4, &update(1, 0, &[A, B, C], &[], A, &[A, B, C], 9))?;
+    same("E, taken out at 9", h.without(1, E, (0, 7)), true)?;
+    // E added again at 12 is not removed by the record at 9.
+    same("E, added again at 12, the record at 9", h.without(1, E, (0, 12)), false)?;
+    // A recover: the record of incarnation 1 is past every entry of
+    // incarnation 0, though its `at` is lower.
+    apply(&mut h, 5, &update(1, 1, &[A, B], &[], A, &[A, B], 3))?;
+    same("E, added at 12 of incarnation 0, the record at 3 of 1", h.without(1, E, (0, 12)), true)?;
+    same("E, added at 4 of incarnation 1, the record at 3", h.without(1, E, (1, 4)), false)
 }
 
 /// The members record is the whole table each time: the second replaces
