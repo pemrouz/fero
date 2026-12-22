@@ -45,7 +45,8 @@ use std::panic::catch_unwind;
 /// red by a failed check, not a panic; an id listed twice must turn both
 /// red. HEAL 4's `watchdog` tests, the kernel's half: `.1`, a stalled
 /// leader that leads on, in a row, at rest in drawn runs while a healthy
-/// follower holds every entry, and in the gap's script; `.2`, a copy that
+/// follower holds every entry, and in the gap's script, and its group let
+/// go quiet before it is handed away; `.2`, a copy that
 /// stands, or takes a transfer, while told stalled, in a row and in drawn
 /// runs, where a stalled server is then handed a group; `.3`, an answer
 /// that says healthy, so a drawn leader hands its group to a stalled
@@ -59,6 +60,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("watchdog.1", "a_stalled_leader_hands_its_group_away"),
     ("watchdog.1", "at_rest_no_stalled_server_leads_a_group_a_healthy_follower_could_lead"),
     ("watchdog.1", "a_thread_not_told_stands_and_wins_then_hands_the_group_away"),
+    ("watchdog.1", "a_stalled_leaders_group_stays_awake_until_handed_away"),
     ("watchdog.2", "a_thread_told_stalled_stands_for_nothing"),
     ("watchdog.2", "a_stalled_thread_takes_no_transfer_and_asks_no_hand_back"),
     ("watchdog.2", "no_copy_stands_while_its_thread_is_told_stalled"),

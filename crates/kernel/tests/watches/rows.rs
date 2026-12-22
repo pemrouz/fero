@@ -4,6 +4,7 @@
 
 use kernel::heal::{Pull, PullFacts, PullState};
 use kernel::members::{DRAINING, FULL, RETIRING};
+use kernel::quiet::{self, Quiet};
 use kernel::watch::{Told, Verdict, Watch, NEVER, TAKE};
 use wire::raft::{self, Appended, Head, Kind, Raft};
 use wire::raft_heal;
@@ -53,6 +54,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_hand_back_ask_that_can_go_goes", a_hand_back_ask_that_can_go_goes),
     ("a_kept_hint_does_not_hold_the_hand_away", a_kept_hint_does_not_hold_the_hand_away),
     ("heal_says_it_handed_the_group_away", heal_says_it_handed_the_group_away),
+    ("a_stalled_leaders_group_stays_awake_until_handed_away", a_stalled_leaders_group_stays_awake_until_handed_away),
     ("the_judge_follows_its_plain_model", world::the_judge_follows_its_plain_model),
     (
         "at_rest_no_stalled_server_leads_a_group_a_healthy_follower_could_lead",
@@ -208,8 +210,8 @@ fn a_thread_told_nothing_is_healthy() -> Result<(), String> {
     let t = Told::new();
     same(
         "a new thread",
-        (t.stalled(), t.stands(), t.hands_away(), t.unhealthy(), t.busy()),
-        (false, true, false, false, false),
+        (t.stalled(), t.stands(), t.hands_away(), t.keeps_awake(), t.unhealthy(), t.busy()),
+        (false, true, false, false, false, false),
     )
 }
 
@@ -260,8 +262,8 @@ fn told_healthy_again_a_thread_is_as_before() -> Result<(), String> {
     same("healthy again", t, Told::new())?;
     same(
         "its reads",
-        (t.stalled(), t.stands(), t.hands_away(), t.unhealthy(), t.busy()),
-        (false, true, false, false, false),
+        (t.stalled(), t.stands(), t.hands_away(), t.keeps_awake(), t.unhealthy(), t.busy()),
+        (false, true, false, false, false, false),
     )
 }
 
@@ -487,4 +489,62 @@ fn heal_says_it_handed_the_group_away() -> Result<(), String> {
     hold(!b.heal.handed(), "not once told healthy")?;
     b.heal.stalled(told(Verdict::Stalled).hands_away());
     hold(!b.heal.handed(), "not when told stalled again, before a transfer")
+}
+
+/// `watchdog.1`, a line of it (HEAL 2.8, "What Node does after HT"; 2.9's
+/// `Facts`): while a copy leads and its thread is told stalled, Node gives
+/// quiet's busy fact as true (`Told::keeps_awake`), so the group never
+/// goes quiet before it is handed away. Its leader, `A`, wired as Node
+/// wires it: a tick each heartbeat while its quiet state ticks it, none
+/// once quiet; awake, it heartbeats and each follower answers. Told
+/// healthy, the group goes quiet at its second idle tick. Told stalled,
+/// with every follower's last answer stalled until 5 s, it stays awake,
+/// hands the group to `B` once `B` answers healthy, and, that transfer
+/// dropped (Raft's in flight for `election.ms`, then given up), again
+/// after `won`. In the first form a stalled leader went quiet at once, and
+/// once its first transfer was given up, and never handed the group away.
+fn a_stalled_leaders_group_stays_awake_until_handed_away() -> Result<(), String> {
+    const BEAT: u64 = 100;
+    const ELECTION: u64 = 500;
+    same("the read", (Told::new().keeps_awake(), told(Verdict::Stalled).keeps_awake()), (false, true))?;
+    // The ticks it was awake, and each transfer's time from `NOW`.
+    let run = |t: &Told, healthy_at: u64, until: u64| -> (u64, Vec<u64>) {
+        let mut b = heals::W { stalled: vec![B, C], ..healthy() }.build();
+        b.heal.stalled(t.hands_away());
+        let mut q = Quiet::new(peer(A), ELECTION);
+        q.voters(&[peer(B), peer(C)]);
+        let mut fx = quiet::Fx::new();
+        let (mut awake, mut transfers, mut moving) = (0, Vec::new(), 0);
+        let mut now = NOW;
+        while now <= until {
+            if q.ticks() {
+                awake += 1;
+                for p in [B, C] {
+                    b.heal.answer(peer(p), 12, now < healthy_at, now);
+                }
+                if let Got::Transfer(..) = b.tick(now) {
+                    transfers.push(now - NOW);
+                    moving = now + ELECTION;
+                }
+                let f = quiet::Facts {
+                    term: 3,
+                    lead: peer(A),
+                    commit: 12,
+                    last: 12,
+                    last_term: 3,
+                    busy: now < moving || t.keeps_awake(),
+                    matches: &[12, 12],
+                };
+                q.tick(now, &f, &[Some(now), Some(now)], &mut fx);
+            }
+            now += BEAT;
+        }
+        (awake, transfers)
+    };
+    same("told healthy: quiet at the second tick", run(&Told::new(), NOW, NOW + 10_000), (2, Vec::new()))?;
+    let (awake, transfers) = run(&told(Verdict::Stalled), NOW + 5_000, NOW + 5_000 + WON);
+    same("told stalled, its followers stalled until 5 s: the transfers", transfers, vec![5_000, 5_000 + WON])?;
+    same("awake throughout", awake, (5_000 + WON) / BEAT + 1)?;
+    let (_, transfers) = run(&told(Verdict::Stalled), NOW, NOW + 2 * WON);
+    same("told stalled, its first transfer dropped: the transfers", transfers, vec![0, WON, 2 * WON])
 }

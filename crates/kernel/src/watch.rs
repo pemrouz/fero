@@ -18,7 +18,8 @@
 //! last one said in a [`Told`], and every record is one field read of it:
 //! - `watchdog.1`: a stalled server's leaders hand their groups away
 //!   ([`Told::hands_away`], which Node gives each copy's
-//!   [`crate::heal::Heal::stalled`]);
+//!   [`crate::heal::Heal::stalled`]), and keep them awake until then
+//!   ([`Told::keeps_awake`], quiet's busy fact);
 //! - `watchdog.2`: it stands for no group ([`Told::stands`]), takes no
 //!   transfer and asks for no hand-back (`heal.rs`'s `Pull`, given
 //!   [`Told::stalled`]); it still votes;
@@ -198,6 +199,18 @@ impl Told {
         // `watchdog.1`: a stalled server hands away each group it leads.
         // Off, it leads on.
         rule!("watchdog.1", self.stalled, off = false)
+    }
+
+    /// `watchdog.1`, a line of it: whether each group a copy of this
+    /// thread leads is kept awake, what Node gives as quiet's busy fact
+    /// (`quiet::Facts::busy`, HEAL 2.9) for each copy it leads, beside
+    /// its Raft's own. A group to be handed away never goes quiet, so its
+    /// Raft ticks, its followers answer and its heal steps until one can
+    /// take it. It reads `hands_away`, so it turns off with it.
+    #[inline]
+    #[must_use]
+    pub fn keeps_awake(&self) -> bool {
+        self.hands_away()
     }
 
     /// `watchdog.3`: `APPENDED`'s bit 5 on each answer this thread's
