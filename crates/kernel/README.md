@@ -233,6 +233,19 @@ simulator's event tables for E7 and E11 drive the apply too, long rows,
 refused edits and removed rows included, and each of the three markers
 turns them red when switched off (`sim-run kernel-events --off <id>`).
 
+Since slice 4's apply step ([spec/SURFACE.md](../../spec/SURFACE.md)
+5.14), a merge's run, two or more field sets one text step deep on one
+row in one entry, is folded in one pass while nothing listens
+(`fold_run`, through `wire::edit::set_each`): the row read once and
+written once, and each record then given its version, notice, kept
+answer and log-end facts as its own fold gives them. A run is looked
+for only in a batch that may hold one: on the leader a batch a merge
+was judged into, on a follower an entry with two records in a row on
+one key; every other batch walks a loop with no look. While something
+listens each record is folded alone, as above. `tests/runs.rs` holds it:
+seeded runs against a plain model that folds each record alone, and
+against a twin copy that always listens.
+
 ## The judge and its tables
 
 Built in step B5.

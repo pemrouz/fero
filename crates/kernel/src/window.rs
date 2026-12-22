@@ -157,6 +157,7 @@ impl Window {
     /// Saves `p` as the last take left it, before the open window's first
     /// edit of it, and marks it. A place the open window already edited, or
     /// made, is marked already and saves nothing.
+    #[inline(always)]
     pub(crate) fn save(&mut self, p: &mut Place, big: &Big) {
         if p.mark() == self.number {
             return;
@@ -214,6 +215,7 @@ impl Window {
     /// While something listens it carries the row's bytes, unless bit 3 or
     /// bit 5 is set, and on the row's first notice in the window bit 2 and
     /// the row as the last take left it. Gives whether it made one.
+    #[inline(always)]
     pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8, made: bool) -> bool {
         let version = p.applied();
         if !self.listening {
@@ -312,6 +314,13 @@ impl Window {
             };
             fx.again.push(Again { row: n.row, before });
         }
+    }
+
+    /// Whether something listens in the open window: then each notice
+    /// carries its row after its record, so the apply folds no run in one
+    /// pass (spec/SURFACE.md 5.14).
+    pub(crate) fn listening(&self) -> bool {
+        self.listening
     }
 
     /// E13: a listener comes or goes, from the next take. A switch off is
