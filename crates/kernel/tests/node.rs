@@ -107,12 +107,14 @@ use kernel::{
 };
 use wire::answer::Member;
 use wire::ask::{
-    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH,
+    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_op_write, put_ask_write, put_call, AskHead, AskKind, Check,
+    Guard, NO_PATH,
 };
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::link::{put_hello, Hello, Role};
+use wire::op::Op;
 use wire::raft::Kind;
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
@@ -741,10 +743,10 @@ fn part(g: u16) -> String {
 enum G {
     None,
     Version(u64),
-    /// Left out in slice 1: the judge answers it `LEFT_OUT`. (Since AV a
-    /// whole row's `absent` is judged, so `expired` stands for a guard
-    /// left out: spec/SURFACE.md 5.5 pick 10.)
-    Expired,
+    /// Left out: an op whose operand is a text, which the judge leaves out
+    /// until the owner answers spec/SURFACE.md 7.3 item 11 (since A3's ttl
+    /// step `expired` is judged: 5.13 pick 13).
+    LeftOut,
 }
 
 /// One ask a row sends.
@@ -855,11 +857,15 @@ impl W {
                 let guard = match self.guard {
                     G::None => Guard::None,
                     G::Version(seq) => Guard::Version(Version::new(0, seq).unwrap()),
-                    G::Expired => Guard::Expired,
+                    G::LeftOut => Guard::None,
                 };
                 let rows = [Step::Text(&self.part), Step::Text(self.row)];
                 if self.remove {
                     put_ask_write(&mut out, Type::Remove, &rows, &path, None, None, guard);
+                } else if matches!(self.guard, G::LeftOut) {
+                    let mut t = Vec::new();
+                    put_value(&mut t, &Value::Text("a".into()));
+                    put_ask_op_write(&mut out, self.marked, &rows, &path, &t, Guard::None, Op::Add);
                 } else if self.marked {
                     put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
                 } else {
@@ -1403,7 +1409,7 @@ fn n_refuse_the_judge_s_refusals_go_out() {
         // of its own.
         W { guard: G::Version(5), stream: 1, ..w(0, 0, 1) },
         W { field: Some("f"), stream: 2, ..w(1, 0, 1) },
-        W { guard: G::Expired, stream: 3, ..w(2, 0, 1) },
+        W { guard: G::LeftOut, stream: 3, ..w(2, 0, 1) },
         W { stream: 4, ..w(3, 0, 3) },
     ];
     let want = [
@@ -1440,9 +1446,9 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     // What slice 1 leaves out: `bad-shape` on a first send; on a resend,
     // and on a marked write's first send, no answer.
     let left = [
-        W { guard: G::Expired, stream: 8, ..w(2, 0, 1) },
-        W { guard: G::Expired, stream: 9, copy: 1, ..w(3, 0, 1) },
-        W { guard: G::Expired, marked: true, stream: 10, ..w(4, 0, 1) },
+        W { guard: G::LeftOut, stream: 8, ..w(2, 0, 1) },
+        W { guard: G::LeftOut, stream: 9, copy: 1, ..w(3, 0, 1) },
+        W { guard: G::LeftOut, marked: true, stream: 10, ..w(4, 0, 1) },
     ];
     assert_eq!(t.send(1, &left), [a(1, 2, LEFT_OUT_AS).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);
