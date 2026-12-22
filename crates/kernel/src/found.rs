@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::Run;
-use wire::num::{ix, ix64, len64};
+use wire::num::{ix, ix64, len64, put_u16};
 use wire::raft_heal::{Message, Snapshot, Verb};
 use wire::record::Body as RecordBody;
 use wire::slot::{SLOTS, SLOT_MASK};
@@ -686,6 +686,14 @@ fn system(f: &Founding<'_>, table: &[Run], out: &mut Vec<u8>, scratch: &mut Vec<
     let made = rule!("genesis-conditional-create.4", f.groups, off = 1);
     // The founder is the one listed machine: every group's first voter.
     let mut listed = [(me, 0u32)];
+    // A group record differs from the last only by its group number, its
+    // first field, while its voter is the same: so the whole record is
+    // written once a voter, into `whole`, and each group's is a copy of it
+    // with its number written over (`at`, its place in the record).
+    let mut whole = Vec::new();
+    let mut number = Vec::new();
+    let mut at = 0;
+    let mut written = None;
     for group in 0..made {
         let voter = first_voter(&listed).expect("the founder is listed");
         for (p, load) in &mut listed {
@@ -693,19 +701,30 @@ fn system(f: &Founding<'_>, table: &[Run], out: &mut Vec<u8>, scratch: &mut Vec<
                 *load += 1;
             }
         }
-        let voters = [voter];
-        let g = GroupRecord {
-            group,
-            incarnation: 0,
-            voters: &voters,
-            learners: &[],
-            leader: voter,
-            placement: &voters,
-            preferred: 0,
-            kind: GroupKind::Founding,
-            at: 0,
-        };
-        record(out, scratch, |b| put_group(b, &g));
+        if written != Some(voter) {
+            let voters = [voter];
+            let g = GroupRecord {
+                group,
+                incarnation: 0,
+                voters: &voters,
+                learners: &[],
+                leader: voter,
+                placement: &voters,
+                preferred: 0,
+                kind: GroupKind::Founding,
+                at: 0,
+            };
+            whole.clear();
+            record(&mut whole, scratch, |b| put_group(b, &g));
+            // The number follows the body's code, at the body's start.
+            at = whole.len() - scratch.len() + 1;
+            written = Some(voter);
+        }
+        number.clear();
+        put_u16(&mut number, group);
+        let from = out.len();
+        out.extend_from_slice(&whole);
+        out[from + at..from + at + number.len()].copy_from_slice(&number);
     }
     record(out, scratch, |b| put_placement(b, &[me]));
     5 + u32::from(made)
