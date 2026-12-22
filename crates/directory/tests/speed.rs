@@ -7,8 +7,8 @@
 //! announcing the same `entries / 200` names at its own address, so each
 //! name has 4 addresses, and one machine; so `entries` resource entries
 //! and 200 machines in all. Every case's inputs are made as bytes before
-//! the clock starts. The cases, each run once to warm and then 3 times,
-//! the median printed:
+//! the clock starts. The cases, each run until the table's room stops
+//! moving (3 runs in a row take none) and then 5 times, the median printed:
 //! - `fill`: the table made from empty (the links up, every announcement);
 //! - `announce again`: each entry announced again on its own link;
 //! - `take over`: each entry announced by the next link of its project at
@@ -23,17 +23,27 @@
 //! - `leave, return`: each link down, up again and its names and machine
 //!   announced again.
 //!
-//! Beside each time, the room the case grew in its 3 timed runs
+//! The yardstick: after each timed run, the same messages are read by
+//! `wire` alone (`link_heal::read`, and `link::ping` for a ping), and the
+//! time of an input over the time of a read, the median of the 5 pairs, is
+//! printed beside it. The box is shared and its speed swings, by up to
+//! twice; a swing moves both, so compare the ratios. `fill` is read the
+//! same way, over 5 tables. `beat` is held against the pings between its
+//! beats.
+//!
+//! Beside each time, the room the case grew in its 5 timed runs
 //! (`Directory::room`), the stand-in for a heap call counted that
 //! tests/room.rs explains.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p directory --test speed -- --ignored --nocapture`.
 
+use core::hint::black_box;
 use core::time::Duration;
 use std::time::Instant;
 
 use directory::{Directory, Effects, Input, LinkNo};
+use wire::frame::PING;
 use wire::link_heal::{self, Link, Machine};
 
 /// The links, and the links of a project.
@@ -194,14 +204,15 @@ pub fn run(d: &mut Directory, fx: &mut Effects, steps: &[(bool, Step)]) -> (Dura
     let (mut time, mut timed, mut i) = (Duration::ZERO, 0u64, 0);
     while i < steps.len() {
         if !steps[i].0 {
-            d.step(steps[i].1.input(), fx);
+            d.step(black_box(steps[i].1.input()), fx);
             i += 1;
             continue;
         }
         let start = Instant::now();
         let mut j = i;
         while j < steps.len() && steps[j].0 {
-            d.step(steps[j].1.input(), fx);
+            d.step(black_box(steps[j].1.input()), fx);
+            black_box(&*fx);
             j += 1;
         }
         time += start.elapsed();
@@ -211,9 +222,83 @@ pub fn run(d: &mut Directory, fx: &mut Effects, steps: &[(bool, Step)]) -> (Dura
     (time, timed)
 }
 
+/// Reads every message of `steps` with `wire` alone: the time, and how
+/// many there were.
+fn read(steps: &[(bool, Step)]) -> (Duration, u64) {
+    let mut read = 0u64;
+    let start = Instant::now();
+    for (_, step) in steps {
+        let Step::Message(_, verb, flags, body) = step else { continue };
+        let (verb, flags, body) = black_box((*verb, *flags, body.as_slice()));
+        if verb == PING {
+            let _ = black_box(wire::link::ping(flags, body));
+        } else {
+            let _ = black_box(link_heal::read(verb, flags, body));
+        }
+        read += 1;
+    }
+    (start.elapsed(), read)
+}
+
+/// The timed runs of a case.
+const TIMED: usize = 5;
+
+/// One timed run beside its yardstick.
+struct Pair {
+    time: Duration,
+    inputs: u64,
+    /// The time of an input over the time of a read, in hundredths.
+    ratio: u128,
+    read_time: Duration,
+    reads: u64,
+}
+
+fn pair(d: &mut Directory, fx: &mut Effects, steps: &[(bool, Step)]) -> Pair {
+    let (time, inputs) = run(d, fx, steps);
+    let (read_time, reads) = read(steps);
+    let ratio = time.as_nanos() * u128::from(reads) * 100 / (read_time.as_nanos().max(1) * u128::from(inputs));
+    Pair { time, inputs, ratio, read_time, reads }
+}
+
 /// Inputs a second, in thousands.
 fn rate(time: Duration, inputs: u64) -> u128 {
     u128::from(inputs) * 1_000_000 / time.as_micros().max(1) / 1_000
+}
+
+/// Nanoseconds each, to a tenth.
+fn each(time: Duration, inputs: u64) -> String {
+    let tenths = time.as_nanos() * 10 / u128::from(inputs);
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// The median time and the median ratio of the pairs, as printed.
+fn medians(mut pairs: Vec<Pair>) -> String {
+    pairs.sort_by_key(|p| p.ratio);
+    let ratio = pairs[pairs.len() / 2].ratio;
+    pairs.sort_by_key(|p| p.time);
+    let p = &pairs[pairs.len() / 2];
+    format!(
+        "{} inputs, {} thousand a second, {} ns each, {}.{:02} of a read ({} ns)",
+        p.inputs,
+        rate(p.time, p.inputs),
+        each(p.time, p.inputs),
+        ratio / 100,
+        ratio % 100,
+        each(p.read_time, p.reads),
+    )
+}
+
+/// Runs a case until 3 runs in a row take no room: how many runs that was.
+fn warm(d: &mut Directory, fx: &mut Effects, steps: &[(bool, Step)]) -> u32 {
+    let (mut runs, mut still) = (0, 0);
+    while still < 3 {
+        let room = d.room();
+        run(d, fx, steps);
+        runs += 1;
+        still = if d.room() == room { still + 1 } else { 0 };
+        assert!(runs < 100, "the table's room never stopped moving");
+    }
+    runs
 }
 
 #[test]
@@ -223,27 +308,22 @@ fn inputs_a_second() {
     for entries in [1_000, 100_000] {
         let (mut d, mut fx) = (Directory::new(9), Effects::new());
         let steps = fill(entries);
-        let (time, inputs) = run(&mut d, &mut fx, &steps);
+        let mut pairs = Vec::new();
+        for _ in 0..TIMED {
+            (d, fx) = (Directory::new(9), Effects::new());
+            pairs.push(pair(&mut d, &mut fx, &steps));
+        }
         let c = d.counts();
         assert_eq!((c.resources, c.machines, c.links), (u64::from(entries), u64::from(LINKS), u64::from(LINKS)));
-        println!("{entries} entries: fill, {inputs} inputs, {} thousand a second", rate(time, inputs));
+        println!("{entries} entries: fill, {}", medians(pairs));
         for case in cases(entries) {
-            run(&mut d, &mut fx, &case.steps);
+            let runs = warm(&mut d, &mut fx, &case.steps);
             let room = d.room();
-            let mut times = Vec::new();
-            let mut inputs = 0;
-            for _ in 0..3 {
-                let (time, n) = run(&mut d, &mut fx, &case.steps);
-                times.push(time);
-                inputs = n;
-            }
-            times.sort();
-            let ns = times[1].as_nanos() / u128::from(inputs);
+            let pairs = (0..TIMED).map(|_| pair(&mut d, &mut fx, &case.steps)).collect();
             println!(
-                "{entries} entries: {}, {inputs} inputs, {} thousand a second ({ns} ns each; runs {:?}), room grown {}",
+                "{entries} entries: {}, {}, warm after {runs} runs, room grown {}",
                 case.name,
-                rate(times[1], inputs),
-                times.iter().map(|t| rate(*t, inputs)).collect::<Vec<_>>(),
+                medians(pairs),
                 d.room() - room,
             );
             let c = d.counts();
