@@ -91,8 +91,8 @@ use wire::flow::ROW_CAP;
 use wire::num::{ix, ix64, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, put_number, Op};
 use wire::record::{key_bytes, Numbers, Outcome};
-use wire::value::{depth, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
-use wire::{Refused, Version};
+use wire::value::{depth, equals_in, part, Part, BYTES, DEPTH_MAX, UNDEFINED};
+use wire::{Keys, Refused, Version};
 
 use crate::batch::{Fit, Put, Written, CAP, RECORD_MOST, ROOM_MOST};
 use crate::big::Big;
@@ -597,9 +597,13 @@ impl Group {
         // `bad-shape` (V5-50); then `shape-rule.2`'s kinds on the path. The
         // same read gives a field guard the field, and an op what it works
         // on.
-        let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present);
-        let read = if end.here && (!whole || w.op.is_some()) {
-            let want = Want { shape, field: field_guard, op: w.op.is_some() };
+        // An `equals` guard's operand: it reads the row's value, or the
+        // field's, at the log end (spec/SURFACE.md 5.11, the guard's pick
+        // 4), so a row's `equals` widens the read to a whole row's value.
+        let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
+        let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
+        let read = if end.here && (!whole || w.op.is_some() || equals.is_some()) {
+            let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
             self.read_end(c, end.at, ch.path(), remove, want, held)
         } else {
             EndRead::NOTHING
@@ -641,6 +645,19 @@ impl Group {
                 let there =
                     if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
                 if rule!("judged-writes.1", there != want, off = false) {
+                    count!(self, conflicts);
+                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    return;
+                }
+            }
+            // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
+            // the operand against what JavaScript reads at the log end, the
+            // row's value or the field's, compared deeply with an object's
+            // keys in any order (`wire::value::equals_in`); a row not there
+            // reads `undefined`. Off, every guard passes.
+            Guard::Equals(operand) => {
+                let equal = if end.here { read.equal } else { operand == [UNDEFINED] };
+                if rule!("judged-writes.1", !equal, off = false) {
                     count!(self, conflicts);
                     self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
                     return;
@@ -1761,9 +1778,10 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
 /// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
 /// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
-/// Of the guards, `equals`, `lock` and `expired` are left out (`equals`
-/// waits for the owner's bar, spec/SURFACE.md 5.6, what A2 holds back,
-/// item 1). An op whose operand or a bound is not a number is left out:
+/// Of the guards, `lock` and `expired` are left out: their bytes and state
+/// are A3's (spec/SURFACE.md 5.11, what waits, item 1); `equals` is judged
+/// since its bar was met (5.11). An op whose operand or a bound is not a
+/// number is left out:
 /// A2 builds ops on numbers (item 6 there). A path naming one of the
 /// other eleven inherited names is left out after `bad-key`, by the
 /// caller. A deriver's marked write is judged as any write, but a bit 6
@@ -1777,8 +1795,9 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     }
     // The guards judged: none, `version`, and since AV a row's `absent`
     // and `present` (spec/SURFACE.md 5.5), since A2 a field's too
-    // (`field-guards.1`).
-    if !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Absent | Guard::Present) {
+    // (`field-guards.1`), and since A2's last part `equals` on either
+    // (5.11).
+    if !matches!(w.guard, Guard::None | Guard::Version(_) | Guard::Absent | Guard::Present | Guard::Equals(_)) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {
@@ -1829,13 +1848,15 @@ pub(crate) enum Found {
 
 /// What the judge needs of the value at the log end (`Group::read_end`).
 #[derive(Clone, Copy, Debug)]
-struct Want {
+struct Want<'o> {
     /// `shape-rule.2` is on.
     shape: bool,
-    /// A field's `absent` or `present` reads the field.
+    /// A field's `absent`, `present` or `equals` reads the field.
     field: bool,
     /// An op reads what its path holds.
     op: bool,
+    /// An `equals` guard's operand, compared with what the path holds.
+    equals: Option<&'o [u8]>,
 }
 
 /// One read of a key's value at the log end, for every rule that needs
@@ -1852,11 +1873,13 @@ struct EndRead {
     found: Found,
     /// The row's value's length at the log end, 0 when it was not read.
     row: u64,
+    /// Whether an `equals` guard's operand is what the path holds.
+    equal: bool,
 }
 
 impl EndRead {
     /// Nothing read: a row not there, or no rule that needs its value.
-    const NOTHING: EndRead = EndRead { refusal: None, there: false, found: Found::Missing, row: 0 };
+    const NOTHING: EndRead = EndRead { refusal: None, there: false, found: Found::Missing, row: 0, equal: false };
 }
 
 /// The value at the log end of the key found at `at`, when `need` asks for
@@ -1918,24 +1941,29 @@ impl Group {
     /// sit: `ba` for a place at its applied version, `bp` or the overlay's
     /// flag past it. So the judge refuses exactly what the log end refuses
     /// (V5-48). Then whether the field is there, and what it holds for an
-    /// op, or for a whole row what the row holds.
+    /// op, or for a whole row what the row holds; and whether an `equals`
+    /// guard's operand is what the path holds (5.11), compared in the
+    /// group's room for keys.
     fn read_end<'s>(
         &mut self,
         c: &Chunks,
         at: At,
         path: impl FieldPath<'s>,
         remove: bool,
-        want: Want,
+        want: Want<'_>,
         held: &dyn Held,
     ) -> EndRead {
-        let Group { ends, big, overlay, tail, open, .. } = self;
+        let Group { ends, big, overlay, tail, open, room: apply, .. } = self;
         let mut room = [0; ix(INLINE)];
-        let need = want.shape || want.field || want.op;
+        let need = want.shape || want.field || want.op || want.equals.is_some();
         let (value, bytes) = end_value(c, at, need, ends, big, overlay, tail, &open.bytes, &mut room, held);
         let Some(value) = value else { return EndRead::NOTHING };
         let mut read = EndRead { row: len64(value), ..EndRead::NOTHING };
         if path.step_count() == 0 {
             read.found = found(Ok(Leaf::Value(value)));
+            if let Some(operand) = want.equals {
+                read.equal = equals_in(value, operand, &mut apply.keys);
+            }
             return read;
         }
         // What JavaScript reads at the path, read only when a rule needs
@@ -1966,6 +1994,14 @@ impl Group {
                 Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => true,
             };
             read.found = found(leaf);
+            // A field's `equals` (`field-guards.1`; 5.11, the guard's pick
+            // 3): what JavaScript reads at the path. Off, the row's value,
+            // as a row's `equals` reads it.
+            if let Some(operand) = want.equals {
+                let keys = &mut apply.keys;
+                read.equal =
+                    rule!("field-guards.1", equal_at(leaf, operand, keys), off = equals_in(value, operand, keys));
+            }
         }
         read
     }
@@ -2019,6 +2055,20 @@ impl Group {
 /// its name's length (a varint, at most 5), the object's tag, and its
 /// count's varint growing (at most 5).
 const STEP_MORE: u64 = 16;
+
+/// Whether `operand`, an `equals` guard's value, is what JavaScript reads
+/// at a field's path (spec/SURFACE.md 5.11, the guard's pick 3): a value
+/// compared deeply, an object's keys in any order; `undefined` where the
+/// field is missing or below a parent that holds no such name; a part of a
+/// text or of bytes (a `length`, a unit, a byte) as `Object.is` compares
+/// it. A name a prototype holds never equals.
+fn equal_at(leaf: Result<Leaf<'_>, Refused>, operand: &[u8], keys: &mut Keys) -> bool {
+    match leaf {
+        Ok(Leaf::Value(v)) => equals_in(v, operand, keys),
+        Ok(leaf) => leaf.is(operand),
+        Err(_) => false,
+    }
+}
 
 /// What an op reads in what JavaScript reads at its path.
 fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
