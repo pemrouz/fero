@@ -1,0 +1,14 @@
+= {"form":"journal-row","shape":"row","row":{"kind":"4","chain":"7","group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"body":["repair",{"index":"5","term":"3","batch":"54000000000000000000000000000000000000000100020000000000000005000000000000000068e5cf8b01000000010000001c00050900000000000000030201010275310101046e616d6507026162826819b0"}]}}
+04                        # SHAPES 6.3 field 1 kind: 4 (11.5)
+00 00 00                  # SHAPES 6.3 field 2 reserved: zero
+64 00 00 00               # SHAPES 6.3 field 3 body length: u32, 100
+07 00 00 00 00 00 00 00   # SHAPES 6.3 field 4 chain number: u64, 7
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                     # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                     # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+eb 63 58 77               # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and 16 bytes of the body, 0x775863eb
+05 00 00 00 00 00 00 00   # SHAPES 6.7 repair row field 1 index: u64, 5, the entry it replaces
+03 00 00 00 00 00 00 00   # SHAPES 6.7 repair row field 2 term: u64, 3
+54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 02 00 00 00 00 00 00 00 05 00  # SHAPES 6.7 repair row field 3 batch: SHAPES 5.3 whole, with its own checksum, not read here
+00 00 00 00 00 00 00 68 e5 cf 8b 01 00 00 00 01 00 00 00 1c 00 05 09 00 00 00 00 00 00 00 03 02  # SHAPES 6.7 repair row field 3 batch: SHAPES 5.3 whole, with its own checksum, not read here
+01 01 02 75 31 01 01 04 6e 61 6d 65 07 02 61 62 82 68 19 b0  # SHAPES 6.7 repair row field 3 batch: SHAPES 5.3 whole, with its own checksum, not read here

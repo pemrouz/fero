@@ -1498,6 +1498,8 @@ const ELSEWHERE: &[&str] = &[
     "bad-journal-", // tests/journal.rs
     "boot-",        // tests/boot.rs: the boot record (SHAPES 6.2)
     "bad-boot-",    // tests/boot.rs
+    "heal-",        // tests/golden_heal.rs: slice 2's new shapes (spec/HEAL.md 6, step GW)
+    "bad-heal-",    // tests/golden_heal.rs
 ];
 
 /// Every record file's length (SHAPES 5.2 field 1) counts the bytes after

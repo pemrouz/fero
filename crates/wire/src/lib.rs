@@ -54,7 +54,9 @@
 //! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
 //!   hands down: the group, the ask it answers, how the turn ended, and
 //!   its changes, each its number in the run and one write as an ask holds
-//!   it (the kernel's stage D).
+//!   it (the kernel's stage D);
+//! - `rows`: slice 2's journal rows (SHAPES 6.3, 6.7): a repair, an
+//!   install and a member change, and a reader of a row of any kind.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -91,6 +93,7 @@ pub mod num;
 pub mod parts;
 pub mod raft;
 pub mod record;
+pub mod rows;
 pub mod slot;
 pub mod tape;
 pub mod text;
