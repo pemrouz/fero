@@ -160,6 +160,7 @@ pub mod members;
 pub mod node;
 mod overlay;
 pub mod place;
+pub mod quiet;
 mod relay;
 mod route;
 mod run_stream;
