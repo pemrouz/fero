@@ -565,6 +565,12 @@ impl Rows<'_> {
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
     /// `to` names, whose key is `key` when `to` is new. Gives whether it
     /// made a notice.
+    ///
+    /// This and [`Rows::ran`] are one law (spec/SURFACE.md 5.14): for a
+    /// field set one text step deep on a row there, `ran` does for a run's
+    /// record what this does beside the fold of its row. A step added here
+    /// for such a record must be mirrored in `ran`, or must make
+    /// [`Rows::can_run`] false wherever it applies, so no run starts there.
     #[allow(clippy::too_many_arguments)]
     fn change<'s>(
         &mut self,
@@ -653,14 +659,19 @@ impl Rows<'_> {
     }
 
     /// Whether a run may be folded in one pass on the place of row number
-    /// `row` (spec/SURFACE.md 5.14): it is there as applied. A walk looks
-    /// for runs only while nothing listens in the open window
+    /// `row` (spec/SURFACE.md 5.14): it is there as applied. This is the
+    /// one test of a run's start on its place, beside its records' shape
+    /// (`one_set`, `run_rec`, [`TEXT_STEP`]), and both walks ask it: a
+    /// step [`Rows::change`] takes for a field set on such a place that
+    /// [`Rows::ran`] does not mirror makes it false here, in one place. A
+    /// walk looks for runs only while nothing listens in the open window
     /// (`Group::apply`), so no notice carries a row inside the run. Off,
     /// each of `fold-all.1` and `row-version.1` folds the run a record at a
     /// time, where that id's own site in the fold breaks the rule as before
     /// the run's pass.
     fn can_run(&self, c: &Chunks, row: u32) -> bool {
-        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false) && c.place(row).here_applied()
+        let p = c.place(row);
+        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false) && p.here_applied()
     }
 
     /// The run of field sets from tail rows that starts at row `first`,
@@ -843,6 +854,11 @@ impl Rows<'_> {
     /// wrote the row, so only what that record does beside the row is done
     /// here, from what its set did. Gives whether it made a notice. Its
     /// caller counts the place's touch, with the value's length.
+    ///
+    /// This and `change` are one law: each step here mirrors one of
+    /// `change`'s for a field set on a row there, and a step added to
+    /// `change` for such a record is mirrored here or stops a run in
+    /// [`Rows::can_run`].
     fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version) -> bool {
         let p = c.place_mut(row);
         let folded = run_set(p, self.fold, i, v);
