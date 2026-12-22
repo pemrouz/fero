@@ -845,8 +845,11 @@ test('T8: addonNamed() gives the loader FERO_ADDON: from the sources given, the 
 
 /** Files of the product that may read config: the reader alone. */
 const READER = 'server/config.ts'
-/** Readers in other lanes' files, owed to the reader (5.7 pick 11): each must still read here. */
-const OWED: Readonly<Record<string, RegExp>> = { 'server/line.ts': /process\.env\[\s*'FERO_ADDON'\s*\]/ }
+/**
+ * Readers in other lanes' files, owed to the reader (5.7 pick 11): each must still read here. None
+ * since `server/line.ts` reads `FERO_ADDON` through `addonNamed()`.
+ */
+const OWED: Readonly<Record<string, RegExp>> = {}
 /** Test and tool reads left (pick 12): skipped by the scan. */
 const LEFT = (rel: string): boolean => rel === 'client/src/rule-env.ts' || /(^|\/)test\//.test(rel) || /(^|\/)bench\//.test(rel)
 
@@ -873,7 +876,7 @@ const readsIn = (text: string, strings: Uint8Array): [number, string][] => {
 }
 
 /** The scan of `root`: each read outside the reader, and each owed reader gone. */
-const scan = (root: string): string[] => {
+const scan = (root: string, owedList: Readonly<Record<string, RegExp>> = OWED): string[] => {
   const out: string[] = []
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
     if (d.name === 'node_modules') return []
@@ -888,7 +891,7 @@ const scan = (root: string): string[] => {
     const strings = new Uint8Array(raw.length)
     // The whole text, comments masked: a read split across lines is still one read.
     let text: string = mask(raw, false, strings)
-    const owed = OWED[rel]
+    const owed = owedList[rel]
     if (owed !== undefined) {
       const m = owed.exec(text)
       if (m === null) out.push(`${rel}: its owed read is gone: take it off the owed list (5.7 pick 11)`)
@@ -943,11 +946,13 @@ test('T9: the scan catches each planted reader, and a stale owed one, in a scrat
     // The reader and the test and tool reads left may read.
     plant('server/config.ts', '\nexport const planted = process.env.FERO_X\n', null)
     plant('client/src/rule-env.ts', '\nexport const planted = process.env.FERO_X\n', null)
-    // The owed read gone: the list is stale.
-    const line = path.join(tmp, 'server/line.ts')
-    const was = fs.readFileSync(line, 'utf8')
-    fs.writeFileSync(line, was.replace(/process\.env\[\s*'FERO_ADDON'\s*\]/, 'addonNamed()'))
-    assert.ok(scan(tmp).some((x) => /server\/line\.ts: its owed read is gone/.test(x)), 'a stale owed read')
+    // The owed read gone: the list is stale. Nothing is owed now, so the list is a made-up one.
+    const stale = { 'server/open.ts': /process\.env\[\s*'FERO_X'\s*\]/ }
+    assert.ok(scan(tmp, stale).some((x) => /server\/open\.ts: its owed read is gone/.test(x)), 'a stale owed read')
+    // And an owed read still there is passed over, as `server/line.ts`'s was.
+    const open = path.join(tmp, 'server/open.ts')
+    fs.appendFileSync(open, '\nexport const planted = process.env[\'FERO_X\']\n')
+    assert.deepEqual(scan(tmp, stale), [], 'an owed read still there')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
