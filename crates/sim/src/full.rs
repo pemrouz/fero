@@ -1106,7 +1106,11 @@ impl FullWorld {
     fn disk_out(&mut self, server: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         for row in &o.rows {
-            self.journals[k].put_node_row(row);
+            // The journal gives the chain number; the world runs `one`
+            // alone until HT3, where a Node's own numbers are its chain
+            // numbers (spec/SHELL.md 2.15, as built at HT2, pick 9).
+            let chain = self.journals[k].put_node_row(row);
+            assert_eq!(chain, row.chain, "full: under one a Node's own row number is its chain number");
         }
         self.store[k].wrote(&o.rows);
         for r in o.restores.drain(..) {
@@ -2347,7 +2351,7 @@ fn room_for(len: u64) -> u64 {
 /// (spec/SHELL.md 5.1, as built at H4c). A replay makes each life's so.
 #[must_use]
 pub fn inside_dials(first_chain: u64) -> kernel::Dials {
-    kernel::Dials { tick_ms: 1, first_chain, restore_at_open: true, ..kernel::Dials::default() }
+    kernel::Dials { tick_ms: 1, first_chain, held: first_chain > 1, restore_at_open: true, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.

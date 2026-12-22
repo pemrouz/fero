@@ -843,7 +843,7 @@ fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
 /// first write is the clean stop's own.
 fn stopping_with_a_held_writer(
     wait_ns: u64,
-) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>) {
+) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
     let dir = Scratch::new();
     let hosts = vec![port()];
     let halts: Halts = Arc::default();
@@ -856,12 +856,13 @@ fn stopping_with_a_held_writer(
     assert!(turn_until(&s, 10_000, leads), "the server leads");
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     let (stats, folder, epoch) = (Arc::clone(s.stats()), s.folder().to_path_buf(), s.epoch());
-    // The dir outlives the thread that stops the server.
+    // The dir outlives the thread that stops the server: the caller holds
+    // it, so a stop that ends does not remove the tape a row reads after.
     let stopper = thread::spawn(move || {
-        let _keep = (dir, d);
+        let _keep = d;
         s.stop()
     });
-    (stats, folder, epoch, pause, stopper)
+    (stats, folder, epoch, pause, stopper, dir)
 }
 
 /// The clean stop waits for the writer (the review's plant P14): while the
@@ -871,7 +872,7 @@ fn stopping_with_a_held_writer(
 /// still held, and the row is red.
 #[test]
 fn a_clean_stop_waits_for_the_tape_writer() {
-    let (stats, folder, epoch, pause, stopper) = stopping_with_a_held_writer(20_000_000_000);
+    let (stats, folder, epoch, pause, stopper, _dir) = stopping_with_a_held_writer(20_000_000_000);
     assert!(pause.arrived(), "the writer never came to its write");
     thread::sleep(Duration::from_millis(300));
     assert!(!stats.tape_closed.load(Ordering::Acquire), "the stop ended with the writer still holding its buffer");
@@ -881,11 +882,12 @@ fn a_clean_stop_waits_for_the_tape_writer() {
         thread::sleep(Duration::from_millis(2));
     }
     assert!(stats.tape_closed.load(Ordering::Acquire), "the stop never ended");
-    // The kernel thread's stop is over: the digest is on disk already.
+    // The kernel thread's stop is over: the digest is on disk already, and
+    // still there when the whole stop has ended (the dir is the row's).
+    assert!(stopper.join().unwrap(), "a clean stop");
     let events = common::srows::tape_events(&folder, epoch).expect("no tape file");
     let last = common::srows::last_event(&events).map(|e| e.0);
     assert_eq!(last, Some(wire::tape::kind::DIGEST), "the tape's last event, when the stop was over");
-    assert!(stopper.join().unwrap(), "a clean stop");
 }
 
 /// The clean stop's wait is bounded (SHELL 2.9, "H7's review fixes", pick
@@ -894,7 +896,7 @@ fn a_clean_stop_waits_for_the_tape_writer() {
 /// go. Never waiting is red (it ends at once), and so is waiting for ever.
 #[test]
 fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
-    let (stats, _folder, _epoch, pause, stopper) = stopping_with_a_held_writer(400_000_000);
+    let (stats, _folder, _epoch, pause, stopper, _dir) = stopping_with_a_held_writer(400_000_000);
     assert!(pause.arrived(), "the writer never came to its write");
     let from = Instant::now();
     let end = from + Duration::from_secs(8);
@@ -992,7 +994,10 @@ fn node_e_holds_each_option_it_was_made_from() {
     let made = Made::read(&RealDisk, &folder, epoch).unwrap();
     assert_eq!(made.every, ::io::server::DIGEST_EVERY);
     assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
-    assert_eq!(made.raft, kernel::Dials { first_chain: first, restore_at_open: true, ping_idle: true, ..raft });
+    assert_eq!(
+        made.raft,
+        kernel::Dials { first_chain: first, held: first > 1, restore_at_open: true, ping_idle: true, ..raft }
+    );
     assert_eq!(made.flow, flow);
     assert_eq!((made.election_ms, made.fresh_ms, made.session_ms), (200, 400, 10_000));
     assert_ne!(made.seed, [0; 16]);

@@ -1641,3 +1641,264 @@ fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
 fn client_sessions_5_off_at_the_two_phases_bites() {
     bites("client-sessions.5", "forms_2_3_4_and_7_a_lapse_in_two_phases");
 }
+
+// Row 13 (spec/SHELL.md 2.15, as built at HT2).
+
+/// The journal thread's numbering as `io` gives it: each thread's rows,
+/// numbered by the thread from 1, given chain numbers in the order their
+/// buffers come, in one stream.
+#[derive(Default)]
+struct Stream {
+    /// Every row, its chain number given, as the journal writes it.
+    rows: Vec<kernel::Row>,
+    /// For each thread, the chain number given each own number, from 1.
+    given: alloc::collections::BTreeMap<u64, Vec<u64>>,
+}
+
+impl Stream {
+    /// Takes the rows thread `thread` (Node `t`) handed out since the
+    /// last take, in its own order, each own number one past the last.
+    fn take(&mut self, thread: u64, t: &T) {
+        let given = self.given.entry(thread).or_default();
+        let from = wire::num::len64(given) + 1;
+        for (own, row) in t.peers.journal.range(from..) {
+            assert_eq!(*own, wire::num::len64(given) + 1, "a thread's own numbers run on one by one from 1");
+            let chain = wire::num::len64(&self.rows) + 1;
+            given.push(chain);
+            self.rows.push(kernel::Row { chain, ..row.clone() });
+        }
+    }
+
+    /// The chain number given thread `thread`'s own row `own`.
+    fn chain(&self, thread: u64, own: u64) -> u64 {
+        self.given[&thread][usize::try_from(own - 1).unwrap()]
+    }
+
+    /// A restore's pieces as the reader makes them: the rows of `g` of
+    /// `name` up to chain number `to`, in pieces of `rows` rows that tile
+    /// the chain numbers from 1 to `to`, the last one the end.
+    fn pieces(&self, name: &str, g: u16, to: u64, rows: usize) -> Vec<(u64, u64, bool, Vec<kernel::Row>)> {
+        let mine: Vec<kernel::Row> = self
+            .rows
+            .iter()
+            .filter(|r| r.chain <= to && (r.group.resource, r.group.group) == key_of(name, g))
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        let mut first = 1;
+        for (k, part) in mine.chunks(rows).enumerate() {
+            let end = (k + 1) * rows >= mine.len();
+            let last = if end { to } else { part[part.len() - 1].chain };
+            out.push((first, last, end, part.to_vec()));
+            first = last + 1;
+        }
+        out
+    }
+}
+
+/// Row 13 (spec/SHELL.md 2.15 item 7; as built at HT2, picks 1 to 5): two
+/// threads of a resource number their rows from 1 each, the journal
+/// interleaving them in one chain; each takes its marks by its own
+/// numbers; closed and opened again, each asks a restore by its own last
+/// row and its group, and restores from pieces of its group's rows alone,
+/// named by their chain numbers, which tile the chain from 1. Each copy
+/// comes back as it was, and each thread's own numbers run on after it.
+/// Red on a build whose restore names no group, and on one that checks a
+/// piece's rows as under `one`, every chain number from its first.
+#[test]
+fn row_13_marks_and_restores_by_own_numbers() {
+    let (mut a, mut b) = two();
+    let mut s = Stream::default();
+    a.gain(ORDERS, 0);
+    s.take(1, &a);
+    b.gain(ORDERS, 1);
+    s.take(2, &b);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    for n in 1..=3u64 {
+        a.send(LINK, &write(n, ORDERS, &[&p0, &format!("r{n}")], 5, n));
+        s.take(1, &a);
+        b.send(LINK, &write(10 + n, ORDERS, &[&p1, &format!("r{n}")], 6, n));
+        s.take(2, &b);
+        a.commit(ORDERS, 0);
+        s.take(1, &a);
+        b.commit(ORDERS, 1);
+        s.take(2, &b);
+    }
+    assert!(a.said().iter().chain(&b.said()).all(|x| x.2 == DONE));
+    // Both threads' rows sit in one chain, side by side, each thread's
+    // numbered from 1 by itself: the marks a thread took were its own.
+    let (la, lb) = (a.peers.last_chain(), b.peers.last_chain());
+    assert!(la >= 6 && lb >= 6, "rows handed out: {la} and {lb}");
+    assert_eq!(wire::num::len64(&s.rows), la + lb);
+    // A mark is the thread's own number: one past its own last row is
+    // the caller's fault, and the stream's chain numbers run past both.
+    a.durable();
+    b.durable();
+    assert_eq!((a.peers.marked, b.peers.marked), (la, lb), "each thread marked to its own last row");
+    let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
+
+    for (t, thread, g) in [(&mut a, 1u64, 0u16), (&mut b, 2, 1)] {
+        let last = t.peers.last_chain();
+        t.form(&Hand::Close { resource: ORDERS_NO });
+        t.open(ORDERS_NO + 10, g, ORDERS);
+        let asked = t.out.restores.clone();
+        assert_eq!(asked, [kernel::Restore { resource: id(ORDERS), last, group: Some(g) }], "by own last and group");
+        let to = s.chain(thread, last);
+        let pieces = s.pieces(ORDERS, g, to, 3);
+        assert!(pieces.len() >= 3, "{} pieces", pieces.len());
+        assert!(
+            pieces.iter().any(|p| wire::num::len64(&p.3) < p.1 - p.0 + 1),
+            "a piece holds the group's rows alone, with chain numbers between them"
+        );
+        for (first, last, end, rows) in &pieces {
+            assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");
+            t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+        }
+    }
+    let after = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
+    for (x, y) in before.iter().zip(&after) {
+        assert_eq!((x.term, x.commit, x.applied), (y.term, y.commit, y.applied), "the copy comes back as it was");
+    }
+    // Each thread's next rows follow on its own numbers.
+    a.gain(ORDERS, 0);
+    s.take(1, &a);
+    b.gain(ORDERS, 1);
+    s.take(2, &b);
+    assert!(a.peers.last_chain() > la && b.peers.last_chain() > lb);
+    a.done();
+    b.done();
+    let chain = wire::num::len64(&s.rows);
+    assert!(chain > a.peers.last_chain());
+    let past = catch_unwind(AssertUnwindSafe(|| a.step(NodeIn::Durable { chain })));
+    assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
+}
+
+/// Row 13, the boot under `group` (HT2 review fix 1): a thread whose life
+/// begins on a journal that holds rows. Its first chain number is 1 (its
+/// own numbers start over), `held` tells the journal holds rows, and
+/// `restore_at_open` is on, so the first open of a resource asks a restore
+/// by its own last row, 0, and its group; the rows come in pieces of the
+/// group's rows alone, and the copy comes back as the first life left it.
+/// Red on a build that reads the dial as `first_chain > 1`, which under
+/// `group` is never so, and starts the copy empty.
+#[test]
+fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
+    let (mut a, mut b) = two();
+    let mut s = Stream::default();
+    a.gain(ORDERS, 0);
+    s.take(1, &a);
+    b.gain(ORDERS, 1);
+    s.take(2, &b);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    for n in 1..=3u64 {
+        a.send(LINK, &write(n, ORDERS, &[&p0, &format!("r{n}")], 5, n));
+        s.take(1, &a);
+        b.send(LINK, &write(10 + n, ORDERS, &[&p1, &format!("r{n}")], 6, n));
+        s.take(2, &b);
+        a.commit(ORDERS, 0);
+        s.take(1, &a);
+        b.commit(ORDERS, 1);
+        s.take(2, &b);
+    }
+    a.durable();
+    b.durable();
+    let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
+    let dials = kernel::Dials { held: true, restore_at_open: true, ..inside::DIALS };
+    for (old, thread, g) in [(&a, 1u64, 0u16), (&b, 2, 1)] {
+        let mut t = T::with(thread, dials);
+        t.open(ORDERS_NO, g, ORDERS);
+        let asked = t.out.restores.clone();
+        assert_eq!(
+            asked,
+            [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g) }],
+            "by own last 0 and group"
+        );
+        assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");
+        let to = s.chain(thread, old.peers.last_chain());
+        let pieces = s.pieces(ORDERS, g, to, 3);
+        assert!(pieces.len() >= 3, "{} pieces", pieces.len());
+        for (first, last, end, rows) in &pieces {
+            t.step(NodeIn::Boot { first: *first, last: *last, end: *end, rows });
+        }
+        let now = t.view(key_of(ORDERS, g));
+        let was = &before[usize::from(g)];
+        assert_eq!((now.term, now.commit, now.applied), (was.term, was.commit, was.applied), "group {g} as it was");
+        assert!(now.commit > 0, "the restore gave rows, not an empty copy");
+    }
+}
+
+/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15, as built at
+/// HT2, pick 7): two follower threads take one leader frame in part, each
+/// the `APPEND` of its own group. Each tape puts the frame in its pointer
+/// form: the list, its own row of its batch by its own number, and the
+/// frame with that batch left out and the other group's batch still in,
+/// which `wire` puts back whole from the rows. Red with the other
+/// messages' batches left out too, and with `input-recorder.3` off.
+#[test]
+fn kind_25_s_pointer_form_names_its_own_rows_alone() {
+    // Two batches, one a group, as two leader threads made them.
+    let (mut la, mut lb) = two();
+    la.gain(ORDERS, 0);
+    lb.gain(ORDERS, 1);
+    la.client(LINK);
+    lb.client(LINK);
+    la.send(LINK, &write(1, ORDERS, &[&part(0), "r"], 5, 1));
+    lb.send(LINK, &write(2, ORDERS, &[&part(1), "r"], 6, 1));
+    let batch = |t: &T, g: u16| t.pending.iter().find(|p| p.0 == key_of(ORDERS, g)).unwrap().2.clone();
+    let batches = [batch(&la, 0), batch(&lb, 1)];
+
+    let (mut fa, mut fb) = two();
+    fa.follows(ORDERS, 0, 1);
+    fb.follows(ORDERS, 1, 1);
+    let (from, me) = (fa.peers.id(1), fa.peers.me_id());
+    let mut m = Vec::new();
+    for (g, b) in [(0u16, &batches[0]), (1, &batches[1])] {
+        let append = |k| inside::append(k, (from, me, 1), (0, 0), 0, Kind::Entries, None, &[(1, Some(b.as_slice()))]);
+        m.extend_from_slice(&append(key_of(ORDERS, g)));
+    }
+    let f = framed(&m);
+    let link = inside::LINK + 1;
+    for (t, place, g) in [(&mut fa, 0u64, 0usize), (&mut fb, 1, 1)] {
+        let mut list = Vec::new();
+        tape::put_rising(&mut list, &[place]);
+        t.step(NodeIn::Part { link, list: &list, bytes: &f });
+        assert_eq!(t.out.closed, []);
+        let own = t
+            .out
+            .rows
+            .iter()
+            .find(|r| matches!(&r.body, RowBody::Entry { batch, .. } if *batch == batches[g]))
+            .map(|r| r.chain)
+            .expect("its own batch's row");
+        let pointed: Vec<_> = t
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                tape::Event::PartPointed { link, list, count, rows, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), count, rows.to_vec(), frame.to_vec()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pointed.len(), 1, "the frame in its pointer form");
+        let (l, places, count, rows, left) = &pointed[0];
+        assert_eq!((*l, places.as_slice(), *count), (link, [place].as_slice(), 1));
+        assert_eq!(tape::chains(rows).collect::<Vec<u64>>(), [own], "its own row, by its own number");
+        assert_eq!(left.len(), f.len() - batches[g].len(), "its own batch left out, the other's still in");
+        let mut whole = Vec::new();
+        let got = |c: u64| (c == own).then_some(batches[g].as_slice());
+        tape::put_back_listed(left, &list, rows, got, &mut whole).unwrap();
+        assert_eq!(whole, f, "put back whole");
+        t.done();
+    }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn input_recorder_3_off_at_kind_25_bites() {
+    bites("input-recorder.3", "kind_25_s_pointer_form_names_its_own_rows_alone");
+}

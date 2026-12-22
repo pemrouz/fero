@@ -273,8 +273,9 @@ fn named<'j>(p: Pointer, rows: &[&'j [u8]], n: u64) -> Result<Vec<&'j [u8]>, Str
 }
 
 /// What [`replay_made`] makes a life's Node with: the options the life's
-/// own Node was made with, the tape's digest spacing, and the rule the
-/// life's run switched off, if any.
+/// own Node was made with, the tape's digest spacing, the rule the life's
+/// run switched off, if any, and how its own row numbers name the
+/// journal's rows.
 #[derive(Clone, Copy, Debug)]
 pub struct Made<'a> {
     /// Node's options, as the life made its Node.
@@ -283,6 +284,63 @@ pub struct Made<'a> {
     pub every: u32,
     /// The rule the run switched off, if any.
     pub plant: Option<&'static str>,
+    /// How the Node's own row numbers name the journal's rows.
+    pub own: Own,
+}
+
+/// How a replayed Node's own row numbers name the rows of the life's view
+/// of the journal (spec/SHELL.md 2.15, as built at HT2, pick 8). No byte
+/// holds it: it follows from the thread's setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    /// Under `one`: own row n is chain n.
+    Chain,
+    /// Under `group`: own row n is the n-th row of `group` from chain
+    /// `first`, the life's first, since a group's rows in a life are all
+    /// its thread's. A restore's piece holds the group's rows in its range.
+    Group {
+        /// The group the thread's Node holds.
+        group: tape::Group,
+        /// The life's first chain number.
+        first: u64,
+    },
+}
+
+/// The map of [`Own`]: for `Own::Group`, the chain number of each of the
+/// thread's own rows, from 1, read from the life's view.
+struct Map {
+    own: Own,
+    chains: Vec<u64>,
+}
+
+impl Map {
+    fn new(own: Own, rows: &[&[u8]]) -> Map {
+        let mut chains = Vec::new();
+        if let Own::Group { group, first } = own {
+            for (c, raw) in (1u64..).zip(rows).skip(ix64(first.saturating_sub(1))) {
+                if Reader::new(raw).journal_row().is_ok_and(|r| r.group == group) {
+                    chains.push(c);
+                }
+            }
+        }
+        Map { own, chains }
+    }
+
+    /// The chain number of own row `n`.
+    fn chain(&self, n: u64) -> Option<u64> {
+        match self.own {
+            Own::Chain => Some(n),
+            Own::Group { .. } => n.checked_sub(1).and_then(|k| self.chains.get(ix64(k)).copied()),
+        }
+    }
+
+    /// Whether the row of chain `c` is the thread's, for a restore's piece.
+    fn holds(&self, raw: &[u8]) -> bool {
+        match self.own {
+            Own::Chain => true,
+            Own::Group { group, .. } => Reader::new(raw).journal_row().is_ok_and(|r| r.group == group),
+        }
+    }
 }
 
 /// Replays one life's tape, life `life`, with a Node made as `made` says,
@@ -372,7 +430,7 @@ fn replay_life(
         consensus,
         threads: kernel::Threads::One,
     };
-    replay_with(&Made { opts, every: o.every, plant: o.plant }, life, t, rows, at, view)
+    replay_with(&Made { opts, every: o.every, plant: o.plant, own: Own::Chain }, life, t, rows, at, view)
 }
 
 /// The loop over one life's tape, with a Node made as `made` says.
@@ -405,6 +463,7 @@ fn replay_with(
     if matches!(view, Some(View::Sent(_))) {
         copies.index(rows);
     }
+    let map = Map::new(made.own, rows);
     match made.plant {
         Some(id) => rule::switch_off(id),
         None => rule::switch_all_on(),
@@ -436,10 +495,19 @@ fn replay_with(
             // from the row the list names, as the life's view holds it.
             Event::Pointed { link, rows: list, frame, .. } => {
                 whole.clear();
-                let batch = |c: u64| row_at(rows, c, n).ok().and_then(batch_of);
+                let batch = |o: u64| map.chain(o).and_then(|c| row_at(rows, c, n).ok()).and_then(batch_of);
                 tape::put_back(frame, list, batch, &mut whole)
                     .map_err(|b| format!("input {n}: a frame's pointer form does not put back whole: {b:?}"))?;
                 NodeIn::Frame { link, bytes: &whole }
+            }
+            // Kind 25's, since HT2: the listed messages' batches put back
+            // through the map, the others in the frame as they came.
+            Event::PartPointed { link, list: places, rows: list, frame, .. } => {
+                whole.clear();
+                let batch = |o: u64| map.chain(o).and_then(|c| row_at(rows, c, n).ok()).and_then(batch_of);
+                tape::put_back_listed(frame, places, list, batch, &mut whole)
+                    .map_err(|b| format!("input {n}: a part's pointer form does not put back whole: {b:?}"))?;
+                NodeIn::Part { link, list: places, bytes: &whole }
             }
             Event::Tick { steady_ns, wall_ms } => NodeIn::Tick { steady_ns, wall_ms },
             Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
@@ -474,9 +542,16 @@ fn replay_with(
             // built at H4c), their rows read from the life's view.
             Event::Fsync { durable } => NodeIn::Durable { chain: durable },
             Event::Boot { first, last, end } => {
-                boot = (first..=last)
-                    .map(|c| node_row(row_at(rows, c, n)?).ok_or_else(|| format!("input {n}: chain {c} does not read")))
-                    .collect::<Result<_, _>>()?;
+                // Under `group`, the piece holds the thread's group's rows
+                // in its range alone.
+                let mut taken = Vec::new();
+                for c in first..=last {
+                    let raw = row_at(rows, c, n)?;
+                    if map.holds(raw) {
+                        taken.push(node_row(raw).ok_or_else(|| format!("input {n}: chain {c} does not read"))?);
+                    }
+                }
+                boot = taken;
                 NodeIn::Boot { first, last, end, rows: &boot }
             }
             Event::Back { group, first, rows: list, .. } => {

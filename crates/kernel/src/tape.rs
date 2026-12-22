@@ -132,6 +132,7 @@ impl Tape {
         // whole. Off, the frame goes on as a whole frame's off form does,
         // with no list, so a replay takes every message of it.
         if rule!("input-recorder.2", true, off = false) {
+            self.whole = Some(len64(&self.buf));
             put_event(&mut self.buf, &Event::Part { link, list, frame: bytes });
         } else {
             self.frame(link, bytes);
@@ -152,13 +153,41 @@ impl Tape {
         }
         let mut list = core::mem::take(&mut self.list);
         list.clear();
-        let count = crate::consensus::rows_of_frame(bytes, rows, &mut list);
+        let count = crate::consensus::rows_of_frame(bytes, rows, None, &mut list);
         if count > 0 {
             let mut left = core::mem::take(&mut self.left);
             left.clear();
             wire::tape::leave_out(bytes, &mut left);
             self.buf.truncate(ix64(at));
             put_event(&mut self.buf, &Event::Pointed { link, count, rows: &list, frame: &left });
+            self.left = left;
+        }
+        self.list = list;
+    }
+
+    /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15, as built
+    /// at HT2, pick 7): the frame `bytes` on member link `link`, taken in
+    /// part by the places `places` and put on as kind 25 at this step's
+    /// start, goes in its pointer form in its place when the step handed
+    /// out a row for each type 1 entry of the `APPEND`s among the messages
+    /// on its list, as [`Tape::point`] does for a whole frame. The rows
+    /// are named by this thread's own numbers; the batches of the messages
+    /// not on the list stay in the frame, unnamed.
+    pub(crate) fn point_part(&mut self, link: u32, places: &[u8], bytes: &[u8], rows: &[Row]) {
+        let Some(at) = self.whole.take() else { return };
+        if !self.on {
+            return;
+        }
+        let mut list = core::mem::take(&mut self.list);
+        list.clear();
+        let count = crate::consensus::rows_of_frame(bytes, rows, Some(places), &mut list);
+        if count > 0 {
+            let mut left = core::mem::take(&mut self.left);
+            left.clear();
+            wire::tape::leave_out_listed(bytes, places, &mut left);
+            self.buf.truncate(ix64(at));
+            let e = Event::PartPointed { link, list: places, count, rows: &list, frame: &left };
+            put_event(&mut self.buf, &e);
             self.left = left;
         }
         self.list = list;
@@ -296,6 +325,11 @@ impl Tape {
             for r in &out.restores {
                 d.fold(&r.resource);
                 d.fold_u64(r.last);
+                // Since HT2, under `Threads::Group` alone, the group it
+                // names (spec/SHELL.md 2.15, as built at HT2, pick 4).
+                if let Some(g) = r.group {
+                    d.fold(&g.to_le_bytes());
+                }
             }
         }
         self.inputs += 1;

@@ -12,6 +12,15 @@
 //! cover the batch, and this life's own segments were never read before
 //! (SHELL 2.5, "H3's review fixes").
 //!
+//! Since HT2 (SHELL 2.15, "As built at HT2", picks 4 to 6) a restore
+//! under `group` names its group, and its last is the thread's own number
+//! of its last row: the reader maps it to a chain number as the replay
+//! does, the thread's own row n being the n-th row of its group in this
+//! life, and gives only the group's rows, in pieces that tile chain
+//! numbers from the journal's first row read to that row. And it takes
+//! every restore asked before a pass into that one pass, each segment
+//! read once ([`JournalReader::restores`]).
+//!
 //! Since H6 (SHELL 2.2, "As built at H6") it answers Raft's read-backs
 //! too ([`JournalReader::back`]): a group's entries from a first index to
 //! a last, read as boot reads, the top part of the range given. For each
@@ -93,6 +102,57 @@ pub struct JournalReader {
     index: BTreeMap<(Option<usize>, String), Spans>,
     /// The segments a read-back opened: a view for tests.
     opened: u64,
+    /// The segments restore passes read: a view for tests.
+    passed: u64,
+}
+
+/// One restore of a pass, as its rows come in chain order.
+#[derive(Debug)]
+struct Want<'a> {
+    r: &'a Restore,
+    rows: Vec<Row>,
+    /// Under `group`: this life's rows of the group taken, and the chain
+    /// number of the last, once it is the thread's own last.
+    count: u64,
+    to: Option<u64>,
+}
+
+impl Want<'_> {
+    /// Takes `row` if the restore reads it; `next` is the life's first
+    /// chain number.
+    fn see(&mut self, row: &Row, next: u64) {
+        match self.r.group {
+            None => {
+                if row.chain <= self.r.last {
+                    self.rows.push(row.clone());
+                }
+            }
+            Some(g) => {
+                if row.group != (Group { resource: self.r.resource, group: g }) {
+                    return;
+                }
+                if row.chain < next {
+                    self.rows.push(row.clone());
+                } else if self.count < self.r.last {
+                    self.count += 1;
+                    self.rows.push(row.clone());
+                    if self.count == self.r.last {
+                        self.to = Some(row.chain);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the restore needs no row past chain `read`, every row to
+    /// it read; `next` is the life's first chain number.
+    fn done(&self, read: u64, next: u64) -> bool {
+        match self.r.group {
+            None => read >= self.r.last,
+            Some(_) if self.r.last == 0 => read + 1 >= next,
+            Some(_) => self.count == self.r.last,
+        }
+    }
 }
 
 impl JournalReader {
@@ -108,62 +168,156 @@ impl JournalReader {
             piece,
             index: BTreeMap::new(),
             opened: 0,
+            passed: 0,
         }
     }
 
     /// Answers a restore, given the durable mark `mark`: every row up to
-    /// `r.last`, in pieces.
+    /// `r.last`, in pieces; under `group`, the group's rows to the thread's
+    /// own row `r.last` (the module's page).
     ///
     /// # Panics
-    /// A restore past the mark is the caller's fault.
+    /// A restore past the mark is the caller's fault, and so is one under
+    /// `group` of no row at all.
     ///
     /// # Errors
     /// The disk's error; `InvalidData` when a row the mark covers does not
-    /// read, or its batch fails its checksum.
+    /// read, or its batch fails its checksum, or under `group` when the
+    /// thread's own last row is not in the journal under the mark.
     pub fn restore(&self, r: &Restore, mark: u64) -> io::Result<Vec<Piece>> {
-        assert!(
-            r.last <= mark,
-            "io: a restore to chain {} past the durable mark {mark} is the caller's fault (spec/SHELL.md 2.5)",
-            r.last
-        );
+        let (mut out, _) = self.pass(&[(r, mark)]);
+        out.pop().unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::InvalidData)))
+    }
+
+    /// Answers every restore of `asks`, each with the durable mark when it
+    /// was asked, in one pass over the journal: each segment read once,
+    /// as far as the restores need (spec/SHELL.md 2.15, as built at HT2,
+    /// pick 6). The answers, in the order asked.
+    ///
+    /// # Panics
+    /// As [`JournalReader::restore`]'s.
+    pub fn restores(&mut self, asks: &[(Restore, u64)]) -> Vec<io::Result<Vec<Piece>>> {
+        let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
+        let (out, read) = self.pass(&asks);
+        self.passed += read;
+        out
+    }
+
+    /// The segments restore passes read since the reader began: a view
+    /// for tests.
+    #[must_use]
+    pub fn passed(&self) -> u64 {
+        self.passed
+    }
+
+    /// One pass for `asks`: each restore's answer, and how many segments
+    /// it read.
+    fn pass(&self, asks: &[(&Restore, u64)]) -> (Vec<io::Result<Vec<Piece>>>, u64) {
+        let mut wants: Vec<Want<'_>> = Vec::with_capacity(asks.len());
+        let mut top = 0;
+        for &(r, mark) in asks {
+            assert!(
+                r.last <= mark || r.group.is_some(),
+                "io: a restore to chain {} past the durable mark {mark} is the caller's fault (spec/SHELL.md 2.5)",
+                r.last
+            );
+            // A group's restore reads every row of the life before, whatever
+            // the mark it is given (a thread's own mark may not have moved in
+            // this life), and then to the stream's mark for this life's own.
+            top = top.max(if r.group.is_some() { mark.max(self.next - 1) } else { r.last });
+            wants.push(Want { r, rows: Vec::new(), count: 0, to: None });
+        }
+        let first = self.spans.first().map_or(self.next, |s| s.first);
+        let mut read = 0u64;
+        let failed = self.read_to(top, &mut wants, &mut read).err();
+        let out = wants
+            .into_iter()
+            .zip(asks)
+            .map(|(w, &(r, mark))| match &failed {
+                Some(e) => Err(io::Error::new(e.kind(), e.to_string())),
+                None => self.answer(w, r, mark, first),
+            })
+            .collect();
+        (out, read)
+    }
+
+    /// Reads the journal's rows in chain order up to chain `top`, boot's
+    /// segments then this life's, each segment once, until every restore
+    /// of `wants` is done; each row seen by each.
+    fn read_to(&self, top: u64, wants: &mut [Want<'_>], read: &mut u64) -> io::Result<()> {
+        let next = self.next;
         let mut rows = Vec::new();
+        let mut at = 0;
         for span in &self.spans {
-            if span.first > r.last {
-                break;
+            if span.first > top || wants.iter().all(|w| w.done(at, next)) {
+                return Ok(());
             }
             let f = &self.retired[span.folder];
             let file = f.open(&span.name)?;
             let bytes = read_whole(f, &file)?;
-            take(&bytes, span.first, span.last.min(r.last), &mut rows)?;
-        }
-        if r.last >= self.next {
-            let mut own: Vec<(u64, String)> = self
-                .files
-                .list()?
-                .into_iter()
-                .filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n)))
-                .collect();
-            own.sort_unstable();
-            for (k, (n, name)) in own.iter().enumerate() {
-                if *n > r.last {
-                    break;
-                }
-                let end = own.get(k + 1).map_or(r.last, |(m, _)| (m - 1).min(r.last));
-                let h = self.files.open_read(name)?;
-                let bytes = self.files.disk().read_all(&h)?;
-                take(&bytes, *n, end, &mut rows)?;
+            *read += 1;
+            rows.clear();
+            take(&bytes, span.first, span.last.min(top), &mut rows)?;
+            for row in &rows {
+                wants.iter_mut().for_each(|w| w.see(row, next));
             }
+            at = span.last.min(top);
         }
-        let first = rows.first().map_or(1, |row: &Row| row.chain);
-        let whole =
-            (first..).zip(&rows).all(|(c, row)| row.chain == c) && rows.last().is_none_or(|l| l.chain == r.last);
-        if !whole {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("the journal's rows up to chain {} do not read whole", r.last),
-            ));
+        if top < next {
+            return Ok(());
         }
-        Ok(pieces(rows, self.piece))
+        let mut own: Vec<(u64, String)> =
+            self.files.list()?.into_iter().filter_map(|n| chain_of(&n, self.files.epoch()).map(|c| (c, n))).collect();
+        own.sort_unstable();
+        at = at.max(next - 1);
+        for (k, (n, name)) in own.iter().enumerate() {
+            if *n > top || wants.iter().all(|w| w.done(at, next)) {
+                break;
+            }
+            let end = own.get(k + 1).map_or(top, |(m, _)| (m - 1).min(top));
+            let h = self.files.open_read(name)?;
+            let bytes = self.files.disk().read_all(&h)?;
+            *read += 1;
+            rows.clear();
+            take(&bytes, *n, end, &mut rows)?;
+            for row in &rows {
+                wants.iter_mut().for_each(|w| w.see(row, next));
+            }
+            at = end;
+        }
+        Ok(())
+    }
+
+    /// One restore's answer from its rows: kind 6's pieces, checked whole;
+    /// `first` is the journal's first chain number read.
+    fn answer(&self, w: Want<'_>, r: &Restore, mark: u64, first: u64) -> io::Result<Vec<Piece>> {
+        let Some(g) = r.group else {
+            let start = w.rows.first().map_or(1, |row: &Row| row.chain);
+            let whole = (start..).zip(&w.rows).all(|(c, row)| row.chain == c)
+                && w.rows.last().is_none_or(|l| l.chain == r.last);
+            if !whole {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the journal's rows up to chain {} do not read whole", r.last),
+                ));
+            }
+            return Ok(pieces(w.rows, self.piece));
+        };
+        let to = match w.to {
+            Some(to) => to,
+            None if r.last == 0 => self.next - 1,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("group {g}'s own row {} is not in the journal under chain {mark}", r.last),
+                ))
+            }
+        };
+        assert!(
+            first <= to,
+            "io: a restore under group of no row at all is the caller's fault (spec/SHELL.md 2.15, as built at HT2)"
+        );
+        Ok(spread(w.rows, self.piece, first, to))
     }
 
     /// Answers a read-back, given the durable mark `mark`: the group's
@@ -312,6 +466,26 @@ impl JournalReader {
     }
 }
 
+/// A group's rows in kind 6's pieces under `group` (spec/SHELL.md 2.15, as
+/// built at HT2, pick 5): at most `cap` bytes of bodies a piece, one row
+/// at least; the pieces tile the chain numbers from `first` to `to`, each
+/// from one past the last one's end and to its last row, the last piece to
+/// `to`, marked the end. No row: one piece of none.
+#[must_use]
+pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
+    let mut out = pieces(rows, cap);
+    let mut from = first;
+    for p in &mut out {
+        p.first = from;
+        from = p.last + 1;
+    }
+    match out.last_mut() {
+        Some(p) => p.last = to,
+        None => out.push(Piece { first, last: to, end: true, rows: Vec::new() }),
+    }
+    out
+}
+
 /// What the kernel thread asks the reader's thread, each with the durable
 /// mark when it asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,27 +580,60 @@ impl Drop for ReaderThread {
     }
 }
 
-/// The reader's thread: each ask answered in turn.
+/// The reader's thread: every ask queued when it wakes taken at once, the
+/// restores among them read in one pass (spec/SHELL.md 2.15, as built at
+/// HT2, pick 6), and each answered in the order asked.
 fn serve(mut reader: JournalReader, rx: &Receiver<ReadAsk>, tx: &Sender<ReadAnswer>, bell: &Bell, stop: &AtomicBool) {
+    let mut asks = Vec::new();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
         }
-        let ask = match rx.try_recv() {
-            Ok(ask) => ask,
-            Err(TryRecvError::Empty) => {
-                thread::park();
-                continue;
+        asks.clear();
+        let gone = loop {
+            match rx.try_recv() {
+                Ok(ask) => asks.push(ask),
+                Err(TryRecvError::Empty) => break false,
+                Err(TryRecvError::Disconnected) => break true,
             }
-            Err(TryRecvError::Disconnected) => return,
         };
-        let answer = match ask {
-            ReadAsk::Restore(r, mark) => match reader.restore(&r, mark) {
-                Ok(pieces) => ReadAnswer::Restore(r, pieces),
-                Err(e) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
-                    "the journal could not be read for a restore to chain {}: {e}",
+        if asks.is_empty() {
+            if gone {
+                return;
+            }
+            thread::park();
+            continue;
+        }
+        for answer in answer_all(&mut reader, core::mem::take(&mut asks)) {
+            if tx.send(answer).is_err() {
+                return;
+            }
+            bell.ring();
+        }
+    }
+}
+
+/// The answers to `asks`, in the order asked: its restores read in one
+/// pass ([`JournalReader::restores`]), its read-backs each as now.
+pub fn answer_all(reader: &mut JournalReader, asks: Vec<ReadAsk>) -> Vec<ReadAnswer> {
+    let restores: Vec<(Restore, u64)> = asks
+        .iter()
+        .filter_map(|a| match a {
+            ReadAsk::Restore(r, mark) => Some((r.clone(), *mark)),
+            ReadAsk::Back(..) => None,
+        })
+        .collect();
+    let mut restored = if restores.is_empty() { Vec::new() } else { reader.restores(&restores) }.into_iter();
+    let mut out = Vec::with_capacity(asks.len());
+    for ask in asks {
+        out.push(match ask {
+            ReadAsk::Restore(r, _) => match restored.next() {
+                Some(Ok(pieces)) => ReadAnswer::Restore(r, pieces),
+                Some(Err(e)) => ReadAnswer::Failed(Refused::journal_unreadable(format!(
+                    "the journal could not be read for a restore to row {}: {e}",
                     r.last
                 ))),
+                None => ReadAnswer::Failed(Refused::journal_unreadable("a restore went unanswered".into())),
             },
             ReadAsk::Back(b, mark) => match reader.back(&b, mark) {
                 Ok(Some(read)) => ReadAnswer::Back(b, read),
@@ -438,12 +645,9 @@ fn serve(mut reader: JournalReader, rx: &Receiver<ReadAsk>, tx: &Sender<ReadAnsw
                     "the journal could not be read for a read-back: {e}"
                 ))),
             },
-        };
-        if tx.send(answer).is_err() {
-            return;
-        }
-        bell.ring();
+        });
     }
+    out
 }
 
 /// The rows of one segment's bytes from chain `from` to `to`, appended.

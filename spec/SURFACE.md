@@ -23,7 +23,7 @@ Slice 4 is "the read surface" in [slices.json](slices.json), and "the full API" 
 ## 0. The picks, one line each
 
 1. **The kernel judges every built-in check at the log end, by SR2b's walk.** Guards on a value, ops, `touch`, the shape rule and room writes read a row's log-end value in Rust, with no JavaScript: the applied row, then the records on it in the batches sealed and not yet applied (read through the door, as `shape-rule.2` reads them since SR2b, the kernel page 2.5) and in the judge's open batch. ROWSTORE part 1's overlay of every judged write is the other way; A2's frame times both, by a reading written before the run, and takes the overlay only if the walk misses (2.1).
-2. **Only a write with an app rule goes up, and only it holds its row.** A method holds nothing (V5-43 item 3). The hold is built only after the lockstep model catches its six planted mistakes (5.2).
+2. **Only a write with an app rule goes up, and it holds its row.** A method holds nothing (V5-43 item 3), but a step that has clashed three times (V5-69; 2.17). The hold is built only after the lockstep model catches its six planted mistakes (5.2).
 3. **Ops are computed by the leader and logged as results** (`judged-writes.2`): a record holds the value an op made, never the op, so a follower and a client apply plain values and the two applies stay one law (`fold-all.1`).
 4. **Expiry is a record** (`writer-time.5`): the leader writes a remove when writer time passes a row's ttl, so every copy removes the row at one position, and no copy reads a clock.
 5. **Credits live in `flow` and in the client**, one `CREDIT` message (SHAPES 7.6), counted in bytes, a link's count kept by its link thread under a kernel thread a group (2.3, V5-67); slice 1's `END backpressure` stays only for a reader that grants nothing.
@@ -36,13 +36,14 @@ Slice 4 is "the read surface" in [slices.json](slices.json), and "the full API" 
 12. **`fero.drop` runs as an alter does** (2.13): an entry in the home log, one in each group's, a store delete by the home group's leader, then a last home entry; three records, at slice 4's cap, using codes that exist (V5-64).
 13. **The debugger is the viewer and the replay, shipped**: the WASM build replays a real dir's lives with no cargo, so the package carries it, and slice 7's command line later only names it (2.14).
 14. **The test world names a handler that reads the process clock or a random source**; it does not refuse it (2.10). How it catches them changes what users' own test code reads, so the way is the owner's (7.3 item 4); this page drafts the lean.
-15. **No rule is added past V5-64's three.** Slice 4 holds 151 of its cap of 151 (section 4). Every ask the sketches sent here is met by a tool, a pick or an existing record; a further rule is a card.
+15. **No rule is added past V5-64's three and V5-69's nine.** Slice 4 holds 160 of its cap of 160 (section 4). Every ask the sketches sent here is met by a tool, a pick or an existing record; a further rule is a card.
+16. **A method called on a row or a partition is a step: it acts as if it ran alone there** (the owner's, V5-69; 2.17). What it read is checked at the log end, its writes and its answer land as one entry or not at all, and it runs again on a clash. A method on the root stays the ordinary handler slice 1 built.
 
 ## 1. Where it sits
 
 ### 1.1 What slice 4 adds, by mechanism
 
-151 records: L0 3, L1 2, L2 28, L3 23, L4 71, L5 8, D 16 *(counted: ledger.json, slice 4)*. Where each runs follows the test in [README.md](README.md), "Which side runs a rule".
+160 records: L0 3, L1 2, L2 34, L3 23, L4 74, L5 8, D 16 *(counted: ledger.json, slice 4)*. Where each runs follows the test in [README.md](README.md), "Which side runs a rule".
 
 | Mechanism | Records | Runs in | Section | Step |
 |---|---|---|---|---|
@@ -53,6 +54,7 @@ Slice 4 is "the read surface" in [slices.json](slices.json), and "the full API" 
 | Reads | `get.3` to `.5`, `raft-readindex.4`, `lens.4` to `.6`, `state-rule.1`, `.2`, `connect.4`, `.6` to `.10`, `link-ends.2`, `.3`, `.5` to `.7`, `share.1` to `.3`, `line.1`, `.2`, `open.3` to `.5`, `selection.6`, `subscribe.35` | the client; the server's TypeScript; Node for `fresh` | 2.5 | AV, A7 |
 | Writes at any path | `write-surface.4` to `.9`, `.14`, `.15`, `srchi-marks.15` | the client | 2.6 | A8 |
 | Methods in full | `methods.3` to `.8`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | A9 |
+| A method acts alone | `method-steps.1` to `.9` | the kernel (Rust) for `.2` to `.5` and `.8`; the server's TypeScript for `.1`, `.6`, `.7` and `.9` | 2.17 | AN, A9 |
 | `f.cluster` and the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | A10 |
 | Config | `config-cascade.1` to `.3` | TypeScript | 2.9 | A1 |
 | The test world | `world.3`, `world.4`, `types.1` | the world; the type gate | 2.10 | A11 |
@@ -114,7 +116,7 @@ Slice 1's judge reads a row's log-end version for the version guard, and since S
 
 A write to a resource that declares `validation`, `schema` or `rules.write` cannot be judged in Rust alone (V5-42's test). The kernel sends it up only once every write ahead of it on its row has committed, with the row's bytes and version (`app-judging.1`; SHAPES 10.3 kind 2's second form); while it is up, later asks for that row wait behind it, in order (`.2`); the rules read the row from those bytes, not through `data` (`leader-code.2`); the write comes back down judged against the version its row came up at as well as its own guard (`.3`); the hold ends when it comes back or when its clock runs out (`.4`), a time tied to the watchdog's wait (slice 2, HEAL 2.8). A rule that throws or runs too long refuses the write `rule-threw` or `rule-timeout` and appends nothing (`leader-code.1`).
 
-**Before any hold is coded**, the leader's lockstep model (models/leader-path) gains the hold, with the commit lagging, and must catch each of the planted mistakes slices.json names: a held row's write let through; a write let in after its hold's clock ran out; a hold kept across a lost leadership; a resend that comes while its rule runs judged a second time; a write from app code left waiting behind another hold; and an op or `equals` judged on a row's value as applied, not at the log end (step AM). The three conditions of NOTES 49 are the model's properties: a write from app code is judged at once and never waits behind a hold; a held ask's stream number is taken when the kernel takes it; every hold drops at a loss of leadership.
+**Before any hold is coded**, the leader's lockstep model (models/leader-path) gains the hold, with the commit lagging, and must catch each of the planted mistakes slices.json names: a held row's write let through; a write let in after its hold's clock ran out; a hold kept across a lost leadership; a resend that comes while its rule runs judged a second time; a write from app code left waiting behind another hold; and an op or `equals` judged on a row's value as applied, not at the log end (step AM). The three conditions of NOTES 49 are the model's properties: a write from app code is judged at once and never waits behind an app rule's hold (a step's hold is another matter, 2.17); a held ask's stream number is taken when the kernel takes it; every hold drops at a loss of leadership.
 
 `fold-version.2`: the fold version is `data`'s build digest (`data-contract.1`), not the schedule version; it rides the entry `fold-version.1` puts in every group's log (SHAPES 8), which slice 2 builds.
 
@@ -154,6 +156,8 @@ All of API 3.9 and 3.10's read verbs on every lens, on a client and in a server'
 API 3.4 to 3.7 on the client, each refused where it is issued when it can be (`write-surface.4` to `.9`, `.14`, `.15`): `too-large`; a room written only by `room.set(rows)` and `room.remove()`, a root write `bad-path` naming the way (`fero.drop` among them); a batch across partitions `cross-partition`; `set(fn)` reads value and version, calls `fn`, writes if unchanged, retries after applying the version the refusal named, gives up `conflict` after 8 tries, and on a field guards by the field; with methods declared, a plain write, a bare mark and a claim are `methods-only`, by the client from its method table and by the server. A marked write takes no once name, and `set(fn)`, a batch and a room take no mark (`srchi-marks.15`).
 
 ### 2.7 Methods in full
+
+This is what every method has, but for its reads: the bullet on reads below is a root method's. What a method called on a row or a partition does instead, and has besides, is 2.17.
 
 - **The method table** (`methods.5` to `.8`): a server that opens with `methods` checks each name against fero's words on the lens it would be called on (`bad-name`, naming it); the table rides the open's answer (SHAPES 7.5 field 12, part 4) and its version every answer (field 11); a client refuses an unknown name with no trip (`no-such-method`), fetches the table again on a newer version, and holds a call made before any answer as a pending write.
 - **`lens.call(name, arg)`** (`methods.4`) and **the path check** (`call-path.1`): the leader checks a call's path against the place its method declares and refuses `bad-path` before the handler runs.
@@ -232,6 +236,66 @@ On `data`'s `data-5` branch, by its own lane, as one pre-release that fero pins 
 
 The owner sees v4's example ladder ported rung by rung, each rung with its check ending `ok`, run by one npm script, and the API tour's code running as written (API-TOUR 1 to 2.14, skipping what later slices bring, each skip named). The first example (slice 1) is rung 1. The rungs come over one at a time, copied from `main` only when slice 4 needs each (V5-24 item 5).
 
+### 2.17 A method acts alone (V5-69)
+
+A method called on a row or a partition is a **step** (`method-steps.1`): it reads and writes as if nothing else ran there. A method called on the root is the ordinary handler of slice 1, whose writes each land on their own. A throwaway of both forms on the real core ([SKETCHES.md](SKETCHES.md) 2) is where this section's sizes come from; A9 copies none of its code.
+
+```ts
+// Called as f.data.rooms.r12.book({ id, from, to }): r12 is a partition, each booking a row.
+async book({ id, from, to }, ctx) {
+  const all = await ctx.at.get()
+  if (bookings(all).some((b) => b.from < to && from < b.to)) throw new Error('taken')
+  ctx.at[id].set({ from, to })
+}
+```
+
+**One step, from its take to its answer.**
+1. *The call* is taken and its number logged as any call's is (`stream-numbers.12` to `.16` do not move), and it comes up to the leader's main thread.
+2. *The line* (`method-steps.7`): steps called on one partition, or on any row of it, run one after another, in the order their calls were taken. The line is a list by partition in the server's TypeScript. Without it, one busy room answered about a fifth as many calls a second, at 2.4 runs a call *(measured, provisional)*.
+3. *A read* gives the rows at the log end (`method-steps.2`), judged and maybe not committed yet, by pick 1's reader; with them its own writes so far, and those of the steps before it in the same round. Reads asked in one turn share one line call. With committed reads instead, a call on a busy room ran 5.3 times and 4 in 10 gave up *(measured, provisional)*.
+4. *Its writes are kept back* (`method-steps.3`). When the handler returns, they go down with its answer as one hand-in, with a check for each thing it read (section 3 item 11). A handler that throws hands down its refusal and its checks, and no write.
+5. *The check* (`method-steps.4`): the judge takes the hand-in only if every check holds at the log end. A check names a row and the version it was read at; or a partition and its last change, when the step read the whole, so a new row there is seen; or a row as an earlier step of the round left it. Any read but a row's by its key, a filter among them, counts as a read of the whole. A partition's last change is kept a slot, in a number of its own: the slot's sequence moves when a call is taken, and this must not. So a write to another partition of the same slot is a clash too, a needless one, of 1 slot in 4,096. A refusal is checked too, since it says something about what was read. *After a dropped batch* (`writer-judging.11`) the leader's sequences start again from what is left, so a row can come to an old version with a new value; a step that read before the drop is a clash, whatever its numbers say.
+6. *The answer* goes out once the log end it was judged on has committed (`method-steps.5`), also when the step wrote nothing: what it read may not have committed yet.
+7. *A clash*: a check fails, nothing of the hand-in is written, and the handler runs again from the start, first in its line (`method-steps.6`). After 8 tries the call is refused `conflict`. A step the judge refuses for its writes (`bad-shape`, `too-large`) ends with that refusal and does not run again.
+
+**Rounds.** With one line call a step, the throwaway's first form was far slower than the ordinary one *(tried once, no row kept)*, so the steps that can run in one turn share a line call, each judged alone and in order. The throwaway's sizes: at most 48 steps and 2 ms to gather, and a step that clashed goes in a smaller round. They are A9's to set again; no rule holds them.
+
+**The hold** (`method-steps.8`). A step that reads a big partition under many other writers can clash every time. From its fourth try it holds its partition's slot: every other write to the slot waits behind it, in order, by the hold A4 builds for app rules (2.2), with its clock and its drop at a loss of leadership. It holds the slot and not the partition because the last change it is checked on is the slot's. Two things differ from an app rule's hold:
+- *A write from app code waits too*, and so do an expiry and a remove fero makes. NOTES 49 lets app code's writes pass an app rule's hold, since two held writes that each wait for the other would stall. A step waits for nothing but its own reads and writes, so nothing can wait in a ring through it.
+- *A step's end is judged at once*, even on a row an app rule holds. The rule's write then comes back to a row that moved, and is refused `conflict` (`app-judging.3`).
+
+**What a step may not do** (`method-steps.9`), each refused where it is written, the refusal saying which and where that work goes:
+- *Reach past what it was called on.* A method over several partitions is a root method that calls steps. All rows of one partition live in one group, so one kernel thread judges a step whole (SHELL 2.15).
+- *Wait for anything outside*: a fetch, a timer, another method. A step still running one macrotask after it began, with no read of its own open, is refused. The request itself may have left; only its answer is not waited for. Outside work goes through the outbox, below, or in a root method before the step.
+- *Open a link.* `connect()` has no meaning in a step.
+
+Of the 25 handlers [card 0007](cards/0007-methods.md) counted, at least 4 read rows elsewhere and 1 waits for an outside answer. Each becomes a root method with a step under it.
+
+**Outside work: the outbox.** Three steps and no new rule:
+1. The step writes what is to be done in the row it changes (`charge: 'due'`), so the intent lands with the change or not at all.
+2. A deriver makes a row of an outbox resource from it, by a key of its own.
+3. A worker reads the outbox, calls out with that key, and brings the result back with a method call on the row.
+
+An order is then never lost, and is done exactly once only if the outside service checks the key. In 1,000 orders over five crash points none was lost, and some were charged twice only at a service that checks no keys *(measured)*. A helper for the worker is asked of slice 6's libraries; the ladder shows the pattern before that.
+
+**A step and a lost leader.** A hand-in of a term the copy no longer leads in is taken by nobody (`stream-numbers.13`), and its caller hears `unknown`, as for any call. A step has then written all or nothing, so `retry: true` is safe for more methods than before; it still may run one twice.
+
+**A replay** (RECORDER 2.8) reruns each try from its recorded reads. Tries share a call's link and ask number, so the tape's hand-ins tell them apart by their order.
+
+**Settled in A9's frame, before its code** (each the builder's, but where it says):
+- (a) *Ops, `set(fn)`, guards and `ctx.batch` in a step.* The throwaway refused them. The lean: an op and `set(fn)` are worked out at once on the row as the step reads it, a guard is judged there too, and `ctx.batch` writes its list, so code moves between the two kinds of method unchanged.
+- (b) *What a step's write gives back.* It has no version before the step is judged. The lean: its ack's `version` is `undefined`, and the caller's answer carries the last one.
+- (c) *App rules on a step's writes.* The lean: they run on the rows as the step read them, in the same turn, and the step's checks stand in for the write's hold.
+- (d) *`ctx.id()` and `ctx.now()` on a second try.* The lean: `ctx.id()` gives the same ids, `ctx.now()` the new try's time.
+- (e) *How a running step is told from a waiting one* in the test world, where the main thread's turns are the seed's.
+- (f) *A method declared for any place*: a step where it is called on a row or a partition, an ordinary handler on the root. A lens on a field is of its row.
+- (g) *The index of a partition's rows* the row store needs so that a read of a partition does not walk the group; its cost is read against PK1's frames.
+- (h) *The words of each refusal*: users read them, so the owner sees them before A9 ends.
+- (i) *How a step's verdict comes back.* Call 1 returns a count today (SHAPES 10.1), and a hand-in is split among the kernel threads (SHELL 2.15). The lean: an item of a take, by link and ask number: taken, a clash, or too late.
+- (j) *The bytes of a read at the log end and of the ask to hold*: forms of call 6 beside its five, on the tape as those are.
+- (k) *A step whose writes pass one batch*, 1 MiB. The lean: `too-large`, and no second run.
+- (l) *A step still in line when its caller's deadline has passed.* The lean: it runs, as an ordinary handler does once its call is taken.
+
 ## 3. Bytes
 
 Draft edits to [SHAPES.md](SHAPES.md), drawn at A0. Each is checked against SHAPES 0's list of open fields. One that fills a field SHAPES marks open ("not drafted", or state O), or adds a field at a message's end by 11.11's growth rules, is the builder's. One that changes a field slice 1 fixed is a card, listed in 7.3 when A0 finds it.
@@ -245,11 +309,12 @@ Draft edits to [SHAPES.md](SHAPES.md), drawn at A0. Each is checked against SHAP
 7. **The method table** (7.5 field 12 part 4 and field 11): the names, each with its declared place and kind, and the table's version.
 8. **A drop**: an ask kind of its own (7.5 field 2: kinds 1 to 5 are taken); a system body code in section 8 for the drop entry and the last home entry; `END` code `end` on each subscription of a dropped group, whose client acts by itself (11.7, 140 to 159), and code 92 `destroyed` on an `ANSWER`. No dir byte: a copy that was down asks the store (2.13 item 4).
 9. **A WebSocket frame** (question 28's first half): one frame a binary message; closed for the first build.
-10. **The tape**: no new event kind. A read in a handler is call 6, already recorded (NOTES 52); `ctx.now()` reads the last tick's time before a take, already recorded.
+10. **The tape**: no new event kind. A read in a root method's handler is call 6, already recorded (NOTES 52), and a step's is a new form of it (2.17 (j)); `ctx.now()` reads the last tick's time before a take, already recorded.
+11. **A hand-in taken whole or not at all** (SHAPES 10.2), for a step's end and for a batch to one partition: a flag that says so, then a count of checks, each a kind byte and its fields (a row and its version; a row and the number of the round's step that left it; a partition's slot, its last change before the round, how many of the round's steps changed it and the last of them), then the changes as today. A batch has no check of this kind, so its count is 0. Step A2 draws it with the batch (`writer-judging.6`); A9 adds the checks.
 
 ## 4. Rules
 
-Slice 4 holds **151 records against a budget of 144, its cap of 151**, with V5-64's three: `resource-drop.1` (L1), `resource-drop.2` and `.3` (L4). L1 holds 228 of its cap of 228 and L4 112 of 112; the whole 866 of 879 *(counted: `node tools/grid.mjs`)*. So any further rule slice 4 finds is a card. None of the sketches' asks needs one: each is a tool (the debugger), a pick inside an existing record (reads through call 6, `ctx.now()` under `world.5`), or a test.
+Slice 4 holds **160 records against a budget of 153, its cap of 160**, with V5-64's three, `resource-drop.1` (L1), `resource-drop.2` and `.3` (L4), and V5-69's nine, `method-steps.1` to `.9` (six in L2, three in L4; [card 0023](cards/0023-methods-act-alone.md)). L1 holds 228 of its cap of 228, L2 126 of 126 and L4 115 of 115; the whole 875 of 888 *(counted: `node tools/grid.mjs`)*. So any further rule slice 4 finds is a card. None of the sketches' asks needs one: each is a tool (the debugger), a pick inside an existing record (reads through call 6, `ctx.now()` under `world.5`), or a test.
 
 A0 gives this page a table, as SHELL 4 has: each record, its section, its step and where its code lives, and for each record that can be switched off the test that turns red (T4, BUILD 4.3), at 85 % for the slice.
 
@@ -260,6 +325,7 @@ A0 gives this page a table, as SHELL 4 has: each record, its section, its step a
 New configurations, each written with its monitors and planted mistakes before its step's code, each green on seeds 1 to 200 twice with the same lines:
 - `judge`: ops, value guards, `touch`, merges, rooms, batches and expiry on two groups, with a lagging commit and leader kills; the monitors `log-end` (each judged answer equals a plain model's at the log end), `ttl` (no expired row read after its end's position on any copy) and `room` (a room's rows equal the set given).
 - `rules`: a resource with a write rule and a schema, slow and throwing rules, hold clocks running out, leader kills mid-hold; the monitors from the hold's model.
+- `steps`: methods on rows and partitions that read one row, several and the whole, under other writers, slow commits, clashes, holds and leader kills; the monitor `alone` (the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order).
 - `pace`: slow readers granting little, a reconnect storm (every client's links cut at one tick), credits given back on retry; the monitor `credit` (no link sent past its grant).
 - `log`: log readers from versions, cursors, counts back and times, below the ring's floor; the monitor `log-exact` (a reader's records are exactly the log's, `past-reader.5`'s law).
 - `drop`: drops under writes and live links, a home leader killed at each point of the drop, a copy down across it, a name opened again; the monitors `no-old-row`, `dropped-freed` (every copy freed within the dial), and `no-done-after` (no ask to the dropped resource answered `done` after the drop resolved).
@@ -269,6 +335,7 @@ New configurations, each written with its monitors and planted mistakes before i
 ### 5.2 Models
 
 - **AM, the hold** (before A4's code): models/leader-path gains the hold, with its six planted mistakes (2.2), each caught, by a reading written before the run.
+- **AN, the step** (before A9's code): models/leader-path gains the step, with the commit lagging, and must catch each of ten planted mistakes, by a reading written before the run: the row check skipped; a new row in the partition not seen; a refusal taken without its check; an answer sent before the log end it was judged on has committed; a step kept though an earlier step of its round, whose write it read, was not taken; a step's hold kept across a lost leadership; a hand-in of an earlier term taken; a step taken on a version given again after a dropped batch; an app's write let through a step's hold; and a step's end left waiting behind an app rule's hold.
 - **E-61's planted-mistake score** from 84 % to 90 %, in the deriver's checks (slices.json).
 - **E-55 and E-56's claims** as checks on real code: each claim's number read again on the built path, as a recorded pin.
 
@@ -417,6 +484,7 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 |---|---|---|---|---|
 | A0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits (7.4) | `ledger-gate`; `rule-scan` | pages | |
 | AM | The hold in the lockstep model (5.2) | its reading; six plants caught | model | |
+| AN | The step in the lockstep model (5.2) | its reading; ten plants caught | model | AM |
 | AD | `data` 5's pre-release (2.15) | `data`'s suite and pins; fero's pin moved | `data`'s lane | |
 | AV | A version on every read; a row's `absent` and `present` (2.5, first item) | `get({ version: true })` held and on a trip; a diff entry's and `c.version`; the order pin; the two guards' tables | 700 | A0; `data-sink.4` from `data`'s lane for the diff entry's half, which that lane can release before the rest of AD |
 | A1 | Config (2.9) | its table | 600 | A0 |
@@ -427,7 +495,7 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 | A6 | The log over a link, positions, `changes()`, the commit object (2.4) | `log`; `log-exact` | 2,200 | A5 |
 | A7 | Reads (2.5), less AV's part | the client's tables; `fresh` at a leader | 2,500 | A6, AD; slice 2's settings record for `open.5` |
 | A8 | Writes at any path (2.6) | the client's tables | 1,200 | A2, A3 |
-| A9 | Methods in full; reads in a handler; `ctx.now()` and `ctx.id()`; the run's stream; the nested reason (2.7) | `methods` for TEST-09; J12 with a site; the nested reason's regression test | 2,000 | A7 |
+| A9 | Methods in full; reads in a handler; `ctx.now()` and `ctx.id()`; the run's stream; the nested reason (2.7); a method on a row or a partition as a step (2.17) | `methods` for TEST-09; J12 with a site; the nested reason's regression test; `steps` and `alone` | 4,500 | A7; for the step, A2's reader and batch hand-in, A4's hold, AN |
 | A10 | `f.cluster` and the memory guard (2.8) | OPS-08's test; the guard's table | 1,500 | A7; slice 2's write gate for `memory-guard.4` |
 | A11 | The test world: shuffle, binding, the clock stand-ins, `types.1` (2.10) | TEST-04; the clock's count named; the wrong-lines file | 900 | A9 |
 | A12 | The WebSocket listener and the browser (2.11) | the listener's table; the fuzz target; the demo; fan-out over WebSocket | 1,800 | A5 |
@@ -439,17 +507,21 @@ The twelve gates run as before. Slice 4 adds the new configurations' seeds; `typ
 
 About 29,000 lines in all *(a guess; BUILD 3.5 guessed 5 to 9 weeks)*. *AV is built (2026-12-21; 5.5, "As built at AV"), and its diff entry's half since fero's `data` pin moved to `data-sink.4` (5.5, "The diff's half, at the pin's move").* *A2 is built in part (2026-12-22; 5.6, "As built at A2"): the log-end read, a field's `absent` and `present`, ops on numbers and the computed sizes; what 5.6 holds back waits as it says.* AV goes first, since it is the app tests' biggest ask and needs only slice 1. A1, A2 and A5 need nothing of each other and can run side by side; so can A12 beside A6 to A9, and A15 beside A10 to A14 once A9 is done.
 
+*Since V5-69 (2026-12-22):* about 31,500 lines, with the step's 2,500 in A9 *(a guess; the throwaway took about 700 with no tests kept)*. A9 can be built in two halves, 2.7 first and 2.17 once A4 is in.
+
 ## 7. Risks, open points and owner points
 
 ### 7.1 Risks
 
 1. **Reading the log end on every write costs the hot path.** Slice 1 reads values at the log end only for a field write's path. Every value check now reads a row's log-end value (pick 1), by the walk or by the overlay. A2's frame reads PERF-09's per-writer rate with it in, before A3; a miss is investigated, never a bar loosened.
 2. **The hold under a real commit.** Plain writes to a held row wait at least a commit (NOTES 49). The `rules` configuration and the model bound it; a hold's clock too short refuses good writes, too long stalls a row.
-3. **The budget is full.** 151 of 151 (section 4). A rule A0's table finds missing is a card, with the record it would add and what it would cost.
+3. **The budget is full.** 160 of 160 (section 4). A rule A0's table finds missing is a card, with the record it would add and what it would cost.
 4. **`data` 5 is on the critical path.** A7 and A13 wait on its pre-release (BUILD 3.7: a slice does not start until its `data` items are released). AD can start before any of slice 4's code.
 5. **The browser's link without TLS.** The listener binds loopback until the door (slice 7); a browser on another machine is refused, and the demo says so.
 
 ### 7.2 Open points (the builder's; each says when it closes)
+
+The step's own are 2.17's (a) to (l), and close at A9's frame.
 
 1. **The log-end value's way** (pick 1, 2.1): SR2b's walk widened, or ROWSTORE part 1's overlay, timed both ways. Closes at A2's frame. *Closed at A2 (2026-12-22): the walk, timed beside the overlay as 5.6 wrote before the runs (5.6, "As built at A2"); read again on the laptop at A17.*
 2. **The grant's first rule** (2.3): start, halve, double. Closes at A5's frame, before `pace` runs.
@@ -487,4 +559,4 @@ Made at A0, each with its reason: SHAPES (section 3); SYSTEM's slice line; ROWST
 
 ## Sources
 
-BUILD 3.5's slice 4 row, 3.6 and 3.7; API.md sections 3, 6, 8 and 9 and API-TOUR.md sections 1 and 2 (on the `design` branch); this branch's slices.json (slice 4), ledger.json (its 151 records), NOTES 19, 40, 49, 52 and 54, ROWSTORE part 1, RECORDER 2.7 to 2.10, SHELL 2.9 and 2.13, HEAL 2.2, 2.3, 2.8 and 2.14, HOSTED.md, SKETCHES.md, SHAPES 3, 5, 7.5, 7.6, 8, 10 and 11; the decisions V5-42, V5-43, V5-49, V5-59, V5-60, V5-64 and V5-65; and three top-down sketches of 2026-12-20, kept outside this branch with their code: the change-flow sketch (a method changed, every recorded call replayed against old and new code; its findings 2, 3, 5, 6, 7 and 10 are asks of this slice), the hosting sketch (a roll of three servers and a project put to sleep and woken; its findings 5 and 11 touch this slice, and the rest are the healing stage's and the hosted stage's); and the app-test sketch (four small apps built on slice 1 from a written guide; its first ask, a version on every read, is step AV, and its asks of reads in a method, field guards, operators on a client's lens and a browser's live link are A9, A8, A7 and A12).
+BUILD 3.5's slice 4 row, 3.6 and 3.7; API.md sections 3, 6, 8 and 9 and API-TOUR.md sections 1 and 2 (on the `design` branch); this branch's slices.json (slice 4), ledger.json (its 160 records), NOTES 19, 40, 49, 52 and 54, ROWSTORE part 1, RECORDER 2.7 to 2.10, SHELL 2.9 and 2.13, HEAL 2.2, 2.3, 2.8 and 2.14, HOSTED.md, SKETCHES.md, SHAPES 3, 5, 7.5, 7.6, 8, 10 and 11; the decisions V5-42, V5-43, V5-49, V5-59, V5-60, V5-64 and V5-65; and three top-down sketches of 2026-12-20, kept outside this branch with their code: the change-flow sketch (a method changed, every recorded call replayed against old and new code; its findings 2, 3, 5, 6, 7 and 10 are asks of this slice), the hosting sketch (a roll of three servers and a project put to sleep and woken; its findings 5 and 11 touch this slice, and the rest are the healing stage's and the hosted stage's); and the app-test sketch (four small apps built on slice 1 from a written guide; its first ask, a version on every read, is step AV, and its asks of reads in a method, field guards, operators on a client's lens and a browser's live link are A9, A8, A7 and A12).

@@ -758,3 +758,33 @@ Consequences:
 - BUILD 3.4's kill line stands until PERF-09 is read again on the laptop after the change. Slice 2's code and slice 4's slice-1 steps wait; their pages and models go on. No bar, budget or byte shape moves.
 - The change is about the size of the step that put Raft into the kernel *(a guess)*: `io`, the kernel's Node, `sim`'s full-stack world and the recorder's pages move. The world's server becomes several Nodes, so seed lines and golden files may move, each move said in its commit.
 - The healing page's cross-group parts (spec/HEAL.md 7.1, item 7) are looked at again against the new shape before slice 2's code.
+
+## V5-68 — Slice 2's code and slice 4's first code steps start before PERF-09 is read again (2026-12-21; the owner's answer on a decision card)
+
+Context: V5-63 and V5-66 kept slice 2's code and slice 4's slice-1 steps waiting on PERF-09's reading on the laptop (BUILD 3.4's kill line). V5-67 put a kernel thread for each group first, as a step of its own, with PERF-09 read again after it. That step (HT, spec/SHELL.md 2.15) is being built, and the laptop's reading follows its end.
+
+Decision: slice 2's code and slice 4's slice-1 code steps start now, beside step HT, accepting the rework if the reading after HT misses again or the server's shape moves again. A part that depends on step HT (the kernel threads in `io`, Node's pieces that span groups, the tapes, the line's hub) waits for the HT sub-step that builds it, and each lane keeps clear of the files HT owns until then.
+
+REJECTED: waiting for PERF-09's laptop reading after HT before either slice's code starts.
+
+Consequences:
+- BUILD 3.4's kill line no longer holds slice 2's or slice 4's code. PERF-09's laptop reading after HT is still owed and still judges slice 1; a miss there goes to the owner again.
+- Three streams of code touch the kernel at once (step HT, slice 2, slice 4). Each lane names its tip before a merge into `v5`, and merges are written by hand. No rule, budget, bar or byte shape moves.
+
+## V5-69 — A method called on a row or a partition acts as if it ran alone there (2026-12-22; card 0023; the owner's answer on a decision card, the recommended option)
+
+Context: V5-43 item 3 made every method an awaited handler whose writes each land on their own; an author keeps a rule with ops, guards, `set(fn)` and a batch. A review of the core (2026-12-21) named a form card 0007 had not weighed: a handler written with `await`, its reads checked at the end, run again on a clash. The owner asked for both forms to be tried. Both were built as a throwaway on the real core and measured by a page fixed before any code ([spec/SKETCHES.md](../spec/SKETCHES.md) 2). Right code broke no rule in either: 150 timed runs, 100 leader kills, 80 methods written by coding agents. The new form met three of the page's four bars; the fourth asked that the planned form's authors break at least 1 method in 10, and they broke none, so the bars named no winner. The forms part where a writer does not know of the row a rule rests on: in 1,600 tries aimed at that gap the planned form let 628 overlaps in and the new one none.
+
+Decision:
+1. **A method called on a row or a partition is a step.** It reads the rows at the log end, its writes are kept back until it returns, and they land with its answer as one entry only if nothing it read has changed. If something has, it runs again; after 8 tries it is refused `conflict`. It reads and writes only what it was called on, and waits for nothing outside.
+2. **A method called on the root stays as V5-43 item 3 has it**: an awaited handler, each write on its own, free to wait and to reach any row.
+3. **Outside work goes through an outbox**: the step writes what is to be done in its row, a deriver makes a row of an outbox resource from it, and a worker calls out with that row's key and brings the result back by a method call. It is done exactly once only if the outside service checks the key.
+4. **Nine rules**, `method-steps.1` to `.9`, in slice 4; `methods.10`, `writer-judging.9` and `fold-all.6` are reworded to name the step. The budget rises: L2 from 115 to 120, L4 from 107 to 110, slice 4 from 144 to 153, the whole from 838 to 846.
+
+REJECTED: the plan kept for every method (V5-43 item 3 unchanged). It costs no rule and no code, and it is as safe in right code; but its rule over many rows holds only among writers that know the shared row.
+
+Consequences:
+- Changes V5-43 item 3 in part. Slice 1's form of a method stands until slice 4's step A9 builds the step ([spec/SURFACE.md](../spec/SURFACE.md) 2.17); an app written before then may see a method on a row run more than once after it.
+- The step goes into the lockstep model, with its planted mistakes, before its code (SURFACE 5.2). The hold of a partition is the app rules' hold, widened.
+- A hand-in gains a form taken whole or not at all, with its list of checks; a batch to one partition uses it with an empty list. Its bytes are drawn in SHAPES at steps A2 and A9. No byte slice 1 fixed moves.
+- Slice 4 grows by about 2,500 lines *(a guess)*. No bar moves.

@@ -52,7 +52,12 @@ pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
     let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("life {}: {r}", life.epoch))?;
     let members = cluster.for_node();
-    let made = sim::replay::Made { opts: m.opts(cluster.mine().name, &members), every: m.every, plant: None };
+    let made = sim::replay::Made {
+        opts: m.opts(cluster.mine().name, &members),
+        every: m.every,
+        plant: None,
+        own: sim::replay::Own::Chain,
+    };
     let n = u32::try_from(life.epoch).map_err(|_| format!("life {}: an epoch past u32", life.epoch))?;
     let mut at = [0u64; 4];
     match catch_unwind(AssertUnwindSafe(|| sim::replay::replay_made(&made, n, &life.tape, &rows, &mut at))) {

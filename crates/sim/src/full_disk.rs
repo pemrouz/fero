@@ -463,12 +463,12 @@ mod tests {
         let j = journal(&rows);
         let mut d = Disk::default();
         d.wrote(&rows);
-        d.restore(Restore { resource: G.resource, last: 2 });
+        d.restore(Restore { resource: G.resource, last: 2, group: None });
         assert!(d.owed() && d.ready().is_empty());
         assert_eq!(d.ask(0, 1), Some(2));
         assert!(!d.owed());
         assert_eq!(d.land(1, &j), Some(2));
-        assert_eq!(d.ready(), [Restore { resource: G.resource, last: 2 }]);
+        assert_eq!(d.ready(), [Restore { resource: G.resource, last: 2, group: None }]);
         assert!(!d.busy());
     }
 

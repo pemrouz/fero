@@ -567,7 +567,11 @@ impl Made {
         let seed: [u8; 16] = seed.try_into().map_err(|_| "node settings: a seed not of 16 bytes".to_string())?;
         let key = unhex("key", next("key")?)?;
         let key: [u8; 16] = key.try_into().map_err(|_| "node settings: a key not of 16 bytes".to_string())?;
-        let mut raft = kernel::Dials { first_chain: num("first", next("first")?)?, ..kernel::Dials::default() };
+        // Under `fero-node 2`, `one`'s record, the journal held rows at
+        // boot when the first chain number is past 1 (spec/SHELL.md 2.15,
+        // as built at HT2, pick 1); `fero-node 3` writes `held` (HT4).
+        let first_chain = num("first", next("first")?)?;
+        let mut raft = kernel::Dials { first_chain, held: first_chain > 1, ..kernel::Dials::default() };
         raft.tick_ms = num("tick-ms", next("tick-ms")?)?;
         raft.committed_per_ready = num("committed", next("committed")?)?;
         raft.inflight_bytes = num("inflight", next("inflight")?)?;
@@ -836,7 +840,7 @@ mod tests {
             hosts: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
             seed: [0xab; 16],
             key: [0xcd; 16],
-            raft: kernel::Dials { first_chain: 77, transfer: Some((1, 2)), ..kernel::Dials::default() },
+            raft: kernel::Dials { first_chain: 77, held: true, transfer: Some((1, 2)), ..kernel::Dials::default() },
             flow: kernel::flow::Dials::default(),
             fresh_ms: 1000,
             session_ms: 1500,

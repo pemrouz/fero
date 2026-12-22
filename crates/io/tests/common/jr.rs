@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use ::io::boot::{self, Booted, Error as BootError, Refusal};
 use ::io::dir::Opened;
-use ::io::journal::{Buffer, Dials, Journal, Said, Start, Stop};
+use ::io::journal::{Buffer, Dials, Journal, Mark, Said, Start, Stop};
 use kernel::{Row, RowBody};
 use wire::tape::Group;
 
@@ -115,6 +115,15 @@ pub fn rows_of(b: &Booted) -> Vec<Row> {
     b.pieces.iter().flat_map(|p| p.rows.iter().cloned()).collect()
 }
 
+/// The stream's mark a journal mark gives, after the check every table
+/// makes of it (HT2's review fix 3): for thread 0, which the kernel thread
+/// steps `Durable` with the own number of, the own number is the chain
+/// number, so a reader of the chain number only reads the thread's own too.
+pub fn chain_of(m: &Mark) -> u64 {
+    assert!(m.thread != 0 || m.own == m.chain, "thread 0's own number is its chain number: {m:?}");
+    m.chain
+}
+
 /// What the journal gave until a mark reached `chain`, or it stopped, or
 /// 3 s passed: the marks, and the stop if one came.
 pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
@@ -123,8 +132,8 @@ pub fn until(j: &Journal, chain: u64) -> (Vec<u64>, Option<Stop>) {
     while Instant::now() < end {
         match j.said() {
             Some(Said::Mark(m)) => {
-                marks.push(m);
-                if m >= chain {
+                marks.push(chain_of(&m));
+                if m.chain >= chain {
                     return (marks, None);
                 }
             }
@@ -154,7 +163,7 @@ pub fn stopped(j: &Journal) -> Result<(Vec<u64>, Stop), String> {
 
 /// Hands the journal one buffer.
 pub fn send(j: &Journal, rows: Vec<Row>, flush: bool) -> Result<(), String> {
-    j.send(Buffer { rows, flush }).map_err(|_| "the journal thread is gone".to_string())
+    j.send(Buffer { thread: 0, rows, flush }).map_err(|_| "the journal thread is gone".to_string())
 }
 
 /// A batch of `len` bytes (55 at least) of group `g`: SHAPES 5.3's head

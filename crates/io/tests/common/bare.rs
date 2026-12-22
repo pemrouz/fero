@@ -172,6 +172,46 @@ pub fn ports(n: usize) -> Vec<String> {
     held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
 }
 
+/// How many times a cluster's start is tried when a port it was given is
+/// taken before the servers bind it (HT2's review fix 5).
+const TRIES: usize = 5;
+
+/// `dirs.len()` servers of one cluster, started on ports free now, each
+/// with its own `env`, and waited for until each says `up`. `ports` frees
+/// its sockets before the servers bind them, so a socket of another test
+/// can take one between; a start that fails with `Address already in use`
+/// is tried again on fresh ports, at most `TRIES` times in all. When the
+/// wait ends with servers not up, each one's error stream is in the panic.
+pub fn cluster_up<'a>(dirs: &[&Path], env: impl Fn(usize) -> Vec<(&'a str, &'a str)>) -> (Vec<String>, Vec<Proc>) {
+    cluster_up_on(dirs, env, ports)
+}
+
+/// [`cluster_up`], the ports it starts on given by `fresh`: a view for the
+/// row that gives a taken one first.
+pub fn cluster_up_on<'a>(
+    dirs: &[&Path],
+    env: impl Fn(usize) -> Vec<(&'a str, &'a str)>,
+    mut fresh: impl FnMut(usize) -> Vec<String>,
+) -> (Vec<String>, Vec<Proc>) {
+    let taken = |ps: &[Proc]| ps.iter().any(|p| p.errs().iter().any(|l| l.contains("Address already in use")));
+    for attempt in 1..=TRIES {
+        let hosts = fresh(dirs.len());
+        let procs: Vec<Proc> = dirs.iter().enumerate().map(|(i, d)| Proc::start(d, &hosts, i, &env(i))).collect();
+        until(|| procs.iter().all(Proc::up) || taken(&procs));
+        if procs.iter().all(Proc::up) {
+            return (hosts, procs);
+        }
+        if !taken(&procs) || attempt == TRIES {
+            let errs: Vec<Vec<String>> = procs.iter().map(Proc::errs).collect();
+            panic!(
+                "the {} are not up (try {attempt} of {TRIES}), on {hosts:?}; their error streams: {errs:?}",
+                dirs.len()
+            );
+        }
+    }
+    unreachable!("the last try returns or panics")
+}
+
 /// Waits until `what` holds, at most `WAIT`: whether it did.
 pub fn until(mut what: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + WAIT;

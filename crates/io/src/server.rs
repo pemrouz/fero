@@ -285,7 +285,8 @@ impl Server {
             keys: o.tls.clone(),
         };
         let (links, to_links) = Links::start(lopts, ups).map_err(Error::Refused)?;
-        let raft = kernel::Dials { first_chain, restore_at_open: true, ping_idle: true, ..o.raft };
+        let raft =
+            kernel::Dials { first_chain, held: first_chain > 1, restore_at_open: true, ping_idle: true, ..o.raft };
         let election_ms = raft.tick_ms * 10;
         let made = Made {
             every: DIGEST_EVERY,
@@ -337,7 +338,9 @@ impl Server {
             answered: PortBack::new(atx, None),
             bell: bell.clone(),
             stats: Arc::clone(&stats),
+            thread: 0,
             mark: first_chain - 1,
+            chain: first_chain - 1,
             dials: o.run,
             wake: o.wake,
             touch,

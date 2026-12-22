@@ -6,6 +6,16 @@
 //! reads with `try_recv` and a park, and it gives on a queue of its own the
 //! durable mark, the last chain number a flush covers, or a [`Stop`].
 //!
+//! **Chain numbers** (spec/SHELL.md 2.15, as built at HT2, picks 2 and
+//! 3). A buffer names its kernel thread. Each Node numbers its own rows;
+//! the journal thread gives each row its chain number as it takes each
+//! buffer off its queue, in the order the buffers reached it (`.1`).
+//! Thread 0's rows carry their chain numbers already (the one Node under
+//! `one`; under `group` the front, which writes no row); any other
+//! thread's own numbers run from 1 each life. A mark goes back to each
+//! thread with rows the flush newly covers, as the own number of its last
+//! such row, with the stream's mark.
+//!
 //! **A round.** The rows queued, up to the round's cap (one row at least),
 //! their chain numbers checked to follow on one by one, are turned into
 //! SHAPES 6.3's bytes in order and written at the segment's end by one
@@ -106,10 +116,15 @@ impl Dials {
 /// does not fit waits in the kernel thread's outbox.
 pub const QUEUE: usize = 1024;
 
-/// What a step hands the journal: Node's rows and its "flush".
+/// What a step hands the journal: its kernel thread, Node's rows and its
+/// "flush".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Buffer {
-    /// The rows, in chain order.
+    /// The kernel thread's number: 0 for the one Node under `one`.
+    pub thread: u64,
+    /// The rows, in the thread's own order, each numbered by the thread:
+    /// thread 0's by their chain numbers, any other's from 1 each life
+    /// (spec/SHELL.md 2.15, as built at HT2, pick 2).
     pub rows: Vec<Row>,
     /// Whether the step asked for a flush. A buffer with no rows that
     /// asks for one flushes the rows handed before it.
@@ -136,11 +151,24 @@ pub enum Stop {
     Held(Refused),
 }
 
+/// A durable mark, as one thread takes it (spec/SHELL.md 2.15, as built at
+/// HT2, pick 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// The thread.
+    pub thread: u64,
+    /// The thread's own number of its last row the flush covers.
+    pub own: u64,
+    /// The stream's mark: every row up to this chain number is flushed.
+    pub chain: u64,
+}
+
 /// What the journal gives.
 #[derive(Debug)]
 pub enum Said {
-    /// The durable mark: every row up to this chain number is flushed.
-    Mark(u64),
+    /// A thread's durable mark, for each thread with rows a flush newly
+    /// covers.
+    Mark(Mark),
     /// The journal stopped and takes no more rows.
     Stop(Stop),
 }
@@ -278,6 +306,18 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
         r.chain = c;
     }
     rows
+}
+
+/// `.1`'s off form at its second site (spec/SHELL.md 2.15 item 7): the
+/// first two buffers taken together that hold rows of two threads, the
+/// later one put first, so its rows are given the lower chain numbers.
+#[cfg_attr(not(feature = "switch"), allow(dead_code))]
+fn two_threads_swapped(mut taken: Vec<Buffer>) -> Vec<Buffer> {
+    let full: Vec<usize> = (0..taken.len()).filter(|&k| !taken[k].rows.is_empty()).collect();
+    if let Some(w) = full.windows(2).find(|w| taken[w[0]].thread != taken[w[1]].thread) {
+        taken.swap(w[0], w[1]);
+    }
+    taken
 }
 
 /// The journal: its thread and the segment maker's, and their queues.
@@ -454,11 +494,23 @@ struct Ends {
     made: Receiver<Made>,
 }
 
-/// A row queued: the row, and whether its buffer asked for a flush.
+/// A row queued: the row, its chain number given, whether its buffer
+/// asked for a flush, and its thread and own number.
 #[derive(Debug)]
 struct Queued {
     row: Row,
     flush: bool,
+    thread: u64,
+    own: u64,
+}
+
+/// A thread's own numbers: the next it must hand, the last written, and
+/// the last a mark gave it.
+#[derive(Clone, Copy, Debug)]
+struct Own {
+    next: u64,
+    written: u64,
+    marked: u64,
 }
 
 /// The journal thread's state.
@@ -478,6 +530,10 @@ struct Writer {
     seg: Option<Open>,
     /// The next chain number a row must carry.
     next: u64,
+    /// The next chain number to give (`.1`).
+    given: u64,
+    /// Each thread's own numbers, by its number.
+    owns: BTreeMap<u64, Own>,
     /// The last chain number written; 0 for none.
     written: u64,
     /// The last chain number a mark named.
@@ -514,6 +570,8 @@ impl Writer {
             waits,
             seg: None,
             next,
+            given: next,
+            owns: BTreeMap::new(),
             written: next - 1,
             marked: next - 1,
             owed: false,
@@ -565,25 +623,50 @@ impl Writer {
 
     /// Takes every buffer queued now. False when the sender hung up.
     fn take_queued(&mut self) -> bool {
-        loop {
+        let mut taken = Vec::new();
+        let up = loop {
             match self.rx.try_recv() {
-                Ok(b) => {
-                    // A buffer with no rows that asks for a flush flushes
-                    // what came before it: the reader's wait for a mark on
-                    // rows that needed none.
-                    if b.rows.is_empty() && b.flush {
-                        match self.queue.back_mut() {
-                            Some(q) => q.flush = true,
-                            None => self.owed |= self.written > self.marked,
-                        }
-                    }
-                    for row in in_order(b.rows) {
-                        self.queue.push_back(Queued { row, flush: b.flush });
-                    }
-                }
-                Err(TryRecvError::Empty) => return true,
-                Err(TryRecvError::Disconnected) => return false,
+                Ok(b) => taken.push(b),
+                Err(TryRecvError::Empty) => break true,
+                Err(TryRecvError::Disconnected) => break false,
             }
+        };
+        // `.1`, its second site (spec/SHELL.md 2.15, as built at HT2): the
+        // chain given in the order the buffers came. Off, two threads'
+        // buffers taken together are given theirs swapped, the later one's
+        // rows first.
+        let taken = rule!("journal.1", taken, off = two_threads_swapped(taken));
+        for b in taken {
+            self.queue_buffer(b);
+        }
+        up
+    }
+
+    /// Queues one buffer's rows, each given the next chain number.
+    fn queue_buffer(&mut self, b: Buffer) {
+        // A buffer with no rows that asks for a flush flushes what came
+        // before it: the reader's wait for a mark on rows that needed none.
+        if b.rows.is_empty() && b.flush {
+            match self.queue.back_mut() {
+                Some(q) => q.flush = true,
+                None => self.owed |= self.written > self.marked,
+            }
+        }
+        if b.rows.is_empty() {
+            return;
+        }
+        let first = if b.thread == 0 { self.given } else { 1 };
+        let own = self.owns.entry(b.thread).or_insert(Own { next: first, written: first - 1, marked: first - 1 });
+        for row in in_order(b.rows) {
+            let expected = if b.thread == 0 { self.given } else { own.next };
+            assert_eq!(
+                row.chain, expected,
+                "io: rows whose chain numbers do not follow on one by one are the caller's fault (spec/SHELL.md 2.5)"
+            );
+            own.next += 1;
+            let chain = self.given;
+            self.given += 1;
+            self.queue.push_back(Queued { row: Row { chain, ..row }, flush: b.flush, thread: b.thread, own: expected });
         }
     }
 
@@ -655,6 +738,11 @@ impl Writer {
                 "io: rows whose chain numbers do not follow on one by one are the caller's fault (spec/SHELL.md 2.5)"
             );
             let Some(q) = self.queue.pop_front() else { break };
+            // Its thread's last row written: no mark is posted unless this
+            // round's writes and its flush hold.
+            if let Some(own) = self.owns.get_mut(&q.thread) {
+                own.written = q.own;
+            }
             put(&mut bytes, &q.row, &mut self.offsets);
             flush |= q.flush;
             taken += len;
@@ -728,19 +816,37 @@ impl Writer {
             );
             return Err(Stop::Held(Refused::dir_held(why)));
         }
-        let mark = rule!("journal.2", self.written, off = self.queued_last());
+        let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
         self.owed = false;
-        self.give(Said::Mark(mark));
+        for (thread, own) in owns {
+            let Some(o) = self.owns.get_mut(&thread) else { continue };
+            if own > o.marked {
+                o.marked = own;
+                self.give(Said::Mark(Mark { thread, own, chain: mark }));
+            }
+        }
         Ok(())
     }
 
+    /// Each thread's own number of its last row written.
+    fn written_owns(&self) -> Vec<(u64, u64)> {
+        self.owns.iter().map(|(&t, o)| (t, o.written)).collect()
+    }
+
     /// `.2`'s off form: the last chain number queued when the flush ended,
-    /// the rows taken during it among them.
+    /// the rows taken during it among them, and each thread's own number
+    /// of its last row queued so.
     #[cfg_attr(not(feature = "switch"), allow(dead_code))]
-    fn queued_last(&mut self) -> u64 {
+    fn queued_last(&mut self) -> (u64, Vec<(u64, u64)>) {
         self.take_queued();
-        self.queue.back().map_or(self.written, |q| q.row.chain)
+        let mut owns = self.written_owns();
+        for q in &self.queue {
+            if let Some(o) = owns.iter_mut().find(|o| o.0 == q.thread) {
+                o.1 = q.own;
+            }
+        }
+        (self.queue.back().map_or(self.written, |q| q.row.chain), owns)
     }
 
     /// Asks the maker to name the next segment `n`.
