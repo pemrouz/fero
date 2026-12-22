@@ -42,7 +42,8 @@ pub const ROWS: &[(&str, Row)] = &[
         two_links_that_meet_keep_the_one_the_lower_name_dialled,
     ),
     ("two_links_that_meet_the_other_way_round", two_links_that_meet_the_other_way_round),
-    ("a_newer_link_one_side_dialled_replaces_the_older", a_newer_link_one_side_dialled_replaces_the_older),
+    ("of_two_links_one_side_dialled_the_higher_number_stays", of_two_links_one_side_dialled_the_higher_number_stays),
+    ("two_tables_fed_two_orders_close_the_same_link", two_tables_fed_two_orders_close_the_same_link),
     ("a_down_of_another_link_leaves_the_link", a_down_of_another_link_leaves_the_link),
     ("a_dial_is_asked_once_a_dials_time", a_dial_is_asked_once_a_dials_time),
     ("no_dial_with_no_address_or_to_this_server", no_dial_with_no_address_or_to_this_server),
@@ -485,19 +486,40 @@ fn two_links_that_meet_the_other_way_round() -> Result<(), String> {
     same("machine 2 keeps", b.get(1).ok_or("no row 1")?.link, Some(21))
 }
 
-/// `links.1`: of two links one side dialled, as after a drop the other
-/// side has not seen yet, the newer stays, as in slice 1.
-fn a_newer_link_one_side_dialled_replaces_the_older() -> Result<(), String> {
+/// `links.1` (HEAL 2.1, "Two links that meet"): of two links one side
+/// dialled, as after a drop the other side has seen and this side has
+/// not, the one with the higher link number stays, whichever came first.
+fn of_two_links_one_side_dialled_the_higher_number_stays() -> Result<(), String> {
     let (mut t, mut fx) = table();
     up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
     up(&mut t, &mut fx, 12, true, who(2, 20), T0 + 1)?;
     same("closed", fx.closed.clone(), vec![10])?;
     same("link", t.get(1).ok_or("no row 1")?.link, Some(12))?;
     fx.clear();
-    up(&mut t, &mut fx, 13, false, who(3, 30), T0 + 2)?;
-    up(&mut t, &mut fx, 14, false, who(3, 30), T0 + 3)?;
-    same("closed, the peer's two", fx.closed.clone(), vec![13])?;
-    same("link", t.get(2).ok_or("no row 2")?.link, Some(14))
+    up(&mut t, &mut fx, 14, false, who(3, 30), T0 + 2)?;
+    up(&mut t, &mut fx, 13, false, who(3, 30), T0 + 3)?;
+    same("closed, the peer's two, the lower second", fx.closed.clone(), vec![13])?;
+    same("link", (t.get(2).ok_or("no row 2")?.link, t.get(2).ok_or("no row 2")?.here), (Some(14), false))
+}
+
+/// `links.1`: two kernel threads of one server, each with a table of its
+/// own, see the same two ups of links one side dialled in opposite
+/// orders, as two link threads can hand them on. Both close the same
+/// link, so `io` keeps one.
+fn two_tables_fed_two_orders_close_the_same_link() -> Result<(), String> {
+    for here in [true, false] {
+        let (mut a, mut fa) = table();
+        let (mut b, mut fb) = table();
+        up(&mut a, &mut fa, 3, here, who(2, 20), T0)?;
+        up(&mut a, &mut fa, 4, here, who(2, 20), T0 + 1)?;
+        up(&mut b, &mut fb, 4, here, who(2, 20), T0)?;
+        up(&mut b, &mut fb, 3, here, who(2, 20), T0 + 1)?;
+        same(&format!("dialled here {here}: closed, 3 then 4"), fa.closed.clone(), vec![3])?;
+        same(&format!("dialled here {here}: closed, 4 then 3"), fb.closed.clone(), vec![3])?;
+        let kept = (a.get(1).ok_or("no row 1")?.link, b.get(1).ok_or("no row 1")?.link);
+        same(&format!("dialled here {here}: kept"), kept, (Some(4), Some(4)))?;
+    }
+    Ok(())
 }
 
 /// A down of a link the row no longer holds changes nothing.

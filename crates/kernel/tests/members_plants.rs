@@ -25,8 +25,8 @@ use std::panic::catch_unwind;
 /// `HELLO` is a frame; `.3`, a dead voter never gone, so never replaced;
 /// `.4`, a link cut and healed that stays gone, at a `PING`, at any frame
 /// and at a heal past `evict.after`; and `links.1`'s slice-2 site, two
-/// links that meet (HEAL 7.2 item 7), both ways round, and the newer of
-/// one side's two.
+/// links that meet (HEAL 7.2 item 7), both ways round, the higher number
+/// of one side's two, and two tables fed one side's two in two orders.
 ///
 /// `raft-config.15`'s plant, "its plant at G4", has no marker to switch
 /// yet: the kernel's wall lets no file but Node's Raft drive name the
@@ -44,7 +44,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("link-pings.4", "a_long_cut_link_is_gone_once_and_back_once"),
     ("links.1", "two_links_that_meet_keep_the_one_the_lower_name_dialled"),
     ("links.1", "two_links_that_meet_the_other_way_round"),
-    ("links.1", "a_newer_link_one_side_dialled_replaces_the_older"),
+    ("links.1", "of_two_links_one_side_dialled_the_higher_number_stays"),
+    ("links.1", "two_tables_fed_two_orders_close_the_same_link"),
 ];
 
 /// The rows that are red now, a panic counted as red.

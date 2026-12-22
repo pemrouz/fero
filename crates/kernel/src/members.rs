@@ -310,7 +310,7 @@ impl Machines {
     ///
     /// When the machine already has a link up, one of the two is closed,
     /// named in `fx.closed`: the one the lower member name did not dial,
-    /// or of two that one side dialled, the older.
+    /// or of two that one side dialled, the one with the lower number.
     ///
     /// # Errors
     /// [`Refused::PeerZero`] when the name and disk id make a peer id of
@@ -346,11 +346,14 @@ impl Machines {
         match m.link {
             Some(old) if old != link => {
                 // `links.1`: two machines keep one link (HEAL 2.5, "Who
-                // dials"). Of two that one side dialled, the newer stays,
-                // as in slice 1; of two that meet, the one the lower
-                // member name dialled, so both ends keep the same one.
-                // Off, the two stay side by side.
-                let keep_new = rule!("links.1", Some(here == m.here || here == lower_here), off = None);
+                // dials"). Of two that meet, the one the lower member name
+                // dialled, so both ends keep the same one. Of two that one
+                // side dialled, the higher number, which every kernel
+                // thread reads the same: the order of two ups can differ
+                // from thread to thread (HEAL 2.1). Off, the two stay side
+                // by side.
+                let keep = if here == m.here { link > old } else { here == lower_here };
+                let keep_new = rule!("links.1", Some(keep), off = None);
                 if keep_new == Some(false) {
                     fx.closed.push(link);
                 } else {
