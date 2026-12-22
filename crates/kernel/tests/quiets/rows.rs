@@ -76,6 +76,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_follower_back_behind_a_quiet_leader_catches_up", a_follower_back_behind_a_quiet_leader_catches_up),
     ("a_crashed_quiet_leader_is_replaced", a_crashed_quiet_leader_is_replaced),
     ("a_cut_link_moves_no_leader_and_leaves_none_stale", a_cut_link_moves_no_leader_and_leaves_none_stale),
+    ("a_write_round_a_loop_of_forwards_is_named", a_write_round_a_loop_of_forwards_is_named),
     ("no_drawn_seed_leaves_the_group_stuck", no_drawn_seed_leaves_the_group_stuck),
     ("no_drawn_seed_leaves_a_leader_deaf", no_drawn_seed_leaves_a_leader_deaf),
     ("no_drawn_seed_stands_against_a_known_leader", no_drawn_seed_stands_against_a_known_leader),
@@ -666,6 +667,9 @@ fn each_list_not_one_a_voter_is_counted() -> Result<(), String> {
 fn settle(w: &mut World, what: &str) -> Result<(), String> {
     for _ in 0..three::CALM {
         w.tick();
+        if let Some(l) = w.looped.first() {
+            return Err(format!("{what}: {l}"));
+        }
         if w.done() {
             return Ok(());
         }
@@ -796,6 +800,19 @@ fn a_cut_link_moves_no_leader_and_leaves_none_stale() -> Result<(), String> {
         settle(&mut w, &format!("seed {seed}: the link back"))?;
     }
     Ok(())
+}
+
+/// The world's own guard: two followers that name each other as leader
+/// would forward a write between them for ever; past `FORWARDS` hops it is
+/// dropped and named, so a drawn run fails on it, not the process.
+fn a_write_round_a_loop_of_forwards_is_named() -> Result<(), String> {
+    let mut w = World::new(1);
+    for (i, lead) in [(1, 2), (2, 1)] {
+        w.m[i].role = three::Role::Follower;
+        w.m[i].lead = Some(lead);
+    }
+    w.write(1);
+    same("the writes named as looped", w.looped.len(), 1)
 }
 
 /// The seeds and rounds the drawn rows run.
