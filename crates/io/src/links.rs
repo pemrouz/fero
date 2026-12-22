@@ -30,7 +30,7 @@
 //! client link after its `HELLO` never is. A member link whose queued bytes
 //! pass `member_cap` is closed and dialled again.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{ErrorKind, IoSlice, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -39,13 +39,17 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use kernel::hub::{Routed, Router, FRONT};
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
 use rule::rule;
 use wire::answer::{answer, DONE};
+use wire::ask::AskKind;
+use wire::crc;
 use wire::frame;
 use wire::link::Role;
 use wire::parts::Parts;
+use wire::tape::{put_rising, Hand};
 use wire::Keys;
 
 use crate::clock;
@@ -141,6 +145,20 @@ pub enum Arrived {
         /// The link's number.
         link: u32,
     },
+    /// Under `group`, a frame of which this thread takes the messages at
+    /// the places `list` names, a rising list (kind 25; spec/SHELL.md 2.15,
+    /// as built at HT4, pick 7).
+    Part {
+        /// The link's number.
+        link: u32,
+        /// The places, as the tape writes them.
+        list: Vec<u8>,
+        /// The frame, whole, shared by every thread it goes to.
+        frame: Arc<[u8]>,
+    },
+    /// Under `group`, a hand-off's kind 23 body from a link thread: form 9,
+    /// a sub dropped (pick 9).
+    Hand(Vec<u8>),
 }
 
 /// Something that answers what the kernel sent, on the returns.
@@ -242,6 +260,24 @@ pub enum Out {
         /// The code, of SHAPES 11.7.
         code: u8,
     },
+    /// Under `group`, a whole frame from kernel thread `thread`, whose
+    /// `Sent` it is.
+    Sealed {
+        /// The kernel thread.
+        thread: u64,
+        /// The link's number.
+        link: u32,
+        /// The frame.
+        frame: Outgoing,
+    },
+    /// Under `group`, a thread's form 9 back (pick 9): the sub is dropped,
+    /// behind every frame that thread sealed before.
+    Dropped {
+        /// The link's number.
+        link: u32,
+        /// The sub's number.
+        sub: u64,
+    },
 }
 
 impl Out {
@@ -249,7 +285,10 @@ impl Out {
     #[must_use]
     pub const fn link(&self) -> u32 {
         match self {
-            Out::Frame { link, .. } | Out::Close { link, .. } => *link,
+            Out::Frame { link, .. }
+            | Out::Close { link, .. }
+            | Out::Sealed { link, .. }
+            | Out::Dropped { link, .. } => *link,
         }
     }
 }
@@ -257,10 +296,49 @@ impl Out {
 impl Weigh for Out {
     fn weight(&self) -> usize {
         match self {
-            Out::Frame { frame, .. } => frame.len(),
-            Out::Close { .. } => 0,
+            Out::Frame { frame, .. } | Out::Sealed { frame, .. } => frame.len(),
+            Out::Close { .. } | Out::Dropped { .. } => 0,
         }
     }
+}
+
+/// What the hub tells each link thread under `group` (pick 7), each
+/// answered on `back`, the hub's thread unparked after.
+#[derive(Debug)]
+pub enum Ctl {
+    /// A kernel thread made: its inboxes and returns. The answer is each
+    /// link up now, with its `HELLO`, and each member link's last `PING`
+    /// frame, for the new thread's line queue before its open.
+    Thread {
+        /// Its number.
+        thread: u64,
+        /// Its inboxes and returns.
+        ups: Ups,
+    },
+    /// A resource opened: the table's copy takes it.
+    Open {
+        /// Its number.
+        number: u64,
+        /// Its id.
+        id: [u8; 16],
+        /// Its name.
+        name: String,
+        /// Group 0's thread and group 1's.
+        threads: [u64; 2],
+    },
+    /// A resource closed: out of the table's copy.
+    Close {
+        /// Its number.
+        number: u64,
+    },
+}
+
+/// A [`Ctl`] with where its answer goes.
+#[derive(Debug)]
+struct Told {
+    ctl: Ctl,
+    back: Sender<Vec<Arrived>>,
+    hub: thread::Thread,
 }
 
 /// The link thread of `link` when there are `threads`.
@@ -285,6 +363,13 @@ impl ToLinks {
         let n = u32::try_from(self.outs.len()).unwrap_or(1);
         let t = thread_of(out.link(), n);
         self.outs[t].try_send(out)
+    }
+
+    /// Another kernel thread's ends of the same queues, each with an
+    /// outbox of its own (spec/SHELL.md 2.15, as built at HT4, pick 3).
+    #[must_use]
+    pub fn another(&self) -> ToLinks {
+        ToLinks { outs: self.outs.iter().map(PortOut::another).collect() }
     }
 
     /// Tries every outbox in order. True when all are empty.
@@ -372,6 +457,8 @@ pub struct Links {
     wakers: Vec<Arc<Waker>>,
     threads: Vec<JoinHandle<()>>,
     counts: Arc<Counts>,
+    /// Under `group`, each thread's queue of what the hub tells it.
+    ctls: Vec<Sender<Told>>,
 }
 
 impl Links {
@@ -384,6 +471,47 @@ impl Links {
     /// or an address that cannot be bound; a poll or a waker the system
     /// refuses.
     pub fn start(opts: Opts, ups: Ups) -> Result<(Links, ToLinks), Refused> {
+        Links::start_with(opts, ups, false)
+    }
+
+    /// [`Links::start`] under `group` (spec/SHELL.md 2.15, as built at
+    /// HT4, pick 7): each link thread routes what it reads by its copy of
+    /// the table, `ups` being the front's, and joins the frames queued on a
+    /// client link.
+    ///
+    /// # Errors
+    /// As [`Links::start`].
+    pub fn start_routed(opts: Opts, ups: Ups) -> Result<(Links, ToLinks), Refused> {
+        Links::start_with(opts, ups, true)
+    }
+
+    /// What the hub tells every link thread, each answer waited for by a
+    /// spin and then parks of a millisecond, never in a channel; the
+    /// answers, in thread order. None when a link thread has stopped.
+    pub fn tell(&self, ctl: impl Fn() -> Ctl) -> Option<Vec<Vec<Arrived>>> {
+        let (tx, rx) = mpsc::channel();
+        for (t, c) in self.ctls.iter().enumerate() {
+            c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() }).ok()?;
+            let _ = self.wakers[t].wake();
+        }
+        drop(tx);
+        let mut out = Vec::with_capacity(self.ctls.len());
+        let mut spins = 0u32;
+        while out.len() < self.ctls.len() {
+            match rx.try_recv() {
+                Ok(a) => out.push(a),
+                Err(TryRecvError::Disconnected) => return None,
+                Err(TryRecvError::Empty) if spins < 2_000 => {
+                    spins += 1;
+                    std::hint::spin_loop();
+                }
+                Err(TryRecvError::Empty) => thread::park_timeout(Duration::from_millis(1)),
+            }
+        }
+        Some(out)
+    }
+
+    fn start_with(opts: Opts, ups: Ups, routed: bool) -> Result<(Links, ToLinks), Refused> {
         let d = opts.dials;
         if !matches!(d.threads, 1 | 2 | 4) {
             return Err(Refused::config(format!("link threads: {}, not 1, 2 or 4", d.threads)));
@@ -429,7 +557,13 @@ impl Links {
         let mut workers = Vec::with_capacity(threads);
         let dialled: Vec<usize> = (0..cluster.members.len()).filter(|&k| cluster.dials(k)).collect();
         let mut listener = Some(listener);
+        let mut ctls = Vec::new();
         for (t, (poll, handed)) in polls.into_iter().zip(hand_rx).enumerate() {
+            let routing = routed.then(|| {
+                let (tx, told) = mpsc::channel();
+                ctls.push(tx);
+                Routing { router: Router::new(), threads: BTreeMap::from([(0, ups.clone())]), told }
+            });
             let (tx, from_kernel) = mpsc::sync_channel(d.queue);
             outs.push(PortOut::new(tx, d.outbox, Some(Taker::Poll(Arc::clone(&wakers[t])))));
             let slots = dialled
@@ -459,6 +593,8 @@ impl Links {
                 asks: opts.asks.clone(),
                 keys: opts.keys.clone(),
                 accept_again: false,
+                routing,
+                woken: BTreeSet::new(),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -467,13 +603,13 @@ impl Links {
             match spawned {
                 Ok(h) => handles.push(h),
                 Err(e) => {
-                    let mut started = Links { addr, stop, wakers, threads: handles, counts };
+                    let mut started = Links { addr, stop, wakers, threads: handles, counts, ctls };
                     started.halt();
                     return Err(system("a link thread", e));
                 }
             }
         }
-        Ok((Links { addr, stop, wakers, threads: handles, counts }, ToLinks { outs }))
+        Ok((Links { addr, stop, wakers, threads: handles, counts, ctls }, ToLinks { outs }))
     }
 
     /// The address the listener is bound to.
@@ -595,6 +731,33 @@ enum State {
 struct Queued {
     frame: Outgoing,
     own: bool,
+    /// The kernel thread whose frame it is.
+    from: u64,
+    /// Under `group`, a joined frame's parts: each thread and its frame's
+    /// length, counted to its `Sent` once the joined frame is written.
+    owners: Vec<(u64, u64)>,
+}
+
+/// Under `group`, a frame held at a `SUB` whose number is live at another
+/// thread, until that thread's form 9 comes back (pick 9).
+#[derive(Debug)]
+struct Waiting {
+    frame: Vec<u8>,
+    parts: Parts,
+    /// The place of the `SUB`.
+    at: usize,
+    /// The sub's number.
+    sub: u64,
+}
+
+/// A link thread's routing under `group` (pick 7).
+#[derive(Debug)]
+struct Routing {
+    router: Router,
+    /// Each kernel thread's inboxes and returns, by its number.
+    threads: BTreeMap<u64, Ups>,
+    /// What the hub tells this thread.
+    told: Receiver<Told>,
 }
 
 /// One link.
@@ -615,10 +778,22 @@ struct Conn {
     queued: usize,
     /// The bytes of the first queued frame written.
     done: usize,
-    /// The bytes of the kernel's frames written since the last `Sent`.
-    sent: u64,
-    /// What waits for room on its inbox, in order.
-    held: VecDeque<Arrived>,
+    /// The bytes of the kernel's frames written since the last `Sent`, by
+    /// the kernel thread whose frames they were.
+    sent: BTreeMap<u64, u64>,
+    /// What waits for room on its thread's inbox, in order.
+    held: VecDeque<(u64, Arrived)>,
+    /// Under `group`, the peer's `HELLO`, for a thread made later.
+    hello: Option<Vec<u8>>,
+    /// Under `group`, a member link's last frame with a `PING`, for a
+    /// thread made later: whole when it holds only `PING`s, else its
+    /// `PING`s' places in it (kind 25).
+    ping: Option<Arrived>,
+    /// Under `group`, the ask number of the last call read on the link
+    /// (`links.3`'s second site, pick 8).
+    last_call: Option<u64>,
+    /// Under `group`, a frame held at a `SUB` (pick 9).
+    waiting: Option<Waiting>,
     /// The peer's kind, once its `HELLO` passed and its up was queued.
     up: Option<Role>,
     state: State,
@@ -647,8 +822,12 @@ struct Worker {
     taken: u64,
     conns: BTreeMap<u32, Conn>,
     slots: Vec<Slot>,
-    /// Something went up this pass: the kernel thread is unparked.
+    /// Something went up this pass: the kernel threads are unparked.
     woke: bool,
+    /// Under `group`, the routing; none under `one`.
+    routing: Option<Routing>,
+    /// The kernel threads something went up to this pass.
+    woken: BTreeSet<u64>,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
@@ -701,6 +880,7 @@ impl Worker {
     /// dials due, then each link. Gives how long the loop may wait.
     fn pass(&mut self, accept: bool) -> Result<Option<Duration>, Halt> {
         let now = now_ms();
+        self.take_told();
         self.take_kernels(now)?;
         while let Ok(s) = self.handed.try_recv() {
             // Counted by the thread that took it.
@@ -727,18 +907,63 @@ impl Worker {
                 Err(TryRecvError::Disconnected) => return Err(Halt),
             };
             let silence = self.silence();
-            let Some(c) = self.conns.get_mut(&out.link()) else { continue };
+            let link = out.link();
+            let Some(mut c) = self.conns.remove(&link) else { continue };
             match out {
                 Out::Frame { frame, .. } if c.state != State::Shut => {
                     c.queued += frame.len();
-                    c.queue.push_back(Queued { frame, own: false });
+                    c.queue.push_back(Queued { frame, own: false, from: 0, owners: Vec::new() });
+                }
+                Out::Sealed { thread, frame, .. } if c.state != State::Shut => {
+                    if c.up == Some(Role::Client) {
+                        join_onto(&mut c, thread, frame);
+                    } else {
+                        c.queued += frame.len();
+                        c.queue.push_back(Queued { frame, own: false, from: thread, owners: Vec::new() });
+                    }
                 }
                 Out::Close { .. } if c.state == State::Open => {
                     c.state = State::Closing(now + silence);
                     self.counts.closes[Close::Kernel.ix()].fetch_add(1, Ordering::Relaxed);
                 }
+                Out::Dropped { sub, .. } if c.waiting.as_ref().is_some_and(|w| w.sub == sub) => {
+                    if let Some(w) = c.waiting.take() {
+                        if let Err(why) = self.route(link, &mut c, w.frame, w.parts, w.at) {
+                            self.end_link(link, &mut c, why);
+                        }
+                    }
+                }
                 _ => {}
             }
+            self.conns.insert(link, c);
+        }
+    }
+
+    /// Under `group`, what the hub told this thread, each answered.
+    fn take_told(&mut self) {
+        let Some(r) = self.routing.as_mut() else { return };
+        while let Ok(t) = r.told.try_recv() {
+            let mut answer = Vec::new();
+            match t.ctl {
+                Ctl::Thread { thread, ups } => {
+                    for (&link, c) in &self.conns {
+                        if c.state == State::Shut {
+                            continue;
+                        }
+                        if let Some(hello) = &c.hello {
+                            answer.push(Arrived::Up { link, hello: hello.clone() });
+                        }
+                        if let Some(p) = &c.ping {
+                            answer.push(p.clone());
+                        }
+                    }
+                    r.threads.insert(thread, ups);
+                }
+                Ctl::Open { number, id, name, threads } => r.router.open(number, id, &name, threads),
+                Ctl::Close { number } => r.router.close(number),
+            }
+            let _ = t.back.send(answer);
+            t.hub.unpark();
         }
     }
 
@@ -849,7 +1074,7 @@ impl Worker {
         crate::link::hello(&self.cluster, &self.seed, link, &mut hello);
         let len = hello.len();
         let mut queue = VecDeque::new();
-        queue.push_back(Queued { frame: Outgoing::whole(hello), own: true });
+        queue.push_back(Queued { frame: Outgoing::whole(hello), own: true, from: 0, owners: Vec::new() });
         let c = Conn {
             stream: s,
             inbound: Inbound::new(came),
@@ -862,8 +1087,12 @@ impl Worker {
             queue,
             queued: len,
             done: 0,
-            sent: 0,
+            sent: BTreeMap::new(),
             held: VecDeque::new(),
+            hello: None,
+            ping: None,
+            last_call: None,
+            waiting: None,
             up: None,
             state: State::Open,
             asked: BTreeMap::new(),
@@ -912,10 +1141,16 @@ impl Worker {
             }
             State::Closing(until) if c.queue.is_empty() || now >= until || end.is_some() => {
                 // The kernel's close: no `LinkDown`, since Node closed it.
+                // Under `group` one thread's Node closed it, and every
+                // thread hears its down; the closer's changes nothing.
                 self.shut(&mut c);
                 self.post_sent(link, &mut c)?;
                 end = None;
                 c.held.clear();
+                if self.routing.is_some() && c.up.is_some() {
+                    self.downs(link, &mut c);
+                    self.lift(&mut c)?;
+                }
             }
             _ => {}
         }
@@ -924,7 +1159,7 @@ impl Worker {
             self.shut(&mut c);
             self.post_sent(link, &mut c)?;
             if c.up.is_some() {
-                c.held.push_back(Arrived::Down { link });
+                self.downs(link, &mut c);
             }
             self.lift(&mut c)?;
         }
@@ -954,7 +1189,7 @@ impl Worker {
     /// does.
     fn read(&mut self, link: u32, c: &mut Conn, now: u64) -> Result<Option<Close>, Halt> {
         let mut budget = self.dials.pass;
-        while c.readable && c.held.is_empty() && budget > 0 {
+        while c.readable && c.held.is_empty() && c.waiting.is_none() && budget > 0 {
             let most = self.dials.read.min(budget);
             match c.inbound.read_from(&mut c.stream, most) {
                 Ok(0) => return Ok(Some(Close::Ended)),
@@ -971,7 +1206,16 @@ impl Worker {
                     Ok(None) => break,
                     Ok(Some(Got::Up { hello, role })) => {
                         c.up = Some(role);
-                        c.held.push_back(Arrived::Up { link, hello });
+                        match self.routing.as_mut() {
+                            None => c.held.push_back((0, Arrived::Up { link, hello })),
+                            Some(r) => {
+                                r.router.up(link, role == Role::Member);
+                                for &t in r.threads.keys() {
+                                    c.held.push_back((t, Arrived::Up { link, hello: hello.clone() }));
+                                }
+                                c.hello = Some(hello);
+                            }
+                        }
                     }
                     Ok(Some(Got::Frame { frame, parts, forbidden })) => {
                         if c.up == Some(Role::Client) && self.asks.as_deref().is_some_and(AskTimes::on) {
@@ -982,7 +1226,17 @@ impl Worker {
                         }
                         let marked = u64::try_from(forbidden.len()).unwrap_or(u64::MAX);
                         self.counts.forbidden.fetch_add(marked, Ordering::Relaxed);
-                        c.held.push_back(Arrived::Frame { link, frame, parts });
+                        if self.routing.is_none() {
+                            c.held.push_back((0, Arrived::Frame { link, frame, parts }));
+                        } else {
+                            if let Err(why) = self.route(link, c, frame, parts, 0) {
+                                self.lift(c)?;
+                                return Ok(Some(why));
+                            }
+                            if c.waiting.is_some() {
+                                break;
+                            }
+                        }
                     }
                     Err(why) => {
                         self.lift(c)?;
@@ -999,21 +1253,142 @@ impl Worker {
     /// fit.
     fn lift(&mut self, c: &mut Conn) -> Result<(), Halt> {
         let Some(role) = c.up else { return Ok(()) };
-        let inbox = if role == Role::Member { &self.ups.members } else { &self.ups.asks };
-        while let Some(item) = c.held.pop_front() {
+        while let Some((t, item)) = c.held.pop_front() {
+            let ups = self.ups_of(t);
+            let inbox = if role == Role::Member { &ups.members } else { &ups.asks };
             match inbox.try_send(item) {
                 Ok(()) => {
-                    if let Some(b) = &self.ups.kernel {
+                    if let Some(b) = &ups.kernel {
                         b.count();
                     }
                     self.woke = true;
+                    self.woken.insert(t);
                 }
                 Err(TrySendError::Full(back)) => {
-                    c.held.push_front(back);
+                    c.held.push_front((t, back));
                     break;
                 }
+                // Under `group` a thread that ended takes nothing more; the
+                // process is halting.
+                Err(TrySendError::Disconnected(_)) if t != 0 => {}
                 Err(TrySendError::Disconnected(_)) => return Err(Halt),
             }
+        }
+        Ok(())
+    }
+
+    /// Kernel thread `t`'s inboxes and returns: the front's under `one`
+    /// and for a thread this one does not know.
+    fn ups_of(&self, t: u64) -> &Ups {
+        self.routing.as_ref().and_then(|r| r.threads.get(&t)).unwrap_or(&self.ups)
+    }
+
+    /// A link's down, on every kernel thread's inbox; out of the router.
+    fn downs(&mut self, link: u32, c: &mut Conn) {
+        match self.routing.as_mut() {
+            None => c.held.push_back((0, Arrived::Down { link })),
+            Some(r) => {
+                r.router.down(link);
+                for &t in r.threads.keys() {
+                    c.held.push_back((t, Arrived::Down { link }));
+                }
+            }
+        }
+    }
+
+    /// Ends a link under `group` outside its own pass: counted, shut, its
+    /// down on every thread.
+    fn end_link(&mut self, link: u32, c: &mut Conn, why: Close) {
+        self.counts.closes[why.ix()].fetch_add(1, Ordering::Relaxed);
+        self.shut(c);
+        let _ = self.post_sent(link, c);
+        if c.up.is_some() {
+            self.downs(link, c);
+        }
+        let _ = self.lift(c);
+    }
+
+    /// Under `group`, a frame read on `link` routed by the table's copy
+    /// (pick 7), its messages from place `from` on: whole to its one
+    /// thread, or in part to each thread with its places (kind 25); a
+    /// `PING` to every thread. First, `links.3`'s second site (pick 8):
+    /// each call's ask number must rise on the link across every thread.
+    /// At a `SUB` whose number is live at another thread, that thread is
+    /// handed form 9 and the rest of the frame waits (pick 9).
+    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) -> Result<(), Close> {
+        let Some(r) = self.routing.as_mut() else { return Ok(()) };
+        if from == 0 && rule!("links.3", true, off = false) {
+            for p in &parts.messages {
+                if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
+                    if c.last_call.is_some_and(|n| p.number <= n) {
+                        return Err(Close::Shape);
+                    }
+                    c.last_call = Some(p.number);
+                }
+            }
+        }
+        let mut to: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        let mut pings = Vec::new();
+        let mut again = None;
+        for (i, p) in parts.messages.iter().enumerate().skip(from) {
+            let place = u64::try_from(i).unwrap_or(u64::MAX);
+            let body = parts.body(&frame, p);
+            match r.router.route(link, p.verb, p.flags, body) {
+                Routed::To(t) => to.entry(if r.threads.contains_key(&t) { t } else { FRONT }).or_default().push(place),
+                Routed::Every => {
+                    for &t in r.threads.keys() {
+                        to.entry(t).or_default().push(place);
+                    }
+                    if p.verb == frame::PING {
+                        pings.push(place);
+                    }
+                }
+                Routed::Again { held, .. } => {
+                    let sub = wire::flow::sub(body).map_or(0, |s| s.sub);
+                    again = Some((i, held, sub));
+                    break;
+                }
+            }
+        }
+        let all = parts.messages.len();
+        let whole = again.is_none() && from == 0 && to.len() == 1 && to.values().all(|v| v.len() == all);
+        let keep = !pings.is_empty() && c.up == Some(Role::Member);
+        if keep {
+            // A copy only of a frame with a `PING`: one each `ping_ms` at
+            // most on a member link.
+            c.ping = Some(if pings.len() == all {
+                Arrived::Frame { link, frame: frame.clone(), parts: parts.clone() }
+            } else {
+                let mut list = Vec::new();
+                put_rising(&mut list, &pings);
+                Arrived::Part { link, list, frame: Arc::from(frame.as_slice()) }
+            });
+        }
+        if whole {
+            if let Some(&t) = to.keys().next() {
+                c.held.push_back((t, Arrived::Frame { link, frame, parts }));
+            }
+            return Ok(());
+        }
+        let shared: Arc<[u8]> = Arc::from(frame.as_slice());
+        for (t, places) in to {
+            // A thread that takes every message of the frame takes it
+            // whole, as kind 1 (SHAPES 10.4, kind 25): a `PING` alone, or
+            // a `PING` beside asks all of its own group.
+            if from == 0 && again.is_none() && places.len() == all {
+                let whole = Arrived::Frame { link, frame: frame.clone(), parts: parts.clone() };
+                c.held.push_back((t, whole));
+                continue;
+            }
+            let mut list = Vec::new();
+            put_rising(&mut list, &places);
+            c.held.push_back((t, Arrived::Part { link, list, frame: Arc::clone(&shared) }));
+        }
+        if let Some((at, held, sub)) = again {
+            let mut b = Vec::new();
+            wire::tape::put_hand(&mut b, &Hand::Dropped { link, sub });
+            c.held.push_back((held, Arrived::Hand(b)));
+            c.waiting = Some(Waiting { frame, parts, at, sub });
         }
         Ok(())
     }
@@ -1021,13 +1396,22 @@ impl Worker {
     /// Posts a link's `Sent`, if its socket took any of the kernel's
     /// bytes since the last.
     fn post_sent(&mut self, link: u32, c: &mut Conn) -> Result<(), Halt> {
-        if c.sent > 0 {
-            let count = std::mem::take(&mut c.sent);
-            self.ups.returns.send(Returned::Sent { link, count }).map_err(|_| Halt)?;
-            if let Some(b) = &self.ups.kernel {
+        for (t, count) in std::mem::take(&mut c.sent) {
+            if count == 0 {
+                continue;
+            }
+            let ups = self.ups_of(t);
+            match ups.returns.send(Returned::Sent { link, count }) {
+                Ok(()) => {}
+                // Under `group` a thread that ended takes nothing more.
+                Err(_) if t != 0 => continue,
+                Err(_) => return Err(Halt),
+            }
+            if let Some(b) = &ups.kernel {
                 b.count();
             }
             self.woke = true;
+            self.woken.insert(t);
         }
         Ok(())
     }
@@ -1040,8 +1424,10 @@ impl Worker {
         self.conns = conns;
         posted?;
         if std::mem::take(&mut self.woke) {
-            if let Some(b) = &self.ups.kernel {
-                b.wake();
+            for t in std::mem::take(&mut self.woken) {
+                if let Some(b) = &self.ups_of(t).kernel {
+                    b.wake();
+                }
             }
         }
         Ok(())
@@ -1062,7 +1448,7 @@ impl Worker {
             }
             match c.state {
                 State::Open => {
-                    if c.readable && c.connected && c.held.is_empty() && !greeting(c) {
+                    if c.readable && c.connected && c.held.is_empty() && c.waiting.is_none() && !greeting(c) {
                         at(now);
                     }
                     if c.up.is_none() {
@@ -1146,12 +1532,15 @@ fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
         let Some(q) = c.queue.front() else { return };
         let len = q.frame.len();
         let part = n.min(len - c.done);
-        if !q.own {
-            c.sent += u64::try_from(part).unwrap_or(u64::MAX);
+        if !q.own && q.owners.is_empty() {
+            *c.sent.entry(q.from).or_default() += u64::try_from(part).unwrap_or(u64::MAX);
         }
         c.done += part;
         n -= part;
         if c.done == len {
+            for &(t, n) in &q.owners {
+                *c.sent.entry(t).or_default() += n;
+            }
             if let Some(t) = times.filter(|_| !q.own && !c.asked.is_empty()) {
                 answered(&q.frame, &mut c.asked, t);
             }
@@ -1160,6 +1549,63 @@ fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
             c.done = 0;
         }
     }
+}
+
+/// Under `group`, a kernel thread's frame for a client link (pick 10):
+/// joined onto the last frame queued, when that one is a kernel's and not
+/// begun and the joined body fits the frame cap; else queued apart.
+fn join_onto(c: &mut Conn, thread: u64, f: Outgoing) {
+    let head = usize::try_from(frame::HEAD).unwrap_or(12);
+    let cap = usize::try_from(frame::CAP).unwrap_or(usize::MAX);
+    let begun = c.queue.len() == 1 && c.done > 0;
+    let fits = c
+        .queue
+        .back()
+        .is_some_and(|b| !b.own && !begun && f.bytes.len() >= head && b.frame.len() + f.len() <= cap + 2 * head);
+    match c.queue.back_mut() {
+        Some(b) if fits => {
+            if b.owners.is_empty() {
+                b.owners.push((b.from, u64::try_from(b.frame.len()).unwrap_or(u64::MAX)));
+            }
+            b.owners.push((thread, u64::try_from(f.len()).unwrap_or(u64::MAX)));
+            c.queued += f.len() - head;
+            join(&mut b.frame, f);
+        }
+        _ => {
+            c.queued += f.len();
+            c.queue.push_back(Queued { frame: f, own: false, from: thread, owners: Vec::new() });
+        }
+    }
+}
+
+/// Frame `b` joined onto frame `a`: one header, of `a`'s version
+/// (`cluster-version.1`'s `io` site; off, 0), its body `a`'s then `b`'s,
+/// its checksum made from each frame's own by combining, so no body byte
+/// is read again. A client frame holds no batch the checksum leaves out.
+fn join(a: &mut Outgoing, b: Outgoing) {
+    let head = usize::try_from(frame::HEAD).unwrap_or(12);
+    let (la, lb) = (len64(a.len() - head), len64(b.len() - head));
+    let (ca, cb) = (body_crc(a, la), body_crc(&b, lb));
+    let base = len64(a.bytes.len()) - u64::from(frame::HEAD);
+    a.bytes.extend_from_slice(&b.bytes[head..]);
+    a.parts.extend(b.parts.into_iter().map(|p| Shared { at: p.at + base, bytes: p.bytes }));
+    a.bytes[1] = rule!("cluster-version.1", a.bytes[1], off = 0);
+    let len = u32::try_from(la + lb).unwrap_or(u32::MAX);
+    a.bytes[4..8].copy_from_slice(&len.to_le_bytes());
+    let crc = crc::combine(crc::combine(crc::crc32(&a.bytes[..8]), ca, la), cb, lb);
+    a.bytes[8..12].copy_from_slice(&crc.to_le_bytes());
+}
+
+/// A frame's body's own checksum, from its header's: the header's covers
+/// its first eight bytes and then the body, so the eight bytes' part is
+/// taken out.
+fn body_crc(f: &Outgoing, len: u64) -> u32 {
+    let crc = u32::from_le_bytes([f.bytes[8], f.bytes[9], f.bytes[10], f.bytes[11]]);
+    crc ^ crc::combine(crc::crc32(&f.bytes[..8]), 0, len)
+}
+
+fn len64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// Counts the time of each ask a taken frame answers `done`, if it was

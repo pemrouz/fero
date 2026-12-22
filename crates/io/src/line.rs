@@ -40,6 +40,7 @@ use crate::kthread::{Call, Loop, Stats, Wake};
 use crate::room::Room;
 use crate::server::{self, Error, Hop, Opts, Server};
 use crate::split::{self, StepTimes};
+use crate::tape::Threads;
 use crate::{journal, lease, links, tape, Refused};
 
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
@@ -278,6 +279,7 @@ impl Settings {
             split: pins.split,
             tls: None,
             meter: None,
+            threads: Threads::One,
         }
     }
 }

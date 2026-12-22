@@ -86,6 +86,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         split: false,
         tls: None,
         meter: None,
+        threads: ::io::tape::Threads::One,
     }
 }
 
@@ -254,7 +255,7 @@ pub fn tape_events(folder: &std::path::Path, epoch: u64) -> Option<Vec<u8>> {
         .ok()?
         .filter_map(|e| {
             let p = e.ok()?.path();
-            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-"))?.parse().ok()?;
+            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().ok()?;
             Some((n, p))
         })
         .collect();

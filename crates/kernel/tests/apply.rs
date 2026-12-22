@@ -265,6 +265,19 @@ fn an_empty_entry_moves_the_applied_index_only() {
     assert_eq!(run.g.applied(), 2);
 }
 
+/// The records a group applied, outcome records among them, and none for
+/// an empty entry (spec/SHELL.md 2.15, as built at HT4, pick 15).
+#[test]
+fn a_group_counts_the_records_it_applied() {
+    let mut run = Run::new();
+    assert_eq!(run.g.records(), 0);
+    run.step(&[]);
+    assert_eq!(run.g.records(), 0, "an empty entry holds no record");
+    run.apply(&[Rec::Nothing(K1.to_vec()), set(&K2, &[], &n(1))]);
+    run.apply(&[set(&K1, &[], &n(1)), set(&K2, &[], &n(2)), set(&K1, &[], &n(3))]);
+    assert_eq!(run.g.records(), 5);
+}
+
 // ---- the edit laws through the store ----
 
 /// What a field edit on a stored row gives.

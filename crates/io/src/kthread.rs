@@ -39,15 +39,16 @@
 //! unparks, so an unpark may land just after the timeout).
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use kernel::{LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
+use kernel::{HandTo, LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
+use wire::tape::Hand;
 
 use crate::boot::Piece;
 use crate::clock;
@@ -55,11 +56,12 @@ use crate::journal::{Buffer, Mark, Said, Stop};
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
-use crate::port::{Bell, PortBack, PortIn, PortOut};
+use crate::port::{Bell, Lane, PortBack, PortIn, PortOut};
 use crate::reader::{ReadAnswer, ReadAsk};
 use crate::room::Room;
 use crate::split::{Input, Split, StepTimes};
 use crate::tape::TapeEnd;
+use crate::wake::Hook;
 use crate::Refused;
 
 /// The loop's dials (SHELL 2.2; each a guess until H11's runs).
@@ -184,6 +186,94 @@ pub struct Answer {
     /// The hop's split of the call (SHELL 2.8, "The hop's cuts"): all 0
     /// unless the split is on.
     pub split: Split,
+    /// Under `group`, a gather's answer: where each kind 7 and 8 entry
+    /// starts in `buf`, which holds the items.
+    pub cuts: Vec<u64>,
+    /// The kernel thread that answered.
+    pub thread: u64,
+}
+
+/// What a kernel thread's line queue holds (spec/SHELL.md 2.15, as built
+/// at HT4, pick 3). Under `one`, line calls alone.
+#[derive(Debug)]
+pub enum Lined {
+    /// A line call, or under `group` a thread's part of one: answered on
+    /// the line's answers.
+    Call(Posted),
+    /// A hand-off's kind 23 body: from the hub (forms 4, 10 and 11) or
+    /// from another kernel thread.
+    Hand(Vec<u8>),
+    /// Form 12, a gather: its items answered on the line's answers, the
+    /// thread named unparked.
+    Gather(Thread),
+    /// The front's record of a line call (kind 24).
+    Record {
+        /// The call's number.
+        call: u8,
+        /// Its input, the body of its own tape kind.
+        input: Vec<u8>,
+        /// For a take, the threads it gathered from, a rising list.
+        threads: Vec<u8>,
+    },
+    /// What a link brought before this thread was made: a link up with
+    /// its `HELLO`, a member link's last `PING` frame (pick 7).
+    Arrived(Arrived),
+    /// Another kernel thread's line queue, by its number: this thread's
+    /// hand-offs to it go there.
+    Peer {
+        /// Its number.
+        thread: u64,
+        /// Its line queue.
+        lane: Lane<Lined>,
+    },
+    /// A resource's two groups' threads, by its number.
+    Route {
+        /// The resource's number.
+        resource: u64,
+        /// Group 0's thread and group 1's.
+        threads: [u64; 2],
+    },
+}
+
+/// The process's halt under `group` (pick 12): 0 while running, then
+/// [`HALT_KEEP`] when every thread hands its tape before the process stops
+/// (a fault), or [`HALT_DROP`] when each drops its tail (any other halt);
+/// and how many threads have done so.
+#[derive(Debug, Default)]
+pub struct Halting {
+    /// The state.
+    pub state: AtomicU64,
+    /// Threads that handed or dropped their tape.
+    pub handed: AtomicU64,
+}
+
+/// A halt that writes every thread's tape.
+pub const HALT_KEEP: u64 = 1;
+/// A halt that drops every thread's tail.
+pub const HALT_DROP: u64 = 2;
+
+/// What a kernel thread holds under `group` beside its kit.
+pub struct Grouped {
+    /// The hook the main thread's wake goes through.
+    pub hook: Arc<Hook>,
+    /// This thread's mark in the woken set.
+    pub woken: Arc<AtomicBool>,
+    /// The process's halt.
+    pub halting: Arc<Halting>,
+    /// The front's stats, where the groups of resource 1 publish their
+    /// copies' views, as the one thread's do.
+    pub front: Arc<Stats>,
+    /// The other threads' line queues when this one was made, by number.
+    pub peers: Vec<(u64, Lane<Lined>)>,
+    /// The front's look, with `dir-lease.7` off: whether every kernel
+    /// thread has ticked since the last true.
+    pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
+}
+
+impl std::fmt::Debug for Grouped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grouped").field("peers", &self.peers.len()).finish_non_exhaustive()
+    }
 }
 
 /// A line call and the thread to unpark with its answer.
@@ -273,6 +363,12 @@ pub struct Stats {
     pub commit: [AtomicU64; 2],
     /// Each group's applied index.
     pub applied: [AtomicU64; 2],
+    /// The change records this thread's groups applied, as the last tick
+    /// saw them (`Group::records`; spec/SHELL.md 2.15, as built at HT4,
+    /// pick 15).
+    pub records: AtomicU64,
+    /// Ticks stepped.
+    pub ticks: AtomicU64,
     /// `flow`'s counts as the last tick saw them: batches that joined a
     /// ring, records parts built, and walks again (`flow::Counts`; PERF-11's
     /// "encoded once", spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
@@ -304,7 +400,7 @@ pub struct Kit {
     /// The links' `Sent`.
     pub returns: PortIn<Returned>,
     /// The line queue.
-    pub line: PortIn<Posted>,
+    pub line: PortIn<Lined>,
     /// The line's answers.
     pub answered: PortBack<Answer>,
     /// The bell every sender to this thread rings.
@@ -343,12 +439,21 @@ pub struct Kit {
     /// the loop counts its steps, their time and their effects, its spin
     /// and its parks. Off in the product.
     pub meter: Option<Arc<Meter>>,
+    /// Under `group`, what the thread holds beside; none under `one`.
+    pub group: Option<Grouped>,
 }
 
 impl std::fmt::Debug for Kit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Kit").field("mark", &self.mark).field("dials", &self.dials).finish_non_exhaustive()
     }
+}
+
+/// Form 12's body: a gather.
+fn gather() -> Vec<u8> {
+    let mut b = Vec::new();
+    wire::tape::put_hand(&mut b, &Hand::Gather);
+    b
 }
 
 /// A panic's text.
@@ -422,6 +527,12 @@ struct Run {
     marks: Option<Marks>,
     /// With the meter on: each group's applied index after the last step.
     applied: [u64; 2],
+    /// Under `group`, each resource's two threads, by its number.
+    routes: BTreeMap<u64, [u64; 2]>,
+    /// Under `group`, each other kernel thread's line queue.
+    peers: BTreeMap<u64, Lane<Lined>>,
+    /// Under `one`, each resource number an open answered.
+    opened: Vec<u64>,
 }
 
 /// How many of the last steps the split keeps: more than any line call
@@ -502,7 +613,13 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         faulted: false,
         marks,
         applied: [0; 2],
+        routes: BTreeMap::new(),
+        peers: BTreeMap::new(),
+        opened: Vec::new(),
     };
+    if let Some(g) = r.k.group.as_mut() {
+        r.peers.extend(std::mem::take(&mut g.peers));
+    }
     r.k.stats.mark.store(mark, Ordering::Release);
     if let Err(p) = panic::catch_unwind(AssertUnwindSafe(|| r.go())) {
         if !r.done {
@@ -517,7 +634,20 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
 impl Run {
     fn go(&mut self) {
         loop {
-            if self.done || self.k.stop.load(Ordering::Acquire) {
+            if self.done {
+                return;
+            }
+            if self.k.stop.load(Ordering::Acquire) {
+                // Under `group` what the hub put on the line queue before
+                // the stop is stepped first: the front's last records and
+                // a close's hand-offs never wait for an answer.
+                if self.k.group.is_some() {
+                    self.line();
+                }
+                return;
+            }
+            if self.k.group.as_ref().is_some_and(|g| g.halting.state.load(Ordering::Acquire) != 0) {
+                self.follow_halt();
                 return;
             }
             self.k.stats.passes.fetch_add(1, Ordering::Relaxed);
@@ -622,13 +752,72 @@ impl Run {
         }
     }
 
-    /// Step 2: a line call, if one waits: one step, its answer back.
+    /// Step 2: under `one`, a line call, if one waits: one step, its
+    /// answer back. Under `group`, the whole line queue, each item in turn
+    /// (spec/SHELL.md 2.15, as built at HT4, pick 3).
     fn line(&mut self) -> bool {
         if self.faulted {
             return false;
         }
-        let Some(p) = self.take(|k| k.line.try_recv()) else { return false };
+        if self.k.group.is_none() {
+            return match self.take(|k| k.line.try_recv()) {
+                Some(Lined::Call(p)) => {
+                    self.call(p);
+                    true
+                }
+                Some(other) => panic!("io: {other:?} on the line queue of a thread under `one`"),
+                None => false,
+            };
+        }
+        let mut any = false;
+        while !self.faulted && !self.done {
+            let Some(item) = self.take(|k| k.line.try_recv()) else { break };
+            any = true;
+            self.lined(item);
+        }
+        any
+    }
+
+    /// One item of the line queue under `group`.
+    fn lined(&mut self, item: Lined) {
+        match item {
+            Lined::Call(p) => self.call(p),
+            Lined::Hand(bytes) => self.hand_in(&bytes),
+            Lined::Gather(from) => {
+                self.hand_in(&gather());
+                let buf = std::mem::take(&mut self.out.items);
+                let cuts = std::mem::take(&mut self.out.cuts);
+                if !self.faulted {
+                    let thread = self.k.thread;
+                    let _ = self.k.answered.give(Answer { buf, cuts, thread, ..Answer::default() });
+                }
+                from.unpark();
+            }
+            Lined::Record { call, input, threads } => {
+                self.step(Input::Line, NodeIn::Called { call, input: &input, threads: &threads });
+            }
+            Lined::Arrived(a) => self.arrived(Input::Member, a),
+            Lined::Peer { thread, lane } => {
+                self.peers.insert(thread, lane);
+            }
+            Lined::Route { resource, threads } => {
+                self.routes.insert(resource, threads);
+            }
+        }
+    }
+
+    /// A hand-off's kind 23 body, stepped. One that does not read is the
+    /// sender's fault: `io` made it, or a Node did.
+    fn hand_in(&mut self, bytes: &[u8]) {
+        let mut keys = wire::Keys::new();
+        let h = wire::tape::read_hand(bytes, &mut keys).expect("io: a hand-off that does not read");
+        self.step(Input::Line, NodeIn::Hand(h));
+    }
+
+    /// One line call: one step, its answer back.
+    fn call(&mut self, p: Posted) {
         let Posted { call, from, at, posted_ns } = p;
+        let opens = matches!(call, Call::Open { .. });
         let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
         let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
@@ -674,16 +863,21 @@ impl Run {
             }
         };
         let line = self.out.line;
+        if opens && line > 0 && !self.opened.contains(&line) {
+            // An open's answer under `one` is its resource's number, kept
+            // for the meter's records.
+            self.opened.push(line);
+        }
         if self.marks.is_some() {
             split.done_ns = clock::steady_ns();
         }
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
-            let _ = self.k.answered.give(Answer { line, room, buf, split });
+            let thread = self.k.thread;
+            let _ = self.k.answered.give(Answer { line, room, buf, split, cuts: Vec::new(), thread });
         }
         from.unpark();
-        true
     }
 
     /// Step 3: one input, the member inbox and the ask inbox in turn, the
@@ -711,6 +905,13 @@ impl Run {
         match a {
             Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
             Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
+            Arrived::Part { link, list, frame } => {
+                if let (Input::Client, Some(m)) = (input, &self.k.meter) {
+                    meter::add(&m.frames, 1);
+                }
+                self.step(input, NodeIn::Part { link, list: &list, bytes: &frame });
+            }
+            Arrived::Hand(bytes) => self.hand_in(&bytes),
             Arrived::Frame { link, frame, mut parts } => {
                 if let (Input::Client, Some(m)) = (input, &self.k.meter) {
                     meter::add(&m.frames, 1);
@@ -730,8 +931,15 @@ impl Run {
         }
         self.tick_at = now + self.k.dials.tick_ns;
         self.step(Input::Tick, NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
+        self.k.stats.ticks.fetch_add(1, Ordering::Release);
         self.publish();
-        if let Some(t) = &self.k.touch {
+        // `dir-lease.7`'s off form under `group` (pick 16): the front
+        // touches only once every kernel thread has ticked since.
+        let all = match self.k.group.as_mut().and_then(|g| g.ticked.as_mut()) {
+            Some(f) => self.k.touch.as_ref().is_some_and(|t| now >= self.touched + t.period_ns()) && f(),
+            None => true,
+        };
+        if let (Some(t), true) = (&self.k.touch, all) {
             if now >= self.touched + t.period_ns() {
                 self.touched = now;
                 if let Err(r) = t.touch() {
@@ -754,6 +962,13 @@ impl Run {
         for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
             at.store(n, Ordering::Release);
         }
+        // Under `group` the groups of resource 1 publish on the front's
+        // stats, where the one thread's publish.
+        let s = match &self.k.group {
+            Some(g) if self.routes.get(&1).is_some_and(|t| t.contains(&self.k.thread)) => &g.front,
+            Some(_) => s,
+            None => s,
+        };
         let mut first = None;
         for ((resource, group), v) in self.node.copies() {
             if first.is_none_or(|f| f == resource) && group < 2 {
@@ -765,6 +980,22 @@ impl Run {
                 s.applied[g].store(v.applied, Ordering::Release);
             }
         }
+        let mut records = 0;
+        let me = self.k.thread;
+        let held: Vec<(u64, u16)> = if self.k.group.is_some() {
+            self.routes
+                .iter()
+                .flat_map(|(&r, t)| (0..2u16).filter(move |&g| t[usize::from(g)] == me).map(move |g| (r, g)))
+                .collect()
+        } else {
+            self.opened.iter().flat_map(|&r| [(r, 0), (r, 1)]).collect()
+        };
+        for (r, g) in held {
+            if let Some((group, _)) = self.node.group(r, g) {
+                records += group.records();
+            }
+        }
+        self.k.stats.records.store(records, Ordering::Release);
     }
 
     /// One step, then its effects; `kind` is its input as the split
@@ -913,8 +1144,14 @@ impl Run {
             }
             gone |= self.k.journal.try_send(Buffer { thread: self.k.thread, rows, flush: self.out.flush }).is_err();
         }
+        // Under `group` each frame names its thread, whose `Sent` it is
+        // (pick 7), and a client link's may be joined (pick 10).
+        let grouped = self.k.group.is_some();
+        let thread = self.k.thread;
         for (link, bytes) in self.out.frames.drain(..) {
-            gone |= self.k.links.try_send(Out::Frame { link, frame: Outgoing::whole(bytes) }).is_err();
+            let frame = Outgoing::whole(bytes);
+            let out = if grouped { Out::Sealed { thread, link, frame } } else { Out::Frame { link, frame } };
+            gone |= self.k.links.try_send(out).is_err();
         }
         for (link, code) in self.out.closed.drain(..) {
             gone |= self.k.links.try_send(Out::Close { link, code }).is_err();
@@ -940,6 +1177,12 @@ impl Run {
                 self.held.push_back((self.handed, r));
             }
         }
+        if !self.out.hands.is_empty() {
+            let hands = std::mem::take(&mut self.out.hands);
+            for (to, bytes) in hands {
+                gone |= self.hand_out(to, bytes);
+            }
+        }
         self.owed |= self.out.wake;
         // A held picture's walk stopped at the step's bound: a tick is due
         // at once, so the walk goes on at this pass and not at the next
@@ -951,6 +1194,37 @@ impl Run {
             self.halt(Halt::Unnamed("a thread the kernel thread hands work to has stopped".into()));
         }
         self.pressure();
+    }
+
+    /// One hand-off out (pick 5): on its thread's line queue, or form 9
+    /// back to its link's thread behind the frames sealed before it. A
+    /// thread that has ended takes none. Whether the links' queue is gone.
+    fn hand_out(&mut self, to: HandTo, bytes: Vec<u8>) -> bool {
+        let me = self.k.thread;
+        match to {
+            HandTo::Group { resource, group } => {
+                let t = self.routes.get(&resource).and_then(|r| r.get(usize::from(group))).copied();
+                if let Some(lane) = t.and_then(|t| self.peers.get(&t)) {
+                    let _ = lane.give(Lined::Hand(bytes));
+                }
+            }
+            HandTo::Others { resource, group } => {
+                let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
+                for (&t, lane) in &self.peers {
+                    if t != me && Some(t) != other {
+                        let _ = lane.give(Lined::Hand(bytes.clone()));
+                    }
+                }
+            }
+            HandTo::Io => {
+                let mut keys = wire::Keys::new();
+                // Form 3 waits for the lapse in `io`, HT5's.
+                if let Ok(Hand::Dropped { link, sub }) = wire::tape::read_hand(&bytes, &mut keys) {
+                    return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
+                }
+            }
+        }
+        false
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {
@@ -1008,6 +1282,11 @@ impl Run {
         }
         self.owed = false;
         self.woke_at = now;
+        // Under `group` the hook gives it (pick 11).
+        if let Some(g) = &self.k.group {
+            g.hook.woke(&g.woken);
+            return;
+        }
         // Counted before the unpark: the main thread reads the count before
         // it parks, so a wake is never lost and an unpark left over from a
         // line call's answer is never taken for one (H6's review, bug 1).
@@ -1105,6 +1384,15 @@ impl Run {
 
     fn halt(&mut self, h: Halt) {
         if !self.done {
+            if let Some(g) = &self.k.group {
+                // Under `group` the first thread to halt halts them all
+                // (pick 12); a later one follows it.
+                let state = if matches!(h, Halt::Fault(_)) { HALT_KEEP } else { HALT_DROP };
+                if g.halting.state.compare_exchange(0, state, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                    self.follow_halt();
+                    return;
+                }
+            }
             self.done = true;
             // A fault wrote its tape; any other halt that is no clean stop
             // drops the tail, counted (SHELL 2.9, "H7's review fixes").
@@ -1113,6 +1401,28 @@ impl Run {
             }
             (self.k.halt)(h);
         }
+    }
+
+    /// Another kernel thread halted the process (pick 12): this one hands
+    /// its tape's buffer and waits for the writer, as a fault does, or
+    /// drops its tail as the halt says; then it ends and is counted.
+    fn follow_halt(&mut self) {
+        if self.done {
+            return;
+        }
+        self.done = true;
+        let Some(g) = &self.k.group else { return };
+        let halting = Arc::clone(&g.halting);
+        if halting.state.load(Ordering::Acquire) == HALT_KEEP {
+            rule!("input-recorder.5", {
+                if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
+                    self.wait_writer();
+                }
+            });
+        } else {
+            self.k.writer.drop_tail(&mut self.k.tape.buf);
+        }
+        halting.handed.fetch_add(1, Ordering::AcqRel);
     }
 }
 

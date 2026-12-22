@@ -139,7 +139,7 @@ impl Weigh for Buffer {
 }
 
 /// Why the journal stopped.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Stop {
     /// A write or a flush failed (`journal.12`): the dir is condemned. The
     /// kernel thread stops the process on it as `dir-condemned` (129, SHELL
@@ -164,7 +164,7 @@ pub struct Mark {
 }
 
 /// What the journal gives.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Said {
     /// A thread's durable mark, for each thread with rows a flush newly
     /// covers.
@@ -320,10 +320,20 @@ fn two_threads_swapped(mut taken: Vec<Buffer>) -> Vec<Buffer> {
     taken
 }
 
+/// A kernel thread's marks queue and bell, as [`Journal::join`] tells the
+/// journal thread.
+type Joined = (u64, Sender<Said>, Bell);
+
 /// The journal: its thread and the segment maker's, and their queues.
 #[derive(Debug)]
 pub struct Journal {
     tx: Option<SyncSender<Buffer>>,
+    /// A sender kept once the port is taken, for each kernel thread's own
+    /// port under a thread a group ([`Journal::join`]).
+    spare: Option<SyncSender<Buffer>>,
+    /// Each kernel thread's marks queue and bell, told to the journal
+    /// thread as the thread is made.
+    joins: Option<Sender<Joined>>,
     bell: Arc<OnceLock<Bell>>,
     meter: Arc<OnceLock<Arc<Meter>>>,
     said: Option<Receiver<Said>>,
@@ -355,10 +365,12 @@ impl Journal {
         let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
+        let (jtx, jrx) = mpsc::channel();
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
             let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
             w.bell = b;
             w.meter = g;
+            w.joins = Some(jrx);
             w.run();
         });
         let jt = match spawned {
@@ -374,6 +386,8 @@ impl Journal {
         jt.thread().unpark();
         Ok(Journal {
             tx: Some(tx),
+            spare: None,
+            joins: Some(jtx),
             bell,
             meter: gauge,
             said: Some(said),
@@ -416,8 +430,23 @@ impl Journal {
     /// once; [`Journal::send`] is gone after.
     pub fn port(&mut self, cap: usize) -> Option<PortOut<Buffer>> {
         let tx = self.tx.take()?;
+        self.spare = Some(tx.clone());
         let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
         Some(PortOut::new(tx, cap, taker))
+    }
+
+    /// Kernel thread `thread`'s ends under a thread a group (spec/SHELL.md
+    /// 2.15, as built at HT4, pick 13): its own port into the journal's
+    /// one queue, with an outbox of `cap` bytes, and its own queue of
+    /// marks, each mark and stop rung on `bell`. A mark goes to its
+    /// thread's queue, and a stop to every thread's. None before
+    /// [`Journal::port`] or once the journal stopped.
+    pub fn join(&self, thread: u64, cap: usize, bell: Bell) -> Option<(PortOut<Buffer>, PortIn<Said>)> {
+        let tx = self.spare.clone()?;
+        let (stx, said) = mpsc::channel();
+        self.joins.as_ref()?.send((thread, stx, bell)).ok()?;
+        let taker = self.thread.as_ref().map(|t| Taker::Park(t.thread().clone()));
+        Some((PortOut::new(tx, cap, taker), PortIn::new(said)))
     }
 
     /// The kernel thread's bell, rung after each mark or stop the journal
@@ -460,6 +489,8 @@ impl Journal {
     fn halt(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.tx = None;
+        self.spare = None;
+        self.joins = None;
         if let Some(t) = self.thread.take() {
             t.thread().unpark();
             // A journal thread that panicked has nothing left to stop.
@@ -522,6 +553,10 @@ struct Writer {
     said: Sender<Said>,
     /// The kernel thread's bell, once it is known.
     bell: Arc<OnceLock<Bell>>,
+    /// Kernel threads joined under a thread a group, as they come.
+    joins: Option<Receiver<Joined>>,
+    /// Each joined thread's marks queue and bell, by its number.
+    joined: BTreeMap<u64, (Sender<Said>, Bell)>,
     /// The meter, once it is given (a test's switch).
     meter: Arc<OnceLock<Arc<Meter>>>,
     ends: Ends,
@@ -564,6 +599,8 @@ impl Writer {
             rx,
             said,
             bell: Arc::default(),
+            joins: None,
+            joined: BTreeMap::new(),
             meter: Arc::default(),
             ends,
             stop,
@@ -612,8 +649,29 @@ impl Writer {
         }
     }
 
-    /// Gives a mark or a stop to the kernel thread, and rings its bell.
-    fn give(&self, said: Said) {
+    /// Gives a mark to its thread, or a stop to every thread, and rings
+    /// each one's bell: a joined thread's on its own queue, any other's on
+    /// the first queue.
+    fn give(&mut self, said: Said) {
+        if let Some(j) = &self.joins {
+            while let Ok((thread, tx, bell)) = j.try_recv() {
+                self.joined.insert(thread, (tx, bell));
+            }
+        }
+        if let Said::Mark(m) = &said {
+            if let Some((tx, bell)) = self.joined.get(&m.thread) {
+                if tx.send(said).is_ok() {
+                    bell.ring();
+                }
+                return;
+            }
+        } else {
+            for (tx, bell) in self.joined.values() {
+                if tx.send(said.clone()).is_ok() {
+                    bell.ring();
+                }
+            }
+        }
         if self.said.send(said).is_ok() {
             if let Some(b) = self.bell.get() {
                 b.ring();
@@ -819,12 +877,16 @@ impl Writer {
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
         self.owed = false;
+        let mut marks = Vec::new();
         for (thread, own) in owns {
             let Some(o) = self.owns.get_mut(&thread) else { continue };
             if own > o.marked {
                 o.marked = own;
-                self.give(Said::Mark(Mark { thread, own, chain: mark }));
+                marks.push(Mark { thread, own, chain: mark });
             }
+        }
+        for m in marks {
+            self.give(Said::Mark(m));
         }
         Ok(())
     }
