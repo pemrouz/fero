@@ -1,7 +1,10 @@
 //! Each marker of growth and healing bites (spec/HEAL.md 4; the kernel's
 //! DESIGN 5.4 gate 10, for sites no door input reaches yet): with the rule
-//! switched off, the rows named for it go red, and with every rule on every
-//! row is green.
+//! switched off, the rows named for it fail a check, and with every rule
+//! on every row is green. A row that panics is counted apart: with
+//! `meta-directory.1` off, `home.rs`'s site is off too, and most rows
+//! panic in the test's world builder, whose home table then does not hold
+//! the world's record, not in the step.
 //!
 //! Node does not call `heal.rs` until step HT ends (HEAL 6), so no world
 //! reaches these sites, and `sim-run kernel-events --off` turns no table
@@ -20,14 +23,17 @@ use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
 /// Each id with a marker in `heal.rs`, and a row its off form must turn
-/// red; an id listed twice must turn both red. HEAL 4's tests, the
-/// kernel's half: G8's pick table (`healing-self.19`: a pick among
-/// machines with one copy and five takes the one with five), and for each
-/// other id the row where its absence makes the change `voters`,
-/// `one-change` or `promote-now` would catch in the world (a voter that
-/// joins unheld, an add before its placement, a live voter removed, a
-/// removal from three voters, a standby kept, a stale hint taken). The
-/// page's model row is red for every id.
+/// red by a failed check, not a panic; an id listed twice must turn both
+/// red. HEAL 4's tests, the kernel's half: G8's pick table
+/// (`healing-self.19`: a pick among machines with one copy and five takes
+/// the one with one), and for each other id the row where its absence
+/// makes the change `voters`, `one-change` or `promote-now` would catch in
+/// the world (a voter that joins unheld, an add before its placement, a
+/// live voter removed, a removal from three voters, a standby kept, a
+/// stale hint taken). The page's model row is red for every id but
+/// `meta-directory.1`, whose off form panics in the world builder first;
+/// its one row red through the step is a walk that ends at the record's
+/// update.
 const PLANTS: &[(&str, &str)] = &[
     ("growth.1", "growth_sends_a_first_placement_of_three"),
     ("growth.1", "two_voters_grow_again_when_a_machine_comes"),
@@ -98,22 +104,25 @@ const PLANTS: &[(&str, &str)] = &[
     ("planner-hints.2", "the_step_follows_the_pages_model"),
     ("planner-hints.5", "a_place_hint_is_written"),
     ("planner-hints.5", "the_step_follows_the_pages_model"),
-    ("meta-directory.1", "a_record_behind_the_config_is_written_again"),
-    ("meta-directory.1", "a_record_behind_the_placement_is_written_again"),
-    ("meta-directory.1", "the_step_follows_the_pages_model"),
+    ("meta-directory.1", "growth_walks_from_one_voter_to_three"),
 ];
 
-/// The rows that are red now, a panic counted as red.
-fn red() -> Vec<&'static str> {
+/// The rows that are red now: those whose checks failed, and apart from
+/// them those that panicked, which with a rule off is mostly the test's
+/// world builder (`home.rs` shares `meta-directory.1`), not the step.
+fn red() -> (Vec<&'static str>, Vec<&'static str>) {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let red = heals::rows::ROWS
-        .iter()
-        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
-        .map(|(name, _)| *name)
-        .collect();
+    let (mut failed, mut panicked) = (Vec::new(), Vec::new());
+    for &(name, row) in heals::rows::ROWS {
+        match catch_unwind(AssertUnwindSafe(row)) {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => failed.push(name),
+            Err(_) => panicked.push(name),
+        }
+    }
     std::panic::set_hook(hook);
-    red
+    (failed, panicked)
 }
 
 /// Every id marked in `heal.rs`.
@@ -125,26 +134,36 @@ fn marked() -> BTreeSet<String> {
         .collect()
 }
 
-/// Each id off in turn: its rows red, and every row green with all on.
-/// Prints, for each id, the rows its off form turns red. Every id the file
-/// marks is in the list, and each listed id is marked, so a marker added
-/// without a plant fails here.
+/// Each id off in turn: its rows red by a failed check, not a panic, and
+/// every row green with all on. Prints, for each id, the rows its off form
+/// turns red, the panics apart. Every id the file marks is in the list,
+/// and each listed id is marked, so a marker added without a plant fails
+/// here.
 #[test]
 #[allow(clippy::print_stdout)]
 fn each_marker_bites() {
     let ids: BTreeSet<String> = PLANTS.iter().map(|(id, _)| (*id).to_string()).collect();
     assert_eq!(marked(), ids, "the ids heal.rs marks, and the ids with a plant");
     rule::switch_all_on();
-    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
+    assert_eq!(red(), (Vec::new(), Vec::new()), "red with every rule on");
     let mut missed = Vec::new();
     for id in &ids {
         rule::switch_off(id);
-        let red = red();
+        let (failed, panicked) = red();
         rule::switch_all_on();
-        println!("{id} off: {} of {} rows red: {}", red.len(), heals::rows::ROWS.len(), red.join(", "));
+        println!(
+            "{id} off: {} of {} rows failed a check: {}; {} panicked{}{}",
+            failed.len(),
+            heals::rows::ROWS.len(),
+            failed.join(", "),
+            panicked.len(),
+            if panicked.is_empty() { "" } else { ": " },
+            panicked.join(", ")
+        );
         for &(_, row) in PLANTS.iter().filter(|(i, _)| i == id) {
-            if !red.contains(&row) {
-                missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
+            if !failed.contains(&row) {
+                let how = if panicked.contains(&row) { "panicked" } else { "stayed green" };
+                missed.push(format!("{id}: {row} {how} (failed: {failed:?})"));
             }
         }
     }
