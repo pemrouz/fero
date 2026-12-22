@@ -64,6 +64,10 @@ pub const ROWS: &[(&str, Row)] = &[
         a_leader_that_marks_a_batch_hands_over_to_the_highest_match,
     ),
     ("a_leader_still_leading_hands_over_again_to_another", a_leader_still_leading_hands_over_again_to_another),
+    (
+        "a_leader_passing_over_the_voter_it_tried_reads_each_voters_own_match",
+        a_leader_passing_over_the_voter_it_tried_reads_each_voters_own_match,
+    ),
     ("a_leader_that_stepped_down_hands_over_no_more", a_leader_that_stepped_down_hands_over_no_more),
     ("a_follower_with_a_mark_hands_nothing_over", a_follower_with_a_mark_hands_nothing_over),
     ("a_lone_voter_hands_over_to_none_but_asks_its_learner", a_lone_voter_hands_over_to_none_but_asks_its_learner),
@@ -252,7 +256,7 @@ fn an_append_past_every_mark_changes_nothing() -> Result<(), String> {
 }
 
 fn an_installed_snapshot_drops_the_marks_it_covers() -> Result<(), String> {
-    let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
+    let (mut r, mut fx) = booted(&[mark(5, 2), mark(6, 2), mark(9, 3)], &[], None);
     r.installed(6, true, &mut fx);
     same("marks past a kept log", marks(&r), vec![mark(9, 3)])?;
     hold(fx.write, "the bad file not written")?;
@@ -513,6 +517,21 @@ fn a_leader_still_leading_hands_over_again_to_another() -> Result<(), String> {
     fx.clear();
     r.look(T0 + 2 * E, &leads(&[8, 10]), &mut fx);
     same("transfer after", fx.transfer, Some(C))
+}
+
+/// Three other voters: passing over the one tried last must not shift the
+/// matches read for the voters after it.
+fn a_leader_passing_over_the_voter_it_tried_reads_each_voters_own_match() -> Result<(), String> {
+    const X: u64 = 55;
+    let mut r = Repair::new(ME, OPTS);
+    r.copies(&[ME, B, C, X], &[D]);
+    let mut fx = Fx::new();
+    let matches = [10, 5, 8];
+    r.found(T0, mark(7, 3), &leads(&matches), &mut fx);
+    same("transfer at once, the highest match", fx.transfer, Some(B))?;
+    fx.clear();
+    r.look(T0 + E, &leads(&matches), &mut fx);
+    same("transfer again, past B, the higher of C's 5 and X's 8", fx.transfer, Some(X))
 }
 
 fn a_leader_that_stepped_down_hands_over_no_more() -> Result<(), String> {
