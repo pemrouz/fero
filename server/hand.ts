@@ -38,7 +38,7 @@ export const putHandIn = (w: Writer, h: HandHead, o: HandOutcome, count: number)
   w.varint(count)
 }
 
-/** Appends one change: its number in the run, then its write, as SHAPES 7.5 fields 14 and 15. */
+/** Appends one change: its number in the run, then its write, as SHAPES 7.5 fields 14 to 16 (16, an op, since A2). */
 export const putChange = (w: Writer, number: number, write: Uint8Array): void => {
   w.varint(number)
   w.raw(write)
