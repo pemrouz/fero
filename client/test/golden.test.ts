@@ -195,7 +195,8 @@ const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: 
 const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
 
 // An op (field 16, since slice 4's A2), as wire's golden_link.rs prints one: a write with no op
-// has no `op` key, so a file of before ops reads as it did.
+// has no `op` key, so a file of before ops reads as it did; and so a room write's `room`
+// (spec/SURFACE.md 5.9), there only when it is set.
 const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
 const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
 const opJson = (o: Op): J => o.kind === 'bounded'
@@ -204,11 +205,13 @@ const opJson = (o: Op): J => o.kind === 'bounded'
 const writeOf = (j: J): AskWrite => {
   const w: AskWrite = { change: changeOf(j.change), guard: guardOf(j.guard), marked: j.mark }
   if (j.op !== undefined) w.op = opOf(j.op)
+  if (j.room === true) w.room = true
   return w
 }
 const writeJson = (w: AskWrite): J => {
   const j: J = { change: changeJson(w.change), guard: guardJson(w.guard), mark: w.marked }
   if (w.op !== undefined) j.op = opJson(w.op)
+  if (w.room === true) j.room = true
   return j
 }
 const itemOf = (j: J): AskItem => j[0] === 'mark' ? { kind: 'mark', slot: Number(j[1]) } : { kind: 'write', write: writeOf(j[1]) }

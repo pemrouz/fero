@@ -33,7 +33,19 @@
 //! [`Refused::BadOp`]). A kind byte with another record kind, or a
 //! more-flags byte of 0 or with another bit, is refused
 //! ([`Refused::BadKind`]): the other bits wait for their fields (slice 4's
-//! A3). Change type 3 must be understood ([`Refused::MustUnderstand`]), as
+//! A3).
+//!
+//! **A room write** (spec/SURFACE.md 5.9, since slice 4's merges' and
+//! rooms' step): a more-flags byte of exactly bit 6 ([`MORE_ROOM`]), the
+//! ask's alone, as bit 5 is. `room.set(rows)` is an update of the room's
+//! one step, no field path, its value an object, each own key a row's key
+//! and its value the row; `room.remove()` is a remove of the room's one
+//! step, no field path. Its guard is none. Anything else is refused
+//! [`Refused::BadRoom`]: a row key of more or fewer steps than one, a
+//! field path, `at` or an insert, an update whose value is not an object,
+//! a guard, and a room write in a batch (a count above 1). Bits 5 and 6
+//! together are [`Refused::BadKind`]; a room write takes no mark
+//! ([`Refused::BadMark`], `srchi-marks.15`). Change type 3 must be understood ([`Refused::MustUnderstand`]), as
 //! must a value tag past the base set, 11 and up (SHAPES 11.2).
 //!
 //! **Marks** (SHAPES 7.5 field 14; the deriver's design, 3). A deriver's
@@ -56,6 +68,12 @@ use crate::change::{put_change, Change, Step, Type};
 use crate::num::put_u16;
 use crate::num::Reader;
 pub use crate::op::MORE_OP;
+
+/// More-flags bit 6 (SHAPES 7.5 field 14; spec/SURFACE.md 5.9): the write
+/// is a room's, `room.set(rows)` or `room.remove()`, its row key the
+/// room's one step. The ask's alone: a room write's records are plain row
+/// records, so a record's bit 6 stays free.
+pub const MORE_ROOM: u8 = 1 << 6;
 use crate::op::{put_op, Op};
 use crate::record::{record_kind, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, KIND_MARK, MARK_STREAM};
 use crate::text::put_text;
@@ -164,6 +182,28 @@ pub fn put_ask_op_write(
     put_op(out, op);
 }
 
+/// Appends one room write (spec/SURFACE.md 5.9): the kind byte of `ty`
+/// with bit 7, the more-flags byte [`MORE_ROOM`], the change, then the
+/// guard. `room.set(rows)` is an update of `rows`, the room's one step,
+/// its value an object of the rows; `room.remove()` a remove of it.
+///
+/// It writes what it is given, legal or not; the strict read is the check.
+pub fn put_ask_room_write(
+    out: &mut Vec<u8>,
+    ty: Type,
+    rows: &[Step<'_>],
+    path: &[Step<'_>],
+    at: Option<Step<'_>>,
+    value: Option<&[u8]>,
+    guard: Guard<'_>,
+) {
+    let at_bit = if at.is_some() { HAS_AT } else { 0 };
+    out.push(ty.code() | (KIND_CHANGE << 2) | HAS_MORE | at_bit);
+    out.push(MORE_ROOM);
+    put_change(out, rows, path, at, value);
+    put_guard(out, guard);
+}
+
 /// Appends one write of a deriver's ask, as [`put_ask_write`] with bit 6
 /// set in its kind byte: the ask's stream must be a deriver reader's, bit
 /// 63 set, and its number the mark ([`check_mark`]).
@@ -234,6 +274,9 @@ pub struct Write<'a> {
     /// Field 16, with more-flags bit 5: the op whose operand is the
     /// change's value (since slice 4's step A2).
     pub op: Option<Op<'a>>,
+    /// More-flags bit 6 ([`MORE_ROOM`]): a room write, its row key the
+    /// room's one step (spec/SURFACE.md 5.9). Never with an op or a mark.
+    pub room: bool,
     /// The bytes of the writes after this one in a batch, an ask of count
     /// 2 or more (field 13; spec/SURFACE.md 5.8 pick 1), each read
     /// strictly with the ask; empty for any other write. [`Write::more`]
@@ -368,9 +411,11 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadKind`] for a kind byte whose record kind is not 0, and
-    /// for a more-flags byte that is 0 or has a bit other than 5;
+    /// for a more-flags byte other than bit 5 or bit 6 alone;
     /// [`Refused::BadOp`] for an op on a change that is not an update with
-    /// no `at`; [`Refused::MustUnderstand`] for change type 3; and as
+    /// no `at`; [`Refused::BadMark`] for a marked room write and
+    /// [`Refused::BadRoom`] for one not in its form (the module's page);
+    /// [`Refused::MustUnderstand`] for change type 3; and as
     /// [`Reader::change`], [`Reader::guard`] and [`Reader::op`].
     pub fn ask_write(&mut self, keys: &mut Keys) -> Result<Write<'a>, Refused> {
         let mut r = *self;
@@ -378,30 +423,49 @@ impl<'a> Reader<'a> {
         // Change type 3 wins over any other fault in the byte, as in a
         // record (SHAPES 11.11 rule 3): a must-understand code first.
         let ty = Type::from_code(kind)?;
-        let has_op = r.write_head(kind, ty)?;
+        let more = r.write_head(kind, ty)?;
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
-        let op = if has_op { Some(r.op(keys)?) } else { None };
+        let room = more == MORE_ROOM;
+        if room {
+            room_form(&change, guard)?;
+        }
+        let op = if more == MORE_OP { Some(r.op(keys)?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, next: &[] })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, next: &[] })
     }
 
     /// The rest of a write's head after its kind byte `kind` of type `ty`:
-    /// the more-flags byte when bit 7 is set. Gives whether an op follows.
-    fn write_head(&mut self, kind: u8, ty: Type) -> Result<bool, Refused> {
+    /// the more-flags byte when bit 7 is set. Gives that byte, or 0 when
+    /// there is none: [`MORE_OP`], an op follows; [`MORE_ROOM`], a room
+    /// write.
+    fn write_head(&mut self, kind: u8, ty: Type) -> Result<u8, Refused> {
         if record_kind(kind) != KIND_CHANGE {
             return Err(Refused::BadKind);
         }
         if kind & HAS_MORE == 0 {
-            return Ok(false);
+            return Ok(0);
         }
-        if self.u8()? != MORE_OP {
-            return Err(Refused::BadKind);
+        match self.u8()? {
+            MORE_OP => {
+                if ty != Type::Update || kind & HAS_AT != 0 {
+                    return Err(Refused::BadOp);
+                }
+                Ok(MORE_OP)
+            }
+            // A room write takes no mark (`srchi-marks.15`), and no `at`
+            // and no insert (spec/SURFACE.md 5.9).
+            MORE_ROOM => {
+                if kind & HAS_MARK != 0 {
+                    return Err(Refused::BadMark);
+                }
+                if ty == Type::Insert || kind & HAS_AT != 0 {
+                    return Err(Refused::BadRoom);
+                }
+                Ok(MORE_ROOM)
+            }
+            _ => Err(Refused::BadKind),
         }
-        if ty != Type::Update || kind & HAS_AT != 0 {
-            return Err(Refused::BadOp);
-        }
-        Ok(true)
     }
 
     /// One item of an ask: a write, as [`Reader::ask_write`] reads it, or a
@@ -465,13 +529,30 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let kind = r.u8()?;
         let ty = Type::from_code(kind)?;
-        let has_op = r.write_head(kind, ty)?;
+        let more = r.write_head(kind, ty)?;
         let change = r.change_as(ty, kind & HAS_AT != 0, crate::value::Check::Structure)?;
         let guard = r.guard_by_structure()?;
-        let op = if has_op { Some(r.op_by_structure()?) } else { None };
+        let op = if more == MORE_OP { Some(r.op_by_structure()?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, next: &[] })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room: more == MORE_ROOM, next: &[] })
     }
+}
+
+/// A room write's form past its head (spec/SURFACE.md 5.9): its row key
+/// the room's one step, no field path, an update's value an object, and
+/// no guard.
+///
+/// # Errors
+/// [`Refused::BadRoom`] for anything else.
+fn room_form(change: &Change<'_>, guard: Guard<'_>) -> Result<(), Refused> {
+    let object = match change.ty() {
+        Type::Update => change.value().and_then(|v| v.first()) == Some(&crate::value::OBJECT),
+        _ => true,
+    };
+    if change.rows().left() != 1 || change.path().left() != 0 || !object || guard != Guard::None {
+        return Err(Refused::BadRoom);
+    }
+    Ok(())
 }
 
 /// The writes of a batch after its first, `item`, read strictly from `r`:
@@ -481,6 +562,10 @@ fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Key
     let Item::Write(first) = item else { return Err(Refused::BadCount) };
     if first.marked {
         return Err(Refused::BadMark);
+    }
+    // A batch takes no room write (spec/SURFACE.md 5.9).
+    if first.room {
+        return Err(Refused::BadRoom);
     }
     let from = *r;
     // Each write takes a byte at least, so a count past the bytes left
@@ -493,8 +578,12 @@ fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Key
         if record_kind(probe.u8()?) == KIND_MARK {
             return Err(Refused::BadCount);
         }
-        if r.ask_write(keys)?.marked {
+        let w = r.ask_write(keys)?;
+        if w.marked {
             return Err(Refused::BadMark);
+        }
+        if w.room {
+            return Err(Refused::BadRoom);
         }
     }
     first.next = r.since(from);
@@ -626,10 +715,12 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
         Item::Write(w) => {
             let at = if w.change.at().is_some() { HAS_AT } else { 0 };
             let mark = if w.marked { HAS_MARK } else { 0 };
-            let more = if w.op.is_some() { HAS_MORE } else { 0 };
+            let more = if w.op.is_some() || w.room { HAS_MORE } else { 0 };
             out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark | more);
             if w.op.is_some() {
                 out.push(MORE_OP);
+            } else if w.room {
+                out.push(MORE_ROOM);
             }
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);

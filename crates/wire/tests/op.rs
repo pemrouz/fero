@@ -11,7 +11,7 @@
 //! again; and each form the reads refuse.
 #![allow(clippy::float_arithmetic)]
 
-use wire::ask::{put_ask_op_write, put_ask_write, put_guard, put_item, Guard, Item, MORE_OP};
+use wire::ask::{put_ask_op_write, put_ask_write, put_guard, put_item, Guard, Item, MORE_OP, MORE_ROOM};
 use wire::change::{Step, Type};
 use wire::op::{add, int_of, less, max, min, number_of, of_i32, put_number, put_op, Op};
 use wire::value::{put_value, Value, NAN};
@@ -262,12 +262,17 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
         w
     };
     let read = |w: &[u8]| Reader::new(w).ask_write(&mut Keys::new()).map(|_| ());
-    // The more-flags byte: 0, or another bit beside or in place of bit 5.
-    for more in [0u8, 1, 2, 4, 8, 16, 64, 128, MORE_OP | 1] {
+    // The more-flags byte: 0, or another bit beside or in place of bit 5,
+    // bit 6 beside it among them (spec/SURFACE.md 5.9).
+    for more in [0u8, 1, 2, 4, 8, 16, 128, MORE_OP | 1, MORE_OP | MORE_ROOM] {
         let mut w = good(Op::Add);
         w[1] = more;
         assert_eq!(read(&w), Err(Refused::BadKind), "more flags {more:#x}");
     }
+    // Bit 6 alone is a room write's, and this one's value is no object.
+    let mut w = good(Op::Add);
+    w[1] = MORE_ROOM;
+    assert_eq!(read(&w), Err(Refused::BadRoom));
     // An op kind of 0 or 6 and up (5, merge, reads since the merges'
     // step).
     for kind in [0u8, 6, 255] {

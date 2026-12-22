@@ -1432,10 +1432,11 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// caller. A deriver's marked write is judged as any write, but a bit 6
 /// that does not match the stream's bit 63 is left out, as the whole
 /// ask's read refuses it (`check_mark`): the record writers set bit 6
-/// from the stream (the deriver's design, 2.9).
+/// from the stream (the deriver's design, 2.9). A room write is left out
+/// until the judge builds it (`room-write.1`).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
+    if p.count != 1 || w.room || check_mark(p.stream, w.marked).is_err() {
         return true;
     }
     // The guards judged: none, `version`, and since AV a row's `absent`

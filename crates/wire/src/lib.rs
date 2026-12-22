@@ -290,4 +290,11 @@ pub enum Refused {
     /// with a bit other than 0 and 1, or an op on a change that is not an
     /// update with no `at`.
     BadOp,
+    /// A room write (SHAPES 7.5 field 14 with more-flags bit 6, since
+    /// slice 4's merges' and rooms' step; spec/SURFACE.md 5.9) not in its
+    /// one form: a row key of more or fewer steps than one, a field path,
+    /// `at` or an insert, an update whose value is not an object, a guard
+    /// other than none, or a room write in a batch; or a hand-in's change
+    /// that is a room write, since a handler's room write is an own ask.
+    BadRoom,
 }

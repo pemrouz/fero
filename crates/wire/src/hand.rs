@@ -415,6 +415,11 @@ impl<'a> Reader<'a> {
             if w.marked {
                 return Err(Refused::BadMark);
             }
+            // A handler's room write is an own ask: its removes are known
+            // only once the judge reads the room (spec/SURFACE.md 5.9).
+            if w.room {
+                return Err(Refused::BadRoom);
+            }
             merges |= w.op == Some(crate::op::Op::Merge);
         }
         let writes = Writes { left: count, rest: r.since(first) };

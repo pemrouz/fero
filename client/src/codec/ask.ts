@@ -28,6 +28,14 @@
 // a value, the min first. Another kind, or a bounds byte of 0 or with another bit, is BadOp. The
 // bytes say nothing of the operand's kind or a bound's: the leader judges them.
 //
+// **A room write** (spec/SURFACE.md 5.9, since the merges' and rooms' step; wire's ask.rs). Its
+// kind byte sets bit 7 and the more-flags byte after it is exactly bit 6 (MORE_ROOM), the ask's
+// alone. `room.set(rows)` is an update of the room's one step, no field path, its value an
+// object of the rows; `room.remove()` a remove of it; the guard is none. Anything else is
+// BadRoom: a row key of more or fewer steps than one (no step at all is EmptyKey, as for any
+// write), a field path, `at` or an insert, an update whose value is not an object, a guard, and a
+// room write in a batch. Bits 5 and 6 together are BadKind; a mark on one is BadMark.
+//
 // **Marks** (SHAPES 7.5 field 14; server/derive/DESIGN.md 3). A deriver's write sets bit 6 of
 // its kind byte (`marked`): the ask's stream is the reader's, bit 63 set, and its number the
 // mark. The stream is not in the item's bytes, so `checkMark` holds the rule that the two
@@ -70,11 +78,32 @@ export type Op =
 /**
  * One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives
  * it. `op` is field 16, absent when the write has none; a read gives it only when there is one.
+ * `room` is more-flags bit 6, a room write; a read gives it only when it is set.
  */
-export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op }
+export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean }
 
 /** More-flags bit 5 (field 14): an op follows the guard. */
 export const MORE_OP = 0x20
+
+/** More-flags bit 6 (field 14; spec/SURFACE.md 5.9): a room write. */
+export const MORE_ROOM = 0x40
+
+/** Whether `v` is written as an object (SHAPES 4): a plain object, its prototype Object's or none. */
+const isObject = (v: unknown): boolean => {
+  if (v === null || typeof v !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+/** BadRoom unless a room write's change and guard are in its one form (wire's `room_form`). */
+const roomForm = (c: Change, g: Guard): void => {
+  if (c.rows.length === 0) throw new Refused('EmptyKey')
+  if (c.type === 'insert' || c.at !== null) throw new Refused('BadRoom', 'a room write with at, or an insert')
+  if (c.rows.length !== 1) throw new Refused('BadRoom', `a room write of a row key of ${c.rows.length} steps`)
+  if (c.path.length !== 0) throw new Refused('BadRoom', 'a room write with a field path')
+  if (c.type === 'update' && !isObject(c.value)) throw new Refused('BadRoom', 'a room\'s rows that are not an object')
+  if (g.kind !== 'none') throw new Refused('BadRoom', 'a room write with a guard')
+}
 
 const OP_ADD = 1
 const OP_MAX = 2
@@ -204,7 +233,14 @@ export const putAskWrite = (w: Writer, a: AskWrite): void => {
     if (a.marked !== undefined && typeof a.marked !== 'boolean') throw new Refused('Unencodable', `marked of ${String(a.marked)}`)
     const op = a.op
     const bits = changeBits(a.change) | (a.marked === true ? HAS_MARK : 0)
-    if (op === undefined) {
+    if (a.room !== undefined && typeof a.room !== 'boolean') throw new Refused('Unencodable', `room of ${String(a.room)}`)
+    if (a.room === true) {
+      if (op !== undefined) throw new Refused('BadKind', 'an op on a room write')
+      if (a.marked === true) throw new Refused('BadMark', 'a marked room write')
+      roomForm(a.change, a.guard)
+      w.u8(bits | HAS_MORE)
+      w.u8(MORE_ROOM)
+    } else if (op === undefined) {
       w.u8(bits)
     } else {
       if (a.change.type !== 'update' || a.change.at !== null) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
@@ -229,15 +265,21 @@ export const readAskWrite = (r: Reader): AskWrite => {
     // rule 3): a must-understand code first, then the record kind and bit 7.
     const type = typeOf(kind)
     if (recordKind(kind) !== KIND_CHANGE) throw new Refused('BadKind')
-    const hasOp = (kind & HAS_MORE) !== 0
-    if (hasOp) {
-      if (r.u8() !== MORE_OP) throw new Refused('BadKind', 'a more-flags byte other than bit 5')
-      if (type !== 'update' || kind & HAS_AT) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    const more = (kind & HAS_MORE) !== 0 ? r.u8() : 0
+    if ((kind & HAS_MORE) !== 0 && more !== MORE_OP && more !== MORE_ROOM) throw new Refused('BadKind', 'a more-flags byte other than bit 5 or bit 6')
+    if (more === MORE_OP && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    if (more === MORE_ROOM) {
+      if (kind & HAS_MARK) throw new Refused('BadMark', 'a marked room write')
+      if (type === 'insert' || kind & HAS_AT) throw new Refused('BadRoom', 'a room write with at, or an insert')
     }
     const change = readChange(r, type, (kind & HAS_AT) !== 0)
     const guard = readGuard(r)
     const write: AskWrite = { change, guard, marked: (kind & HAS_MARK) !== 0 }
-    if (hasOp) write.op = readOp(r)
+    if (more === MORE_ROOM) {
+      roomForm(change, guard)
+      write.room = true
+    }
+    if (more === MORE_OP) write.op = readOp(r)
     return write
   } catch (e) {
     r.at = at
@@ -530,6 +572,7 @@ export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
   const w = new Writer(64 * writes.length)
   for (const x of writes) {
     if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
+    if (x.room === true) throw new Refused('BadRoom', 'a room write in a batch')
     putAskWrite(w, x)
   }
   return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
@@ -609,10 +652,12 @@ export const putAsk = (w: Writer, a: Ask): void => {
         if (more.length > 0) {
           if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
           if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+          if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
           for (const x of more) {
             if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
             putAskWrite(w, x.write)
             if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+            if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
           }
         }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
@@ -682,11 +727,13 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
         // later one a write with no mark, a bare mark BadCount, and too few BadCount.
         if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
         if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+        if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
         for (let k = 1; k < count; k++) {
           if (r.done()) throw new Refused('BadCount', 'a batch\'s count past its writes')
           if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
           const x: AskItem = { kind: 'write', write: readAskWrite(r) }
           if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+          if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
           more.push(x)
         }
       }

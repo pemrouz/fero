@@ -334,7 +334,7 @@ impl Group {
         // Only the guard the write carries. Off, not even that (the
         // leader-path page's plant M5).
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
-        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, next: &[] };
+        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, room: w.room, next: &[] };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         Ask { reply, parts }
     }

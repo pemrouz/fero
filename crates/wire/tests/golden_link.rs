@@ -125,6 +125,18 @@ const CASES: &[&str] = &[
     "bad-msg-ask-write-op-more-expiry",
     "bad-msg-ask-write-op-kind-6",
     "msg-ask-write-merge",
+    "msg-ask-room-set",
+    "msg-ask-room-remove",
+    "bad-msg-ask-room-batch",
+    "bad-msg-ask-room-batch-later",
+    "bad-msg-ask-room-two-steps",
+    "bad-msg-ask-room-path",
+    "bad-msg-ask-room-at",
+    "bad-msg-ask-room-insert",
+    "bad-msg-ask-room-not-object",
+    "bad-msg-ask-room-guard",
+    "bad-msg-ask-room-marked",
+    "bad-msg-ask-room-op-bits",
     "bad-msg-ask-write-op-bounds-0",
     "bad-msg-ask-write-op-remove",
     "msg-answer-done",
@@ -459,11 +471,12 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             });
             let write = |w: &ask::Write<'_>| {
                 format!(
-                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}}}]",
+                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}}}]",
                     change(&w.change),
                     guard(w.guard),
                     w.marked,
-                    w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o)))
+                    w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
+                    if w.room { ",\"room\":true" } else { "" }
                 )
             };
             // A batch's later writes sit beside its first (`Write::next`),
