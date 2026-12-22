@@ -106,6 +106,14 @@
 //! - `a_clean_stop_hands_out_a_frame_that_waits_at_a_sub` (pick 1): a stop
 //!   while a frame's last write waits behind a `SUB` whose number is live
 //!   at the held thread: the write is on its thread's tape.
+//! - `a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub` (pick 7
+//!   (a)): the client leaves while such a frame waits; the frame's last
+//!   write is on its thread's tape all the same.
+//! - `a_link_one_thread_closes_hands_out_what_waits_for_another` (pick 7
+//!   (b)): group 0's thread closes a link past its queue's cap while parts
+//!   wait for group 1's; each thread's tape holds its part of every frame.
+//! - `a_call_behind_a_sub_used_again_keeps_its_link` (pick 7 (c)): a frame
+//!   of a `SUB` that waits and a call: the link stays up.
 //! - `a_closed_resource_leaves_each_thread_s_table` (item 5 (a)): `orders`
 //!   closed and opened again 20 times; each thread's table holds its own
 //!   resource at most.
@@ -202,6 +210,12 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("a_clean_stop_steps_every_part_handed_out", a_clean_stop_steps_every_part_handed_out),
     ("a_clean_stop_hands_out_what_a_link_holds", a_clean_stop_hands_out_what_a_link_holds),
     ("a_clean_stop_hands_out_a_frame_that_waits_at_a_sub", a_clean_stop_hands_out_a_frame_that_waits_at_a_sub),
+    ("a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub", a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub),
+    (
+        "a_link_one_thread_closes_hands_out_what_waits_for_another",
+        a_link_one_thread_closes_hands_out_what_waits_for_another,
+    ),
+    ("a_call_behind_a_sub_used_again_keeps_its_link", a_call_behind_a_sub_used_again_keeps_its_link),
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
     ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
     ("a_root_call_s_end_follows_the_front_s_order", a_root_call_s_end_follows_the_front_s_order),
@@ -1658,6 +1672,133 @@ fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
 fn put_sub(m: &mut Vec<u8>, sub: u64, g: u16) {
     let id = resource_id("shop", "orders");
     wire::flow::put_sub(m, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+}
+
+/// Red before pick 7 (a): the frame's rest went with the link, and the
+/// second write of group 1 was on no thread's tape.
+fn a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    for (sub, g) in [(5, 0), (6, 1)] {
+        let mut m = Vec::new();
+        put_sub(&mut m, sub, g);
+        c.send(&sealed(&m));
+    }
+    let pictured = |c: &Client| (5..7).all(|n| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == n));
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "both subs' pictures");
+    let held = Arc::clone(&s.views()[1].stats);
+    held_through(&held)?;
+    let mut m = Vec::new();
+    write(&mut m, 2, 1, 1);
+    put_sub(&mut m, 5, 1);
+    write(&mut m, 3, 2, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(2) == [DONE]), "the frame's first write is done");
+    // The client leaves. Its link is not read while the frame waits, so
+    // another client's writes, which sub 6 hears, find it gone.
+    let _ = c.sock.shutdown(Shutdown::Both);
+    let mut other = Client::new(&hosts[0]);
+    for n in 10..15 {
+        let mut m = Vec::new();
+        write_row(&mut m, n, (100 + n, 1), (1, &format!("o{n}")));
+        other.send(&sealed(&m));
+        check!(turn_all(&[&s], &mut room, 10_000, || other.codes(n) == [DONE]), "write {n} is done");
+    }
+    let _ = turn_all(&[&s], &mut room, 100, || false);
+    held.gap.store(0, Ordering::Release);
+    let _ = turn_all(&[&s], &mut room, 200, || false);
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let parts = places(dir.path())?;
+    let mut took: Vec<u64> = parts.iter().flat_map(|(_, p)| p.iter().flatten().copied()).collect();
+    took.sort_unstable();
+    check!(took == [0, 1, 2], "the frame's messages 0, 1 and 2, taken: {parts:?}");
+    Ok(())
+}
+
+/// Sub 5 on group 0 with a queue cap of 16 KiB; group 1's thread held, its
+/// inbox of two items; then 20 frames of a write each group, group 0's of
+/// 20 KiB: the first one's delta is past the cap, so group 0's thread
+/// closes the link while parts wait on the link thread. Red before pick 7
+/// (b): they went with the link, group 1's part of the second frame among
+/// them, whose other part group 0's thread had taken.
+fn a_link_one_thread_closes_hands_out_what_waits_for_another() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.flow = kernel::flow::Dials { queue_cap: 16 << 10, ..o.flow };
+    o.links.queue = 2;
+    let s = Server::start(o).map_err(|e| e.to_string())?;
+    open_orders(&s);
+    let mut room = Room::new(1 << 20);
+    check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    put_sub(&mut m, 5, 0);
+    c.send(&sealed(&m));
+    let pictured = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5);
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "the sub's picture");
+    let held = Arc::clone(&s.views()[2].stats);
+    held_through(&held)?;
+    let mut all = Vec::new();
+    for n in 1..=20 {
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head(2 * n, AskKind::Write, 100, n, NO_PATH, 1));
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Text("x".repeat(20 << 10)));
+        let (p, r) = (part(0), format!("r{n}"));
+        put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
+        end_message(&mut m, at, 0).unwrap();
+        write(&mut m, 2 * n + 1, n, 1);
+        all.extend_from_slice(&sealed(&m));
+    }
+    c.send(&all);
+    check!(turn_all(&[&s], &mut room, 10_000, || c.ended().is_some()), "group 0's thread closes the link");
+    held.gap.store(0, Ordering::Release);
+    let _ = turn_all(&[&s], &mut room, 200, || false);
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let took: Vec<(u64, usize)> = places(dir.path())?.iter().map(|(t, p)| (*t, p.len())).collect();
+    check!(took.len() == 2 && took[0].1 == took[1].1, "each frame in two parts, taken by thread: {took:?}");
+    check!(took[0].1 > 1, "one frame alone was cut: {took:?}");
+    Ok(())
+}
+
+/// Red before pick 7 (c): the call's number was checked again when the
+/// frame went on, and the link closed `bad-shape`.
+fn a_call_behind_a_sub_used_again_keeps_its_link() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() == 2), "the rows are written");
+    let pictured =
+        |c: &Client, g: u16| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5 && f.group == Some(g));
+    let mut m = Vec::new();
+    put_sub(&mut m, 5, 0);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 0)), "the old sub's picture");
+    let mut m = Vec::new();
+    put_sub(&mut m, 5, 1);
+    call(&mut m, 7, 1, 1);
+    c.send(&sealed(&m));
+    let up = turn_all(&[&s], &mut room, 10_000, || pictured(&c, 1) || c.ended().is_some());
+    let mut m = Vec::new();
+    write(&mut m, 8, 2, 0);
+    c.send(&sealed(&m));
+    let answered = turn_all(&[&s], &mut room, 5_000, || c.codes(8) == [DONE]);
+    let ended = c.ended();
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    check!(up && answered && ended.is_none(), "the link ended: {ended:?}; the new sub's picture {up}");
+    Ok(())
 }
 
 fn a_closed_resource_leaves_each_thread_s_table() -> Result<(), String> {

@@ -984,9 +984,7 @@ impl Worker {
             if let Out::Dropped { sub, .. } = out {
                 let Some(mut c) = self.conns.remove(&link) else { continue };
                 if let Some(w) = c.waiting.take_if(|w| w.sub == sub) {
-                    if let Err(why) = self.route(link, &mut c, w.frame, w.parts, w.at) {
-                        self.end_link(link, &mut c, why);
-                    }
+                    self.route(link, &mut c, w.frame, w.parts, w.at);
                 }
                 self.conns.insert(link, c);
                 continue;
@@ -1227,11 +1225,15 @@ impl Worker {
                 // The kernel's close: no `LinkDown`, since Node closed it.
                 // Under `group` one thread's Node closed it, and every
                 // thread hears its down; the closer's changes nothing.
+                // What waits for the others goes up before it: they did not
+                // close the link, and one may hold a frame's other part
+                // (spec/SHELL.md 2.15, "The clean stop: the picks", 7).
                 self.shut(&mut c);
                 self.post_sent(link, &mut c)?;
                 end = None;
-                c.held.clear();
-                if self.routing.is_some() && c.up.is_some() {
+                if self.routing.is_none() {
+                    c.held.clear();
+                } else if c.up.is_some() {
                     self.downs(link, &mut c);
                     self.lift(&mut c)?;
                 }
@@ -1313,10 +1315,11 @@ impl Worker {
                         if self.routing.is_none() {
                             c.held.push_back((0, Arrived::Frame { link, frame, parts }));
                         } else {
-                            if let Err(why) = self.route(link, c, frame, parts, 0) {
+                            if rule!("links.3", !calls_rise(c, &parts), off = false) {
                                 self.lift(c)?;
-                                return Ok(Some(why));
+                                return Ok(Some(Close::Shape));
                             }
+                            self.route(link, c, frame, parts, 0);
                             if c.waiting.is_some() {
                                 break;
                             }
@@ -1368,7 +1371,14 @@ impl Worker {
     }
 
     /// A link's down, on every kernel thread's inbox; out of the router.
+    /// Under `group`, first the rest of a frame that waits at a `SUB`,
+    /// though its hand-off is not back: nothing more goes out on the link,
+    /// so no two subs of one number can be heard on it (spec/SHELL.md 2.15,
+    /// "The clean stop: the picks", 7).
     fn downs(&mut self, link: u32, c: &mut Conn) {
+        while let Some(w) = c.waiting.take() {
+            self.route(link, c, w.frame, w.parts, w.at);
+        }
         match self.routing.as_mut() {
             None => c.held.push_back((0, Arrived::Down { link })),
             Some(r) => {
@@ -1380,41 +1390,14 @@ impl Worker {
         }
     }
 
-    /// Ends a link under `group` outside its own pass: counted, shut, its
-    /// down on every thread.
-    fn end_link(&mut self, link: u32, c: &mut Conn, why: Close) {
-        self.counts.closes[why.ix()].fetch_add(1, Ordering::Relaxed);
-        self.shut(c);
-        let _ = self.post_sent(link, c);
-        if c.up.is_some() {
-            self.downs(link, c);
-        }
-        let _ = self.lift(c);
-    }
-
     /// Under `group`, a frame read on `link` routed by the table's copy
     /// (pick 7), its messages from place `from` on: whole to its one
     /// thread, or in part to each thread with its places (kind 25); a
-    /// `PING` to every thread. First, `links.3`'s second site (pick 8):
-    /// each call's ask number must rise on a client link across every
-    /// thread, and on a member link for each of the peer's threads.
-    /// At a `SUB` whose number is live at another thread, that thread is
-    /// handed form 9 and the rest of the frame waits (pick 9).
-    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) -> Result<(), Close> {
-        let Some(r) = self.routing.as_mut() else { return Ok(()) };
-        if from == 0 && rule!("links.3", true, off = false) {
-            let member = c.up == Some(Role::Member);
-            for p in &parts.messages {
-                if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
-                    let peer = if member { tagged(p.number) } else { 0 };
-                    match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
-                        Some((_, n)) if p.number <= *n => return Err(Close::Shape),
-                        Some((_, n)) => *n = p.number,
-                        None => c.last_call.push((peer, p.number)),
-                    }
-                }
-            }
-        }
+    /// `PING` to every thread. At a `SUB` whose number is live at another
+    /// thread, that thread is handed form 9 and the rest of the frame waits
+    /// (pick 9).
+    fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) {
+        let Some(r) = self.routing.as_mut() else { return };
         let mut to: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let mut pings = Vec::new();
         let mut again = None;
@@ -1456,7 +1439,7 @@ impl Worker {
             if let Some(&t) = to.keys().next() {
                 c.held.push_back((t, Arrived::Frame { link, frame, parts }));
             }
-            return Ok(());
+            return;
         }
         let shared: Arc<[u8]> = Arc::from(frame.as_slice());
         // Each thread takes a copy of the parts, the last the parts
@@ -1484,7 +1467,6 @@ impl Worker {
             c.held.push_back((held, Arrived::Hand(b)));
             c.waiting = Some(Waiting { frame, parts, at, sub });
         }
-        Ok(())
     }
 
     /// Posts a link's `Sent`, if its socket took any of the kernel's
@@ -1573,6 +1555,24 @@ impl Worker {
         }
         next.map(|t| Duration::from_millis(t.saturating_sub(now)))
     }
+}
+
+/// `links.3`'s second site under `group` (pick 8), once a frame, as it is
+/// read: whether each call's ask number rises, on a client link across
+/// every thread, and on a member link for each of the peer's threads.
+fn calls_rise(c: &mut Conn, parts: &Parts) -> bool {
+    let member = c.up == Some(Role::Member);
+    for p in &parts.messages {
+        if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
+            let peer = if member { tagged(p.number) } else { 0 };
+            match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
+                Some((_, n)) if p.number <= *n => return false,
+                Some((_, n)) => *n = p.number,
+                None => c.last_call.push((peer, p.number)),
+            }
+        }
+    }
+    true
 }
 
 /// Whether a link's own `HELLO`, always queued first, is not yet written
