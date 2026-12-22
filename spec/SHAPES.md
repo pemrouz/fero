@@ -426,7 +426,7 @@ Shape state: **draft**, slice 2's (HEAL 2.12, 3.1; `disk-incarnation.1`, `par-re
 | 4 | marks | for each, its index `u64` and its term `u64`, the index rising | Each bad batch, named as the row's head names it | N |
 | 5 | checksum | `crc` over fields 2 to 4 | | N |
 
-**The unsure mark** (`unsure-<epoch>`). The file header (6.2, file kind 8), the group (18, as section 2), and a `crc` over the group. Its being there is the mark; a file whose checksum fails is still the mark, since a copy that cannot tell must stay unsure.
+**The unsure mark** (`unsure-<epoch>`). The file header (6.2, file kind 8), the group (18, as section 2), and a `crc` over the group. Its being there is the mark; a file whose checksum fails is still the mark, since a copy that cannot tell must stay unsure. *Which copies, since G0's review* (HEAL 2.12 item 1): when the bad row at the journal's very end has a header whose own checksum passes, its group (6.3 field 5) names the one copy marked. When that checksum fails, the row names no group that can be trusted, and any copy may own it, so boot marks every group copy the dir holds, each in its own folder, made first if it is not there yet.
 
 ### 6.12 The store's id object
 
