@@ -1,7 +1,6 @@
 //! The rows of repair, each named for what it holds. The ids that turn a
-//! row red when switched off are named in `tests/repair_plants.rs`, and
-//! the rows that catch each of the page's six changes left out in
-//! `tests/repair.rs`.
+//! row red when switched off, and the rows that caught each of the page's
+//! six changes left out, are named in `tests/repair_plants.rs`.
 
 use kernel::repair::{Counts, Facts, Taken, NEVER};
 

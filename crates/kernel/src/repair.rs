@@ -32,12 +32,10 @@
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
-//!
-//! This is its door: the types and the inputs, each giving nothing yet.
-//! The rows (`tests/repairs/`) come first; the code comes next.
 
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::batch;
 use wire::marks::Mark;
 use wire::num::len64;
@@ -241,16 +239,18 @@ impl Repair {
         self.copies.extend(learners.iter().filter(|&&p| p != me).map(|&peer| Copy { peer, voter: false }));
     }
 
-    /// Whether the copy may grant a vote or a pre-vote.
+    /// Whether the copy may grant a vote or a pre-vote: not while it holds
+    /// a mark or the unsure mark.
     #[must_use]
     pub fn votes(&self) -> bool {
-        true
+        rule!("par-repair.1", !self.held, off = true)
     }
 
-    /// Whether the copy may stand, by its own tick or a `TIMEOUT-NOW`.
+    /// Whether the copy may stand, by its own tick or a `TIMEOUT-NOW`: not
+    /// while it holds a mark or the unsure mark.
     #[must_use]
     pub fn stands(&self) -> bool {
-        true
+        rule!("par-repair.2", !self.held, off = true)
     }
 
     /// When the copy next needs a look ([`Repair::look`]); [`NEVER`] while
@@ -264,7 +264,7 @@ impl Repair {
     /// applies only below it.
     #[must_use]
     pub fn first(&self) -> u64 {
-        NEVER
+        self.bad.first().map_or(NEVER, |b| b.mark.index)
     }
 
     /// Whether the copy is unsure.
@@ -296,61 +296,291 @@ impl Repair {
     /// Boot's findings, at the copy's open: the bad batches it read below
     /// the tail (`found`), the marks the `bad` file names whose entry its
     /// log still holds with no repair row in its place (`filed`, the index
-    /// rising), and whether the copy is unsure, which boot has flushed.
+    /// rising), and whether the copy is unsure, which boot has flushed. Each
+    /// mark is asked at once; the `bad` file is written again only when the
+    /// marks held are not the file's.
     pub fn boot(&mut self, now: u64, found: &[Mark], filed: &[Mark], unsure: bool, fx: &mut Fx) {
-        let _ = (now, found, filed, unsure, fx, self.writing, self.dirty, self.down, self.tried, self.held);
+        rule!("disk-incarnation.1", {
+            for &m in found.iter().chain(filed) {
+                self.hold(m, now);
+            }
+            self.unsure |= unsure;
+        });
+        self.sync();
+        if !self.marks().eq(filed.iter().copied()) {
+            self.changed(fx);
+        }
+        self.ask(now, fx);
+        self.redue();
     }
 
-    /// A read-back found a bad batch while the copy runs.
+    /// A read-back found a bad batch while the copy runs: it is marked and
+    /// asked at once, and a copy that leads hands over.
     pub fn found(&mut self, now: u64, mark: Mark, f: &Facts<'_>, fx: &mut Fx) {
-        let _ = (now, mark, f, fx);
+        if !rule!("disk-incarnation.1", self.hold(mark, now), off = false) {
+            return;
+        }
+        self.sync();
+        self.changed(fx);
+        self.ask(now, fx);
+        self.hand(now, f, fx);
+        self.redue();
     }
 
     /// A `REPAIR` asked of this copy, with its commit and the term of its
-    /// own entry at the asked index (`None` when it holds none there).
+    /// own entry at the asked index (`None` when it holds none there). It
+    /// answers when that entry has the asked term (and, with `by_term`
+    /// off, the commit covers it) and this copy holds no mark there. A
+    /// message of another verb changes nothing.
     pub fn asked(&mut self, m: &Message<'_>, own: Option<u64>, commit: u64, fx: &mut Fx) {
-        let _ = (m, own, commit, fx, self.opts.by_term);
-    }
-
-    /// A `REPAIRED` taken.
-    pub fn repaired(&mut self, m: &Message<'_>, fx: &mut Fx) -> Taken {
-        let _ = (fx, batch::check);
-        match m.verb {
-            Verb::Repaired { .. } => Taken::Late,
-            _ => Taken::Other,
+        let Verb::Repair { index, term } = m.verb else { return };
+        let by_term = self.opts.by_term;
+        let peer = rule!("par-repair.3", own == Some(term) && (by_term || commit >= index), off = true);
+        let good = rule!("par-repair.4", self.find(index).is_none(), off = true);
+        if peer && good {
+            fx.answers.push((m.head.from, Mark { index, term }));
+            self.counts.answered += 1;
+        } else {
+            self.counts.refused += 1;
         }
     }
 
-    /// The repair row of `mark` is flushed.
+    /// A `REPAIRED` taken: kept only for a mark of its index not yet kept,
+    /// of its term, with a batch whose checksum passes. The mark then
+    /// waits for its repair row's flush.
+    pub fn repaired(&mut self, m: &Message<'_>, fx: &mut Fx) -> Taken {
+        let Verb::Repaired { index, term, batch } = m.verb else { return Taken::Other };
+        let Some(b) = self.find(index) else {
+            self.counts.late += 1;
+            return Taken::Late;
+        };
+        if let Err(why) = rule!("par-repair.5", judge(&b, term, batch), off = Ok(())) {
+            match why {
+                Taken::Doubled => self.counts.doubled += 1,
+                Taken::Term => self.counts.term += 1,
+                _ => self.counts.checksum += 1,
+            }
+            return why;
+        }
+        if let Ok(i) = self.bad.binary_search_by_key(&index, |b| b.mark.index) {
+            if let Some(kept) = self.bad.get_mut(i) {
+                kept.kept = true;
+                kept.next = NEVER;
+            }
+        }
+        self.counts.kept += 1;
+        self.settle(b.mark, false, fx);
+        self.redue();
+        Taken::Keep(b.mark)
+    }
+
+    /// The repair row of `mark` is flushed: its mark clears. A mark no
+    /// longer held, or not kept, changes nothing.
     pub fn flushed(&mut self, mark: Mark, fx: &mut Fx) {
-        let _ = (mark, fx);
+        if self.find(mark.index).is_some_and(|b| b.kept && b.mark == mark) {
+            self.settle(mark, true, fx);
+            self.redue();
+        }
     }
 
     /// A leader's append is flushed, with what the copy's Raft holds after
-    /// it.
+    /// it: an unsure copy clears once its commit lands on an entry of its
+    /// leader's term.
     pub fn appended(&mut self, f: &Facts<'_>, fx: &mut Fx) {
-        let _ = (f, fx);
+        if !self.unsure {
+            return;
+        }
+        let whole = f.lead != 0 && f.lead != self.me && f.commit > 0 && f.commit_term == f.term;
+        if rule!("disk-incarnation.1", whole, off = true) {
+            self.unsure = false;
+            self.sync();
+            self.changed(fx);
+        }
     }
 
     /// A leader's append replaced the log from index `from` on, its rows
-    /// flushed.
+    /// flushed: the marks at or past it go, with their asks.
     pub fn cut(&mut self, from: u64, fx: &mut Fx) {
-        let _ = (from, fx);
+        if self.bad.is_empty() {
+            return;
+        }
+        rule!("disk-incarnation.1", {
+            let keep = self.bad.partition_point(|b| b.mark.index < from);
+            if keep < self.bad.len() {
+                self.bad.truncate(keep);
+                self.sync();
+                self.changed(fx);
+                self.redue();
+            }
+        });
     }
 
-    /// A leader's snapshot at `index` is installed, the log after it `kept`
-    /// or not.
+    /// A leader's snapshot at `index` is installed: the marks at or below
+    /// it go, and every mark when the log after it is not `kept`.
     pub fn installed(&mut self, index: u64, kept: bool, fx: &mut Fx) {
-        let _ = (index, kept, fx);
+        if self.bad.is_empty() {
+            return;
+        }
+        rule!("disk-incarnation.1", {
+            let before = self.bad.len();
+            if kept {
+                self.bad.retain(|b| b.mark.index > index);
+            } else {
+                self.bad.clear();
+            }
+            if self.bad.len() != before {
+                self.sync();
+                self.changed(fx);
+                self.redue();
+            }
+        });
     }
 
-    /// The time, at or past [`Repair::due`].
+    /// The time, at or past [`Repair::due`]: each mark not kept whose ask
+    /// is due is asked again, and a copy that still leads holding a mark
+    /// hands over again.
     pub fn look(&mut self, now: u64, f: &Facts<'_>, fx: &mut Fx) {
-        let _ = (now, f, fx, self.opts.again_ms, len64(&self.copies));
+        if now < self.due {
+            return;
+        }
+        self.ask(now, fx);
+        self.hand(now, f, fx);
+        self.redue();
     }
 
-    /// The marks' files the last [`Fx::write`] asked for are flushed.
+    /// The marks' files the last [`Fx::write`] asked for are flushed: a
+    /// change since is written now.
     pub fn written(&mut self, fx: &mut Fx) {
-        let _ = fx;
+        self.writing = false;
+        if self.dirty {
+            self.dirty = false;
+            self.writing = true;
+            fx.write = true;
+        }
     }
+
+    /// The mark of `index`, if one is held.
+    fn find(&self, index: u64) -> Option<Bad> {
+        let i = self.bad.binary_search_by_key(&index, |b| b.mark.index).ok()?;
+        self.bad.get(i).copied()
+    }
+
+    /// Holds `mark`, asked at `now`: a mark of its index and term is held
+    /// once, and one of another term takes its place. Gives whether it
+    /// changed.
+    fn hold(&mut self, mark: Mark, now: u64) -> bool {
+        let fresh = Bad { mark, next: now, kept: false };
+        match self.bad.binary_search_by_key(&mark.index, |b| b.mark.index) {
+            Ok(i) => match self.bad.get_mut(i) {
+                Some(b) if b.mark != mark => {
+                    *b = fresh;
+                    true
+                }
+                _ => false,
+            },
+            Err(i) => {
+                self.bad.insert(i, fresh);
+                true
+            }
+        }
+    }
+
+    /// Clears the kept `mark` once its repair row is `flushed`.
+    fn settle(&mut self, mark: Mark, flushed: bool, fx: &mut Fx) {
+        if rule!("par-repair.6", flushed, off = true) {
+            if let Ok(i) = self.bad.binary_search_by_key(&mark.index, |b| b.mark.index) {
+                self.bad.remove(i);
+            }
+            self.sync();
+            self.changed(fx);
+        }
+    }
+
+    /// Each mark not kept whose ask is due goes to every other copy.
+    fn ask(&mut self, now: u64, fx: &mut Fx) {
+        let again = self.opts.again_ms;
+        rule!("par-repair.5", {
+            for b in &mut self.bad {
+                if !b.kept && b.next <= now {
+                    for c in &self.copies {
+                        fx.asks.push((c.peer, b.mark));
+                    }
+                    self.counts.asks += len64(&self.copies);
+                    b.next = now.saturating_add(again);
+                }
+            }
+        });
+    }
+
+    /// A copy that leads holding a mark hands over, at once and again each
+    /// `election.ms` while it leads: to the other voter with the highest
+    /// match, passing over the one tried last when another is there.
+    fn hand(&mut self, now: u64, f: &Facts<'_>, fx: &mut Fx) {
+        if f.lead != self.me || self.bad.is_empty() {
+            self.down = NEVER;
+            self.tried = 0;
+            return;
+        }
+        if self.down == NEVER {
+            self.down = now;
+        }
+        if now < self.down {
+            return;
+        }
+        rule!("par-repair.2", {
+            let voters = self.copies.iter().filter(|c| c.voter).map(|c| c.peer);
+            let many = voters.clone().nth(1).is_some();
+            let mut matches = f.matches.iter().copied();
+            let mut best: Option<(u64, u64)> = None;
+            for peer in voters {
+                let m = matches.next().unwrap_or(0);
+                if many && peer == self.tried {
+                    continue;
+                }
+                if best.is_none_or(|(_, top)| m > top) {
+                    best = Some((peer, m));
+                }
+            }
+            if let Some((peer, _)) = best {
+                fx.transfer = Some(peer);
+                self.tried = peer;
+                self.counts.transfers += 1;
+            }
+            self.down = now.saturating_add(self.opts.again_ms);
+        });
+    }
+
+    /// Notes a change to the marks' files: written now, or once the write
+    /// in flight is flushed.
+    fn changed(&mut self, fx: &mut Fx) {
+        if self.writing {
+            self.dirty = true;
+        } else {
+            self.writing = true;
+            fx.write = true;
+        }
+    }
+
+    fn sync(&mut self) {
+        self.held = self.unsure || !self.bad.is_empty();
+    }
+
+    /// The earliest ask due, or a leader's next hand-over.
+    fn redue(&mut self) {
+        let asks = self.bad.iter().filter(|b| !b.kept).map(|b| b.next).min().unwrap_or(NEVER);
+        self.due = asks.min(self.down);
+    }
+}
+
+/// Whether a `REPAIRED` of `term` with `batch` may be kept for `b`: not
+/// once a good batch is kept, nor of another term, nor with a checksum that
+/// fails.
+fn judge(b: &Bad, term: u64, batch: &[u8]) -> Result<(), Taken> {
+    if b.kept {
+        return Err(Taken::Doubled);
+    }
+    if b.mark.term != term {
+        return Err(Taken::Term);
+    }
+    batch::check(batch).map_err(|_| Taken::Checksum)
 }
