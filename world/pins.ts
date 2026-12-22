@@ -1,7 +1,7 @@
 // The recorder's counted pins on `still` (spec/RECORDER.md 5.4, as built at R6): RC1, bytes a
 // record; RC2, events a record; and NOTES 52's count, what recording reads costs.
 //
-//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group] [--write]
+//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
@@ -291,7 +291,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   try {
     a = readArgv(argv)
   } catch (e) {
-    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group] [--write]\n`)
+    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]\n`)
     return 2
   }
   const module = loadModule(modulePath())

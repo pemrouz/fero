@@ -2,9 +2,9 @@
 // marked write, a bare mark, and the mark's agreement with the ask's stream.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Reader, Writer } from '../src/codec/num.ts'
+import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { type Change } from '../src/codec/change.ts'
-import { type Guard, type AskItem, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage } from '../src/codec/ask.ts'
+import { type Guard, type AskItem, type Op, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage } from '../src/codec/ask.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 test('asks: every guard round trips, marked or not', () => {
@@ -111,4 +111,106 @@ test('a stage is read as wire reads it, and a refused stage leaves the reader wh
   readRefuses(bytes('03'), readStage, 'BadCode')
   readRefuses(bytes('ff'), readStage, 'BadCode')
   readRefuses(bytes(''), readStage, 'PastEnd')
+})
+
+test('asks: an op (field 16, since A2) round trips: bit 7 and more flags bit 5, then the op after the guard', () => {
+  const change: Change = { type: 'update', rows: ['u1'], path: ['stock'], at: null, value: -1 }
+  const ops: Op[] = [
+    { kind: 'add' }, { kind: 'max' }, { kind: 'min' },
+    { kind: 'bounded', min: { value: 0 }, max: null }, { kind: 'bounded', min: null, max: { value: 1.5 } },
+    { kind: 'bounded', min: { value: -2 }, max: { value: 'z' } }, { kind: 'merge' },
+  ]
+  const plain = write((w) => putAskWrite(w, { change, guard: { kind: 'present' } }))
+  for (const op of ops) {
+    for (const marked of [false, true]) {
+      const b = write((w) => putAskWrite(w, { change, guard: { kind: 'present' }, marked, op }))
+      assert.equal(b[0], (plain[0] as number) | 0x80 | (marked ? 0x40 : 0), 'bit 7 set')
+      assert.equal(b[1], 0x20, 'more flags: bit 5 alone')
+      assert.equal(hex(b.subarray(2, plain.length + 1)), hex(plain.subarray(1)), 'the change and the guard as a plain write has them')
+      const r = new Reader(b)
+      assert.deepEqual(readAskWrite(r), { change, guard: { kind: 'present' }, marked, op })
+      assert.ok(r.done())
+    }
+  }
+  // The guard none, then kind 4, bounds byte bit 0, and the min, int 0: as wire's golden file has it.
+  assert.equal(hex(write((w) => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))).slice(-10), '0004010500')
+})
+
+test('asks: an op\'s refusals: on a change that is not an update with no at (BadOp), a kind or bounds byte out of form (BadOp), more flags but bit 5 or 6 (BadKind)', () => {
+  const change: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }
+  const w = new Writer()
+  refuses(() => putAskWrite(w, { change: { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'a remove')
+  refuses(() => putAskWrite(w, { change: { ...change, type: 'insert', at: 0 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an insert')
+  refuses(() => putAskWrite(w, { change: { ...change, at: 1 }, guard: { kind: 'none' }, op: { kind: 'add' } }), 'BadOp', 'an update with at')
+  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: null, max: null } }), 'BadOp', 'no bound')
+  refuses(() => putAskWrite(w, { change, guard: { kind: 'none' }, op: { kind: 'push' } as unknown as Op }), 'BadOp', 'a kind no step draws')
+  assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
+  const good = write((w2) => putAskWrite(w2, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))
+  const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
+  const kindAt = good.length - 4
+  // Kind 5, merge, reads since the merges' step (spec/SURFACE.md 5.9).
+  for (const k of [0, 6, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
+  for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
+  for (const more of [0x00, 0x01, 0x60, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
+  // Bit 6 alone is a room write's (spec/SURFACE.md 5.9), and this one's value is no object.
+  readRefuses(at(1, 0x40), readAskWrite, 'BadRoom')
+  readRefuses(good.subarray(0, good.length - 1), readAskWrite, 'PastEnd')
+  // Bit 7 on a remove: its more flags read, then the op refused on its change.
+  const rm = write((w2) => putAskWrite(w2, { change: { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined }, guard: { kind: 'none' } }))
+  readRefuses(Uint8Array.of((rm[0] as number) | 0x80, 0x20, ...rm.subarray(1), 1), readAskWrite, 'BadOp')
+})
+
+test('asks: a room write (spec/SURFACE.md 5.9) round trips: bit 7 and more flags bit 6, its row key the room\'s one step, no guard', () => {
+  const set: Change = { type: 'update', rows: ['g1'], path: [], at: null, value: { u1: 1, u2: 'x' } }
+  const rm: Change = { type: 'remove', rows: ['g1'], path: [], at: null, value: undefined }
+  for (const change of [set, rm, { ...set, value: {} }]) {
+    const b = write((w) => putAskWrite(w, { change, guard: { kind: 'none' }, room: true }))
+    assert.equal((b[0] as number) & 0x80, 0x80)
+    assert.equal(b[1], 0x40)
+    const back = readAskWrite(new Reader(b))
+    assert.deepEqual(back, { change, guard: { kind: 'none' }, marked: false, room: true })
+    assert.deepEqual(write((w) => putAskWrite(w, back)), b)
+  }
+  // As wire's golden file has it.
+  assert.equal(hex(write((w) => putAskWrite(w, { change: set, guard: { kind: 'none' }, room: true }))), '80400101026731000802027531050202753207017800')
+  // A plain write is no room's: a read gives no `room` key.
+  assert.equal('room' in readAskWrite(new Reader(write((w) => putAskWrite(w, { change: set, guard: { kind: 'none' } })))), false)
+})
+
+test('asks: a room write out of its form is refused, written or read: BadRoom, a mark BadMark, an op beside it BadKind, in a batch BadRoom', () => {
+  const set: Change = { type: 'update', rows: ['g1'], path: [], at: null, value: { u1: 1 } }
+  const none: Guard = { kind: 'none' }
+  const w = new Writer()
+  const bad: [Change, Guard, Why][] = [
+    [{ ...set, rows: ['g1', 'u1'] }, none, 'BadRoom'],
+    [{ ...set, rows: [] }, none, 'EmptyKey'],
+    [{ ...set, path: ['a'] }, none, 'BadRoom'],
+    [{ ...set, at: 0 }, none, 'BadRoom'],
+    [{ ...set, type: 'insert' }, none, 'BadRoom'],
+    [{ ...set, value: [1] }, none, 'BadRoom'],
+    [{ ...set, value: 1 }, none, 'BadRoom'],
+    [{ ...set, value: null }, none, 'BadRoom'],
+    [set, { kind: 'absent' }, 'BadRoom'],
+    [{ type: 'remove', rows: ['g1'], path: [], at: null, value: undefined }, { kind: 'present' }, 'BadRoom'],
+  ]
+  for (const [change, guard, why] of bad) {
+    refuses(() => putAskWrite(w, { change, guard, room: true }), why, JSON.stringify(change))
+  }
+  refuses(() => putAskWrite(w, { change: set, guard: none, room: true, marked: true }), 'BadMark')
+  refuses(() => putAskWrite(w, { change: set, guard: none, room: true, op: { kind: 'merge' } }), 'BadKind')
+  assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
+  // Read: each of the same faults, made by hand on the good bytes.
+  const good = write((w2) => putAskWrite(w2, { change: set, guard: none, room: true }))
+  const plain = (c: Change, g: Guard = none): Uint8Array => {
+    const b = write((w2) => putAskWrite(w2, { change: c, guard: g }))
+    return Uint8Array.of((b[0] as number) | 0x80, 0x40, ...b.subarray(1))
+  }
+  readRefuses(plain({ ...set, rows: ['g1', 'u1'] }), readAskWrite, 'BadRoom')
+  readRefuses(plain({ ...set, path: ['a'] }), readAskWrite, 'BadRoom')
+  readRefuses(plain({ ...set, at: 0 }), readAskWrite, 'BadRoom')
+  readRefuses(plain({ ...set, type: 'insert', at: null }), readAskWrite, 'BadRoom')
+  readRefuses(plain({ ...set, value: [1] }), readAskWrite, 'BadRoom')
+  readRefuses(plain(set, { kind: 'absent' }), readAskWrite, 'BadRoom')
+  readRefuses(Uint8Array.of((good[0] as number) | 0x40, ...good.subarray(1)), readAskWrite, 'BadMark')
+  readRefuses(Uint8Array.of(good[0] as number, 0x60, ...good.subarray(2), 5), readAskWrite, 'BadKind')
 })

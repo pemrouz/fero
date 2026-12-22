@@ -109,7 +109,8 @@ impl Relay {
     /// An open of a resource whose groups run on `threads`: the threads
     /// `made` for it, in their numbers' order, join, form 4's lists are
     /// read, and `threads` are noted as told of each lapse that waits, so
-    /// one never applied lets them go too.
+    /// one never applied lets them go too; the thread that waits among them,
+    /// when groups share threads and one opens there.
     pub fn open(&self, made: Vec<Lane<Lined>>, threads: [u64; 2]) -> Opening<'_> {
         let mut held = self.held();
         held.lanes.extend(made);
@@ -123,14 +124,12 @@ impl Relay {
 
     /// A step of thread `sender` handed `body` to every other thread but
     /// `other`, its resource's other group's: form 2, a lapse coming, or
-    /// form 7, one applied.
+    /// form 7, one applied. `other` is none where groups share threads:
+    /// that thread may hold another resource's group (spec/SHARED.md pick
+    /// 8).
     ///
     /// # Panics
     /// Another form: no step hands one so.
-    ///
-    /// `other` is left out whole, as the kernel's `HandTo::Others` says:
-    /// right while that thread holds no third group (spec/SHELL.md 2.15,
-    /// HT5's review fixes, pick 2).
     pub fn others(&self, sender: u64, other: Option<u64>, body: &[u8]) {
         let mut keys = Keys::new();
         let h = read_hand(body, &mut keys).expect("io: a hand-off that does not read");
@@ -150,6 +149,15 @@ impl Relay {
                 let its = |l: &Lapsing| {
                     l.sender == sender && l.resource == resource && sessions(list).eq(l.sessions.iter().copied())
                 };
+                // Form 4 may have named them to the sender itself as
+                // waiting: a shared thread whose `#sessions` closes while
+                // its last form 3 waits on its queue, and that opens
+                // another resource behind the close. It lets go.
+                if held.waiting.iter().any(|l| its(l) && l.told.contains(&sender)) {
+                    let mut body = Vec::new();
+                    put_hand(&mut body, &Hand::Applied { resource, sessions: list, applied: false });
+                    held.hand(&BTreeSet::from([sender]), &body);
+                }
                 held.waiting.retain(|l| !its(l));
                 held.lapsed.extend(sessions(list));
             }
@@ -315,6 +323,31 @@ mod tests {
             relay.holds(t, 1, &two, &held);
         }
         assert_eq!(got(&rx[1]), [(3, vec![8], false)]);
+    }
+
+    /// Threads that groups share: every thread but the one that waits is
+    /// told, `#sessions`' other one too. When the one that waits is told of
+    /// its own lapse by form 4 (its `#sessions` closed, another resource
+    /// opened there behind it), its form 7 lets it go, applied or not.
+    #[test]
+    fn a_shared_thread_told_of_its_own_lapse_lets_go() {
+        for applied in [true, false] {
+            let (front, _front) = lane();
+            let relay = Relay::new(front);
+            let (lanes, rx): (Vec<_>, Vec<_>) = [lane(), lane()].into_iter().unzip();
+            drop(relay.open(lanes, [1, 2]));
+            let s = list(&[7]);
+            relay.others(1, None, &body(&Hand::Coming { resource: 1, sessions: &s }));
+            assert_eq!(got(&rx[1]), [(2, vec![7], false)], "`#sessions`' other thread");
+            assert_eq!(relay.open(Vec::new(), [1, 2]).lists(), (vec![], vec![7]));
+            if applied {
+                relay.others(1, None, &body(&Hand::Applied { resource: 1, sessions: &s, applied: true }));
+            } else {
+                relay.closed(1, 1);
+            }
+            assert_eq!(got(&rx[0]), [(7, vec![7], false)], "applied: {applied}");
+            assert_eq!(got(&rx[1]), [(7, vec![7], applied)]);
+        }
     }
 
     /// `#sessions` closed between the phases: every thread told, by form 2

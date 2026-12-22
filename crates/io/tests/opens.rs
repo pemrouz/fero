@@ -9,7 +9,8 @@
 //! time at 50, 100, 200, 250, 500 and 1,000 opens, the time until every
 //! write was answered, and the line items the hub handed the kernel
 //! threads for each open, the first open's and the last's (under `group`).
-//! `IO_SPIN_NS` sets the loop's spin. It gives up after `IO_OPENS_MS`
+//! `IO_THREADS` may be `one` or `shared` too (spec/SHARED.md, T the
+//! processors). `IO_SPIN_NS` sets the loop's spin. It gives up after `IO_OPENS_MS`
 //! (120,000) and says how far it came.
 //!
 //! `idle_cpu`: one server alone, `IO_IDLE` resources (4, 50 and 100) open
@@ -63,6 +64,7 @@ fn env(name: &str) -> Option<String> {
 fn threads() -> Threads {
     match env("IO_THREADS").as_deref() {
         Some("one") => Threads::One,
+        Some("shared") => Threads::shared(),
         _ => Threads::Group,
     }
 }

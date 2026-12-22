@@ -14,7 +14,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, sealLost, text } from '../view.ts'
-import { ROOT, THREADS, type Threads } from '../wasm.ts'
+import { ROOT, type Threads } from '../wasm.ts'
 import { type Entry, logOf, replayRun } from '../debug.ts'
 
 const RELEASE = path.join(ROOT, 'target', 'release')
@@ -117,7 +117,7 @@ const realRun = async (at: string, threads: Threads, kill = false): Promise<{ tr
 test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
   const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
   assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
-  await Promise.all(THREADS.flatMap((threads) => [
+  await Promise.all((['one', 'group'] as const).flatMap((threads) => [
     t.test(`with --threads ${threads}`, (u) => oneRun(u, threads)),
     t.test(`with --threads ${threads}, its leader killed`, (u) => killedRun(u, threads)),
   ]))

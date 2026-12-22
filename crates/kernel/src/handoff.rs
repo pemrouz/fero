@@ -29,9 +29,9 @@
 //!
 //! A form that names an open this thread does not hold, by its number, is
 //! dropped with nothing else done, so nothing of an earlier open reaches a
-//! reopen (`open.2`). Forms 2, 3 and 7 name the `#sessions` open, which
-//! only one thread holds: the others keep its number with each session
-//! they hold (HT1's review fixes, pick 4).
+//! reopen (`open.2`). Forms 2, 3 and 7 name the `#sessions` open, which a
+//! thread told of a lapse need not hold: it keeps the open's number with
+//! each session it holds (HT1's review fixes, pick 4).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -150,6 +150,7 @@ impl Node {
                 if r.holds(0) && !r.holds(1) {
                     let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
                     r.other.half = Some((leader, rows));
+                    self.touch(resource);
                 }
             }
             Hand::FreshHalf { resource, point, ended } => {
@@ -203,11 +204,14 @@ impl Node {
     /// group 1 is held and applied and the main thread may read it, with
     /// the rows applied then, and each fresh point's half reached so
     /// ([`Node::fresh_gathered`]); then every hand-off of the step goes out.
+    /// Only a resource the step touched can owe one, and a gather touches
+    /// each whose form 5 waited for it.
     pub(crate) fn handed_off(&mut self, out: &mut NodeOut) {
         if self.thread.is_none() {
             return;
         }
-        for (&number, r) in &mut self.resources {
+        for &number in &self.touched {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
             let id = r.id;
             let other = r.other.halved || r.ungathered();
             let mut half = None;
@@ -244,8 +248,8 @@ impl Node {
 
     /// Before an entry of `#sessions` is applied under `Threads::Group`:
     /// one that removes leases, and every entry after it, is kept
-    /// unapplied, and form 2 goes to every other thread but the resource's
-    /// other group's. Whether it was kept. `client-sessions.5`'s marker
+    /// unapplied, and form 2 goes to every other thread, at a thread a group
+    /// but the resource's other group's. Whether it was kept. `client-sessions.5`'s marker
     /// covers the wait; off, nothing is kept.
     pub(crate) fn keep_for_lapse(&mut self, number: u64, group: u16, entry: Entry<'_>, mark: Option<Checked>) -> bool {
         if self.thread.is_none() || self.lapse.applying || !self.sessions.is(number) {

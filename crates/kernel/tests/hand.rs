@@ -30,17 +30,25 @@
 //!   resource, a number not above the run's last, and two running calls
 //!   with one link and one ask number;
 //! - with the `tally` feature, the judgements, and the room of the values
-//!   kept for ends that wait, which is used again.
+//!   kept for ends that wait, which is used again;
+//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard, and
+//!   (since its review) in a hand-in taken whole, where it reads the
+//!   changes before it and one that fails puts the whole back;
+//! - B7 (spec/SURFACE.md 5.8): a hand-in taken whole (`writer-judging.6`),
+//!   all or none, never split, and that id switched off in a copy of this
+//!   binary turning it red; each of its changes answered `unknown` at a
+//!   drop, a loss and when it is late, but only the refused change of one
+//!   put back (since the batches' review).
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::judge::FORBIDDEN;
+use kernel::judge::{CROSS_PARTITION, FORBIDDEN, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
-use wire::ask::{put_ask_write, Guard};
+use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
-use wire::hand::{put_hand_in, put_number, Head, Outcome};
+use wire::hand::{put_hand_in, put_number, put_whole_hand_in, Head, Outcome};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome as RecordOutcome};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
@@ -58,6 +66,10 @@ const CONFLICT: u8 = 50;
 const UNKNOWN: u8 = 91;
 const MOVED: u8 = 141;
 const GAP: u8 = 144;
+
+/// Set in a copy of this binary: the id it names is switched off (B7).
+#[cfg(feature = "switch")]
+const OFF: &str = "KERNEL_HAND_OFF";
 
 /// The partition every test's rows are in, and one in the other slot.
 const P: &str = "p";
@@ -106,10 +118,39 @@ struct W {
     /// The int set; none for a remove.
     value: Option<i32>,
     guard: Option<u64>,
+    /// An `equals` guard of this int, in place of the version guard
+    /// (spec/SURFACE.md 5.11).
+    equals: Option<i32>,
+    /// An add of the int (since slice 4's A2).
+    add: bool,
+    /// When above 0, the value set is bytes of this length.
+    size: usize,
+    /// A merge of an object of these keys and ints (since the merges'
+    /// step, spec/SURFACE.md 5.9), in place of the value.
+    merge: Option<&'static [(&'static str, i32)]>,
 }
 
 fn set(number: u64, row: &'static str, value: i32) -> W {
-    W { number, part: P, row, field: None, value: Some(value), guard: None }
+    W {
+        number,
+        part: P,
+        row,
+        field: None,
+        value: Some(value),
+        guard: None,
+        equals: None,
+        add: false,
+        size: 0,
+        merge: None,
+    }
+}
+
+fn merge(number: u64, row: &'static str, fields: &'static [(&'static str, i32)]) -> W {
+    W { merge: Some(fields), ..set(number, row, 0) }
+}
+
+fn object(fields: &[(&str, i32)]) -> Value {
+    Value::Object(fields.iter().map(|(k, n)| (k.to_string(), Value::Int(*n))).collect())
 }
 
 fn remove(number: u64, row: &'static str) -> W {
@@ -123,8 +164,17 @@ impl W {
     fn guard(self, seq: u64) -> W {
         W { guard: Some(seq), ..self }
     }
+    fn equals(self, n: i32) -> W {
+        W { equals: Some(n), ..self }
+    }
     fn part(self, part: &'static str) -> W {
         W { part, ..self }
+    }
+    fn add(self) -> W {
+        W { add: true, ..self }
+    }
+    fn size(self, size: usize) -> W {
+        W { size, ..self }
     }
 }
 
@@ -138,11 +188,22 @@ enum End {
 
 /// One change's write, as an ask holds one (SHAPES 7.5 fields 14 and 15).
 fn put_write(out: &mut Vec<u8>, w: &W) {
-    let value = w.value.map(|n| bytes(&Value::Int(n)));
+    let value = w.value.map(|n| if w.size > 0 { bytes(&Value::Bytes(vec![7; w.size])) } else { bytes(&Value::Int(n)) });
     let ty = if w.value.is_some() { Type::Update } else { Type::Remove };
     let path: Vec<Step<'_>> = w.field.iter().map(|f| Step::Text(f)).collect();
-    let guard = w.guard.map_or(Guard::None, |seq| Guard::Version(v(seq)));
-    put_ask_write(out, ty, &[Step::Text(w.part), Step::Text(w.row)], &path, None, value.as_deref(), guard);
+    let equal = w.equals.map(|n| bytes(&Value::Int(n)));
+    let guard = match (&equal, w.guard) {
+        (Some(operand), _) => Guard::Equals(operand),
+        (None, seq) => seq.map_or(Guard::None, |seq| Guard::Version(v(seq))),
+    };
+    let rows = [Step::Text(w.part), Step::Text(w.row)];
+    if let Some(fields) = w.merge {
+        return put_ask_op_write(out, false, &rows, &path, &bytes(&object(fields)), guard, wire::op::Op::Merge);
+    }
+    match (w.add, &value) {
+        (true, Some(n)) => put_ask_op_write(out, false, &rows, &path, n, guard, wire::op::Op::Add),
+        _ => put_ask_write(out, ty, &rows, &path, None, value.as_deref(), guard),
+    }
 }
 
 /// The record a handed-in write leaves, as `wire` writes it: the slot's
@@ -167,6 +228,12 @@ fn key(part: &str, row: &str) -> Vec<u8> {
 
 /// A hand-in's bytes (SHAPES 10.2) for `opts`' group.
 fn hand_bytes(opts: &GroupOpts, call: (u32, u64), end: &End, ws: &[W]) -> Vec<u8> {
+    hand_bytes_as(opts, call, end, ws, false)
+}
+
+/// A hand-in's bytes, taken whole when `whole` (field 3's bit 7, with 0
+/// checks).
+fn hand_bytes_as(opts: &GroupOpts, call: (u32, u64), end: &End, ws: &[W], whole: bool) -> Vec<u8> {
     let head = Head { resource: opts.resource, group: opts.group, link: call.0, ask: call.1 };
     let value = match end {
         End::Goes => Vec::new(),
@@ -178,7 +245,12 @@ fn hand_bytes(opts: &GroupOpts, call: (u32, u64), end: &End, ws: &[W]) -> Vec<u8
         End::Refused(code, _) => Outcome::Refused { code: *code, reason: &value },
     };
     let mut out = Vec::new();
-    put_hand_in(&mut out, &head, outcome, u64::try_from(ws.len()).unwrap());
+    let count = u64::try_from(ws.len()).unwrap();
+    if whole {
+        put_whole_hand_in(&mut out, &head, outcome, count);
+    } else {
+        put_hand_in(&mut out, &head, outcome, count);
+    }
     for w in ws {
         put_number(&mut out, w.number);
         put_write(&mut out, w);
@@ -226,7 +298,13 @@ struct T {
 
 impl T {
     fn follower() -> T {
-        T { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), next: 1 }
+        let t = T { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), next: 1 };
+        // In the copy of this binary that a bite runs, with one id off.
+        #[cfg(feature = "switch")]
+        if let Some(id) = std::env::var_os(OFF) {
+            rule::switch_off(id.to_str().unwrap());
+        }
+        t
     }
 
     /// A new copy that leads in `term`, with nothing to fold.
@@ -320,6 +398,13 @@ impl T {
     /// One hand-in of `call` through the door: the answers at once.
     fn hand(&mut self, call: Call, end: End, ws: &[W]) -> Vec<Said> {
         let bytes = hand_bytes(&OPTS, call, &end, ws);
+        self.step(Input::HandIn(&bytes));
+        self.now()
+    }
+
+    /// One hand-in of `call` taken whole: the answers at once.
+    fn whole(&mut self, call: Call, end: End, ws: &[W]) -> Vec<Said> {
+        let bytes = hand_bytes_as(&OPTS, call, &end, ws, true);
         self.step(Input::HandIn(&bytes));
         self.now()
     }
@@ -557,6 +642,109 @@ fn a_handed_in_write_is_logged_in_the_slot_leaders_stream_and_answered_with_the_
     assert_eq!(f.table(), t.table());
     // The call still runs: a loss answers it `unknown`.
     assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
+}
+
+/// V9 (spec/SURFACE.md 5.6): a handed-in op's answer carries its result
+/// at the commit, as a handed-in write's numbered in its run; its record
+/// is a plain set of the result, so a copy that follows applies the same
+/// row. A field op on a row not there is `absent-row`.
+#[test]
+fn a_handed_in_ops_answer_carries_its_result() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [set(1, "a", 5), set(2, "a", -2).add(), set(3, "b", 4).field("n").add(), set(4, "a", 10).add()];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let index = t.seal_append();
+    let sent = t.commit(index);
+    assert_eq!(sent, [done(c, 2), done(c, 3), refused(c, ABSENT_ROW), done(c, 4)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3), (3, 4)]);
+    assert_eq!(t.ends(), [(1, bytes(&Value::Int(3))), (3, bytes(&Value::Int(13)))], "each op's result");
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 4, bytes(&Value::Int(13)))]);
+    let mut f = T::follower();
+    f.log = t.log.clone();
+    f.apply(1);
+    f.apply(index);
+    assert_eq!(f.rows(), t.rows(), "a copy that follows applies the plain sets");
+}
+
+/// A handed-in merge (spec/SURFACE.md 5.9, what changed, items 1 and 5):
+/// on a row not there, the whole row; on an object, a field set a key, all
+/// numbered by the slot's next sequence, its first record's, and answered
+/// once, on its last record, with no value. As a whole hand-in's change it
+/// is not built: left out, and nothing of the hand-in is logged.
+#[test]
+fn a_handed_in_merge_is_a_field_record_a_key_numbered_by_its_first() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [merge(1, "a", &[("x", 1)]), merge(2, "a", &[("y", 2), ("x", 3)]), set(3, "b", 4)];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let index = t.seal_append();
+    let data = t.log.last().unwrap().2.clone();
+    assert_eq!(
+        records(&data),
+        [(2, 0, 2, 2, true), (3, 0, 3, 3, true), (4, 0, 3, 3, true), (5, 0, 5, 5, true)],
+        "the call's take is 1; the merge's two records carry its one number"
+    );
+    assert_eq!(t.commit(index), [done(c, 2), done(c, 4), done(c, 5)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)]);
+    assert!(t.ends().is_empty(), "a merge's answer carries no value");
+    t.apply(index);
+    assert_eq!(t.rows()[0], (key(P, "a"), 4, bytes(&object(&[("x", 3), ("y", 2)]))));
+    // Taken whole, a merge is left out, and the hand-in with it: only that
+    // change is answered.
+    let ws = [set(4, "c", 1), merge(5, "a", &[("z", 1)])];
+    assert_eq!(t.whole(c, End::Goes, &ws), [refused(c, LEFT_OUT)]);
+    assert_eq!(t.hands(), [(0, 5)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    // Its records are reckoned a key at a time: a hand-in whose bytes fit
+    // what is left of the batch, but whose merge's records do not, waits
+    // for the seal, nothing of it judged.
+    let keys: Vec<(&'static str, i32)> =
+        (0..1000).map(|k| (&*Box::leak(format!("k{k:03}").into_boxed_str()), 1)).collect();
+    let keys: &'static [(&'static str, i32)] = Box::leak(keys.into_boxed_slice());
+    assert!(t.hand(c, End::Goes, &[set(6, "f", 0).size(1_000_000)]).is_empty());
+    let count = t.g.open().1;
+    assert!(t.hand(c, End::Goes, &[merge(7, "a", keys)]).is_empty());
+    assert_eq!(t.fx.full, Some(0), "it waits for the seal");
+    assert_eq!(t.g.open().1, count, "nothing of it is judged");
+}
+
+/// Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard is
+/// judged at the log end, on a row and on a field, as an ask's is; one
+/// that fails is `conflict` with the row's version, and logs nothing; on
+/// a row not there the row reads `undefined`, and a field write is
+/// `absent-row` first.
+#[test]
+fn a_handed_in_changes_equals_guard_is_judged_at_the_log_end() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [
+        set(1, "a", 1),
+        set(2, "a", 2).equals(1),
+        set(3, "a", 3).equals(1),
+        set(4, "b", 4).field("f").equals(0),
+        set(5, "c", 1).equals(0),
+        remove(6, "c").equals(1),
+    ];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    let conflict = |seq| (c.0, c.1, 0, CONFLICT, None, Some(seq));
+    let want = [
+        (done(c, 2), 1),
+        (done(c, 3), 2),
+        (conflict(3), 3),
+        (refused(c, ABSENT_ROW), 4),
+        (conflict(0), 5),
+        (conflict(0), 6),
+    ];
+    assert_eq!(t.waiting(), want, "in the order judged");
+    let index = t.seal_append();
+    t.commit(index);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 3, bytes(&Value::Int(2)))]);
+    let ws = [merge(7, "d", &[("g", 5)]), set(8, "d", 6).field("g").equals(5), set(9, "d", 7).field("g").equals(5)];
+    assert!(t.hand(c, End::Goes, &ws).is_empty());
+    assert_eq!(t.waiting(), [(done(c, 4), 7), (done(c, 5), 8), (conflict(5), 9)], "a field's");
 }
 
 #[test]
@@ -1346,4 +1534,201 @@ fn a_kept_values_buffer_comes_back_after_a_second_end_a_loss_and_a_drop() {
         rooms.push(t.g.room().calls);
     }
     same(&rooms, "after each way in turn");
+}
+
+/// B7 (spec/SURFACE.md 5.8 picks 7 and 8): a hand-in taken whole. Taken,
+/// each change is answered at the commit with its version, an op's with
+/// its result, each named by its number in the run. Its last change
+/// refused: nothing is logged, the slot leader's stream and every row
+/// are as before, and only that change is answered, at once. One that
+/// could never fit an empty batch: its first change answered
+/// `too-large`. One that does not fit what is left: the step stops at
+/// it, nothing judged, and it goes whole into the next batch. Changes in
+/// two partitions: the first answered `cross-partition`.
+#[test]
+fn b7_a_whole_hand_in_is_taken_whole_or_not_at_all() {
+    const KIB_400: usize = 400 << 10;
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let ws = [set(1, "a", 5), set(2, "a", 2).add(), set(3, "b", 1)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty(), "each answer waits for the open batch");
+    #[cfg(feature = "tally")]
+    {
+        let taken = |seq| (kernel::Verdict::Taken(v(seq)), Some(seq), seq);
+        assert_eq!(t.judged(), [taken(2), taken(3), taken(4)], "each change judged once the hand-in is taken");
+    }
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 2), done(c, 3), done(c, 4)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)]);
+    assert_eq!(t.ends(), [(1, bytes(&Value::Int(7)))], "the op's result");
+    t.apply(index);
+    let (end, rows) = (t.whole_end(), t.rows());
+    // The last change refused `absent-row`.
+    let ws = [set(4, "c", 1), set(5, "a", 1).add(), set(6, "d", 1).field("f")];
+    assert_eq!(t.whole(c, End::Goes, &ws), [refused(c, ABSENT_ROW)], "only the refused change, at once");
+    #[cfg(feature = "tally")]
+    assert_eq!(t.judged(), [(kernel::Verdict::Refused(ABSENT_ROW), None, 4)], "only the refusal, at its stream's mark");
+    assert_eq!(t.hands(), [(0, 6)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    assert_eq!((t.whole_end(), t.rows()), (end.clone(), rows.clone()), "the log end and the rows are as before");
+    // Too large: its first change.
+    let ws = [set(7, "e", 0).size(KIB_400), set(8, "f", 0).size(KIB_400), set(9, "g", 0).size(KIB_400)];
+    assert_eq!(t.whole(c, End::Goes, &ws), [refused(c, TOO_LARGE)]);
+    assert_eq!(t.hands(), [(0, 7)]);
+    assert!(t.seal().is_empty());
+    // In two partitions: its first change.
+    let ws = [set(10, "h", 1), set(11, "i", 1).part(other_partition())];
+    assert_eq!(t.whole(c, End::Goes, &ws), [refused(c, CROSS_PARTITION)]);
+    assert_eq!(t.hands(), [(0, 10)]);
+    assert_eq!((t.whole_end(), t.rows()), (end, rows));
+    // Does not fit what is left: the step stops at 0, nothing judged.
+    let ws = [set(12, "e", 0).size(KIB_400), set(13, "f", 0).size(KIB_400)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    assert_eq!(t.fx.full, None);
+    let more = [set(14, "g", 0).size(KIB_400), set(15, "h", 0).size(10)];
+    assert!(t.whole(c, End::Goes, &more).is_empty());
+    assert_eq!(t.fx.full, Some(0), "it stops before its first change");
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 5), done(c, 6)]);
+    assert_eq!(t.hands(), [(0, 12), (1, 13)]);
+    t.apply(index);
+    assert!(t.whole(c, End::Ended(Value::Int(1)), &more).is_empty());
+    assert_eq!(t.fx.full, None);
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 7), done(c, 8), ended(c, 0)], "whole in the next batch, then the end");
+}
+
+/// B7 and Q4 (spec/SURFACE.md 5.8 and 5.11): in a hand-in taken whole, an
+/// `equals` guard reads what the changes before it set. One that fails
+/// refuses the whole: only that change is answered, at once, `conflict`
+/// with the row's version once the changes before it are put back;
+/// nothing is logged; the log end and the rows are as before.
+#[test]
+fn b7_a_whole_hand_ins_equals_guard_reads_its_own_changes() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &[set(1, "a", 5)]).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 2)]);
+    t.apply(index);
+    let (end, rows) = (t.whole_end(), t.rows());
+    let ws = [set(2, "a", 7), set(3, "a", 8).equals(7), set(4, "a", 9).equals(99)];
+    let conflict = (c.0, c.1, 0, CONFLICT, None, Some(2));
+    assert_eq!(t.whole(c, End::Goes, &ws), [conflict], "only the refused change, at a's version after the put back");
+    assert_eq!(t.hands(), [(0, 4)]);
+    assert!(t.seal().is_empty(), "nothing is logged");
+    assert_eq!((t.whole_end(), t.rows()), (end, rows), "the log end and the rows are as before");
+    // The first two alone are taken: the second reads the first's 7.
+    let ws = [set(5, "a", 7), set(6, "a", 8).equals(7)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(c, 3), done(c, 4)]);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 4, bytes(&Value::Int(8)))]);
+}
+
+/// B7, the review of A2's batches: a whole hand-in whose changes are not
+/// committed has EACH change answered `unknown`, each named by its number
+/// in the run, not only the first, on a drop of the batch that holds them
+/// (`writer-judging.11`), on a loss, and when it is late
+/// (`stream-numbers.13`). The run that handed it in must wait for every
+/// one of those answers (server/run.ts).
+#[test]
+fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
+    let unknown = |call: Call| (call.0, call.1, 0, UNKNOWN, None, None);
+    let ws = [set(1, "a", 1), set(2, "b", 2).add(), set(3, "c", 3)];
+    // A drop of the batch that holds it: each change, then the call, whose
+    // newest record went.
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    assert!(!t.seal().is_empty());
+    let said = t.drop_batch(2);
+    assert_eq!(said, [(unknown(c), None), (unknown(c), None), (unknown(c), None), (ended(c, UNKNOWN), None)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "a drop: each change by its number");
+    // A loss: each change, then the call.
+    let mut t = T::new(2);
+    let c = t.running("y");
+    assert!(t.whole(c, End::Goes, &ws).is_empty());
+    assert_eq!(t.lose(), [unknown(c), unknown(c), unknown(c), ended(c, UNKNOWN)]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "a loss: each change by its number");
+    // Late: on a copy that leads in no term, and for a call that does not
+    // run, each change at once.
+    assert_eq!(t.whole(c, End::Goes, &ws), [unknown(c); 3]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "late, in no term: each change by its number");
+    let mut t = T::new(2);
+    let stray = (8, 44);
+    assert_eq!(t.whole(stray, End::Goes, &ws), [unknown(stray); 3]);
+    assert_eq!(t.hands(), [(0, 1), (1, 2), (2, 3)], "late, no such call: each change by its number");
+    assert!(t.seal().is_empty(), "nothing is logged");
+    // Refused, and so put back, while a batch waits: only the refused
+    // change is answered, its refusal resting on that batch, so a drop of
+    // it answers that change alone `unknown`, and no other change of the
+    // hand-in, first or not.
+    for (refused_at, ws) in [
+        (2, [set(1, "a", 1), set(2, "b", 1).field("f"), set(3, "c", 3)]),
+        (1, [set(1, "b", 1).field("f"), set(2, "a", 1), set(3, "c", 3)]),
+    ] {
+        let mut t = T::new(2);
+        let c = t.running("y");
+        let (plain, said) = t.plain("m");
+        assert!(said.is_empty());
+        assert!(!t.seal().is_empty(), "a batch waits");
+        assert!(t.whole(c, End::Goes, &ws).is_empty(), "the refusal waits for the log end it was judged on");
+        assert_eq!(t.waiting(), [((1, plain, 0, 0, Some(2), None), 0), (refused(c, ABSENT_ROW), refused_at)]);
+        let said = t.drop_batch(2);
+        assert_eq!(said, [((1, plain, 0, MOVED, None, None), Some(2)), (unknown(c), None)]);
+        assert_eq!(t.hands(), [(1, refused_at)], "the refused change alone");
+    }
+}
+
+/// B7, the review of A2's batches: a whole hand-in that could never fit
+/// an empty batch is refused `too-large` whole (spec/SURFACE.md 5.8 pick
+/// 6) also while the batch before waits for its place and the open batch
+/// holds records, where the cap's check says "wait", not "never". It was
+/// judged past the cap there: an open batch of four records past 1 MiB.
+/// Its first change is answered, resting on the log end; nothing of it is
+/// judged, and the step does not stop.
+#[test]
+fn b7_a_whole_hand_in_past_any_batch_is_too_large_while_the_batch_before_waits() {
+    const KIB_400: usize = 400 << 10;
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let (first, said) = t.plain("m");
+    assert!(said.is_empty());
+    assert!(!t.seal().is_empty(), "the batch before waits for its place");
+    let (second, said) = t.plain("n");
+    assert!(said.is_empty());
+    let ws = [set(1, "e", 0).size(KIB_400), set(2, "f", 0).size(KIB_400), set(3, "g", 0).size(KIB_400)];
+    assert!(t.whole(c, End::Goes, &ws).is_empty(), "the refusal waits for the log end it was judged on");
+    assert_eq!(t.fx.full, None, "the step goes on");
+    assert_eq!(t.g.open().1, 1, "nothing of it is judged: the open batch holds the plain write alone");
+    let plain = |number: u64, seq: u64| ((1, number, 0, 0, Some(seq), None), 0);
+    assert_eq!(t.waiting(), [plain(first, 2), plain(second, 3), (refused(c, TOO_LARGE), 1)]);
+}
+
+/// B7 (gate 10): in a copy of this binary with `id` off, each test of
+/// `tests` goes red.
+#[cfg(feature = "switch")]
+fn bites(id: &str, tests: &[&str]) {
+    if std::env::var_os(OFF).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--test-threads", "1"])
+        .args(tests)
+        .env(OFF, id)
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let failed = format!(" {} failed;", tests.len());
+    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn b7_writer_judging_6_switched_off_bites() {
+    bites("writer-judging.6", &["b7_a_whole_hand_in_is_taken_whole_or_not_at_all"]);
 }

@@ -126,17 +126,24 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
 
 /// One server, driven as the addon drives it: an open, takes in place
 /// and into a buffer of the caller's own, call 4 until both groups lead, a
-/// read, the refusals before an input, and a stop that frees the dir. On a
-/// thread a group, the product's, and then on one kernel thread, one
-/// server after the other, since a process has one take room.
+/// read, the refusals before an input, and a stop that frees the dir. As
+/// the product starts it, on shared threads (spec/SHELL.md 2.15, "HT5 on
+/// shared threads: the picks", 1), then on two shared ones, on a thread a
+/// group and on one kernel thread, one server after the other, since a
+/// process has one take room.
 #[test]
 fn a_shell_opens_takes_reads_health_and_stops() {
-    for threads in [Threads::Group, Threads::One] {
+    for threads in [None, Some(Threads::Shared(2)), Some(Threads::Group), Some(Threads::One)] {
         drive(threads);
     }
 }
 
-fn drive(threads: Threads) {
+/// A server on `threads`, or as the product starts one.
+fn drive(threads: Option<Threads>) {
+    let start = |s: Settings, wake| match threads {
+        Some(t) => Shell::start_on(s, wake, t),
+        None => Shell::start(s, wake),
+    };
     let dir = scratch("one");
     let host = port();
     let wakes = Arc::new(AtomicU64::new(0));
@@ -145,7 +152,7 @@ fn drive(threads: Threads) {
     let wake = Box::new(move || {
         w.fetch_add(1, Ordering::Relaxed);
     });
-    let mut shell = Shell::start_on(s.clone(), wake, threads).unwrap();
+    let mut shell = start(s.clone(), wake).unwrap();
     let (ptr, len) = shell.take_room();
     assert_eq!(len, TAKE_ROOM);
     assert_eq!(shell.step(14, &open_input("orders"), Buf::None), Ok(1));
@@ -227,10 +234,20 @@ fn drive(threads: Threads) {
     // could is joined (2.15 item 7's row 19).
     assert!(shell.stop(), "the lock released its own record");
     assert_eq!(Arc::strong_count(&wakes), 1, "nothing holds the wake after the stop");
+    // What each kernel thread's node file says it ran.
+    let folders = fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_dir());
+    let ran: Vec<String> = folders
+        .flat_map(|d| fs::read_dir(d).unwrap().map(|f| f.unwrap().path()))
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("node-"))
+        .map(|p| fs::read_to_string(p).unwrap().lines().next().unwrap_or_default().to_string())
+        .collect();
+    let word = format!(" threads={}", threads.map_or("shared", Threads::word));
+    let kernels = if threads == Some(Threads::One) { 1 } else { 3 };
+    assert!(ran.len() == kernels && ran.iter().all(|r| r.contains(&word)), "{kernels} files with{word}: {ran:?}");
     // The dir is free again: a second life starts on it, and takes into the
     // process's one take room, where the first life's was (pick 4; H8's
     // review, fix 2): a restart makes no second room.
-    let mut again = Shell::start_on(s, Box::new(|| {}), threads).unwrap();
+    let mut again = start(s, Box::new(|| {})).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
@@ -244,7 +261,7 @@ fn drive(threads: Threads) {
 #[test]
 fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     #[cfg(not(feature = "pins"))]
-    assert_eq!(Pins::read(), Pins::default(), "no switch without the feature");
+    assert_eq!(Pins::read().unwrap(), Pins::default(), "no switch without the feature");
     // Two kernel threads, each count summed, each step in one table.
     let view = |thread: u64, steps: Option<StepTimes>| View {
         thread,

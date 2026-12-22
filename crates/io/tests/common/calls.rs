@@ -1,7 +1,9 @@
 //! The rows of the line's calls and the lapse's two phases on real
 //! queues (spec/SHELL.md 2.15 item 7; as built at HT5, picks 3 to 11 and
-//! 13): servers in this process under `group`, this thread their main,
-//! clients on loopback sockets. A row holds a thread between its line
+//! 13): servers in this process with a kernel thread a group, or the
+//! groups placed on a few shared ones beside other resources'
+//! (`tests/shared.rs`), this thread their main, clients on loopback
+//! sockets. A row holds a thread between its line
 //! read and its inbox take by the test's gap (`Stats::gap`), so a word it
 //! owes comes as late as the row wants. Each row's number is the item's.
 //!
@@ -13,10 +15,11 @@
 //!   that carries a closed open's number, on both threads' queues behind
 //!   the reopen's form 10, changes no answer.
 //! - (9) `a_lapse_waits_until_every_thread_holds_it`: a lease removed
-//!   while group 1's thread of `orders` holds, so the lapse stays between
-//!   its phases: an attempt of the session at group 0's thread waits, and
-//!   one at a resource opened meanwhile; the thread let go, both are
-//!   told `lapsed`.
+//!   while a thread of `orders` holds, so the lapse stays between its
+//!   phases: an attempt of the session at `orders`' other thread waits,
+//!   and one at a resource opened meanwhile; the thread let go, both are
+//!   told `lapsed`. Shared, one at the thread that waits to apply it is
+//!   `done` at once (spec/SHARED.md pick 8), here and in the two next.
 //! - (9) `a_close_of_the_sessions_lets_the_held_attempts_go`: the same,
 //!   and `#sessions` closed between the phases: the attempt is judged as
 //!   any other.
@@ -39,8 +42,8 @@
 //! - (19) `no_wake_after_a_stop`: a thread held through a stop; the stop
 //!   returns only once it has ended, and no thread holds the wake after.
 //! - `a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape` (pick
-//!   3): a hand-in group 0's thread faults on: at the halt the front's
-//!   tape holds the call's record.
+//!   3): a hand-in group 0's thread faults on, the front held meanwhile:
+//!   at the halt the front's tape holds the call's record.
 //! - `a_call_of_no_open_resource_faults_the_front` (pick 5): a read, a
 //!   listen, a close and a fresh point of a resource not open, a server
 //!   each: the front faults, the call last on its tape behind its record.
@@ -53,8 +56,8 @@
 //!   ended one by one on a server whose tick is 50 ms: a hand-in waits for
 //!   the front's step of its record and not for its tick.
 //! - `health_lends_sixteen_rooms_and_its_mark_moves` (picks 4 and 9):
-//!   health of 17 threads leaves 16 rooms at home, and its journal row's
-//!   mark is higher after a write.
+//!   health of 17 threads leaves 16 rooms at home (of fewer, shared, a
+//!   room each), and its journal row's mark is higher after a write.
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -77,14 +80,14 @@ use wire::value::{put_value, Value};
 use wire::Reader;
 
 use super::grows::{
-    call, halted, head, leads, one_server, opts, part, root_call, root_end, sealed, tape_bytes, threads_events, told,
-    write, write_row, Client, Seen,
+    beside, call, halted, head, holders, leads, one_server, opts, part, root_call, root_end, sealed, tape_bytes,
+    threads_events, told, write, write_row, Client, Seen,
 };
 use super::srows::{ports, turn_all, Halts};
 use super::{Row, Scratch};
 use crate::check;
 
-/// The line's rows under `group`.
+/// The line's rows.
 pub const CALL_ROWS: &[(&str, Row)] = &[
     ("an_answer_names_both_groups_leaders_after_one_changes", an_answer_names_both_groups_leaders_after_one_changes),
     ("a_closed_open_s_word_does_nothing_after_the_reopen", a_closed_open_s_word_does_nothing_after_the_reopen),
@@ -111,6 +114,37 @@ const NONE: [u8; 2] = [8, 0];
 
 fn open(s: &Server, name: &str) -> u64 {
     s.call(Call::Open { name: name.into(), options: NONE.into() }).line
+}
+
+/// The number of the `k`-th open after `orders` and those beside it.
+fn nth(k: u64) -> u64 {
+    1 + beside().len() as u64 + k
+}
+
+/// The thread of each of an open resource's groups.
+fn seats(s: &Server, number: u64) -> Result<[usize; 2], String> {
+    let at = s.seats(number).ok_or(format!("no open {number}"))?;
+    Ok(at.map(|t| usize::try_from(t).unwrap()))
+}
+
+/// A group of open `number` whose thread is not `held`: a partition of it,
+/// and whether its thread is `waits`, the one with a lapse of its own to
+/// apply, which holds no attempt back until then (spec/SHARED.md pick 8).
+fn free(s: &Server, number: u64, held: usize, waits: usize) -> Result<(String, bool), String> {
+    let at = seats(s, number)?;
+    let g = usize::from(at[0] == held || (at[0] == waits && at[1] != held));
+    Ok((part(u16::try_from(g).unwrap()), at[g] == waits))
+}
+
+/// What an attempt of a session whose lapse is between its phases is told
+/// meanwhile: `done` on the thread that waits, its `own`, and nothing on
+/// another.
+fn between(own: bool) -> Vec<u8> {
+    if own {
+        vec![DONE]
+    } else {
+        vec![]
+    }
 }
 
 /// Holds the thread of `stats` between its line read and its inbox take
@@ -284,12 +318,12 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
     let mut c = Client::new(&hosts[0]);
     let mut n = 0;
     // A word that names a leader no one has, of the open `resource`.
-    let word = |resource: u64| {
+    let word = |resource: u64, at: [usize; 2]| {
         for g in 0..2u16 {
             let group = Group { resource: resource_id("shop", "orders"), group: g };
             let mut body = Vec::new();
             put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9 });
-            s.hand(2 - u64::from(g), body);
+            s.hand(at[1 - usize::from(g)] as u64, body);
         }
     };
     let mut named = |room: &mut Room, stream: u64| -> Result<Vec<Vec<u8>>, String> {
@@ -307,15 +341,16 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
     let _ = named(&mut room, 0x10)?;
     let _ = s.call(Call::Close { resource: 1 });
     let again = open(&s, "orders");
-    check!(again == 2, "the reopen's number is {again}");
+    check!(again == nth(1), "the reopen's number is {again}");
+    let at = seats(&s, again)?;
     // Each half leads again and has told the other, then the closed open's.
     let _ = named(&mut room, 0x18)?;
     let _ = turn_all(&[&s], &mut room, 100, || false);
-    word(1);
+    word(1, at);
     let _ = turn_all(&[&s], &mut room, 300, || false);
     let after = named(&mut room, 0x20)?;
     // The row bites: the same word with the reopen's number is taken.
-    word(again);
+    word(again, at);
     let _ = turn_all(&[&s], &mut room, 100, || false);
     let taken = named(&mut room, 0x30)?;
     check!(s.stop(), "a clean stop");
@@ -329,13 +364,31 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
 const SESSION: u64 = 0x1234_5678;
 
 /// A lone server with `orders` and `#sessions` open and led, `SESSION`'s
-/// lease written, and then removed with group 1's thread of `orders`
-/// held: a lapse between its two phases. With the client that did it,
-/// `orders`' group 1 thread's stats and the last ask number.
-fn between_the_phases(dir: &Scratch, halts: &Halts) -> Result<(Server, Client, Room, Arc<Stats>, u64), String> {
+/// lease written, and then removed with a thread of `orders` held: a
+/// lapse between its two phases.
+struct Between {
+    s: Server,
+    /// The client that wrote the lease and removed it.
+    c: Client,
+    room: Room,
+    /// The number of `#sessions`' open.
+    sessions: u64,
+    /// The thread of `#sessions`' group 0, which waits to apply.
+    waits: usize,
+    /// The thread held, and its stats: of `orders`' two the one that is not
+    /// `waits`, group 1's when neither is.
+    held: usize,
+    one: Arc<Stats>,
+    /// The last ask number.
+    n: u64,
+}
+
+fn between_the_phases(dir: &Scratch, halts: &Halts) -> Result<Between, String> {
     let (s, hosts, mut room) = one_server(dir, halts)?;
-    let number = open(&s, "#sessions");
-    check!(number == 2, "`#sessions` is open {number}");
+    let sessions = open(&s, "#sessions");
+    check!(sessions == nth(1), "`#sessions` is open {sessions}");
+    let (waits, orders) = (seats(&s, sessions)?[0], seats(&s, 1)?);
+    let held = if orders[1] == waits { orders[0] } else { orders[1] };
     let mut c = Client::new(&hosts[0]);
     let mut n = 0;
     let lease = format!("{SESSION:016x}");
@@ -344,36 +397,37 @@ fn between_the_phases(dir: &Scratch, halts: &Halts) -> Result<(Server, Client, R
     check!(code == DONE, "the lease told {code}");
     // Both `#sessions`' groups led and quiet, so nothing else waits.
     let _ = turn_all(&[&s], &mut room, 300, || false);
-    let one = Arc::clone(&stats(&s)[2]);
+    let one = Arc::clone(&stats(&s)[held]);
     hold(&one)?;
     n += 1;
     c.send(&sealed(&write_to(n, "#sessions", &[&lease], (0x77, 1), None, false)));
     // The remove is told at its commit; its apply waits, form 2 out.
     check!(turn_all(&[&s], &mut room, 5_000, || c.codes(n) == [DONE]), "the lease's remove told {:?}", c.codes(n));
     thread::sleep(Duration::from_millis(200));
-    Ok((s, c, room, one, n))
+    Ok(Between { s, c, room, sessions, waits, held, one, n })
 }
 
 fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
-    let (s, mut c, mut room, one, remove) = between_the_phases(&dir, &halts)?;
-    // An attempt at a thread that holds the session, and one at a thread
-    // made meanwhile, which form 4 told.
+    let Between { s, mut c, mut room, waits, held: slow, one, n: remove, .. } = between_the_phases(&dir, &halts)?;
+    // An attempt at a thread that holds the session, and one at a resource
+    // opened meanwhile: a thread made for it is told by form 4.
     let number = open(&s, "later");
-    check!(number == 3, "`later` is open {number}");
-    let p = part(0);
+    check!(number == nth(2), "`later` is open {number}");
+    let ((p, own), (q, own_late)) = (free(&s, 1, slow, waits)?, free(&s, number, slow, waits)?);
+    let there = seats(&s, number)?.contains(&waits);
     let (held, late) = (remove + 1, remove + 2);
     // Another session's write before each says its group is led, and one
     // behind it that its thread has stepped it.
     let mut n = remove + 10;
-    for (name, ask) in [("orders", held), ("later", late)] {
+    for (name, p, ask) in [("orders", &p, held), ("later", &q, late)] {
         for number in 1..3 {
             let code =
-                told(&s, &mut c, &mut room, &mut n, |a| write_to(a, name, &[&p, "y"], (0x99, number), Some(1), false))?;
+                told(&s, &mut c, &mut room, &mut n, |a| write_to(a, name, &[p, "y"], (0x99, number), Some(1), false))?;
             check!(code == DONE, "another session's write to {name} told {code}");
             if number == 1 {
-                c.send(&sealed(&write_to(ask, name, &[&p, "x"], (SESSION, 1), Some(1), false)));
+                c.send(&sealed(&write_to(ask, name, &[p, "x"], (SESSION, 1), Some(1), false)));
             }
         }
     }
@@ -384,28 +438,36 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
     let _ = turn_all(&[&s], &mut room, 100, || false);
     let codes = [c.codes(held), c.codes(late)];
     // A resource opened after the lapse applied refuses the session too:
-    // form 4's lapsed set.
+    // a thread made for it by form 4's lapsed set.
     let number = open(&s, "last");
-    check!(number == 4, "`last` is open {number}");
+    check!(number == nth(3), "`last` is open {number}");
     let code = told(&s, &mut c, &mut room, &mut n, |a| write_to(a, "last", &[&p, "x"], (SESSION, 1), Some(1), false))?;
     check!(s.stop(), "a clean stop");
-    check!(early == [vec![], vec![]], "told between the phases (held, late): {early:?}");
-    check!(codes == [vec![LAPSED], vec![LAPSED]], "told after (held, late): {codes:?}");
+    // The thread that waits judges as before until it applies the lapse.
+    let want = [own, own_late].map(between);
+    check!(early == want, "told between the phases (held, late): {early:?}, not {want:?}");
+    let want = [own, own_late].map(|o| vec![if o { DONE } else { LAPSED }]);
+    check!(codes == want, "told after (held, late): {codes:?}, not {want:?}");
     check!(code == LAPSED, "an attempt at a resource opened after the lapse told {code}");
     // Every other thread held it before `#sessions`' own applied it, and
-    // heard once it had.
+    // heard once it had. Shared, the threads are all there by then, and
+    // `#sessions`' group 1's may hold a resource too.
+    let shared = !beside().is_empty();
     for (t, ev) in threads_events(dir.path())? {
         let forms: Vec<u32> =
             ev.iter().filter(|e| e.0 == kind::HAND && [2, 3, 4, 7].contains(&e.1)).map(|e| e.1).collect();
         let want: &[u32] = match t {
+            // Told of its own lapse too, by the open of `later` there.
+            _ if t == waits as u64 && there => &[3, 7],
+            _ if t == waits as u64 => &[3],
+            _ if shared => &[2, 7],
             0..=2 => &[2, 7],
-            3 => &[3],
             4 => &[],
             5 | 6 => &[4, 7],
             _ => &[4],
         };
         // Form 4 with two empty lists is no lapse: a thread made before.
-        let seen: Vec<u32> = if t < 5 { forms.into_iter().filter(|&f| f != 4).collect() } else { forms };
+        let seen: Vec<u32> = if shared || t < 5 { forms.into_iter().filter(|&f| f != 4).collect() } else { forms };
         check!(seen == want, "thread {t}'s hand-offs of the lapse: {seen:?}, not {want:?}");
     }
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
@@ -415,13 +477,14 @@ fn a_lapse_waits_until_every_thread_holds_it() -> Result<(), String> {
 fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
-    let (s, mut c, mut room, one, remove) = between_the_phases(&dir, &halts)?;
-    let p = part(0);
+    let Between { s, mut c, mut room, sessions, waits, held: slow, one, n: remove, .. } =
+        between_the_phases(&dir, &halts)?;
+    let (p, own) = free(&s, 1, slow, waits)?;
     let first = remove + 1;
     c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), false)));
     let _ = turn_all(&[&s], &mut room, 200, || false);
     let early = c.codes(first);
-    let _ = s.call(Call::Close { resource: 2 });
+    let _ = s.call(Call::Close { resource: sessions });
     // The held thread owes its word still: the close lets go without it.
     let judged = turn_all(&[&s], &mut room, 5_000, || !c.codes(first).is_empty());
     let_go(&one)?;
@@ -429,7 +492,7 @@ fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
     c.send(&sealed(&write_to(next, "orders", &[&p, "x"], (SESSION, 2), Some(2), false)));
     let goes_on = turn_all(&[&s], &mut room, 5_000, || !c.codes(next).is_empty());
     check!(s.stop(), "a clean stop");
-    check!(early.is_empty(), "the attempt is told {early:?} between the phases");
+    check!(early == between(own), "the attempt is told {early:?} between the phases");
     check!(judged && c.codes(first) == [DONE], "the held attempt after the close: {:?}", c.codes(first));
     check!(goes_on && c.codes(next) == [DONE], "the session's next: {:?}", c.codes(next));
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
@@ -439,19 +502,20 @@ fn a_close_of_the_sessions_lets_the_held_attempts_go() -> Result<(), String> {
 fn a_word_before_the_close_of_the_sessions_applies() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
-    let (s, mut c, mut room, one, remove) = between_the_phases(&dir, &halts)?;
-    let p = part(0);
+    let Between { s, mut c, mut room, sessions, waits, held: slow, one, n: remove, .. } =
+        between_the_phases(&dir, &halts)?;
+    let (p, own) = free(&s, 1, slow, waits)?;
     let first = remove + 1;
     c.send(&sealed(&write_to(first, "orders", &[&p, "x"], (SESSION, 1), Some(1), false)));
     let _ = turn_all(&[&s], &mut room, 200, || false);
     let early = c.codes(first);
     // `#sessions`' group 0's thread, which waits to apply, is held; then
     // the last thread says its word, which goes on the held one's queue.
-    let sender = Arc::clone(&stats(&s)[3]);
+    let sender = Arc::clone(&stats(&s)[waits]);
     hold(&sender)?;
     let_go(&one)?;
     thread::sleep(Duration::from_millis(300));
-    let _ = s.call(Call::Close { resource: 2 });
+    let _ = s.call(Call::Close { resource: sessions });
     thread::sleep(Duration::from_millis(300));
     let at_close = c.codes(first);
     let_go(&sender)?;
@@ -459,9 +523,10 @@ fn a_word_before_the_close_of_the_sessions_applies() -> Result<(), String> {
     let _ = turn_all(&[&s], &mut room, 100, || false);
     let after = c.codes(first);
     check!(s.stop(), "a clean stop");
-    check!(early.is_empty(), "the attempt is told {early:?} between the phases");
-    check!(at_close.is_empty(), "the attempt is told {at_close:?} at the close, before the word on the queue applied");
-    check!(judged && after == [LAPSED], "the held attempt after the word and the close: {after:?}");
+    check!(early == between(own), "the attempt is told {early:?} between the phases");
+    check!(at_close == between(own), "the attempt is told {at_close:?} at the close, before the word applied");
+    let want = if own { DONE } else { LAPSED };
+    check!(judged && after == [want], "the held attempt after the word and the close: {after:?}, not {want}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
@@ -607,7 +672,14 @@ fn a_take_of_two_threads_is_one_list_in_any_room() -> Result<(), String> {
         rounds.push((kinds(&got, &[7, 8, 9]), got, n));
     }
     check!(s.stop(), "a clean stop");
-    check!(rounds[0].0 == [8, 8, 9, 9], "the first window's items: {:?}", rounds[0].0);
+    // Shared, what a neighbour did since may have opened a thread's window
+    // again after the listen, and its group then sends notices.
+    let first = &rounds[0].0;
+    let read_again = |k: &u8| *k == 8 || (*k == 7 && !beside().is_empty());
+    check!(
+        first.len() == 4 && first[..2].iter().all(read_again) && first[2..] == [9, 9],
+        "the first window: {first:?}"
+    );
     check!(rounds[1].0 == [7, 7, 9, 9], "a wide take's items: {:?}", rounds[1].0);
     check!(rounds[1].2 == 1 && rounds[2].2 > 1, "takes: a wide room {}, a small {}", rounds[1].2, rounds[2].2);
     // In any room: the two groups' notices side by side, whole, then the
@@ -746,7 +818,13 @@ fn a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape() -> Result<(), St
     // An own ask on local link 1, which group 0's Node faults on. A hand-in
     // is queued and no more, so the call itself comes back.
     let entries = own(1, &write_to(1, "orders", &[&part(0), "x"], (0x61, 1), Some(1), false));
+    // The front is held past its line read until the fault, so no pass of
+    // its own steps the record left for it.
+    let front = Arc::clone(&stats(&s)[0]);
+    hold(&front)?;
     let _ = s.call(Call::HandIn(entries));
+    thread::sleep(Duration::from_millis(200));
+    let_go(&front)?;
     check!(ends(&s), "a kernel thread did not end at the fault");
     drop(s);
     let h = halted(&halts);
@@ -928,6 +1006,8 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
         let _ = s.call(Call::Open { name: format!("r{k}"), options: vec![8, 0] });
     }
     let threads = s.views().len();
+    // A thread a group, or no more than the most shared ones.
+    let (all, wide) = (16 + 2 * beside().len(), if beside().is_empty() { 17 } else { 1 + holders() });
     let groups = |r: &[(u8, Vec<u8>)]| r.iter().filter(|x| x.0 == 1).count();
     let mark = |r: &[(u8, Vec<u8>)]| Reader::new(&r[0].1).varint().ok().filter(|_| r[0].0 == 3);
     let first = health(&s, &mut room);
@@ -941,8 +1021,9 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
     let kept = s.rooms();
     check!(s.stop(), "a clean stop");
     check!(done, "the write is not done");
-    check!(threads == 17 && groups(&first) == 16, "{threads} threads and {} groups' rows", groups(&first));
-    check!((at_home, kept) == (16, 16), "{at_home} rooms at home after health of 17 threads, then {kept}, not 16");
+    check!(threads == wide && groups(&first) == all, "{threads} threads and {} groups' rows", groups(&first));
+    let rooms = threads.min(16);
+    check!((at_home, kept) == (rooms, rooms), "{at_home} rooms at home after health of {threads} threads, then {kept}");
     let marks = (mark(&first), mark(&after));
     check!(marks.0.is_some() && marks.1 > marks.0, "the journal's mark before and after a write: {marks:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));

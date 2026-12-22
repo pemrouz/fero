@@ -43,6 +43,18 @@ const cli = (args: string[], env: Record<string, string> = {}): { code: number |
   }
 }
 
+test('a batch a kernel thread had applied for a reader before the main thread ended it may still come', async () => {
+  // Server 0's deriver stops and ends its readers. The thread its source's group 1 runs on had
+  // applied a batch for one since its last gather, so the next take gives it.
+  const r = new Runner(module, readArgs(['--threads', 'shared2'], {}))
+  try {
+    await r.load()
+    assert.match(await r.seed('cut-one', 28), /^cut-one 28 /)
+  } finally {
+    r.close()
+  }
+})
+
 test('base seed 355: the clients\' opens resolve after the heal begins, and the heal still writes until one write is done', async () => {
   const r = new Runner(module, readArgs([], {}))
   try {

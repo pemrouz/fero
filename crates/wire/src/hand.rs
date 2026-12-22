@@ -8,10 +8,11 @@
 //! |---|---|---|
 //! | 1 | group | 18 bytes: the resource id, 16, then the group number as a `u16`; all 18 zero for group "none", a root call's |
 //! | 2 | link and ask number | a `u32`, then a `varint`: the ask this answers |
-//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused |
+//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole (since slice 4's batches) |
 //! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
-//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14 and 15 |
+//! | 7 | checks | a `varint` count, only with bit 7, after fields 4 and 5; 0 until slice 4's A9 draws the kinds |
+//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op since slice 4's A2) |
 //!
 //! The fields come in this order, each at its place, with nothing between
 //! them. Fields 4 and 5 carry no flag of their own: the outcome alone says
@@ -21,6 +22,14 @@
 //! change has none of an ask's own numbers: the kernel puts a handler's
 //! write in the slot leader's stream (`stream-numbers.12`). The changes of
 //! one hand-in need not share a partition.
+//!
+//! **Taken whole** (field 3's bit 7; spec/SURFACE.md 5.8 picks 7 and 8):
+//! the kernel judges the changes as one, all or none, and they share a
+//! partition. Field 7, a count of checks, sits between fields 5 and 6, as
+//! an ask's field 19 sits after its field 8; slice 4's A9 draws the check
+//! kinds, so until then the read refuses a count above 0, and refuses bit
+//! 7 on group "none" ([`Refused::BadHand`]). [`put_whole_hand_in`] writes
+//! one with 0 checks.
 //!
 //! **The number in the run** names a change in its answer (SHAPES 10.3
 //! kind 9). The read checks what one hand-in's bytes can show: no number
@@ -91,6 +100,11 @@ const OUTCOME_ENDED: u8 = 1;
 /// Outcome 2: the app code refused; a refusal code and its reason follow.
 const OUTCOME_REFUSED: u8 = 2;
 
+/// Field 3's bit 7: the hand-in is taken whole or not at all, and field 7,
+/// its count of checks, follows field 5 (since slice 4's batches,
+/// spec/SURFACE.md 5.8 pick 7).
+const WHOLE: u8 = 0x80;
+
 /// A hand-in's fields 1 and 2: the group whose log takes it, and the ask it
 /// answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,23 +165,38 @@ pub enum Outcome<'a> {
 ///
 /// It writes what it is given, legal or not; the strict read is the check.
 pub fn put_hand_in(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, count: u64) {
+    put_head(out, head, outcome, 0);
+    put_varint(out, count);
+}
+
+/// Appends a hand-in taken whole (field 3's bit 7): fields 1 to 5 as
+/// [`put_hand_in`] writes them, then field 7, a count of 0 checks (slice
+/// 4's A9 draws the kinds), then field 6's count; each change follows as
+/// for [`put_hand_in`].
+pub fn put_whole_hand_in(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, count: u64) {
+    put_head(out, head, outcome, WHOLE);
+    put_varint(out, 0);
+    put_varint(out, count);
+}
+
+/// Fields 1 to 5, with `bits` set in field 3 beside the outcome.
+fn put_head(out: &mut Vec<u8>, head: &Head, outcome: Outcome<'_>, bits: u8) {
     out.extend_from_slice(&head.resource);
     put_u16(out, head.group);
     put_u32(out, head.link);
     put_varint(out, head.ask);
     match outcome {
-        Outcome::Goes => out.push(OUTCOME_GOES),
+        Outcome::Goes => out.push(OUTCOME_GOES | bits),
         Outcome::Ended(result) => {
-            out.push(OUTCOME_ENDED);
+            out.push(OUTCOME_ENDED | bits);
             out.extend_from_slice(result);
         }
         Outcome::Refused { code, reason } => {
-            out.push(OUTCOME_REFUSED);
+            out.push(OUTCOME_REFUSED | bits);
             out.push(code);
             out.extend_from_slice(reason);
         }
     }
-    put_varint(out, count);
 }
 
 /// Appends one change's number in the run (SHAPES 10.2 field 6). The
@@ -249,6 +278,8 @@ impl<'a> Iterator for Writes<'a> {
 pub struct HandIn<'a> {
     head: Head,
     outcome: Outcome<'a>,
+    whole: bool,
+    merges: bool,
     writes: Writes<'a>,
     bytes: &'a [u8],
 }
@@ -266,6 +297,23 @@ impl<'a> HandIn<'a> {
     #[must_use]
     pub const fn outcome(&self) -> Outcome<'a> {
         self.outcome
+    }
+
+    /// Field 3's bit 7: taken whole or not at all (since slice 4's
+    /// batches), its count of checks 0.
+    #[inline]
+    #[must_use]
+    pub const fn whole(&self) -> bool {
+        self.whole
+    }
+
+    /// Whether a change of it carries a merge (op kind 5; spec/SURFACE.md
+    /// 5.9), whose records are more than its bytes say, so the kernel's cap
+    /// reckons each change's most.
+    #[inline]
+    #[must_use]
+    pub const fn merges(&self) -> bool {
+        self.merges
     }
 
     /// Field 6's count: how many changes it holds.
@@ -297,7 +345,9 @@ impl<'a> Reader<'a> {
     /// ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadHand`] for an outcome other than 0 to 2, for a refusal
+    /// [`Refused::BadHand`] for an outcome other than 0 to 2 (bit 7 aside:
+    /// taken whole), for bit 7 on group "none" or a whole hand-in's count
+    /// of checks above 0, for a refusal
     /// code of 0 or one SHAPES 11.7 does not name, for a change after a
     /// refusal code other than `threw`, for a change's number of 0 or not
     /// above the number before it, and for group "none" with outcome 0 or
@@ -318,7 +368,13 @@ impl<'a> Reader<'a> {
         let head = Head { resource, group, link, ask };
         // Group "none" hands down only an end: outcome 1 or 2, no change.
         let none = head.no_group();
-        let outcome = match r.u8()? {
+        let byte = r.u8()?;
+        // Bit 7: taken whole, never on group "none", which logs nothing.
+        let whole = byte & WHOLE != 0;
+        if whole && none {
+            return Err(Refused::BadHand);
+        }
+        let outcome = match byte & !WHOLE {
             OUTCOME_GOES if none => return Err(Refused::BadHand),
             OUTCOME_GOES => Outcome::Goes,
             OUTCOME_ENDED => Outcome::Ended(r.value(keys)?),
@@ -330,6 +386,11 @@ impl<'a> Reader<'a> {
             },
             _ => return Err(Refused::BadHand),
         };
+        // Field 7, a whole hand-in's checks: A9 draws their kinds, so until
+        // then the count is 0.
+        if whole && r.varint()? != 0 {
+            return Err(Refused::BadHand);
+        }
         let count = r.varint()?;
         if none && count != 0 {
             return Err(Refused::BadHand);
@@ -342,6 +403,7 @@ impl<'a> Reader<'a> {
         // Each change takes a byte at least, so a count past the bytes left
         // ends in a refusal, never in a long loop.
         let mut last = 0;
+        let mut merges = false;
         for _ in 0..count {
             // From 1, and rising: above the number before it.
             let number = r.varint()?;
@@ -349,14 +411,21 @@ impl<'a> Reader<'a> {
                 return Err(Refused::BadHand);
             }
             last = number;
-            if r.ask_write(keys)?.marked {
+            let w = r.ask_write(keys)?;
+            if w.marked {
                 return Err(Refused::BadMark);
             }
+            // A handler's room write is an own ask: its removes are known
+            // only once the judge reads the room (spec/SURFACE.md 5.9).
+            if w.room {
+                return Err(Refused::BadRoom);
+            }
+            merges |= w.op == Some(crate::op::Op::Merge);
         }
         let writes = Writes { left: count, rest: r.since(first) };
         let bytes = r.since(*self);
         *self = r;
-        Ok(HandIn { head, outcome, writes, bytes })
+        Ok(HandIn { head, outcome, whole, merges, writes, bytes })
     }
 }
 

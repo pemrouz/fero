@@ -10,8 +10,10 @@
 // (`whole-hold.1`'s client half). Its rows are written only through `lane()`, one call a run,
 // with one version a record (`data-lane.2`); fold.ts is the one writer. A row is read by key,
 // by reference, so two reads of an unchanged row give the same object (`data-store.5`), and its
-// version from the version column, never from the row (`data-store.2`).
-import { $, HOT, Runtime, lane, rowOf, versionOf, type HotRecord } from 'data'
+// version from the version column, never from the row (`data-store.2`). A commit's changed rows
+// and their versions come from `data`'s own diff, through one function sink on the source
+// (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
+import { $, HOT, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
@@ -33,6 +35,13 @@ export interface Store {
    * the commit, as `data` throws it.
    */
   apply(records: readonly Rec[], versions: ArrayLike<number>, guarded: boolean): void
+  /**
+   * Each row the last commit that changed a row changed, with its version after that commit, as
+   * `data`'s diff gives it (`data-sink.4`): the version column's for a row there, and for a row a
+   * remove took out, the version the remove named. Read once, after `apply`: the commit is let
+   * go, and a second read is empty.
+   */
+  changed(): ReadonlyMap<string, number | undefined>
   /** The row of `key`, by reference, or undefined. */
   row(key: string): unknown
   /** The row's version, a number, or undefined. */
@@ -44,15 +53,31 @@ export interface Store {
 /** A new store on `rt`; `refused` takes each record `data` refuses, with why. */
 export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   const d = $({} as Record<string, unknown>, { runtime: rt, name: 'fero' })
+  // `onReject` runs inside the `lane()` call, after its commit: a `refused` that folded into
+  // this store again would let go of that commit (kept below), and the outer fold would read
+  // none. Only `ClientOptions.fault` runs there, and no public path sets it to app code.
   const guarded = lane(d, { onReject: (r) => refused(r.error) })
   const bare = lane(d)
+  // The last commit that changed a row, kept until `changed()` reads it: `data` hands a function
+  // sink one commit object a commit, and its diff carries each row's version (`data-sink.4`).
+  let last: Commit<unknown> | null = null
+  d.sink((_v, c) => { if (!c.first) last = c })
   // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.get(key)`'s value gives,
   // by reference, with no handle kept, no node made and nothing subscribed. `d.get(key)` keeps a
   // child handle for the source's life, one for each key ever read, so a store read by 100,000
   // keys kept 100,000 handles (C5's review; 7.2 item 17).
   return {
     apply: (records, versions, safe) => {
-      (safe ? guarded : bare)(records, versions)
+      // A commit kept from a call whose fold threw before `changed()` is not this call's: a call
+      // that commits nothing (its writes cancel out) would read it.
+      last = null
+      ;(safe ? guarded : bare)(records, versions)
+    },
+    changed: () => {
+      const out = new Map<string, number | undefined>()
+      if (last !== null) for (const e of last.diff) out.set(String(e.key), e.version)
+      last = null
+      return out
     },
     row: (key) => rowOf(d, key),
     version: (key) => versionOf(d, key),

@@ -14,6 +14,9 @@ doctest = false
 # A test build: flow's rule markers can be switched off one at a time. A
 # build that ships must never have it.
 switch = ["rule/switch"]
+# The check that no subscription a seal passes over had anything to send. Off,
+# it compiles to nothing.
+tally = []
 
 [dependencies]
 rule = { path = "../rule" }

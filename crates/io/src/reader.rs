@@ -13,11 +13,12 @@
 //! (SHELL 2.5, "H3's review fixes").
 //!
 //! Since HT2 (SHELL 2.15, "As built at HT2", picks 4 to 6) a restore
-//! under `group` names its group, and its last is the thread's own number
-//! of its last row: the reader maps it to a chain number as the replay
-//! does, the thread's own row n being the n-th row of its group in this
-//! life, and gives only the group's rows, in pieces that tile chain
-//! numbers from the journal's first row read to that row. And it takes
+//! under `group` names its group, and its last is how many rows the group
+//! wrote in this life, which for a thread that holds one group is the
+//! thread's own number of its last row (spec/SHARED.md pick 9): the reader
+//! gives only the group's rows, the lives' before and that many of this
+//! life's, in pieces that tile chain numbers from the journal's first row
+//! read to the last of them. And it takes
 //! every restore asked before a pass into that one pass, each segment
 //! read once ([`JournalReader::restores`]). Since HT5 (SHELL 2.15, "As
 //! built at HT5: the picks", 13) the reader's thread, asked for one group's
@@ -35,7 +36,7 @@
 //! the newest. And it runs on a thread of its own ([`ReaderThread`]), so a
 //! read holds up neither the kernel thread nor a flush.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
@@ -130,7 +131,7 @@ struct Want<'a> {
     r: &'a Restore,
     rows: Vec<Row>,
     /// Under `group`: this life's rows of the group taken, and the chain
-    /// number of the last, once it is the thread's own last.
+    /// number of the last, once as many are taken as the restore names.
     count: u64,
     to: Option<u64>,
 }
@@ -533,6 +534,39 @@ pub enum ReadAnswer {
     Failed(Refused),
 }
 
+/// A kernel thread's restores asked of the reader and not yet given to
+/// Node, in the order Node asked them. Node gives a piece's rows to the
+/// restore it asked first, and the reader lets a later ask overtake a
+/// restore that waits for its pair, so an answer is held here until every
+/// one before it has come (spec/SHELL.md 2.15, "HT5 on shared threads: its
+/// review's fix, the picks", 1).
+#[derive(Debug, Default)]
+pub struct Asked {
+    waiting: VecDeque<(Restore, Option<Vec<Piece>>)>,
+}
+
+impl Asked {
+    /// Node's next restore, asked of the reader.
+    pub fn ask(&mut self, r: &Restore) {
+        self.waiting.push_back((r.clone(), None));
+    }
+
+    /// The answer to restore `r`, and the pieces Node may have now: its own
+    /// and those that waited behind it, once none before it waits.
+    ///
+    /// # Panics
+    /// An answer to a restore not asked, the caller's fault.
+    pub fn answer(&mut self, r: &Restore, pieces: Vec<Piece>) -> Vec<Piece> {
+        let asked = self.waiting.iter_mut().find(|(ask, got)| got.is_none() && ask == r);
+        asked.expect("io: an answer to a restore not asked (spec/SHELL.md 2.15)").1 = Some(pieces);
+        let mut out = Vec::new();
+        while self.waiting.front().is_some_and(|(_, got)| got.is_some()) {
+            out.extend(self.waiting.pop_front().and_then(|(_, got)| got).unwrap_or_default());
+        }
+        out
+    }
+}
+
 /// The asks the reader's thread takes at once; the rest wait in the
 /// kernel thread's outbox.
 pub const ASKS: usize = 64;
@@ -659,8 +693,8 @@ struct Pairs {
 }
 
 impl Pairs {
-    /// Takes out of `asks` those that go at `now`, in the order asked: every
-    /// one but a group's restore whose resource's other group's is not
+    /// Takes out of `asks` those that go at `now`, in the order they came:
+    /// every one but a group's restore whose resource's other group's is not
     /// asked, did not go without it, and may still come in time.
     fn due(&mut self, asks: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
         self.apart.retain(|_, until| *until > now);
@@ -688,9 +722,10 @@ impl Pairs {
 /// The reader's thread: every ask queued when it wakes taken at once, each
 /// kernel thread's, the restores among them read in one pass
 /// (spec/SHELL.md 2.15, as built at HT2, pick 6, and at HT4, pick 13), and
-/// each answered in the order asked, on its thread's queue. A group's
-/// restore first waits [`PAIR_NS`] at most for its resource's other
-/// group's, and holds up no other ask ([`Pairs`]).
+/// each answered on its thread's queue. A group's restore first waits
+/// [`PAIR_NS`] at most for its resource's other group's, and holds up no
+/// other ask ([`Pairs`]), so a later one of its thread's may be answered
+/// first; [`Asked`] puts them back in order.
 fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool, passed: &AtomicU64) {
     let mut queues = vec![first];
     let mut asks = Vec::new();
@@ -850,5 +885,29 @@ mod tests {
         assert_eq!(go(&mut p, &mut w, vec![], 3 * S + PAIR_NS), [(1, 0)]);
         let long = 5 * S;
         assert_eq!(go(&mut p, &mut w, vec![restore(1, 1, long)], long), []);
+    }
+
+    /// Whatever order the answers come in, a thread steps its restores in
+    /// the order it asked them, each once and whole.
+    #[test]
+    fn a_thread_s_restores_are_stepped_in_the_order_asked() {
+        let of = |r: u8| Restore { resource: [r; 16], group: Some(0), last: 1 };
+        // Two pieces each, named by their first row.
+        let two = |r: u64| [(10 * r, false), (10 * r + 1, true)];
+        let pieces = |r: u64| {
+            two(r).map(|(n, end)| Piece { first: n, last: n, end, rows: Vec::new() }).into_iter().collect::<Vec<_>>()
+        };
+        let firsts = |p: Vec<Piece>| p.iter().map(|p| (p.first, p.end)).collect::<Vec<_>>();
+        let mut asked = Asked::default();
+        // The first resource twice, as one closed and opened again asks.
+        for r in [1, 2, 3, 1] {
+            asked.ask(&of(r));
+        }
+        assert_eq!(firsts(asked.answer(&of(2), pieces(2))), [], "the first has not come");
+        assert_eq!(firsts(asked.answer(&of(1), pieces(1))), [two(1), two(2)].concat());
+        assert_eq!(firsts(asked.answer(&of(1), pieces(4))), [], "the third has not come");
+        assert_eq!(firsts(asked.answer(&of(3), pieces(3))), [two(3), two(4)].concat());
+        asked.ask(&of(5));
+        assert_eq!(firsts(asked.answer(&of(5), pieces(5))), two(5));
     }
 }

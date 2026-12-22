@@ -135,6 +135,13 @@ impl Group {
         self.calls.fresh()
     }
 
+    /// How many records the open batch holds, for Node's own check that a
+    /// step's end missed no group.
+    #[cfg(feature = "tally")]
+    pub(crate) fn unsealed(&self) -> u32 {
+        self.open.count
+    }
+
     /// Each row there, applied: its key's bytes (SHAPES 5.1's row-key
     /// list, its count first), its version and its value's bytes. Rows
     /// come in the order their places were given. Cold code: it unpacks
@@ -387,6 +394,7 @@ impl Group {
             tail: self.tail.room(),
             apply: self.room.room(),
             warm: self.warm.room(),
+            expand: self.warm.expand_rooms(),
             share: self.share.room(),
             window: self.window.room(),
             calls: self.calls.room(),
@@ -420,6 +428,7 @@ impl Group {
             ends_indexed: self.ends.indexed,
             ends_dropped: self.ends.dropped,
             ends_folded: self.ends.folded,
+            ends_runs: self.ends.runs,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             call_list: self.calls.counted(),
             ..self.tally

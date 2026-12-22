@@ -6,7 +6,7 @@
 #
 #   sh perf/pins/ran.sh <want> <dir 0> <dir 1> <dir 2>
 #
-# <want> is `one` or `group`, the setting the run asked for, or `-` when it
+# <want> is `one`, `group` or `shared`, the setting the run asked for, or `-` when it
 # asked for none. A line a server; with a setting asked, a server whose
 # files do not all name it gives a FAIL line and the exit status 1.
 set -eu

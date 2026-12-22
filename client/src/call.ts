@@ -9,6 +9,10 @@
 // and it is not sent again (`stream-numbers.14`). `skipped` reads as done. Its deadline is 10 s
 // from when it was made (pick 8): past it, `timeout`, outcome `refused` if no copy left and
 // `unknown` once one did, its cause the code of its last answer (`error-shape.3`; V5-49 item 1).
+//
+// A call's options, its second argument (API 3.8: `{ once }`, `{ retry }`), are not built yet:
+// each is refused `bad-arg` where the call is issued, and nothing is sent (2.11). Taken and
+// dropped, a `once` name would let a call the user asked to run at most once run twice.
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
@@ -28,6 +32,20 @@ export const callTarget = (path: boolean, leader: () => string, any: () => strin
 export const unknownIsFinal = (): boolean =>
   // Off, the call is sent again, and its number is no hole.
   rule('stream-numbers.14', () => true, false)
+
+/**
+ * A call's options at issue (2.11): none (`undefined`), or an object with no key, since none is
+ * built yet. Any key (`once`, `retry` or another) is `bad-arg`, and so is a second argument that
+ * is not an object. Gives null, or the refusal.
+ */
+export const callOpts = (resource: string, key: readonly string[], opts: unknown): FeroError | null => {
+  if (opts === undefined) return null
+  if (opts === null || typeof opts !== 'object') {
+    return refused('bad-arg', resource, { key, detail: 'call options that are not an object', hint: 'Call the method with its argument alone: its options are not built yet.' })
+  }
+  const k = Object.keys(opts)[0]
+  return k === undefined ? null : refused('bad-arg', resource, { key, detail: `the call option ${k}`, hint: `Leave ${k} out of the call: it is not built yet.` })
+}
 
 /** A call's method and argument, encoded once (`write-surface.2`), or a FeroError at issue. */
 export const encodeCall = (resource: string, key: readonly string[], steps: number, method: string, arg: unknown, tally: Tally): AskBody | FeroError => {

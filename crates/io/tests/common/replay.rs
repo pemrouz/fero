@@ -91,6 +91,7 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     let members = cluster.for_node();
     let groups = groups_of(&m.project, &life.tape);
     let named = match (m.group.as_str(), m.holds()) {
+        ("opened", _) => None,
         ("none" | "all", _) => Some(None),
         (_, held) => held.map(Some),
     };
@@ -101,7 +102,7 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     }
     let own = match m.threads {
         Threads::One => Own::Chain,
-        Threads::Group => Own::Groups { groups: &groups, first: life.first.unwrap_or(1) },
+        Threads::Group | Threads::Shared(_) => Own::Groups { groups: &groups, first: life.first.unwrap_or(1) },
     };
     let made = Made { opts: m.opts(cluster.mine().name, &members), every: m.every, plant: None, own };
     let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;

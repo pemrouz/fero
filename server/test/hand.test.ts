@@ -70,7 +70,7 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
     assert.equal(m.form, 'hand-in', f)
     const w = new Writer(64)
     const head = { resource: unhex(m.resource), group: Number(m.group), link: Number(m.link), ask: Number(m.ask) }
-    putHandIn(w, head, outcomeOf(m.outcome), m.changes.length)
+    putHandIn(w, head, outcomeOf(m.outcome), m.changes.length, m.whole === true)
     for (const c of m.changes as J[]) {
       putChange(w, Number(c.number), encodeAskItem({ kind: 'write', write: { change: changeOf(c.change), guard: guardOf(c.guard), marked: false } }).bytes)
     }
@@ -79,6 +79,16 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
     assert.deepEqual([back.resource, back.group, back.link, back.ask], [head.resource, head.group, head.link, head.ask], `${f}: the head read`)
     assert.deepEqual(back.changes.map((c) => c.number), (m.changes as J[]).map((c) => Number(c.number)), `${f}: the numbers read`)
     assert.equal(back.outcome.kind, m.outcome[0] === 'refused' ? 'refused' : m.outcome[0], `${f}: the outcome read`)
+    assert.equal(back.whole, m.whole === true, `${f}: taken whole or not`)
+  }
+  assert.ok(files.includes('hand-whole-goes.txt'), 'a hand-in taken whole is among them')
+})
+
+test('the stub refuses what wire refuses of a hand-in taken whole: a check, group "none", bit 6 (spec/SURFACE.md 5.8 pick 7)', () => {
+  for (const f of ['bad-hand-whole-check.txt', 'bad-hand-whole-none.txt', 'bad-hand-bit-6.txt']) {
+    const { meaning, bytes } = parse(fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
+    assert.equal(meaning.refused, 'BadHand', f)
+    assert.throws(() => readHand(bytes), Error, f)
   }
 })
 

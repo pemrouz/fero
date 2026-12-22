@@ -19,17 +19,20 @@
 // 2^53 is no fault here.
 import { rule } from './rule.ts'
 import { Refused, Writer, varintLen } from './codec/num.ts'
-import { type AskBody, type Guard, encodeAskItem } from './codec/ask.ts'
-import { type Change, type ChangeType, type Step, putSteps } from './codec/change.ts'
+import { type AskBody, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
+import { type Change, type ChangeType, type Step, HAS_MORE, putChange, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
+import { EMPTY } from './codec/batch.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
 import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
+import { holdsOp } from './op.ts'
+import { ROOM_WAY } from './room.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
-const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
+export const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
 /** The most an item may take, so its ASK fits one frame with room for the head (pick 13). */
@@ -66,17 +69,76 @@ export const stepBytes = (rows: readonly Step[], path: readonly Step[]): number 
 export const pastCap = (name: string, steps: number, body: number): boolean =>
   HEAD_MOST + (nameBytes(name) ?? CAP) + steps + body > CAP
 
+/**
+ * The most bytes a record adds to a batch past its change's (SHAPES 5.2): `wire`'s
+ * `record::HEAD_MOST`, 49, and 3 for an outcome's own bytes, as the kernel's `RECORD_MOST`.
+ */
+export const RECORD_MOST = 52
+/** The most an op's result adds past its operand, as the kernel's `OP_MORE` (spec/SURFACE.md 5.6 pick 9). */
+export const OP_MORE = 8
+/** The most bytes an empty batch takes in: 2^20 less its head and checksum, as the kernel's `ROOM_MOST` (`links.4`). */
+export const ROOM_MOST = 2 ** 20 - EMPTY
+/** The bytes a merge's field set adds past its key's value: its path's count and its step's tag, as the kernel's `FIELD_MORE`. */
+export const FIELD_MORE = 2
+
+/**
+ * What a merge adds past its change and a record's most, as the kernel's `merge_most` reckons it
+ * (spec/SURFACE.md 5.9, 5.12): for each own key of its operand, the field set it makes on a row
+ * that is an object, a record's most, the row key's bytes (its list, count first) and
+ * `FIELD_MORE`. A merge carries no op's 8: on a row not there its record is its operand.
+ */
+export const mergeMore = (change: Change): number => {
+  const value = change.value
+  if (typeof value !== 'object' || value === null) return 0
+  const w = new Writer(32)
+  putSteps(w, change.rows)
+  return Object.keys(value).length * (RECORD_MOST + w.n + FIELD_MORE)
+}
+
+/** The bytes of a change's fields 2 to 4 (SHAPES 5.1), as a record takes it whole. */
+export const changeBytes = (change: Change): number => {
+  const w = new Writer(64)
+  putChange(w, change)
+  return w.n
+}
+
+/**
+ * Whether changes whose items took `item` bytes, `ops` of them ops, would make records past an
+ * empty batch's room, as the kernel's batch cut reckons them (spec/SURFACE.md 5.10 pick 1): each
+ * a record's most past its change's bytes, 8 more for an op, and for a merge `more`, its keys'
+ * records ([`mergeMore`]). `changes` measures them, and is called only near the bound, since an
+ * item's bytes hold its change's.
+ */
+export const pastRoom = (item: number, count: number, ops: number, changes: () => number, more = 0): boolean => {
+  const records = count * RECORD_MOST + ops * OP_MORE + more
+  return item + records > ROOM_MOST && changes() + records > ROOM_MOST
+}
+
+/** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
+export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
+
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
-/** A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it in an Ack. */
-export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, body: AskBody }
+/**
+ * A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it
+ * in an Ack. `op` is its op's kind and bounds, when its value was an op (op.ts): its change's
+ * value is then the operand.
+ */
+export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, op?: Op, body: AskBody }
 
 /** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
 export const GROUPS = '#groups'
 
-/** How many steps of a key are its row: 2 for `#groups`, 1 for every other resource. */
-export const depthOf = (resource: string): number => (resource === GROUPS ? 2 : 1)
+/**
+ * The names held at depth 2 besides `#groups`, a room's partition each row's first step
+ * (spec/SURFACE.md 5.9, the client's room forms, item 3). No step builds a user resource's depth
+ * yet, so only tests fill it; the package's entry does not export it.
+ */
+export const DEEP = new Set<string>()
+
+/** How many steps of a key are its row: 2 for `#groups` and the names in `DEEP`, 1 for every other resource. */
+export const depthOf = (resource: string): number => (resource === GROUPS || DEEP.has(resource) ? 2 : 1)
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>
@@ -86,17 +148,22 @@ export const stepOf = (s: unknown): unknown =>
 /**
  * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
  * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt is shown as its text (SHAPES 2).
+ * `value` is the number an op made (the answer's field 10; spec/SURFACE.md 5.6 pick 8), on an
+ * op's answer only. A repeat's answer, from the leader's kept answer, has none (5.6 pick 8, 7.3
+ * item 12).
  */
 export class Ack {
   readonly key: readonly string[]
   readonly version?: string
   readonly skipped?: true
+  readonly value?: unknown
   readonly #name: AttemptName | null
 
-  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null) {
+  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null, result: { value: unknown } | null = null) {
     this.key = key
     if (version !== undefined) this.version = version
     if (skipped) this.skipped = true
+    if (result !== null) this.value = result.value
     this.#name = name
   }
 
@@ -197,6 +264,16 @@ const textOf = (s: unknown): string => {
 }
 
 /**
+ * A write at the root (`write-surface.5`, its root half; spec/SURFACE.md 5.10 pick 2): `bad-path`,
+ * its hint naming the ways. Off, the plain hint of `bad-path`.
+ */
+export const rootWrite = (resource: string): FeroError =>
+  rule('write-surface.5', () => refused('bad-path', resource, {
+    detail: 'a write at the root',
+    hint: 'Write each row, or each room, on its own; to empty the whole resource, use fero.drop(name), which is not built yet.',
+  }), refused('bad-path', resource, { detail: 'a write at the root' }))
+
+/**
  * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
  * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
  * names is `invalid-key`, and so is a number step at or past 2^53 as the app gave it (V5-61); a field write
@@ -209,8 +286,15 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   const text = made.map(textOf)
   // Off, nothing is checked at issue but what the codec refuses.
   const fault = rule('write-surface.3', () => {
-    if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
-    if (made.length < depth) return refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+    if (made.length === 0) return rootWrite(resource)
+    if (made.length < depth) {
+      const plain = refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+      // A room's key, one step on a resource held at depth 2: its hint names the way to write a
+      // room (`write-surface.5`, its room half; room.ts). Off, the plain bad-path, with no hint.
+      return rule('write-surface.5', () => (made.length === 1 && depth === 2
+        ? refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY })
+        : plain), plain)
+    }
     // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
     // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
     if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
@@ -230,15 +314,28 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /**
- * A version guard from `opts.if` (2.11: `version` only), or a FeroError: `bad-arg` for an `if`
- * that is not `{ version }`; `bad-position` for a version that is not one version's one text,
- * read strictly (SHAPES 3.2; a number, the old form, included).
+ * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11), or a FeroError.
+ * `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, on
+ * any lens too: the leader judges them on the row's presence at the log end on a row's lens
+ * (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2). `{ equals: v }`,
+ * guard kind 2, on any lens too (since A2's last part, 5.11): `v` goes as a value, `undefined`
+ * among them, and the leader compares it deeply with the row or the field at the log end. `v` is
+ * encoded once, with the write; a `v` the codec refuses makes the write `unencodable`, nothing
+ * sent. `bad-arg` for any other `if`, one of two keys or more among them; `bad-position` for a
+ * version that is not one version's one text, read strictly (SHAPES 3.2; a number, the old form,
+ * included).
  */
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
-  if (!(keys.length === 1 && keys[0] === 'version')) {
-    return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }: the other conditions are not built yet.' })
+  const one = keys.length === 1 ? keys[0] : undefined
+  if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
+  if (one === 'equals') return { kind: 'equals', value: (cond as { equals: unknown }).equals }
+  if (one !== 'version') {
+    return refused('bad-arg', resource, {
+      detail: 'an if that is not { version }, { absent: true }, { present: true } or { equals }',
+      hint: 'Use if: { version }, if: { absent: true }, if: { present: true } or if: { equals: value }: the other conditions are not built yet.',
+    })
   }
   const v = (cond as { version: unknown }).version
   try {
@@ -251,32 +348,70 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   }
 }
 
-/** The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). */
-export const optsOf = (resource: string, opts: unknown): { cond: unknown, from: unknown } | FeroError => {
+/**
+ * The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). On a
+ * field write (`field`), a `ttl` or a `while` is `field-ttl` before it is looked at as not built
+ * (`field-records.2`, its issuing half; spec/SURFACE.md 5.8 pick 10).
+ */
+export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown } | FeroError => {
   if (opts === undefined) return { cond: undefined, from: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
-    if (k !== 'if' && k !== 'from') return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
+    if (k === 'if' || k === 'from') continue
+    const tie = fieldTie(resource, field, k)
+    if (tie !== null) return tie
+    return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
   const o = opts as { if?: unknown, from?: unknown }
   return { cond: o.if, from: o.from }
 }
 
+/**
+ * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,
+ * its issuing half): a lifetime is a row's (API 3.4). Null when `k` is neither, or not on a field.
+ */
+const fieldTie = (resource: string, field: boolean, k: string): FeroError | null =>
+  // Off, it is looked at as any option not built yet: bad-arg.
+  field && (k === 'ttl' || k === 'while') && rule('field-records.2', () => true, false)
+    ? refused('field-ttl', resource, { detail: `${k} on a field write`, hint: `A ${k} is a row's: a field takes none.` })
+    : null
+
 /** Counts of the client's work, for the counted pins (CL1, CL2). */
 export interface Tally { encodes: number, frames: number }
 
-/** The item of a write, encoded once (`write-surface.2`): a FeroError when the codec refuses it. */
-export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally): AskBody | FeroError => {
+/**
+ * The item of a write, encoded once (`write-surface.2`), with its op when it has one: a FeroError
+ * when the codec refuses it. A value the codec refuses because an op sits inside it is `bad-arg`:
+ * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
+ */
+export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally, op?: Op): AskBody | FeroError => {
   try {
     tally.encodes++
-    const body = encodeAskItem({ kind: 'write', write: { change, guard, marked } })
+    const body = encodeAskItem({ kind: 'write', write: op === undefined ? { change, guard, marked } : { change, guard, marked, op } })
+    // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
+    // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
+    // records, as the kernel reckons it (5.12). Off, only the frame's cap.
+    const merge = op?.kind === 'merge'
+    const ops = op === undefined || merge ? 0 : 1
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), merge ? mergeMore(change) : 0), false)) {
+      return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
+    }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e
+    if (holdsOp(change.value)) {
+      return refused('bad-arg', resource, { key: key.text, detail: 'an op inside a value', hint: 'Give an op as a set\'s whole value: set(op.incr(1)) on the lens of the number.' })
+    }
     return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
 }
+
+/**
+ * Whether a write's encoded item carries an op: its kind byte's bit 7 and a more-flags byte of
+ * bit 5. A room write sets bit 7 too, with bit 6 (spec/SURFACE.md 5.9): it carries none.
+ */
+export const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && body.bytes[1] === MORE_OP
 
 /** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
 export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {

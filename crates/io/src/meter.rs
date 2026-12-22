@@ -56,7 +56,7 @@ pub struct Meter {
     pub sent_bytes: AtomicU64,
     /// Bytes put on the tape.
     pub tape: AtomicU64,
-    /// Entries the first resource's groups applied.
+    /// Entries its groups applied.
     pub applied: AtomicU64,
     /// Steps in which they applied some.
     pub applying: AtomicU64,

@@ -6,8 +6,8 @@
 #
 # <pin> is one of perf/pins/run.sh's pins, or `addon:<row>` for one of
 # perf/addon/run.sh's rows. Each <form> is `base` (the kept build
-# TURNS_BASE names, made by perf/pins/keep.sh), `one` or `group` (the
-# kernel threads asked: PINS_THREADS, or ADDON_THREADS for the addon) or
+# TURNS_BASE names, made by perf/pins/keep.sh), `one`, `group` or `shared`
+# (the kernel threads asked: PINS_THREADS, or ADDON_THREADS for the addon) or
 # `tree` (the tree's own, nothing asked), each with `+meter` for a run with
 # the meter on (perf09 and perf09-writer only), its kept files in a folder.
 # It runs TURNS_ROUNDS rounds (3), the forms in the order given in each,
@@ -44,7 +44,7 @@ for form in $forms; do
   base)
     if [ -z "$base" ]; then echo "FAIL turns: base needs TURNS_BASE, a folder perf/pins/keep.sh made" && exit 2; fi
     ;;
-  one | group | tree) ;;
+  one | group | shared | tree) ;;
   *) echo "FAIL turns: no form $form" && exit 2 ;;
   esac
   if [ "$f" != "$form" ]; then
@@ -77,9 +77,9 @@ while [ "$r" -le "$rounds" ]; do
     fi
     case $runner:$f in
     pins:base) set -- "$@" PINS_BUILD="$base" ;;
-    pins:one | pins:group) set -- "$@" PINS_THREADS="$f" ;;
+    pins:one | pins:group | pins:shared) set -- "$@" PINS_THREADS="$f" ;;
     addon:base) set -- "$@" ADDON_BUILD="$base" ;;
-    addon:one | addon:group) set -- "$@" ADDON_THREADS="$f" ;;
+    addon:one | addon:group | addon:shared) set -- "$@" ADDON_THREADS="$f" ;;
     esac
     if [ $runner = pins ]; then
       set -- "$@" sh perf/pins/run.sh "$pin"

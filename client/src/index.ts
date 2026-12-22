@@ -7,8 +7,9 @@
 // resolves once both are answered: a server reached, the layout and the leaders learned, no
 // rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, destroy }`: `data` is the root lens (lens.ts), `set`
-// and `remove` the array forms (API 3.4). Each open gives a handle of its own, and `destroy()`
+// The handle is `{ name, data, set, remove, batch, destroy }`: `data` is the root lens (lens.ts),
+// `set` and `remove` the array forms (API 3.4), `batch` several changes to one partition, all or
+// none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
 // closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
 // `f.data.connect()` read through the lens (select.ts).
@@ -20,7 +21,7 @@ import { rule } from './rule.ts'
 import { type Client, type OpenEvent, type Resource } from './client.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, ended, pastCap } from './write.ts'
+import { type Ack, type Handle, depthOf, ended, pastCap } from './write.ts'
 
 /** A server's options: on a client's open, each is refused `config` (`open.1`'s half). */
 const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape'])
@@ -37,6 +38,8 @@ export interface Opened {
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`. */
   remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
+  /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
+  batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Ends this handle. Gives true the first time. */
   destroy(): Promise<boolean>
 }
@@ -108,16 +111,23 @@ const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
 const handleOf = (c: Client, res: Resource): Opened => {
   const name = res.name
   const holder = c.hold(res)
+  const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
+    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts, undefined, undefined, assign)
+    if (!(r instanceof FeroError)) return r
+    if (assign) throw r
+    return ended(name, false, r)
+  }
   const host: LensHost = {
     name,
     write: (steps, verb, value, opts, assign) => {
-      const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
-      if (!(r instanceof FeroError)) return r
-      if (assign) throw r
-      return ended(name, false, r)
+      // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
+      // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
+      if (assign || steps.length !== 1 || depthOf(name) !== 2) return plain(steps, verb, value, opts, assign)
+      const r = c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+      return r instanceof FeroError ? ended(name, false, r) : r
     },
-    call: (steps, method, arg) => {
-      const r = c.call(holder, steps, method, arg)
+    call: (steps, method, arg, opts) => {
+      const r = c.call(holder, steps, method, arg, opts)
       return r instanceof FeroError ? ended(name, false, r) : r
     },
     get: (steps, args) => c.get(holder, steps, args),
@@ -125,13 +135,18 @@ const handleOf = (c: Client, res: Resource): Opened => {
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
-    return (steps instanceof FeroError ? ended(name, false, steps) : host.write(steps, verb, value, opts, false)) as Handle<Ack>
+    // The array form is never a room's verb: `f.set([room], v)` is `bad-path` at its key.
+    return (steps instanceof FeroError ? ended(name, false, steps) : plain(steps, verb, value, opts, false)) as Handle<Ack>
   }
   return {
     name,
     data: lens(host, []),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
+    batch: (writes, opts) => {
+      const r = c.batch(holder, writes, opts)
+      return r instanceof FeroError ? ended(name, false, r) : r
+    },
     destroy: () => {
       // Off, the writes and calls in flight are left waiting.
       rule('open.6', () => c.answerDestroyed(holder))
@@ -143,3 +158,4 @@ const handleOf = (c: Client, res: Resource): Opened => {
 export { Client } from './client.ts'
 export { FeroError } from './error.ts'
 export { Ack } from './write.ts'
+export { op, type Op } from './op.ts'

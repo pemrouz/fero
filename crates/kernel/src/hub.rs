@@ -9,9 +9,13 @@
 //! - [`merge`]: the woken threads' gathered items laid out in pick 16's
 //!   order, kind by kind, a kind's parts by the giving thread's resource
 //!   number and group (the front first), each part's items in its own
-//!   order, and each kind 7 and 8 entry's start carried along;
+//!   order, and each kind 7 and 8 entry's start carried along; a
+//!   resource's kinds 7 and 8 side by side, whichever threads gave them;
 //! - [`take`]: Node's take and its part, moved out whole, over any such
 //!   list: under `one` Node runs it over its own gathered list;
+//! - [`Router::merge`]: the same where a thread may hold groups of several
+//!   resources (spec/SHARED.md): each root call is kept under the resource
+//!   its own `ASK` names;
 //! - [`Router`]: for each message of a frame, its thread, every thread or
 //!   the front, from the routing table and each link's sub numbers, and
 //!   whether a `SUB` reuses a number live at another thread (form 9 owed
@@ -22,9 +26,11 @@
 //! - [`tag`]: a forward's ask number, its thread times 2^40 plus its count
 //!   on its link from 1;
 //! - [`Line`]: every call of the line over all of these, asking the threads
-//!   by one door ([`Door`]).
+//!   by one door ([`Door`]);
+//! - [`Seats`]: which thread each group runs on, with a limit on the
+//!   threads made or none (spec/SHARED.md).
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -34,8 +40,10 @@ use wire::num::{ix, ix64, len64, put_varint};
 use wire::{Keys, Reader};
 
 mod line;
+mod seats;
 
 pub use line::{Ask, Door, Got, Line, Part};
+pub use seats::{Seat, Seats};
 
 /// The front thread's number: thread 0, which holds no group.
 pub const FRONT: u64 = 0;
@@ -143,7 +151,10 @@ fn body_len(items: &[u8], at: u64) -> u64 {
 pub struct Gathered<'a> {
     /// The giving thread.
     pub thread: u64,
-    /// The resource number and group it holds; `None` for the front.
+    /// The resource number and group it holds; `None` for the front. A
+    /// thread that holds several groups names one of them, by which its
+    /// part is ordered: its notices go by the group each names, and
+    /// [`Router::merge`] reads each root call's own resource.
     pub from: Option<(u64, u16)>,
     /// Its items, in its own pick 16 order.
     pub items: &'a [u8],
@@ -161,55 +172,103 @@ pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 /// Lays the parts out into `list`, which it empties first: every kind 3,
 /// then kinds 7 and 8, then 9, 12, 1 and 11, 10, and 2; within a kind by
 /// the giving thread's resource number and group, the front first, each
-/// part's items in its own order. It reads only each item's head, but a
-/// kind 2 item's `ASK`, whose link and ask number it keeps in `calls` when
-/// it is a root call's.
+/// part's items in its own order. Kinds 7 and 8 go resource by resource,
+/// in the order the parts first name one, and group by group in it: a
+/// thread may hold groups of several resources (spec/SHARED.md), and the
+/// main thread tells a resource's notices to `data` as one commit. It
+/// reads only each item's head, a kind 7 or 8 item's group, and a kind 2
+/// item's `ASK`, whose link and ask number it keeps in `calls` when it is
+/// a root call's.
 ///
 /// # Panics
 /// A part whose items do not walk by their heads: the giver's fault.
 pub fn merge(parts: &mut [Gathered<'_>], list: &mut List, calls: &mut Calls) {
+    lay(parts, list, &mut |call, _, p| {
+        calls.insert(call, (p.thread, p.from.map_or(0, |f| f.0)));
+    });
+}
+
+/// What [`lay`] tells of each root call: its link and ask number, its
+/// `ASK`, and the part that gave it.
+type Root<'c> = dyn FnMut((u32, u64), &wire::ask::Ask<'_>, &Gathered<'_>) + 'c;
+
+/// [`merge`]'s walk, each root call told to `root`.
+fn lay(parts: &mut [Gathered<'_>], list: &mut List, root: &mut Root<'_>) {
     list.clear();
     let mut keys = Keys::new();
     parts.sort_by_key(|p| p.from);
+    // Kinds 7 and 8: their resource's place in the order the parts first
+    // name one, their group, their part, and where they lie in it.
+    let mut told: BTreeMap<[u8; 16], u64> = BTreeMap::new();
+    let mut next = 0;
+    let mut notices: Vec<(u64, u16, u64, u64, u64)> = Vec::new();
     for r in 0..7 {
-        for p in parts.iter() {
+        for (n, p) in (0u64..).zip(parts.iter()) {
             let mut at = 0;
             while at < len64(p.items) {
                 let end = at + HEAD + body_len(p.items, at);
                 assert!(end <= len64(p.items), "kernel: a gathered item runs past its part");
                 let kind = p.items[ix64(at)];
                 if rank(kind) == r {
-                    let base = len64(&list.items);
-                    list.items.extend_from_slice(&p.items[ix64(at)..ix64(end)]);
-                    let lo = p.cuts.partition_point(|&c| c < at);
-                    let hi = p.cuts.partition_point(|&c| c < end);
-                    list.cuts.extend(p.cuts[lo..hi].iter().map(|&c| c - at + base));
+                    if r == rank(NOTICES) {
+                        let (id, group) = group_of(&p.items[ix64(at + HEAD)..ix64(end)]);
+                        let place = *told.entry(id).or_insert(next);
+                        next = next.max(place + 1);
+                        notices.push((place, group, n, at, end));
+                    } else {
+                        put_item(list, p, at, end);
+                    }
                     if kind == CALL {
-                        if let Some(call) = root_call(&p.items[ix64(at + HEAD)..ix64(end)], &mut keys) {
-                            calls.insert(call, (p.thread, p.from.map_or(0, |f| f.0)));
-                        }
+                        root_call(&p.items[ix64(at + HEAD)..ix64(end)], &mut keys, &mut |call, a| root(call, a, p));
                     }
                 }
                 at = end;
             }
         }
+        // Stable: a group's items stay in their own order.
+        notices.sort_by_key(|&(resource, group, ..)| (resource, group));
+        for (_, _, n, at, end) in notices.drain(..) {
+            put_item(list, &parts[ix64(n)], at, end);
+        }
     }
 }
 
-/// A kind 2 item's link and ask number, when it is a root call's: its
-/// `u32` link, then the whole `ASK` message (its verb, flags and length,
-/// then its body), read strictly, a call with no row key.
+/// The item of `p` from `at` to `end` laid out next in `list`, its
+/// entries' starts carried along.
+fn put_item(list: &mut List, p: &Gathered<'_>, at: u64, end: u64) {
+    let base = len64(&list.items);
+    list.items.extend_from_slice(&p.items[ix64(at)..ix64(end)]);
+    let lo = p.cuts.partition_point(|&c| c < at);
+    let hi = p.cuts.partition_point(|&c| c < end);
+    list.cuts.extend(p.cuts[lo..hi].iter().map(|&c| c - at + base));
+}
+
+/// The resource id and group a kind 7 or 8 item's body starts with.
+///
+/// # Panics
+/// A body shorter than its group: the giver's fault.
+fn group_of(body: &[u8]) -> ([u8; 16], u16) {
+    let bad = "kernel: a kind 7 or 8 item starts with its group (SHAPES 10.3)";
+    let mut r = Reader::new(body);
+    (r.take16().expect(bad), r.u16().expect(bad))
+}
+
+/// Tells `root` a kind 2 item's link, ask number and `ASK`, when it is a
+/// root call's: its `u32` link, then the whole `ASK` message (its verb,
+/// flags and length, then its body), read strictly, a call with no row key.
 ///
 /// # Panics
 /// An item that does not hold a link and a whole `ASK` that reads: the
 /// giver's fault.
-fn root_call(body: &[u8], keys: &mut Keys) -> Option<(u32, u64)> {
+fn root_call(body: &[u8], keys: &mut Keys, root: &mut dyn FnMut((u32, u64), &wire::ask::Ask<'_>)) {
     let bad = "kernel: a kind 2 item holds a link and a whole ASK that reads (SHAPES 10.3)";
     let mut r = Reader::new(body);
     let link = r.u32().expect(bad);
     let (_, flags, len) = (r.u8().expect(bad), r.u8().expect(bad), r.u32().expect(bad));
     let a = read_ask(flags, r.take(u64::from(len)).expect(bad), keys).expect(bad);
-    (a.kind == AskKind::Call && a.rows.left() == 0).then_some((link, a.ask))
+    if a.kind == AskKind::Call && a.rows.left() == 0 {
+        root((link, a.ask), &a);
+    }
 }
 
 /// Call 2, a take, from `list` into `buf` (SHAPES 10.3, as picked at H4c):
@@ -289,6 +348,10 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     e - start + 5
 }
 
+/// The ended sub numbers the routing keeps for a link, the last ones
+/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
+pub const ENDED_KEPT: u64 = 64;
+
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Routed {
@@ -296,7 +359,8 @@ pub enum Routed {
     To(u64),
     /// To every thread.
     Every,
-    /// A `SUB` whose number is live on its link at thread `held`: form 9
+    /// A `SUB` whose number is live on its link at thread `held`, or was
+    /// till its `END`, which that thread may not have read yet: form 9
     /// goes to `held` first, and the `SUB` to thread `to` once `held`'s
     /// answer has come back.
     Again {
@@ -325,6 +389,9 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
+    /// Each link's last [`ENDED_KEPT`] ended numbers, the oldest first,
+    /// each with the thread that held it.
+    ended: BTreeMap<u32, VecDeque<(u64, u64)>>,
     /// The member links up ([`Router::up`]).
     members: BTreeSet<u32>,
     /// Each thread the table names, with the groups it holds, each its
@@ -376,6 +443,28 @@ impl Router {
         self.calls.retain(|_, c| c.1 != number);
     }
 
+    /// [`merge`] with each root call kept under the resource its own `ASK`
+    /// names, as the route reads it (its check's name, else field 3's id),
+    /// not under its part's: a thread that holds groups of several
+    /// resources (spec/SHARED.md) gives root calls of each, and a close of
+    /// one must leave the others' ends their way. A call of a resource the
+    /// table does not hold is not kept.
+    ///
+    /// # Panics
+    /// As [`merge`]'s.
+    pub fn merge(&mut self, parts: &mut [Gathered<'_>], list: &mut List) {
+        let (names, ids, calls) = (&self.names, &self.ids, &mut self.calls);
+        lay(parts, list, &mut |call, a, p| {
+            let number = match a.check {
+                Some(c) => names.get(c.name),
+                None => ids.get(&a.resource),
+            };
+            if let Some(&number) = number {
+                calls.insert(call, (p.thread, number));
+            }
+        });
+    }
+
     /// The threads of resource `number`'s groups, when it is open.
     #[must_use]
     pub fn threads(&self, number: u64) -> Option<[u64; 2]> {
@@ -396,6 +485,13 @@ impl Router {
         self.held.get(&thread).and_then(|g| g.first().copied())
     }
 
+    /// The groups open on `thread`, each by its resource's id and its own
+    /// number, in the order of their resources' numbers.
+    pub fn on(&self, thread: u64) -> impl Iterator<Item = ([u8; 16], u16)> + '_ {
+        let held = self.held.get(&thread).into_iter().flatten();
+        held.filter_map(|&(n, g)| self.open.get(&n).map(|o| (o.id, g)))
+    }
+
     /// Every group open, by its resource's id and its number, rising.
     pub fn groups(&self) -> impl Iterator<Item = ([u8; 16], u16)> + '_ {
         self.ids.keys().flat_map(|&id| [(id, 0), (id, 1)])
@@ -412,6 +508,7 @@ impl Router {
     /// member's no more.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
+        self.ended.remove(&link);
         self.calls.retain(|&(l, _), _| l != link);
         self.members.remove(&link);
     }
@@ -438,18 +535,34 @@ impl Router {
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
-                match self.subs.insert((link, s.sub), to) {
+                let ended = self.used_again(link, s.sub);
+                match self.subs.insert((link, s.sub), to).or(ended) {
                     Some(held) if held != to => Routed::Again { held, to },
                     _ => Routed::To(to),
                 }
             }
             END => {
                 let sub = Reader::new(body).varint().ok();
-                Routed::To(sub.and_then(|s| self.subs.remove(&(link, s))).unwrap_or(FRONT))
+                let held = sub.and_then(|s| self.subs.remove(&(link, s)).map(|t| (s, t)));
+                let Some((sub, thread)) = held else { return Routed::To(FRONT) };
+                let kept = self.ended.entry(link).or_default();
+                if kept.len() == ix64(ENDED_KEPT) {
+                    kept.pop_front();
+                }
+                kept.push_back((sub, thread));
+                Routed::To(thread)
             }
             v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
             _ => Routed::To(FRONT),
         }
+    }
+
+    /// The thread that held `sub` of `link` till its `END`, if the routing
+    /// keeps it; the number is in use again, so it is kept no more.
+    fn used_again(&mut self, link: u32, sub: u64) -> Option<u64> {
+        let kept = self.ended.get_mut(&link)?;
+        let at = kept.iter().position(|&(s, _)| s == sub)?;
+        kept.remove(at).map(|(_, thread)| thread)
     }
 
     /// A Raft verb: by the group its field 1 names, the first 18 bytes.

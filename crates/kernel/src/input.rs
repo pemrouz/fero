@@ -58,12 +58,14 @@ pub struct Entry<'a> {
 }
 
 /// The batches a caller holds sealed and not yet applied, which the judge
-/// reads through the door for `shape-rule.2` (DESIGN 2.5, "How the judge
-/// reads the log end for `shape-rule.2`"): the kernel keeps no log-end
+/// reads through the door for the value at the log end (DESIGN 2.5, "How
+/// the judge reads the log end for `shape-rule.2`", and since slice 4's
+/// A2 every value check, spec/SURFACE.md 5.6): the kernel keeps no log-end
 /// value, and a sealed batch leaves the group with the caller. Only an ask
-/// and a hand-in read it ([`crate::Group::step_held`]), and only for a
-/// field write or remove on a key whose log end is past its applied
-/// version, a record of which sits in a batch sealed and not yet applied.
+/// and a hand-in read it ([`crate::Group::step_held`]), and only on a key
+/// whose log end is past its applied version, a record of which sits in a
+/// batch sealed and not yet applied: for a field write or remove, its
+/// guard and its op among them, and for an op on a whole row.
 /// The kernel copies nothing out of it and keeps nothing from it past the
 /// step.
 pub trait Held {

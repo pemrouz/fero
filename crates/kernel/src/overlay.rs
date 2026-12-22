@@ -99,6 +99,21 @@ impl Overlay {
         u32::try_from(id).expect("kernel: an overlay id is below 2^31")
     }
 
+    /// Takes back overlay id `id`, the last key put, before a batch's
+    /// first item put it (`writer-judging.6`; `whole.rs`): no tail row
+    /// names it any more, and its index entry is gone.
+    pub(crate) fn unput(&mut self, id: u32) {
+        let held = u64::try_from(self.rows.len()).unwrap_or(u64::MAX);
+        assert!(
+            held > 0 && (self.first + held - 1) % IDS == u64::from(id),
+            "kernel: a batch takes back only the overlay's last key"
+        );
+        if let Some(r) = self.rows.pop_back() {
+            assert!(r.refs == 0, "kernel: a key taken back is named by no tail row");
+            self.keys.truncate(ix(r.at));
+        }
+    }
+
     /// Whether overlay id `id` holds `key`.
     pub(crate) fn key_is(&self, id: u32, key: &[u8]) -> bool {
         self.key(&self.rows[ix(self.at(id))]) == key

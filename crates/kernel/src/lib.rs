@@ -171,6 +171,7 @@ pub mod tally;
 pub mod tape;
 mod time;
 pub mod view;
+mod whole;
 mod window;
 
 pub use big::Big;
