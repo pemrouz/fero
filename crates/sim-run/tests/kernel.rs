@@ -628,6 +628,30 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // it is pinned as turning no table red, and bites in a switched copy
     // of `tests/raft_door.rs` instead (row D26).
     let unstored: [&str; 1] = ["journal.7"];
+    // Slice 2's kernel files, built beside step HT and not yet called by
+    // Node (spec/HEAL.md 6): no world of the simulator reaches them, so
+    // each id is pinned as turning no table red, and bites in a switched
+    // copy of its own plants test instead (`tests/members_plants.rs`,
+    // `tests/snap_plants.rs`, `tests/home_plants.rs`).
+    let healing: [&str; 17] = [
+        "growth.5",
+        "handback.5",
+        "handback.6",
+        "home-records.1",
+        "judging-state.1",
+        "link-pings.2",
+        "link-pings.3",
+        "link-pings.4",
+        "meta-directory.1",
+        "meta-directory.4",
+        "raft-config.15",
+        "raft-snapshot.1",
+        "raft-snapshot.4",
+        "raft-snapshot.5",
+        "raft-snapshot.9",
+        "tier.10",
+        "tier.8",
+    ];
     let pinned: [(&str, &[&str]); 37] = [
         (
             "batch-checksum.1",
@@ -991,10 +1015,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ids.sort();
     ids.dedup();
     let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
-    named.extend(node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored).map(|id| (*id).to_string()));
+    named.extend(
+        node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored).chain(&healing).map(|id| (*id).to_string()),
+    );
     named.sort();
     assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
-    for id in node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored) {
+    for id in node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored).chain(&healing) {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(1), "{out}");
         assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 37\n")), "{id}: {out}");
