@@ -260,6 +260,7 @@ pub struct Kept {
     pub learners: Vec<u64>,
     pub leader: u64,
     pub placement: Vec<u64>,
+    pub placed: bool,
     pub preferred: u64,
     pub at: u64,
 }
@@ -329,6 +330,7 @@ impl Model {
                         learners: s.learners.clone(),
                         leader: s.leader,
                         placement: s.placement.clone(),
+                        placed: false,
                         preferred: s.preferred,
                         at: s.at,
                     },
@@ -345,9 +347,12 @@ impl Model {
         let mut k = k;
         match s.kind {
             GroupKind::FirstPlacement => {
-                if s.placement.len() <= k.placement.len() {
+                // Taken once, while the record holds none, and only when
+                // it names more machines.
+                if k.placed || s.placement.len() <= k.placement.len() {
                     return;
                 }
+                k.placed = true;
                 // Least preferred first, as the table stands before this
                 // record, then the lower peer id.
                 let mut p = s.placement.clone();
@@ -390,6 +395,7 @@ impl Model {
                 learners: r.learners.to_vec(),
                 leader: r.leader,
                 placement: r.placement.to_vec(),
+                placed: r.placed,
                 preferred: r.preferred,
                 at: r.at,
             });

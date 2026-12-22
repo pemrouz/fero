@@ -28,6 +28,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_lead_hint_before_the_first_placement_is_kept", a_lead_hint_before_the_first_placement_is_kept),
     ("a_hint_the_placement_leaves_out_is_picked_again", a_hint_the_placement_leaves_out_is_picked_again),
     ("a_second_proposal_changes_nothing", a_second_proposal_changes_nothing),
+    ("a_first_placement_is_taken_once", a_first_placement_is_taken_once),
     (
         "a_first_placement_after_a_longer_update_changes_nothing",
         a_first_placement_after_a_longer_update_changes_nothing,
@@ -95,6 +96,7 @@ fn the_first_entry_makes_every_record() -> Result<(), String> {
         same(&format!("group {g}'s leader"), r.leader, A)?;
         same(&format!("group {g}'s preferred member"), r.preferred, 0)?;
         same(&format!("group {g}'s incarnation and at"), (r.incarnation, r.at), (0, 0))?;
+        hold(!r.placed, "no first placement taken at founding")?;
     }
     same("groups", h.groups().map(|(g, _)| g).collect::<Vec<_>>(), vec![0, 1, 2, 3])?;
     hold(h.record(4).is_none(), "group 4 has no record")
@@ -287,6 +289,22 @@ fn a_second_proposal_changes_nothing() -> Result<(), String> {
     same("the record", rec(&h, 1)?, rec(&before, 1)?)?;
     same("the placement", rec(&h, 1)?.placement, &[A, B, C][..])?;
     same("groups that prefer A", h.prefers(A), 1)
+}
+
+/// The founding model's `line:home-first`: a first placement is taken only
+/// while the record holds none. A later one changes nothing, even when it
+/// names more machines than the first: taken, it would order the placement
+/// again after the group took the first into its log.
+fn a_first_placement_is_taken_once() -> Result<(), String> {
+    let mut h = founded(3)?;
+    // With two machines listed, a first placement of both.
+    apply(&mut h, 2, &first_placement(1, 0, &[B, A]))?;
+    same("the first", rec(&h, 1)?.placement, &[A, B][..])?;
+    hold(rec(&h, 1)?.placed, "the record marked placed")?;
+    let before = h.clone();
+    same("a longer second", apply(&mut h, 3, &first_placement(1, 0, &[C, B, A]))?, Applied::Nothing)?;
+    same("the placement", rec(&h, 1)?.placement, &[A, B][..])?;
+    same("the record", rec(&h, 1)?, rec(&before, 1)?)
 }
 
 /// A first placement that comes after an update whose placement names more

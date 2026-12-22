@@ -139,6 +139,9 @@ pub struct Record<'a> {
     pub leader: u64,
     /// Its placement, in its order.
     pub placement: &'a [u64],
+    /// Whether it took a first placement: a later one changes nothing, so
+    /// a group's leader sends one once and updates after.
+    pub placed: bool,
     /// Its preferred member, 0 for none.
     pub preferred: u64,
     /// The group's own log index the record reflects.
@@ -149,6 +152,7 @@ pub struct Record<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Rec {
     made: bool,
+    placed: bool,
     incarnation: u64,
     leader: u64,
     preferred: u64,
@@ -474,11 +478,14 @@ impl Home {
         }
         match g.kind {
             GroupKind::FirstPlacement => {
-                // Taken only when it names more machines: a second
-                // proposal, or one after a longer update, changes nothing.
-                if g.placement.count() <= len64(&rec.placement) {
+                // Taken once, while the record holds none (the founding
+                // model's `line:home-first`), and only when it names more
+                // machines: a second proposal, however long, or one after
+                // a longer update, changes nothing.
+                if rec.placed || g.placement.count() <= len64(&rec.placement) {
                     return 0;
                 }
+                rec.placed = true;
                 rec.placement.clear();
                 rec.placement.extend(g.placement.iter());
                 // Least preferred first, as the table stands before this
@@ -576,6 +583,7 @@ impl Rec {
             learners: &self.learners,
             leader: self.leader,
             placement: &self.placement,
+            placed: self.placed,
             preferred: self.preferred,
             at: self.at,
         }
