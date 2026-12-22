@@ -391,8 +391,12 @@ impl Heal {
     /// A planner's lead hint for this group, naming machine `peer`
     /// (`planner-hints.3`, `.4`): kept until it is done or dropped (HEAL
     /// 2.6, "When a lead hint is dropped") or a later hint replaces it. A
-    /// hint that names another machine than the one kept starts afresh.
+    /// hint that names another machine than the one kept starts afresh. A
+    /// hint that names peer 0, no machine, is refused and changes nothing.
     pub fn lead_hint(&mut self, peer: u64) {
+        if peer == 0 {
+            return;
+        }
         if self.hint != peer {
             self.hint_at = None;
             self.named = false;

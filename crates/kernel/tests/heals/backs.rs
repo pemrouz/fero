@@ -53,6 +53,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_lead_hint_to_a_learner_waits", a_lead_hint_to_a_learner_waits),
     ("a_later_lead_hint_replaces_the_first", a_later_lead_hint_replaces_the_first),
     ("a_later_lead_hint_sends_its_record_at_once", a_later_lead_hint_sends_its_record_at_once),
+    ("a_lead_hint_naming_no_machine_is_refused", a_lead_hint_naming_no_machine_is_refused),
     ("a_lead_hints_record_goes_while_a_change_is_in_flight", a_lead_hints_record_goes_while_a_change_is_in_flight),
     ("a_lead_hints_record_waits_for_the_groups_record", a_lead_hints_record_waits_for_the_groups_record),
     (
@@ -422,6 +423,16 @@ fn a_later_lead_hint_sends_its_record_at_once() -> Result<(), String> {
     same("the step", b.step(NOW), Got::Hint(C))?;
     b.heal.lead_hint(peer(D));
     same("a step after a hint naming D", b.step(NOW + 1), Got::Hint(D))
+}
+
+/// A lead hint that names no machine (peer 0) is refused: the hint kept
+/// stays, its record asked again after its time.
+fn a_lead_hint_naming_no_machine_is_refused() -> Result<(), String> {
+    let mut b = W { lead_hint: Some(C), ..handing() }.build();
+    same("the step", b.step(NOW), Got::Hint(C))?;
+    b.heal.lead_hint(0);
+    same("a step soon after", b.step(NOW + 1), Got::Wait)?;
+    same("a step a dial's time after", b.step(NOW + AGAIN), Got::Hint(C))
 }
 
 fn a_lead_hints_record_goes_while_a_change_is_in_flight() -> Result<(), String> {

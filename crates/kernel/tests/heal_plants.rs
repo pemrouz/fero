@@ -2,10 +2,11 @@
 //! the kernel's DESIGN 5.4 gate 10, for sites no door input reaches yet):
 //! with the rule switched off, the rows named for it fail a check, and
 //! with every rule on every row is green. The rows are growth's and
-//! healing's (`heals/rows.rs`) and the hand-back's (`heals/backs.rs`). A row that panics is counted apart: with
-//! `meta-directory.1` off, `home.rs`'s site is off too, and most rows
-//! panic in the test's world builder, whose home table then does not hold
-//! the world's record, not in the step.
+//! healing's (`heals/rows.rs`) and the hand-back's (`heals/backs.rs`). A
+//! row that panics is counted apart: with `meta-directory.1` off,
+//! `home.rs`'s site is off too, and most rows panic in the test's world
+//! builder, whose home table then does not hold the world's record, not in
+//! the step.
 //!
 //! Node does not call `heal.rs` until step HT ends (HEAL 6), so no world
 //! reaches these sites, and `sim-run kernel-events --off` turns no table
