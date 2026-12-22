@@ -17,8 +17,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
-import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, text, whereOf, worldSource } from '../view.ts'
+import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, sealLost, text, whereOf, worldSource } from '../view.ts'
+import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
+import { readAsk } from '../../client/src/codec/ask.ts'
 import { ASK } from '../../client/src/codec/frame.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
@@ -208,6 +210,19 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
   ]
   for (const [name, planted, want] of rows) assert.match(check(tr, planted) ?? 'green', want, name)
+  // A server's own write's answer is in the main thread's take, thread 0's, and on no other.
+  const ours = paths.find((x) => x.w.process === null) as Path
+  assert.ok(ours !== undefined, 'a server\'s own write done')
+  assert.equal(check(tr, ours), null)
+  assert.match(check(tr, { ...ours, answers: ours.answers.map((a) => ({ ...a, k: a.k + 1 })) }) ?? 'green', /: its answer: on server \d life \d+ thread 1, but its latest copy came to server \d life \d+(?: thread \d+)?$/, 'an own write answered on another thread')
+  // A sub number a link used again is its last SUB's before the DELTA, not its first.
+  const [key, sbs] = [...tr.subs][0] as [string, NonNullable<ReturnType<Trace['subs']['get']>>]
+  const sb = sbs.at(-1) as (typeof sbs)[number]
+  const again = { ...sb, n: sb.n + 5 }
+  tr.subs.set(key, [...sbs, again])
+  assert.equal(tr.subOf({ ...sb, n: again.n - 1 }, sb.link, sb.sub), sb, 'a SUB before its number was used again')
+  assert.equal(tr.subOf({ ...sb, n: again.n + 1 }, sb.link, sb.sub), again, 'a sub number used again')
+  tr.subs.set(key, sbs)
   // No quiet skip: a viewer that finds no SUB for a DELTA is red, whatever the writes say.
   assert.equal(checkTrace(tr).red, null)
   assert.ok(tr.heard.length > 0, 'DELTAs were sent')
@@ -303,6 +318,8 @@ test('what a life\'s threads had between them: an ask on no list or on two, a ha
     return Uint8Array.from([PART, ...(body.length < 128 ? [body.length] : [(body.length & 127) | 128, body.length >> 7]), ...body])
   })
   red(with1(s, l, k, { tape: all }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on the lists of threads \\d+ and \\d+$`), 'an ask on two lists')
+  // The same frame again at one thread's tape's end: the second is a frame of its own, and its other asks are on no list.
+  red(with1(s, l, k, { tape: (evs) => [...bytes(evs), (evs[e] as (typeof evs)[number]).bytes] }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an equal frame\'s ask on no list')
   // Thread 1's first leader known (form 1) that its resource's other thread took: not on its sender's
   // view, no thread sent it; not on its receiver's tape, it was passed over.
   const sent = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).findIndex((x) => x.kind === 6 && x.bytes[20] === 1)
@@ -315,28 +332,143 @@ test('what a life\'s threads had between them: an ask on no list or on two, a ha
     return bytes(evs.filter((_, i) => i !== at))
   }
   red(with1(0, 1, 2, { tape: took }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a hand-off passed over')
+  // One passed over after others were taken is red too, not the first alone.
+  const known = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).filter((x) => x.kind === 6 && x.bytes[20] === 1).map((x) => Buffer.from(x.bytes.subarray(20)))
+  assert.ok(known.length >= 3, `three hand-offs of form 1 from one thread: ${known.length}`)
+  const second = known[1] as Buffer
+  assert.equal(known.filter((x) => x.equals(second)).length, 1, 'a hand-off with bytes of its own')
+  red(with1(0, 1, 2, { tape: (evs) => bytes(evs.filter((ev) => ev.kind !== HAND || !second.equals(ev.body))) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a later hand-off passed over')
+  // Each form a thread alone sends (spec/SHELL.md 2.15 item 3) needs its sender.
+  for (const form of [1, 2, 5, 6, 8]) red(with1(0, 1, 1, { tape: (evs) => [...bytes(evs), Uint8Array.from([HAND, 22, form, 1, ...new Array<number>(20).fill(0)])] }), new RegExp(`^view base-1: a hand-off of form ${form}: server 0 life 1 thread 1 took it at input \\d+, and no thread sent it$`), `form ${form} that no thread sent`)
   // A lapse applied (form 7, its last byte 1) comes from a thread; one never applied (0) is `io`'s, and needs no sender.
   const lapse = (applied: number) => (evs: ReturnType<typeof events>): Uint8Array[] => [...bytes(evs), Uint8Array.from([HAND, 3, 7, 1, applied])]
   assert.equal(with1(0, 1, 1, { tape: lapse(0) }).threads().red, null, 'a lapse never applied')
   red(with1(0, 1, 1, { tape: lapse(1) }), /^view base-1: a hand-off of form 7: server 0 life 1 thread 1 took it at input \d+, and no thread sent it$/, 'a lapse applied that no thread sent')
-  // A real run's life with a tape that ends without a digest did not stop cleanly: what its lost end
-  // held is not red. With a digest at each tape's end it is, as in a world.
-  const DIGEST = 17
-  const ended = (cut: boolean): string | null => new Trace('base-1', {
+})
+
+// What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15, "As built at HT6: the
+// picks", 4; spec/DEBUGGER.md 4, rule 1): what the ends of the tapes that lost them can hold, and no
+// more. The runs are a seed's, read as a real run's, each tape ended as a clean stop ends it or cut.
+test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal', async (t) => {
+  const r = runner(t)
+  const sim = new Sim(module)
+  let trace: SeedTrace
+  try {
+    await r.load()
+    ;({ trace } = await seedTrace(r, sim, 'base', 1))
+  } finally {
+    r.close()
+  }
+  const src = worldSource(sim, 'base-1', trace)
+  const FRAME = 1, PART = 25, HAND = 23, DIGEST = 17
+  type Events = ReturnType<typeof events>
+  const lives = src.servers.map((ls) => ls.map((x) => ({ x, views: x.views(), evs: x.threads.map((th) => events(th.tape)) })))
+  const headOf = (tape: Uint8Array, evs: Events): Uint8Array => tape.subarray(0, (evs[0] as Events[number]).bytes.byteOffset - tape.byteOffset)
+  /** A digest of so many inputs. A world's tape has one after each input, a real one at a spacing (64 here) and at a clean stop. */
+  const digest = (inputs: bigint): Uint8Array => {
+    const out = new Uint8Array(18)
+    out.set([DIGEST, 16])
+    new DataView(out.buffer).setBigUint64(2, inputs, true)
+    return out
+  }
+  /**
+   * The seed read as a real run. `change`, for one life's thread: the events kept, whether its tape
+   * lost its end, and its sent view.
+   */
+  interface Change { readonly keep?: (e: number) => boolean, readonly lost?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
+  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
     run: null,
     history: undefined,
-    servers: whole.servers.map((lives, i) => (i !== s ? [] : lives.filter((x) => x.l === l).map((x) => ({
-      ...x,
-      threads: x.threads.map((th) => {
-        const evs = events(th.tape)
-        const last = evs.findLast((ev) => ev.kind === DIGEST)?.bytes as Uint8Array
-        const kept = evs.filter((_, at) => th.k !== k || at !== e).map((ev) => ev.bytes)
-        return { ...th, tape: new Uint8Array(Buffer.concat([th.tape.subarray(0, (evs[0] as (typeof evs)[number]).bytes.byteOffset - th.tape.byteOffset), ...kept, ...(cut && th.k === k ? [Uint8Array.from([HAND, 1, 10])] : [last])])) }
-      }),
-    })))),
-  }).threads().red
-  assert.equal(ended(true), null, 'a tape\'s end lost')
-  assert.match(ended(false) ?? 'green', /^a frame taken in part: ask \d+ on link \d+ of server \d life \d+ is on no thread's list$/, 'every tape ended')
+    servers: lives.map((ls, i) => ls.map(({ x, views, evs }) => {
+      const of = (k: number): Change => (i === s && x.l === l ? change[k] ?? {} : {})
+      return {
+        ...x,
+        threads: x.threads.map((th, at) => {
+          const c = of(th.k), own = evs[at] as Events
+          const kept = own.filter((ev, e) => ev.kind !== DIGEST && (c.keep?.(e) ?? true)).map((ev) => ev.bytes)
+          return { ...th, tape: new Uint8Array(Buffer.concat([headOf(th.tape, own), digest(64n), ...kept, c.lost === true ? Uint8Array.from([HAND, 1, 10]) : digest(64_001n)])) }
+        }),
+        views: () => ({ ...views, sent: views.sent.map((v, k) => (of(k).sent === undefined ? v : new Uint8Array(Buffer.concat(records(v as Uint8Array).filter((y, n) => of(k).sent?.(y, n) ?? true).map((y) => y.bytes))))) }),
+      }
+    })),
+  })
+  const none = real(0, 1, {})
+  assert.equal(checkTrace(none).red, null)
+  assert.equal(checkTrace(none).counts.lost, 0)
+
+  // An ask of a frame taken in part, whose thread took a later ask of the same link: the tape cut
+  // before that frame, and the frame taken away from the middle.
+  const asksOf = (evs: Events): { e: number, link: number, part: boolean, highest: number, others: boolean }[] => evs.flatMap((ev, e) => {
+    // Not in the pointer form, which a client's frame never has.
+    if ((ev.kind !== FRAME && ev.kind !== PART) || (ev.body[3] as number) >= 128) return []
+    const part = ev.kind === PART
+    const count = part ? ev.body[4] as number : 0
+    try {
+      const ms = messagesOf(ev.body.subarray(part ? 5 + count : 4), false, part ? new Set(ev.body.subarray(5, 5 + count)) : null).filter((m) => m.verb === ASK)
+      const mine = ms.filter((m) => m.mine).map((m) => readAsk(m.flags, m.body).ask)
+      if (mine.length === 0) return []
+      return [{ e, link: new DataView(ev.body.buffer, ev.body.byteOffset, 4).getUint32(0, true), part, highest: Math.max(...mine), others: ms.some((m) => !m.mine) }]
+    } catch {
+      // A scripted bad frame, or one with a bad ask, is passed over, as the viewer passes it over.
+      return []
+    }
+  })
+  let found: { s: number, l: number, k: number, e: number } | null = null
+  for (const [s, ls] of lives.entries()) for (const { x, evs } of ls) for (const [at, th] of x.threads.entries()) {
+    const asks = asksOf(evs[at] as Events)
+    // A client's link: a member's holds asks of several threads, each numbered on its own.
+    const one = asks.find((p) => p.part && p.others && p.highest < 2 ** 40 && asks.some((q) => q.link === p.link && q.e > p.e && q.highest > p.highest && q.highest < 2 ** 40))
+    if (found === null && th.k > 0 && one !== undefined) found = { s, l: x.l, k: th.k, e: one.e }
+  }
+  assert.ok(found !== null, 'a frame taken in part with a later ask of its link')
+  const { s, l, k, e: at } = found
+  const other = k === 1 ? 2 : 1
+  const onNone = new RegExp(`^a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`)
+  const reds: [string, Trace, RegExp | null][] = [
+    ['the tape cut before the frame', real(s, l, { [k]: { keep: (e) => e < at, lost: true } }), null],
+    ['the same tape, but ended as a clean stop ends it', real(s, l, { [k]: { keep: (e) => e < at } }), onNone],
+    ['another thread\'s tape cut, not the one it was on', real(s, l, { [k]: { keep: (e) => e < at }, [other]: { lost: true } }), onNone],
+    ['taken from the middle of a tape that lost its end', real(s, l, { [k]: { keep: (e) => e !== at, lost: true } }), onNone],
+  ]
+
+  // A hand-off of form 1 thread 1 sent and thread 2 took, the last and one before it.
+  const sent = records(lives[0]?.[0]?.views.sent[1] as Uint8Array).flatMap((x, i) => (x.kind === 6 && x.bytes[20] === 1 ? [i] : []))
+  const [early, late] = [sent[0] as number, sent.at(-1) as number]
+  assert.ok(sent.length >= 2, 'two hand-offs of form 1 from thread 1')
+  const unsent = /^a hand-off of form 1: server 0 life 1 thread 2 took it at input \d+, and no thread sent it$/
+  reds.push(
+    ['a hand-off its sender\'s lost end held', real(0, 1, { 1: { sent: (_, i) => i < late, lost: true } }), null],
+    ['a hand-off with no sender, its sender\'s tape whole', real(0, 1, { 1: { sent: (_, i) => i !== late } }), unsent],
+    ['a hand-off with no sender, another thread\'s end lost', real(0, 1, { 1: { sent: (_, i) => i !== late }, 3: { lost: true } }), unsent],
+    ['a hand-off with no sender, a later one of its sender\'s taken', real(0, 1, { 1: { sent: (_, i) => i !== early, lost: true } }), unsent],
+  )
+  for (const [name, tr, want] of reds) {
+    if (want === null) assert.equal(tr.threads().red, null, name)
+    else assert.match(tr.threads().red ?? 'green', want, name)
+  }
+
+  // The last write a server's thread sealed that another server answered: its seal and what follows
+  // it lost with that tape's end passes by rule 1; with the tape whole it is red.
+  const sealed = none.writes().map((w) => follow(none, w)).filter((p) => isDone(none, p) && p.seals.length === 1 && p.answers[0]?.s !== p.seals[0]?.s)
+  const ledTerm = (p: Path): string => `${p.seals[0]?.group}/${p.seals[0]?.term}/${p.seals[0]?.s}/${p.seals[0]?.l}`
+  // After another seal of its term, so its leader is known; and the last such of its thread.
+  const q = sealed.sort((a, b) => (a.seals[0]?.n ?? 0) - (b.seals[0]?.n ?? 0)).findLast((p) => sealed.some((o) => ledTerm(o) === ledTerm(p) && (o.seals[0]?.n ?? 0) < (p.seals[0]?.n ?? 0))) as Path
+  assert.ok(q !== undefined, 'a write sealed on one server and answered on another')
+  const seal = q.seals[0] as Path['seals'][number]
+  const cutAt = (x: { bytes: Uint8Array }): boolean => new DataView(x.bytes.buffer, x.bytes.byteOffset, x.bytes.byteLength).getUint32(1, true) < seal.n
+  const gone = real(seal.s, seal.l, { [seal.k]: { sent: cutAt, lost: true } })
+  const found1 = (tr: Trace): Path => follow(tr, tr.writes().find((w) => w.id === q.w.id) as Path['w'])
+  assert.deepEqual(sealLost(gone, found1(gone)), { s: seal.s, l: seal.l, k: seal.k, group: seal.group, term: seal.term })
+  assert.equal(check(gone, found1(gone)), null)
+  const kept = real(seal.s, seal.l, { [seal.k]: { sent: cutAt } })
+  assert.equal(sealLost(kept, found1(kept)), null, 'no seal is lost from a tape that kept its end')
+  assert.match(check(kept, found1(kept)) ?? 'green', /: its ask: no batch proposed holds it$/)
+  const beside = real(seal.s, seal.l, { [seal.k]: { sent: cutAt }, 0: { lost: true } })
+  assert.match(check(beside, found1(beside)) ?? 'green', /: its ask: no batch proposed holds it$/, 'the front\'s lost end holds no seal')
+  // Nor does the debugger name a thread that took a copy it never answered, unless its tape lost its end (rule 2).
+  const quiet = (k: number): Path => ({ ...found1(beside), arrivals: [{ ...(q.arrivals[0] as Path['arrivals'][number]), s: seal.s, l: seal.l, k, ask: 2 ** 39 }] })
+  assert.deepEqual(lostOf(beside, quiet(0))?.lives, [{ s: seal.s, l: seal.l, k: 0 }])
+  assert.deepEqual(lostOf(beside, quiet(seal.k))?.lives, [])
 })
 
 test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part by the thread\'s list', () => {

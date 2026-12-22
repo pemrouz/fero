@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
@@ -253,6 +253,31 @@ test('stepping: n, n, p, /<key> and q, from a pipe as from a person', async (t) 
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const heads = r.stdout.split('\n').filter((x) => /^#\d+ /.test(x)).map((x) => x.split('  ')[0])
   assert.deepEqual(heads, ['#1', '#2', '#3', '#2'])
+})
+
+for (const threads of THREADS) test(`a write sealed on no tape that no life is known to have led names the thread of each copy with no answer, under ${threads}`, async () => {
+  const { tr } = await opened('base', 1, threads)
+  // A copy on a group's thread; its batch's seal taken away, with a later seal of its group on the same tape, so rule 1 names none.
+  const p = tr.writes().map((w) => follow(tr, w)).find((x) => isDone(tr, x) && x.arrivals.some((a) => threads === 'one' || a.k > 0) && x.seals.length === 1 && sealLost(tr, { ...x, seals: [] }) === null)
+  assert.ok(p !== undefined, 'such a write')
+  const a = p.arrivals.find((x) => threads === 'one' || x.k > 0) as (typeof p.arrivals)[number]
+  const quiet = { ...a, ask: 2 ** 39 }
+  assert.deepEqual(tr.answersTo(quiet), [])
+  assert.deepEqual(lostOf(tr, { ...p, seals: [], arrivals: [quiet] }), { lives: [{ s: a.s, l: a.l, k: a.k }], why: 'it took a copy and its tape ends with no answer to it' })
+})
+
+test('replay of a real run\'s folder: a life with a thread that has no view is named by that thread', async (t) => {
+  const folder = scratch(t)
+  mkdirSync(path.join(folder, 's0'))
+  const { trace } = await seedTrace('base', 1)
+  const put = (file: string, x: Uint8Array | string): void => writeFileSync(path.join(folder, 's0', file), x)
+  for (const l of [1, 2, 3]) for (const [k, tape] of ((trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[]).slice(0, 3).entries()) put(`${l}-${k}.tape`, tape)
+  put('1-2.gap', 'differs at input 7 by its effects\n')
+  put('2-0.gap', 'differs at input 9 by its effects\n')
+  const r = replayRun({ ...await opened('base', 1), folder, world: null })
+  assert.deepEqual([r.lives, r.same], [3, 1])
+  assert.deepEqual(r.lines.slice(0, 2), ['server 0 life 1: thread 2: differs at input 7 by its effects', 'server 0 life 2: differs at input 9 by its effects'])
+  assert.match(r.lines[2] as string, /^server 0 life 3: same \(\d+ inputs on 3 threads, replayed by io's example trace\)$/)
 })
 
 for (const threads of THREADS) test(`replay: each life of seed 1 the same; a digest changed on one tape differs there, and the command fails, under ${threads}`, async (t) => {

@@ -118,7 +118,7 @@ export const lostOf = (tr: Trace, path: Path): Lost | null => {
   if (led !== null) return { lives: [{ s: led.s, l: led.l, k: led.k }], why: `it led group ${led.group.split(':')[1]} in term ${led.term}; a hard kill loses a tape's last buffer` }
   const quiet = new Map<string, { s: number, l: number, k: number }>()
   for (const a of path.arrivals) {
-    if (tr.answersTo(a).length > 0) continue
+    if (tr.answersTo(a).length > 0 || (tr.real && !tr.lostEnd(a))) continue
     quiet.set(`${a.s}/${a.l}/${a.k}`, { s: a.s, l: a.l, k: a.k })
   }
   const lives = [...quiet.values()].sort((a, b) => a.s - b.s || a.l - b.l || a.k - b.k)
