@@ -118,3 +118,22 @@ fn a_steady_table_stops_taking_room() {
     let warm = room[room.len() / 2];
     assert!(room[room.len() / 2..].iter().all(|r| *r == warm), "the table's room once warm: {room:?}");
 }
+
+/// A link that leaves and comes back again and again within one beat takes
+/// no room: its slot, used again, goes on the beat's list of links heard
+/// once. (As first built, each return put it on the list again, so the
+/// list grew with every return until its beat came round.)
+#[test]
+fn a_link_that_returns_in_one_beat_takes_no_room() {
+    let (mut d, mut fx) = warm(8, 3);
+    let mut room = Vec::new();
+    for round in 0..2_000u32 {
+        let l = round % 8;
+        d.step(Input::Down { link: l }, &mut fx);
+        d.step(Input::Up { link: l, project: if l % 2 == 0 { "a" } else { "b" } }, &mut fx);
+        if round % 100 == 99 {
+            room.push(d.room());
+        }
+    }
+    assert!(room.iter().all(|r| *r == room[0]), "the table's room while links return: {room:?}");
+}

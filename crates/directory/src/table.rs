@@ -67,7 +67,7 @@ struct Project {
     machines: Chain,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct LinkSlot {
     live: bool,
     no: LinkNo,
@@ -80,6 +80,21 @@ struct LinkSlot {
     owned: Chain,
     /// Its machine, if it announced one.
     machine: u32,
+}
+
+impl Default for LinkSlot {
+    /// A slot never used: on no beat's list.
+    fn default() -> LinkSlot {
+        LinkSlot {
+            live: false,
+            no: 0,
+            project: NONE,
+            heard: 0,
+            listed: u64::MAX,
+            owned: Chain::default(),
+            machine: NONE,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -223,7 +238,8 @@ impl Table {
         link.project = p;
         link.owned = NO_CHAIN;
         link.machine = NONE;
-        link.listed = u64::MAX;
+        // `listed` is kept: a slot used again in the beat it was put on
+        // that beat's list is on it still, and goes on it once.
         self.link_ix.insert(self.keys.pair(u64::from(no), 0), l);
         self.hear(l);
     }
