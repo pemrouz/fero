@@ -289,6 +289,11 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     e - start + 5
 }
 
+/// The ended subs a link's routing keeps at most (spec/SHELL.md 2.15, as
+/// built at HT5, pick 5): past it they are forgotten together, so a
+/// link's memory does not grow with its subs.
+pub const ENDED_KEPT: u32 = 64;
+
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Routed {
@@ -325,6 +330,13 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
+    /// Each sub its link ended, by link and number: the thread that held
+    /// it, until the number is used again or the link ends, so a `SUB` of
+    /// it for another thread waits for that thread's form 9, behind the
+    /// `END` (spec/SHELL.md 2.15, as built at HT5, pick 5); and how many
+    /// each link keeps, at most [`ENDED_KEPT`].
+    ended: BTreeMap<(u32, u64), u64>,
+    ends: BTreeMap<u32, u32>,
     /// The member links up ([`Router::up`]).
     members: BTreeSet<u32>,
     /// Each thread the table names, with the groups it holds, each its
@@ -412,6 +424,9 @@ impl Router {
     /// member's no more.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
+        if self.ends.remove(&link).is_some() {
+            self.ended.retain(|&(l, _), _| l != link);
+        }
         self.calls.retain(|&(l, _), _| l != link);
         self.members.remove(&link);
     }
@@ -438,18 +453,38 @@ impl Router {
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
-                match self.subs.insert((link, s.sub), to) {
+                let ended = self.ended.remove(&(link, s.sub));
+                if ended.is_some() {
+                    self.ends.entry(link).and_modify(|n| *n = n.saturating_sub(1));
+                }
+                match self.subs.insert((link, s.sub), to).or(ended) {
                     Some(held) if held != to => Routed::Again { held, to },
                     _ => Routed::To(to),
                 }
             }
             END => {
                 let sub = Reader::new(body).varint().ok();
-                Routed::To(sub.and_then(|s| self.subs.remove(&(link, s))).unwrap_or(FRONT))
+                let Some((sub, held)) = sub.and_then(|s| Some((s, self.subs.remove(&(link, s))?))) else {
+                    return Routed::To(FRONT);
+                };
+                self.end(link, sub, held);
+                Routed::To(held)
             }
             v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
             _ => Routed::To(FRONT),
         }
+    }
+
+    /// Sub `sub` of `link`, held at thread `held`, ended: kept, the link's
+    /// ended subs forgotten together once it keeps [`ENDED_KEPT`].
+    fn end(&mut self, link: u32, sub: u64, held: u64) {
+        let n = self.ends.entry(link).or_insert(0);
+        if *n >= ENDED_KEPT {
+            *n = 0;
+            self.ended.retain(|&(l, _), _| l != link);
+        }
+        *self.ends.entry(link).or_insert(0) += 1;
+        self.ended.insert((link, sub), held);
     }
 
     /// A Raft verb: by the group its field 1 names, the first 18 bytes.
