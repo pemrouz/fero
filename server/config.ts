@@ -146,26 +146,35 @@ const notConfig = (k: string): boolean => NOT_CONFIG.has(k) || NOT_CONFIG_PREFIX
 
 const config = (resource: string, detail: string, hint: string): FeroError => refused('config', resource, { detail, hint })
 
-/** The flags: `--fero.<path>=<value>`, `--fero.<path> <value>` or a bare `--fero.<path>` (true); none after `--`. */
-const readFlags = (argv: readonly string[], resource: string): Entry[] | FeroError => {
+/**
+ * The flags: `--fero.<path>=<value>`, `--fero.<path> <value>` or a bare `--fero.<path>` (true);
+ * none after `--`. The prefix and the words are read lowercased, as a variable's are
+ * (`--FERO.dir` is `--fero.dir`), and a flag given again makes its value a list of each value
+ * given (V4-10), which `hosts` flattens and every other key refuses as a bad value.
+ */
+const readFlags = (argv: readonly string[]): Entry[] => {
   const out: Entry[] = []
-  const seen = new Set<string>()
+  const at = new Map<string, number>()
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? ''
     if (a === '--') break
-    const m = /^--fero(?:\.([^=]*))?(?:=([\s\S]*))?$/.exec(a)
+    const m = /^--fero(?:\.([^=]*))?(?:=([\s\S]*))?$/i.exec(a)
     if (m === null) continue
-    const p = (m[1] ?? '').toLowerCase().split('.')
-    const flag = `--fero${m[1] === undefined ? '' : `.${m[1]}`}`
+    const words = m[1] === undefined ? [] : m[1].toLowerCase().split('.')
+    const said = m[2] === undefined ? a : a.slice(0, a.indexOf('='))
     let value: unknown
     if (m[2] !== undefined) value = m[2]
     else if (!(argv[i + 1] ?? '-').startsWith('-')) value = argv[++i]
     else value = true
-    const key = p.join('.')
-    // A key given twice is refused (`config-cascade.2`); off, the first is read.
-    if (rule('config-cascade.2', () => seen.has(key), false)) return config(resource, `${flag} given twice`, 'Give each --fero flag once.')
-    seen.add(key)
-    out.push({ words: m[1] === undefined ? [] : p, value, said: flag })
+    const key = words.join('.')
+    const k = at.get(key)
+    const was = k === undefined ? undefined : out[k]
+    if (k === undefined || was === undefined) {
+      at.set(key, out.length)
+      out.push({ words, value, said })
+    } else {
+      out[k] = { ...was, value: [...(Array.isArray(was.value) ? was.value : [was.value]), value] }
+    }
   }
   return out
 }
@@ -241,8 +250,7 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
 
 /** Every layer but the call, read. */
 const readLayers = (s: Sources, resource: string): Read | FeroError => {
-  const flag = readFlags(s.argv, resource)
-  if (flag instanceof FeroError) return flag
+  const flag = readFlags(s.argv)
   const projectAt = projectFile(s, resource)
   if (projectAt instanceof FeroError) return projectAt
   const project = readFile(s, projectAt, 'the project\'s', resource)
@@ -308,7 +316,8 @@ const judge = (read: Read, rung: string | null, resource: string): FeroError | n
       const p = e.words
       const first = p[0] ?? ''
       const second = p[1] ?? ''
-      if (p.length === 0) return unknown(resource, e, '')
+      // No name, or a name with an empty word (`--fero..dir`), is no key's.
+      if (p.length === 0 || p.includes('')) return unknown(resource, e, '')
       if (isKey(first)) {
         if (p.length > 1) return longer(resource, e, first)
         const bad = layerOf(first, layer, null, e, resource)
@@ -394,13 +403,16 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   // which can carry nothing but text: a file's and the call's values are what they are (the
   // frame's table; since A1's review, fix 8).
   const text = f.from === 'flag' || f.from === 'env'
+  // A flag given more than once gives a list: `hosts` takes it, every other key one value.
+  if (f.from === 'flag' && Array.isArray(v) && key !== 'hosts') return { why: `a flag given more than once gives a list, and ${key} takes one value` }
   switch (key) {
     case 'project':
     case 'dir':
       return typeof v === 'string' && v !== '' ? { ok: v } : { why: 'it must be text, not empty' }
     case 'hosts': {
       if (typeof v === 'string' && f.from === 'file') return { why: 'in a file it must be a list of addresses, as text only in a flag or a variable' }
-      const list = typeof v === 'string' && text ? v.split(',').map((x) => x.trim()).filter((x) => x !== '') : v
+      const split = (x: unknown): unknown[] => (typeof x === 'string' ? x.split(',').map((y) => y.trim()).filter((y) => y !== '') : [x])
+      const list = typeof v === 'string' && text ? split(v) : Array.isArray(v) && f.from === 'flag' ? v.flatMap(split) : v
       if (!Array.isArray(list) || list.length === 0) return { why: 'it must be a list of addresses, not empty' }
       if (!list.every((x) => typeof x === 'string' && x !== '')) return { why: 'each address must be text, not empty' }
       return { ok: Object.freeze([...list as string[]]) }

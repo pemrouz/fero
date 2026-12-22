@@ -329,8 +329,26 @@ test('T5: an unknown name in a flag, a variable or a file is config naming it, w
   isConfig(serverSettings(BASE, sources({ env: { FERO_DIR_OLD: '/d' } })), /FERO_DIR_OLD, a longer name under the key dir/)
   isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir.old=/d'] })), /--fero\.dir\.old, a longer name under the key dir/)
   isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.server.x'] })), /--fero\.orders\.server\.x, a longer name under the key server/)
-  isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.dir=/b'] })), /--fero\.dir given twice/)
-  isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.DIR=/b'] })), /given twice/)
+  // A flag with an empty word in its name is no key's (V4-10 reads none such).
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero..dir=/x'] })), /the unknown option --fero\.\.dir/)
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir.=/x'] })), /the unknown option --fero\.dir\./)
+  isConfig(openConfig('totals', {}, false, sources({ argv: ['--fero.orders..server'] })), /the unknown option --fero\.orders\.\.server/)
+})
+
+test('T5: a flag is read in any case of its prefix and words, and a repeated flag is a list, which hosts flattens and other keys refuse (V4-10; config-cascade.2)', () => {
+  // --FERO.dir, --Fero.dir and --fero.DIR are --fero.dir.
+  for (const flag of ['--FERO.dir=/x', '--Fero.dir=/x', '--fero.DIR=/x']) assert.equal(notError(serverSettings(without('dir'), sources({ argv: [flag] }))).dir, '/x', flag)
+  assert.equal(notError(openConfig('orders', {}, false, sources({ argv: ['--FERO.Orders.SERVER=false'] }))).server, false)
+  isConfig(openConfig('orders', {}, false, sources({ argv: ['--FERO.dirr=/x'] })), /the unknown option --FERO\.dirr/)
+  // A repeated flag: hosts flattens it, at commas too.
+  const hosts = ['--fero.hosts', 'a:1', '--fero.hosts=b:2,c:3', '--FERO.HOSTS=d:4']
+  assert.deepEqual(notError(serverSettings({ project: 'shop', me: 0, dir: '/d' }, sources({ argv: hosts }))).hosts, ['a:1', 'b:2', 'c:3', 'd:4'])
+  assert.deepEqual((notError(openConfig('orders', {}, false, sources({ argv: ['--fero.orders.hosts=o:1', '--fero.orders.hosts=o:2'] }))) as OpenConfig).seeds(), ['o:1', 'o:2'])
+  // Any other key takes one value: a list from a repeated flag is a bad value, naming it.
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.dir=/b'] })), /dir \["\/a","\/b"\] from --fero\.dir: a flag given more than once gives a list, and dir takes one value/)
+  isConfig(serverSettings(BASE, sources({ argv: ['--fero.dir=/a', '--fero.DIR=/b'] })), /dir \["\/a","\/b"\] from --fero\.dir: a flag given more than once/)
+  isConfig(serverSettings(without('me'), sources({ argv: ['--fero.me=0', '--fero.me', '1'] })), /me \["0","1"\] from --fero\.me: a flag given more than once/)
+  isConfig(openConfig('orders', {}, false, sources({ argv: ['--fero.server', '--fero.server'] })), /server \[true,true\] from --fero\.server: a flag given more than once/)
 })
 
 test('T5: another resource\'s rung is not this entry\'s to judge (config-cascade.2)', () => {
