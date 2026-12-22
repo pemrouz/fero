@@ -168,6 +168,12 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
         assert_eq!(say(&s, &mut room, "b", 20 + u64::from(g), 1, g, true), CONFLICT, "`b`'s row in group {g} is back");
     }
 
+    // A close gives its place back: `a` and `c` have their home on thread
+    // 1 and `b` on thread 2, so the next one's is there.
+    let d = open(&s, "d");
+    assert_eq!(s.seats(d), Some([2, 1]));
+    close(&s, d);
+
     // Many opens and closes leave no thread and no entry behind.
     for i in 0..30 {
         let n = open(&s, &format!("x{}", i % 7));
