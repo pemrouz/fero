@@ -74,6 +74,7 @@ pub const ROWS: &[Row] = &[
     ("a_seed_record_that_is_no_data_change_is_refused", a_seed_record_that_is_no_data_change_is_refused),
     ("a_first_entry_past_a_batch_is_refused_and_nothing_kept", a_first_entry_past_a_batch_is_refused_and_nothing_kept),
     ("an_entry_goes_after_what_the_buffer_holds", an_entry_goes_after_what_the_buffer_holds),
+    ("an_entry_of_exactly_a_batchs_room_is_made", an_entry_of_exactly_a_batchs_room_is_made),
     // The founding check.
     ("the_check_refuses_any_groups_share_past_a_batch", the_check_refuses_any_groups_share_past_a_batch),
     ("the_check_and_the_entries_agree", the_check_and_the_entries_agree),
@@ -705,6 +706,45 @@ fn an_entry_goes_after_what_the_buffer_holds() -> Result<(), String> {
     let mut out = vec![4];
     same("an opening's count", bad(kernel::found::opening(&h, 1, &s.seed(), &mut out))?, count)?;
     same("the opening after it", (&out[..1], &out[1..]), (&[4][..], &opened[..]))
+}
+
+/// A batch's room: 1 MiB less the batch's head and checksum (SHAPES 5.3).
+const ROOM: usize = (1 << 20) - 55;
+
+/// An entry of exactly a batch's room is made, and one byte more is
+/// refused, the home group's first entry and an opening alike; the check
+/// agrees each time.
+fn an_entry_of_exactly_a_batchs_room_is_made() -> Result<(), String> {
+    let number = super::numbers_by_slot()[3_000];
+    let ten = big(10, 3_000);
+    let probe = row_of(number, &[7; 20_000]);
+    // The bytes a row of this size adds past its value.
+    let over = probe.len() - 20_000;
+    for groups in [1, 2] {
+        let s = Seed::new(&ten).map_err(|e| format!("{e:?}"))?;
+        let (entry, _) = first_entry(&founding(groups), &Seed::none())?;
+        let h = home_of(&entry)?;
+        let make = |s: &Seed<'_>, out: &mut Vec<u8>| match groups {
+            1 => kernel::found::first_entry(&founding(1), s, out),
+            _ => kernel::found::opening(&h, 1, s, out),
+        };
+        let mut base = Vec::new();
+        bad(make(&s, &mut base))?;
+        for extra in [0, 1] {
+            let mut bytes = ten.clone();
+            bytes.extend(row_of(number, &vec![7; ROOM - base.len() - over + extra]));
+            let s = Seed::new(&bytes).map_err(|e| format!("{e:?}"))?;
+            let mut out = Vec::new();
+            let made = make(&s, &mut out);
+            let what = format!("{groups} groups, {extra} byte past the room");
+            match extra {
+                0 => same(&what, (made.is_ok(), out.len()), (true, ROOM))?,
+                _ => same(&what, (made, out.len()), (Err(Bad::TooLarge), 0))?,
+            }
+            same(&format!("{what}: the check"), check(&founding(groups), &s), made.map(|_| ()))?;
+        }
+    }
+    Ok(())
 }
 
 // ---- The founding check ----

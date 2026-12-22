@@ -36,7 +36,6 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::Run;
-use wire::batch::EMPTY;
 use wire::num::{ix64, len64};
 use wire::raft_heal::{Message, Snapshot, Verb};
 use wire::record::Body as RecordBody;
@@ -48,7 +47,7 @@ use wire::system::{
 use wire::value::Keys;
 use wire::{Reader, Refused};
 
-use crate::batch::{CAP, ROOM_MOST};
+use crate::batch::ROOM_MOST;
 use crate::home::Home;
 
 /// What the dir's resource id file holds for the name (SHAPES 6.10's
@@ -439,7 +438,8 @@ pub enum Bad {
     Seed(Refused),
     /// A seed record that is not a data change.
     NotChange,
-    /// An entry past a batch's 1 MiB (SHAPES 5.3).
+    /// An entry past a batch's room: 1 MiB less the batch's head and
+    /// checksum, 55 bytes (SHAPES 5.3).
     TooLarge,
     /// An opening asked of the home group, whose first entry opens its
     /// share, or of a group with no record.
@@ -586,10 +586,11 @@ fn record(out: &mut Vec<u8>, scratch: &mut Vec<u8>, write: impl FnOnce(&mut Vec<
     put_record(out, scratch, &[]);
 }
 
-/// Refuses an entry of `out` from `start` that passes a batch's 1 MiB with
-/// its head and checksum, and takes it back out.
+/// Refuses an entry of `out` from `start` that passes a batch's room,
+/// 1 MiB less the batch's head and checksum (`ROOM_MOST`), and takes it
+/// back out.
 fn fits(out: &mut Vec<u8>, start: u64) -> Result<(), Bad> {
-    if len64(out) - start > CAP - u64::from(EMPTY) {
+    if len64(out) - start > ROOM_MOST {
         out.truncate(ix64(start));
         return Err(Bad::TooLarge);
     }
@@ -637,7 +638,7 @@ pub fn check(f: &Founding<'_>, seed: &Seed<'_>) -> Result<(), Bad> {
 ///
 /// # Errors
 /// [`Bad::Groups`] for a size hint outside 1 to 4,096, and
-/// [`Bad::TooLarge`] for an entry past a batch's 1 MiB. Nothing is
+/// [`Bad::TooLarge`] for an entry past a batch's room. Nothing is
 /// appended then. Neither comes once [`check`] has passed: after it, a
 /// refusal is a kernel fault.
 pub fn first_entry(f: &Founding<'_>, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
@@ -733,7 +734,7 @@ pub fn makes<'h, H: Fn(u16) -> Held + 'h>(home: &'h Home, me: u64, held: H) -> i
 /// # Errors
 /// [`Bad::Group`] for the home group, whose first entry opens its share,
 /// or a group with no record; [`Bad::TooLarge`] for an entry past a
-/// batch's 1 MiB. Nothing is appended then. A founding [`check`] passed
+/// batch's room. Nothing is appended then. A founding [`check`] passed
 /// makes openings that fit: after it, [`Bad::TooLarge`] is a kernel fault.
 pub fn opening(home: &Home, group: u16, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
     let rec = home.record(group).filter(|_| group != 0).ok_or(Bad::Group)?;
