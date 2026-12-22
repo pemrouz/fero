@@ -69,7 +69,10 @@
 //! - `snapshot`: a local snapshot's file (SHAPES 6.8, 9), its head
 //!   checked by its own checksum, its rows and L2's five tables in blocks;
 //! - `groupseg`: a group segment (SHAPES 6.9), a group's own rows with an
-//!   index by entry that their replay must give.
+//!   index by entry that their replay must give;
+//! - `ids`: the resource id file (SHAPES 6.10) and the store's id object
+//!   (SHAPES 6.12);
+//! - `marks`: a group copy's bad marks and its unsure mark (SHAPES 6.11).
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -101,9 +104,11 @@ pub mod flow;
 pub mod frame;
 pub mod groupseg;
 pub mod hand;
+pub mod ids;
 pub mod journal;
 pub mod link;
 pub mod link_heal;
+pub mod marks;
 pub mod num;
 pub mod parts;
 pub mod raft;

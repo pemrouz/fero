@@ -23,9 +23,12 @@ use std::fs;
 
 use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
+use wire::file::Header;
 use wire::groupseg;
+use wire::ids::{self, ResourceId, State, StoreId};
 use wire::journal::Row;
 use wire::link_heal::{self, HintKind, Link, Machine};
+use wire::marks::{self, BadMarks};
 use wire::raft::{self, Raft};
 use wire::raft_heal::{self, Leave, Message, Peers, Quiet, Snapshot, Verb};
 use wire::rows::{put_any_row, Body, Change};
@@ -220,6 +223,29 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-stage-3",
     "bad-heal-ask-system-stream",
     "bad-heal-ask-system-trailing",
+    "heal-snapshot",
+    "heal-snapshot-empty",
+    "bad-heal-snapshot-answer-code",
+    "bad-heal-snapshot-answer-flag-3",
+    "bad-heal-snapshot-answer-flags-both",
+    "bad-heal-snapshot-answers-order",
+    "bad-heal-snapshot-block-crc",
+    "bad-heal-snapshot-cursor-empty",
+    "bad-heal-snapshot-cut-short",
+    "bad-heal-snapshot-digest",
+    "bad-heal-snapshot-fence",
+    "bad-heal-snapshot-file-kind",
+    "bad-heal-snapshot-format-2",
+    "bad-heal-snapshot-head-crc",
+    "bad-heal-snapshot-row-twice",
+    "bad-heal-snapshot-rows-order",
+    "bad-heal-snapshot-sessions-order",
+    "bad-heal-snapshot-stream-slot",
+    "bad-heal-snapshot-streams-order",
+    "bad-heal-snapshot-trailing",
+    "bad-heal-snapshot-voter-learner",
+    "bad-heal-snapshot-writer-time-none",
+    "bad-heal-snapshot-writer-time-two",
     "heal-groupseg",
     "heal-groupseg-cut",
     "heal-groupseg-cut-start",
@@ -244,29 +270,39 @@ const CASES: &[&str] = &[
     "bad-heal-groupseg-places",
     "bad-heal-groupseg-row-crc",
     "bad-heal-groupseg-rows-end",
-    "heal-snapshot",
-    "heal-snapshot-empty",
-    "bad-heal-snapshot-answer-code",
-    "bad-heal-snapshot-answer-flag-3",
-    "bad-heal-snapshot-answer-flags-both",
-    "bad-heal-snapshot-answers-order",
-    "bad-heal-snapshot-block-crc",
-    "bad-heal-snapshot-cursor-empty",
-    "bad-heal-snapshot-cut-short",
-    "bad-heal-snapshot-digest",
-    "bad-heal-snapshot-fence",
-    "bad-heal-snapshot-file-kind",
-    "bad-heal-snapshot-format-2",
-    "bad-heal-snapshot-head-crc",
-    "bad-heal-snapshot-row-twice",
-    "bad-heal-snapshot-rows-order",
-    "bad-heal-snapshot-sessions-order",
-    "bad-heal-snapshot-stream-slot",
-    "bad-heal-snapshot-streams-order",
-    "bad-heal-snapshot-trailing",
-    "bad-heal-snapshot-voter-learner",
-    "bad-heal-snapshot-writer-time-none",
-    "bad-heal-snapshot-writer-time-two",
+    "heal-resource-id",
+    "heal-resource-id-candidate",
+    "bad-heal-resource-id-crc",
+    "bad-heal-resource-id-file-kind",
+    "bad-heal-resource-id-not-utf8",
+    "bad-heal-resource-id-short",
+    "bad-heal-resource-id-state-0",
+    "bad-heal-resource-id-state-3",
+    "bad-heal-resource-id-trailing",
+    "bad-heal-resource-id-version",
+    "heal-store-id",
+    "heal-store-id-bom",
+    "bad-heal-store-id-crc",
+    "bad-heal-store-id-file-kind",
+    "bad-heal-store-id-not-utf8",
+    "bad-heal-store-id-short",
+    "bad-heal-store-id-trailing",
+    "heal-bad-marks",
+    "heal-bad-marks-three",
+    "bad-heal-bad-marks-count-past",
+    "bad-heal-bad-marks-crc",
+    "bad-heal-bad-marks-falling",
+    "bad-heal-bad-marks-file-kind",
+    "bad-heal-bad-marks-long-count",
+    "bad-heal-bad-marks-none",
+    "bad-heal-bad-marks-same-index",
+    "bad-heal-bad-marks-trailing",
+    "heal-unsure",
+    "heal-unsure-not-sound",
+    "bad-heal-unsure-file-kind",
+    "bad-heal-unsure-header-crc",
+    "bad-heal-unsure-short",
+    "bad-heal-unsure-trailing",
 ];
 
 fn group(g: &Group) -> String {
@@ -790,6 +826,76 @@ fn groupseg_line(x: &groupseg::Segment<'_>) -> (String, Vec<u8>) {
     (line, out)
 }
 
+fn header_json(h: &Header) -> String {
+    format!("{{\"epoch\":{},\"member\":{}}}", num(h.epoch), hex(&h.member))
+}
+
+/// A resource id file: its meaning line and its bytes again.
+fn resource_id_line(x: &ResourceId<'_>) -> (String, Vec<u8>) {
+    let state = match x.state {
+        State::Candidate => "candidate",
+        State::Id => "id",
+    };
+    let mut out = Vec::new();
+    ids::put_resource_id(&mut out, x);
+    let line = format!(
+        "{{\"form\":\"journal\",\"shape\":\"resource-id\",\"header\":{},\"state\":\"{state}\",\"id\":{},\"name\":{}}}",
+        header_json(&x.header),
+        hex(&x.id),
+        text(x.name)
+    );
+    (line, out)
+}
+
+/// The store's id object: its meaning line and its bytes again.
+fn store_id_line(x: &StoreId<'_>) -> (String, Vec<u8>) {
+    let mut out = Vec::new();
+    ids::put_store_id(&mut out, x);
+    let line = format!(
+        "{{\"form\":\"journal\",\"shape\":\"store-id\",\"header\":{},\"project\":{},\"name\":{},\"id\":{}}}",
+        header_json(&x.header),
+        text(x.project),
+        text(x.name),
+        hex(&x.id)
+    );
+    (line, out)
+}
+
+/// The bad marks: their meaning line and their bytes again.
+fn bad_marks_line(x: &BadMarks) -> (String, Vec<u8>) {
+    let mut out = Vec::new();
+    marks::put_bad_marks(&mut out, x).unwrap();
+    let line = format!(
+        "{{\"form\":\"journal\",\"shape\":\"bad-marks\",\"header\":{},\"group\":{},\"marks\":{}}}",
+        header_json(&x.header),
+        group(&x.group),
+        list(x.marks.iter().map(|m| format!("{{\"index\":{},\"term\":{}}}", num(m.index), num(m.term))))
+    );
+    (line, out)
+}
+
+/// The unsure mark: its meaning line and its bytes again. A mark whose
+/// checksum fails is still the mark: its line names the checksum it holds,
+/// which is written back as it was.
+fn unsure_line(x: &marks::Unsure, bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut out = Vec::new();
+    marks::put_unsure(&mut out, &x.header, &x.group);
+    let mut line = format!(
+        "{{\"form\":\"journal\",\"shape\":\"unsure\",\"header\":{},\"group\":{},\"sound\":{}",
+        header_json(&x.header),
+        group(&x.group),
+        x.sound
+    );
+    if !x.sound {
+        let held = &bytes[bytes.len() - 4..];
+        out.truncate(out.len() - 4);
+        out.extend_from_slice(held);
+        line.push_str(&format!(",\"checksum\":{}", hex(held)));
+    }
+    line.push('}');
+    (line, out)
+}
+
 /// A file's bytes read as `shape`: its meaning line and its bytes written
 /// again from what the read gave, or the refusal's name. A refused read
 /// must leave the reader where it was.
@@ -801,11 +907,15 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         // own reader moves past it only once it reads.
         "system" => r.system_record().map(|x| system_line(&x)).map_err(|e| format!("{e:?}")),
         // A file's reader takes the whole file's bytes, not a reader.
-        "snapshot" | "groupseg" => {
-            let got = if shape == "snapshot" {
-                snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|e| format!("{e:?}"))
-            } else {
-                groupseg::read(bytes).map(|x| groupseg_line(&x)).map_err(|e| format!("{e:?}"))
+        "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => {
+            let e = |e: &dyn core::fmt::Debug| format!("{e:?}");
+            let got = match shape {
+                "snapshot" => snapshot::read(bytes).map(|x| snapshot_line(&x)).map_err(|x| e(&x)),
+                "groupseg" => groupseg::read(bytes).map(|x| groupseg_line(&x)).map_err(|x| e(&x)),
+                "resource-id" => ids::read_resource_id(bytes).map(|x| resource_id_line(&x)).map_err(|x| e(&x)),
+                "store-id" => ids::read_store_id(bytes).map(|x| store_id_line(&x)).map_err(|x| e(&x)),
+                "bad-marks" => marks::read_bad_marks(bytes).map(|x| bad_marks_line(&x)).map_err(|x| e(&x)),
+                _ => marks::read_unsure(bytes).map(|x| unsure_line(&x, bytes)).map_err(|x| e(&x)),
             };
             if got.is_ok() {
                 r = Reader::new(&[]);
@@ -853,7 +963,7 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
-        "snapshot" | "groupseg" => "journal",
+        "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => "journal",
         "raft" | "said" | "link" | "ask-system" => "raft",
         _ => "",
     }
@@ -904,7 +1014,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good >= 39 && bad >= 63, "{good} good and {bad} bad files");
+    assert!(good == 80 && bad == 184, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1155,7 +1265,7 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         .map(|(k, v)| snapshot::Row { key: k, version: wire::Version::new(0, 1).unwrap(), bytes: v })
         .collect();
     let s = snapshot::Snapshot {
-        header: wire::file::Header { epoch: 1, member: [9; 16] },
+        header: Header { epoch: 1, member: [9; 16] },
         group: Group { resource: [1; 16], group: 0 },
         index: 3,
         term: 1,
@@ -1191,4 +1301,27 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         let bad = cut_by_hand(&good, &rows, cuts);
         assert_eq!(snapshot::read(&bad).map(|_| ()), Err(snapshot::Bad::Cut), "{cuts:?}");
     }
+}
+
+#[test]
+fn the_bad_marks_writer_writes_only_their_one_form() {
+    // No mark, or marks whose indexes do not rise, are refused by the
+    // writer as by the reader, and nothing is written.
+    let header = Header { epoch: 1, member: [9; 16] };
+    let group = Group { resource: [1; 16], group: 0 };
+    let mark = |index, term| marks::Mark { index, term };
+    for (list, why) in [
+        (vec![], marks::Bad::Field(Refused::BadCount)),
+        (vec![mark(5, 1), mark(5, 2)], marks::Bad::Order),
+        (vec![mark(6, 1), mark(5, 1)], marks::Bad::Order),
+    ] {
+        let mut out = vec![7];
+        let m = BadMarks { header, group, marks: list };
+        assert_eq!(marks::put_bad_marks(&mut out, &m), Err(why));
+        assert_eq!(out, [7]);
+    }
+    let mut out = Vec::new();
+    let m = BadMarks { header, group, marks: vec![mark(5, 1), mark(6, 1)] };
+    marks::put_bad_marks(&mut out, &m).unwrap();
+    assert_eq!(marks::read_bad_marks(&out), Ok(m));
 }

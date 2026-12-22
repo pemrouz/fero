@@ -1,0 +1,12 @@
+= {"form":"journal","shape":"store-id","refused":"Field(NotUtf8)"}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+09                        # SHAPES 6.2 field 2 file kind: 9 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+83 2f 15 8f               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x8f152f83
+01 ff                     # SHAPES 6.12 field 2 project: text, 1 bytes
+06 6f 72 64 65 72 73      # SHAPES 6.12 field 3 name: text, 6 bytes
+30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f  # SHAPES 6.12 field 4 id: 16 bytes
+44 54 b2 59               # SHAPES 6.12 field 5 checksum over fields 2 to 4: crc 0x59b25444
