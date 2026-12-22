@@ -634,7 +634,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // copy of its own plants test instead (`tests/members_plants.rs`,
     // `tests/snap_plants.rs`, `tests/home_plants.rs`, `tests/heal_plants.rs`,
     // `tests/quiet_plants.rs`).
-    let healing: [&str; 51] = [
+    let healing: [&str; 58] = [
+        "disk-incarnation.1",
         "growth.1",
         "growth.2",
         "growth.3",
@@ -668,6 +669,12 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "meta-directory.1",
         "meta-directory.4",
         "meta-members.2",
+        "par-repair.1",
+        "par-repair.2",
+        "par-repair.3",
+        "par-repair.4",
+        "par-repair.5",
+        "par-repair.6",
         "planner-hints.1",
         "planner-hints.2",
         "planner-hints.5",
