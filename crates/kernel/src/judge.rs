@@ -1217,15 +1217,20 @@ fn spot_of(at: At) -> Spot {
 /// bare mark's slot.
 fn most(a: &Ask<'_>) -> u64 {
     match &a.parts.item {
-        // A batch, reckoned whole, each write as alone (spec/SURFACE.md 5.8
-        // pick 6). A write that does not read is left out, so counts
-        // nothing.
-        Item::Write(w) if !w.next.is_empty() => {
-            write_most(w) + w.more().map(|m| m.map_or(0, |m| write_most(&m))).sum::<u64>()
-        }
+        Item::Write(w) if !w.next.is_empty() => batch_most(w),
         Item::Write(w) => write_most(w),
         Item::Mark(_) => RECORD_MOST + 2,
     }
+}
+
+/// [`most`] of a batch, `w` its first write: reckoned whole, each write as
+/// alone (spec/SURFACE.md 5.8 pick 6). A write that does not read is left
+/// out, so counts nothing. Cold, so a plain write's `most` stays small
+/// enough to sit inline in the judge's walk of a step's asks (counted at
+/// the batches' review).
+#[cold]
+fn batch_most(w: &Write<'_>) -> u64 {
+    write_most(w) + w.more().map(|m| m.map_or(0, |m| write_most(&m))).sum::<u64>()
 }
 
 /// The most bytes a write's result can add over its operand: a number is

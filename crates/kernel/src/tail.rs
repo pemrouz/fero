@@ -820,22 +820,31 @@ impl Tail {
 }
 
 /// Gives an answer that waited, with its number in the run when it answers
-/// a handed-in write, else 0, and with the result an op made, if any.
+/// a handed-in write, else 0, and with the result an op made, if any. A
+/// plain write's answer, with none, is the inline path; the rest is cold
+/// (counted at the batches' review).
+#[inline]
 fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>, lists: &mut Lists) {
     match made {
-        Some(m) => match m.list_key() {
-            // A client batch's list goes with its answer, and leaves the
-            // tail (spec/SURFACE.md 5.8 pick 2).
-            Some(key) => match lists.take(key) {
-                Some((start, len)) => {
-                    fx.give_made(answer, hand, &lists.bytes[ix(start)..ix(start + len)]);
-                    lists.emptied();
-                }
-                None => fx.give(answer, hand),
-            },
-            None => fx.give_made(answer, hand, m.bytes()),
-        },
+        Some(m) => give_made(fx, answer, hand, m, lists),
         None => fx.give(answer, hand),
+    }
+}
+
+/// [`give`] of an answer with what its write made: an op's result, or a
+/// client batch's list, which goes with its answer and leaves the tail
+/// (spec/SURFACE.md 5.8 pick 2).
+#[cold]
+fn give_made(fx: &mut Effects, answer: Answer, hand: u64, m: Made, lists: &mut Lists) {
+    match m.list_key() {
+        Some(key) => match lists.take(key) {
+            Some((start, len)) => {
+                fx.give_made(answer, hand, &lists.bytes[ix(start)..ix(start + len)]);
+                lists.emptied();
+            }
+            None => fx.give(answer, hand),
+        },
+        None => fx.give_made(answer, hand, m.bytes()),
     }
 }
 
