@@ -583,7 +583,8 @@ fn v4_an_op_on_what_is_missing_starts_from_its_identity() {
 /// V5: bounds, by JavaScript's `<` and `>`: a sum below `min` and above
 /// `max` is `conflict` with the row's version; one equal to each is
 /// taken; a `NaN` sum crosses none; a `min` above the `max` refuses every
-/// sum. A crossed bound is a final refusal: a first send leaves no record.
+/// sum, a `NaN` one too. A crossed bound is a final refusal: a first send
+/// leaves no record.
 #[test]
 fn v5_a_bound_crossed_is_a_final_conflict() {
     let mut j = J::new();
@@ -607,6 +608,10 @@ fn v5_a_bound_crossed_is_a_final_conflict() {
     let lo = Some(Value::Int(0));
     let n = j.ask(op("nan", &[], O::Bounded(lo.clone(), Some(Value::Int(1))), Value::Int(1)));
     assert_eq!(j.answer(n, 0), done(n, 5), "a NaN sum crosses none");
+    // A `NaN` sum with a `min` above the `max`: the stricter reading wins,
+    // and every sum is refused (A2's pick 4, as amended at its review).
+    let n = j.ask(op("nan", &[], O::Bounded(Some(Value::Int(10)), Some(Value::Int(1))), Value::Int(1)));
+    assert_eq!(j.answer(n, 0), conflict(n, 5), "min above max refuses a NaN sum too");
     let n = j.ask(op("s", &[], O::Bounded(Some(float(f64::NAN)), None), Value::Int(-100)));
     assert_eq!(j.answer(n, 0), done(n, 6), "a NaN bound is crossed by none");
     let sent = j.through(2);
