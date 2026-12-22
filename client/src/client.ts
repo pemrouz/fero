@@ -1378,7 +1378,8 @@ export class Client {
           this.#newLeader(res, was)
         }
         a.clear = true
-        this.#again(a, ans.retryAfter ?? 0)
+        // The line has no other server to go to: there it waits, as `retry` does (pick 13).
+        this.#again(a, ans.retryAfter ?? 0, this.#line !== null)
         return
       case UNKNOWN:
         // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
@@ -1461,8 +1462,8 @@ export class Client {
 
   /**
    * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
-   * refused `retry` or `no-leader`, or a write's told `unknown` (`notNow`), which waits the line
-   * wait (pick 13). Off the line such a copy told a retry after of 0, or `unknown`, waits
+   * refused `retry`, `no-leader` or `moved`, or a write's told `unknown` (`notNow`), which waits
+   * the line wait (pick 13). Off the line such a copy told a retry after of 0, or `unknown`, waits
    * `NOT_NOW_MS`, or less at a new leader (2.4).
    */
   #again(a: Attempt, ms: number, notNow = false): void {

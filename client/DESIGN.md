@@ -99,7 +99,7 @@ An answer counts only if it names the ask's latest copy (`client-sessions.1`):
 | `done`, `skipped` | resolve, `skipped` set, no version | read as `ok` |
 | `gap` | again at the next tick (pick 8), with every lower open write of the stream, in order (`stream-numbers.6`) | again, alone |
 | `retry`, `no-leader` | again after retry-after (off the line, 50 ms when it is 0: "The wait after not now", below), `no-leader` to the next guess (`route-smart.2`); `retry` also answers asks behind the writer's own live call, so none waits on it (`stream-numbers.16`; `kag-c0`, V5-44) | the same |
-| `moved` | `where` becomes the group's leader; again (`route-smart.1`) | the same |
+| `moved` | `where` becomes the group's leader; again (`route-smart.1`), on the line after the line's wait (spec/SHELL.md 2.8, H8 pick 13) | the same |
 | `unknown` | again after the wait of a `retry`, same number ("The wait after `unknown`", below) | final; a hole (`stream-numbers.14`) |
 | another refusal | reject; a hole if it left no record (below) | the same |
 | link lost | again, to the next guess | `unknown` and a hole if a copy was out |

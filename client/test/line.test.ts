@@ -1,13 +1,13 @@
 // The client's `line: true` option (client DESIGN 2.10, as built at S5a), which a server life's
 // own asks use: one link, up from the start, no HELLO either way, never closed, and a copy that
-// goes again with no wait. With the option off, a write answered `unknown` still waits its span.
+// goes again with no wait. With the option off, a write answered `unknown` waits 50 ms.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
 import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer } from '../src/codec/answer.ts'
-import { NO_LEADER, RETRY, UNKNOWN } from '../src/error.ts'
+import { MOVED, NO_LEADER, RETRY, UNKNOWN } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { putHello } from '../src/codec/link.ts'
 import { Script, answerBytes, frameOf, keyIn, layout, opened, spanned } from './script.ts'
@@ -66,11 +66,11 @@ test('the line client has one link up from its start, sends no HELLO, never clos
   assert.ok(after.asks.every((a) => a.link === link), 'and goes on the same link')
 })
 
-test('on the line a copy refused no-leader or retry waits the line wait, or goes at once at resend() (SHELL 2.8, H8 pick 13)', () => {
+test('on the line a copy refused no-leader, retry or moved, or a write\'s told unknown, waits the line wait, or goes at once at resend() (SHELL 2.8, H8 pick 13)', () => {
   const writes = (c: Client): Ask[] => drained(c).asks.filter((a) => a.ask.kind === 'write').map((a) => a.ask)
   // A not-now refusal carries its wait, which the line does not take: its own is the line wait.
-  const notNow = (ask: Ask, code: number): Answer => ({ ...answer(ask, code), retryAfter: 5 })
-  for (const code of [NO_LEADER, RETRY]) {
+  const notNow = (ask: Ask, code: number): Answer => ({ ...answer(ask, code), retryAfter: code === UNKNOWN ? null : 5, where: code === MOVED ? 'b' : null })
+  for (const code of [NO_LEADER, RETRY, MOVED, UNKNOWN]) {
     const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
     c.write(c.hold(c.resource('orders', ['line'])), [keyIn(0)], 'update', 1, undefined)
     const first = drained(c)
