@@ -20,8 +20,10 @@
 //! row is flushed (`.6`). The unsure mark clears once the copy holds, flushed, its
 //! leader's log past the index boot cut at, its commit there on an entry of
 //! the leader's term, or once a leader's append or snapshot replaced its log
-//! at or below that index. A leader's append or snapshot that replaces an
-//! entry takes its mark with it (item 6).
+//! at or below that index; till then it takes no leader's message of a
+//! term below its log's last after the cut (HEAL 7.2 item 14). A leader's
+//! append or snapshot that replaces an entry takes its mark with it (item
+//! 6).
 //!
 //! It is pure state: each input is a method, time comes in as a number
 //! (Node's steady clock, in milliseconds), and what it gives goes out in
@@ -137,6 +139,10 @@ pub struct Unsure {
     /// The copy's last index after the cut: the batch the cut row may have
     /// held is the one past it.
     pub end: u64,
+    /// The term of its log's last entry after the cut. A cut term row
+    /// may have held a term up to it that the rows before it do not (HEAL
+    /// 7.2 item 14), so the copy takes nothing from a lower term.
+    pub term: u64,
 }
 
 /// What became of a `REPAIRED` taken.
@@ -222,6 +228,9 @@ pub struct Repair {
     unsure: bool,
     /// The copy's last index after boot's cut, while unsure.
     end: u64,
+    /// Its log's last term after boot's cut, while unsure: it takes no
+    /// leader's message of a lower term.
+    floor: u64,
     /// The other copies, voters then learners, each in the config's order.
     copies: Vec<Copy>,
     /// When a leader holding a mark next hands over; [`NEVER`].
@@ -248,6 +257,7 @@ impl Repair {
             bad: Vec::new(),
             unsure: false,
             end: 0,
+            floor: 0,
             copies: Vec::new(),
             down: NEVER,
             tried: 0,
@@ -279,6 +289,18 @@ impl Repair {
     #[must_use]
     pub fn stands(&self) -> bool {
         rule!("par-repair.2", !self.held, off = true)
+    }
+
+    /// Whether the copy may take a leader's append, heartbeat or snapshot of
+    /// `term`: not while unsure, from a term below its log's last after
+    /// boot's cut (HEAL 7.2 item 14). Raft keeps its term at or above its
+    /// log's last; a term row lost at the journal's end can leave it below,
+    /// and a stale leader's append could then replace entries the copy had
+    /// acked, and its commit or cut clear the unsure mark. Node drops such
+    /// a message unread. One field read for a copy that is not unsure.
+    #[must_use]
+    pub fn takes(&self, term: u64) -> bool {
+        rule!("disk-incarnation.1", !self.unsure || term >= self.floor, off = true)
     }
 
     /// When the copy next needs a look ([`Repair::look`]); [`NEVER`] while
@@ -330,8 +352,9 @@ impl Repair {
     /// the tail (`found`), the marks the `bad` file names whose entry its
     /// log still holds with no repair row in its place (`filed`, the index
     /// rising), and whether the copy is unsure, which boot has flushed, with
-    /// its last index after the cut. Each mark is asked at once; the `bad`
-    /// file is written again only when the marks held are not the file's.
+    /// its last index and term after the cut. Each mark is asked at once;
+    /// the `bad` file is written again only when the marks held are not the
+    /// file's.
     pub fn boot(&mut self, now: u64, found: &[Mark], filed: &[Mark], unsure: Option<Unsure>, fx: &mut Fx) {
         rule!("disk-incarnation.1", {
             for &m in found.iter().chain(filed) {
@@ -340,6 +363,7 @@ impl Repair {
             if let Some(u) = unsure {
                 self.unsure = true;
                 self.end = u.end;
+                self.floor = u.term;
             }
         });
         self.reheld();

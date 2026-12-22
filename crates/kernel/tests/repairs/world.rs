@@ -46,7 +46,9 @@
 //!    7.3 item 15).
 //!
 //! Every copy's repair runs with the seam as the rows set it; the runner
-//! runs every row with it off, the default, and on.
+//! runs every row with it off, the default, and on. A follower drops a
+//! leader's append or heartbeat its repair does not take (`takes`), as
+//! Node will.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -485,6 +487,10 @@ impl World {
             c.lead = 0;
             return;
         }
+        if !self.cc(f).repair.takes(self.cc(l).term) {
+            self.note(format!("{f} drops {l}'s append, its term below its log's last"));
+            return;
+        }
         let k = common(&self.cc(f).log, &self.cc(l).log);
         let mut upto = len(&self.cc(l).log);
         let first = self.cc(l).repair.first(0);
@@ -547,7 +553,7 @@ impl World {
     /// it; `f` flushes before it reads it, as after an append.
     fn heartbeat(&mut self, l: u64, f: u64) {
         let (lc, fc) = (self.cc(l), self.cc(f));
-        if l == f || !lc.up || !fc.up || lc.lead != l || fc.term > lc.term {
+        if l == f || !lc.up || !fc.up || lc.lead != l || fc.term > lc.term || !fc.repair.takes(lc.term) {
             return;
         }
         let (lterm, lcommit) = (lc.term, lc.commit);
@@ -804,7 +810,7 @@ impl World {
             .copied()
             .filter(|m| at(&c.disk, m.index).is_some_and(|e| e.term == m.term && e.bad))
             .collect();
-        let unsure = c.unsure_file.then_some(Unsure { end: len(&c.disk) });
+        let unsure = c.unsure_file.then_some(Unsure { end: len(&c.disk), term: last(&c.disk).0 });
         c.told = found.iter().chain(&filed).map(|m| (m.index, m.term)).collect();
         let mut repair = Repair::new(id, opts);
         repair.copies(&VOTERS, learners);
@@ -1358,6 +1364,54 @@ pub fn a_keep_replaced_before_its_flush() -> World {
     }
     w.sync(3, LEARNER);
     w.flush(LEARNER);
+    w.check();
+    if w.broke.is_none() {
+        w.calm();
+    }
+    w
+}
+
+/// HEAL 7.2 item 14, the review's case, on the plain Raft stand-in: copy 2
+/// leads at term 2 with copy 3's vote while copy 1, its leader at term 1,
+/// does not hear it, and still leads. With `lost`, copy 3's vote row, the
+/// last row of its journal, goes bad: boot cuts it, so copy 3 comes back
+/// unsure at term 1, its vote for copy 2 gone; without, it comes back at
+/// term 2. Copy 1 writes a batch at term 1 and sends it to copy 3, then
+/// copy 2 sends its own. With the row kept, copy 3 refuses copy
+/// 1's term and copy 1 steps down; with it lost, copy 3 takes copy 1's
+/// batch, copy 1 commits it on copies 1 and 3, and copy 2's append of its
+/// own new batch then replaces it on copy 3 and commits there: a committed
+/// batch lost. Copy 3's log ends at term 1, so `takes` does not stop it: no
+/// guard of the copy's own bounds the term it lost. Gives the world after
+/// copy 2's commit, and a calm part if nothing broke.
+pub fn a_vote_row_lost_at_the_journals_end(lost: bool) -> World {
+    let mut w = World::three(13);
+    w.c(1).up = false;
+    w.elect(2, false);
+    w.c(1).up = true;
+    if (w.cc(1).lead, w.cc(2).lead, w.cc(3).voted) != (1, 2, 2) {
+        w.fail(Prop::Script, "2 does not lead at 2 with 3's vote beside 1".into());
+        return w;
+    }
+    w.flush(2);
+    w.crash(3);
+    if lost {
+        let c = w.c(3);
+        c.term = 1;
+        c.voted = 1;
+        c.unsure_file = true;
+        w.note("3's vote row goes bad at its journal's end".into());
+    }
+    w.boot(3);
+    w.write(false);
+    w.sync(1, 3);
+    w.flush(3);
+    w.flush(1);
+    w.sync(1, 3);
+    w.check();
+    w.sync(2, 3);
+    w.flush(3);
+    w.sync(2, 3);
     w.check();
     if w.broke.is_none() {
         w.calm();

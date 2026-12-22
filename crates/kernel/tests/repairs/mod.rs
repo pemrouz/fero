@@ -121,7 +121,7 @@ pub fn caught(commit: u64, flushed: u64) -> Facts<'static> {
 
 /// Boot found the copy unsure, its log's last index `end` after the cut.
 pub const fn unsure(end: u64) -> Option<Unsure> {
-    Some(Unsure { end })
+    Some(Unsure { end, term: TERM })
 }
 
 /// What this copy's Raft says as the leader, each other voter's match in

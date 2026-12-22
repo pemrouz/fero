@@ -108,6 +108,7 @@ fn each_input_names_no_heap_word() {
     for input in [
         "votes",
         "stands",
+        "takes",
         "due",
         "first",
         "found",

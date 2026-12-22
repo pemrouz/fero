@@ -97,6 +97,11 @@ pub const ROWS: &[(&str, Row)] = &[
         "a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied",
         a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied,
     ),
+    (
+        "an_unsure_copy_takes_nothing_from_a_term_below_its_logs_last",
+        an_unsure_copy_takes_nothing_from_a_term_below_its_logs_last,
+    ),
+    ("a_vote_row_lost_at_the_journals_end_is_open", a_vote_row_lost_at_the_journals_end_is_open),
 ];
 
 /// A copy booted at `T0` with what boot found, its marks' write flushed,
@@ -738,4 +743,39 @@ fn a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied() -> Re
         return Err(format!("{p:?}: {why}"));
     }
     hold(w.reach.calm == 1, "the calm part did not end repaired")
+}
+
+/// HEAL 7.2 item 14: a term row lost at the journal's end can leave the
+/// copy's Raft term below its log's last term, which Raft never does; an
+/// unsure copy takes no leader's append, heartbeat or snapshot of a term
+/// below its log's last after the cut, as Raft would not have with the row
+/// kept. Once sure, its Raft's own term check is enough.
+fn an_unsure_copy_takes_nothing_from_a_term_below_its_logs_last() -> Result<(), String> {
+    let (mut r, mut fx) = booted(&[], &[], Some(Unsure { end: 9, term: 5 }));
+    hold(!r.takes(4), "took a stale leader's term 4 below its log's last, 5")?;
+    hold(r.takes(5) && r.takes(6), "refused its log's last term or a higher one")?;
+    r.cut(8, &mut fx);
+    hold(!r.unsure() && r.takes(1), "a copy made sure by a leader's append refuses a term")?;
+    let (r, _) = copy();
+    hold(r.takes(0), "a copy never unsure refuses a term")
+}
+
+/// HEAL 7.2 item 14, open, the owner's: the world's scripted case. With
+/// the copy's vote row kept, the stale leader steps down and the run ends
+/// repaired; with it lost at the journal's end, a stale leader of the
+/// copy's old term commits through it, and the new leader's append then
+/// loses that batch. No guard of the copy's own stops it: the lost term is
+/// in no row boot reads. This row turns red once a fix lands, and is then
+/// to be turned round.
+fn a_vote_row_lost_at_the_journals_end_is_open() -> Result<(), String> {
+    let kept = world::a_vote_row_lost_at_the_journals_end(false);
+    if let Some((p, why)) = &kept.broke {
+        return Err(format!("with the row kept: {p:?}: {why}"));
+    }
+    hold(kept.reach.calm == 1, "with the row kept, the calm part did not end repaired")?;
+    let lost = world::a_vote_row_lost_at_the_journals_end(true);
+    match &lost.broke {
+        Some((world::Prop::Lost, _)) => Ok(()),
+        other => Err(format!("with the row lost: a committed batch kept, or another break: {other:?}")),
+    }
 }
