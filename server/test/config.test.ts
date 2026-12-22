@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type Sources, type OpenConfig, connectProject, openConfig, readOpt, serverSettings, sourcesSeam, startedClient, startedServer, unlike } from '../config.ts'
+import { type Sources, type OpenConfig, connectProject, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
 import { fero } from '../index.ts'
 import { Main, useMain } from '../main.ts'
 import { scripted, settle, type Script } from './stub.ts'
@@ -436,7 +436,7 @@ const RUNS = { project: 'shop', hosts: ['a:1', 'b:2'], me: 0, dir: '/nonexistent
 
 test('T7: with a server\'s keys kept, fero.server and fero.connect with another key are config, naming both values (config-cascade.3)', async () => {
   sourcesSeam(sources())
-  const forget = startedServer(RUNS)
+  const kept = keepServer(RUNS)
   try {
     await rejectsConfig(fero.server({ ...RUNS, dir: '/nonexistent-fero-config-test/e' }), /dir "\/nonexistent-fero-config-test\/e", while this process runs with dir "\/nonexistent-fero-config-test\/d"/)
     await rejectsConfig(fero.server({ ...RUNS, me: 1 }), /me 1, while this process runs with me 0/)
@@ -449,29 +449,52 @@ test('T7: with a server\'s keys kept, fero.server and fero.connect with another 
     // The same keys go on, past this check, to the shell's own (live.test.ts: "already started").
     assert.equal(unlike({ project: 'shop', hosts: ['a:1', 'b:2'], me: 0, dir: RUNS.dir, listen: true }, ''), null)
   } finally {
-    forget()
+    kept.drop()
   }
-  // Its handle's stop forgets them.
+  // Dropped (its handle's stop), they are kept no more.
   assert.equal(unlike({ project: 'other', dir: '/x' }, ''), null)
 })
 
 test('T7: with a client\'s project kept, fero.server with another project is config (config-cascade.3)', async () => {
   sourcesSeam(sources())
-  const forget = startedClient('shop')
+  const kept = keepClient('shop')
   try {
     await rejectsConfig(fero.server({ ...RUNS, project: 'other' }), /project "other", while this process runs with project "shop"/)
     await rejectsConfig(fero.connect('other'), /project "other", while/)
     assert.equal(unlike({ project: 'shop' }, ''), null)
   } finally {
-    forget()
+    kept.drop()
   }
-  // A forget that is not the latest leaves the latest kept.
-  const a = startedClient('one')
-  const b = startedClient('two')
-  a()
+  // A drop that is not the latest's leaves the latest kept, and a later drop never brings it back.
+  const a = keepClient('one')
+  const b = keepClient('two')
+  a.drop()
   isConfig(unlike({ project: 'one' }, ''), /while this process runs with project "two"/)
-  b()
+  b.drop()
   assert.equal(unlike({ project: 'one' }, ''), null)
+  // Kept over another, and dropped: the one below is kept again while it lives.
+  const c = keepClient('three')
+  const d = keepClient('four')
+  d.drop()
+  isConfig(unlike({ project: 'four' }, ''), /while this process runs with project "three"/)
+  const e = keepClient('five')
+  c.drop()
+  e.drop()
+  assert.equal(unlike({ project: 'four' }, ''), null, 'a dropped keep below is not brought back')
+})
+
+test('T7: through the real entries, fero.connect keeps its project until its close() (config-cascade.3)', async () => {
+  sourcesSeam(sources())
+  const a = await fero.connect('shop')
+  try {
+    await rejectsConfig(fero.connect('other'), /project "other", while this process runs with project "shop"/)
+    await rejectsConfig(fero.server({ ...RUNS, project: 'other' }), /project "other", while this process runs with project "shop"/)
+  } finally {
+    a.close()
+  }
+  // Closed, it keeps nothing: another project links.
+  const b = await fero.connect('other')
+  b.close()
 })
 
 /** A world, a scripted line and a main thread of `voters`, around `fn` (as open.test.ts's). */
@@ -496,7 +519,7 @@ const outcome = async <T>(p: Promise<T>): Promise<T | unknown> => {
 }
 
 test('T7: an open whose call gives a process key unlike one this process runs with is config (config-cascade.3)', async () => {
-  const forget = startedServer({ ...RUNS, dir: '/d' })
+  const kept = keepServer({ ...RUNS, dir: '/d' })
   try {
     await withMain(3, async (line) => {
       isConfig(await outcome(fero('orders', { server: true, dir: '/other' })), /dir "\/other", while this process runs with dir "\/d"/)
@@ -509,8 +532,38 @@ test('T7: an open whose call gives a process key unlike one this process runs wi
       assert.deepEqual(line.names(), ['open'])
     })
   } finally {
-    forget()
+    kept.drop()
   }
+})
+
+test('T7: an entry keeps its keys before its start, so another in the same tick meets them; a start that rejects puts back what was kept before (config-cascade.3)', async () => {
+  sourcesSeam(sources())
+  await withMain(3, async (line) => {
+    // Under a world a start rejects once it runs (no live line, no timer): after this tick.
+    // Each call below is made in this one tick, before any await.
+    const started = outcome(fero.server(RUNS))
+    const linked = outcome(fero.connect('other'))
+    const opened = outcome(fero('orders', { server: true, dir: '/other/dir' }))
+    isConfig(await linked, /project "other", while this process runs with project "shop"/)
+    isConfig(await opened, /dir "\/other\/dir", while this process runs with dir "\/nonexistent-fero-config-test\/d"/)
+    assert.match(String(await started), /a test world installs its own line/)
+    assert.equal(unlike({ project: 'other', dir: '/x' }, ''), null, 'the start rejected: nothing is kept')
+    const link = outcome(fero.connect('shop'))
+    const second = outcome(fero.server({ ...RUNS, project: 'other' }))
+    isConfig(await second, /project "other", while this process runs with project "shop"/)
+    assert.ok(await link instanceof Error, 'the link rejected under a world')
+    assert.equal(unlike({ project: 'other' }, ''), null, 'the link rejected: nothing is kept')
+    assert.deepEqual(line.calls, [], 'no call: each open was refused')
+    // A start that rejects (here as "already started" would) leaves the running server's keys kept.
+    const runs = keepServer(RUNS)
+    try {
+      assert.ok(await outcome(fero.server(RUNS)) instanceof Error)
+      isConfig(unlike({ dir: '/elsewhere' }, ''), /dir "\/elsewhere", while this process runs with dir "\/nonexistent-fero-config-test\/d"/)
+    } finally {
+      runs.drop()
+    }
+    assert.equal(unlike({ dir: '/elsewhere' }, ''), null)
+  })
 })
 
 // ── T8, the entries ─────────────────────────────────────────────────────────────────────────

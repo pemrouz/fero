@@ -10,13 +10,14 @@
 // through the config reader (config.ts): a flag, the call, a variable, the project's
 // `fero.opt.ts`, the home folder's, refused `config` when a key is in a wrong layer, bad,
 // missing, or unlike one this process already runs with (`config-cascade.3`). The keys a
-// started server or client runs with are kept there until its handle stops or closes it.
+// server or client starts with are kept there from before its start, put back as they were
+// if the start rejects, and dropped when its handle stops or closes it.
 import { fero as open } from './open.ts'
 import { spawn } from './spawn.ts'
 import { derive } from './derive/index.ts'
 import { server as start, type ServerHandle } from './shell.ts'
 import { connect as link, type LinkHandle } from '../client/src/live.ts'
-import { type ServerOpts, connectProject, serverSettings, startedClient, startedServer, unlike } from './config.ts'
+import { type ServerOpts, connectProject, serverSettings, keepClient, keepServer, unlike } from './config.ts'
 import { FeroError } from '../client/src/error.ts'
 
 /**
@@ -28,10 +29,18 @@ const server = async (opts?: ServerOpts): Promise<ServerHandle> => {
   if (s instanceof FeroError) throw s
   const other = unlike({ project: s.project, hosts: s.hosts, me: s.me, dir: s.dir }, '')
   if (other !== null) throw other
-  const h = await start(s)
-  const forget = startedServer(s)
+  // Kept before the start, so an entry or an open in this same tick meets them; a start that
+  // rejects puts back what was kept before (config-cascade.3).
+  const kept = keepServer(s)
+  let h: ServerHandle
+  try {
+    h = await start(s)
+  } catch (e) {
+    kept.drop()
+    throw e
+  }
   return {
-    stop: () => { h.stop(); forget() },
+    stop: () => { h.stop(); kept.drop() },
     health: () => h.health(),
   }
 }
@@ -42,9 +51,15 @@ const connect = async (project?: string): Promise<LinkHandle> => {
   if (p instanceof FeroError) throw p
   const other = unlike({ project: p }, '')
   if (other !== null) throw other
-  const h = await link(p)
-  const forget = startedClient(p)
-  return { close: () => { h.close(); forget() } }
+  const kept = keepClient(p)
+  let h: LinkHandle
+  try {
+    h = await link(p)
+  } catch (e) {
+    kept.drop()
+    throw e
+  }
+  return { close: () => { h.close(); kept.drop() } }
 }
 
 /** `fero(name, opts)`, the open, with `fero.spawn`, `fero.server`, `fero.connect` and `fero.derive` on it. */

@@ -508,22 +508,39 @@ export const addonNamed = (sources?: Sources): string | undefined => {
 /** The keys this process runs with. */
 interface Keys { readonly project?: string, readonly hosts?: readonly string[], readonly me?: number, readonly dir?: string, readonly listen?: boolean }
 
-let serverKeys: Keys | null = null
-let clientKeys: Keys | null = null
+/** One entry's keys, kept: whether its start or link still lives, and what was kept before it. */
+interface Held { readonly keys: Keys, live: boolean, readonly before: Held | null }
 
-/** A server started with `s`: its keys are kept until the function given back is called. */
-export const startedServer = (s: Settings): (() => void) => {
-  const mine: Keys = { project: s.project, hosts: [...s.hosts], me: s.me, dir: s.dir, listen: true }
-  serverKeys = mine
-  return () => { if (serverKeys === mine) serverKeys = null }
+/** What `keepServer` and `keepClient` give back: `drop()`, at a start that rejected, a stop or a close. */
+export interface Kept { drop(): void }
+
+/** The server's keys and the client's, each the latest kept that lives. */
+const slots: { server: Held | null, client: Held | null } = { server: null, client: null }
+
+/**
+ * Keeps `keys` in `slot` from now, before the start or link is made, so another entry in the
+ * same tick meets them (`config-cascade.3`). Its drop puts back the latest entry kept before
+ * it that still lives: a start that rejects "already started" leaves the running server's keys.
+ */
+const keep = (slot: 'server' | 'client', keys: Keys): Kept => {
+  const mine: Held = { keys, live: true, before: slots[slot] }
+  slots[slot] = mine
+  return {
+    drop: () => {
+      mine.live = false
+      if (slots[slot] !== mine) return
+      let e = mine.before
+      while (e !== null && !e.live) e = e.before
+      slots[slot] = e
+    },
+  }
 }
 
-/** A client linked to `project`: its key is kept until the function given back is called. */
-export const startedClient = (project: string): (() => void) => {
-  const mine: Keys = { project }
-  clientKeys = mine
-  return () => { if (clientKeys === mine) clientKeys = null }
-}
+/** A server about to start with `s`: its keys are kept until the drop. */
+export const keepServer = (s: Settings): Kept => keep('server', { project: s.project, hosts: [...s.hosts], me: s.me, dir: s.dir, listen: true })
+
+/** A client about to link to `project`: its key is kept until the drop. */
+export const keepClient = (project: string): Kept => keep('client', { project })
 
 const same = (a: unknown, b: unknown): boolean => {
   const x = typeof a === 'string' && Array.isArray(b) ? [a] : a
@@ -541,8 +558,8 @@ export const unlike = (given: Given, resource: string): FeroError | null =>
   rule('config-cascade.3', () => {
     for (const key of ['project', 'hosts', 'me', 'dir', 'listen'] as const) {
       if (!Object.hasOwn(given, key) || given[key] === undefined) continue
-      for (const runs of [serverKeys, clientKeys]) {
-        const has = runs?.[key]
+      for (const runs of [slots.server, slots.client]) {
+        const has = runs?.keys[key]
         if (has === undefined || same(given[key], has)) continue
         return config(resource, `${key} ${show(given[key])}, while this process runs with ${key} ${show(has)}`, `This process runs with one ${key}: give that one, or leave ${key} out.`)
       }
