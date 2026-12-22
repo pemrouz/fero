@@ -18,8 +18,9 @@
 //!   room's push and its sort included;
 //! - given a buffer with room, the writers keep its block: its place in
 //!   memory and its capacity stay the same. Given a warm room, the reads
-//!   keep its capacity; the room never gives its block back, so a heap call
-//!   by it would show as a larger capacity.
+//!   keep its capacity; no read gives the room's block back (only its
+//!   caller does, by `Keys::give_back_past`, after a compare), so a heap
+//!   call by a read would show as a larger capacity.
 //!
 //! **No read makes a room for keys.** A room made inside a read takes a
 //! block once a wide object fills it, and no caller could keep it warm; the
@@ -41,6 +42,10 @@
 //! - inside `impl Keys { .. }`, no line says `Self` but the maker's, which
 //!   is left out by name: no second maker hides behind a method.
 //!
+//! The room [`set_each`] works in, [`EachRoom`], is the caller's as the
+//! room for keys is: its type is left out, it is named in the edit only
+//! as `&mut EachRoom`, and given a warm room the edit keeps its capacity.
+//!
 //! `value_tree` is still left out by name, with its room. The scan reads
 //! text, so it has two limits: a maker in a file it does not read is not
 //! seen (`tape.rs` holds one, in a read no file here calls), and a new line
@@ -54,6 +59,7 @@ use wire::ask::{self, begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, 
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
+use wire::edit::{set_each, EachRoom, Edit};
 use wire::flow::{
     self, begin_delta, begin_part, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
     SnapPart,
@@ -101,6 +107,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
         "holds the buffer the caller gives, `&mut Vec<u8>`, under a lifetime's name",
     ),
     ("edit.rs", "const INHERITED: [&[u8]; 12] = [", "names as bytes: `toString` is a name here, not a type"),
+    (
+        "edit.rs",
+        "pub struct EachRoom {",
+        "the room `set_each` works in: the caller's, as the buffer and the room for keys are, kept between calls",
+    ),
     ("value.rs", "use alloc::string::String;", "the tree's text, below"),
     ("value.rs", "pub enum Value {", "a value as a tree, which no strict read makes; `value_tree` makes one"),
     ("value.rs", "fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {", "makes the tree"),
@@ -113,8 +124,15 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
-        "fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {",
-        "`equals` past 16 keys sorts a list of its own; no read or writer calls it",
+        "mod tests {",
+        "the crate's one unit test, E3, which counts the bytes `equals` reads with the count only its build keeps; \
+         never shipped",
+    ),
+    (
+        "value.rs",
+        "pub fn equals(a: &[u8], b: &[u8]) -> bool {",
+        "a compare with a room of its own, as a caller with none calls it; no read or writer calls it, and \
+         `equals_in` takes the caller's room",
     ),
 ];
 
@@ -125,6 +143,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 const DEFAULTS: &[(&str, &str, &str)] = &[
     ("num.rs", "from.rest.get(..n).unwrap_or_default()", "an empty slice of bytes"),
     ("edit.rs", "buf.get(at..).unwrap_or_default()", "an empty slice of bytes"),
+    ("edit.rs", "#[derive(Debug, Default)]", "`EachRoom`'s own `Default`: the maker no line here may call"),
     ("change.rs", "self.rows.slot(mask).unwrap_or_default()", "slot 0, a `u16`"),
     ("version.rs", "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]", "a version of zero"),
     ("value.rs", "#[derive(Debug, Default)]", "the room's own `Default`: the maker no line here may call"),
@@ -850,5 +869,32 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
             read_all(&mut keys);
             assert_eq!(keys.capacity(), room);
         }
+    }
+}
+
+/// `set_each` given a warm room and a buffer with room keeps both: the
+/// room's capacity and the buffer's block (spec/SURFACE.md 5.12; the
+/// kernel's walk keeps both between reads, CP1).
+#[test]
+fn set_each_keeps_a_warm_room_and_the_buffer_s_block() {
+    let field = |k: u32| (format!("k{k:04}"), Value::Int(i32::try_from(k).unwrap()));
+    let row = enc(&Value::Object((0..64).map(field).collect()));
+    let names: Vec<String> = (0..96).map(|k| format!("k{k:04}")).collect();
+    let values: Vec<Vec<u8>> = (0..96).map(|k| enc(&Value::Int(k + 1))).collect();
+    let run = |count: usize, room: &mut EachRoom, out: &mut Vec<u8>| {
+        let sets = names.iter().zip(&values).take(count).map(|(name, value)| (name.as_bytes(), &value[..]));
+        set_each(&row, sets, room, out).1
+    };
+    let mut room = EachRoom::default();
+    let mut out = Vec::with_capacity(4096);
+    assert_eq!(run(96, &mut room, &mut out), Some(Edit::Changed));
+    let warm = room.room();
+    assert!(warm > 0);
+    let block = out.as_ptr();
+    for count in [2, 17, 64, 96] {
+        out.clear();
+        assert_eq!(run(count, &mut room, &mut out), Some(Edit::Changed));
+        assert_eq!(room.room(), warm, "a run of {count}: the room as the longest run left it");
+        assert_eq!(out.as_ptr(), block, "a run of {count}: the buffer's block");
     }
 }

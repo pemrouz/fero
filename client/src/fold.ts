@@ -35,7 +35,10 @@ export interface Commit {
   readonly diff: readonly Entry[]
   /** The run's writer time, milliseconds since 1970; none on a picture. */
   readonly time: number | undefined
-  /** On a partition's commit: the version of its last record there. */
+  /**
+   * On a partition's commit: the version of its last change there, the row's version after it;
+   * on its first commit, the row's at the picture. Made into text when first read (`connect.9`).
+   */
   readonly version: string | undefined
   /** The place right after the commit, as text (SHAPES 3.3, base64url). */
   readonly cursor: string
@@ -71,10 +74,14 @@ export const versionNo = (p: Parts): number => {
 
 /** A row's stored version as text, or undefined. */
 export const storedText = (store: Store, key: string): string | undefined => {
+  const p = storedAt(store, key)
+  return p === undefined ? undefined : versionText(p.epoch, p.seq)
+}
+
+/** A row's stored version as its place, an epoch and a sequence, or undefined. */
+export const storedAt = (store: Store, key: string): Parts | undefined => {
   const v = store.version(key)
-  if (v === undefined) return undefined
-  const p = partsOf(v)
-  return versionText(p.epoch, p.seq)
+  return v === undefined ? undefined : partsOf(v)
 }
 
 /** The counts the pins read: `lane()` calls and commit objects made. */
@@ -84,7 +91,11 @@ export const storedText = (store: Store, key: string): string | undefined => {
  * that called a link and the objects they made; and each `get` that made a trip while its row
  * was held. CL3 holds `lanes` to `runs` and `made` to `delivered`, and CL6 `heldTrips` to 0.
  */
-export interface FoldTally { lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number }
+export interface FoldTally {
+  lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number,
+  /** The version texts commit objects made, each when its `c.version` was first read (`connect.9`; spec/SURFACE.md 5.5 test C4). */
+  versions?: number,
+}
 
 /** What a fold writes to and tells. */
 export interface Folder {
@@ -94,12 +105,15 @@ export interface Folder {
   readonly fault: (e: unknown) => void
 }
 
-/** One store write of a run or a picture: its records, each with its version and the version's text. */
-interface Write { recs: Rec[], versions: number[], texts: (string | undefined)[] }
+/**
+ * One store write of a run or a picture: its records, each with its version as `lane()` takes it,
+ * 0 for a picture's remove, which names none ((0, 0) is no record's: SHAPES 3.1).
+ */
+interface Write { recs: Rec[], versions: number[] }
 
 /** A run's changes as a store write. Throws Unfoldable before anything is applied. */
 export const runWrite = (taken: readonly Taken[]): Write => {
-  const w: Write = { recs: [], versions: [], texts: [] }
+  const w: Write = { recs: [], versions: [] }
   for (const t of taken) {
     const c = t.change
     checkKey(c.rows, c.path)
@@ -109,43 +123,46 @@ export const runWrite = (taken: readonly Taken[]): Write => {
       : { type: typeCode(c.type), key: [...c.rows, ...c.path], value: c.value, at: c.at }
     w.recs.push(rec)
     w.versions.push(version)
-    w.texts.push(versionText(t.version.epoch, t.version.seq))
   }
   // Off, a field write is dropped: only whole-row records reach the store.
   if (!rule('fold-all.1', () => true, false)) {
     const keep = w.recs.map((r) => r.key.length === 1)
-    return { recs: w.recs.filter((_, i) => keep[i]), versions: w.versions.filter((_, i) => keep[i]), texts: w.texts.filter((_, i) => keep[i]) }
+    return { recs: w.recs.filter((_, i) => keep[i]), versions: w.versions.filter((_, i) => keep[i]) }
   }
   return w
 }
 
 /** A picture's change as a store write: its removes, then its puts. Throws Unfoldable before anything is applied. */
 export const pictureWrite = (removes: readonly string[], puts: readonly { key: string, version: Parts, value: unknown }[]): Write => {
-  const w: Write = { recs: [], versions: [], texts: [] }
+  const w: Write = { recs: [], versions: [] }
   for (const key of removes) {
     w.recs.push({ type: typeCode('remove'), key: [key] })
     w.versions.push(0)
-    w.texts.push(undefined)
   }
   for (const p of puts) {
     w.versions.push(versionNo(p.version))
     w.recs.push({ type: typeCode('update'), key: [p.key], value: p.value })
-    w.texts.push(versionText(p.version.epoch, p.version.seq))
   }
   return w
 }
 
-/** Applies one write in one `lane()` call, and gives one entry per row it changed. */
-export const fold = (f: Folder, w: Write): Entry[] => {
+/**
+ * Applies one write in one `lane()` call, and gives one entry per row it changed, its version the
+ * row's after the commit as `data`'s diff gives it (`data-sink.4`): the version column's for a row
+ * there, the version its remove named for a row removed, none for a picture's remove. A row whose
+ * writes in the run cancel out is a new object that `data`'s diff leaves out: its version is the
+ * column's, read from the store. With
+ * `places`, pushes each entry's place there, at the entry's index, the same version as an epoch
+ * and a sequence (a commit's `c.version`, made when read; `connect.9`).
+ */
+export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry[] => {
   if (w.recs.length === 0) return []
   // Each touched row, read once before the call: its prev (`data-store.5`: by reference).
   const prev = new Map<string, unknown>()
-  const last = new Map<string, string | undefined>()
-  w.recs.forEach((r, i) => {
+  for (const r of w.recs) {
     const key = r.key[0] as string
     if (!prev.has(key)) prev.set(key, f.store.row(key))
-    last.set(key, w.texts[i])
-  })
+  }
   f.tally.runs++
   // Off, the run is folded twice.
   const times = rule('subscribe.15', () => 1, 2)
@@ -162,6 +179,8 @@ export const fold = (f: Folder, w: Write): Entry[] => {
       f.store.apply(w.recs, w.versions, false)
     }
   }
+  // Each changed row's version after the commit, from `data`'s diff.
+  const versions = f.store.changed()
   const entries: Entry[] = []
   for (const [key, before] of prev) {
     const row = f.store.row(key)
@@ -169,7 +188,13 @@ export const fold = (f: Folder, w: Write): Entry[] => {
     const type = before === undefined ? 'add' : row === undefined ? 'remove' : 'update'
     // Off, prev is the row after the commit.
     const was = rule('commit-object.2', () => before, row)
-    entries.push(Object.freeze({ type, key, partition: key, row: freeze(row), prev: freeze(was), version: last.get(key) }))
+    // A row the diff leaves out: the run's writes on it cancel out, so `data` sends no update,
+    // but its store holds a new row object and its column the run's last version on it.
+    // A picture's remove named 0, no record's version: its entry has none.
+    const v = versions.has(key) ? versions.get(key) : f.store.version(key)
+    const at = v === undefined || v === 0 ? undefined : partsOf(v)
+    entries.push(Object.freeze({ type, key, partition: key, row: freeze(row), prev: freeze(was), version: at === undefined ? undefined : versionText(at.epoch, at.seq) }))
+    places?.push(at)
   }
   return entries
 }
@@ -193,30 +218,55 @@ export const adds = (store: Store, keys: readonly string[]): Entry[] =>
     return row === undefined ? [] : [Object.freeze({ type: 'add' as const, key, partition: key, row: freeze(row), prev: undefined, version: storedText(store, key) })]
   })
 
-/** A commit object: its fields, and its cursor made when read. */
+/**
+ * A commit object: its fields, and its version and cursor made when first read (`connect.9`).
+ * The version is made from the place the fold took for it, an epoch and a sequence, and kept, so
+ * a second read gives the same string; each made counts in the tally. Off, both are made with
+ * the object.
+ */
 class Made implements Commit {
   readonly first: boolean
   readonly diff: readonly Entry[]
   readonly time: number | undefined
-  readonly version: string | undefined
+  readonly #tally: FoldTally
+  #at: Parts | undefined
+  #version: string | undefined = undefined
   readonly #cursor: () => string
 
-  constructor(first: boolean, diff: readonly Entry[], time: number | undefined, version: string | undefined, cursor: () => string) {
+  constructor(tally: FoldTally, first: boolean, diff: readonly Entry[], time: number | undefined, at: Parts | undefined, cursor: () => string) {
     this.first = first
     this.diff = Object.freeze(diff.slice())
     this.time = time
-    this.version = version
+    this.#tally = tally
+    this.#at = at
     this.#cursor = cursor
+    if (!rule('connect.9', () => true, false)) {
+      void this.version
+      void this.cursor
+    }
     Object.freeze(this)
+  }
+
+  get version(): string | undefined {
+    const at = this.#at
+    if (at !== undefined) {
+      this.#at = undefined
+      this.#version = versionText(at.epoch, at.seq)
+      this.#tally.versions = (this.#tally.versions ?? 0) + 1
+    }
+    return this.#version
   }
 
   get cursor(): string { return this.#cursor() }
 }
 
-/** A new commit object. */
-export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[], time: number | undefined, version: string | undefined, cursor: () => string): Commit => {
+/**
+ * A new commit object. `at`: the place its `c.version` is made from, the partition's last change
+ * (its entry's), or on a first commit the row's at the picture; none on a whole's commit.
+ */
+export const commit = (tally: FoldTally, first: boolean, diff: readonly Entry[], time: number | undefined, at: Parts | undefined, cursor: () => string): Commit => {
   tally.commits++
-  return new Made(first, diff, time, version, cursor)
+  return new Made(tally, first, diff, time, at, cursor)
 }
 
 /**

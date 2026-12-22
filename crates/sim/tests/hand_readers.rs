@@ -260,6 +260,7 @@ impl Maker {
             group,
             link: self.rng.pick(&[0, 7, u32::MAX]),
             ask: self.rng.pick(&[0, 1, 127, 128, 300, u64::MAX]),
+            whole: false,
             turn,
             changes,
         }
@@ -309,6 +310,7 @@ fn both(bytes: &[u8], keys: &mut Keys) -> bool {
     let mut group = head.resource.to_vec();
     group.extend_from_slice(&head.group.to_le_bytes());
     assert_eq!((&group[..], head.link, head.ask), (&tree.group[..], tree.link, tree.ask), "{bytes:02x?}");
+    assert_eq!(h.whole(), tree.whole, "{bytes:02x?}: the readers part on field 3's bit 7");
     let same_turn = match (h.outcome(), &tree.turn) {
         (hand::Outcome::Goes, Turn::Goes) | (hand::Outcome::Ended(_), Turn::Ended(_)) => true,
         (hand::Outcome::Refused { code, .. }, Turn::Refused(plain, _)) => code == *plain,

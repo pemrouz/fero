@@ -146,13 +146,14 @@ pub struct HandAnswer {
 
 /// Which of a step's answers is a call's at its handler's end: its `reply`
 /// and copy number are the taken ask's, and its code is 0 for an end with
-/// a return value, else the refusal's code as the hand-in gave it.
+/// a return value, else the refusal's code as the hand-in gave it. Since
+/// slice 4's A2, also an op's done answer, with the result it made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallEnd {
     /// The answer's place in [`Effects::answers`].
     pub answer: u32,
     /// Its value's bytes in [`Effects::results`] (SHAPES 4): the return
-    /// value with code 0, else the refusal's reason.
+    /// value or an op's result with code 0, else the refusal's reason.
     pub value: Span,
 }
 
@@ -247,7 +248,9 @@ pub struct Effects {
     pub full: Option<u32>,
     /// Which answers are handed-in writes', in rising place.
     pub hands: Vec<HandAnswer>,
-    /// Which answers are calls' at their handler's end, in rising place.
+    /// Which answers are calls' at their handler's end, and since slice
+    /// 4's A2 which are ops' done answers, in rising place: each with its
+    /// value, the return value or the result the op made.
     pub ends: Vec<CallEnd>,
     /// The bytes the ends' spans point into.
     pub results: Vec<u8>,
@@ -297,6 +300,17 @@ impl Effects {
             self.hands.push(HandAnswer { answer: self.count(), number: hand });
         }
         self.answers.push(a);
+    }
+
+    /// Gives an answer that waited, as [`Effects::give`] does, with the
+    /// result an op made, `value`'s bytes, as an end's value (since slice
+    /// 4's A2): a done answer to an op carries its result (SHAPES 7.5
+    /// `ANSWER` field 10).
+    pub(crate) fn give_made(&mut self, a: Answer, hand: u64, value: &[u8]) {
+        if hand != 0 {
+            self.hands.push(HandAnswer { answer: self.count(), number: hand });
+        }
+        self.end(a, value);
     }
 
     /// Names the answer at place `answer` a handed-in write's, numbered
