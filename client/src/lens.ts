@@ -4,7 +4,8 @@
 // writes the field named `set`. The seven probe names read undefined on every lens, so a lens
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
-// The verbs: `set(value, opts)` and `remove(opts)` write; `get()` reads once and `connect()`
+// The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (since slice 4's A3:
+// a row's new end, its value kept) write; `get()` reads once and `connect()`
 // keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and
 // `scan` (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is
 // the handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is
@@ -20,7 +21,7 @@ import { refused } from './error.ts'
 const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
 
 /** The verbs a lens knows; any other called step is a method call. */
-const VERBS = new Set(['set', 'remove', 'get', 'connect'])
+const VERBS = new Set(['set', 'remove', 'touch', 'get', 'connect'])
 
 /**
  * Verbs of later slices (`changes` and `past` slice 4's, `scan` slice 8's), refused where they are
@@ -52,6 +53,8 @@ export interface LensHost {
   readonly name: string
   /** A write: `set` or `remove` at `steps`. An assignment gets no handle, and throws a refusal at issue. */
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
+  /** `touch(opts)` at `steps` (spec/SURFACE.md 5.13 pick 7): a row's new end, its value kept. */
+  touch(steps: readonly unknown[], opts: unknown): unknown
   /** A method call at `steps`: its argument, and its options, the call's second argument. */
   call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): unknown
   /** `get()` at `steps`: a promise of the value. */
@@ -102,6 +105,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
       switch (verb) {
         case 'set': return host.write(steps, 'set', args[0], args[1], false)
         case 'remove': return host.write(steps, 'remove', undefined, args[0], false)
+        case 'touch': return host.touch(steps, args[0])
         case 'get': return host.get(steps, args)
         case 'connect': return host.connect(steps, args)
         case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })

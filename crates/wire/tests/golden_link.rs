@@ -31,7 +31,7 @@ use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
 use wire::op::Op;
 use wire::raft::{self, Kind, Raft};
-use wire::record::{Body, Record, HAS_MARK};
+use wire::record::{Body, Reason, Record, HAS_MARK};
 use wire::{Keys, Reader, Refused};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
@@ -122,8 +122,22 @@ const CASES: &[&str] = &[
     "msg-ask-write-op-max",
     "msg-ask-marked-write-op",
     "bad-msg-ask-write-op-more-0",
-    "bad-msg-ask-write-op-more-expiry",
-    "bad-msg-ask-write-op-kind-6",
+    "msg-ask-write-op-ttl",
+    "bad-msg-ask-write-op-kind-7",
+    "msg-ask-write-ttl",
+    "msg-ask-write-ttl-expired",
+    "msg-ask-write-field-ttl",
+    "msg-ask-write-touch",
+    "msg-ask-write-touch-no-ttl",
+    "bad-msg-ask-write-ttl-0",
+    "bad-msg-ask-write-ttl-2-53",
+    "bad-msg-ask-write-ttl-remove",
+    "bad-msg-ask-write-ttl-insert",
+    "bad-msg-ask-write-more-bit-1",
+    "bad-msg-ask-room-ttl",
+    "bad-msg-ask-touch-field",
+    "bad-msg-ask-touch-value",
+    "bad-msg-ask-touch-batch",
     "msg-ask-write-merge",
     "msg-ask-room-set",
     "msg-ask-room-remove",
@@ -251,7 +265,13 @@ const CASES: &[&str] = &[
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
     "bad-msg-delta-run-empty",
-    "bad-msg-delta-record-kind-3",
+    "bad-msg-delta-record-kind-7",
+    "msg-delta-expiry",
+    "bad-msg-delta-expiry-path",
+    "bad-msg-delta-expiry-reason-0",
+    "bad-msg-delta-expiry-reason-5",
+    "bad-msg-delta-expiry-update",
+    "bad-msg-delta-expiry-more",
     "bad-msg-delta-value-tag-11",
     "bad-msg-delta-runs-past",
     "bad-msg-delta-trailing",
@@ -367,6 +387,7 @@ fn op(o: Op<'_>) -> String {
         Op::Max => "[\"max\"]".into(),
         Op::Min => "[\"min\"]".into(),
         Op::Merge => "[\"merge\"]".into(),
+        Op::Touch => "[\"touch\"]".into(),
         Op::Bounded { min, max } => {
             format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", opt(min, value_of), opt(max, value_of))
         }
@@ -394,8 +415,19 @@ fn record(rec: &Record<'_>) -> String {
     let numbers = opt(numbers, |n| {
         format!("{{\"stream\":{},\"number\":{},\"floor\":{}}}", num(n.stream), num(n.number), num(n.floor))
     });
+    // An expiry's reason prints only on an expiry (since slice 4's A3), so
+    // a file of before reads as it did.
+    let reason = rec.reason().map_or_else(String::new, |r| {
+        let word = match r {
+            Reason::Ttl => "ttl",
+            Reason::Max => "max",
+            Reason::Where => "where",
+            Reason::Session => "session",
+        };
+        format!(",\"reason\":\"{word}\"")
+    });
     format!(
-        "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{mark},\"body\":{body},\"tail\":{}}}",
+        "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{mark},\"body\":{body},\"tail\":{}{reason}}}",
         num(rec.seq),
         hex(rec.more),
         hex(rec.tail),
@@ -471,10 +503,13 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             });
             let write = |w: &ask::Write<'_>| {
                 format!(
-                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}}}]",
+                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}{}}}]",
                     change(&w.change),
                     guard(w.guard),
                     w.marked,
+                    // A ttl prints only when given (since slice 4's A3), so
+                    // a file of before reads as it did.
+                    if w.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(w.ttl)) },
                     w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
                     if w.room { ",\"room\":true" } else { "" }
                 )

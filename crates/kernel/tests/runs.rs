@@ -27,7 +27,7 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice, Reply, TableItem};
-use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item};
+use wire::ask::{put_ask_more_write, put_ask_op_write, put_ask_write, AskParts, Guard, Item};
 use wire::batch::{begin, read, seal, Head};
 use wire::change::{put_change, put_steps, Type};
 use wire::edit::{remove_at, set_at, Edit, Leaf, Step};
@@ -599,6 +599,9 @@ enum Do {
     Merge(Value),
     /// `op.add` of the number at the path.
     Add(Vec<String>, i32),
+    /// A whole set of the value with a ttl of this many milliseconds
+    /// (since slice 4's ttl, spec/SURFACE.md 5.13).
+    Ttl(Value, u64),
 }
 
 /// A leader judging asks, with a follower beside it fed the same entries,
@@ -651,6 +654,21 @@ impl Lead {
             Do::Add(path, n) => {
                 let path: Vec<Step<'_>> = path.iter().map(|s| Step::Text(s)).collect();
                 put_ask_op_write(&mut w, false, &rows, &path, &enc(&Value::Int(*n)), Guard::None, Op::Add);
+            }
+            Do::Ttl(value, ttl) => {
+                let value = enc(value);
+                put_ask_more_write(
+                    &mut w,
+                    false,
+                    Type::Update,
+                    &rows,
+                    &[],
+                    None,
+                    Some(&value),
+                    Guard::None,
+                    *ttl,
+                    None,
+                );
             }
         }
         let Ok(w) = Reader::new(&w).ask_write(&mut self.keys) else { return };
@@ -980,4 +998,38 @@ fn p2_a_run_s_bytes_as_the_judge_reads_them() {
         answers.push(said);
     }
     assert_eq!(answers[0], answers[1], "folded in one pass as each record alone");
+}
+
+/// Since slice 4's ttl (spec/SURFACE.md 5.13 and 5.14): a row with an end
+/// folds a merge's run a record at a time, since each field record moves
+/// the row's end at the log end (`expiry.applied`), which the run's pass
+/// does not mirror; a row with none folds it in one pass. On the leader,
+/// from its tail rows, and on the follower, from bytes, each as its twin
+/// that listens, so folds each record alone.
+#[test]
+fn p2_a_row_with_an_end_folds_a_run_a_record_at_a_time() {
+    let obj =
+        |fields: &[(&str, i32)]| Value::Object(fields.iter().map(|(k, n)| (k.to_string(), Value::Int(*n))).collect());
+    let mut l = Lead::new();
+    // A ttl is taken only once the term has sealed a batch (5.13 pick 1).
+    l.ask(1, &Do::Plain(vec![], Some(obj(&[("a", 1)]))));
+    l.through().unwrap();
+    l.ask(0, &Do::Ttl(obj(&[("a", 1)]), 3_600_000));
+    assert_eq!(l.through().unwrap().1, 1, "the set with a ttl is taken");
+    #[cfg(feature = "tally")]
+    let before = [l.lead.g.tally().apply_runs, l.follow.g.tally().apply_runs];
+    l.ask(0, &Do::Merge(obj(&[("b", 2), ("c", 3), ("d", 4)])));
+    l.ask(1, &Do::Merge(obj(&[("b", 2), ("c", 3), ("d", 4)])));
+    let (_, made, followed) = l.through().unwrap();
+    assert_eq!((made, followed), (6, 6), "a notice a record on each copy");
+    assert_eq!(l.lead.here(), l.follow.here(), "the leader's rows, as the follower's");
+    #[cfg(feature = "tally")]
+    {
+        let after = [l.lead.g.tally().apply_runs, l.follow.g.tally().apply_runs];
+        assert_eq!(
+            [after[0] - before[0], after[1] - before[1]],
+            [1, 1],
+            "one run folded in one pass on each copy, row b's: row a has an end"
+        );
+    }
 }

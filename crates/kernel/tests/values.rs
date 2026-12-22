@@ -91,7 +91,6 @@ enum G {
     Present,
     Equals(Value),
     Lock,
-    Expired,
 }
 
 /// An op, as a test names it; a bound is any value.
@@ -176,7 +175,6 @@ impl A {
             G::Present => Guard::Present,
             G::Equals(_) => Guard::Equals(&equal),
             G::Lock => Guard::Lock("me", v(1)),
-            G::Expired => Guard::Expired,
         };
         let (lo, hi) = match &self.op {
             Some(O::Bounded(lo, hi)) => (lo.as_ref().map(enc), hi.as_ref().map(enc)),
@@ -899,9 +897,11 @@ fn an_ops_result_waits_through_a_drop_of_a_later_batch() {
     assert_eq!(j.commit(1), [made(n, 1, num(2.0))]);
 }
 
-/// V10: still left out, changing nothing: `lock`, `expired`, an op with a
-/// text or another operand or bound that is not a number, and an op on an
-/// insert. `equals` is no longer among them (spec/SURFACE.md 5.11).
+/// V10: still left out, changing nothing: `lock`, an op with a text or
+/// another operand or bound that is not a number, and an op on an insert.
+/// `equals` is no longer among them (spec/SURFACE.md 5.11), nor `expired`
+/// since A3's first part (5.13 pick 13), whose field write here is now a
+/// field remove's `lock`.
 #[test]
 fn v10_what_a2_holds_back_stays_left_out() {
     let mut j = J::new();
@@ -910,7 +910,7 @@ fn v10_what_a2_holds_back_stays_left_out() {
     let asks = [
         set("x", &[], Value::Int(1)).guard(G::Lock),
         set("x", &["a"], Value::Int(1)).guard(G::Lock),
-        set("x", &["a"], Value::Int(1)).guard(G::Expired),
+        remove("x", &["a"]).guard(G::Lock),
         op("x", &["a"], O::Max, text("b")),
         op("x", &[], O::Min, Value::Null),
         add("x", &["a"], Value::Bytes(vec![1])),

@@ -8,10 +8,12 @@
 //! mutated from them and random bytes are read strictly: refused by name,
 //! or read in their one legal form.
 
-use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write};
+use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write, MORE_OP, MORE_TTL};
 use wire::change::{put_change, Step, Type};
 use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandIn, HandWrite, Head, Outcome};
-use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK};
+use wire::num::put_varint;
+use wire::op::put_op;
+use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK, HAS_MORE};
 use wire::{Keys, Reader, Refused, Version};
 
 /// A group that is not "none": a zero resource id, as in the simulator,
@@ -49,9 +51,22 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
     let rows: Vec<Step<'_>> = c.rows().collect();
     let path: Vec<Step<'_>> = c.path().collect();
     let mark_bit = if w.marked { HAS_MARK } else { 0 };
-    out.push(c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit);
+    // Since slice 4's A3 a change may carry a ttl (more-flags bit 0), and
+    // since its A2 an op (bit 5): each after the guard, the ttl first.
+    let more = if w.ttl != 0 { MORE_TTL } else { 0 } | if w.op.is_some() { MORE_OP } else { 0 };
+    let more_bit = if more != 0 { HAS_MORE } else { 0 };
+    out.push(c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit | more_bit);
+    if more != 0 {
+        out.push(more);
+    }
     put_change(out, &rows, &path, c.at(), c.value());
     put_guard(out, w.guard);
+    if w.ttl != 0 {
+        put_varint(out, w.ttl);
+    }
+    if let Some(op) = w.op {
+        put_op(out, op);
+    }
 }
 
 /// The bytes a read hand-in gives back, laid out again from its parts.
@@ -552,9 +567,7 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     for (kind, why) in [
         (0x04, Refused::BadKind),
         (0x1c, Refused::BadKind),
-        (0x80, Refused::BadKind),
         (0x48, Refused::BadKind),
-        (0xc0, Refused::BadKind),
         (0x03, Refused::MustUnderstand),
         (0x23, Refused::MustUnderstand),
         (0x43, Refused::MustUnderstand),
@@ -563,6 +576,14 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         let mut bad = ok.clone();
         bad[at_kind] = kind;
         cases.push((bad, why));
+    }
+    // More flags no field is drawn for: since slice 4's A3 bit 0 is a ttl,
+    // so the more-flags byte is put in by hand.
+    for (kind, more) in [(0x80u8, 0x02u8), (0x80, 0x04), (0x80, 0x41), (0xc0, 0x02)] {
+        let mut bad = ok.clone();
+        bad[at_kind] |= kind;
+        bad.insert(at_kind + 1, more);
+        cases.push((bad, Refused::BadKind));
     }
     // A marked write: bit 6 on a write that reads.
     let mut bad = ok.clone();

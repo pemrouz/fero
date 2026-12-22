@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, putRecord, readRecord, readOutputSlot } from '../src/codec/record.ts'
+import { type LogRecord, putRecord, readRecord, readOutputSlot, expiryOf } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
@@ -89,7 +89,7 @@ test('records: the writer refuses what the read would refuse', () => {
     [rec({ more: bytes('00') }), 'EmptyFlags'],
     [rec({ more: bytes('81') }), 'Unencodable'],
     [rec({ more: bytes('0101') }), 'Unencodable'],
-    [{ ...rec(), body: { kind: 'skipped', code: 3, bits: 0 } }, 'MustUnderstand'],
+    [{ ...rec(), body: { kind: 'skipped', code: 7, bits: 0 } }, 'MustUnderstand'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['u1'], outcome: { kind: 'refusal', code: 0 } } }, 'BadOutcome'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: [], outcome: { kind: 'nothing' } } }, 'EmptyKey'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
@@ -227,22 +227,23 @@ test('changes: each key writer leaves the writer as it was when it refuses, and 
   assert.deepEqual(out, { rows: ['kept'], path: ['kept'] })
 })
 
-test('records: kinds 3, 4 and 7 and change type 3 must be understood, in wire\'s order', () => {
-  for (const kind of [0x0c, 0x10, 0x1c, 0x03, 0x07, 0x17]) readRefuses(bytes('03' + hex(Uint8Array.of(kind)) + '0000'), readRecord, 'MustUnderstand')
+test('records: kinds 4 and 7 and change type 3 must be understood, in wire\'s order', () => {
+  // Kind 3 is an expiry since slice 4's A3, read as a remove with its reason.
+  for (const kind of [0x10, 0x1c, 0x03, 0x07, 0x0f, 0x17]) readRefuses(bytes('03' + hex(Uint8Array.of(kind)) + '0000'), readRecord, 'MustUnderstand')
   // An outcome with change type 3: the type is read first, as wire reads it.
   readRefuses(bytes('03' + '07' + '0000'), readRecord, 'MustUnderstand')
 })
 
 test('C-codec: subscribe.42 switched off steps over a must-understand code, and on refuses it', () => {
-  const kind3 = bytes('04' + '0c' + '05' + 'aabb')
+  const kind7 = bytes('04' + '1c' + '05' + 'aabb')
   try {
     switchOff('subscribe.42')
-    const r = new Reader(kind3)
-    assert.deepEqual(readRecord(r).body, { kind: 'skipped', code: 3, bits: 0 })
+    const r = new Reader(kind7)
+    assert.deepEqual(readRecord(r).body, { kind: 'skipped', code: 7, bits: 0 })
     assert.ok(r.done())
     assert.ok(offHits() > 0, 'the marker was not reached')
   } finally { switchAllOn() }
-  readRefuses(kind3, readRecord, 'MustUnderstand')
+  readRefuses(kind7, readRecord, 'MustUnderstand')
 })
 
 test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () => {
@@ -386,4 +387,57 @@ test('records: the tail and the more flags are copies, never views of the frame'
   frame.fill(0)
   assert.equal(hex(got.tail), 'aabb')
   assert.equal(hex(got.more), '01')
+})
+
+test('records: an expiry (kind 3, since A3) reads as the remove of a whole row with its reason, and each other form is refused by wire\'s name', () => {
+  // spec/SURFACE.md 5.13 pick 3; wire's tests/ttl.rs T3. The slot leader's own stream, its number
+  // and floor the slot sequence.
+  const numbers = { stream: 0n, number: 8, floor: 8 }
+  const expiry = (reason: LogRecord['reason'], rows = ['l']): LogRecord => ({
+    seq: 8, more: new Uint8Array(0), tail: new Uint8Array(0), reason,
+    body: { kind: 'change', numbers, change: { type: 'remove', rows, path: [], at: null, value: undefined } },
+  })
+  for (const reason of ['ttl', 'max', 'where', 'session'] as const) {
+    const b = write((w) => putRecord(w, expiry(reason)))
+    assert.equal(b[1], 2 | (3 << 2), 'the one kind byte: a remove of record kind 3')
+    assert.equal(b[b.length - 1], ['ttl', 'max', 'where', 'session'].indexOf(reason) + 1, 'the reason, last')
+    const r = new Reader(b)
+    assert.deepEqual(readRecord(r), expiry(reason))
+    assert.ok(r.done())
+  }
+  // As wire's golden file msg-delta-expiry has it.
+  assert.equal(hex(write((w) => putRecord(w, expiry('ttl')))), '120e08000000000000000008080101016c0001')
+  const good = write((w) => putRecord(w, expiry('ttl')))
+  const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
+  // The reason: 0 and 5 and up are BadOutcome.
+  for (const v of [0, 5, 255]) readRefuses(at(good.length - 1, v), readRecord, 'BadOutcome')
+  // Any other kind byte of kind 3: an update, `at`, more flags; change type 3 stays MustUnderstand.
+  for (const k of [0x0c, 0x0d, 0x2e, 0x8e]) readRefuses(at(1, k), readRecord, 'BadKind')
+  readRefuses(at(1, 0x0f), readRecord, 'MustUnderstand')
+  // Bit 6 against a plain stream: BadKind, the kind byte read first.
+  readRefuses(at(1, 0x4e), readRecord, 'BadKind')
+  // A field path: BadOutcome.
+  const path = write((w) => { const inner = write((v) => { v.u8(0x0e); v.varint(8); v.u64(0n); v.varint(8); v.varint(8); v.raw(bytes('0101016c' + '010101' + '61' + '01')) }); w.varint(inner.length); w.raw(inner) })
+  readRefuses(path, readRecord, 'BadOutcome')
+  // The writer refuses what the read refuses.
+  refuses(() => putRecord(new Writer(), expiry('later' as never)), 'BadOutcome')
+  refuses(() => putRecord(new Writer(), { ...expiry('ttl'), more: bytes('01') }), 'BadKind')
+  const upd = expiry('ttl')
+  refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'update', rows: ['l'], path: [], at: null, value: 1 } } }), 'BadKind')
+  refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'remove', rows: ['l'], path: ['a'], at: null, value: undefined } } }), 'BadOutcome')
+})
+
+test('records: a whole-row set\'s row end (field 12, since A3) rides in the tail, behind more-flags bit 0', () => {
+  for (const end of [0, 1, 6_001, 2 ** 40, 2 ** 53 - 1]) {
+    const tail = write((w) => w.varint(end))
+    const r = rec({ more: bytes('01'), tail }, { path: [], value: { a: 1 } })
+    const b = write((w) => putRecord(w, r))
+    assert.equal((b[1] as number) & 0x80, 0x80)
+    assert.equal(b[2], 0x01)
+    const back = readRecord(new Reader(b))
+    assert.deepEqual(back, r)
+    assert.equal(expiryOf(back), end)
+  }
+  assert.equal(expiryOf(rec()), null, 'no bit 0: no end')
+  assert.equal(expiryOf(rec({ more: bytes('02'), tail: bytes('05') })), null, 'another bit: no end')
 })

@@ -115,7 +115,7 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [k], value: 1, if: { lock: 'x' } }], undefined, 'bad-arg', /if: \{ equals: value \}/],
     [[{ key: [k], value: 1, if: { equals: 1, absent: true } }], undefined, 'bad-arg'],
     [[{ key: [k], value: 1, if: { equals: () => 1 } }, { key: [k, 'a'], value: 1 }], undefined, 'unencodable'],
-    [[{ key: [k], value: 1, ttl: 5 }], undefined, 'bad-arg', /not built yet/],
+    [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
     [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
     [[{ key: [k, 'a'], value: { b: op.incr(1) } }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /whole value/],
     [[{ key: [k, 'a'], value: op.push(1) }], undefined, 'bad-arg', /not built yet/],
@@ -223,7 +223,7 @@ test('C1: the codec puts a batch\'s writes once and reads them back; a count pas
   assert.throws(() => putAsk(new Writer(64), { ...ask, more: [{ kind: 'write', write: { ...w('b', 2), marked: true } }] }), /marked/)
 })
 
-test('C2: a field write and a field item given ttl or while are field-ttl, before not built; a row\'s stay bad-arg (5.8 pick 10; field-records.2)', async () => {
+test('C2: a field write and a field item given ttl or while are field-ttl, before not built; a row\'s while stays bad-arg (5.8 pick 10, 5.13 pick 12; field-records.2)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
@@ -235,14 +235,51 @@ test('C2: a field write and a field item given ttl or while are field-ttl, befor
     assert.match(e.hint, /a row's: a field takes none/)
     assert.equal((await fails(data[k].a.b.set(1, opts))).code, 'field-ttl')
     assert.equal((await fails(f.remove([k, 'a'], opts))).code, 'field-ttl')
-    assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s ttl is not built yet')
+    // A row's ttl is taken since A3's ttl step (C3 of 5.13); its while is not built yet.
+    if (!('ttl' in opts)) assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s while is not built yet')
   }
   for (const tie of [{ ttl: 5 }, { while: 'session' }]) {
     const e = await fails(f.batch([{ key: [k], value: 1 }, { key: [k, 'a'], value: 2, ...tie }]))
     assert.equal(e.code, 'field-ttl')
     assert.deepEqual(e.key, [k, 'a'])
-    assert.equal((await fails(f.batch([{ key: [k], value: 1, ...tie }, { key: [k, 'a'], value: 2 }]))).code, 'bad-arg')
   }
+  assert.equal((await fails(f.batch([{ key: [k], value: 1, while: 'session' }, { key: [k, 'a'], value: 2 }]))).code, 'bad-arg')
   await settle()
   assert.equal(s.kind('write').length, n, 'nothing was sent')
+})
+
+// C3 of spec/SURFACE.md 5.13: a batch's row item's ttl and an item's expired guard. Planted: the
+// ttl dropped where an item is encoded (askOf) turns it red.
+
+test('C3: a batch\'s row item takes its own ttl, as a set\'s, and any item an expired guard, guard kind 6; a remove item\'s ttl is bad-arg (spec/SURFACE.md 5.13 picks 10 and 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  s.auto.writes = false
+  void f.batch([{ key: [k], value: { a: 1 }, ttl: '2s' }, { key: [k, 'b'], value: 2, if: { expired: true } }, { key: [k], value: 3, ttl: 7, if: { expired: true } }])
+  await settle()
+  const ws = writesOf(s.last().ask)
+  assert.deepEqual(ws.map((w) => (w.kind === 'write' ? [w.write.change.path, w.write.ttl, w.write.guard.kind] : null)),
+    [[[], 2000, 'none'], [['b'], undefined, 'expired'], [[], 7, 'expired']])
+  // The ask's bytes read back the same.
+  const sent = readFrame(s.frames.at(-1)!.bytes).messages.at(-1)!
+  assert.deepEqual(writesOf(readAsk(sent.flags, sent.body)).map((w) => (w.kind === 'write' ? w.write.ttl : null)), [2000, undefined, 7])
+  s.auto.writes = true
+  // A batch of one goes as that one write, its ttl with it.
+  await f.batch([{ key: [k], value: 1, ttl: 5 }])
+  const one = s.last().ask.item
+  assert.ok(one !== null && one.kind === 'write')
+  assert.equal(one.write.ttl, 5)
+  const n = s.kind('write').length
+  for (const [items, code] of [
+    [[{ key: [k], remove: true, ttl: 5 }, { key: [k, 'a'], value: 1 }], 'bad-arg'],
+    [[{ key: [k], value: 1, ttl: 0 }, { key: [k, 'a'], value: 1 }], 'bad-arg'],
+    [[{ key: [k], value: 1, ttl: '-1s' }], 'bad-arg'],
+    [[{ key: [k, 'a'], value: 1, ttl: '1s' }], 'field-ttl'],
+    [[{ key: [k], value: 1, if: { expired: false } }], 'bad-arg'],
+  ] as const) {
+    assert.equal((await fails(f.batch(items as Any))).code, code, JSON.stringify(items))
+  }
+  await settle()
+  assert.equal(s.kind('write').length, n, 'nothing sent')
 })

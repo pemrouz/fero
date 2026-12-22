@@ -155,7 +155,10 @@ const recordOf = (j: J): LogRecord => {
     : j.body[0] === 'outcome' ? { kind: 'outcome' as const, numbers: n!, rows: j.body[1].map(stepOf), outcome: outcomeOf(j.body[2]) }
     : j.body[0] === 'mark' ? { kind: 'mark' as const, numbers: n!, slot: Number(j.body[1]) }
     : { kind: 'skipped' as const, code: Number(j.body[1]), bits: j.mark === true ? HAS_MARK : 0 }
-  return { seq: Number(j.seq), more: unhex(j.more), body, tail: unhex(j.tail) }
+  const rec: LogRecord = { seq: Number(j.seq), more: unhex(j.more), body, tail: unhex(j.tail) }
+  // An expiry's reason (kind 3, since slice 4's A3), there only on one.
+  if (j.reason !== undefined) rec.reason = j.reason
+  return rec
 }
 const recordJson = (r: LogRecord): J => {
   const b = r.body
@@ -166,7 +169,9 @@ const recordJson = (r: LogRecord): J => {
     : b.kind === 'outcome' ? ['outcome', b.rows.map(stepJson), outcomeJson(b.outcome)]
     : b.kind === 'mark' ? ['mark', String(b.slot)]
     : ['skipped', String(b.code)]
-  return { seq: String(r.seq), more: hex(r.more), numbers, mark, body, tail: hex(r.tail) }
+  const j: J = { seq: String(r.seq), more: hex(r.more), numbers, mark, body, tail: hex(r.tail) }
+  if (r.reason !== undefined) j.reason = r.reason
+  return j
 }
 
 const partsOf = (j: J) => ({ epoch: Number(j.epoch), seq: Number(j.seq) })
@@ -196,7 +201,8 @@ const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? nu
 
 // An op (field 16, since slice 4's A2), as wire's golden_link.rs prints one: a write with no op
 // has no `op` key, so a file of before ops reads as it did; and so a room write's `room`
-// (spec/SURFACE.md 5.9), there only when it is set.
+// (spec/SURFACE.md 5.9), there only when it is set, and a write's `ttl` (field 20, since slice
+// 4's A3), there only when it has one.
 const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
 const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
 const opJson = (o: Op): J => o.kind === 'bounded'
@@ -204,12 +210,14 @@ const opJson = (o: Op): J => o.kind === 'bounded'
   : [o.kind]
 const writeOf = (j: J): AskWrite => {
   const w: AskWrite = { change: changeOf(j.change), guard: guardOf(j.guard), marked: j.mark }
+  if (j.ttl !== undefined) w.ttl = Number(j.ttl)
   if (j.op !== undefined) w.op = opOf(j.op)
   if (j.room === true) w.room = true
   return w
 }
 const writeJson = (w: AskWrite): J => {
   const j: J = { change: changeJson(w.change), guard: guardJson(w.guard), mark: w.marked }
+  if (w.ttl !== undefined) j.ttl = String(w.ttl)
   if (w.op !== undefined) j.op = opJson(w.op)
   if (w.room === true) j.room = true
   return j

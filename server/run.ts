@@ -25,13 +25,13 @@
 // (`writer-judging.10`'s half here). A root call's end names group "none".
 //
 // Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
-// (the backing's).
+// (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
 import { Ack, Handle, type Tally, carriesOp, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf, stepOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
-import { mergeAtIssue, opAtIssue } from '../client/src/op.ts'
+import { mergeAtIssue, opAtIssue, ttlOnMerge } from '../client/src/op.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
@@ -218,6 +218,9 @@ export class Run {
         if (assign) throw made
         return ended<Ack>(name, false, made)
       },
+      // A hand-in's cap is reckoned from its bytes, and a touch's record holds the row's value:
+      // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
+      touch: () => ended(name, false, later('touch()')),
       call: (steps, method, arg, opts) => this.#call(steps, method, arg, opts),
       get: () => ended(name, false, later('get()')),
       connect: () => { throw later('connect()') },
@@ -301,6 +304,9 @@ export class Run {
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
+    // A set's ttl, as a client's (spec/SURFACE.md 5.13 pick 12): a hand-in's change carries it.
+    const ttl = o.ttl
+    if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
     const guard = guardOf(name, o.cond)
     if (guard instanceof FeroError) return guard
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
@@ -315,13 +321,15 @@ export class Run {
     // A merge on a row's lens only, as a client's (spec/SURFACE.md 5.9, what changed, item 1).
     const merged = mergeAtIssue(name, made, key.path.length > 0, false)
     if (merged !== null) return merged
+    const tied = ttlOnMerge(name, made, ttl, key.text)
+    if (tied !== null) return tied
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`, S7b). A root call's run has no
     // group, so every write of it is an own ask.
     const group = this.place.group
     if (group === null || this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== group) return this.#ownWrite(steps, type, value, opts)
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-    const body = encodeWrite(name, key, change, guard, false, this.#tally, made?.op)
+    const body = encodeWrite(name, key, change, guard, false, this.#tally, made?.op, ttl)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: key.text, whole: null })
@@ -354,7 +362,7 @@ export class Run {
     }
     const bodies: AskBody[] = []
     for (const i of b.items) {
-      const body = encodeWrite(name, i.key, i.change, i.guard, false, this.#tally, i.op)
+      const body = encodeWrite(name, i.key, i.change, i.guard, false, this.#tally, i.op, i.ttl)
       if (body instanceof FeroError) return ended(name, false, body)
       bodies.push(body)
     }

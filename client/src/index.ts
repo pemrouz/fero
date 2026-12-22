@@ -7,8 +7,8 @@
 // resolves once both are answered: a server reached, the layout and the leaders learned, no
 // rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, batch, destroy }`: `data` is the root lens (lens.ts),
-// `set` and `remove` the array forms (API 3.4), `batch` several changes to one partition, all or
+// The handle is `{ name, data, set, remove, touch, batch, destroy }`: `data` is the root lens
+// (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
 // none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
 // closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
@@ -38,6 +38,8 @@ export interface Opened {
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`. */
   remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
+  /** The array form of a touch: `f.touch([k], { ttl: '30s' })`, a row's new end, its value kept. */
+  touch(path: readonly unknown[], opts?: unknown): Handle<Ack>
   /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Ends this handle. Gives true the first time. */
@@ -117,6 +119,10 @@ const handleOf = (c: Client, res: Resource): Opened => {
     if (assign) throw r
     return ended(name, false, r)
   }
+  const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => {
+    const r = c.touch(holder, steps, opts)
+    return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
+  }
   const host: LensHost = {
     name,
     write: (steps, verb, value, opts, assign) => {
@@ -126,6 +132,7 @@ const handleOf = (c: Client, res: Resource): Opened => {
       const r = c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
       return r instanceof FeroError ? ended(name, false, r) : r
     },
+    touch: (steps, opts) => touch(steps, opts),
     call: (steps, method, arg, opts) => {
       const r = c.call(holder, steps, method, arg, opts)
       return r instanceof FeroError ? ended(name, false, r) : r
@@ -143,6 +150,10 @@ const handleOf = (c: Client, res: Resource): Opened => {
     data: lens(host, []),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
+    touch: (path, opts) => {
+      const steps = pathOf(name, path)
+      return steps instanceof FeroError ? ended(name, false, steps) : touch(steps, opts)
+    },
     batch: (writes, opts) => {
       const r = c.batch(holder, writes, opts)
       return r instanceof FeroError ? ended(name, false, r) : r

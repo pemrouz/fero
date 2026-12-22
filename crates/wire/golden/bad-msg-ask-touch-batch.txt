@@ -1,0 +1,31 @@
+= {"form":"ask","refused":"BadOp"}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+3c 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 60 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+04                                               # SHAPES 7.5 ASK field 6 number: 4
+02                                               # SHAPES 7.5 ASK field 7 floor: 2
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+07                                               # SHAPES 7.5 ASK field 19 call id: 7
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+03                                               # SHAPES 7.5 ASK field 10 number before: 3
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+02                                               # SHAPES 7.5 ASK field 13 count: 2, a batch
+00                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 0 update, record kind 0, no at, no mark, no more flags
+01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00                                               # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+05 02                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 1
+00                                               # SHAPES 7.5 field 15 guard kind 0: none
+80                                               # SHAPES 7.5 field 14 kind byte of the batch's second write: type 0 update, record kind 0, bit 7 more flags
+21                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 0 a ttl and bit 5 an op, each after the guard, the ttl first
+01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00                                               # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+02                                               # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, undefined
+00                                               # SHAPES 7.5 field 15 guard kind 0: none
+e8 07                                            # SHAPES 7.5 field 20 ttl: 1000 ms
+06                                               # SHAPES 7.5 field 16 op kind 6: touch, in a batch; refused

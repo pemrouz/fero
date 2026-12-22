@@ -16,16 +16,31 @@
 //!
 //! Fields 1, 2 and 4 are in every record (and 3 when bit 7 says so), so a
 //! reader steps over a kind it may skip and still has its slot sequence
-//! (SHAPES 11.11 rule 2). Fields 5 to 7 are in every record of kinds 0 to 2.
+//! (SHAPES 11.11 rule 2). Fields 5 to 7 are in every record of kinds 0 to 3.
+//!
+//! **An expiry time and an expiry** (since slice 4's A3; spec/SURFACE.md
+//! 5.13 picks 3 and 4). A whole-row set the leader stamps with a row's end
+//! has more-flags bit 0 ([`MORE_EXPIRY`]) and field 12 after the change,
+//! the end as a `varint` of milliseconds in writer time
+//! ([`put_set_record_ending`], [`put_change_record_ending`]). The read
+//! keeps it in the tail, as a slice 1 reader did, and [`Record::expiry`]
+//! reads it from there. An
+//! expiry (kind 3, [`put_expiry_record`]) has one form: change type 2, no
+//! `at`, no mark and no more flags ([`Refused::BadKind`] else); its key
+//! with no field-path step, then its reason, 1 to 4 ([`Reason`];
+//! [`Refused::BadOutcome`] else).
 //!
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code
 //! (since V5-54 a session's end in a group among them, its first `lapsed`),
 //! 2 a remove of nothing, or 3 a call taken; 2 a bare mark, which has a mark
 //! and no change, only its output slot. 5 and 6 may be skipped: the read gives
-//! [`Body::Skipped`]. 3 (an expiry, slice 4), 4 (a system record, whose
-//! bodies are not drawn yet: SHAPES question 13) and 7 must be understood,
-//! and this reader does not read them yet: [`Refused::MustUnderstand`].
+//! [`Body::Skipped`]. 3, an expiry (since slice 4's A3; spec/SURFACE.md
+//! 5.13 pick 3), is a remove the writer makes when writer time passes a
+//! row's end: read as [`Body::Change`], a remove of the whole row, with its
+//! reason ([`Record::reason`]). 4 (a system record, whose bodies are not
+//! drawn yet: SHAPES question 13) and 7 must be understood, and this
+//! reader does not read them yet: [`Refused::MustUnderstand`].
 //! So is change type 3, the one free code, in a record of any kind, and a
 //! value tag past the base set, 11 and up, in a change's value (SHAPES
 //! 11.2).
@@ -74,6 +89,12 @@ pub const KIND_CHANGE: u8 = 0;
 pub const KIND_OUTCOME: u8 = 1;
 /// Record kind 2: a bare mark.
 pub const KIND_MARK: u8 = 2;
+/// Record kind 3: an expiry (since slice 4's A3).
+pub const KIND_EXPIRY: u8 = 3;
+
+/// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
+/// end, follows the change.
+pub const MORE_EXPIRY: u8 = 1;
 
 /// Kind byte bit 5: `at` follows in the change.
 pub const HAS_AT: u8 = 1 << 5;
@@ -91,12 +112,15 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// The most bytes a record's fields before its body can take as this
 /// crate's writers write them: field 1's length and fields 4, 6 and 7 at
 /// a `varint`'s widest, 10 bytes each, the kind byte and the stream's 8
-/// (SHAPES 5.2; slice 1 writes no more flags). A record's bytes are this at
-/// most, then its body: a change's bytes, an outcome's row steps and at
-/// most 3 bytes more, or a bare mark's 2. It is loose by up to 9 bytes,
-/// since a record's length never takes a `varint`'s widest; the leader's
-/// seal at 1 MiB reckons an item's bound from it (spec/SHELL.md 2.6,
-/// "Before H4c's switch").
+/// (SHAPES 5.2). Not counted here: the more-flags byte and field 12, a
+/// row's end, which a whole-row set with a ttl carries since slice 4's A3;
+/// whoever reckons such a record adds them, 11 bytes at most (the kernel's
+/// `TTL_MORE`). A record's bytes are this at most, then its body: a
+/// change's bytes, an outcome's row steps and at most 3 bytes more (an
+/// expiry's reason among them), or a bare mark's 2. It is loose by up to
+/// 9 bytes, since a record's length never takes a `varint`'s widest; the
+/// leader's seal at 1 MiB reckons an item's bound from it (spec/SHELL.md
+/// 2.6, "Before H4c's switch").
 pub const HEAD_MOST: u64 = 10 + 1 + 10 + 8 + 10 + 10;
 
 /// The change's type: bits 0 to 1 of a kind byte.
@@ -163,10 +187,51 @@ impl Outcome {
     }
 }
 
+/// Why fero removed a row: an expiry's reason (SHAPES 5.2 field 11 of
+/// kind 3; API 3.10's words on a remove fero made).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// 1: its ttl passed (`writer-time.4`).
+    Ttl,
+    /// 2: the resource's `max` rows rule.
+    Max,
+    /// 3: the resource's `where` rows rule.
+    Where,
+    /// 4: its session ended.
+    Session,
+}
+
+impl Reason {
+    /// The reason's byte.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Reason::Ttl => 1,
+            Reason::Max => 2,
+            Reason::Where => 3,
+            Reason::Session => 4,
+        }
+    }
+
+    /// The reason a byte names, if any.
+    #[must_use]
+    pub const fn of(code: u8) -> Option<Reason> {
+        match code {
+            1 => Some(Reason::Ttl),
+            2 => Some(Reason::Max),
+            3 => Some(Reason::Where),
+            4 => Some(Reason::Session),
+            _ => None,
+        }
+    }
+}
+
 /// What a record holds, by its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body<'a> {
-    /// Kind 0: a data change. Bit 6 is set when `numbers` is a mark.
+    /// Kind 0: a data change. Bit 6 is set when `numbers` is a mark. Kind
+    /// 3, an expiry, reads as this too: a remove of the whole row, with no
+    /// mark ([`Record::reason`] gives its reason).
     Change {
         /// Fields 5 to 7.
         numbers: Numbers,
@@ -214,6 +279,33 @@ pub struct Record<'a> {
     pub bytes: &'a [u8],
 }
 
+impl Record<'_> {
+    /// Field 12, the row's end in writer time, when more-flags bit 0 says
+    /// it follows the change (since slice 4's A3): the tail's first
+    /// `varint`. None when the bit is clear, or the tail does not start
+    /// with a `varint`, which no writer here makes.
+    #[must_use]
+    pub fn expiry(&self) -> Option<u64> {
+        if self.more.first()? & MORE_EXPIRY == 0 {
+            return None;
+        }
+        Reader::new(self.tail).varint().ok()
+    }
+
+    /// An expiry's reason (kind 3), the byte before the tail; none for any
+    /// other kind.
+    #[must_use]
+    pub fn reason(&self) -> Option<Reason> {
+        let mut r = Reader::new(self.bytes);
+        r.varint().ok()?;
+        if record_kind(r.u8().ok()?) != KIND_EXPIRY {
+            return None;
+        }
+        let at = self.bytes.len().checked_sub(self.tail.len() + 1)?;
+        Reason::of(*self.bytes.get(at)?)
+    }
+}
+
 /// Appends fields 1, 2 and 4 to 7: the length of a record whose fields after
 /// them take `rest` bytes, then the kind byte, with bit 6 set when the
 /// stream is a mark's, and the numbers.
@@ -251,6 +343,59 @@ pub fn put_set_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<
     put_head(out, kind, seq, n, len64(key) + len64(value));
     out.extend_from_slice(key);
     out.extend_from_slice(value);
+}
+
+/// Appends fields 1 to 7 of a record with more-flags bit 0, an expiry time
+/// ([`MORE_EXPIRY`]): as [`put_head`], with bit 7 and the more-flags byte.
+fn put_head_ending(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64) {
+    let len =
+        2 + u64::from(varint_len(seq)) + 8 + u64::from(varint_len(n.number)) + u64::from(varint_len(n.floor)) + rest;
+    put_varint(out, len);
+    let kind = kind | HAS_MORE;
+    out.push(if n.is_mark() { kind | HAS_MARK } else { kind });
+    out.push(MORE_EXPIRY);
+    put_varint(out, seq);
+    put_u64(out, n.stream);
+    put_varint(out, n.number);
+    put_varint(out, n.floor);
+}
+
+/// Appends a record of a data change (kind 0) as [`put_change_record`]
+/// does, with the row's end `end` as field 12 after it (since slice 4's
+/// A3): a whole-row set with a ttl, its end stamped by the leader
+/// (`writer-time.4`; spec/SURFACE.md 5.13 pick 1).
+pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, end: u64) {
+    let at = if change.at().is_some() { HAS_AT } else { 0 };
+    let kind = change.ty().code() | (KIND_CHANGE << 2) | at;
+    let bytes = change.bytes();
+    put_head_ending(out, kind, seq, n, len64(bytes) + u64::from(varint_len(end)));
+    out.extend_from_slice(bytes);
+    put_varint(out, end);
+}
+
+/// Appends a record that sets `value` at `change`'s key as
+/// [`put_set_record`] does, with the row's end `end` as field 12 after it
+/// (since slice 4's A3): a whole-row op's result or a touch with a ttl.
+pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], end: u64) {
+    let key = key_bytes(change);
+    let kind = Type::Update.code() | (KIND_CHANGE << 2);
+    put_head_ending(out, kind, seq, n, len64(key) + len64(value) + u64::from(varint_len(end)));
+    out.extend_from_slice(key);
+    out.extend_from_slice(value);
+    put_varint(out, end);
+}
+
+/// Appends an expiry (kind 3; `writer-time.5`; spec/SURFACE.md 5.13 pick
+/// 3): slot sequence `seq`, the numbers `n` (the slot leader's own stream,
+/// its number and floor `seq`), the remove of the whole row whose row key's
+/// list is `row` (its bytes as [`Steps::bytes`] gives them), then
+/// `reason`. It allocates nothing beyond `out`.
+pub fn put_expiry_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &[u8], reason: Reason) {
+    let kind = Type::Remove.code() | (KIND_EXPIRY << 2);
+    put_head(out, kind, seq, n, len64(row) + 2);
+    out.extend_from_slice(row);
+    put_varint(out, 0);
+    out.push(reason.code());
 }
 
 /// A change's key's bytes, its row key's list then its field path's: the
@@ -344,6 +489,22 @@ impl<'a> Reader<'a> {
         Ok((row, outcome))
     }
 
+    /// An expiry's field 11 (kind 3): the remove of a whole row, its key
+    /// with no field-path step, then its reason. Gives the remove.
+    ///
+    /// # Errors
+    /// [`Refused::BadOutcome`] for a field-path step or a reason other than
+    /// 1 to 4, and as [`Reader::change`].
+    fn expiry(&mut self, check: Check<'_>) -> Result<Change<'a>, Refused> {
+        let mut r = *self;
+        let change = r.change_as(Type::Remove, false, check)?;
+        if change.path().left() != 0 || Reason::of(r.u8()?).is_none() {
+            return Err(Refused::BadOutcome);
+        }
+        *self = r;
+        Ok(change)
+    }
+
     /// A bare mark's field 11: its output slot.
     ///
     /// # Errors
@@ -371,9 +532,10 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::MustUnderstand`] for change type 3, in a record of any
-    /// kind (SHAPES 11.11 rule 3 names no kind), and for record kinds 3, 4
+    /// kind (SHAPES 11.11 rule 3 names no kind), and for record kinds 4
     /// and 7; [`Refused::BadKind`] for an outcome or a bare mark with a
-    /// change type or `at`, and a bare mark with bit 6 clear;
+    /// change type or `at`, a bare mark with bit 6 clear, and an expiry
+    /// whose kind byte is not a remove's alone;
     /// [`Refused::BadMark`] for a bit 6 that does not match the stream's
     /// bit 63; [`Refused::EmptyFlags`], [`Refused::BadSlot`] and
     /// [`Refused::BadOutcome`] as above; [`Refused::PastEnd`] for a field
@@ -403,11 +565,17 @@ impl<'a> Reader<'a> {
                     return Err(Refused::BadKind);
                 }
             }
+            // An expiry has one kind byte: a remove, nothing else set.
+            KIND_EXPIRY => {
+                if kind != Type::Remove.code() | (KIND_EXPIRY << 2) {
+                    return Err(Refused::BadKind);
+                }
+            }
             _ => return Err(Refused::MustUnderstand),
         }
         let more = if kind & HAS_MORE != 0 { r.more_flags()? } else { &[] };
         let seq = r.varint()?;
-        let body = if code == KIND_CHANGE || code == KIND_OUTCOME || code == KIND_MARK {
+        let body = if code <= KIND_EXPIRY {
             let numbers = r.numbers()?;
             if numbers.is_mark() != (kind & HAS_MARK != 0) {
                 return Err(Refused::BadMark);
@@ -418,7 +586,8 @@ impl<'a> Reader<'a> {
                     let (row, outcome) = r.outcome()?;
                     Body::Outcome { numbers, row, outcome }
                 }
-                _ => Body::Mark { numbers, slot: r.output_slot()? },
+                KIND_MARK => Body::Mark { numbers, slot: r.output_slot()? },
+                _ => Body::Change { numbers, change: r.expiry(check)? },
             }
         } else {
             Body::Skipped { kind: code }

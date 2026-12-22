@@ -10,6 +10,7 @@ use crate::big::Big;
 use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
+use crate::expiry::Expiry;
 use crate::index::Index;
 use crate::input::{GroupOpts, Held, Input, NoneHeld};
 use crate::judge::Warm;
@@ -83,6 +84,9 @@ pub struct Group {
     pub(crate) lapses: Lapses,
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
+    /// The rows' ends: the side table, the leader's heap and W
+    /// (`writer-time.4`, `.5`; since slice 4's A3; `expiry.rs`).
+    pub(crate) expiry: Expiry,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// Whether every write the judge takes is entered at once in its row's
@@ -133,6 +137,7 @@ impl Group {
             ends: Ends::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
+            expiry: Expiry::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "overlay")]
@@ -174,7 +179,7 @@ impl Group {
             Input::Asks(asks) => self.asks(c, asks, false, held, fx),
             Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, held, fx),
-            Input::Seal { clock } => self.seal(clock, fx),
+            Input::Seal { clock } => self.seal(c, clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
             Input::Dropped { target, tail } => self.dropped(c, target, tail, fx),
             Input::Committed { index } => self.committed(index, fx),

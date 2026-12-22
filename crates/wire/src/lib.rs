@@ -298,4 +298,8 @@ pub enum Refused {
     /// other than none, or a room write in a batch; or a hand-in's change
     /// that is a room write, since a handler's room write is an own ask.
     BadRoom,
+    /// A write's ttl (SHAPES 7.5 field 20, since slice 4's A3;
+    /// spec/SURFACE.md 5.13 pick 8) not in its one form: 0, or 2^53 and
+    /// more, or a ttl on a remove, an insert or a change with `at`.
+    BadTtl,
 }

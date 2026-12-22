@@ -8,6 +8,7 @@
 // | 15 | the guard | a u8 kind, then its operand; a bare mark has none |
 // | 16 | the op | with more-flags bit 5 only: a u8 kind, then for the bounded add its bounds |
 // | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
+// | 20 | the ttl | with more-flags bit 0 only (since slice 4's A3): a varint, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
 //
 // The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4
 // `present`; 5 `lock`, the lock's name as text, then its token as a position; 6 `expired`. A
@@ -27,6 +28,13 @@
 // object); for 4, a u8 that says which bounds follow, bit 0 a min and bit 1 a max, then each as
 // a value, the min first. Another kind, or a bounds byte of 0 or with another bit, is BadOp. The
 // bytes say nothing of the operand's kind or a bound's: the leader judges them.
+//
+// **A ttl and a touch** (since slice 4's A3; spec/SURFACE.md 5.13 picks 7 and 8; wire's ask.rs).
+// More-flags bit 0 (MORE_TTL) says field 20, the write's ttl in milliseconds, follows the guard,
+// before an op: on an update with no `at` (else BadTtl), from 1 to 2^53 − 1 (else BadTtl). The
+// legal more-flags bytes are 0x01, 0x20, 0x21 and 0x40; any other is BadKind. A field write may
+// carry a ttl: the leader refuses it `field-ttl`. Op kind 6 is `touch`: its change an update of a
+// whole row, no `at`, its value undefined, in an ask of one write (each else BadOp).
 //
 // **A room write** (spec/SURFACE.md 5.9, since the merges' and rooms' step; wire's ask.rs). Its
 // kind byte sets bit 7 and the more-flags byte after it is exactly bit 6 (MORE_ROOM), the ask's
@@ -74,19 +82,38 @@ export type Op =
   | { kind: 'min' }
   | { kind: 'bounded', min: { value: unknown } | null, max: { value: unknown } | null }
   | { kind: 'merge' }
+  | { kind: 'touch' }
 
 /**
  * One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives
  * it. `op` is field 16, absent when the write has none; a read gives it only when there is one.
- * `room` is more-flags bit 6, a room write; a read gives it only when it is set.
+ * `room` is more-flags bit 6, a room write; a read gives it only when it is set. `ttl` is field
+ * 20, the row's ttl in milliseconds, 1 to 2^53 − 1; a read gives it only when there is one.
  */
-export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean }
+export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean, ttl?: number }
 
 /** More-flags bit 5 (field 14): an op follows the guard. */
 export const MORE_OP = 0x20
 
 /** More-flags bit 6 (field 14; spec/SURFACE.md 5.9): a room write. */
 export const MORE_ROOM = 0x40
+
+/** More-flags bit 0 (field 14, since slice 4's A3; spec/SURFACE.md 5.13 pick 8): the ttl, field 20, follows the guard. */
+export const MORE_TTL = 0x01
+
+/** The most a ttl may be: 2^53 − 1 milliseconds (SHAPES 7.5 field 20). */
+export const TTL_MOST = SAFE_END - 1
+
+/** BadTtl unless `ttl` is a whole number of milliseconds from 1 to 2^53 − 1. */
+const checkTtl = (ttl: unknown): number => {
+  if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < 1 || ttl > TTL_MOST) throw new Refused('BadTtl', `a ttl of ${String(ttl)}`)
+  return ttl
+}
+
+/** BadOp unless a touch's change is in its one form (wire's `touch_form`): a whole row, its value undefined. */
+const touchForm = (c: Change): void => {
+  if (c.path.length !== 0 || c.value !== undefined) throw new Refused('BadOp', 'a touch on a field path, or with a value')
+}
 
 /** Whether `v` is written as an object (SHAPES 4): a plain object, its prototype Object's or none. */
 const isObject = (v: unknown): boolean => {
@@ -110,6 +137,7 @@ const OP_MAX = 2
 const OP_MIN = 3
 const OP_BOUNDED = 4
 const OP_MERGE = 5
+const OP_TOUCH = 6
 const BOUND_MIN = 1
 const BOUND_MAX = 2
 
@@ -120,6 +148,7 @@ const putOp = (w: Writer, op: Op): void => {
     case 'max': w.u8(OP_MAX); return
     case 'min': w.u8(OP_MIN); return
     case 'merge': w.u8(OP_MERGE); return
+    case 'touch': w.u8(OP_TOUCH); return
     case 'bounded': {
       const { min, max } = op
       const boxed = (b: unknown): boolean => b === null || (typeof b === 'object' && 'value' in (b as object))
@@ -144,6 +173,7 @@ const readOp = (r: Reader): Op => {
       case OP_MAX: return { kind: 'max' }
       case OP_MIN: return { kind: 'min' }
       case OP_MERGE: return { kind: 'merge' }
+      case OP_TOUCH: return { kind: 'touch' }
       case OP_BOUNDED: {
         const which = r.u8()
         if (which === 0 || (which & ~(BOUND_MIN | BOUND_MAX)) !== 0) throw new Refused('BadOp', `a bounds byte of ${which}`)
@@ -151,7 +181,7 @@ const readOp = (r: Reader): Op => {
         const max = which & BOUND_MAX ? { value: readValue(r) } : null
         return { kind: 'bounded', min, max }
       }
-      default: throw new Refused('BadOp', 'an op kind other than 1 to 5')
+      default: throw new Refused('BadOp', 'an op kind other than 1 to 6')
     }
   } catch (e) {
     r.at = at
@@ -226,29 +256,36 @@ export const readGuard = (r: Reader): Guard => {
   }
 }
 
-/** One write of an ask: the kind byte, the change, then the guard. A refusal leaves the writer as it was. */
+/**
+ * One write of an ask: the kind byte, the change, the guard, then a ttl and an op when it has
+ * them. A refusal leaves the writer as it was.
+ */
 export const putAskWrite = (w: Writer, a: AskWrite): void => {
   const n = w.n
   try {
     if (a.marked !== undefined && typeof a.marked !== 'boolean') throw new Refused('Unencodable', `marked of ${String(a.marked)}`)
     const op = a.op
+    const ttl = a.ttl === undefined ? 0 : checkTtl(a.ttl)
     const bits = changeBits(a.change) | (a.marked === true ? HAS_MARK : 0)
     if (a.room !== undefined && typeof a.room !== 'boolean') throw new Refused('Unencodable', `room of ${String(a.room)}`)
     if (a.room === true) {
-      if (op !== undefined) throw new Refused('BadKind', 'an op on a room write')
+      if (op !== undefined || ttl !== 0) throw new Refused('BadKind', 'an op or a ttl on a room write')
       if (a.marked === true) throw new Refused('BadMark', 'a marked room write')
       roomForm(a.change, a.guard)
       w.u8(bits | HAS_MORE)
       w.u8(MORE_ROOM)
-    } else if (op === undefined) {
+    } else if (op === undefined && ttl === 0) {
       w.u8(bits)
     } else {
+      if (ttl !== 0 && (a.change.type !== 'update' || a.change.at !== null)) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
       if (a.change.type !== 'update' || a.change.at !== null) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+      if (op?.kind === 'touch') touchForm(a.change)
       w.u8(bits | HAS_MORE)
-      w.u8(MORE_OP)
+      w.u8((ttl !== 0 ? MORE_TTL : 0) | (op !== undefined ? MORE_OP : 0))
     }
     putChange(w, a.change)
     putGuard(w, a.guard)
+    if (ttl !== 0) w.varint(ttl)
     if (op !== undefined) putOp(w, op)
   } catch (e) {
     w.n = n
@@ -266,7 +303,9 @@ export const readAskWrite = (r: Reader): AskWrite => {
     const type = typeOf(kind)
     if (recordKind(kind) !== KIND_CHANGE) throw new Refused('BadKind')
     const more = (kind & HAS_MORE) !== 0 ? r.u8() : 0
-    if ((kind & HAS_MORE) !== 0 && more !== MORE_OP && more !== MORE_ROOM) throw new Refused('BadKind', 'a more-flags byte other than bit 5 or bit 6')
+    const legal = more === MORE_OP || more === MORE_ROOM || more === MORE_TTL || more === (MORE_TTL | MORE_OP)
+    if ((kind & HAS_MORE) !== 0 && !legal) throw new Refused('BadKind', 'a more-flags byte other than 0x01, 0x20, 0x21 or 0x40')
+    if ((more & MORE_TTL) !== 0 && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
     if (more === MORE_OP && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
     if (more === MORE_ROOM) {
       if (kind & HAS_MARK) throw new Refused('BadMark', 'a marked room write')
@@ -279,7 +318,15 @@ export const readAskWrite = (r: Reader): AskWrite => {
       roomForm(change, guard)
       write.room = true
     }
-    if (more === MORE_OP) write.op = readOp(r)
+    if ((more & MORE_TTL) !== 0) {
+      const ttl = r.varintOrBig()
+      if (typeof ttl !== 'number' || ttl < 1 || ttl > TTL_MOST) throw new Refused('BadTtl', `a ttl of ${String(ttl)}`)
+      write.ttl = ttl
+    }
+    if ((more & MORE_OP) !== 0) {
+      write.op = readOp(r)
+      if (write.op.kind === 'touch') touchForm(change)
+    }
     return write
   } catch (e) {
     r.at = at
@@ -573,6 +620,7 @@ export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
   for (const x of writes) {
     if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
     if (x.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+    if (x.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
     putAskWrite(w, x)
   }
   return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
@@ -653,11 +701,13 @@ export const putAsk = (w: Writer, a: Ask): void => {
           if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
           if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
           if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+          if (item.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
           for (const x of more) {
             if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
             putAskWrite(w, x.write)
             if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
             if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+            if (x.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
           }
         }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
@@ -728,12 +778,14 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
         if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
         if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
         if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+        if (item.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
         for (let k = 1; k < count; k++) {
           if (r.done()) throw new Refused('BadCount', 'a batch\'s count past its writes')
           if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
           const x: AskItem = { kind: 'write', write: readAskWrite(r) }
           if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
           if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+          if (x.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
           more.push(x)
         }
       }
