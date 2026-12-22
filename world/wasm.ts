@@ -308,7 +308,7 @@ export class Sim {
   openAsks(): number { return this.x.full_open_asks() >>> 0 }
   finish(): number { return this.x.full_finish() >>> 0 }
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
-  /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains. */
+  /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
   /** One of `flow`'s dials as the Rust half's configuration sets it, in bytes: 0 the ring cap, 1 the part cap, 2 the link queue cap, which follows `threads` (the setting of the seeds to come), 3 the frame budget (C9c's pick 9). */
   flowDial(config: ConfigName, which: 0 | 1 | 2 | 3): number { return this.x.full_flow_dial(rustIndex(config), which) >>> 0 }

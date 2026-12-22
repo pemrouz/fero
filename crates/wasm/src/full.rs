@@ -32,7 +32,8 @@
 //!   gains, as the native seed line prints them; 11 the most bytes any
 //!   link's queue held in `flow` this seed, over every life (CL5, since
 //!   the client's C9c); 12 the pictures that waited for their link's room
-//!   this seed (since V5-63 question 3). `full_open_asks() -> n`:
+//!   this seed (since V5-63 question 3); 13 the steps every Node took this
+//!   seed (since HT3's review). `full_open_asks() -> n`:
 //!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
@@ -571,6 +572,7 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             10 => c.fresh_stale,
             11 => f.one().exec.world().flow_peak(),
             12 => f.one().exec.world().flow_waited(),
+            13 => c.node_steps,
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")
