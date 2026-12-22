@@ -675,6 +675,62 @@ test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscri
   }
 })
 
+test('a lost link is never read as expired: a selection and a one-time read go elsewhere and no one is told (subscribe.21)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  s.drop(w0.link)
+  await settle()
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(s.faults.length, 0, 'nothing stopped')
+  assert.notEqual(whole(s, 0), w0, 'the whole goes again')
+  const one = await start()
+  one.s.auto.subs = false
+  let told: unknown = 'nothing'
+  Promise.resolve(one.f.data[K].get()).catch((e: unknown) => { told = e })
+  await settle()
+  const r = subOf(one.s, ONE_READ, K)
+  one.s.drop(r.link)
+  await settle()
+  one.s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(told, 'nothing', 'the read is not refused')
+  assert.notEqual(subOf(one.s, ONE_READ, K), r, 'it goes again')
+})
+
+test('END expired ends the reader: no later frame is taken, it is not sent again, and its caller is told (subscribe.22)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  const at = [{ slot: slot(K), at: { epoch: 0, seq: 1 } }]
+  s.end(w0.link, { sub: w0.sub.sub, code: EXPIRED, where: null, earliest: at })
+  await go(s)
+  deltaOn(s, w0, [[slot(K), 2]], [change(K, 2, { n: 2 })])
+  await go(s)
+  s.tick(AGAIN_MS * 5)
+  await settle()
+  assert.deepEqual(h.value[K], { n: 1 }, 'it read no further')
+  assert.equal(s.subs.length, 2, 'not sent again')
+  assert.equal(s.faults.length, 1, 'told')
+  assert.match(String(s.faults[0]), /END expired/)
+  // A one-time read's caller is told by its refusal.
+  const one = await start()
+  one.s.auto.subs = false
+  const g = one.f.data[K].get()
+  let told: unknown = 'nothing'
+  Promise.resolve(g).catch((e: unknown) => { told = e })
+  await settle()
+  const r = subOf(one.s, ONE_READ, K)
+  one.s.end(r.link, { sub: r.sub.sub, code: EXPIRED, where: null, earliest: at })
+  await go(one.s)
+  assert.ok(told instanceof FeroError && told.code === 'expired', String(told))
+})
+
 test('a must-understand record: a fresh picture at the same server; one in that picture too stops it with a named fault', async () => {
   const { s, f } = await start()
   const h = f.data.connect()
