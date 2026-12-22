@@ -2,7 +2,10 @@
 //! LAYERS 8.2's founding through the store): two to four servers open one
 //! name, each with its own dir, one store on box 1 for them all. The first
 //! server is on box 1; each other is there too, or, one time in four, told
-//! that its settings name another box. The world carries out what each
+//! that its settings name another box. Settings on box 1 name its own host
+//! in its own letters or, half the time, in other letters and with IPv6
+//! brackets; settings of another box name a loopback host and another
+//! box's, half the time one whose address starts with box 1's. The world carries out what each
 //! opener asks as `io`'s store thread and Node would: one ask at a time, in
 //! the order asked, each answer stepped in later, out of order, or lost.
 //! A server restarts at any step: a drawn number of the asks it made land
@@ -10,7 +13,8 @@
 //! its dir and its journal. A found that lands then lands whole, or, one
 //! time in two, only as far as the home group's copy, its leader's empty
 //! entry flushed and its first entry not (`Held::Copy`). The directories list the servers that opened,
-//! or, when the draw says so, nothing. One run in ten draws a seed with
+//! or, when the draw says so, nothing; a check of a listed address fails
+//! one time in four before the calm. One run in ten draws a seed with
 //! eleven rows of 100 KB in one slot, so one group's entry is past a
 //! batch's room and the founding check (`found::check`), which each opener
 //! is given at its open, refuses.
@@ -49,6 +53,8 @@ struct Server {
     /// Its settings' addresses, and its own.
     addresses: &'static [&'static str],
     own: &'static [&'static str],
+    /// Whether its settings name another box.
+    two: bool,
     dir: Dir,
     /// The candidate whose home group's first entry its journal holds.
     home: Option<[u8; 16]>,
@@ -110,13 +116,26 @@ pub struct Reached {
     pub unlisted: u64,
     /// A life on one box whose founding check refused its open.
     pub refused: u64,
+    /// A life whose one-box check found another box, so it never founds.
+    pub another: u64,
+    /// A life on one box whose settings name its own host in other
+    /// letters, or with brackets.
+    pub cased: u64,
+    /// A check's answer that every listed address failed.
+    pub failed: u64,
 }
 
 /// Settings of one box: loopback, or this machine's own address.
 const ONE: &[&str] = &["127.0.0.1:7001", "localhost:7002", "10.1.1.1:7003"];
 const ONE_OWN: &[&str] = &["10.1.1.1"];
+/// Settings of one box that name its own hosts in other letters, and an
+/// IPv6 one in brackets.
+const ONE_CASED: &[&str] = &["[::1]:7001", "BOX-A:7002", "[FE80::1]:7003"];
+const ONE_CASED_OWN: &[&str] = &["box-a", "fe80::1", "10.1.1.1"];
 /// Settings that name another box.
 const TWO: &[&str] = &["127.0.0.1:7001", "10.2.2.2:7000"];
+/// Settings that name another box whose address starts with this one's.
+const TWO_NEAR: &[&str] = &["127.0.0.1:7001", "10.1.1.10:7000"];
 const TWO_OWN: &[&str] = &["10.1.1.1"];
 
 struct World {
@@ -166,13 +185,19 @@ impl World {
         };
         for (k, peer) in [A, B, C, D].into_iter().take(usize::try_from(n).unwrap()).enumerate() {
             let two = k > 0 && w.d.one_in(4);
-            let (addresses, own) = if two { (TWO, TWO_OWN) } else { (ONE, ONE_OWN) };
+            let (addresses, own) = match (two, w.d.one_in(2)) {
+                (true, false) => (TWO, TWO_OWN),
+                (true, true) => (TWO_NEAR, TWO_OWN),
+                (false, false) => (ONE, ONE_OWN),
+                (false, true) => (ONE_CASED, ONE_CASED_OWN),
+            };
             let fits = check(&founding_by(peer, w.groups), &w.seed.seed());
             let life = w.life(Dir::Nothing, Held::Nothing, addresses, own, fits);
             w.servers.push(Server {
                 peer,
                 addresses,
                 own,
+                two,
                 dir: Dir::Nothing,
                 home: None,
                 copy: None,
@@ -188,8 +213,11 @@ impl World {
     /// A new life's opener, and its first output.
     fn life(&mut self, dir: Dir, home: Held, addresses: &[&str], own: &[&str], fits: Result<(), Bad>) -> (Life, Out) {
         let drawn = self.d.bytes();
-        let (o, out) = Opener::open(self.now, dir, home, one_box(addresses, own), fits, drawn, OPTS);
+        let one = one_box(addresses, own);
+        let (o, out) = Opener::open(self.now, dir, home, one, fits, drawn, OPTS);
         let r = &mut self.found.reached;
+        r.another += u64::from(!one);
+        r.cased += u64::from(addresses == ONE_CASED);
         if matches!(out, Out::Refuse(_)) {
             r.refused += 1;
         }
@@ -210,7 +238,7 @@ impl World {
         if founds && s.life.held {
             self.found.held.push(format!("{:x} asked {out:?} with the id in its dir", s.peer));
         }
-        if founds && s.addresses == TWO {
+        if founds && s.two {
             self.found.boxes.push(format!("{:x} asked {out:?} across boxes", s.peer));
         }
         if founds && s.fits.is_err() {
@@ -219,7 +247,7 @@ impl World {
         match out {
             Out::Nothing | Out::Refuse(_) => {}
             Out::Open(id) => {
-                if s.addresses == TWO {
+                if s.two {
                     self.found.reached.checked += 1;
                 }
                 if s.dir != Dir::Id(id) {
@@ -280,6 +308,9 @@ impl World {
                 }
                 In::Listed(u32::try_from(n).unwrap())
             }
+            // Every listed address fails its dial one time in four before
+            // the calm, as when the holders' links are down.
+            Out::Check if self.lose && self.d.one_in(4) => In::Failed,
             Out::Check => self.servers.iter().find_map(|s| s.opened).map_or(In::Failed, In::Checked),
             Out::Nothing | Out::Open(_) | Out::Refuse(_) => return,
         };
@@ -296,6 +327,7 @@ impl World {
             self.found.reached.late += 1;
         }
         let input = self.servers[k].life.answers.remove(at);
+        self.found.reached.failed += u64::from(input == In::Failed);
         let out = self.servers[k].life.o.step(self.now, input);
         self.after(k, out);
     }
@@ -406,7 +438,7 @@ impl World {
         if self.store.is_some() || !self.landed.is_empty() {
             self.found.unfit.push(format!("the check refused, the store holding {:?}", self.store));
         }
-        for s in self.servers.iter().filter(|s| s.addresses != TWO) {
+        for s in self.servers.iter().filter(|s| !s.two) {
             if s.life.o.at() != Step::Refused || s.dir != Dir::Nothing || s.fits.is_ok() {
                 self.found.ends.push(format!("{:x} ends at {:?}, its dir {:?}, refused", s.peer, s.life.o.at(), s.dir));
             }
@@ -442,6 +474,9 @@ pub fn runs(runs: u64, steps: u64) -> Found {
         a.late += r.late;
         a.unlisted += r.unlisted;
         a.refused += r.refused;
+        a.another += r.another;
+        a.cased += r.cased;
+        a.failed += r.failed;
     }
     all
 }

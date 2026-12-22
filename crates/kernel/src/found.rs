@@ -382,7 +382,9 @@ fn candidate(drawn: [u8; 16]) -> [u8; 16] {
 /// and every `hosts` address, has a loopback host (`localhost`, an IPv4
 /// address in 127.0.0.0/8, or `::1`) or one of `own`, this machine's own
 /// addresses. No address at all is one box. An address is `host:port`,
-/// `[host]:port`, or a host alone.
+/// `[host]:port`, or a host alone, and hosts are compared whole and
+/// without letter case: `BOX-A` and `box-a` are one host, `[FE80::1]:7000`
+/// names `fe80::1`, and `10.0.0.30` is not `10.0.0.3`.
 #[must_use]
 pub fn one_box(addresses: &[&str], own: &[&str]) -> bool {
     // `genesis-conditional-create.7`: an opener founds through the store
@@ -391,7 +393,7 @@ pub fn one_box(addresses: &[&str], own: &[&str]) -> bool {
         "genesis-conditional-create.7",
         addresses.iter().all(|a| {
             let h = host(a);
-            loopback(h) || own.iter().any(|o| host(o) == h)
+            loopback(h) || own.iter().any(|o| host(o).eq_ignore_ascii_case(h))
         }),
         off = true
     )

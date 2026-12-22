@@ -57,6 +57,7 @@ pub const ROWS: &[Row] = &[
     ("loopback_and_own_addresses_are_one_box", loopback_and_own_addresses_are_one_box),
     ("settings_with_no_address_are_one_box", settings_with_no_address_are_one_box),
     ("any_other_host_is_another_box", any_other_host_is_another_box),
+    ("own_hosts_match_whole_and_without_case", own_hosts_match_whole_and_without_case),
     // The first entry.
     ("the_first_entry_holds_the_records_in_the_pages_order", the_first_entry_holds_the_records_in_the_pages_order),
     (
@@ -536,6 +537,33 @@ fn any_other_host_is_another_box() -> Result<(), String> {
         "",
     ] {
         hold(!one_box(&["127.0.0.1:7001", other], &["10.0.0.3"]), &format!("{other:?} read as one box"))?;
+    }
+    Ok(())
+}
+
+/// A host is one of this machine's own whole, in any letter case, an IPv6
+/// address the same with brackets or without; a host that only starts
+/// or ends like an own one is another box.
+fn own_hosts_match_whole_and_without_case() -> Result<(), String> {
+    for (a, own) in [
+        ("box-a:7000", "BOX-A"),
+        ("BOX-A:7000", "box-a"),
+        ("Box-A", "bOX-a:7001"),
+        ("[FE80::1]:7000", "fe80::1"),
+        ("[fe80::1]:7000", "[FE80::1]"),
+        ("FE80::1", "[fe80::1]:1"),
+    ] {
+        hold(one_box(&[a], &[own]), &format!("{a:?} with {own:?} its own read as another box"))?;
+    }
+    for (a, own) in [
+        ("10.0.0.30:7000", "10.0.0.3"),
+        ("10.0.0.3:7000", "10.0.0.30"),
+        ("110.0.0.3:7000", "10.0.0.3"),
+        ("box-ab:7000", "box-a"),
+        ("box-a:7000", "box-ab"),
+        ("[fe80::10]:7000", "fe80::1"),
+    ] {
+        hold(!one_box(&[a], &[own]), &format!("{a:?} with {own:?} its own read as one box"))?;
     }
     Ok(())
 }
@@ -1168,7 +1196,9 @@ fn drawn_runs_ask_nothing_a_failed_check_refuses() -> Result<(), String> {
 /// The runs reach each case the checks above need: an adopter, a check
 /// across boxes, lives that start with the id, with a founded candidate,
 /// with a home copy and no first entry, and with a stored one not founded,
-/// lost and late answers, empty listings and refused opens.
+/// lost and late answers, empty listings, opens the founding check
+/// refused, lives the one-box check sent across boxes, settings naming an
+/// own host in other letters, and checks every listed address failed.
 fn drawn_runs_reach_each_case() -> Result<(), String> {
     let r = standard().reached;
     let all = [
@@ -1182,6 +1212,9 @@ fn drawn_runs_reach_each_case() -> Result<(), String> {
         ("late", r.late),
         ("unlisted", r.unlisted),
         ("refused", r.refused),
+        ("another", r.another),
+        ("cased", r.cased),
+        ("failed", r.failed),
     ];
     match all.iter().find(|(_, n)| *n == 0) {
         Some((what, _)) => Err(format!("no run reached {what}: {all:?}")),
