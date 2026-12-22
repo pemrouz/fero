@@ -19,7 +19,7 @@
 // 2^53 is no fault here.
 import { rule } from './rule.ts'
 import { Refused, Writer, varintLen } from './codec/num.ts'
-import { type AskBody, type Guard, type Op, encodeAskItem } from './codec/ask.ts'
+import { type AskBody, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
 import { type Change, type ChangeType, type Step, HAS_MORE, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
@@ -27,6 +27,7 @@ import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
 import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
 import { holdsOp } from './op.ts'
+import { ROOM_WAY } from './room.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
@@ -80,8 +81,15 @@ export interface Issued { resource: string, rows: Step[], path: Step[], text: st
 /** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
 export const GROUPS = '#groups'
 
-/** How many steps of a key are its row: 2 for `#groups`, 1 for every other resource. */
-export const depthOf = (resource: string): number => (resource === GROUPS ? 2 : 1)
+/**
+ * The names held at depth 2 besides `#groups`, a room's partition each row's first step
+ * (spec/SURFACE.md 5.9, the client's room forms, item 3). No step builds a user resource's depth
+ * yet, so only tests fill it; the package's entry does not export it.
+ */
+export const DEEP = new Set<string>()
+
+/** How many steps of a key are its row: 2 for `#groups` and the names in `DEEP`, 1 for every other resource. */
+export const depthOf = (resource: string): number => (resource === GROUPS || DEEP.has(resource) ? 2 : 1)
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>
@@ -220,7 +228,14 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   // Off, nothing is checked at issue but what the codec refuses.
   const fault = rule('write-surface.3', () => {
     if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
-    if (made.length < depth) return refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+    if (made.length < depth) {
+      const plain = refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+      // A room's key, one step on a resource held at depth 2: its hint names the way to write a
+      // room (`write-surface.5`, its room half; room.ts). Off, the plain bad-path, with no hint.
+      return rule('write-surface.5', () => (made.length === 1 && depth === 2
+        ? refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY })
+        : plain), plain)
+    }
     // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
     // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
     if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
@@ -321,8 +336,11 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
   }
 }
 
-/** Whether a write's encoded item carries an op: its kind byte's bit 7, which only an op sets in an ask. */
-export const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0
+/**
+ * Whether a write's encoded item carries an op: its kind byte's bit 7 and a more-flags byte of
+ * bit 5. A room write sets bit 7 too, with bit 6 (spec/SURFACE.md 5.9): it carries none.
+ */
+export const carriesOp = (body: AskBody): boolean => body.kind === 'item' && ((body.bytes[0] ?? 0) & HAS_MORE) !== 0 && body.bytes[1] === MORE_OP
 
 /** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
 export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {

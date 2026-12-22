@@ -31,6 +31,7 @@ import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, session
 import { Ack, Handle, type Tally, bodyOf, carriesOp, depthOf, encodeMark, encodeWrite, ended, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { acksOf, batchAtIssue, encodeItems } from './batch.ts'
 import { mergeAtIssue, opAtIssue } from './op.ts'
+import { roomAtIssue } from './room.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
@@ -515,6 +516,31 @@ export class Client {
       }
     }
     return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys) as Handle<Ack[]>
+  }
+
+  /**
+   * A room write at issue (spec/SURFACE.md 5.9; room.ts): `room.set(rows, opts)`, `type`
+   * update, or `room.remove(opts)`, remove, on the room `steps`, its one step. Its checks and
+   * one encode, then its number and its attempt, answered one `Ack` of key `[room]`. A FeroError
+   * when a check at issue refuses it. `given` is a stream a caller gives (a server's run stream),
+   * with no number, as a write's.
+   */
+  room(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack> | FeroError {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const stream = given?.stream ?? this.session
+    // A room write takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
+    if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
+    const r = roomAtIssue(name, steps, type, rows, opts, this.tally)
+    if (r instanceof FeroError) return r
+    const body = r.body
+    const again = (): typeof body => {
+      const b = roomAtIssue(name, steps, type, rows, undefined, this.tally)
+      return b instanceof FeroError ? body : b.body
+    }
+    const slot = slotOfStep(r.key.rows[0] as Step)
+    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], r.key.text) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */

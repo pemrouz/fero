@@ -21,7 +21,7 @@ import { rule } from './rule.ts'
 import { type Client, type OpenEvent, type Resource } from './client.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, ended, pastCap } from './write.ts'
+import { type Ack, type Handle, depthOf, ended, pastCap } from './write.ts'
 
 /** A server's options: on a client's open, each is refused `config` (`open.1`'s half). */
 const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape'])
@@ -111,13 +111,20 @@ const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
 const handleOf = (c: Client, res: Resource): Opened => {
   const name = res.name
   const holder = c.hold(res)
+  const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
+    const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+    if (!(r instanceof FeroError)) return r
+    if (assign) throw r
+    return ended(name, false, r)
+  }
   const host: LensHost = {
     name,
     write: (steps, verb, value, opts, assign) => {
-      const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
-      if (!(r instanceof FeroError)) return r
-      if (assign) throw r
-      return ended(name, false, r)
+      // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
+      // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
+      if (assign || steps.length !== 1 || depthOf(name) !== 2) return plain(steps, verb, value, opts, assign)
+      const r = c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+      return r instanceof FeroError ? ended(name, false, r) : r
     },
     call: (steps, method, arg, opts) => {
       const r = c.call(holder, steps, method, arg, opts)
@@ -128,7 +135,8 @@ const handleOf = (c: Client, res: Resource): Opened => {
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
-    return (steps instanceof FeroError ? ended(name, false, steps) : host.write(steps, verb, value, opts, false)) as Handle<Ack>
+    // The array form is never a room's verb: `f.set([room], v)` is `bad-path` at its key.
+    return (steps instanceof FeroError ? ended(name, false, steps) : plain(steps, verb, value, opts, false)) as Handle<Ack>
   }
   return {
     name,
