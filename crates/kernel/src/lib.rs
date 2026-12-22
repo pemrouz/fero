@@ -163,6 +163,7 @@ mod overlay;
 pub mod place;
 pub mod quiet;
 mod relay;
+pub mod repair;
 mod route;
 mod run_stream;
 mod seq;

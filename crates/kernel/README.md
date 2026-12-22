@@ -1104,6 +1104,25 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `tests/quiet_room.rs` holds every input to no heap word and, with
   `tally`, warm copies' room, and `tests/quiet_speed.rs` is its timed
   reading, with what parked threads cost, ignored in the suite.
+- `repair.rs` (step G13's kernel half; HEAL 2.12): each copy's bad
+  batches, its unsure mark and the repair's steps (`Repair`), fed what
+  its Raft says as plain numbers (`Facts`), boot's findings, a read-back's
+  bad batch, each `REPAIR` and `REPAIRED` as `wire` reads them, a repair
+  row's flush, a leader's append and snapshot, and the time, giving its
+  effects in `Fx` (the `REPAIR`s and `REPAIRED`s to send, the marks'
+  files to write, the voter a marked leader hands over to); whether the
+  copy may vote (`votes`) and stand (`stands`), one field read each,
+  when it next needs a look (`due`, never while it may stand), the
+  lowest index above the applied one Node may not apply (`first`),
+  whether an unsure copy takes a leader's message of a term (`takes`)
+  and whether a repair row's flush cleared its mark (`flushed`). `tests/repair.rs` runs its
+  rows (`tests/repairs/`, a small group drawn at random on a plain Raft
+  stand-in among them, with the page's properties read from the world's
+  truth), `tests/repair_plants.rs` switches each of its seven marked ids
+  off in turn and lists the page's six changes left out by hand,
+  `tests/repair_room.rs` holds every input to no heap word but the one
+  that takes a new mark and, with `tally`, warm copies' room, and
+  `tests/repair_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
