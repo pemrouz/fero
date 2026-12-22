@@ -10,14 +10,16 @@
 //! go first on its line queue, to the journal, the reader and the tape
 //! writer; and every thread running is told its line queue.
 //!
-//! Every call goes on the front's line queue first as its record (kind 24,
-//! `input-recorder.6`'s `io` site), in the main thread's order; then its
-//! parts go to the threads they are for, and the hub waits for each part's
-//! answer, never in a channel. Call 8 gives the resource its number, hands
-//! each of its two threads form 10 then form 4, and writes the table on
-//! every copy; it returns once every link thread holds it. A take with the
-//! list empty gathers each woken thread (form 12) and merges their items
-//! (`kernel::hub`).
+//! The line's calls run through `kernel::hub::Line`, the hub the world and
+//! the line's replay run (spec/SHELL.md 2.15, as built at HT5, pick 1),
+//! by a door of this file's: every call goes on the front's line queue
+//! first as its record (kind 24, `input-recorder.6`'s `io` site), in the
+//! main thread's order; then its parts go to the threads they are for, and
+//! the hub waits for each part's answer, never in a channel, taking each
+//! by its thread. Call 8 gives the resource its number, hands each of its
+//! two threads form 10 then form 4, and writes the table on every copy; it
+//! returns once every link thread holds it. A take with the list empty
+//! gathers each woken thread (form 12) and merges their items.
 //!
 //! The hub forgets a link's root calls in the front's order (spec/SHELL.md
 //! 2.15, "HT4's second fix round: the picks", item 6 (c)): the front tells
@@ -27,17 +29,17 @@
 //! whose down the front stepped before that record go, those brought up
 //! before the down alone, and their ends go to the front.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{merge, take, Gathered, List, Router, FRONT};
+use kernel::hub::{Ask, Door, Got, Line, Part, Router, FRONT};
 use kernel::Tape;
 use rule::rule;
-use wire::tape::{kind_call, put_body, put_hand, put_rising, Event, Hand, Header};
+use wire::tape::{put_rising, Header};
 
 use crate::clock;
 use crate::dir::Files;
@@ -50,9 +52,13 @@ use crate::meter::Meter;
 use crate::names::Cluster;
 use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::ReaderThread;
+use crate::room::Room;
 use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
+
+/// Call 2's number (SHAPES 10.1), a take.
+const TAKE: u8 = 2;
 
 /// The name of the resource whose groups hand forms 2 and 7 to every
 /// other thread, as the kernel names it (`kernel::sessions`).
@@ -323,19 +329,14 @@ pub struct View {
     pub meter: Option<Arc<Meter>>,
 }
 
-/// The hub.
+/// The hub: the life's [`Line`], and what its door keeps beside it.
 pub struct Hub {
+    line: Line,
     threads: Vec<Kt>,
     /// Each group's thread, by the resource's name and the group.
     keys: BTreeMap<(String, u16), u64>,
-    /// The resource number and group each group thread holds last.
-    held: BTreeMap<u64, (u64, u16)>,
     /// The threads of `#sessions`' groups.
     sessions: Vec<u64>,
-    router: Router,
-    list: List,
-    /// The last resource number and fresh point number given in the life.
-    numbers: (u64, u64),
     answers: Receiver<Answer>,
     template: Template,
     project: String,
@@ -356,6 +357,15 @@ pub struct Hub {
     /// The downs told and not yet let go: each waits for the hand-in whose
     /// record the front stepped after it.
     pending: Vec<(u64, u32)>,
+    /// Each thread's room for the parts that fill one, kept across calls.
+    rooms: Vec<Room>,
+    /// The open under way, from its threads' placing to the table's copy:
+    /// its number, its id, its name and its threads.
+    opening: Option<(u64, [u8; 16], String, [u64; 2])>,
+    /// The threads made at the open under way.
+    made: Vec<u64>,
+    /// The resources the link threads' table holds.
+    listed: BTreeSet<u64>,
 }
 
 /// What the front tells the hub, so the hub forgets a link's root calls in
@@ -409,13 +419,10 @@ impl Hub {
     #[must_use]
     pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
         Hub {
+            line: Line::new(project),
             threads: vec![front],
             keys: BTreeMap::new(),
-            held: BTreeMap::new(),
             sessions: Vec::new(),
-            router: Router::new(),
-            list: List::default(),
-            numbers: (0, 0),
             answers,
             template,
             project: project.to_string(),
@@ -425,6 +432,10 @@ impl Hub {
             stepped: told.stepped,
             downs: told.downs,
             pending: Vec::new(),
+            rooms: vec![Room::new(0)],
+            opening: None,
+            made: Vec::new(),
+            listed: BTreeSet::new(),
         }
     }
 
@@ -472,119 +483,49 @@ impl Hub {
         self.threads.iter().all(|t| t.handle.as_ref().is_none_or(JoinHandle::is_finished))
     }
 
-    /// One line call, through the hub.
+    /// One line call, through the hub ([`Line::call`]): its number in
+    /// SHAPES 10.1, its input as 10.1 draws it, and the caller's buffer
+    /// (spec/SHELL.md 2.15, as built at HT5, picks 1 and 2).
     ///
     /// # Panics
     /// When a kernel thread the call waits on has stopped: the process is
-    /// stopping.
-    pub fn call(&mut self, env: Env<'_>, call: Call) -> Answer {
+    /// stopping. And at the caller's faults [`Line::call`] panics on.
+    pub fn line(&mut self, env: Env<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
         self.told();
-        match call {
-            Call::Take(mut room) => {
-                let gathered = self.gather_woken();
-                self.record(&Event::Take { room: room.asked() as u64 }, &gathered);
-                if !gathered.is_empty() {
-                    for &t in &gathered {
-                        self.give(t, Lined::Gather(thread::current()));
-                    }
-                    let parts = self.wait(gathered.len());
-                    let mut views: Vec<Gathered<'_>> = parts
-                        .iter()
-                        .map(|a| Gathered { thread: a.thread, from: self.from(a.thread), items: &a.buf, cuts: &a.cuts })
-                        .collect();
-                    // A call let go and brought up again is born again.
-                    let calls = &self.router.calls;
-                    self.born.retain(|key, _| calls.contains_key(key));
-                    merge(&mut views, &mut self.list, &mut self.router.calls);
-                    let at = self.records;
-                    for &k in self.router.calls.keys() {
-                        self.born.entry(k).or_insert(at);
-                    }
-                }
-                let line = take(&mut self.list, room.bytes_mut());
-                self.template.hook.took();
-                Answer { line, room: Some(room), ..Answer::default() }
-            }
-            Call::HandIn(bytes) => {
-                self.record(&Event::HandIn(&bytes), &[]);
-                if !self.router.calls.is_empty() {
-                    self.forget_downs();
-                }
-                let split = self.router.split_hand_in(&bytes);
-                for (&t, part) in &split {
-                    self.post(t, Call::HandIn(part.clone()));
-                }
-                let line = self.wait(split.len()).iter().map(|a| a.line).sum();
-                Answer { line, buf: bytes, ..Answer::default() }
-            }
-            Call::Listen { resource, on, fields } => {
-                self.record(&Event::Listen { resource, on, fields: &fields }, &[]);
-                let ts = self.router.threads(resource).map_or_else(|| vec![FRONT], |t| t.to_vec());
-                for &t in &ts {
-                    self.post(t, Call::Listen { resource, on, fields: fields.clone() });
-                }
-                let line = self.wait(ts.len()).first().map_or(0, |a| a.line);
-                Answer { line, buf: fields, ..Answer::default() }
-            }
-            Call::Open { name, options } => {
-                self.record(&Event::Open { name: &name, options: &options }, &[]);
-                let line = self.open(env, &name, &options);
-                Answer { line, buf: options, ..Answer::default() }
-            }
-            Call::Close { resource } => {
-                self.record(&Event::Close { resource }, &[]);
-                self.close(env, resource);
-                Answer::default()
-            }
-            Call::Fresh { resource } => {
-                self.record(&Event::Fresh { resource }, &[]);
-                let Some(ts) = self.router.threads(resource) else {
-                    // One that names no open resource goes to the front as
-                    // the call itself, which faults on it, as Node does.
-                    return self.whole(Call::Fresh { resource });
-                };
-                self.numbers.1 += 1;
-                let point = self.numbers.1;
-                let mut b = Vec::new();
-                put_hand(&mut b, &Hand::Fresh { resource, point });
-                for t in ts {
-                    self.give(t, Lined::Hand(b.clone()));
-                }
-                Answer { line: point, ..Answer::default() }
-            }
-            // Calls 3, 4 and 6 go whole to the front at HT4 (pick 6).
-            Call::Sub { link, message } => {
-                self.record(&Event::Sub { link, message: &message }, &[]);
-                self.whole(Call::Sub { link, message })
-            }
-            Call::Health(room) => {
-                self.record(&Event::Health { room: room.asked() as u64 }, &[]);
-                self.whole(Call::Health(room))
-            }
-            Call::Read { resource, form, operands, room } => {
-                let e = Event::Read { resource, room: room.asked() as u64, form, operands: &operands };
-                self.record(&e, &[]);
-                self.whole(Call::Read { resource, form, operands, room })
-            }
+        if call == TAKE {
+            // A call let go and brought up again is born again.
+            let calls = &self.line.router.calls;
+            self.born.retain(|key, _| calls.contains_key(key));
         }
+        let mut line = std::mem::take(&mut self.line);
+        let n = line.call(call, input, buf, &mut At { hub: self, env });
+        self.line = line;
+        if call == TAKE {
+            let at = self.records;
+            for &k in self.line.router.calls.keys() {
+                self.born.entry(k).or_insert(at);
+            }
+            self.template.hook.took();
+        }
+        n
     }
 
     /// The downs the front told so far, taken in; with no root call kept
     /// they are let go, since a call brought up later comes after each.
     fn told(&mut self) {
         self.pending.extend(self.downs.try_iter());
-        if self.router.calls.is_empty() {
+        if self.line.router.calls.is_empty() {
             self.pending.clear();
             self.born.clear();
         }
     }
 
-    /// Before a hand-in's routing, while a root call is kept: once the
-    /// front has stepped the hand-in's record, the root calls of each link
-    /// whose down it stepped before that record go, those brought up
-    /// before the down alone. With `input-recorder.6` off there is no
-    /// record to wait for, and every down told goes.
-    fn forget_downs(&mut self) {
+    /// Before a hand-in's split, while a root call is kept: once the front
+    /// has stepped the hand-in's record, the root calls of each link whose
+    /// down it stepped before that record go, those brought up before the
+    /// down alone. With `input-recorder.6` off there is no record to wait
+    /// for, and every down told goes.
+    fn forget_downs(&mut self, router: &mut Router) {
         let k = self.records;
         let upto = if k == 0 {
             u64::MAX
@@ -595,10 +536,10 @@ impl Hub {
         self.pending.extend(self.downs.try_iter());
         let born = &self.born;
         for &(b, link) in self.pending.iter().filter(|(b, _)| *b < upto) {
-            self.router.calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
+            router.calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
         }
         self.pending.retain(|(b, _)| *b >= upto);
-        let calls = &self.router.calls;
+        let calls = &router.calls;
         self.born.retain(|key, _| calls.contains_key(key));
     }
 
@@ -619,94 +560,22 @@ impl Hub {
         }
     }
 
-    /// The call whole to the front, its answer waited for.
-    fn whole(&self, call: Call) -> Answer {
-        self.post(FRONT, call);
-        self.wait(1).pop().unwrap_or_default()
-    }
-
     /// A part of a call on thread `t`'s line queue; its answer is owed.
     fn post(&self, t: u64, call: Call) {
         let p = Posted { call, from: thread::current(), at: 0, posted_ns: 0 };
         self.give(t, Lined::Call(p));
     }
 
-    /// The call's record on the front's line queue, before any part
-    /// (kind 24, `input-recorder.6`'s `io` site): the call's number, its
-    /// input as its own kind's body, and a take's threads. Off, none.
-    fn record(&mut self, e: &Event<'_>, threads: &[u64]) {
-        rule!("input-recorder.6", {
-            self.records += 1;
-            let mut input = Vec::new();
-            put_body(&mut input, e);
-            let mut list = Vec::new();
-            if matches!(e, Event::Take { .. }) {
-                put_rising(&mut list, threads);
-            }
-            let call = kind_call(e.kind()).expect("io: a line call's event is of a line kind");
-            self.give(FRONT, Lined::Record { call, input, threads: list });
-        });
-    }
-
-    /// The woken threads, each one's mark taken off, when the list is
-    /// empty: the take's gather. None while the list holds items.
-    fn gather_woken(&self) -> Vec<u64> {
-        if !self.list.is_empty() {
-            return Vec::new();
+    /// Thread `t`'s room, lent for a part that fills `size` bytes: grown
+    /// when it holds fewer.
+    fn room(&mut self, t: u64, size: u64) -> Room {
+        let size = usize::try_from(size).expect("io: a room's size fits a usize");
+        let mut room = std::mem::take(&mut self.rooms[ix(t)]);
+        if room.len() < size {
+            room = Room::new(size);
         }
-        (0u64..).zip(&self.threads).filter(|(_, t)| self.template.hook.gather(&t.woken)).map(|(k, _)| k).collect()
-    }
-
-    /// The resource number and group thread `t` holds; none for the front.
-    fn from(&self, t: u64) -> Option<(u64, u16)> {
-        (t != FRONT).then(|| self.held.get(&t).copied().unwrap_or((u64::MAX, 0)))
-    }
-
-    /// Call 8: the number, the threads found or made, form 10 then form 4
-    /// on each, the table on every copy; the number once every link
-    /// thread holds it. A name open already answers its number and sends
-    /// nothing, as Node does under `one` (HT4's review fixes, pick 6).
-    fn open(&mut self, env: Env<'_>, name: &str, options: &[u8]) -> u64 {
-        if let Some(number) = self.open_as(name) {
-            return number;
-        }
-        let id = kernel::resource_id(&self.project, name);
-        let mut ts = [0u64; 2];
-        for (g, t) in (0u16..).zip(ts.iter_mut()) {
-            *t = match self.keys.get(&(name.to_string(), g)) {
-                Some(&k) => k,
-                None => self.made(env, name, id, g),
-            };
-        }
-        self.numbers.0 += 1;
-        let number = self.numbers.0;
-        // Its two threads alone: a hand-off names its own step's resource
-        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2).
-        for t in ts {
-            self.give(t, Lined::Route { resource: number, threads: ts });
-        }
-        let mut lapses = Vec::new();
-        // Form 4's lists empty: `io` holds no lapsed set until HT5.
-        put_hand(&mut lapses, &Hand::Lapses { lapsed: &[0], waiting: &[0] });
-        for (g, &t) in (0u16..).zip(&ts) {
-            let mut open = Vec::new();
-            put_hand(&mut open, &Hand::Open { resource: number, group: g, name, options });
-            self.give(t, Lined::Hand(open));
-            self.give(t, Lined::Hand(lapses.clone()));
-            self.held.insert(t, (number, g));
-        }
-        self.router.open(number, id, name, ts);
-        let told = env.links.tell(|| Ctl::Open { number, id, name: name.to_string(), threads: ts });
-        assert!(told.is_some(), "io: the kernel thread has stopped");
-        number
-    }
-
-    /// The number `name` is open as, if it is: the number its group 0's
-    /// thread holds last, while the table holds it.
-    fn open_as(&self, name: &str) -> Option<u64> {
-        let t = self.keys.get(&(name.to_string(), 0))?;
-        let &(number, _) = self.held.get(t)?;
-        self.router.threads(number).is_some().then_some(number)
+        room.ask(size);
+        room
     }
 
     /// Group `g` of resource `name`'s thread, made: its number. It and the
@@ -727,30 +596,12 @@ impl Hub {
             self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
+        self.rooms.push(Room::new(0));
         self.keys.insert((name.to_string(), g), k);
         if sessions {
             self.sessions.push(k);
         }
         k
-    }
-
-    /// The close: out of every table first, then form 10's close to both,
-    /// and the resource out of their own tables behind it, after the
-    /// hand-offs of every step before it.
-    fn close(&mut self, env: Env<'_>, resource: u64) {
-        let Some(ts) = self.router.threads(resource) else {
-            // A close of no open resource: the front's, as Node's now.
-            let _ = self.whole(Call::Close { resource });
-            return;
-        };
-        self.router.close(resource);
-        let _ = env.links.tell(|| Ctl::Close { number: resource });
-        let mut b = Vec::new();
-        put_hand(&mut b, &Hand::Close { resource });
-        for t in ts {
-            self.give(t, Lined::Hand(b.clone()));
-            self.give(t, Lined::Unroute { resource });
-        }
     }
 
     /// `n` answers, waited for by a spin and then parks of a millisecond,
@@ -779,6 +630,182 @@ impl Hub {
             }
         }
         out
+    }
+}
+
+/// What a part's answer gives back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    /// Its word alone.
+    Word,
+    /// Its word and the bytes it filled in its thread's room.
+    Filled,
+    /// A gather's items.
+    Gathered,
+}
+
+/// The hub's door to the kernel threads, for one call (`kernel::hub::Door`).
+struct At<'a, 'b> {
+    hub: &'a mut Hub,
+    env: Env<'b>,
+}
+
+impl Door for At<'_, '_> {
+    /// Kind 24 on the front's line queue, before any part
+    /// (`input-recorder.6`'s `io` site): the call's number, its input, and
+    /// a take's threads. Off, none.
+    fn record(&mut self, call: u8, input: &[u8], threads: &[u64]) {
+        rule!("input-recorder.6", {
+            self.hub.records += 1;
+            let mut list = Vec::new();
+            if call == TAKE {
+                put_rising(&mut list, threads);
+            }
+            self.hub.give(FRONT, Lined::Record { call, input: input.to_vec(), threads: list });
+        });
+    }
+
+    /// Each part on its thread's line queue; then the answers owed, each
+    /// taken by its thread, a thread's in the order its parts were given.
+    fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
+        let mut got = vec![Got::default(); parts.len()];
+        let mut owed: Vec<(u64, usize, Owed)> = Vec::with_capacity(parts.len());
+        for (i, Part { thread: t, ask }) in parts.into_iter().enumerate() {
+            let hub = &mut *self.hub;
+            match ask {
+                Ask::HandIn(b) => hub.post(t, Call::HandIn(b)),
+                Ask::Sub(message) => hub.post(t, Call::Sub { link: 0, message }),
+                Ask::Health { room } => {
+                    let room = hub.room(t, room);
+                    hub.post(t, Call::Health(room));
+                    owed.push((t, i, Owed::Filled));
+                    continue;
+                }
+                Ask::Read { resource, form, operands, room } => {
+                    let room = hub.room(t, room);
+                    hub.post(t, Call::Read { resource, form, operands, room });
+                    owed.push((t, i, Owed::Filled));
+                    continue;
+                }
+                Ask::Listen { resource, on, fields } => hub.post(t, Call::Listen { resource, on, fields }),
+                Ask::Close { resource } => hub.post(t, Call::Close { resource }),
+                Ask::Fresh { resource } => hub.post(t, Call::Fresh { resource }),
+                Ask::Hand(body) if body == [GATHER] => {
+                    hub.give(t, Lined::Gather(thread::current()));
+                    owed.push((t, i, Owed::Gathered));
+                    continue;
+                }
+                Ask::Hand(body) => {
+                    let closed = closes(&body);
+                    hub.give(t, Lined::Hand(body));
+                    // The resource out of the thread's own table, behind
+                    // the hand-offs of every step before its close.
+                    if let Some(resource) = closed {
+                        hub.give(t, Lined::Unroute { resource });
+                    }
+                    continue;
+                }
+            }
+            owed.push((t, i, Owed::Word));
+        }
+        for a in self.hub.wait(owed.len()) {
+            let at = owed.iter().position(|o| o.0 == a.thread).expect("io: an answer from a thread asked");
+            let (t, i, what) = owed.remove(at);
+            let g = &mut got[i];
+            g.line = a.line;
+            match what {
+                Owed::Word => {}
+                Owed::Gathered => (g.items, g.cuts) = (a.buf, a.cuts),
+                Owed::Filled => {
+                    let room = a.room.expect("io: a part that fills a room gives it back");
+                    // None when `line` is the bytes a read needs past its
+                    // room.
+                    if a.line <= room.asked() as u64 {
+                        g.filled = room.filled(a.line).to_vec();
+                    }
+                    self.hub.rooms[ix(t)] = room;
+                }
+            }
+        }
+        got
+    }
+
+    /// The woken threads, each one's mark taken off.
+    fn woken(&mut self) -> Vec<u64> {
+        let hook = &self.hub.template.hook;
+        (0u64..).zip(&self.hub.threads).filter(|(_, t)| hook.gather(&t.woken)).map(|(k, _)| k).collect()
+    }
+
+    fn threads(&mut self) -> Vec<u64> {
+        (0..self.hub.threads.len() as u64).collect()
+    }
+
+    /// The name's two threads, made at its first open in the life, each
+    /// given the resource's number on its table first.
+    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
+        let hub = &mut *self.hub;
+        let id = kernel::resource_id(&hub.project, name);
+        let mut ts = [0u64; 2];
+        hub.made.clear();
+        for (g, t) in (0u16..).zip(ts.iter_mut()) {
+            *t = match hub.keys.get(&(name.to_string(), g)) {
+                Some(&k) => k,
+                None => {
+                    let k = hub.made(self.env, name, id, g);
+                    hub.made.push(k);
+                    k
+                }
+            };
+        }
+        // Its two threads alone: a hand-off names its own step's resource
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2).
+        for t in ts {
+            hub.give(t, Lined::Route { resource: number, threads: ts });
+        }
+        hub.opening = Some((number, id, name.to_string(), ts));
+        ts
+    }
+
+    /// Form 4's lists: none until the lapses are kept in `io`.
+    fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
+        (Vec::new(), Vec::new())
+    }
+
+    fn durable(&mut self) -> u64 {
+        self.env.journal.durable()
+    }
+
+    /// The link threads' copy: an open's, waited for before call 8
+    /// returns; a close's, before its parts go.
+    fn routed(&mut self, router: &Router) {
+        let hub = &mut *self.hub;
+        if let Some((number, id, name, threads)) = hub.opening.take() {
+            let told = self.env.links.tell(|| Ctl::Open { number, id, name: name.clone(), threads });
+            assert!(told.is_some(), "io: the kernel thread has stopped");
+            hub.listed.insert(number);
+        }
+        let gone: Vec<u64> = hub.listed.iter().copied().filter(|&n| router.threads(n).is_none()).collect();
+        for number in gone {
+            hub.listed.remove(&number);
+            let _ = self.env.links.tell(|| Ctl::Close { number });
+        }
+    }
+
+    fn handing(&mut self, router: &mut Router) {
+        if !router.calls.is_empty() {
+            self.hub.forget_downs(router);
+        }
+    }
+}
+
+/// Form 12's body.
+const GATHER: u8 = 12;
+
+/// The resource a form 10 close names, its body `[10, 2, resource]`.
+fn closes(body: &[u8]) -> Option<u64> {
+    match body {
+        [10, 2, rest @ ..] => wire::Reader::new(rest).varint().ok(),
+        _ => None,
     }
 }
 

@@ -339,6 +339,8 @@ pub struct Journal {
     said: Option<Receiver<Said>>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
+    /// The stream's durable mark, the last chain number a flush covers.
+    durable: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
     maker: Option<Maker>,
 }
@@ -355,6 +357,7 @@ impl Journal {
         dials.check()?;
         let stop = Arc::new(AtomicBool::new(false));
         let waits = Arc::new(AtomicU64::new(0));
+        let durable = Arc::new(AtomicU64::new(start.next.saturating_sub(1)));
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let (said_tx, said) = mpsc::channel();
         let bell: Arc<OnceLock<Bell>> = Arc::default();
@@ -366,8 +369,10 @@ impl Journal {
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
         let (jtx, jrx) = mpsc::channel();
+        let d = Arc::clone(&durable);
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
             let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
+            w.durable = d;
             w.bell = b;
             w.meter = g;
             w.joins = Some(jrx);
@@ -393,6 +398,7 @@ impl Journal {
             said: Some(said),
             stop,
             waits,
+            durable,
             thread: Some(jt),
             maker: Some(maker),
         })
@@ -473,6 +479,14 @@ impl Journal {
     /// [`Journal::said`] gives nothing after.
     pub fn said_port(&mut self) -> Option<PortIn<Said>> {
         self.said.take().map(PortIn::new)
+    }
+
+    /// The stream's durable mark: every row up to this chain number is
+    /// flushed (call 4's journal row under `group`; spec/SHELL.md 2.15, as
+    /// built at HT5, pick 1).
+    #[must_use]
+    pub fn durable(&self) -> u64 {
+        self.durable.load(Ordering::Acquire)
     }
 
     /// How many times the journal thread waited for the segment maker.
@@ -573,6 +587,8 @@ struct Writer {
     written: u64,
     /// The last chain number a mark named.
     marked: u64,
+    /// The same, for the hub to read.
+    durable: Arc<AtomicU64>,
     /// A row written since the last flush came in a buffer marked "flush".
     owed: bool,
     /// The next segment is asked for.
@@ -611,6 +627,7 @@ impl Writer {
             owns: BTreeMap::new(),
             written: next - 1,
             marked: next - 1,
+            durable: Arc::default(),
             owed: false,
             asked: false,
             queue: VecDeque::new(),
@@ -876,6 +893,7 @@ impl Writer {
         }
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
+        self.durable.store(mark, Ordering::Release);
         self.owed = false;
         let mut marks = Vec::new();
         for (thread, own) in owns {

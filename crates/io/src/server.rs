@@ -31,7 +31,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::{Node, Tape};
-use wire::tape::Header;
+use wire::num::put_varint;
+use wire::tape::{put_body, Event, Header};
 
 use crate::boot::{self, Error as BootError};
 use crate::clock;
@@ -488,8 +489,66 @@ impl Server {
         self.answer()
     }
 
-    /// Under `group`, a line call through the hub, inside the call.
+    /// Under `group`, a line call through the hub, inside the call: its
+    /// input written once as SHAPES 10.1 draws it (a hand-in's is its
+    /// buffer as it is), and a room's bytes the buffer it fills.
     fn through(&self, hub: &Mutex<Hub>, call: Call) -> Answer {
+        let mut input = Vec::new();
+        let through = |call: u8, input: &[u8], buf: &mut [u8]| self.hubbed(hub, call, input, buf);
+        match call {
+            Call::HandIn(bytes) => Answer { line: through(1, &bytes, &mut []), buf: bytes, ..Answer::default() },
+            Call::Take(mut room) => {
+                put_varint(&mut input, room.asked() as u64);
+                let line = through(2, &input, room.bytes_mut());
+                Answer { line, room: Some(room), ..Answer::default() }
+            }
+            Call::Health(mut room) => {
+                put_varint(&mut input, room.asked() as u64);
+                let line = through(4, &input, room.bytes_mut());
+                Answer { line, room: Some(room), ..Answer::default() }
+            }
+            Call::Read { resource, form, operands, mut room } => {
+                let e = Event::Read { resource, room: room.asked() as u64, form, operands: &operands };
+                put_body(&mut input, &e);
+                let line = through(6, &input, room.bytes_mut());
+                Answer { line, room: Some(room), buf: operands, ..Answer::default() }
+            }
+            Call::Sub { link, message } => {
+                put_body(&mut input, &Event::Sub { link, message: &message });
+                Answer { line: through(3, &input, &mut []), buf: message, ..Answer::default() }
+            }
+            Call::Listen { resource, on, fields } => {
+                put_body(&mut input, &Event::Listen { resource, on, fields: &fields });
+                Answer { line: through(7, &input, &mut []), buf: fields, ..Answer::default() }
+            }
+            Call::Open { name, options } => {
+                put_body(&mut input, &Event::Open { name: &name, options: &options });
+                Answer { line: through(8, &input, &mut []), buf: options, ..Answer::default() }
+            }
+            Call::Close { resource } => {
+                put_body(&mut input, &Event::Close { resource });
+                Answer { line: through(8, &input, &mut []), ..Answer::default() }
+            }
+            Call::Fresh { resource } => {
+                put_body(&mut input, &Event::Fresh { resource });
+                Answer { line: through(9, &input, &mut []), ..Answer::default() }
+            }
+        }
+    }
+
+    /// Under `group`, line call `call` of SHAPES 10.1, its input as 10.1
+    /// draws it, into `buf`, through the hub: what the call gives
+    /// (spec/SHELL.md 2.15, as built at HT5, pick 2). The addon's calls
+    /// come here as they are; under `one`, none.
+    ///
+    /// # Panics
+    /// When a kernel thread the call waits on has stopped (the process is
+    /// stopping), and at the caller's faults the hub panics on.
+    pub fn line(&self, call: u8, input: &[u8], buf: &mut [u8]) -> Option<u64> {
+        self.hub.as_ref().map(|h| self.hubbed(h, call, input, buf))
+    }
+
+    fn hubbed(&self, hub: &Mutex<Hub>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
         let bad = "io: the kernel thread has stopped";
         let env = Env {
             journal: self.journal.as_ref().expect(bad),
@@ -497,7 +556,7 @@ impl Server {
             writer: self.tape.as_ref().expect(bad),
             links: self.links.as_ref().expect(bad),
         };
-        hub.lock().unwrap_or_else(PoisonError::into_inner).call(env, call)
+        hub.lock().unwrap_or_else(PoisonError::into_inner).line(env, call, input, buf)
     }
 
     fn stash(&self) -> MutexGuard<'_, Option<Answer>> {
