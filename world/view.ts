@@ -266,6 +266,9 @@ const fromThread = (body: Uint8Array): boolean => {
   return form === 1 || form === 2 || form === 5 || form === 6 || form === 8 || (form === 7 && body[body.length - 1] === 1)
 }
 
+/** The most milliseconds a hand-off is on its way: a world's, up to 3 ticks (`full_threads.rs`, `carry`); a real one is on its receiver's queue at once. */
+const CARRIED = 3
+
 /** One input of a thread: its event, its time, and the time of the first Tick at or after it (its bound; `upper`). */
 interface Input { readonly e: number, readonly t: number, u: number }
 
@@ -288,9 +291,12 @@ interface LifeOf {
   readonly lowest: Map<string, number>
   /** Each link whose end a thread took, by `<thread>/<link>`. */
   readonly downs: Set<string>
+  /** Each thread's Ticks, in order, and the input of the first group it was given (form 10). */
+  readonly ticks: Map<number, At[]>
+  readonly first: Map<number, At>
   readonly sent: { at: At, to: number, resource: number, group: number, body: Uint8Array }[]
   readonly took: { at: At, body: Uint8Array }[]
-  /** Each frame with an ask that a thread took in part, by what makes it that frame: the asks of its places, and the places each thread took. */
+  /** Each frame with an ask that a thread took in part, by what makes it that frame: the asks of its places, and the places on each thread's lists. */
   readonly parts: Map<string, { link: number, asks: Map<number, Ask>, took: Map<number, Set<number>[]> }>
 }
 
@@ -381,7 +387,7 @@ export class Trace {
         threads: threads.map((t) => t.k),
         shared: x.shared,
         lost: this.real ? cutEnds(threads) : new Set(),
-        route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), downs: new Set(), sent: [], took: [], parts: new Map(),
+        route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), downs: new Set(), ticks: new Map(), first: new Map(), sent: [], took: [], parts: new Map(),
       }))
       this.#lives.push(...of)
       for (const [i, { threads }] of lives.entries()) for (const t of threads) this.#life(of[i] as LifeOf, t.k, t.evs, raw)
@@ -432,10 +438,13 @@ export class Trace {
     const inputs: Input[] = []
     this.#inputs.set(`${s}/${l}/${k}`, inputs)
     const roles = new Map<number, string>()
+    const ticks: At[] = []
+    of.ticks.set(k, ticks)
     for (const [e, ev] of evs.entries()) {
       if (ev.kind === DIGEST) continue
       if (ev.kind === TICK) t = this.#tick(ev.body)
       inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
+      if (ev.kind === TICK) ticks.push({ s, l, k, n: inputs.length, e, t })
       if (ev.kind !== LINK_UP && ev.kind !== LINK_DOWN && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
       const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
@@ -465,7 +474,7 @@ export class Trace {
               push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key) })
             }
           }
-          if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks)
+          if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks, list)
         } else if (ev.kind === HAND_IN) {
           while (!r.done()) {
             const link = r.u32()
@@ -483,6 +492,7 @@ export class Trace {
             if (opens) {
               const group = r.u16()
               const name = readText(r)
+              if (!of.first.has(k)) of.first.set(k, at)
               of.route.set(`${number}/${group}`, k)
               of.named.set(`${name}/${group}`, k)
               push(of.numbers, name, number)
@@ -793,20 +803,22 @@ export class Trace {
         }
       }
       // Each send at each thread it goes to, by its bytes; and each sender's to a group's thread, in order.
-      const to = new Map<string, { from: number, i: number, lane: string | null }[]>()
-      const lanes = new Map<string, { at: At, form: number, taken: boolean }[]>()
+      const to = new Map<string, { from: number, i: number, lane: string }[]>()
+      const lanes = new Map<string, { at: At, form: number, all: boolean, taken: boolean }[]>()
+      const give = (x: LifeOf['sent'][number], k: number, all: boolean): void => {
+        const lane = `${x.at.k}/${k}`
+        push(lanes, lane, { at: x.at, form: x.body[0] ?? 0, all, taken: false })
+        push(to, handKey(k, x.body), { from: x.at.k, i: (lanes.get(lane)?.length ?? 1) - 1, lane })
+      }
       for (const x of of.sent) {
         const group = of.route.get(`${x.resource}/${x.group}`)
         if (x.to === TO_GROUP) {
-          if (group === undefined) continue
-          const lane = `${x.at.k}/${group}`
-          push(lanes, lane, { at: x.at, form: x.body[0] ?? 0, taken: false })
-          push(to, handKey(group, x.body), { from: x.at.k, i: (lanes.get(lane)?.length ?? 1) - 1, lane })
+          if (group !== undefined) give(x, group, false)
         } else if (x.to > TO_GROUP) {
           // A lapse's: to each thread but `#sessions`' two; on threads that hold other resources'
           // groups too, to each but the sender (spec/SHARED.md pick 8).
           const but = of.shared ? [x.at.k] : [0, 1].map((g) => of.route.get(`${x.resource}/${g}`))
-          for (const k of of.threads) if (!but.includes(k)) push(to, handKey(k, x.body), { from: x.at.k, i: 0, lane: null })
+          for (const k of of.threads) if (!but.includes(k)) give(x, k, true)
         }
       }
       const count = new Map<string, number>()
@@ -825,21 +837,63 @@ export class Trace {
         }
         hands++
         last.set(`${at.k}/${x.from}`, at.n)
-        const sent = x.lane === null ? undefined : lanes.get(x.lane)?.[x.i]
-        if (sent !== undefined) sent.taken = true
+        ;((lanes.get(x.lane) as NonNullable<ReturnType<typeof lanes.get>>)[x.i] as { taken: boolean }).taken = true
       }
       for (const { at, body } of unsent) {
         const lost = senders(of, body).some((k) => k !== at.k && of.lost.has(k) && (last.get(`${at.k}/${k}`) ?? 0) < at.n)
         if (!lost) found(`a hand-off of form ${body[0]}: ${where(at.k)} took it at input ${at.n}, and no thread sent it`)
       }
       for (const [lane, sent] of lanes) {
+        const [from, k] = lane.split('/').map(Number) as [number, number]
+        const first = sent.findIndex((x) => x.taken)
         const last = sent.findLastIndex((x) => x.taken)
-        const passed = sent.slice(0, Math.max(0, last)).find((x) => !x.taken)
-        if (passed !== undefined) found(`a hand-off of form ${passed.form}: ${where(passed.at.k)} sent it to thread ${lane.split('/')[1]} at input ${passed.at.n}, which never took it and took a later one`)
+        // One to every thread goes to those the sender knows: a thread it handed something to before, or one it has had two Ticks to hear of since.
+        const owed = sent.filter((x, i) => !x.taken && (!x.all || (first >= 0 && i > first) || this.#knew(of, from, k, x.at)))
+        const passed = owed.find((x) => sent.indexOf(x) < last)
+        if (passed !== undefined) found(`a hand-off of form ${passed.form}: ${where(passed.at.k)} sent it to thread ${k} at input ${passed.at.n}, which never took it and took a later one`)
+        const left = owed.find((x) => this.#past(of, k, this.#next(of, x.at) + CARRIED))
+        if (left !== undefined) found(`a hand-off of form ${left.form}: ${where(left.at.k)} sent it to thread ${k} at input ${left.at.n}, which never took it and stepped on`)
       }
     }
     this.#threads = { red, hands, parts }
     return this.#threads
+  }
+
+  /**
+   * Whether a thread's tape goes on past what it was handed by time `t`: a thread takes all it was
+   * handed before a pass in that pass, and its Tick ends one, so by its second Tick after.
+   */
+  #past(of: LifeOf, k: number, t: number, n = Infinity): boolean {
+    const ticks = of.ticks.get(k) ?? []
+    let lo = 0, hi = ticks.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if ((ticks[mid] as At).t <= t) lo = mid + 1
+      else hi = mid
+    }
+    const second = ticks[lo + 1]
+    return second !== undefined && second.n < n
+  }
+
+  /** The time by which what a step handed on was given: its thread's next Tick after it; none, no bound. */
+  #next(of: LifeOf, at: At): number {
+    const ticks = of.ticks.get(at.k) ?? []
+    let lo = 0, hi = ticks.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if ((ticks[mid] as At).n <= at.n) lo = mid + 1
+      else hi = mid
+    }
+    return ticks[lo]?.t ?? Infinity
+  }
+
+  /**
+   * Whether thread `from` knew thread `k` when it sent at `at`: `io` tells a life's threads of a
+   * new one before it gives the new one its first group. The front holds none.
+   */
+  #knew(of: LifeOf, from: number, k: number, at: At): boolean {
+    const first = of.first.get(k)
+    return first !== undefined && this.#past(of, from, this.#next(of, first), at.n)
   }
 
   /**
@@ -922,13 +976,17 @@ const handKey = (k: number, body: Uint8Array): string => `${k}|${Buffer.from(bod
 /**
  * One thread's part of a frame with asks, kept with the other threads' parts of it. They are one
  * frame when the head (its length and checksum among it) and the asks are the same: a pointer form
- * leaves out other batches on each thread, so the rest may differ.
+ * leaves out other batches on each thread, so the rest may differ. A `SUB` inside it whose number
+ * another thread holds cuts the frame there (form 9 goes first), so one thread may take it in
+ * two parts, the second's places all past the first's; a frame sent again starts at its own first.
  */
-const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: readonly { place: number, a: Ask, mine: boolean }[]): void => {
+const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: readonly { place: number, a: Ask }[], list: ReadonlySet<number>): void => {
   const key = `${link}|${hex(frame.subarray(0, HEAD))}|${asks.map((x) => x.a.ask).join()}`
   let p = of.parts.get(key)
   if (p === undefined) of.parts.set(key, p = { link, asks: new Map(asks.map((x) => [x.place, x.a])), took: new Map() })
-  push(p.took, k, new Set(asks.filter((a) => a.mine).map((a) => a.place)))
+  const last = p.took.get(k)?.at(-1)
+  if (last !== undefined && last.size > 0 && list.size > 0 && Math.min(...list) > Math.max(...last)) for (const x of list) last.add(x)
+  else push(p.took, k, new Set(list))
 }
 
 /** One order of ask numbers a thread sees: a link's, for each thread of the peer its numbers carry in their high bits (spec/SHELL.md 2.15 item 10; a client's carry 0). */
@@ -1069,7 +1127,8 @@ const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[])
   for (const sb of covers) {
     const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.k === sb.k && c.link === sb.link && c.sub === sb.sub
     const d = firstBy(tr.carried.get(id)?.filter(on) ?? [])
-    const pic = firstBy(tr.picturesOf(sb, p.slot).filter((c) => atOrPast(c, p)))
+    // A thread holds groups of several resources, so a sub number used again may show another's rows.
+    const pic = firstBy(tr.picturesOf(sb, p.slot).filter((c) => c.resource === p.resource && atOrPast(c, p)))
     const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
     if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
   }
@@ -1417,7 +1476,8 @@ export const readFolder = (sim: Sim, folder: string): Trace => new Trace(folder,
  * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.15, "As built at HT6:
  * the picks", 2): a folder `s<k>` a server; in it, a kernel thread by its life's epoch and its
  * number, `<E>-<k>.tape` and `<E>-<k>.sent`, or `<E>-<k>.gap` for one that gave no view; and a life
- * by its epoch, `<E>.lines`, or `<E>.gap`, and `<E>.end` when its line view stops early.
+ * by its epoch, `<E>.lines`, or `<E>.gap`, `<E>.end` when its line view stops early, and
+ * `<E>.threads`, how its groups sat on its threads (pick 15).
  */
 export const readReal = (folder: string): Trace => {
   const servers: LifeIn[][] = []

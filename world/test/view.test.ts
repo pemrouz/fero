@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
-import { type SeedTrace, events, writeTrace } from '../tape.ts'
+import { HEADER, type SeedTrace, events, writeTrace } from '../tape.ts'
 import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, readReal, sealLost, text, whereOf, worldSource } from '../view.ts'
 import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
@@ -256,8 +256,10 @@ const records = (v: Uint8Array): { kind: number, bytes: Uint8Array }[] => {
   return out
 }
 
-test('what a life\'s threads had between them: an ask on no list or on two, a hand-off no thread sent and one passed over are each red by name', async (t) => {
-  const r = runner(t)
+// Under `group`, and where groups of several resources share a thread. Four threads: on fewer the two
+// threads this looks between have too few hand-offs of one form.
+for (const threads of ['group', 'shared4'] as const) test(`what a life's threads had between them: an ask on no list or on two, a hand-off no thread sent and one passed over are each red by name, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
   try {
@@ -360,6 +362,7 @@ test('a lapse\'s hand-offs go to every thread but the sender where groups of sev
     }
     assert.equal(checkTrace(tr).red, null, threads)
     const src = worldSource(sim, 'lapse-1', trace)
+    assert.ok(src.servers.every((lives) => lives.every((x) => x.shared === (threads === 'shared2'))), 'the run says how its groups sat')
     const whole = src.servers.map((lives) => lives.map((x) => {
       const v = x.views()
       return { ...x, views: () => v }
@@ -373,6 +376,19 @@ test('a lapse\'s hand-offs go to every thread but the sender where groups of sev
       }))),
     })
     const red = /^a hand-off of form [27]: server \d+ life \d+ thread \d+ took it at input \d+, and no thread sent it$/
+    /** The trace with every hand-off of `form` off every tape: no thread took one. */
+    const cut = (form: number): Trace => new Trace('lapse-1', {
+      ...src,
+      servers: whole.map((lives) => lives.map((x) => ({
+        ...x,
+        threads: x.threads.map((th) => {
+          const evs = events(th.tape)
+          const head = th.tape.subarray(0, (evs[0] as (typeof evs)[number]).bytes.byteOffset - th.tape.byteOffset)
+          return { ...th, tape: new Uint8Array(Buffer.concat([head, ...evs.filter((ev) => ev.kind !== HAND || ev.body[0] !== form).map((ev) => ev.bytes)])) }
+        }),
+      }))),
+    })
+    for (const form of [2, 7]) assert.match(checkTrace(cut(form)).red ?? 'green', new RegExp(`^view lapse-1: a hand-off of form ${form}: server \\d+ life \\d+ thread \\d+ sent it to thread \\d+ at input \\d+, which never took it and `), `no thread took a form ${form}, under ${threads}`)
     if (threads === 'shared2') {
       // Read as a thread a group, the one the other `#sessions` thread took has no sender.
       assert.match(as(false).threads().red ?? 'green', red, 'shared threads read as a thread a group')
@@ -388,7 +404,8 @@ test('a lapse\'s hand-offs go to every thread but the sender where groups of sev
     }
     assert.ok(fed !== null && fed.body.length < 128, 'a lapse fed')
     assert.match(as(false, fed).threads().red ?? 'green', red, 'a lapse at the other thread of the system resource')
-    assert.equal(as(true, fed).threads().red, null, 'the same on shared threads')
+    // Read as shared threads, each lapse that thread did not take was owed to it.
+    assert.match(as(true).threads().red ?? 'green', /^a hand-off of form [27]: server \d+ life \d+ thread \d+ sent it to thread \d+ at input \d+, which never took it and /, 'a thread a group read as shared threads')
   }
 })
 
@@ -399,13 +416,31 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
   assert.throws(() => readReal(folder), /1\.threads: it is not there; make the folder again with io's example trace$/)
   writeFileSync(path.join(folder, 's0', '1.threads'), 'shared')
   assert.throws(() => readReal(folder), /1\.threads: it says "shared"; make the folder again/)
+  // What it says is what the check goes by: thread 2 took a lapse its resource's other thread sent.
+  const u64 = (n: number): number[] => [...new Uint8Array(BigUint64Array.of(BigInt(n)).buffer)]
+  const ev = (kind: number, body: number[]): number[] => [kind, body.length, ...body]
+  const tick = (ms: number): number[] => ev(3, [...u64(ms * 1e6), ...u64(1e6 + ms)])
+  const open = (group: number): number[] => ev(23, [10, 1, 1, group, 0, 1, 111])
+  const lapse = [2, 1, 1, ...u64(9)], end = ev(17, [...u64(63), ...u64(0)]), head = new Array<number>(HEADER).fill(0)
+  const files: Record<string, number[]> = {
+    '1-0.tape': [...head, ...tick(0), ...end],
+    '1-1.tape': [...head, ...tick(0), ...open(0), ...tick(10), ...end],
+    '1-2.tape': [...head, ...tick(0), ...open(1), ...tick(10), ...ev(23, lapse), ...end],
+    '1-0.sent': [], '1-2.sent': [], '1.lines': [],
+    '1-1.sent': [6, 3, 0, 0, 0, 2, ...u64(1), 0, 0, lapse.length, 0, 0, 0, ...lapse],
+  }
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(path.join(folder, 's0', name), Uint8Array.from(bytes))
+  for (const [says, want] of [['shared 2', null], ['group', 'a hand-off of form 2: server 0 life 1 thread 2 took it at input 4, and no thread sent it']] as const) {
+    writeFileSync(path.join(folder, 's0', '1.threads'), says)
+    assert.equal(readReal(folder).threads().red, want, says)
+  }
 })
 
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15, "As built at HT6: the
 // picks", 4; spec/DEBUGGER.md 4, rule 1): what the ends of the tapes that lost them can hold, and no
 // more. The runs are a seed's, read as a real run's, each tape ended as a clean stop ends it or cut.
-test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal', async (t) => {
-  const r = runner(t)
+for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
   try {
