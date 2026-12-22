@@ -911,11 +911,13 @@ impl Run {
         match a {
             Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
             Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
-            Arrived::Part { link, list, frame } => {
+            Arrived::Part { link, list, frame, mut parts } => {
                 if let (Input::Client, Some(m)) = (input, &self.k.meter) {
                     meter::add(&m.frames, 1);
                 }
-                self.step(input, NodeIn::Part { link, list: &list, bytes: &frame });
+                // The link thread's parts: no frame is read again here
+                // (spec/SHELL.md 2.15, HT4's review fixes, pick 5).
+                self.guarded(input, |node, tape, out| node.step_part(link, &list, &frame, &mut parts, tape, out));
             }
             Arrived::Hand(bytes) => self.hand_in(&bytes),
             Arrived::Frame { link, frame, mut parts } => {

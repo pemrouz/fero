@@ -155,6 +155,10 @@ pub enum Arrived {
         list: Vec<u8>,
         /// The frame, whole, shared by every thread it goes to.
         frame: Arc<[u8]>,
+        /// The frame's parts, as this link thread read it: the thread's
+        /// Node walks them and reads no frame again (`links.8`;
+        /// spec/SHELL.md 2.15, HT4's review fixes, pick 5).
+        parts: Parts,
     },
     /// Under `group`, a hand-off's kind 23 body from a link thread: form 9,
     /// a sub dropped (pick 9).
@@ -1368,7 +1372,7 @@ impl Worker {
             } else {
                 let mut list = Vec::new();
                 put_rising(&mut list, &pings);
-                Arrived::Part { link, list, frame: Arc::from(frame.as_slice()) }
+                Arrived::Part { link, list, frame: Arc::from(frame.as_slice()), parts: parts.clone() }
             });
         }
         if whole {
@@ -1378,20 +1382,26 @@ impl Worker {
             return Ok(());
         }
         let shared: Arc<[u8]> = Arc::from(frame.as_slice());
-        for (t, places) in to {
+        // Each thread takes a copy of the parts, the last the parts
+        // themselves, unless the frame waits at a `SUB` with them.
+        let mut parts = Some(parts);
+        let last = to.len();
+        for (k, (t, places)) in to.into_iter().enumerate() {
+            let copy = again.is_some() || k + 1 < last;
+            let mine = if copy { parts.clone() } else { parts.take() }.unwrap_or_default();
             // A thread that takes every message of the frame takes it
             // whole, as kind 1 (SHAPES 10.4, kind 25): a `PING` alone, or
             // a `PING` beside asks all of its own group.
             if from == 0 && again.is_none() && places.len() == all {
-                let whole = Arrived::Frame { link, frame: frame.clone(), parts: parts.clone() };
+                let whole = Arrived::Frame { link, frame: frame.clone(), parts: mine };
                 c.held.push_back((t, whole));
                 continue;
             }
             let mut list = Vec::new();
             put_rising(&mut list, &places);
-            c.held.push_back((t, Arrived::Part { link, list, frame: Arc::clone(&shared) }));
+            c.held.push_back((t, Arrived::Part { link, list, frame: Arc::clone(&shared), parts: mine }));
         }
-        if let Some((at, held, sub)) = again {
+        if let (Some((at, held, sub)), Some(parts)) = (again, parts) {
             let mut b = Vec::new();
             wire::tape::put_hand(&mut b, &Hand::Dropped { link, sub });
             c.held.push_back((held, Arrived::Hand(b)));
