@@ -104,9 +104,10 @@ export interface Fact extends At { readonly group: string, readonly index: numbe
 /**
  * A write's records in one batch: the sequence of each (`seqs`), and its position, its last one's,
  * which its answer names; but for a last one that is a remove of nothing (`nothing`), whose answer
- * names the row's version as it stood (`judged-writes.4`).
+ * names the row's version as it stood (`judged-writes.4`). `twice` is the first row or field two of
+ * its records name, null for none.
  */
-export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly seqs: readonly number[], readonly nothing: boolean, readonly key: string, readonly resource: string }
+export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly seqs: readonly number[], readonly nothing: boolean, readonly twice: string | null, readonly key: string, readonly resource: string }
 
 /** A `DELTA` record or a picture's row, sent on a link to a sub. */
 export interface Carried extends At { readonly link: number, readonly sub: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly resource: string }
@@ -251,7 +252,13 @@ const recordId = (resource: string, r: LogRecord): { id: string, slot: number } 
 }
 
 /** A batch as the trace keeps it: its bytes as a key, its resource and term, and its writes, each its id, slot and its records' sequences, the last apart. */
-interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number, seqs: readonly number[], nothing: boolean }[] }
+interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number, seqs: readonly number[], nothing: boolean, twice: string | null }[] }
+
+/** The row and field a change or an outcome record names, in words. */
+const named = (r: LogRecord): string => {
+  const b = r.body
+  return b.kind === 'change' ? [...b.change.rows, ...b.change.path].map((x) => JSON.stringify(x)).join('.') : b.kind === 'outcome' ? b.rows.map((x) => JSON.stringify(x)).join('.') : ''
+}
 
 /** Bytes in base64, with no copy of them made first. */
 const base64 = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('base64')
@@ -557,20 +564,24 @@ export class Trace {
     const b = readBatch(bytes)
     const resource = hex(b.head.resource)
     // A client's batch, a merge or a room write is one write of several records, each with its number.
-    const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean }>()
+    const writes = new Map<string, { id: string, slot: number, seq: number, seqs: number[], nothing: boolean, twice: string | null, first: LogRecord, names: Set<string> | null }>()
     for (const rec of b.records) {
       const r = recordId(resource, rec)
       if (r === null) continue
       const w = writes.get(r.id)
       const nothing = rec.body.kind === 'outcome'
-      if (w === undefined) writes.set(r.id, { id: r.id, slot: r.slot, seq: rec.seq, seqs: [rec.seq], nothing })
+      if (w === undefined) writes.set(r.id, { id: r.id, slot: r.slot, seq: rec.seq, seqs: [rec.seq], nothing, twice: null, first: rec, names: null })
       else {
+        const name = named(rec)
+        w.names ??= new Set([named(w.first)])
+        if (w.names.has(name)) w.twice ??= name
+        w.names.add(name)
         w.seqs.push(rec.seq)
         w.seq = rec.seq
         w.nothing = nothing
       }
     }
-    const read: Read = { key, resource, term: Number(b.head.term), writes: [...writes.values()] }
+    const read: Read = { key, resource, term: Number(b.head.term), writes: [...writes.values()].map(({ first: _f, names: _n, ...w }) => w) }
     this.#batches.set(key, read)
     return read
   }
@@ -581,7 +592,7 @@ export class Trace {
     const known = this.applies.get(gk)?.some((b) => b.key === key) === true
     push(this.applies, gk, { ...at, group, key, term, index })
     if (known) return
-    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, seqs: w.seqs, nothing: w.nothing, key, resource })
+    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, seqs: w.seqs, nothing: w.nothing, twice: w.twice, key, resource })
   }
 
   /** One life's effects: each thread's frames, batches and hand-offs, and the life's takes. */
@@ -1366,6 +1377,8 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (path.placed.length !== 1) return red(`its record: ${path.placed.length} committed, at ${path.placed.map(pos).join(', ')}`)
   if (latest.makes !== null && p.seqs.length !== latest.makes) return red(`its record: ${p.seqs.length} in one batch, the last at ${pos(p)}, and its ask makes ${latest.makes}`)
   if (p.seqs.some((q, i) => i > 0 && q !== (p.seqs[i - 1] as number) + 1)) return red(`its records: at ${p.seqs.map((q) => `${p.slot}:${q}`).join(', ')}, not one after another`)
+  // A merge or a room write writes each field or row once: one named twice is an ask judged twice.
+  if (latest.makes === null && p.twice !== null) return red(`its records: two of its ${p.seqs.length} name ${p.twice}`)
   if (path.applies.some((b) => b.key !== p.key)) return red(`its record: index ${p.index} of group ${p.group} holds other bytes on another copy`)
   const off = path.carried.find((c) => !p.seqs.includes(c.seq) || c.epoch !== p.epoch)
   if (off !== undefined) return red(`its record: a DELTA on ${whereOf(off)} link ${off.link} carries it at ${pos(off)} epoch ${off.epoch}, not ${pos(p)} epoch ${p.epoch}`)

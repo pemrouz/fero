@@ -206,7 +206,7 @@ test('a sub number used again for another resource of its thread: the other\'s p
     const snap = frame((w) => putSnap(w, { sub: 1, first: true, last: true, place: [{ slot, at: { epoch: 0, seq: 5 } }], rows: [{ key: [key], version: { epoch: 0, seq: 5 }, value: 1 }] }))
     const tr = life([FRONT, [...start(1), up(LINK), up(OTHER), whole(LINK, frame(sub('orders'))), { ...whole(LINK, frame(sub(name))), frames: [{ link: LINK, bytes: snap }] }, whole(OTHER, frame(ask(1, 'orders', 0))), ...ticks(40, 60)], start(2)])
     const w = tr.writes()[0] as ReturnType<Trace['writes']>[number]
-    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, seqs: [1], nothing: false, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
+    tr.placed.set(w.id, [{ group: 'g', index: 1, slot, epoch: 0, seq: 1, seqs: [1], nothing: false, twice: null, key: 'k', resource: Buffer.from(id('orders')).toString('hex') }])
     return tr
   }
   const seen = (tr: Trace): boolean[] => follow(tr, tr.writes()[0] as ReturnType<Trace['writes']>[number]).second.map((x) => x.picture)
@@ -250,6 +250,9 @@ test('an ask that makes several records is one write: a batch, a merge, a room w
     ['a record more than its ask makes', taken1({}, [three.slice(0, 2)], 8), says(`its record: 2 in one batch, the last at ${slot}:8, and its ask makes 1`)],
     ['a batch cut in two entries', taken1(batch, [three.slice(0, 1), three.slice(1)], 9), says(`its record: 2 committed, at ${slot}:7, ${slot}:9`)],
     ['another write between its records', taken1({ item: item('a'), more: [item('b')] }, [[change(1, ['a']), change(2, ['z']), change(1, ['b'])]], 9), says(`its records: at ${slot}:7, ${slot}:9, not one after another`)],
+    ['a merge judged twice', taken1(merge, [[...[1, 1].flatMap(() => [change(1, ['a'], ['x']), change(1, ['a'], ['y'])])]], 10), says(`its records: two of its 4 name "${key}"."a"."x"`)],
+    ['a room write judged twice', taken1(room({ a: 1 }), [[change(1, ['a']), change(1, ['a'])]], 8), says(`its records: two of its 2 name "${key}"."a"`)],
+    ['a batch of two writes on one row', taken1({ item: item('a'), more: [item('a')] }, [[change(1, ['a']), change(1, ['a'])]], 8), null],
     ['a batch answered by its first record', taken1(batch, [three], 7), says(`its answer: version 0.7, not its record's 0.9 \\(${slot}:9\\)`)],
     ['a remove of nothing answered by its record', taken1(remove, [[nothing(1)]], 7), says(`its answer: version 0.7, not its record's 0.7 \\(${slot}:7\\)`)],
     ['a room write that changed nothing answered by an older version', taken1(room({}), [[nothing(1, [])]], 6), says(`its answer: version 0.6, not its record's 0.7 \\(${slot}:7\\)`)],
