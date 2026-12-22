@@ -769,12 +769,7 @@ impl Run {
                 return;
             }
             if self.k.stop.load(Ordering::Acquire) {
-                // Under `group` what the hub put on the line queue before
-                // the stop is stepped first: the front's last records and
-                // a close's hand-offs never wait for an answer.
-                if self.k.group.is_some() {
-                    self.line();
-                }
+                self.last();
                 return;
             }
             if self.k.group.as_ref().is_some_and(|g| g.halting.state.load(Ordering::Acquire) != 0) {
@@ -815,6 +810,24 @@ impl Run {
             if !busy && !self.done {
                 self.idle(seen);
             }
+        }
+    }
+
+    /// Under `group`, a clean stop's last pass (spec/SHELL.md 2.15, "The
+    /// clean stop: the picks", 3): what the hub put on the line queue
+    /// before the stop, since the front's last records and a close's
+    /// hand-offs never wait for an answer; then every item of both
+    /// inboxes, the asks a pause holds too, since the links read no more
+    /// and another thread's tape may hold the other part of a frame. A
+    /// thread found gone ends nothing here: it stopped before this one.
+    fn last(&mut self) {
+        if self.k.group.is_none() {
+            return;
+        }
+        self.line();
+        self.paused = None;
+        while !self.done && self.input() {
+            self.stepped = 0;
         }
     }
 

@@ -335,6 +335,10 @@ pub enum Ctl {
         /// Its number.
         number: u64,
     },
+    /// The server stops: the thread accepts, dials and reads nothing more.
+    /// Answered, with nothing, once no link of it holds a part of a frame
+    /// it cut ([`Links::quiet`]).
+    Quiet,
 }
 
 /// A [`Ctl`] with where its answer goes.
@@ -466,6 +470,8 @@ pub struct Links {
     counts: Arc<Counts>,
     /// Under `group`, each thread's queue of what the hub tells it.
     ctls: Vec<Sender<Told>>,
+    /// The links' silence, 10 x `ping_ms`, in nanoseconds.
+    silence_ns: u64,
 }
 
 impl Links {
@@ -496,6 +502,21 @@ impl Links {
     /// spin and then parks of a millisecond, never in a channel; the
     /// answers, in thread order. None when a link thread has stopped.
     pub fn tell(&self, ctl: impl Fn() -> Ctl) -> Option<Vec<Vec<Arrived>>> {
+        self.tell_by(ctl, u64::MAX)
+    }
+
+    /// The links' reads ended, before a stop ends the kernel threads
+    /// (spec/SHELL.md 2.15, "The clean stop: the picks", 1 and 2): every
+    /// frame a link thread cut is handed out to its last message, the
+    /// kernel threads running on meanwhile. Waited for at most the links'
+    /// silence, so a kernel thread that hangs holds no stop here. Whether
+    /// all was handed out.
+    pub fn quiet(&self) -> bool {
+        self.tell_by(|| Ctl::Quiet, clock::steady_ns().saturating_add(self.silence_ns)).is_some()
+    }
+
+    /// [`Links::tell`], given up at `until` on the steady clock.
+    fn tell_by(&self, ctl: impl Fn() -> Ctl, until: u64) -> Option<Vec<Vec<Arrived>>> {
         let (tx, rx) = mpsc::channel();
         for (t, c) in self.ctls.iter().enumerate() {
             c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() }).ok()?;
@@ -512,6 +533,7 @@ impl Links {
                     spins += 1;
                     std::hint::spin_loop();
                 }
+                Err(TryRecvError::Empty) if clock::steady_ns() >= until => return None,
                 Err(TryRecvError::Empty) => thread::park_timeout(Duration::from_millis(1)),
             }
         }
@@ -536,6 +558,7 @@ impl Links {
         let mut listener = TcpListener::bind(bind).map_err(|e| system(&format!("hosts: {bind}"), e))?;
         let addr = listener.local_addr().map_err(|e| system("the listener", e))?;
         let n = d.threads;
+        let silence_ns = d.ping_ms.saturating_mul(10 * 1_000_000);
         let threads = usize::try_from(n).unwrap_or(1);
         let counts = Arc::new(Counts {
             closes: Default::default(),
@@ -601,6 +624,8 @@ impl Links {
                 asks: opts.asks.clone(),
                 keys: opts.keys.clone(),
                 accept_again: false,
+                quiet: false,
+                quieted: None,
                 routing,
                 woken: Vec::new(),
             });
@@ -611,13 +636,13 @@ impl Links {
             match spawned {
                 Ok(h) => handles.push(h),
                 Err(e) => {
-                    let mut started = Links { addr, stop, wakers, threads: handles, counts, ctls };
+                    let mut started = Links { addr, stop, wakers, threads: handles, counts, ctls, silence_ns };
                     started.halt();
                     return Err(system("a link thread", e));
                 }
             }
         }
-        Ok((Links { addr, stop, wakers, threads: handles, counts, ctls }, ToLinks { outs }))
+        Ok((Links { addr, stop, wakers, threads: handles, counts, ctls, silence_ns }, ToLinks { outs }))
     }
 
     /// The address the listener is bound to.
@@ -859,6 +884,11 @@ struct Worker {
     /// The listener's last accept failed but with `WouldBlock`: it is
     /// tried again within `retry_ms`, with no event of its own.
     accept_again: bool,
+    /// The server stops: this thread accepts, dials and reads no more
+    /// ([`Ctl::Quiet`]).
+    quiet: bool,
+    /// The stop's word, not yet answered.
+    quieted: Option<Told>,
 }
 
 /// The thread must stop: the kernel side hung up, or a poll failed.
@@ -906,20 +936,35 @@ impl Worker {
         let now = now_ms();
         self.take_told();
         self.take_kernels(now)?;
-        while let Ok(s) = self.handed.try_recv() {
-            // Counted by the thread that took it.
-            self.adopt(s, now, true);
+        if !self.quiet {
+            while let Ok(s) = self.handed.try_recv() {
+                // Counted by the thread that took it.
+                self.adopt(s, now, true);
+            }
+            if accept || self.accept_again {
+                self.accept(now);
+            }
+            self.dial(now);
         }
-        if accept || self.accept_again {
-            self.accept(now);
-        }
-        self.dial(now);
         let links: Vec<u32> = self.conns.keys().copied().collect();
         for link in links {
             self.serve(link, now)?;
         }
         self.post()?;
+        self.give_quiet();
         Ok(self.next_wait(now_ms()))
+    }
+
+    /// The stop's word answered, once every frame cut is handed out: no
+    /// link holds an item, and none has a frame that waits at a `SUB`.
+    fn give_quiet(&mut self) {
+        if self.quieted.is_none() || self.conns.values().any(|c| !c.held.is_empty() || c.waiting.is_some()) {
+            return;
+        }
+        if let Some(t) = self.quieted.take() {
+            let _ = t.back.send(Vec::new());
+            t.hub.unpark();
+        }
     }
 
     /// Moves every frame and close the kernel sent onto its link.
@@ -976,6 +1021,11 @@ impl Worker {
         }
         let Some(r) = self.routing.as_mut() else { return };
         while let Ok(t) = r.told.try_recv() {
+            if matches!(t.ctl, Ctl::Quiet) {
+                self.quiet = true;
+                self.quieted = Some(t);
+                continue;
+            }
             let mut answer = Vec::new();
             match t.ctl {
                 Ctl::Thread { thread, ups } => {
@@ -994,6 +1044,7 @@ impl Worker {
                 }
                 Ctl::Open { number, id, name, threads } => r.router.open(number, id, &name, threads),
                 Ctl::Close { number } => r.router.close(number),
+                Ctl::Quiet => {}
             }
             let _ = t.back.send(answer);
             t.hub.unpark();
@@ -1156,7 +1207,7 @@ impl Worker {
         if end.is_none() && c.state == State::Open && c.connected && c.writable && greeting(&c) {
             end = write(&mut c, self.asks.as_deref());
         }
-        if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) {
+        if end.is_none() && c.state == State::Open && c.connected && !greeting(&c) && !self.quiet {
             end = self.read(link, &mut c, now)?;
         }
         if end.is_none() && c.state != State::Shut && c.connected && c.writable {
@@ -1492,7 +1543,7 @@ impl Worker {
         let silence = self.silence();
         let mut next: Option<u64> = None;
         let mut at = |t: u64| next = Some(next.map_or(t, |n| n.min(t)));
-        if self.accept_again {
+        if self.accept_again && !self.quiet {
             at(now + self.dials.retry_ms);
         }
         for c in self.conns.values() {
@@ -1501,7 +1552,8 @@ impl Worker {
             }
             match c.state {
                 State::Open => {
-                    if c.readable && c.connected && c.held.is_empty() && c.waiting.is_none() && !greeting(c) {
+                    let more = c.readable && c.connected && c.held.is_empty() && c.waiting.is_none();
+                    if more && !greeting(c) && !self.quiet {
                         at(now);
                     }
                     if c.up.is_none() {
@@ -1515,7 +1567,7 @@ impl Worker {
             }
         }
         for s in &self.slots {
-            if s.link.is_none() {
+            if s.link.is_none() && !self.quiet {
                 at(s.at);
             }
         }

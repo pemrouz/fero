@@ -852,15 +852,22 @@ impl Server {
             && self.hub.as_ref().is_none_or(|h| self.at(h).ended())
     }
 
-    /// Stops cleanly: the kernel thread, the links, the reader and the
-    /// journal, then the lock released. Whether the release found its own
-    /// record.
+    /// Stops cleanly: under `group` the links' reads first, then the kernel
+    /// threads, the links, the reader and the journal, then the lock
+    /// released. Whether the release found its own record.
     pub fn stop(mut self) -> bool {
         self.halt_threads();
         self.life.take().is_some_and(|l| l.release().unwrap_or(false))
     }
 
     fn halt_threads(&mut self) {
+        // Under `group` a frame is cut between threads: the links stop
+        // reading first and hand out what they cut, so each kernel thread's
+        // last pass has every part (spec/SHELL.md 2.15, "The clean stop:
+        // the picks").
+        if let (Some(_), Some(l)) = (&self.hub, &self.links) {
+            l.quiet();
+        }
         self.stop.store(true, Ordering::Release);
         self.bell.wake();
         if let Some(k) = self.kthread.take() {
