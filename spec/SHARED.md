@@ -79,6 +79,8 @@ Before, 4.5 times at 63 and 17 times at 255. After, 1.06 at most. `flow` now kee
 
 *Under `one` and `group` nothing moves*: their rows, golden files and world lines as before.
 
+*What the test world showed.* `--threads shared2`, `shared3` and `shared4` run its 13 configurations with groups that share that many threads, through the same placer the shell uses. At T 2 and T 4: 200 seeds of each configuration green, 200 more of six of them, and, with the world's threads free to run behind one another, 100 of each again; 26 of 26 runs made twice gave the same lines, and all 12 forms of hand-off were stepped. Two seeds went red, each for a check of the world's own and none for the code: a call replayed apart from its step's take, and a batch that came after its reader's end; both are mended there, with their rows. The counts of what the seeds reach were held to `one`'s by the rule HT3 fixed. Fourteen fell outside it over T 2 and T 4: three `lapsed` counts that a few busy seeds make (221 under `one` against 992 and 654 on `cut`, 252 against 25 on `cut-one`), and eleven counts mostly under ten, one of 155 against 68. On 200 other seeds of six configurations, those looked at again (`cut-one`, `crash`, `derive`, `methods`, `text-key`) moved both ways, so they are read as chance. One may be more: `cut-one`'s writes refused for a gap, 2 under `one` in 400 seeds, 13 at T 2 and 6 at T 4. Such a write is sent again and answered, and every seed is green.
+
 ## 5. On real threads: the picks
 
 What `crates/io` does for this shape, picked before its code. It is built on step HT4's threads, queues and hub ([SHELL.md](SHELL.md) 2.15, as built at HT4), and changes them only where a line below says so.
@@ -141,3 +143,5 @@ The rows, each with the wrong build that must turn it red:
 - S9 also closes copies of a later turn, and opens them again: each still takes one Raft tick every 50 ms. Red with a close that clears the first turn alone.
 
 Two of the eight plants have no row on real threads: which threads a lapse's forms go to (picks 19 and 20). No lapse runs in `io` before step HT5; the kernel's and the test world's rows hold them.
+
+*As built, and what it read* (cloud, provisional). The resource of 40 MB beside the flood opens in 0.29 seconds, against 10 before and 0.13 with no flood, and the flood goes on at 85,000 writes a second meanwhile; under `group` the same open takes 0.16 and under `one` 0.35. The 100 empty ones take 0.21 seconds, against 4. In R7 some 3 asks go between two pieces, against 244 with one piece a turn. Every wrong build named above was seen red. The review also found that a clean stop can end as a halt when a client leaves just before it, under `group` and here alike: that is step HT4's, and is mended there.
