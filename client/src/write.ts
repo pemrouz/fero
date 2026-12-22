@@ -19,7 +19,7 @@
 // 2^53 is no fault here.
 import { rule } from './rule.ts'
 import { Refused, Writer, varintLen } from './codec/num.ts'
-import { type AskBody, type Guard, type Op, MORE_OP, encodeAskItem } from './codec/ask.ts'
+import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
 import { type Change, type ChangeType, type Step, HAS_MORE, putChange, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
@@ -80,6 +80,8 @@ export const OP_MORE = 8
 export const ROOM_MOST = 2 ** 20 - EMPTY
 /** The bytes a merge's field set adds past its key's value: its path's count and its step's tag, as the kernel's `FIELD_MORE`. */
 export const FIELD_MORE = 2
+/** The bytes a record with a ttl adds: its more-flags byte and its end's varint, as the kernel's `TTL_MORE` (spec/SURFACE.md 5.13 pick 8). */
+export const TTL_MORE = 11
 
 /**
  * What a merge adds past its change and a record's most, as the kernel's `merge_most` reckons it
@@ -123,9 +125,9 @@ export const FROM = Symbol('fero.from')
 /**
  * A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it
  * in an Ack. `op` is its op's kind and bounds, when its value was an op (op.ts): its change's
- * value is then the operand.
+ * value is then the operand. `ttl` is its row's ttl in milliseconds, when it has one.
  */
-export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, op?: Op, body: AskBody }
+export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, op?: Op, ttl?: number, body: AskBody }
 
 /** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
 export const GROUPS = '#groups'
@@ -314,10 +316,12 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /**
- * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11), or a FeroError.
- * `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, on
- * any lens too: the leader judges them on the row's presence at the log end on a row's lens
- * (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2). `{ equals: v }`,
+ * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
+ * a FeroError. `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds
+ * 3 and 4, on any lens too: the leader judges them on the row's presence at the log end on a row's
+ * lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2).
+ * `{ expired: true }`, guard kind 6 (since A3's ttl step), on any lens: the leader judges it on the
+ * row, a field write's too: it passes on a row not there or past its end. `{ equals: v }`,
  * guard kind 2, on any lens too (since A2's last part, 5.11): `v` goes as a value, `undefined`
  * among them, and the leader compares it deeply with the row or the field at the log end. `v` is
  * encoded once, with the write; a `v` the codec refuses makes the write `unencodable`, nothing
@@ -329,12 +333,12 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
   const one = keys.length === 1 ? keys[0] : undefined
-  if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
+  if ((one === 'absent' || one === 'present' || one === 'expired') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
   if (one === 'equals') return { kind: 'equals', value: (cond as { equals: unknown }).equals }
   if (one !== 'version') {
     return refused('bad-arg', resource, {
-      detail: 'an if that is not { version }, { absent: true }, { present: true } or { equals }',
-      hint: 'Use if: { version }, if: { absent: true }, if: { present: true } or if: { equals: value }: the other conditions are not built yet.',
+      detail: 'an if that is not { version }, { absent: true }, { present: true }, { expired: true } or { equals }',
+      hint: 'Use if: { version }, if: { absent: true }, if: { present: true }, if: { expired: true } or if: { equals: value }: the other conditions are not built yet.',
     })
   }
   const v = (cond as { version: unknown }).version
@@ -349,21 +353,60 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
 }
 
 /**
- * The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). On a
- * field write (`field`), a `ttl` or a `while` is `field-ttl` before it is looked at as not built
- * (`field-records.2`, its issuing half; spec/SURFACE.md 5.8 pick 10).
+ * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (since A3's
+ * ttl step; spec/SURFACE.md 5.13 pick 12), read by [`durationOf`]. On a field write (`field`), a
+ * `ttl` or a `while` is `field-ttl` before it is looked at (`field-records.2`, its issuing half;
+ * 5.8 pick 10). `ttl` is the row's ttl in whole milliseconds, undefined when there is none; the
+ * caller refuses it where a write takes none (a remove, `set(fn)`).
  */
-export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown } | FeroError => {
-  if (opts === undefined) return { cond: undefined, from: undefined }
+export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown, ttl: number | undefined } | FeroError => {
+  if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
     if (k === 'if' || k === 'from') continue
     const tie = fieldTie(resource, field, k)
     if (tie !== null) return tie
+    if (k === 'ttl') continue
     return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
-  const o = opts as { if?: unknown, from?: unknown }
-  return { cond: o.if, from: o.from }
+  const o = opts as { if?: unknown, from?: unknown, ttl?: unknown }
+  const ttl = Object.hasOwn(o, 'ttl') ? durationOf(resource, o.ttl) : undefined
+  if (ttl instanceof FeroError) return ttl
+  return { cond: o.if, from: o.from, ttl }
+}
+
+/** Each `Duration` unit's milliseconds (API 3.1's `Duration`). */
+const UNITS: Readonly<Record<string, bigint>> = { ms: 1n, s: 1000n, m: 60_000n, h: 3_600_000n, d: 86_400_000n }
+
+/** A `Duration` written as text: plain digits, maybe a point and more digits, then its unit. */
+const DURATION = /^(\d+)(?:\.(\d+))?(ms|s|m|h|d)$/
+
+/** The hint of a ttl that is not a `Duration`. */
+const TTL_HINT = 'Give a ttl as milliseconds, or as text such as \'30s\', \'10m\', \'2h\' or \'7d\': more than 0 and less than 2^53 ms.'
+
+/**
+ * A `Duration` (API 3.1; spec/SURFACE.md 5.13 pick 12) in whole milliseconds, rounded up: a
+ * number of milliseconds, or a text of plain digits, maybe with a fraction, and one of `ms`, `s`,
+ * `m`, `h` or `d`. Read exactly, so `'1.1s'` is 1,100 ms. From 1 to 2^53 − 1 ms once rounded;
+ * anything else `bad-arg`, nothing sent.
+ */
+export const durationOf = (resource: string, v: unknown): number | FeroError => {
+  let ms: bigint | null = null
+  if (typeof v === 'number') {
+    if (Number.isFinite(v) && v > 0 && v <= TTL_MOST) ms = BigInt(Math.ceil(v))
+  } else if (typeof v === 'string') {
+    const m = DURATION.exec(v)
+    if (m !== null) {
+      const frac = m[2] ?? ''
+      const scale = 10n ** BigInt(frac.length)
+      const scaled = BigInt((m[1] as string) + frac) * (UNITS[m[3] as string] as bigint)
+      ms = (scaled + scale - 1n) / scale
+    }
+  }
+  if (ms === null || ms < 1n || ms > BigInt(TTL_MOST)) {
+    return refused('bad-arg', resource, { detail: `a ttl of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: TTL_HINT })
+  }
+  return Number(ms)
 }
 
 /**
@@ -384,16 +427,22 @@ export interface Tally { encodes: number, frames: number }
  * when the codec refuses it. A value the codec refuses because an op sits inside it is `bad-arg`:
  * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
  */
-export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally, op?: Op): AskBody | FeroError => {
+export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally, op?: Op, ttl?: number): AskBody | FeroError => {
   try {
     tally.encodes++
-    const body = encodeAskItem({ kind: 'write', write: op === undefined ? { change, guard, marked } : { change, guard, marked, op } })
+    const write: AskWrite = { change, guard, marked }
+    if (op !== undefined) write.op = op
+    if (ttl !== undefined) write.ttl = ttl
+    const body = encodeAskItem({ kind: 'write', write })
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
     // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
-    // records, as the kernel reckons it (5.12). Off, only the frame's cap.
+    // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8). A touch's
+    // record holds the row's value, which only the leader reads: its op adds no result. Off, only
+    // the frame's cap.
     const merge = op?.kind === 'merge'
-    const ops = op === undefined || merge ? 0 : 1
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), merge ? mergeMore(change) : 0), false)) {
+    const ops = op === undefined || merge || op.kind === 'touch' ? 0 : 1
+    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0)
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
     if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })

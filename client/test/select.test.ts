@@ -2102,3 +2102,45 @@ test('waits(): a get() with no answer holds, and lets go once it is answered; a 
     assert.equal(s.client.waits(), false, 'the link ended: it lets go')
   }
 })
+
+// C4 of spec/SURFACE.md 5.13 (pick 11): an expiry, record kind 3, folds as any whole remove.
+// Planted: kind 3 folded as nothing (select.ts) turns it red.
+
+/** An expiry of `key` at `seq`: the slot leader's own stream, its number and floor the slot's sequence (stream-numbers.12). */
+const expiryOf = (key: string, seq: number): LogRecord => ({
+  seq, more: NONE, tail: NONE, reason: 'ttl',
+  body: { kind: 'change', numbers: { stream: 0n, number: seq, floor: seq }, change: { type: 'remove', rows: [key], path: [], at: null, value: undefined } },
+})
+
+test('C4: an expiry record (kind 3, reason ttl) in a DELTA removes its row from a whole resource\'s selection, its diff a remove (writer-time.5)', async () => {
+  const { s, f } = await start()
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  const w0 = whole(s, 0)
+  deltaOn(s, w0, [[slot(K), 1], [slot(J), 1]], [change(K, 1, { n: 1 }), change(J, 1, 2)], EPOCH_MS)
+  await go(s)
+  assert.deepEqual([h.value[K], h.value[J]], [{ n: 1 }, 2])
+  deltaOn(s, w0, [[slot(K), 2]], [expiryOf(K, 2)], EPOCH_MS + 1)
+  await go(s)
+  assert.equal(h.value[K], undefined, 'gone')
+  assert.equal(h.value[J], 2, 'another row stays')
+  const last = k.got.at(-1)!.c
+  assert.deepEqual(last.diff.map((e: Any) => [e.type, e.key]), [['remove', K]])
+  assert.equal(seqIn(cursorOf(h.cursor).slots, slot(K)), 2, 'the cursor moved past it')
+  assert.deepEqual([s.ends.length, s.faults.length], [0, 0])
+})
+
+test('C4: an expiry record in a partition\'s DELTA removes its row (writer-time.5)', async () => {
+  const { s, f } = await start()
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  deltaOn(s, ps, [[slot(K), 1]], [change(K, 1, { n: 1 })], EPOCH_MS)
+  await go(s)
+  assert.deepEqual(p.value, { n: 1 })
+  deltaOn(s, ps, [[slot(K), 2]], [expiryOf(K, 2)], EPOCH_MS + 1)
+  await go(s)
+  assert.equal(p.value, undefined, 'gone')
+  assert.deepEqual([s.ends.length, s.faults.length], [0, 0])
+})

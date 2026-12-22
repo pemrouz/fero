@@ -19,6 +19,7 @@
 // one argument must be a plain object with a key (`bad-arg`), each key a step a field can take
 // (`invalid-key`). It is taken on a row's lens only, and not as a batch's item yet: the write
 // that takes it checks that (`mergeAtIssue`). Its answer carries no value (5.8 pick 15).
+import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
 import { INHERITED } from './write.ts'
@@ -149,3 +150,13 @@ export const mergeAtIssue = (resource: string, made: OpAtIssue | null, field: bo
   if (item) return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
   return null
 }
+
+/**
+ * `field-ttl` for a merge with a ttl (`field-records.2`; spec/SURFACE.md 5.13 picks 9 and 12): a
+ * merge makes field records, and a lifetime is a row's. Null when `made` is no merge or there is
+ * no ttl. Off, the ttl goes with the merge, for the leader to refuse.
+ */
+export const ttlOnMerge = (resource: string, made: OpAtIssue | null, ttl: number | undefined, key: readonly string[]): FeroError | null =>
+  made?.op.kind === 'merge' && ttl !== undefined && rule('field-records.2', () => true, false)
+    ? refused('field-ttl', resource, { key, detail: 'a ttl on op.merge', hint: 'Set the ttl with a whole-row set: a merge writes fields, and a field takes no ttl.' })
+    : null

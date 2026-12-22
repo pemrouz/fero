@@ -9,7 +9,7 @@ import { op, open } from '../src/index.ts'
 import { Client, NOT_NOW_MS, QUEUE_BYTES, QUEUE_MOST, SESSIONS, WRITE_MS } from '../src/client.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { CAP } from '../src/codec/frame.ts'
-import { versionText } from '../src/codec/version.ts'
+import { readVersionText, versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
@@ -427,7 +427,7 @@ test('what slice 1 leaves out is refused where it is called, and its hint says i
   assert.match(g.hint, /not built yet/)
   throwsCode(() => lens.connect({ signal: null }), 'bad-target', /not built yet/)
   throwsCode(() => lens.connect(5), 'bad-arg', /not built yet/)
-  for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
+  for (const opts of [{ while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { lock: 'x' } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
   }
@@ -450,7 +450,10 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
-  for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { lock: 'x' } })]) take(await fails(w))
+  for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { while: 'session' }), f.set(['k'], 1, { if: { lock: 'x' } })]) take(await fails(w))
+  // A ttl's and a touch's refusals (spec/SURFACE.md 5.13 pick 12).
+  for (const w of [f.set(['k'], 1, { ttl: 0 }), f.set(['k', 'n'], 1, { ttl: 5 }), f.remove(['k'], { ttl: 5 }), f.touch(['k']), f.touch(['k'], { ttl: 5, lease: 5 }),
+    f.touch(['k', 'n'], { ttl: 5 }), f.set(['k'], () => 1, { ttl: 5 })]) take(await fails(w))
   // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
   for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
   take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))
@@ -496,7 +499,7 @@ test('a version guard that is not one version\'s one text is refused bad-positio
   assert.equal(s.kind('write').length, n)
 })
 
-test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and, since A2, a field\'s; any if but the four built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11)', async () => {
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and, since A2, a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
@@ -517,11 +520,12 @@ test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and presen
   }
   const n = s.kind('write').length
   for (const cond of [{ absent: false }, { present: false }, { absent: 1 }, { absent: 'true' }, { absent: true, version: versionText(0, 1) },
-    { absent: true, present: true }, { equals: 1, version: versionText(0, 1) }, { equals: 1, absent: true }, { lock: 'x' }, { expired: true }, {}, null, 5]) {
+    { absent: true, present: true }, { equals: 1, version: versionText(0, 1) }, { equals: 1, absent: true }, { lock: 'x' }, { expired: false }, { expired: 1 },
+    { expired: true, absent: true }, {}, null, 5]) {
     const e = await fails(f.set([k], 1, { if: cond }))
     assert.equal(e.code, 'bad-arg', JSON.stringify(cond))
-    for (const named of [/if: \{ version \}/, /if: \{ absent: true \}/, /if: \{ present: true \}/, /if: \{ equals: value \}/]) {
-      assert.match(e.hint, named, 'the hint names the four conditions built')
+    for (const named of [/if: \{ version \}/, /if: \{ absent: true \}/, /if: \{ present: true \}/, /if: \{ expired: true \}/, /if: \{ equals: value \}/]) {
+      assert.match(e.hint, named, 'the hint names the five conditions built')
     }
   }
   assert.equal(s.kind('write').length, n, 'nothing sent')
@@ -1057,4 +1061,132 @@ test('M1: with a method table known, a bare mark is methods-only, and no frame i
   assert.equal(s.frames.length, frames)
   res.methods = []
   assert.ok(!(s.client.mark(res, st, 3000, 1n << 20n) instanceof FeroError), 'with no table, it goes')
+})
+
+// C1 to C3 of spec/SURFACE.md 5.13: a row's ttl, a touch and the expired guard at issue. Planted:
+// the ttl dropped where it is encoded (encodeWrite) turns C1 and C2 red; a touch sent with no ttl
+// or on a field, C2; `expired` refused as before, C3.
+
+test('C1: a set\'s ttl, a number of ms or a Duration\'s text, goes as field 20 in whole ms, rounded up, on every form (spec/SURFACE.md 5.13 picks 8 and 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  for (const [given, ms] of [[5, 5], [1.2, 2], [0.001, 1], [2 ** 53 - 1, 2 ** 53 - 1], ['250ms', 250], ['30s', 30_000], ['10m', 600_000],
+    ['2h', 7_200_000], ['7d', 604_800_000], ['1.1s', 1100], ['2.007s', 2007], ['0.27m', 16_200], ['1.5ms', 2], ['0.0001s', 1], ['007s', 7000]] as const) {
+    await f.set([k], { a: 1 }, { ttl: given })
+    const w = lastWrite(s).write
+    assert.deepEqual([w.ttl, w.change.path, w.change.value], [ms, [], { a: 1 }], `the array form, ${String(given)}`)
+  }
+  await data[k].set(2, { ttl: '1s', if: { present: true } })
+  assert.deepEqual([lastWrite(s).write.ttl, lastWrite(s).write.guard], [1000, { kind: 'present' }], 'through the lens, with its guard')
+  // An op on a whole row is a whole-row set: it carries the ttl (pick 6).
+  await data[k].set(op.incr(1), { ttl: 9 })
+  assert.deepEqual([lastWrite(s).write.ttl, lastWrite(s).write.op?.kind], [9, 'add'], 'a whole row\'s op')
+  await f.set([k], 3)
+  assert.equal(lastWrite(s).write.ttl, undefined, 'a set with no ttl carries none')
+})
+
+test('C1: a ttl that is not a Duration of 1 ms to 2^53 - 1, or on a field, an op on a field, a merge or a remove, is refused at issue and nothing is sent (spec/SURFACE.md 5.13 picks 9 and 12; field-records.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const n = s.kind('write').length
+  for (const ttl of [0, -1, '1.5x', '1e3s', 2 ** 53, '9007199254741s', '104249991.4d', '0s', '0.0ms', NaN, Infinity, '', 's', ' 1s', '1 s', '1S', '-1s', '+1s', '.5s', '5.s', null, true, {}, 1n, [5]]) {
+    const e = await fails(f.set([k], 1, { ttl }))
+    assert.equal(e.code, 'bad-arg', String(ttl))
+    assert.match(e.hint, /Give a ttl as milliseconds/)
+    assert.equal((await fails(data[k].set(1, { ttl }))).code, 'bad-arg', `${String(ttl)} through the lens`)
+  }
+  for (const [w, what] of [[f.set([k, 'a'], 1, { ttl: 5 }), 'a field'], [data[k].n.set(op.incr(1), { ttl: 5 }), 'an op on a field'],
+    [data[k].set(op.merge({ a: 1 }), { ttl: 5 }), 'a merge'], [f.set([k, 'a'], 1, { ttl: 0 }), 'a field, before the ttl is read']] as const) {
+    const e = await fails(w)
+    assert.equal(e.code, 'field-ttl', what)
+  }
+  assert.equal((await fails(f.remove([k], { ttl: 5 }))).code, 'bad-arg', 'a remove')
+  assert.equal((await fails(f.set([k], () => 1, { ttl: 5 }))).code, 'bad-arg', 'set(fn)')
+  await settle()
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+})
+
+test('C1: a ttl\'s 11 bytes count in a record\'s bound: a row that fits with no ttl may be too-large with one (write-surface.4; spec/SURFACE.md 5.13 pick 8)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), ROOM_MOST - RECORD_MOST)
+  const e = await fails(f.set([k], 'x'.repeat(row - 10), { ttl: 5 }))
+  assert.equal(e.code, 'too-large')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.set([k], 'x'.repeat(row - 11), { ttl: 5 })
+  assert.equal(lastWrite(s).write.ttl, 5, 'at the bound it goes')
+})
+
+test('C2: touch({ ttl, if }) on a row\'s lens and f.touch([k], opts) send a touch: the whole row, its value undefined, op kind 6 and the ttl (judged-writes.5; spec/SURFACE.md 5.13 picks 7 and 12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  await f.set([k], { a: 1 })
+  const ack = await data[k].touch({ ttl: '30s' })
+  let w = lastWrite(s).write
+  assert.deepEqual([w.change.type, w.change.rows, w.change.path, w.change.at, w.change.value, w.op, w.ttl, w.guard],
+    ['update', [k], [], null, undefined, { kind: 'touch' }, 30_000, { kind: 'none' }])
+  assert.ok(Object.hasOwn(w.change, 'value'), 'its value is undefined, sent')
+  assert.equal(typeof ack.version, 'string', 'answered as a set is')
+  const version = ack.version as string
+  await f.touch([k], { ttl: 5, if: { version } })
+  w = lastWrite(s).write
+  assert.deepEqual([w.op, w.ttl, w.guard], [{ kind: 'touch' }, 5, { kind: 'version', version: readVersionText(version) }], 'the array form, guarded')
+  await f.touch([k], { ttl: 5, if: { expired: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'expired' })
+})
+
+test('C2: touch() with no ttl, with a lease, on a field, at the root, or with an option it does not take is refused at issue and nothing is sent (spec/SURFACE.md 5.13 pick 7; 7.3 item 26)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const n = s.kind('write').length
+  const cases: [PromiseLike<unknown>, string, RegExp][] = [
+    [data[k].touch(), 'bad-arg', /new ttl/],
+    [f.touch([k]), 'bad-arg', /new ttl/],
+    [f.touch([k], {}), 'bad-arg', /new ttl/],
+    [data[k].touch({ ttl: 5, lease: 5 }), 'bad-arg', /lease/],
+    [data[k].touch({ lease: 5 }), 'bad-arg', /lease/],
+    [data[k].n.touch({ ttl: 5 }), 'bad-path', /a field has no touch/],
+    [f.touch([k, 'n'], { ttl: 5 }), 'bad-path', /a field has no touch/],
+    [f.touch([], { ttl: 5 }), 'bad-path', /./],
+    [f.touch(k as Any, { ttl: 5 }), 'bad-path', /array/],
+    [data[k].touch({ ttl: 0 }), 'bad-arg', /Give a ttl/],
+    [data[k].touch({ ttl: 5, once: 'x' }), 'bad-arg', /not built yet/],
+    [data[k].touch({ ttl: 5, from: {} }), 'bad-arg', /mark/],
+    [data[k].touch({ ttl: 5, if: { lock: 'x' } }), 'bad-arg', /if:/],
+    [data[k].touch(5), 'bad-arg', /./],
+  ]
+  for (const [h, code, hint] of cases) {
+    const e = await fails(h)
+    assert.equal(e.code, code)
+    assert.match(e.hint, hint)
+  }
+  // With a method table, a touch is a plain write: methods-only (write-surface.14).
+  s.client.resource(f.name, []).methods = ['add']
+  assert.equal((await fails(data[k].touch({ ttl: 5 }))).code, 'methods-only')
+  await settle()
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+})
+
+test('C3: if: { expired: true } goes out as guard kind 6 on a row\'s lens, a field\'s lens and a remove (judged-writes.1; spec/SURFACE.md 5.13 pick 10)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  await data[k].set({ n: 1 }, { if: { expired: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'expired' }, 'a row\'s lens')
+  await data[k].n.set(2, { if: { expired: true } })
+  assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], { kind: 'expired' }], 'a field\'s lens')
+  await f.remove([k], { if: { expired: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'expired' }], 'a remove')
+  await f.set([k], 1, { if: { expired: true }, ttl: '1h' })
+  assert.deepEqual([lastWrite(s).write.guard, lastWrite(s).write.ttl], [{ kind: 'expired' }, 3_600_000], 'with a ttl')
 })

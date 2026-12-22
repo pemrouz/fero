@@ -1137,3 +1137,32 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
     assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])
   })
 })
+
+test('C5 (spec/SURFACE.md 5.13 pick 12): a handler\'s set and batch item take a ttl and an expired guard, which go down in its hand-in; its touch is bad-arg there (7.2 item 28), and a remove\'s, a merge\'s or a bad ttl is refused', async () => {
+  await withMain(async (line, m) => {
+    const got: string[] = []
+    await open(line, m, {
+      ttl(_v: unknown, ctx: Ctx) {
+        type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, remove(o?: unknown): PromiseLike<Ack>, touch(o?: unknown): PromiseLike<Ack> }
+        const root = ctx.data as Record<string, W & Record<string, W>>
+        const row = root[P0] as W & Record<string, W>
+        void row.set({ a: 1 }, { ttl: '30s' })
+        void row.n!.set(2, { if: { expired: true } })
+        void row.set(3, { ttl: 5, if: { expired: true } })
+        void (ctx.batch as Batch)([{ key: [P0], value: 4, ttl: 9 }, { key: [P0, 'b'], value: 5, if: { expired: true } }])
+        const refusedHere = [row.touch({ ttl: 5 }), row.remove({ ttl: 5 }), row.set(op.merge({ a: 1 }), { ttl: 5 }), row.set(1, { ttl: 0 }), row.n!.set(1, { ttl: 5 })]
+        return Promise.all(refusedHere.map((r) => outcome(r).then((x) => { got.push(x instanceof FeroError ? x.hint : String(x)); return code(x) })))
+      },
+    })
+    await call(line, m, 3, 'ttl', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [
+      ['goes', [[1, [P0], [], { a: 1 }], [2, [P0], ['n'], 2], [3, [P0], [], 3]]],
+      ['goes', [[4, [P0], [], 4], [5, [P0], ['b'], 5]]],
+      [['ended', ['bad-arg refused', 'bad-arg refused', 'field-ttl refused', 'bad-arg refused', 'field-ttl refused']], []],
+    ])
+    assert.deepEqual(hands.flatMap((h) => h.changes.map((c) => [c.write.ttl, c.write.guard.kind])),
+      [[30_000, 'none'], [undefined, 'expired'], [5, 'expired'], [9, 'none'], [undefined, 'expired']])
+    assert.match(got[0] as string, /touch\(\) out of the handler: it is not built there yet/)
+  })
+})
