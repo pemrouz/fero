@@ -67,6 +67,11 @@
 //!   group 0 and sub 5 on group 1 in one frame, group 0's thread held by
 //!   the test's gap: no `END`, and nothing of group 0 for sub 5 once the
 //!   new sub's picture came (the rest of the frame waits for form 9).
+//! - `an_end_then_a_sub_of_its_number_waits_for_the_old_thread` (as built
+//!   at HT5, pick 5): sub 5 on group 0; group 0's thread held by the
+//!   test's gap; `END` of 5 and sub 5 on group 1 in one frame: no picture
+//!   of the new sub while the old thread is held, and nothing of group 0
+//!   for sub 5 once it came.
 //! - `a_late_thread_hears_each_link_down`: three servers link up, then
 //!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
 //!   each link down the front's does, the threads made late too.
@@ -176,6 +181,10 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
     ("call_8_returns_once_every_link_thread_holds_the_table", call_8_returns_once_every_link_thread_holds_the_table),
     ("a_sub_number_used_again_in_one_frame_drops_the_old_sub", a_sub_number_used_again_in_one_frame_drops_the_old_sub),
+    (
+        "an_end_then_a_sub_of_its_number_waits_for_the_old_thread",
+        an_end_then_a_sub_of_its_number_waits_for_the_old_thread,
+    ),
     ("a_late_thread_hears_each_link_down", a_late_thread_hears_each_link_down),
     (
         "a_stop_with_a_client_leaving_ends_every_thread_as_a_stop",
@@ -1092,6 +1101,60 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     // before the rest of the frame went on (pick 9).
     let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
     check!(!f.iter().any(|x| x.verb == frame::END), "an END for the dropped sub: {f:?}");
+    let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
+    check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
+    check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+/// Sub 5 on group 0, its picture come; then, group 0's thread held by the
+/// test's gap, `END` of 5 and sub 5 on group 1 in one frame: the new sub
+/// waits for the old thread's form 9, so no picture of it comes while that
+/// thread is held, and nothing of group 0 comes for sub 5 once it has
+/// (spec/SHELL.md 2.15, as built at HT5, pick 5). Red on HT4's router,
+/// which forgot the sub at its `END`: the new picture came at once.
+fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let id = resource_id("shop", "orders");
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() == 2), "the rows are written");
+    let mut m = Vec::new();
+    wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None).unwrap();
+    c.send(&sealed(&m));
+    let pictured =
+        |c: &Client, g: u16| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5 && f.group == Some(g));
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 0)), "the old sub's picture");
+    let views = s.views();
+    let gap = &views[1].stats.gap;
+    gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
+    let mut m = Vec::new();
+    wire::flow::put_end(&mut m, 5, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 1, &[], None).unwrap();
+    c.send(&sealed(&m));
+    let early = turn_all(&[&s], &mut room, 300, || pictured(&c, 1));
+    gap.store(0, Ordering::Release);
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 1)), "the new sub's picture");
+    let mut m = Vec::new();
+    write(&mut m, 3, 2, 0);
+    write(&mut m, 4, 2, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(3).len() + c.codes(4).len() == 2), "both writes answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    check!(!early, "the new sub's picture came while the old thread was held");
+    let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
     let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
     check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
     check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");
