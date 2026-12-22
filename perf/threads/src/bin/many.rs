@@ -9,9 +9,6 @@
 //!   calls took;
 //! - `close <name>` and `reopen <name>`: prints `closed <name>`, or
 //!   `reopened <name> <ns>`;
-//! - `health`: prints `health groups <n> leads <n> known <n> applied <sum>
-//!   commit <sum>`, over the copies this server holds: how many lead, how many
-//!   know their leader, and their applied and commit indexes summed;
 //! - the end of the input: a clean stop, then `stopped <released> blocks <n>
 //!   pauses <a>/<b>/<c>/<d> tape-lost <bytes> turns <n> turn-max <ns>`, the
 //!   last two the main thread's turns and its longest one.
@@ -49,42 +46,6 @@ fn setting() {
         eprintln!("many: this build runs one kernel thread, not `{asked}`");
         std::process::exit(2);
     }
-}
-
-/// Reads a varint at `at`, moving it on.
-fn varint(b: &[u8], at: &mut usize) -> u64 {
-    let (mut v, mut shift) = (0u64, 0);
-    loop {
-        let x = b[*at];
-        *at += 1;
-        v |= u64::from(x & 127) << shift;
-        shift += 7;
-        if x < 128 {
-            return v;
-        }
-    }
-}
-
-/// Health's group rows (SHAPES 10.5) as one line.
-fn health(b: &[u8]) -> String {
-    let (mut at, mut groups, mut leads, mut known, mut applied, mut commit) = (0, 0u64, 0u64, 0u64, 0u64, 0u64);
-    while at < b.len() {
-        let kind = b[at];
-        at += 1;
-        let len = usize::try_from(varint(b, &mut at)).expect("many: a row's length");
-        if kind == 1 {
-            let mut x = at + 18;
-            groups += 1;
-            leads += u64::from(b[x] == 1);
-            x += 1;
-            let _term = varint(b, &mut x);
-            known += u64::from(varint(b, &mut x) != 0);
-            commit += varint(b, &mut x);
-            applied += varint(b, &mut x);
-        }
-        at += len;
-    }
-    format!("health groups {groups} leads {leads} known {known} applied {applied} commit {commit}")
 }
 
 fn main() {
@@ -179,11 +140,6 @@ fn main() {
                 let number = one(&s, name);
                 open.insert((*name).into(), number);
                 say(&format!("reopened {name} {}", clock::steady_ns() - from));
-            }
-            ["health"] => {
-                let a = s.call(Call::Health(std::mem::take(&mut room)));
-                room = a.room.expect("many: a read of health gives its room back");
-                say(&health(room.filled(a.line)));
             }
             _ => say(&format!("not known: {line}")),
         }

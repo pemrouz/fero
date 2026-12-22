@@ -58,6 +58,7 @@ class Server:
         env.pop("MANY_LEAD", None)
         if lead:
             env["MANY_LEAD"] = "1"
+        self.hosts = hosts
         self.k, self.form, self.dir = k, form, os.path.join(folder, f"s{k}")
         os.makedirs(self.dir, exist_ok=True)
         self.err = open(os.path.join(folder, f"err{k}"), "a")
@@ -115,10 +116,6 @@ class Server:
             except FileNotFoundError:
                 pass
         return {"at": time.monotonic_ns(), "cpu": cpu, "rss": rss, "threads": len(tasks), "tasks": tasks}
-
-    def health(self):
-        w = self.tell("health", "health ").split()[1:]
-        return {k: int(v) for k, v in zip(w[::2], w[1::2])}
 
     def kernel_threads(self):
         return {t: v for t, v in self.snap()["tasks"].items() if v[0].startswith("fero-kernel")}
@@ -335,6 +332,8 @@ def quiet2000(a, form):
     """Rows 4, 5 and 6: 8 groups, then 100 and 500, then 2,000."""
     r = {}
     light = "name=r,n=1,rate=1000,rows=1000"
+    # A run that ends at 2,000 still says what it read before.
+    a.part = r
     for n in (4, 50, 250, 1000):
         w = World(a, form, 1)
         at = time.monotonic()
@@ -495,7 +494,6 @@ def stuck(a, form):
         s0 = w.lead.kernel_threads()
         time.sleep(1)
         s1 = w.lead.kernel_threads()
-        leads = w.lead.health()["leads"]
         busiest = max(s1, key=lambda t: s1[t][1] - s0.get(t, (0, 0))[1])
         try:
             still = hold.hold(busiest, ms)
@@ -503,9 +501,9 @@ def stuck(a, form):
             raise Void(f"the thread was not held: {e}")
         x = d.done()
         gaps = sorted((f["gap"] / 1e6 for f in x["flows"].values()), reverse=True)
-        hit = [g for g in gaps if g > 40 + ms / 5 or g > 200]
+        hit = [g for g in gaps if g > 200]
         said = w.end()
-        r[str(ms)] = {"held_ms": still, "thread": s1[busiest][0], "leads": leads, "hit": len(hit), "of": n,
+        r[str(ms)] = {"held_ms": still, "thread": s1[busiest][0], "hit": len(hit), "of": n,
                       "gap_ms": {"worst": gaps[0], "middle": gaps[len(gaps) // 2], "best": gaps[-1]},
                       "all": x["all"], "turn_max_ms": said[w.first]["turn_max"] / 1e6}
     return None, r
@@ -514,12 +512,13 @@ def stuck(a, form):
 def restart(a, form):
     """Row 13: server 1 killed with 250 resources, started again. The time
     it is back counts from its start's own end (`up`), since a start after a
-    kill first waits out the dead one's lock, the same for every form."""
+    kill first waits out the dead one's lock, the same for every form. It is
+    back once it has answered a write to both groups of every resource, sent
+    to it alone: the line's health does not reach every kernel thread yet."""
     n = 50 if a.short else 250
     w = World(a, form, 3, lead=False)
     w.open("r", n)
     w.written("r", n)
-    leads = w.lead.health()["leads"]
     d = w.drive([f"name=r,n={n},rate=4,rows=8,window=64,link=shared"], "--fill", "--warm", 1, "--secs",
                 15 if a.short else 25, "--patience", 1000, wait=False)
     d.until("window start")
@@ -530,19 +529,15 @@ def restart(a, form):
     s = w.start(w.first)
     up = time.monotonic()
     s.tell(f"open r 0 {n}", "opened r 0 ")
-    # Back once it knows each group's leader and has applied all that the
-    # server beside it had when this one was up.
-    want = w.s[0].health()["applied"]
-    back = None
-    while time.monotonic() - up < 60:
-        h = s.health()
-        if h["known"] == h["groups"] == 2 * n and h["applied"] >= want:
-            back = time.monotonic() - up
-            break
-        time.sleep(0.02)
+    probe = subprocess.run(taskset(w.client) + [os.path.join(BIN, "drive"), "--hosts", s.hosts[s.k], "--flow",
+                           f"name=r,n={n},rate=1,rows=2,link=shared", "--fill", "--warm", "0", "--secs", "0", "--drain", "0"],
+                           capture_output=True, text=True, timeout=120)
+    if probe.returncode != 0:
+        raise Void(f"the restarted server's own client ended: {probe.stderr[-200:]}")
+    back = time.monotonic() - up
     x = d.done()
     gaps = sorted(f["gap"] / 1e6 for f in x["flows"].values())
-    return w, {"leads": leads, "gap_ms": {"worst": gaps[-1], "middle": gaps[len(gaps) // 2]}, "up_s": up - at,
+    return w, {"gap_ms": {"worst": gaps[-1], "middle": gaps[len(gaps) // 2]}, "up_s": up - at,
                "back_s": back, "all": x["all"]}
 
 
@@ -565,12 +560,8 @@ def kept(a, form):
         time.sleep(0.5)
         w.start(k).tell(f"open r 0 {n}", "opened r 0 ")
     x = d.done()["all"]
-    end = time.monotonic() + 30
-    while time.monotonic() < end:
-        h = [s.health() for s in w.s]
-        if all(v["applied"] == v["commit"] == h[0]["commit"] for v in h):
-            break
-        time.sleep(0.05)
+    # The followers take the last commits.
+    time.sleep(2)
     blocks = [s.stop()["blocks"] for s in w.s]
     for s in w.s:
         if s.ran()[0] - {"unnamed"} != {form}:
@@ -602,6 +593,7 @@ def once(a, name, form, rnd):
     at = time.monotonic()
     w = None
     rec = {"row": name, "form": form, "round": rnd, "short": a.short}
+    a.part = None
     try:
         w, got = ROWS[name](a, form)
         rec["read"] = got
@@ -609,6 +601,7 @@ def once(a, name, form, rnd):
             rec["said"] = w.end()
     except (Void, subprocess.TimeoutExpired) as e:
         rec["void"] = str(e)
+        rec["part"] = a.part
     finally:
         subprocess.run(["pkill", "-KILL", "-P", str(os.getpid())], check=False)
         for f in os.listdir(a.dir):

@@ -69,10 +69,10 @@ Rows 5 and 6 are read on servers whose quiet groups still tick, since the healin
 Written the same day, before either version had run. Only the control (today's one thread) had been read, in short tries of the tools. No row, threshold or rule above moves.
 
 - *Paced writes past 1,000 a second leave on 1 ms marks*, the writes due in that millisecond together. One by one, each write is a frame and a step of its own, and "half" of the control's flat out rate then filled its thread.
-- *Rows 12 and 13 leave the leads where the elections put them.* The test dial that hands every lead to server 1 stopped writes for 5 s after server 1 was killed, on the control; without it the longest wait was 1.0 s. How many groups server 1 leads is written beside each reading.
+- *Rows 12 and 13 leave the leads where the elections put them.* The test dial that hands every lead to server 1 stopped writes for 5 s after server 1 was killed, on the control; without it the longest wait was 1.0 s. 
 - *Row 11's (c) and (d) run on a server of their own*, so the journal a restore reads holds the same writes under every version.
-- *Row 12's clients* try the next server once their oldest write has waited 1 s. A resource counts as stopped when its longest stretch with no answer is over 200 ms and over 40 ms plus a fifth of the hold.
-- *Row 13's "back"* counts from the end of the server's start, since a start after a kill first waits out the dead one's lock, up to 10 s and the same for every version. It ends when the server knows every group's leader and has applied what the server beside it had.
+- *Row 12's clients* try the next server once their oldest write has waited 1 s. A resource counts as stopped when one of its two groups has a stretch of over 200 ms with no answer (see 2026-12-22 below).
+- *Row 13's "back"* counts from the end of the server's start, since a start after a kill first waits out the dead one's lock, up to 10 s and the same for every version. It ends when the server has answered a write to both groups of every resource, sent to it alone (see 2026-12-22 below).
 - *Busy resources keep 16,384 writes in flight between them*, as PERF-09 does.
 - *Row 5's floor* wakes each parked thread for each ping of two other members at the kernel's own spacing for a quiet link (`ping_ms`, 100 ms), since HEAL 2.9 has a ping wake a quiet group's thread.
 - *Lost wakes (`blocks`) are a reading in rows 3 to 13*, written beside each run, and void a run only in rows 1 and 2, as `perf/pins` has it. The counter counts a wake that comes over 10 ms late, and with more busy threads than processors a sender can lose its processor between its send and its wake. Voiding those runs would hide the very cost those rows look for. Check 3 still wants 0 with one busy resource on a server alone. Found on a short try of `group` at a commit before its review fixes, not a timed run.
@@ -83,6 +83,15 @@ Heard or seen of the versions by then, none of it a timed run of this comparison
 Later the same night, still before any timed run, the tools were fitted to the build that runs all three settings, at its commit 31c650cc, which was named for that and not for timing. Two things from it. On three threads no two resources share none, so row 10's second pair, recorded and never counted, is one that shares a single thread. And short checks of the runner (a tenth of a pin, a run each, on a box not quiet) were seen for rows 1 to 13; both versions' delays in row 2 read worse than the control's there, and close to each other.
 
 On 2026-12-22, before any timed run: check 3's own run is written (`run.py --kept` and `kept/`). Three servers, 16 resources written 100 times a second each, each server killed and started again in turn; then the three dirs are read: every answered write there once and in its own group, every copy the same, every thread's tape replayed. It was seen red on a write no log holds, on a write under another resource's name and on a tape with one bit turned. Its servers may count `blocks`, as in rows 3 to 13. By then `group`'s builder had also said, of the fixed commit it named, that 1,000 opens took 100 to 120 s there, that an idle thread's tick costs about 0.33 % of a processor, and that its delay with one write in flight still reads worse than the base's; and `shared`'s page gives readings of its own. None of them is taken here.
+
+The same day, still before any timed run, short checks on `group`'s fixed commit (2eaba9ed) showed four faults of our own tools. They are mended here, for every version alike:
+
+- *A resource half stopped was not seen.* A held thread stops one of a resource's two groups, and the other went on answering, so the resource's own gap stayed short. Rows 12 and 13 now read the longest stretch for each group, and the worse one counts. This can only show more stops than before, and it bears on `shared` more, whose thread holds several groups.
+- *The rule for "stopped"* was written one way here and another way in the runner, and as written it could see nothing at a hold of 30 s, since the clients move on after 1 s. It is 200 ms at every hold.
+- *Writes went to the two groups unevenly*, and those meant to reach both groups of a resource (two rows each) all fell in one. Each flow's writes now go to its two groups in turn.
+- *Row 13 asked the server's health*, which neither version hands to every kernel thread yet (HT5). "Back" is now read from outside, and how many groups server 1 leads is not written.
+
+A run of row 4 that cannot open its 1,000 resources keeps what it read at 100 and 500 groups. Seen in those checks: `group` could not open them in 120 s, twice; and a thread held still stopped one resource of 16 at 2 s, and all 16 for a second at 4 s, one run each on the mended tools.
 
 ## How to run it
 

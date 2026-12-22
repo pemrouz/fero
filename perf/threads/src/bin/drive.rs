@@ -8,7 +8,7 @@
 //! `name=<prefix>,from=<k>,n=<count>,rate=<a second each, 0 for flat out>,
 //! window=<in flight at most>,rows=<n>,bytes=<n>,link=<own|shared>`: `n`
 //! resources `<prefix><from>` and up, each written over `rows` partitions,
-//! so in both its groups. A paced write's delay runs from its due moment, a
+//! its two groups in turn. A paced write's delay runs from its due moment, a
 //! flat out one's from its send, to its answer. `--fill` writes each row
 //! once first, flat out. `--patience` moves a resource to the next server
 //! when its oldest write has waited that long. `--answered <file>` gives each
@@ -19,7 +19,8 @@
 //! resource, `flow <name> answered <n> p50 <ns> p90 <ns> p99 <ns> p999 <ns>
 //! max <ns> gap <ns> left <n> again <n> moved <n> relinks <n> codes
 //! <code>:<n>,...`: the writes due in the window (flat out: answered in it),
-//! their delays, the longest stretch of the window with no answer, the
+//! their delays, the longest stretch of the window in which one of the
+//! resource's two groups gave no answer, the
 //! writes still not answered at the drain's end (each counted at its wait so
 //! far), and what went again. Then `all` in the same form over every
 //! resource, `late <p99 ns> <max ns>`, how long after its due moment a write
@@ -138,6 +139,8 @@ struct Flow {
     phase: u64,
     window: usize,
     rows: u64,
+    /// Each row's partition and its slot, the two groups' in turn.
+    parts: Vec<(Box<str>, u16)>,
     value: Vec<u8>,
     /// With `--answered`: every answered write's number, each written with a
     /// value of its own.
@@ -159,7 +162,10 @@ struct Flow {
     t0: u64,
     hist: Hist,
     answered: u64,
-    last_answer: u64,
+    /// Each half's last answer (a resource's two groups hold half its slots
+    /// each), and the longest stretch in which a half had none.
+    last_answer: [u64; 2],
+    halves: [bool; 2],
     gap: u64,
     resent: u64,
     moved: u64,
@@ -305,7 +311,7 @@ impl Drive {
         k.ask += 1;
         k.asks.push_back((i as u32, n));
         let f = &mut self.flows[i];
-        let part = format!("p{}", n % f.rows);
+        let part = &f.parts[(n % f.rows) as usize].0;
         let p = &mut f.pend[(n - f.base) as usize];
         if p.went {
             p.copy += 1;
@@ -331,7 +337,7 @@ impl Drive {
             count: 1,
         };
         let at = begin_ask(&mut k.frame, &head);
-        let rows = [Step::Text(&part), Step::Text("r")];
+        let rows = [Step::Text(part), Step::Text("r")];
         if f.kept.is_some() {
             f.value.clear();
             put_value(&mut f.value, &Value::Text(token(f.stream, n)));
@@ -397,7 +403,7 @@ impl Drive {
             }
             let n = f.next;
             f.next += 1;
-            let slot = wire::slot::slot_of(format!("p{}", n % f.rows).as_bytes(), 4095);
+            let slot = f.parts[(n % f.rows) as usize].1;
             let place = &mut f.ix[usize::from(slot)];
             if *place == 0 {
                 f.slots.push(Slot::default());
@@ -536,9 +542,11 @@ impl Drive {
                     f.answered += u64::from(now < self.timed_to);
                     // An answer past the window's end closes a stretch that
                     // began in it.
-                    f.gap = f.gap.max(now.min(self.timed_to).saturating_sub(f.last_answer.max(self.timed_from)));
+                    let last = f.last_answer[half(slot)];
+                    f.gap = f.gap.max(now.min(self.timed_to).saturating_sub(last.max(self.timed_from)));
                 }
-                f.last_answer = now;
+                f.last_answer[half(slot)] = now;
+                f.halves[half(slot)] = true;
                 continue;
             }
             let later = matches!(a.code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&a.code);
@@ -603,6 +611,25 @@ fn token(stream: u64, n: u64) -> String {
     format!("drive-{stream:016x}-{n:010}")
 }
 
+/// The half of a resource slot `slot` is in: its group.
+fn half(slot: u16) -> usize {
+    usize::from(slot / 2048)
+}
+
+/// Row `k`'s partition, `p<k>` with as many `x` behind it as put it in group
+/// `k % 2`'s half, and its slot: writes in number order go to a resource's
+/// two groups in turn.
+fn part(k: u64) -> (Box<str>, u16) {
+    let mut name = format!("p{k}");
+    loop {
+        let slot = wire::slot::slot_of(name.as_bytes(), wire::slot::SLOT_MASK);
+        if half(slot) as u64 == k % 2 {
+            return (name.into(), slot);
+        }
+        name.push('x');
+    }
+}
+
 fn cpu_ns() -> u64 {
     // The process's own processor time: the scheduler's count of its one
     // thread, in nanoseconds.
@@ -646,6 +673,7 @@ fn flows(spec: &str, at: &mut usize) -> Vec<Flow> {
                 phase: (*at as u64 * 7919 % 1000) * period / 1000,
                 window: num("window", 256) as usize,
                 rows: num("rows", 1000).max(1),
+                parts: (0..num("rows", 1000).max(1)).map(part).collect(),
                 value,
                 kept: None,
                 host: 0,
@@ -662,7 +690,8 @@ fn flows(spec: &str, at: &mut usize) -> Vec<Flow> {
                 t0: 0,
                 hist: Hist::new(),
                 answered: 0,
-                last_answer: 0,
+                last_answer: [0; 2],
+                halves: [false; 2],
                 gap: 0,
                 resent: 0,
                 moved: 0,
@@ -769,7 +798,7 @@ fn main() {
     for f in &mut d.flows {
         f.first = f.next;
         f.t0 = t0;
-        f.last_answer = t0;
+        f.last_answer = [t0; 2];
         f.gap = 0;
         (f.resent, f.moved, f.relinks) = (0, 0, 0);
         f.codes.clear();
@@ -792,7 +821,7 @@ fn main() {
         let mut out = String::new();
         for f in &d.flows {
             for n in f.kept.iter().flatten() {
-                out += &format!("{} p{} {}\n", f.name, n % f.rows, token(f.stream, *n));
+                out += &format!("{} {} {}\n", f.name, f.parts[(n % f.rows) as usize].0, token(f.stream, *n));
             }
         }
         std::fs::write(path, out).expect("drive: the answered file");
@@ -808,7 +837,10 @@ fn main() {
             left += 1;
         }
         // A stretch still open at the window's end counts too.
-        f.gap = f.gap.max(d.timed_to.saturating_sub(f.last_answer.max(d.timed_from)));
+        // A half none of the flow's partitions is in has no stretch.
+        for h in (0..2).filter(|&h| f.halves[h]) {
+            f.gap = f.gap.max(d.timed_to.saturating_sub(f.last_answer[h].max(d.timed_from)));
+        }
         line(&format!("flow {}", f.name), &f.hist, f.answered, f.gap, left, (f.resent, f.moved, f.relinks), &f.codes);
         all.pool(&f.hist);
         answered += f.answered;
