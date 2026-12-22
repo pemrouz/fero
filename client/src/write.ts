@@ -270,16 +270,33 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   }
 }
 
-/** The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). */
-export const optsOf = (resource: string, opts: unknown): { cond: unknown, from: unknown } | FeroError => {
+/**
+ * The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). On a
+ * field write (`field`), a `ttl` or a `while` is `field-ttl` before it is looked at as not built
+ * (`field-records.2`, its issuing half; spec/SURFACE.md 5.8 pick 10).
+ */
+export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown } | FeroError => {
   if (opts === undefined) return { cond: undefined, from: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
-    if (k !== 'if' && k !== 'from') return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
+    if (k === 'if' || k === 'from') continue
+    const tie = fieldTie(resource, field, k)
+    if (tie !== null) return tie
+    return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
   const o = opts as { if?: unknown, from?: unknown }
   return { cond: o.if, from: o.from }
 }
+
+/**
+ * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,
+ * its issuing half): a lifetime is a row's (API 3.4). Null when `k` is neither, or not on a field.
+ */
+const fieldTie = (resource: string, field: boolean, k: string, key?: readonly string[]): FeroError | null =>
+  // Off, it is looked at as any option not built yet: bad-arg.
+  field && (k === 'ttl' || k === 'while') && rule('field-records.2', () => true, false)
+    ? refused('field-ttl', resource, { ...(key === undefined ? {} : { key }), detail: `${k} on a field write`, hint: `A ${k} is a row's: a field takes none.` })
+    : null
 
 /** Counts of the client's work, for the counted pins (CL1, CL2). */
 export interface Tally { encodes: number, frames: number }
