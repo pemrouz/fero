@@ -516,16 +516,10 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
                 _ => {}
             }
         }
-        between.sort_unstable();
-        let (n, sum): (usize, u64) = (between.len(), between.iter().sum());
+        let (n, sum): (usize, usize) = (between.len(), between.iter().sum());
         assert!(n > 500, "thread {}: {n} pieces, under half of 1,000", l.thread);
         assert!(sum > 0, "thread {}: no ask was stepped between {n} pieces", l.thread);
-        assert!(
-            between[n / 2] < 64,
-            "thread {}: {} asks between two pieces in the middle, {sum} in all",
-            l.thread,
-            between[n / 2]
-        );
+        assert!(sum < 64 * n, "thread {}: {sum} asks between {n} pieces", l.thread);
     }
 }
 
