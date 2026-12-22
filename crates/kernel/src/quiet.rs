@@ -183,17 +183,20 @@ impl Quiet {
     }
 
     /// The other voters, by peer id, in the config's order: the order of
-    /// each input's ping times and [`Facts::matches`]. Called while the
-    /// copy is awake, at each config change, which wakes it first, being a
-    /// write (`quiet-groups.5`).
-    ///
-    /// # Panics
-    /// If the copy is quiet.
+    /// each input's ping times and [`Facts::matches`]. Called at each
+    /// config change the copy applies. A leader's change is a write, so
+    /// its group is awake when it is proposed (`quiet-groups.5`); but a
+    /// follower may apply it while quiet, since its apply can lag the
+    /// commit its leader's last heartbeat carried. A quiet copy stays
+    /// quiet: its majority is worked out again for the new voters, none of
+    /// them heard yet, and it needs a look at once, which hears them.
     pub fn voters(&mut self, others: &[u64]) {
-        assert!(self.ticks(), "the voters of a quiet copy changed: a config change wakes it first");
         self.voters.clear();
         self.voters.extend(others.iter().map(|&peer| Voter { peer, heard: false }));
         self.need = len32(others).map_or(u32::MAX, |n| n.div_ceil(2));
+        if !self.ticks() {
+            self.due = 0;
+        }
     }
 
     /// Whether Node ticks the copy's Raft: false while it is quiet.

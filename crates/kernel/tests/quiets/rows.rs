@@ -56,6 +56,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_leader_told_its_own_log_end_stays_quiet", a_leader_told_its_own_log_end_stays_quiet),
     ("a_follower_told_a_log_end_does_nothing", a_follower_told_a_log_end_does_nothing),
     ("a_frame_from_the_leader_wakes_a_quiet_follower", a_frame_from_the_leader_wakes_a_quiet_follower),
+    ("a_quiet_follower_takes_a_config_change", a_quiet_follower_takes_a_config_change),
+    ("a_quiet_leader_whose_voters_change_counts_again", a_quiet_leader_whose_voters_change_counts_again),
     ("the_state_says_since_when", the_state_says_since_when),
     ("three_voters_go_quiet_and_send_nothing", three_voters_go_quiet_and_send_nothing),
     ("a_write_to_a_quiet_group_commits_and_it_goes_quiet", a_write_to_a_quiet_group_commits_and_it_goes_quiet),
@@ -479,6 +481,39 @@ fn a_frame_from_the_leader_wakes_a_quiet_follower() -> Result<(), String> {
     awake(&q, "a quiet follower sent an append")?;
     hold(fx.woke, "the frame did not say woke")?;
     same("a follower's made-up answers", fx.answers, vec![])
+}
+
+// A config change applied while quiet.
+
+/// A follower may apply a config change while quiet, since its apply can
+/// lag the commit its leader's last heartbeat carried: it stays quiet, and
+/// looks at once.
+fn a_quiet_follower_takes_a_config_change() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_follower()?;
+    q.voters(&[B, C, D]);
+    asleep(&q, "a quiet follower that applied a config change")?;
+    hold(q.due() <= T0 + 10, &format!("its next look is not at once: {}", q.due()))?;
+    q.look(T0 + 10, &[Some(T0), Some(T0), None], &mut fx);
+    asleep(&q, "its look, its leader heard")?;
+    same("its next look then", q.due(), T0 + E)?;
+    same("what the look gave", &fx, &Fx::new())
+}
+
+/// A quiet leader whose voters change works out its majority again: two of
+/// four others now, where one of two was enough.
+fn a_quiet_leader_whose_voters_change_counts_again() -> Result<(), String> {
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.voters(&[B, C, D, F]);
+    asleep(&q, "a quiet leader whose voters changed")?;
+    hold(q.due() <= T0 + 10, &format!("its next look is not at once: {}", q.due()))?;
+    q.look(T0 + 10, &[Some(T0), None, Some(T0), None], &mut fx);
+    asleep(&q, "two of four others heard")?;
+    same("its made-up answers: the voters heard, none heard before", &fx.answers, &vec![B, D])?;
+    fx.clear();
+    let (mut q, mut fx) = quiet_leader(&pinged(T0))?;
+    q.voters(&[B, C, D, F]);
+    q.look(T0 + 10, &[Some(T0), None, None, None], &mut fx);
+    awake(&q, "one of four others heard")
 }
 
 // Health.

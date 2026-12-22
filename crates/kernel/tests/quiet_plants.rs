@@ -32,7 +32,8 @@ use std::panic::catch_unwind;
 /// silent leader and a vote asked (fix 1), so a crashed quiet leader is
 /// never replaced; `.7`, no log end sent or one left unread; and
 /// `raft-prevote-checkquorum.7`'s plant, every voter heard, live or dead
-/// (HEAL 7.1 item 3), so a cut-off quiet leader leads on (`NoDeafLeader`).
+/// (HEAL 7.1 item 3), so a cut-off quiet leader leads on (`NoDeafLeader`),
+/// and a leader whose voters grew stays quiet on too few.
 const PLANTS: &[(&str, &str)] = &[
     ("quiet-groups.1", "a_leader_goes_quiet_after_two_idle_ticks"),
     ("quiet-groups.1", "something_in_flight_keeps_the_leader_awake"),
@@ -62,6 +63,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("raft-prevote-checkquorum.7", "a_woken_leader_answers_for_each_voter_heard_alone"),
     ("raft-prevote-checkquorum.7", "a_quiet_leader_that_hears_no_majority_wakes"),
     ("raft-prevote-checkquorum.7", "a_quiet_leader_cut_off_steps_down_in_time"),
+    ("raft-prevote-checkquorum.7", "a_quiet_leader_whose_voters_change_counts_again"),
     ("raft-prevote-checkquorum.7", "no_drawn_seed_leaves_a_leader_deaf"),
 ];
 
