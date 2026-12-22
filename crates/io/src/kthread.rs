@@ -35,8 +35,11 @@
 //! parks the loop sees whether every item sent to it was taken, and does
 //! not park if one was not; a park that runs to its timeout while an item
 //! came during it, whose sender's unpark has still not come 10 ms later,
-//! is a lost wake, counted, and the pin wants 0 (a sender counts and then
-//! unparks, so an unpark may land just after the timeout).
+//! is a block, counted, and the pin wants 0 (a sender counts and then
+//! unparks, so an unpark may land just after the timeout). Every count in
+//! `io` is followed by its wake on the same thread, so a block is a wake
+//! 10 ms late, not a lost one (spec/SHELL.md 2.15, "HT4's second fix
+//! round: the picks", item 4).
 
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
@@ -96,8 +99,9 @@ impl Loop {
     };
 }
 
-/// How long a wake may come after its item's count before it is a lost
-/// wake: 10 ms, a few of the scheduler's slices on a busy box.
+/// How long a wake may come after its item's count before it is counted a
+/// block, a late wake: 10 ms, a few of the scheduler's slices on a busy
+/// box.
 const LATE_NS: u64 = 10_000_000;
 
 /// A line call, owned, as the main thread hands it over (SHELL 2.2, "As
@@ -341,7 +345,8 @@ pub struct Stats {
     pub paused: AtomicBool,
     /// Parks begun.
     pub parks: AtomicU64,
-    /// Lost wakes: parks that ran out while an item came (the pin: 0).
+    /// Blocks: parks that ran out while an item came whose wake was still
+    /// not there 10 ms later, a late wake (the pin: 0).
     pub blocks: AtomicU64,
     /// Pauses of the ask inbox, by cause: the journal's outbox, a link
     /// thread's, the reader's, the tape writer's.
@@ -542,8 +547,8 @@ struct Run {
     /// The last chain number planted durable (`early`).
     planted: u64,
     /// A park that ran out while items came whose wakes had not come: the
-    /// sends counted by then, and when it ran out. Judged a lost wake
-    /// `LATE_NS` later, never waited for.
+    /// sends counted by then, and when it ran out. Judged a block, a late
+    /// wake, `LATE_NS` later, never waited for.
     late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
@@ -1372,7 +1377,7 @@ impl Run {
     /// tick says nothing of work to come (spec/SHELL.md 2.15, "HT4's
     /// second fix round: the picks", item 3).
     fn idle(&mut self, seen: u64) {
-        self.lost_wakes();
+        self.late_wakes();
         let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
         let until = if self.worked {
@@ -1408,7 +1413,7 @@ impl Run {
         // have its wake, given or about to be (a sender counts and then
         // unparks, a link thread wakes at the end of its pass, and this
         // thread may run late after its timeout). The items are taken at
-        // once; one whose wake has not come `LATE_NS` later was lost: a
+        // once; one whose wake has not come `LATE_NS` later is late: a
         // block, judged at a later idle.
         let came = self.k.bell.sent();
         if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
@@ -1446,7 +1451,7 @@ impl Run {
 
     /// Judges a park that ran out while items came: a block once its wakes
     /// are `LATE_NS` late, nothing once they came.
-    fn lost_wakes(&mut self) {
+    fn late_wakes(&mut self) {
         if let Some((came, at)) = self.late {
             if self.k.bell.woken() >= came {
                 self.late = None;
