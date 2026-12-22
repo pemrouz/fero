@@ -581,6 +581,37 @@ fn b6_two_partitions_are_refused_and_a_short_count_or_a_mark_left_out() {
     assert_eq!(j.open().0, 0);
 }
 
+/// The review of A2's batches: the lists of client batches' answers wait
+/// in one buffer until each answer goes. With the commit one batch behind
+/// the judging, as in a pipeline, a list always waits, and the buffer must
+/// still keep only what waits: the tail's room is the same round after
+/// round. Before the fix it was emptied only when no list waited, so it
+/// grew with every batch (about 16 bytes an item kept for ever).
+#[cfg(feature = "tally")]
+#[test]
+fn the_waiting_lists_keep_their_room_while_the_commit_lags_the_judging() {
+    let mut j = J::new();
+    // Batch r (from 1) logs sequences 2r - 1 and 2r, its add making r.
+    let round = |j: &mut J, index: u64| {
+        let n = j.batch(&[add("a", &[], 1), set("b", &[], Value::Int(2))]);
+        j.seal(index);
+        if index > 1 {
+            let r = index - 1;
+            let want = list(&[(2 * r - 1, Some(num(r as f64))), (2 * r, None)]);
+            assert_eq!(j.commit(r), [listed(n - 1, 2 * r, want)], "the batch before is answered, its list whole");
+            j.apply(r);
+        }
+    };
+    for index in 1..=64 {
+        round(&mut j, index);
+    }
+    let room = j.g.room().tail;
+    for index in 65..=2_064 {
+        round(&mut j, index);
+    }
+    assert_eq!(j.g.room().tail, room, "the tail's room after 2,000 batches more");
+}
+
 /// B8 (gate 10): in a copy of this binary with `id` off, each test of
 /// `tests` goes red.
 #[cfg(feature = "switch")]

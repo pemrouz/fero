@@ -826,9 +826,8 @@ fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>, lists: 
         Some(m) => match m.list_key() {
             // A client batch's list goes with its answer, and leaves the
             // tail (spec/SURFACE.md 5.8 pick 2).
-            Some(key) => match lists.at.iter().position(|l| l.0 == key) {
-                Some(i) => {
-                    let (_, start, len) = lists.at.swap_remove(i);
+            Some(key) => match lists.take(key) {
+                Some((start, len)) => {
                     fx.give_made(answer, hand, &lists.bytes[ix(start)..ix(start + len)]);
                     lists.emptied();
                 }
@@ -844,40 +843,77 @@ fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>, lists: 
 /// go.
 fn forget(lists: &mut Lists, m: Made) {
     if let Some(key) = m.list_key() {
-        lists.at.retain(|l| l.0 != key);
-        lists.emptied();
+        if lists.take(key).is_some() {
+            lists.emptied();
+        }
     }
 }
 
 /// The lists of client batches' answers that wait (spec/SURFACE.md 5.8
-/// pick 2), in one buffer, each by its key, its start and its length. The
-/// buffer is emptied, its room kept, once no list waits.
+/// pick 2), in one buffer, each by its key, its start and its length, in
+/// the order put, so by key and by start. The buffer keeps its room and
+/// holds at most twice the bytes of the lists that wait: emptied once no
+/// list waits, and packed to the front once the bytes let go pass those
+/// still held. So it stays bounded while the commit lags the judging and a
+/// list always waits, as in a pipeline (fixed at the batches' review: it
+/// was emptied only when no list waited, so it grew with every batch).
 #[derive(Debug, Default)]
 struct Lists {
     bytes: Vec<u8>,
-    at: Vec<(u64, u32, u32)>,
+    at: VecDeque<(u64, u32, u32)>,
+    /// The bytes of the lists that wait.
+    live: u32,
 }
 
 impl Lists {
-    /// Keeps `list` under `key`.
+    /// Keeps `list` under `key`, a key above every key put before.
     fn put(&mut self, key: u64, list: &[u8]) {
         let start = u32::try_from(self.bytes.len()).expect("kernel: the batches' lists that wait are below 4 GiB");
         let len = u32::try_from(list.len()).expect("kernel: a batch's list is below 4 GiB");
         self.bytes.extend_from_slice(list);
-        self.at.push((key, start, len));
+        self.at.push_back((key, start, len));
+        self.live += len;
     }
 
-    /// Empties the buffer once no list waits.
+    /// The start and the length of the list under `key`, which no longer
+    /// waits. Lists go in the order put, so it is most often the first.
+    fn take(&mut self, key: u64) -> Option<(u32, u32)> {
+        let i = self.at.iter().position(|l| l.0 == key)?;
+        let (_, start, len) = self.at.remove(i)?;
+        self.live -= len;
+        Some((start, len))
+    }
+
+    /// Empties the buffer once no list waits, and packs the lists that wait
+    /// to its front, in order, once the bytes let go pass theirs. Each byte
+    /// let go is counted once before a pack, so the bytes moved are at most
+    /// those let go.
     fn emptied(&mut self) {
         if self.at.is_empty() {
             self.bytes.clear();
+            self.live = 0;
+            return;
         }
+        if len64(&self.bytes) - u64::from(self.live) <= u64::from(self.live) {
+            return;
+        }
+        let mut to = 0u32;
+        for l in &mut self.at {
+            let (start, len) = (l.1, l.2);
+            if start != to {
+                self.bytes.copy_within(ix(start)..ix(start + len), ix(to));
+                l.1 = to;
+            }
+            to += len;
+        }
+        self.bytes.truncate(ix(to));
     }
 
     /// Lets go of every list.
     fn clear(&mut self) {
         self.at.clear();
         self.bytes.clear();
+        self.live = 0;
     }
 }
 

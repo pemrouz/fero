@@ -915,7 +915,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 50] = [
+const COPY_SITES: [(&str, &str, usize, &str); 51] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -1059,9 +1059,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 50] = [
     (
         "tail.rs",
         "VecDeque",
-        8,
+        9,
         "the tail rows and batch rows, brought in, held, and read by two helpers; and since A2 the results ops made \
-         whose answers wait, held and taken out by two helpers (the first entry, then a search)",
+         whose answers wait, held and taken out by two helpers (the first entry, then a search); and since the \
+         batches' review the place of each list that waits, in the order put",
     ),
     (
         "tail.rs",
@@ -1074,9 +1075,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 50] = [
     (
         "tail.rs",
         "Vec",
-        5,
+        4,
         "the rests, brought in and held, and the room a drop builds them again in; and since A2's batches the \
-         lists of client batches' answers that wait, one buffer and the place of each in it",
+         lists of client batches' answers that wait, in one buffer",
     ),
     (
         "tail.rs",
@@ -1096,14 +1097,23 @@ const COPY_SITES: [(&str, &str, usize, &str); 50] = [
     (
         "tail.rs",
         "push",
-        6,
-        "each of the six, in the file's order: `Tail::push` itself, which takes a tail row; in `rest`, an answer \
+        5,
+        "each of the five, in the file's order: `Tail::push` itself, which takes a tail row; in `rest`, an answer \
          sent at once when nothing is left to wait for; in `hold`, a rest kept; in `hand`, a handed-in write's own \
          answer made a rest; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and tokens, never \
          a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by `Effects::give`, which is \
          not in the take's files) and put `hand`'s in. A2 took two out: an answer sent at once when its rule is off, \
          and a record's answer sent from its tail row at the commit, both now by the file's `give`, which hands an \
-         op's result on with it through `Effects`. A2's batches put one in: a list's place among those that wait",
+         op's result on with it through `Effects`. A2's batches put one in, a list's place among those that wait, \
+         which their review took out again (`push_back`, as that place is in a `VecDeque` since)",
+    ),
+    (
+        "tail.rs",
+        "copy_within",
+        1,
+        "since the batches' review, the lists that wait packed to the front of their one buffer, in order, once \
+         the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
+         many bytes moved as were let go",
     ),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
     ("whole.rs", "vec", 1, "the path that brings `Vec` in"),
