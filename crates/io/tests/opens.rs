@@ -15,6 +15,10 @@
 //! `idle_cpu`: one server alone, `IO_IDLE` resources (4, 50 and 100) open
 //! and each group answering a write, then the process's time on a
 //! processor over 10 s with nothing sent, as a share of one processor.
+//! `IO_IDLE_HOSTS=3` runs three servers in the process, each with every
+//! resource open, so Raft's heartbeats reach every group's thread, and
+//! reads them together; `IO_AGE=off` gives no tape buffer by its age (the
+//! same part, "As built at HT6: the picks", 14).
 //!
 //! Ignored in the suite: run each alone, under the box's timing lock, with
 //! `cargo test --release -p io --test opens -- --ignored --nocapture`.
@@ -63,14 +67,15 @@ fn threads() -> Threads {
     }
 }
 
-fn start(dir: &Scratch, hosts: &[String], threads: Threads, halts: &Halts) -> Server {
+fn start(dir: &Scratch, hosts: &[String], me: usize, threads: Threads, halts: &Halts) -> Server {
     let h = Arc::clone(halts);
     let l = Arc::clone(halts);
+    let age_ns = if env("IO_AGE").as_deref() == Some("off") { u64::MAX } else { ::io::tape::Dials::SHELL.age_ns };
     let spin_ns = env("IO_SPIN_NS").and_then(|v| v.parse().ok()).unwrap_or(Loop::SHELL.spin_ns);
     Server::start(Opts {
         project: "shop".into(),
         hosts: hosts.to_vec(),
-        me: 0,
+        me,
         dir: dir.path().to_path_buf(),
         disk: Arc::new(RealDisk),
         lease: DIALS,
@@ -79,7 +84,7 @@ fn start(dir: &Scratch, hosts: &[String], threads: Threads, halts: &Halts) -> Se
         raft: kernel::Dials::default(),
         flow: kernel::flow::Dials::default(),
         run: Loop { spin_ns, ..Loop::SHELL },
-        tape: ::io::tape::Dials::SHELL,
+        tape: ::io::tape::Dials { age_ns, ..::io::tape::Dials::SHELL },
         wake: Some(::io::kthread::unpark(thread::current())),
         on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
         halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
@@ -284,7 +289,7 @@ fn opens_answer_in_time() {
     let (dir, halts) = (Scratch::new(), Halts::default());
     let hosts = ports(1);
     let threads = threads();
-    let s = start(&dir, &hosts, threads, &halts);
+    let s = start(&dir, &hosts, 0, threads, &halts);
     let mut room = Room::new(1 << 20);
     let until = Instant::now() + Duration::from_millis(ms);
     let r = open_and_answer(&s, &hosts, &mut room, n, until);
@@ -316,12 +321,19 @@ fn idle_cpu() {
         env("IO_IDLE").map_or_else(|| vec![4, 50, 100], |v| v.split(',').map(|x| x.parse().unwrap()).collect());
     let threads = threads();
     for n in ns {
-        let (dir, halts) = (Scratch::new(), Halts::default());
-        let hosts = ports(1);
-        let s = start(&dir, &hosts, threads, &halts);
+        let (dirs, halts) = ([Scratch::new(), Scratch::new(), Scratch::new()], Halts::default());
+        let hosts = ports(env("IO_IDLE_HOSTS").map_or(1, |v| v.parse().unwrap()));
+        let mut all: Vec<Server> = (0..hosts.len()).map(|me| start(&dirs[me], &hosts, me, threads, &halts)).collect();
+        let s = all.remove(0);
         let mut room = Room::new(1 << 20);
         let until = Instant::now() + Duration::from_secs(120);
+        for (other, i) in all.iter().flat_map(|o| (1..=n).map(move |i| (o, i))) {
+            let _ = other.call(Call::Open { name: format!("r{i}"), options: vec![8, 0] });
+        }
         open_and_answer(&s, &hosts, &mut room, n, until).unwrap();
+        for other in &all {
+            let _ = turn_until(other, &mut room, Instant::now() + Duration::from_millis(500), || false);
+        }
         let _ = turn_until(&s, &mut room, Instant::now() + Duration::from_secs(2), || false);
         let ticks = AtomicU64::new(cpu_ticks());
         let t0 = Instant::now();
@@ -331,10 +343,11 @@ fn idle_cpu() {
         #[allow(clippy::cast_precision_loss)]
         let share = used as f64 / 100.0 / wall * 100.0;
         say(&format!(
-            "idle {threads:?} n={n}: {share:.1} % of a processor over {wall:.1} s ({} kernel threads)",
+            "idle {threads:?} n={n}, {} servers: {share:.1} % of a processor over {wall:.1} s ({} kernel threads a server)",
+            hosts.len(),
             s.views().len()
         ));
         assert!(halts.lock().unwrap().is_empty());
-        drop(s);
+        drop((s, all));
     }
 }
