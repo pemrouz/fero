@@ -2,7 +2,9 @@
 // pick 7): three `bare` servers on loopback, both leaders on server 1, `load` writing to servers 0
 // and 2 and `load --watch 1` on server 2; each server stopped cleanly and its dir kept; then `io`'s
 // example `trace` and the viewer's check in its real mode. Its rows plant faults in what the check
-// reads. It builds `bare`, `load` and the example by cargo, and runs on Linux alone.
+// reads. It builds `bare`, `load` and the example by cargo, and runs on Linux alone. Since HT6
+// (spec/SHELL.md 2.15, "As built at HT6: the picks") it runs twice, side by side, the servers with a
+// kernel thread a group and with one for every group, and the writers write to both groups.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
@@ -11,8 +13,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, sealLost, text } from '../view.ts'
-import { ROOT } from '../wasm.ts'
-import { type Entry, logOf } from '../debug.ts'
+import { ROOT, THREADS, type Threads } from '../wasm.ts'
+import { type Entry, logOf, replayRun } from '../debug.ts'
 
 const RELEASE = path.join(ROOT, 'target', 'release')
 /** The writers' seconds and pace, taken before any run (pick 7). */
@@ -38,7 +40,8 @@ class Proc {
     this.p = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } })
     this.p.stdout?.on('data', (b: Buffer) => { this.out += b.toString() })
     this.p.stderr?.on('data', (b: Buffer) => { this.out += b.toString() })
-    this.ended = new Promise((ok) => this.p.on('exit', (code) => ok(code)))
+    // `close` and not `exit`: its output is whole by then.
+    this.ended = new Promise((ok) => this.p.on('close', (code) => ok(code)))
   }
 
   async line(start: string, ms: number): Promise<string> {
@@ -52,17 +55,23 @@ class Proc {
   }
 }
 
+/** The example `trace` run on the three dirs: it ends ok, with every life and thread read and no gap. */
+const traced = async (at: string, views: string, threads: Threads): Promise<void> => {
+  const t = new Proc(path.join(RELEASE, 'examples', 'trace'), ['--out', views, ...[0, 1, 2].map((i) => path.join(at, `s${i}`))])
+  assert.equal(await t.ended, 0, t.out)
+  // Under `group` a life is a front and a thread for each of `orders`' two groups.
+  assert.match(t.out, new RegExp(`^ok trace: 3 servers, 3 lives, ${threads === 'one' ? 3 : 9} threads, 0 gaps$`, 'm'))
+}
+
 /** The real run, its dirs read by the example and the viewer: its trace and the writers' count. */
-const realRun = async (at: string): Promise<{ tr: Trace, views: string, answered: number }> => {
-  const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
-  assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
+const realRun = async (at: string, threads: Threads): Promise<{ tr: Trace, views: string, answered: number }> => {
   const hosts = (await ports()).map((p) => `127.0.0.1:${p}`)
   const servers: Proc[] = []
   const rest: Proc[] = []
   try {
     for (const i of [0, 1, 2]) {
       mkdirSync(path.join(at, `s${i}`))
-      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1' }))
+      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1', FERO_BARE_THREADS: threads }))
     }
     for (const s of servers) await s.line('up ', 60_000)
     await servers[1]?.line('lead 0 ', 60_000)
@@ -75,7 +84,8 @@ const realRun = async (at: string): Promise<{ tr: Trace, views: string, answered
     }
     const watch = load('load', [hosts[2] as string, String(SECONDS + 3), '--watch', '1'])
     await watch.line('pictured', 30_000)
-    const writers = [load('load', [to(0), String(SECONDS), '16', '64', '0', String(RATE)]), load('load', [to(2), String(SECONDS), '16', '64', '0', String(RATE)])]
+    // Each row in a partition of its own (the last 1), so both groups take writes.
+    const writers = [0, 2].map((k) => load('load', [to(k), String(SECONDS), '16', '64', '0', String(RATE), '1']))
     let answered = 0
     for (const w of writers) {
       assert.equal(await w.ended, 0, w.out)
@@ -88,19 +98,23 @@ const realRun = async (at: string): Promise<{ tr: Trace, views: string, answered
       assert.match(s.out, /^stopped true /m)
     }
     const views = path.join(at, 'views')
-    const t = spawnSync(path.join(RELEASE, 'examples', 'trace'), ['--out', views, ...[0, 1, 2].map((i) => path.join(at, `s${i}`))], { encoding: 'utf8' })
-    assert.equal(t.status, 0, t.stdout + t.stderr)
-    assert.match(t.stdout, /^ok trace: 3 servers, 3 lives, 0 gaps$/m)
+    await traced(at, views, threads)
     return { tr: readReal(views), views, answered }
   } finally {
     for (const p of [...rest, ...servers]) if (p.p.exitCode === null) p.p.kill('SIGKILL')
   }
 }
 
-test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
+test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
+  const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
+  assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
+  await Promise.all(THREADS.map((threads) => t.test(`with --threads ${threads}`, (u) => oneRun(u, threads))))
+})
+
+const oneRun = async (t: { after: (f: () => void) => void }, threads: Threads): Promise<void> => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-view-'))
   t.after(() => { rmSync(at, { recursive: true, force: true }) })
-  const { tr, views, answered } = await realRun(at)
+  const { tr, views, answered } = await realRun(at, threads)
   const r = checkTrace(tr)
   assert.equal(r.red, null)
   // Every server stopped cleanly, so no write passes by a lost tape end (spec/DEBUGGER.md 4).
@@ -108,6 +122,11 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   // What it must show, each at 1 or more, and the client writes held to the writers' own count.
   assert.ok(r.counts.done >= 1 && r.counts.forwards >= 1 && r.counts.delta >= 1, JSON.stringify(r.counts))
   assert.equal(r.counts.done - r.counts.own, answered, 'client writes followed done, against the writers\' answered')
+  assert.equal(new Set([...tr.placed.values()].flat().map((x) => x.group)).size, 2, 'writes in both groups')
+  // Only a life of several threads has anything between them; no life's line view stops early.
+  if (threads === 'one') assert.deepEqual([r.counts.hands, r.counts.parts], [0, 0])
+  else assert.ok(r.counts.hands >= 1 && r.counts.parts >= 1, JSON.stringify(r.counts))
+  assert.deepEqual(tr.ends, [])
   // The debugger's log (spec/DEBUGGER.md 8): each write the check followed done, listed once, done.
   const log = logOf(tr)
   for (const w of tr.writes()) {
@@ -143,14 +162,14 @@ test('TEST-08 on a real run: every write answered done is found once and in time
       if (sl === undefined || x === undefined) continue
       let red: number | undefined, green: number | undefined
       for (let k = 1; k <= x.n; k++) {
-        const a = tr.at(x.s, x.l, k)
+        const a = tr.at(x.s, x.l, x.k, k)
         const u = tr.upper(a)
         if (red === undefined && u < sl.t) red = k
         if (green === undefined && n(u, a.t, sl.t)) green = k
       }
       if (red === undefined || green === undefined) continue
-      const to = (k: number): Path => ({ ...q, applies: q.applies.map((b) => (b === x ? { ...b, ...tr.at(x.s, x.l, k) } : b)) })
-      return { q, red: to(red), green: to(green), s: x.s, at: tr.upper(tr.at(x.s, x.l, red)), seal: sl.t }
+      const to = (k: number): Path => ({ ...q, applies: q.applies.map((b) => (b === x ? { ...b, ...tr.at(x.s, x.l, x.k, k) } : b)) })
+      return { q, red: to(red), green: to(green), s: x.s, at: tr.upper(tr.at(x.s, x.l, x.k, red)), seal: sl.t }
     }
     return undefined
   }
@@ -159,8 +178,8 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   assert.equal(check(tr, order.q), null)
   const rows: [string, Path, RegExp | null][] = [
     ['another version', { ...p, answers: [{ ...answer, version: { epoch: 0, seq: placed.seq + 1 } }] }, /: its answer: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
-    ['a DELTA at another position', { ...p, carried: p.carried.map((c) => (c === hit ? { ...c, seq: c.seq + 1 } : c)) }, /: its record: a DELTA on server \d life \d+ link \d+ carries it at \d+:\d+ epoch 0, not \d+:\d+ epoch 0$/],
-    ['a second answer', { ...p, answers: [answer, { ...answer }] }, /: its answer: 2 found to ask \d+ on link \d+ of server \d life \d+$/],
+    ['a DELTA at another position', { ...p, carried: p.carried.map((c) => (c === hit ? { ...c, seq: c.seq + 1 } : c)) }, /: its record: a DELTA on server \d life \d+(?: thread \d+)? link \d+ carries it at \d+:\d+ epoch 0, not \d+:\d+ epoch 0$/],
+    ['a second answer', { ...p, answers: [answer, { ...answer }] }, /: its answer: 2 found to ask \d+ on link \d+ of server \d life \d+(?: thread \d+)?$/],
     ['an apply whose time is before its seal\'s, its next Tick not', order.green, null],
     ['an apply whose next Tick is before its seal', order.red, new RegExp(`: out of time order: its seal before server ${order.s}'s apply \\(${order.seal} ms after ${order.at} ms\\)$`)],
   ]
@@ -193,20 +212,22 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   }
 
   // A kill's lost buffer: the leader's tape file cut partway at a 64 KiB buffer, as a hard kill
-  // leaves it. The check is ok, each write whose seal went with the cut named by the leader's life,
-  // and every client write still followed done.
+  // leaves it; under `group` the larger of its two groups' threads'. The check is ok, each write
+  // whose seal went with the cut named by the leader's life and that thread, and every client
+  // write still followed done.
   const life = readdirSync(path.join(at, 's1')).find((x) => /^e\d+$/.test(x)) as string
-  const tapes = readdirSync(path.join(at, 's1', life)).filter((x) => x.startsWith('tape-')).sort()
-  const file = path.join(at, 's1', life, tapes[tapes.length - 1] as string)
+  const tapes = readdirSync(path.join(at, 's1', life)).flatMap((x) => {
+    const m = /^tape-\d+-(\d+)-\d+$/.exec(x)
+    return m === null ? [] : [{ thread: Number(m[1]), file: path.join(at, 's1', life, x), size: statSync(path.join(at, 's1', life, x)).size }]
+  })
+  const { thread, file, size } = tapes.sort((a, b) => b.size - a.size)[0] as (typeof tapes)[number]
+  assert.equal(thread === 0, threads === 'one', `the thread cut: ${thread}`)
   const HEADER = 36, BUFFER = 65_536
-  const size = statSync(file).size
   const cutAt = HEADER + Math.floor((size - HEADER) / BUFFER / 2) * BUFFER
   assert.ok(cutAt > HEADER && cutAt < size, `a buffer to cut in ${size} bytes`)
   truncateSync(file, cutAt)
   const cutViews = path.join(at, 'views-cut')
-  const ct = spawnSync(path.join(RELEASE, 'examples', 'trace'), ['--out', cutViews, ...[0, 1, 2].map((i) => path.join(at, `s${i}`))], { encoding: 'utf8' })
-  assert.equal(ct.status, 0, ct.stdout + ct.stderr)
-  assert.match(ct.stdout, /^ok trace: 3 servers, 3 lives, 0 gaps$/m)
+  await traced(at, cutViews, threads)
   const cut = readReal(cutViews)
   const rc = checkTrace(cut)
   assert.equal(rc.red, null)
@@ -215,9 +236,17 @@ test('TEST-08 on a real run: every write answered done is found once and in time
   for (const w of cut.writes()) {
     const q = follow(cut, w)
     const lost = isDone(cut, q) ? sealLost(cut, q) : null
-    if (lost !== null) assert.equal(lost.s, 1, `${w.label}: the leader's life`)
+    if (lost !== null) assert.deepEqual([lost.s, lost.k], [1, thread], `${w.label}: the leader's life and thread`)
   }
+  // With a thread a group, the front's tape holds takes whose part the cut thread's tape lost: the
+  // life's line view stops at the first of them and says so, and the debugger's replay says it too.
+  // With one thread, every line call after the cut went with it, and the view stops nowhere.
+  const ends = threads === 'one' ? 0 : 1
+  assert.equal(cut.ends.length, ends, cut.ends.join('\n'))
+  const again = replayRun({ folder: cutViews, tr: cut, world: null })
+  assert.equal(again.same, 3, again.lines.join('\n'))
+  assert.equal(again.lines.filter((x) => new RegExp(`^server 1 life \\d+: same \\(\\d+ inputs on 3 threads, replayed by io's example trace; .*thread ${thread}\\b`).test(x)).length, ends, again.lines.join('\n'))
   const cc = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), '--check', '--real', cutViews], { encoding: 'utf8' })
   assert.equal(cc.status, 0, cc.stdout + cc.stderr)
   assert.match(cc.stdout, new RegExp(`^ok view: 1 traces, \\d+ writes, ${rc.counts.lost} sealed on a lost tape end$`, 'm'))
-})
+}

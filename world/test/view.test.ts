@@ -5,7 +5,10 @@
 // the viewer checked. What the seeds must show is counted, so the test cannot pass by reading
 // nothing. The check's rows: each fault planted in what the viewer found
 // is red by its name, RP10's join by the ask number alone among them. Hop 9 on `derive` seed 1;
-// the lines, the page and the command.
+// the lines, the page and the command. Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the
+// picks") each runs under `group`, the runner's own setting, a tape a kernel thread, and what must
+// hold under both under `one` beside it; and what a life's threads had between them, an ask of a
+// frame taken in part and a hand-off, each red by name when a side of it is taken away.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,9 +16,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
-import { type SeedTrace, writeTrace } from '../tape.ts'
-import { type Counts, type Hop, type Path, Trace, check, checkTrace, follow, hops, isDone, page, pick, text, worldSource } from '../view.ts'
-import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { type SeedTrace, events, writeTrace } from '../tape.ts'
+import { type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, text, whereOf, worldSource } from '../view.ts'
+import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
+import { ASK } from '../../client/src/codec/frame.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
 const wasm = modulePath()
@@ -30,6 +34,9 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
   return at
 }
 
+/** A runner that keeps its traces in a scratch folder, with `threads` kernel threads a server. */
+const runner = (t: { after: (f: () => void) => void }, threads: Threads = 'group', dir = scratch(t)): Runner => new Runner(module, readArgs(['--keep', dir, '--threads', threads], {}))
+
 /** Runs one seed with its history kept beside its tapes, and reads it as the viewer does; gives its line too. */
 const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
   const line = await r.seed(config, seed)
@@ -37,10 +44,10 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk'
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
 }
 
-test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
+for (const threads of THREADS) test(`TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
-  const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0 }
+  const sum: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0, hands: 0, parts: 0 }
   try {
     await r.load()
     for (const seed of SEEDS) {
@@ -68,12 +75,15 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
   assert.ok(sum.forwards > 0, 'a forward')
   assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
   assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')
+  // Only a life of several threads has anything between them.
+  if (threads === 'one') assert.deepEqual([sum.hands, sum.parts], [0, 0])
+  else assert.ok(sum.hands > 0 && sum.parts > 0, `hand-offs and frames taken in part: ${JSON.stringify(sum)}`)
 })
 
 // Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: no tape holds a Raft fact, so the
 // appended, commit and apply hops come from the replay's sent view, and the check holds the same.
-test('TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
+for (const threads of THREADS) test(`TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
   let done = 0, appended = 0, commits = 0
   try {
@@ -95,8 +105,8 @@ test('TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is fo
   assert.ok(done > 0 && appended > 0 && commits > 0, `done ${done}, appended ${appended}, commits ${commits}`)
 })
 
-test('the check\'s rows: each fault planted in what the viewer found is red by its name', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
+for (const threads of THREADS) test(`the check's rows: each fault planted in what the viewer found is red by its name, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
   let tr: Trace
   try {
@@ -114,10 +124,12 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
   const answer = p.answers[0] as Path['answers'][number]
   const placed = p.placed[0] as Path['placed'][number]
   const seal = p.seals.find((b) => b.key === placed.key) as Path['seals'][number]
-  // The seal after the answer, with what follows the seal moved too, so no earlier check fires.
+  // The seal after the answer, with what follows the seal moved too, so no earlier check fires. A
+  // hop with several threads a life is bounded by the next Tick after its input, so what is moved
+  // later has an input past the tape's last, whose bound is its own time.
   const shifted = (x: Path, sl: Path['seals'][number], an: Path['answers'][number]): Path => {
-    const d = an.t - sl.t + 1
-    return { ...x, seals: x.seals.map((b) => (b.key === sl.key ? { ...b, t: b.t + d } : b)), appended: x.appended === null ? null : { ...x.appended, t: x.appended.t + d }, applies: x.applies.map((b) => ({ ...b, t: b.t + d })) }
+    const d = tr.upper(an) - sl.t + 1
+    return { ...x, seals: x.seals.map((b) => (b.key === sl.key ? { ...b, t: b.t + d } : b)), appended: x.appended === null ? null : { ...x.appended, n: 1e9, t: x.appended.t + d }, applies: x.applies.map((b) => ({ ...b, n: 1e9, t: b.t + d })) }
   }
   // A write another client's DELTA held and its callback followed.
   const other = paths.find((x) => x.second.some((y) => y.hit !== null && !y.picture && y.callback !== null)) as Path
@@ -126,8 +138,9 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
   const calledBack: Path = { ...other, second: other.second.map((y) => (y.hit === null || y.callback === null ? y : { ...y, callback: { ...y.callback, at: y.hit.t - 1 } })) }
   const rows: [string, Path, RegExp][] = [
     // RP10's row: the answer joined by the ask number alone, on the copy's server.
-    ['RP10', { ...p, answers: tr.answers.filter((a) => a.s === latest.s && a.ask === latest.ask) }, /: its answer: \d+ found to ask \d+ on link \d+ of server \d life \d+$/],
+    ['RP10', { ...p, answers: tr.answers.filter((a) => a.s === latest.s && a.ask === latest.ask) }, /: its answer: \d+ found to ask \d+ on link \d+ of server \d life \d+(?: thread \d+)?$/],
     ['no answer', { ...p, answers: [] }, /: its answer: 0 found/],
+    ['an answer on another thread than its ask', { ...p, answers: [{ ...answer, k: answer.k + 1 }] }, /: its answer: on server \d life \d+ thread \d+, but its latest copy came to server \d life \d+/],
     ['another version', { ...p, answers: [{ ...answer, version: { epoch: 0, seq: placed.seq + 1 } }] }, /: its answer: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['not done', { ...p, answers: [{ ...answer, code: 50 }] }, /: its answer: code 50, not done$/],
     ['its input twice', { ...p, arrivals: [...p.arrivals, { ...latest }] }, /: its input: its latest copy, \d+, arrived 2 times$/],
@@ -135,21 +148,22 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
     ['two committed seals', { ...p, seals: [...p.seals, { ...seal }] }, /: its ask: 2 of its sealed batches are the one committed$/],
     ['two records', { ...p, placed: [...p.placed, { ...placed, index: placed.index + 1 }] }, /: its record: 2 committed, at /],
     ['other bytes on a copy', { ...p, applies: [...p.applies, { ...(p.applies[0] as Path['applies'][number]), key: 'other' }] }, /: its record: index \d+ of group \S+ holds other bytes on another copy$/],
-    ['a DELTA at another place', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq + 1, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+ epoch 0, not \d+:\d+ epoch 0$/],
+    ['a DELTA at another place', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq + 1, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+(?: thread \d+)? link 9 carries it at \d+:\d+ epoch 0, not \d+:\d+ epoch 0$/],
     ['the history line before its answer', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), at: answer.t - 1 } } }, /: out of time order: its answer before its history line \(\d+ ms after \d+ ms\)$/],
     ['the history line at another version', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(0, placed.seq + 1) } } }, /: its history line: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['a seal after its leader\'s appended', { ...p, seals: p.seals.map((b) => (b.key === placed.key ? { ...b, t: b.t + 1000 } : b)) }, /: out of time order: its seal before the leader's appended \(\d+ ms after \d+ ms\)$/],
     // Whole positions: only an epoch changes, the sequence is the record's.
     ['another epoch in the answer', { ...p, answers: [{ ...answer, version: { epoch: 1, seq: placed.seq } }] }, /: its answer: version 1\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['another epoch in the history line', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(1, placed.seq) } } }, /: its history line: version 1\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
-    ['another epoch in a DELTA', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch + 1, seq: placed.seq, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+ epoch 1, not \d+:\d+ epoch 0$/],
+    ['another epoch in a DELTA', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch + 1, seq: placed.seq, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+(?: thread \d+)? link 9 carries it at \d+:\d+ epoch 1, not \d+:\d+ epoch 0$/],
     // Each time-order check, planted wrong on a path the viewer found.
-    ['the call after its first arrival', { ...p, w: { ...p.w, invoked: (p.arrivals[0] as Path['arrivals'][number]).t + 1 } }, /: out of time order: the call before its first arrival \(\d+ ms after \d+ ms\)$/],
-    ['no copy before the seal', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, n: seal.n + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+ before its seal$/],
-    ['the seal after a copy\'s apply', { ...p, applies: p.applies.map((x) => ({ ...x, t: seal.t - 1 })) }, /: out of time order: its seal before server \d's apply \(\d+ ms after -?\d+ ms\)$/],
-    ['the latest copy after its answer', { ...p, latest: { ...latest, t: answer.t + 1 } }, /: out of time order: its latest copy before its answer \(\d+ ms after \d+ ms\)$/],
+    ['the call after its first arrival', { ...p, w: { ...p.w, invoked: tr.upper(p.arrivals[0] as Path['arrivals'][number]) + 1 } }, /: out of time order: the call before its first arrival \(\d+ ms after \d+ ms\)$/],
+    ['no copy before the seal', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, n: seal.n + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+(?: thread \d+)? before its seal$/],
+    ['no copy on the seal\'s own thread', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, k: a.k + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+(?: thread \d+)? before its seal$/],
+    ['the seal after a copy\'s apply', { ...p, applies: p.applies.map((x) => ({ ...x, n: 1, t: seal.t - 1 })) }, /: out of time order: its seal before server \d's apply \(\d+ ms after -?\d+ ms\)$/],
+    ['the latest copy after its answer', { ...p, latest: { ...latest, t: tr.upper(answer) + 1 } }, /: out of time order: its latest copy before its answer \(\d+ ms after \d+ ms\)$/],
     ['the seal after its answer', shifted(p, seal, answer), /: out of time order: its seal before its answer \(\d+ ms after \d+ ms\)$/],
-    ['a DELTA before its server\'s apply', { ...p, carried: [{ ...latest, s: (p.applies[0] as Path['applies'][number]).s, l: (p.applies[0] as Path['applies'][number]).l, n: 0, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource }] }, /: out of time order: a DELTA on server \d life \d+ before that life applied it$/],
+    ['a DELTA before its server\'s apply', { ...p, carried: [{ ...latest, s: (p.applies[0] as Path['applies'][number]).s, l: (p.applies[0] as Path['applies'][number]).l, n: 0, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource }] }, /: out of time order: a DELTA on server \d life \d+(?: thread \d+)? before that (?:life|thread) applied it$/],
     ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
   ]
@@ -157,9 +171,10 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
   // No quiet skip: a viewer that finds no SUB for a DELTA is red, whatever the writes say.
   assert.equal(checkTrace(tr).red, null)
   assert.ok(tr.heard.length > 0, 'DELTAs were sent')
-  const subs = tr.subs.splice(0)
-  assert.match(checkTrace(tr).red ?? 'green', /^view base-1: its DELTA's SUB: a (DELTA|SNAP) on server \d life \d+ link \d+ to sub \d+ has no SUB before it on that link$/, 'no SUB found')
-  tr.subs.push(...subs)
+  const subs = [...tr.subs]
+  tr.subs.clear()
+  assert.match(checkTrace(tr).red ?? 'green', /^view base-1: its DELTA's SUB: a (DELTA|SNAP) on server \d life \d+(?: thread \d+)? link \d+ to sub \d+ has no SUB before it on that link$/, 'no SUB found')
+  for (const [k, xs] of subs) tr.subs.set(k, xs)
   // The trace's own count: a client write its history shows done that the viewer does not follow is red.
   assert.equal(checkTrace(tr).red, null)
   const lines = tr.lines as NonNullable<Trace['lines']>
@@ -171,8 +186,118 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
   assert.equal(checkTrace(tr).red, null)
 })
 
-test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\'s record and its answer', async (t) => {
-  const r = new Runner(module, readArgs(['--keep', scratch(t), '--threads', 'one'], {}))
+/** The sent view's records: each its kind and its bytes (spec/SHELL.md 2.15, "As built at HT6: the picks", 3). */
+const records = (v: Uint8Array): { kind: number, bytes: Uint8Array }[] => {
+  const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
+  // Where each record's length is, after its kind and input; none: 31 bytes.
+  const at: Record<number, number> = { 1: 9, 2: 23, 5: 31, 6: 16 }
+  const out: { kind: number, bytes: Uint8Array }[] = []
+  for (let i = 0; i < v.length;) {
+    const kind = v[i] as number, len = at[kind]
+    const end = len === undefined ? i + 31 : i + len + 4 + dv.getUint32(i + len, true)
+    out.push({ kind, bytes: v.subarray(i, end) })
+    i = end
+  }
+  return out
+}
+
+test('what a life\'s threads had between them: an ask on no list or on two, a hand-off no thread sent and one passed over are each red by name', async (t) => {
+  const r = runner(t)
+  const sim = new Sim(module)
+  let trace: SeedTrace
+  try {
+    await r.load()
+    ;({ trace } = await seedTrace(r, sim, 'base', 1))
+  } finally {
+    r.close()
+  }
+  const src = worldSource(sim, 'base-1', trace)
+  // Each life's views, made once.
+  const whole: Source = { ...src, servers: src.servers.map((lives) => lives.map((x) => {
+    const v = x.views()
+    return { ...x, views: () => v }
+  })) }
+  const read = new Trace('base-1', whole)
+  assert.equal(checkTrace(read).red, null)
+  /** The trace with one thread's tape and sent view as `change` leaves them. */
+  const with1 = (s: number, l: number, k: number, change: { tape?: (evs: ReturnType<typeof events>) => Uint8Array[], sent?: (rs: ReturnType<typeof records>) => Uint8Array[] }): Trace => new Trace('base-1', {
+    ...whole,
+    servers: whole.servers.map((lives, i) => (i !== s ? lives : lives.map((x) => (x.l !== l ? x : {
+      ...x,
+      threads: x.threads.map((th) => {
+        if (th.k !== k || change.tape === undefined) return th
+        const evs = events(th.tape)
+        const head = th.tape.subarray(0, (evs[0] as (typeof evs)[number]).bytes.byteOffset - th.tape.byteOffset)
+        return { ...th, tape: new Uint8Array(Buffer.concat([head, ...change.tape(evs)])) }
+      }),
+      views: () => {
+        const v = x.views()
+        return { ...v, sent: v.sent.map((view, at) => (at !== k || change.sent === undefined ? view : new Uint8Array(Buffer.concat(change.sent(records(view as Uint8Array)))))) }
+      },
+    })))),
+  })
+  const red = (tr: Trace, want: RegExp, name: string): void => assert.match(checkTrace(tr).red ?? 'green', want, name)
+  const PART = 25, HAND = 23
+  // A frame with asks that two threads took in part, and one thread's part of it: the event there.
+  let part: { s: number, l: number, k: number, e: number } | null = null
+  for (const [s, st] of trace.entries()) for (const [i, tapes] of st.tapes.entries()) for (const [k, tape] of tapes.entries()) {
+    for (const [e, ev] of events(tape).entries()) {
+      // Its body: the link, bit 31 set in the pointer form; the list's count and places, each one byte here; the frame.
+      if (part !== null || ev.kind !== PART || (ev.body[3] as number) >= 128) continue
+      const count = ev.body[4] as number
+      const ms = messagesOf(ev.body.subarray(5 + count), false, new Set(ev.body.subarray(5, 5 + count)))
+      if (ms.some((m) => m.mine && m.verb === ASK) && ms.some((m) => !m.mine && m.verb === ASK)) part = { s, l: i + 1, k, e }
+    }
+  }
+  assert.ok(part !== null, 'a frame with asks taken in part')
+  const { s, l, k, e } = part
+  const bytes = (evs: ReturnType<typeof events>): Uint8Array[] => evs.map((ev) => ev.bytes)
+  // Taken away from its thread's tape, the asks it listed are on no thread's list.
+  red(with1(s, l, k, { tape: (evs) => bytes(evs.filter((_, i) => i !== e)) }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on no thread's list$`), 'an ask on no list')
+  // Listed whole there, its other asks are on two threads' lists.
+  const all = (evs: ReturnType<typeof events>): Uint8Array[] => evs.map((ev, i) => {
+    if (i !== e) return ev.bytes
+    const frame = ev.body.subarray(5 + (ev.body[4] as number))
+    const places = messagesOf(frame, false, new Set()).map((m) => m.place)
+    const body = Uint8Array.from([...ev.body.subarray(0, 4), places.length, ...places, ...frame])
+    return Uint8Array.from([PART, ...(body.length < 128 ? [body.length] : [(body.length & 127) | 128, body.length >> 7]), ...body])
+  })
+  red(with1(s, l, k, { tape: all }), new RegExp(`^view base-1: a frame taken in part: ask \\d+ on link \\d+ of server ${s} life ${l} is on the lists of threads \\d+ and \\d+$`), 'an ask on two lists')
+  // Thread 1's first leader known (form 1) that its resource's other thread took: not on its sender's
+  // view, no thread sent it; not on its receiver's tape, it was passed over.
+  const sent = records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array).findIndex((x) => x.kind === 6 && x.bytes[20] === 1)
+  assert.ok(sent >= 0, 'a form 1 thread 1 sent')
+  red(with1(0, 1, 1, { sent: (rs) => rs.filter((_, i) => i !== sent).map((x) => x.bytes) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 2 took it at input \d+, and no thread sent it$/, 'a hand-off no thread sent')
+  const body = Buffer.from(records(whole.servers[0]?.[0]?.views().sent[1] as Uint8Array)[sent]?.bytes.subarray(20) as Uint8Array)
+  const took = (evs: ReturnType<typeof events>): Uint8Array[] => {
+    const at = evs.findIndex((ev) => ev.kind === HAND && body.equals(ev.body))
+    assert.ok(at >= 0, 'its arrival')
+    return bytes(evs.filter((_, i) => i !== at))
+  }
+  red(with1(0, 1, 2, { tape: took }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a hand-off passed over')
+})
+
+test('a frame in its pointer form is walked past an APPEND\'s context too, and one taken in part by the thread\'s list', () => {
+  const APPEND = 0x12, CONTEXT = 1 << 4
+  const u32 = (n: number): number[] => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24]
+  const message = (verb: number, flags: number, len: number, body: number[]): number[] => [verb, flags, ...u32(len), ...body]
+  const fields = new Array<number>(66).fill(7)
+  // An `APPEND` of one entry, its batch of 500 bytes left out; a heartbeat with 8 bytes of context, which has no batch; an `ASK`.
+  const entry = [...fields, 1, ...new Array<number>(9).fill(9)]
+  const beat = message(APPEND, CONTEXT, 66 + 1 + 1 + 8, [...fields, 0, 8, ...new Array<number>(8).fill(5)])
+  const ask = message(ASK, 0, 3, [1, 2, 3])
+  const head = new Array<number>(12).fill(0)
+  const want = [{ verb: ASK, flags: 0, body: Uint8Array.from([1, 2, 3]), mine: true, place: 2 }]
+  assert.deepEqual(messagesOf(Uint8Array.from([...head, ...message(APPEND, 0, entry.length + 500, entry), ...beat, ...ask]), true), want)
+  // On a list that does not name the first `APPEND`, its batch stays in and it is walked by its length.
+  const kept = message(APPEND, 0, entry.length + 500, [...entry, ...new Array<number>(500).fill(3)])
+  const frame = Uint8Array.from([...head, ...kept, ...beat, ...ask])
+  assert.deepEqual(messagesOf(frame, true, new Set([1, 2])), want)
+  assert.deepEqual(messagesOf(frame, true, new Set([1])), [{ ...want[0], mine: false }])
+})
+
+for (const threads of THREADS) test(`hop 9 on derive seed 1: the deriver's take, its marked write, that write's record and its answer, under ${threads}`, async (t) => {
+  const r = runner(t, threads)
   const sim = new Sim(module)
   let tr: Trace
   try {
@@ -198,7 +323,7 @@ test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\
 
 test('the lines, the page, --write and the command', async (t) => {
   const dir = scratch(t)
-  const r = new Runner(module, readArgs(['--keep', dir, '--threads', 'one'], {}))
+  const r = runner(t, 'group', dir)
   const sim = new Sim(module)
   let tr: Trace, line: string, trace: SeedTrace
   try {
@@ -217,6 +342,9 @@ test('the lines, the page, --write and the command', async (t) => {
   assert.throws(() => pick(tr, '3:9999'), /client 3 has no write 9999/)
   const lines = text(tr, follow(tr, w))
   assert.match(lines[0] as string, /^view base-2: config base seed 2$/)
+  // A place on a group's thread names it, and one on the front does not.
+  assert.equal(whereOf({ s: 0, l: 1, k: 0 }), 'server 0 life 1')
+  assert.ok(lines.some((l) => /  server \d life \d+ thread \d+  judged and sealed in a batch/.test(l)))
   assert.ok(lines.some((l) => / the call \(its invoke line\)  -$/.test(l)))
   assert.ok(lines.some((l) => /judged and sealed in a batch of group \d, committed at index \d+  \d+:\d+$/.test(l)))
   assert.ok(lines.some((l) => /the answer: an ANSWER on link \d+ to ask \d+, code 0  \d+:\d+$/.test(l)))

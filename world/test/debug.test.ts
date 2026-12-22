@@ -10,12 +10,12 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
-import { type SeedTrace, events, oneTape, writeTrace } from '../tape.ts'
-import { type Trace, ZERO, check, checkTrace, follow, isDone, sealLost } from '../view.ts'
+import { type SeedTrace, events, writeTrace } from '../tape.ts'
+import { type Trace, ZERO, check, checkTrace, follow, isDone, sealLost, whereOf } from '../view.ts'
 import { type Entry, type Log, type Opened, type Step, Stepper, find, fromTrace, logOf, lostOf, noCalls, noteOf, pageOf, replayCallsOf, replayRun, search, show, steps } from '../debug.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { worldOn } from '../../client/src/world.ts'
-import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 /** TEST-08's seeds, taken before any run (spec/DEBUGGER.md 8). */
@@ -31,13 +31,13 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 
 /** The seeds' traces, run once for every test in this file. */
 const runs = new Map<string, { trace: SeedTrace, line: string }>()
-const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number): Promise<{ trace: SeedTrace, line: string }> => {
-  const k = `${config}-${seed}`
+const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number, threads: Threads = 'group'): Promise<{ trace: SeedTrace, line: string }> => {
+  const k = `${config}-${seed}-${threads}`
   const had = runs.get(k)
   if (had !== undefined) return had
   // With --keep the runner records the seed's history beside its tapes (RECORDER 2.10, R7).
   const keep = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-keep-'))
-  const r = new Runner(module, readArgs(['--keep', keep, '--threads', 'one'], {}))
+  const r = new Runner(module, readArgs(['--keep', keep, '--threads', threads], {}))
   try {
     await r.load()
     const line = await r.seed(config, seed)
@@ -50,15 +50,15 @@ const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number): Prom
   }
 }
 
-const opened = async (config: 'base' | 'methods' | 'two', seed: number): Promise<Opened> => fromTrace(`${config}-${seed}`, new Sim(module), (await seedTrace(config, seed)).trace)
+const opened = async (config: 'base' | 'methods' | 'two', seed: number, threads: Threads = 'group'): Promise<Opened> => fromTrace(`${config}-${seed}`, new Sim(module), (await seedTrace(config, seed, threads)).trace)
 
 /** The log's lines that name a write's id. */
 const linesOf = (log: Log, id: string): Entry[] => log.entries.filter((e) => e.id === id)
 
-test('every write the viewer counts done is in the log once, at its position, with outcome done', async () => {
+for (const threads of THREADS) test(`every write the viewer counts done is in the log once, at its position, with outcome done, under ${threads}`, async () => {
   let done = 0, client = 0
   for (const seed of SEEDS) {
-    const o = await opened('base', seed)
+    const o = await opened('base', seed, threads)
     const log = logOf(o.tr)
     // Each line's batch is one some copy applied; no write is listed twice.
     for (const e of log.entries.slice(0, log.logged)) assert.ok(o.tr.applies.has(`${e.resource}:${e.group}/${e.index}`), `base ${seed}: ${e.n} is applied`)
@@ -98,8 +98,8 @@ test('every write the viewer counts done is in the log once, at its position, wi
   assert.ok(client >= 1 && done - client >= 1, `writes done over the three seeds: ${done}, ${client} of them clients'`)
 })
 
-test('a write\'s hops come by identity and cause: steps in order, and one life\'s hops by input', async () => {
-  const o = await opened('base', 1)
+for (const threads of THREADS) test(`a write's hops come by identity and cause: steps in order, and one thread's hops by input, under ${threads}`, async () => {
+  const o = await opened('base', 1, threads)
   let checked = 0
   for (const w of o.tr.writes()) {
     const path = follow(o.tr, w)
@@ -108,9 +108,9 @@ test('a write\'s hops come by identity and cause: steps in order, and one life\'
     // Step 1: each forward after the direct copy of its copy number. Step 4: the sealing server's
     // commit and fold first, then the other servers' by number.
     for (const [k, h] of hs.entries()) {
-      const f = path.arrivals.find((x) => h.step === 1 && h.at !== null && x.via === 'member' && x.s === h.at.s && x.l === h.at.l && x.n === h.at.n)
+      const f = path.arrivals.find((x) => h.step === 1 && h.at !== null && x.via === 'member' && x.s === h.at.s && x.l === h.at.l && x.k === h.at.k && x.n === h.at.n)
       if (f === undefined) continue
-      const d = hs.findIndex((x) => x.step === 1 && x.at !== null && path.arrivals.some((y) => y.via !== 'member' && y.copy === f.copy && y.s === x.at?.s && y.l === x.at.l && y.n === x.at.n))
+      const d = hs.findIndex((x) => x.step === 1 && x.at !== null && path.arrivals.some((y) => y.via !== 'member' && y.copy === f.copy && y.s === x.at?.s && y.l === x.at.l && y.k === x.at.k && y.n === x.at.n))
       if (d >= 0) assert.ok(d < k, `${w.label}: a forward before its copy`)
     }
     const p = path.placed[0]
@@ -122,7 +122,7 @@ test('a write\'s hops come by identity and cause: steps in order, and one life\'
       assert.ok(a !== undefined && b !== undefined && a.step <= b.step, `${w.label}: step ${a?.step} before ${b?.step}`)
       if (a.step !== b.step || a.at === null || b.at === null) continue
       for (const x of hs.slice(0, k)) {
-        if (x.step === b.step && x.at !== null && x.at.s === b.at.s && x.at.l === b.at.l) assert.ok(x.at.n <= b.at.n, `${w.label}: step ${b.step} on server ${b.at.s} life ${b.at.l}, input ${x.at.n} before ${b.at.n}`)
+        if (x.step === b.step && x.at !== null && x.at.s === b.at.s && x.at.l === b.at.l && x.at.k === b.at.k) assert.ok(x.at.n <= b.at.n, `${w.label}: step ${b.step} on ${whereOf(b.at)}, input ${x.at.n} before ${b.at.n}`)
       }
     }
     checked++
@@ -130,24 +130,24 @@ test('a write\'s hops come by identity and cause: steps in order, and one life\'
   assert.ok(checked > 20, `writes checked: ${checked}`)
 })
 
-/** Base seed 1 with one leader life's tape cut after a digest, as a hard kill cuts it (8, row 3). */
-const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: number } => {
-  // The life that sealed the most batches, and its seals' inputs.
+/** Base seed 1 with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 3). */
+const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: number, thread: number } => {
+  // The life's thread that sealed the most batches, and its seals' inputs.
   const by = new Map<string, Map<string, number>>()
   for (const bs of tr.seals.values()) {
     for (const b of bs) {
-      const k = `${b.s}/${b.l}`
+      const k = `${b.s}/${b.l}/${b.k}`
       if (!by.has(k)) by.set(k, new Map())
       const m = by.get(k) as Map<string, number>
       if (!m.has(b.key)) m.set(b.key, b.n)
     }
   }
   const [life, seals] = [...by].sort((a, b) => b[1].size - a[1].size || (a[0] < b[0] ? -1 : 1))[0] as [string, Map<string, number>]
-  const [s, l] = life.split('/').map(Number) as [number, number]
+  const [s, l, thread] = life.split('/').map(Number) as [number, number, number]
   const ns = [...seals.values()].sort((a, b) => a - b)
   const tenth = ns[ns.length - 10] as number
   // Its tenth-last seal's input, and the digest before it: the tape is cut after that digest.
-  const tape = oneTape(trace[s]?.tapes[l - 1] as Uint8Array[])
+  const tape = trace[s]?.tapes[l - 1]?.[thread] as Uint8Array
   const evs = events(tape)
   let inputs = 0, end = -1
   for (const ev of evs) {
@@ -161,32 +161,40 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
   const cut = trace.map((t) => ({ ...t, tapes: [...t.tapes] })) as SeedTrace
   cut.run = trace.run
   cut.history = trace.history
-  ;(cut[s] as SeedTrace[number]).tapes[l - 1] = [tape.subarray(0, end)]
-  return { cut, s, l }
+  ;(cut[s] as SeedTrace[number]).tapes[l - 1] = (trace[s]?.tapes[l - 1] as Uint8Array[]).map((x, k) => (k === thread ? tape.subarray(0, end) : x))
+  return { cut, s, l, thread }
 }
 
-test('a tape cut after a digest, as a hard kill cuts it: the writes it sealed last read lost with that life\'s tape, none fails', async () => {
-  const whole = await opened('base', 1)
-  const { trace } = await seedTrace('base', 1)
-  const { cut, s, l } = cutTrace(trace, whole.tr)
+for (const threads of THREADS) test(`a tape cut after a digest, as a hard kill cuts it: the writes it sealed last read lost with that thread's tape, none fails, under ${threads}`, async () => {
+  const whole = await opened('base', 1, threads)
+  const { trace } = await seedTrace('base', 1, threads)
+  const { cut, s, l, thread } = cutTrace(trace, whole.tr)
   const o = fromTrace('base-1-cut', new Sim(module), cut)
-  // The cut life still replays the same: the cut is a hard kill's, not a broken tape.
+  // The cut tape still replays the same: the cut is a hard kill's, not a broken tape. But a world's
+  // tapes lose no end, so with several threads the life's line view is red: a call's part is gone
+  // (spec/SHELL.md 2.15, "As built at HT6: the picks", 4).
   const r = replayRun(o)
-  assert.equal(r.same, r.lives, r.lines.join('\n'))
+  if (threads === 'one') assert.equal(r.same, r.lives, r.lines.join('\n'))
+  else {
+    assert.equal(r.same, r.lives - 1, r.lines.join('\n'))
+    assert.match(r.lines.find((x) => !x.includes(': same (')) ?? '', new RegExp(`^server ${s} life ${l}: life ${l}: .*thread ${thread}\\b`))
+    assert.equal(o.tr.gaps.length, 1, o.tr.gaps.join('\n'))
+  }
   // The same log, line for line, but the outcomes and who asked.
   const a = logOf(whole.tr), b = logOf(o.tr)
   const place = (e: Entry): string => `${e.n} ${e.name}/${e.group} ${e.index}.${e.k} ${e.slot}:${e.seq} ${e.version} ${e.what} ${e.key}`
   assert.deepEqual(b.entries.slice(0, b.logged).map(place), a.entries.slice(0, a.logged).map(place))
   // The whole trace has no lost line; the cut one has, naming the cut life as its term's leader.
   let lost = 0
+  const at = whereOf({ s, l, k: thread })
   for (const e of a.entries) assert.ok(e.id === null || !show(whole, a, e).some((x) => / lost with /.test(x)), `whole: ${e.n}`)
   for (const e of b.entries) {
     if (e.id === null) continue
     const lines = show(o, b, e)
     assert.ok(!lines.some((x) => /none on any tape/.test(x)), lines.join('\n'))
-    if (lines.some((x) => x.includes(`judged and sealed: lost with the end of server ${s} life ${l}'s tape (it led group `))) lost++
+    if (lines.some((x) => x.includes(`judged and sealed: lost with the end of ${at}'s tape (it led group `))) lost++
   }
-  assert.ok(lost >= 1, `writes lost with server ${s} life ${l}'s tape: ${lost}`)
+  assert.ok(lost >= 1, `writes lost with ${at}'s tape: ${lost}`)
   // And `list` finds them by their outcome.
   assert.ok(search(b, ['lost']).length >= 1)
   // A world's tapes lose nothing, so the viewer's check takes no lost end there: a write the cut
@@ -247,26 +255,27 @@ test('stepping: n, n, p, /<key> and q, from a pipe as from a person', async (t) 
   assert.deepEqual(heads, ['#1', '#2', '#3', '#2'])
 })
 
-test('replay: each life of seed 1 the same; a digest changed on one tape differs there, and the command fails', async (t) => {
-  const r = replayRun(await opened('base', 1))
+for (const threads of THREADS) test(`replay: each life of seed 1 the same; a digest changed on one tape differs there, and the command fails, under ${threads}`, async (t) => {
+  const r = replayRun(await opened('base', 1, threads))
   assert.ok(r.lives >= 3)
   assert.equal(r.same, r.lives, r.lines.join('\n'))
-  for (const l of r.lines) assert.match(l, /^server \d+ life \d+: same \(\d+ inputs\)$/)
-  // One byte of server 0 life 1's last digest changed: that life differs by its effects, the rest are the same.
-  const { trace, line } = await seedTrace('base', 1)
+  for (const l of r.lines) assert.match(l, threads === 'one' ? /^server \d+ life \d+: same \(\d+ inputs\)$/ : /^server \d+ life \d+: same \(\d+ inputs(?: on \d+ threads)?\)$/)
+  // One byte of the last digest of server 0 life 1's last thread changed: that life differs by its effects, the rest are the same.
+  const { trace, line } = await seedTrace('base', 1, threads)
   const bad = trace.map((x) => ({ ...x, tapes: [...x.tapes] })) as SeedTrace
   bad.run = trace.run
   bad.history = trace.history
-  const tape = oneTape((trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[])
+  const tapes = (trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[]
+  const tape = tapes.at(-1) as Uint8Array
   const last = events(tape).filter((ev) => ev.kind === DIGEST).pop()
   assert.ok(last !== undefined)
   const copy = tape.slice()
   const at = last.bytes.byteOffset - tape.byteOffset + last.bytes.length - 1
   copy[at] = (copy[at] as number) ^ 1
-  ;(bad[0] as SeedTrace[number]).tapes[0] = [copy]
+  ;(bad[0] as SeedTrace[number]).tapes[0] = [...tapes.slice(0, -1), copy]
   const q = replayRun(fromTrace('base-1-bad', new Sim(module), bad))
   assert.equal(q.same, q.lives - 1, q.lines.join('\n'))
-  assert.match(q.lines[0] as string, /^server 0 life 1: life 1: differs at input \d+ .*its effects$/)
+  assert.match(q.lines[0] as string, threads === 'one' ? /^server 0 life 1: life 1: differs at input \d+ .*its effects$/ : new RegExp(`^server 0 life 1: life 1 thread ${tapes.length - 1}: differs at input \\d+ .*its effects$`))
   const folder = writeTrace(scratch(t), 'base', 1, line, bad)
   const c = spawnSync(process.execPath, ['--experimental-strip-types', path.join(ROOT, 'world', 'debug.ts'), folder, 'replay'], { encoding: 'utf8' })
   assert.equal(c.status, 1, c.stdout + c.stderr)
@@ -314,19 +323,28 @@ test('the clock note: a hop whose clock reads before its cause\'s on another ser
   assert.equal(noteOf({ step: 4, at: null, t: 1, who: '-', what: '-', pos: '-' }), '')
 })
 
-test('a forward\'s cause is the copy on its link\'s other end, when several writers share one identity', async () => {
+for (const threads of THREADS) test(`a forward's cause is the copy on its link's other end, when several writers share one identity, under ${threads}`, async () => {
   // `two` runs a second deriver under the same name, so each record's write has a copy on two
   // servers with the same copy number (spec/DEBUGGER.md 3, step 1). Seeds 1 and 3 were picked
   // because pairing by copy number alone puts some forwards under the other server's copy.
   let forwards = 0
   for (const seed of [1, 3]) {
-    const o = await opened('two', seed)
+    // Client 1's two scripted frames in another form (a float of 2.0, a NaN): the server reads each in
+    // its legal form and may forward it, and the client's strict reader reads no copy of it, so its
+    // forward has no copy to come from.
+    let unread = 0
+    const o = await opened('two', seed, threads)
     const log = logOf(o.tr)
     for (const e of log.entries) {
       if (e.id === null) continue
       const w = log.writes.get(e.id)
       if (w === undefined) continue
-      const hs = steps(o.tr, follow(o.tr, w))
+      const p = follow(o.tr, w)
+      const hs = steps(o.tr, p)
+      if (p.arrivals.length > 0 && p.arrivals.every((a) => a.via === 'member')) {
+        unread++
+        continue
+      }
       for (const [i, h] of hs.entries()) {
         assert.equal(noteOf(h), '', `two ${seed} #${e.n}: one clock, no note: ${h.what}`)
         if (!h.what.startsWith('the ask is forwarded')) continue
@@ -338,6 +356,7 @@ test('a forward\'s cause is the copy on its link\'s other end, when several writ
         assert.ok(before.some((x) => x.at?.s === h.cause?.s && x.t === h.cause?.t && !x.what.startsWith('the ask is forwarded')), `two ${seed} #${e.n}: after its sender's copy`)
       }
     }
+    assert.ok(unread <= (threads === 'one' ? 0 : 2), `two ${seed}: ${unread} writes forwarded with no copy of them read`)
   }
   assert.ok(forwards > 100, `two: ${forwards} forwards`)
 })

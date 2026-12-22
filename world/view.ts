@@ -2,9 +2,10 @@
 // through a kept trace, hop by hop, each hop found by an identity and never by time.
 //
 // It reads a trace folder (its tapes, journals, run.txt and the seed's history) and replays each
-// server life twice through the WASM build: `full_replay_sent` gives the frames Node handed out
-// and the batches it proposed, the effects no trace stores, and `full_replay_lines` (R9's) what
-// each line call gave the main thread. The hops: the call (the client's `invoke` line, or the
+// server life once through the WASM build: `full_replay_views` gives, for each of its kernel
+// threads, the frames Node handed out, the batches it proposed and the hand-offs it made, the
+// effects no trace stores, and for the life what each line call gave the main thread. The hops: the
+// call (the client's `invoke` line, or the
 // hand-in of a server's own ask); each copy of its ask arriving (a frame on a client's link, a
 // forward on a member's link, or the hand-in); each batch proposed that holds it (sealed); the
 // leader's own entry at its index; each copy's commit and apply of that index (read from the sent
@@ -14,6 +15,12 @@
 // marked write, that write's record and its answer. A write is named by its resource, stream,
 // slot and number; a link within its server's life, since link numbers start again at each life.
 // A hop's time is the server's clock as its tape last told it (the last Tick before the event).
+//
+// A life may have run several kernel threads, each with a tape of its own (spec/SHELL.md 2.15, "As
+// built at HT6: the picks"). A place is then a server, a life, a thread and an input: two inputs are
+// put in order by their numbers only on one thread's tape, and across tapes by the next Tick. An
+// ask of a frame that several threads took in part is read where the thread's list names it, and
+// what crossed from one thread to another is held to have gone out and come in (`Trace.threads`).
 //
 //   node world/view.ts <trace> [--write <c>:<n> | --write s<k>:<n>] [--html <file>]
 //       prints one write's hops; with no --write the first client write answered `done`, else
@@ -44,11 +51,11 @@ import { Reader } from '../client/src/codec/num.ts'
 import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { type SeedTrace, events, layout, oneTape, panicText, readTrace } from './tape.ts'
+import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
 import { CONFIG, ROOT, type RunInfo, START_MS, Sim, loadModule, modulePath } from './wasm.ts'
 
 /** The tape's kinds the viewer reads (SHAPES 11.10). */
-const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17
+const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, TAKE = 11, DIGEST = 17, HAND = 23, PART = 25
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
@@ -57,6 +64,8 @@ const BATCHES = 1, ANSWERS = 9
  * name: a leader's own entry (`Appended`), a commit index risen, an entry with a batch applied.
  */
 const SENT_FRAME = 1, SENT_BATCH = 2, SENT_APPENDED = 3, SENT_COMMITTED = 4, SENT_APPLY = 5
+/** Since HT6, a hand-off the thread made, and where it goes: `io` (0), a group's thread (1), every thread but a resource's two (2). */
+const SENT_HAND = 6, TO_GROUP = 1
 /** A local link inside Node has bit 31 set (server/DESIGN.md 2.10), so it is never a socket's. */
 export const LOCAL = 2 ** 31
 /** A deriver reader's stream, bit 63 (SHAPES 5.2 field 5); its source slot is in bits 0 to 11. */
@@ -70,8 +79,8 @@ const EPOCH = 0
 /** Where a resource's two groups split its slots (server/DESIGN.md 2.4). */
 const SPLIT = 2048
 
-/** Where something is on a server's tape: its server, life, input (from 1), event (from 0) and world time. */
-export interface At { readonly s: number, readonly l: number, readonly n: number, readonly e: number, readonly t: number }
+/** Where something is on a server's tapes: its server, life, kernel thread, input (from 1), event (from 0) and world time. */
+export interface At { readonly s: number, readonly l: number, readonly k: number, readonly n: number, readonly e: number, readonly t: number }
 
 /** A copy of an ask arriving: on a client's link, a member's link (a forward), or a hand-in (an own ask, its link local). */
 export interface Arrival extends At { readonly link: number, readonly via: 'client' | 'member' | 'hand-in', readonly ask: number, readonly copy: number, id: string, resource: string, readonly name: string | null, readonly key: string, readonly mark: boolean }
@@ -79,8 +88,8 @@ export interface Arrival extends At { readonly link: number, readonly via: 'clie
 /** An answer handed out: an `ANSWER` frame on a link, or a kind 9 item to a local link. */
 export interface Answered extends At { readonly link: number, readonly ask: number, readonly code: number, readonly version: Parts | null }
 
-/** A batch proposed (sealed), or applied, with its bytes as a key. */
-export interface Batch extends At { readonly group: string, readonly key: string, readonly index: number }
+/** A batch proposed (sealed), or applied, with its bytes as a key and its term. */
+export interface Batch extends At { readonly group: string, readonly key: string, readonly term: number, readonly index: number }
 
 /** A Raft fact naming an index of a group. */
 export interface Fact extends At { readonly group: string, readonly index: number }
@@ -116,12 +125,18 @@ export interface Write {
   readonly link?: string
 }
 
+/** One kernel thread of a life: its number and its tape. */
+export interface ThreadIn { readonly k: number, readonly tape: Uint8Array }
+
 /**
- * One server life as the viewer reads it: its number (a world life's from 1, a real life's its
- * epoch), its tape, and its two views, each its bytes or why it has none; or why the life has
- * neither.
+ * A life's views: each thread's sent view, in the threads' order, or why it has none; the life's
+ * line view, or why; and `end`, why the line view stops before the front's tape does (a hard kill
+ * lost a tape's end; spec/SHELL.md 2.15, "As built at HT6: the picks", 4), or null.
  */
-export interface LifeIn { readonly l: number, readonly tape: Uint8Array, readonly views: () => string | { sent: Uint8Array | string, lines: Uint8Array | string } }
+export interface Views { readonly sent: readonly (Uint8Array | string)[], readonly lines: Uint8Array | string, readonly end: string | null }
+
+/** One server life as the viewer reads it: its number (a world life's from 1, a real life's its epoch), its threads and its views. */
+export interface LifeIn { readonly l: number, readonly threads: readonly ThreadIn[], readonly views: () => Views }
 
 /**
  * What a trace is read from: a world's kept trace, replayed by the WASM build (`run` and its
@@ -130,51 +145,69 @@ export interface LifeIn { readonly l: number, readonly tape: Uint8Array, readonl
  */
 export interface Source { readonly run: RunInfo | null, readonly history: string | undefined, readonly servers: readonly (readonly LifeIn[])[] }
 
-/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count: the common four and three more fields. */
-const APPEND = 0x12, APPEND_FIELDS = 66
+/** `APPEND` (SHAPES 7.4), its bytes before its entries' count (the common four and three more fields), and its flag of a context after them. */
+const APPEND = 0x12, APPEND_FIELDS = 66, APPEND_CONTEXT = 1 << 4
+
+/** A message of a frame received: whether the thread takes it, and its place in the frame. */
+export interface Taken extends Message { readonly mine: boolean, readonly place: number }
 
 /**
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
  * own Raft verbs (under `Inside`, spec/SHELL.md 5.1, as built at H4c), which the client's reader
  * does not read, gives its other messages, each walked by its head. A frame in its pointer form
  * (`pointed`: R12, kind 1's form since H4c) has each `APPEND`'s batches left out, so an `APPEND` is
- * walked by its entries, each a term and a type, since its length counts the batches.
+ * walked by its entries, each a term and a type, and its context if it has one, since its length
+ * counts the batches. A frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every
+ * message, each marked with whether the thread takes it; its pointer form left out the batches of
+ * the `APPEND`s on its list alone.
  */
-const messagesOf = (frame: Uint8Array, pointed = false): Message[] => {
+export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
-  const out: Message[] = []
-  let raft = pointed
-  for (let at = HEAD; at + MESSAGE_HEAD <= frame.length;) {
-    const verb = frame[at] as number, len = v.getUint32(at + 2, true)
-    if (pointed && verb === APPEND) {
+  const out: Taken[] = []
+  let raft = pointed || list !== null
+  for (let at = HEAD, place = 0; at + MESSAGE_HEAD <= frame.length; place++) {
+    const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
+    const mine = list === null || list.has(place)
+    if (pointed && mine && verb === APPEND) {
       const r = new Reader(frame, at + MESSAGE_HEAD + APPEND_FIELDS)
       for (let k = r.varint(); k > 0; k--) r.take(9)
+      if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
       at = r.at
       continue
     }
     if (verb >= VOTE && verb <= REPAIRED) raft = true
-    else out.push({ verb, flags: frame[at + 1] as number, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len) })
+    else out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
     at += MESSAGE_HEAD + len
   }
-  return raft ? out : readFrame(frame).messages
+  // A frame of no Raft verb, taken whole, is read strictly too: a bad one throws.
+  if (!raft) readFrame(frame)
+  return out
 }
 
 /**
- * A frame event's body (SHAPES 10.4, kind 1): its link, and its frame; in the pointer form (the
- * link's bit 31 set, since H4c), the link with the bit clear, and the frame after the list of rows,
- * its batches left out.
+ * A frame event's body (SHAPES 10.4): its link and its frame. Kind 1, a frame taken whole; in its
+ * pointer form (the link's bit 31 set, since H4c), the link with the bit clear, and the frame after
+ * the list of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its
+ * messages' places comes after the link, before the list of rows.
  */
-const frameEvent = (body: Uint8Array): { link: number, frame: Uint8Array, pointed: boolean } => {
+const frameEvent = (body: Uint8Array, part: boolean): { link: number, frame: Uint8Array, pointed: boolean, list: ReadonlySet<number> | null } => {
   const r = new Reader(body)
-  const link = r.u32()
-  if (link < LOCAL) return { link, frame: body.subarray(4), pointed: false }
-  const count = r.varint()
-  r.take(8)
-  for (let k = 1; k < count; k++) r.varint()
-  return { link: link - LOCAL, frame: body.subarray(r.at), pointed: true }
+  const at = r.u32()
+  const pointed = at >= LOCAL
+  let list: Set<number> | null = null
+  if (part) {
+    list = new Set()
+    for (let k = r.varint(); k > 0; k--) list.add(r.varint())
+  }
+  if (pointed) {
+    const count = r.varint()
+    r.take(8)
+    for (let k = 1; k < count; k++) r.varint()
+  }
+  return { link: pointed ? at - LOCAL : at, frame: body.subarray(r.at), pointed, list }
 }
 
-export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+export const hex = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('hex')
 export const hex16 = (n: bigint): string => n.toString(16).padStart(16, '0')
 /** A write's identity: its resource's id, its stream, its slot and its number (a stream is a resource's). */
 export const idOf = (resource: string, stream: bigint, slot: number, number: number | bigint): string => `${resource}/${hex16(stream)}/${slot}/${number}`
@@ -199,13 +232,54 @@ const recordId = (resource: string, r: LogRecord): { id: string, slot: number } 
   return null
 }
 
+/** A batch as the trace keeps it: its bytes as a key, its resource and term, and its writes, each its id, slot and sequence. */
+interface Read { readonly key: string, readonly resource: string, readonly term: number, readonly writes: readonly { id: string, slot: number, seq: number }[] }
+
+/** Bytes in base64, with no copy of them made first. */
+const base64 = (b: Uint8Array): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString('base64')
+
 export const ZERO = '0'.repeat(32)
 
 /**
  * Hop 7's join: an answer is to a copy when it went out in the copy's server life, on its link,
- * to its ask number (RECORDER 5.3, RP10: never by the ask number alone).
+ * to its ask number (RECORDER 5.3, RP10: never by the ask number alone). A link's ask numbers are
+ * its own on every kernel thread of the life, so the key names no thread.
  */
-export const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask
+const joinKey = (x: { readonly s: number, readonly l: number, readonly link: number, readonly ask: number }): string => `${x.s}/${x.l}/${x.link}/${x.ask}`
+export const joins = (a: Answered, c: Arrival): boolean => joinKey(a) === joinKey(c)
+
+/** A place's server, life and, when it is not thread 0, kernel thread, in words. */
+export const whereOf = (a: { readonly s: number, readonly l: number, readonly k: number }): string => `server ${a.s} life ${a.l}${a.k === 0 ? '' : ` thread ${a.k}`}`
+
+/** A sub on a link of one thread: `<server>/<life>/<thread>/<link>/<sub>`. */
+const subKey = (a: { readonly s: number, readonly l: number, readonly k: number }, link: number, sub: number): string => `${a.s}/${a.l}/${a.k}/${link}/${sub}`
+
+/** The hand-offs a thread takes from another (tape kind 23): 1, 2, 5, 6, 8, and 7 when it says applied. `io` makes the rest itself: 3, 4, 7 with never applied, and 9 to 12. */
+const fromThread = (body: Uint8Array): boolean => {
+  const form = body[0] ?? 0
+  return form === 1 || form === 2 || form === 5 || form === 6 || form === 8 || (form === 7 && body[body.length - 1] === 1)
+}
+
+/** One input of a thread: its event, its time, and the time of the first Tick at or after it (its bound; `upper`). */
+interface Input { readonly e: number, readonly t: number, u: number }
+
+/** What one server life's threads handed each other, and its link's frames taken in part, until they are paired (`Trace.threads`). */
+interface LifeOf {
+  readonly s: number
+  readonly l: number
+  readonly threads: readonly number[]
+  /** Whether each thread's tape ends with a digest, as a clean stop leaves it (RECORDER 2.4); a world's tapes lose no end. */
+  readonly whole: boolean
+  /** The thread each group's open went to (form 10), by `<resource number>/<group>`. */
+  readonly route: Map<string, number>
+  readonly sent: { at: At, to: number, resource: number, group: number, body: Uint8Array }[]
+  readonly took: { at: At, body: Uint8Array }[]
+  /** Each frame with an ask that a thread took in part, by what makes it that frame: the asks of its places, and the places each thread took. */
+  readonly parts: Map<string, { link: number, asks: Map<number, number>, took: Map<number, Set<number>[]> }>
+}
+
+/** What `Trace.threads` found: the first thing red, or null, and what it paired. */
+export interface Threads { readonly red: string | null, readonly hands: number, readonly parts: number }
 
 /** All a trace holds, read once: the inputs from the tapes, the effects from the replays. */
 export class Trace {
@@ -215,9 +289,11 @@ export class Trace {
   /** A real run's: followed from the ask's arrival to the `DELTA` leaving (RECORDER 2.10). */
   readonly real: boolean
   readonly servers: number
+  /** Whether some life ran several kernel threads, each with a clock of its own tape's. */
+  readonly several: boolean
   readonly lines: Line[] | null
   readonly arrivals = new Map<string, Arrival[]>()
-  /** Own writes, by server, in tape order, each once by its first copy. */
+  /** Own writes, by server, in their lives' order and then their ask numbers', each once by its first copy. */
   readonly own: Arrival[][] = []
   readonly seals = new Map<string, Batch[]>()
   readonly applies = new Map<string, Batch[]>()
@@ -226,47 +302,73 @@ export class Trace {
   readonly placed = new Map<string, Placed[]>()
   readonly answers: Answered[] = []
   readonly carried = new Map<string, Carried[]>()
-  readonly pictures: Carried[] = []
-  readonly subs: Subscription[] = []
+  /** Each `SUB` that arrived on a client's link, by its thread, its link and its sub number, in the tape's order (`subKey`). */
+  readonly subs = new Map<string, Subscription[]>()
   /** Each `DELTA` and picture part sent, by the sub it names, to find its `SUB` again. */
   readonly heard: { at: At, link: number, sub: number, verb: 'DELTA' | 'SNAP' }[] = []
-  /** Each link's client stream, by `<server>/<life>/<link>`. */
-  readonly sessions = new Map<string, string>()
-  /** Each take's committed batches, by server: the batch keys of its kind 1 items. */
-  readonly takes: { at: At, keys: Set<string> }[][] = []
+  /** Each link's client streams, by `<server>/<life>/<link>`, in the order read. */
+  readonly sessions = new Map<string, Set<string>>()
+  /** Each server's takes by the batches they held: a batch's first (kind 1 items). */
+  readonly takes: Map<string, At>[] = []
   /** Each resource's name by its id, and its id by its name: from asks that carry both, and hints' answers. */
   readonly names = new Map<string, string>()
   readonly ids = new Map<string, string>()
   /** Each ask that carried a resource's name, by `<server>/<life>/<link>/<ask>`, for its answer's id. */
   readonly #named = new Map<string, string>()
-  /** Why a life gave no effects: a replay that differs or faults. */
+  /** Why a thread or a life gave no effects: a replay that differs or faults. */
   readonly gaps: string[] = []
-  /**
-   * Each server life's inputs: its event, its time, and the time of the first Tick at or after it
-   * (a real run's bound for the order across servers; in a world's, its time).
-   */
-  readonly #inputs = new Map<string, { e: number, t: number, u: number }[]>()
+  /** Each life whose line view stops before the front's tape does, and why (spec/SHELL.md 2.15, "As built at HT6: the picks", 4). */
+  readonly ends: string[] = []
+  /** Each thread's inputs, by `<server>/<life>/<thread>`. */
+  readonly #inputs = new Map<string, Input[]>()
   /** Each link's role from its `HELLO`, by `<server>/<life>/<link>`. */
   readonly roles = new Map<string, string>()
   /** Each member link's peer, its `HELLO`'s member id (hex), by `<server>/<life>/<link>`. */
   readonly members = new Map<string, string>()
   /** The wall clock's milliseconds that time 0 stands for: the world's start, or a real run's earliest Tick. */
   readonly #base: number
+  // The keys a write's hops are found by (spec/SHELL.md 2.15, "As built at HT6: the picks", 12), so
+  // no write's path reads the trace again.
+  /** The answers to one ask number of one link (`joinKey`). */
+  readonly #answersTo = new Map<string, Answered[]>()
+  /** The links of a server life that carried an answer to one ask number, by `<server>/<life>/<ask>`. */
+  readonly #answered = new Map<string, Set<number>>()
+  readonly #appendedAt = new Map<string, Fact[]>()
+  /** Each copy's commit facts that raised its commit index, so both their inputs and their indexes rise. */
+  readonly #raised = new Map<string, Fact[]>()
+  /** Pictures' rows, by their sub (`subKey`) and slot. */
+  readonly #pictures = new Map<string, Carried[]>()
+  /** Marked own writes, by their server, their source's slot and the sequence they mark (`srchi-marks.9`). */
+  readonly #marks = new Map<string, Arrival[]>()
+  readonly #batches = new Map<string, Read>()
+  readonly #lives: LifeOf[] = []
+  #threads: Threads | null = null
+  #subsOf: Map<string, Subscription[]> | null = null
+  #processes: Map<number, Map<string, Subscription[]>> | null = null
 
   constructor(folder: string, src: Source) {
     this.folder = folder
     this.run = src.run
     this.real = src.run === null
     this.servers = src.servers.length
+    this.several = src.servers.some((lives) => lives.some((x) => x.threads.length > 1))
     this.lines = src.history === undefined ? null : src.history.split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as Line)
-    this.#base = this.real ? Math.min(...src.servers.flat().map((x) => firstTick(x.tape))) : START_MS
+    const read = src.servers.map((lives) => lives.map((x) => ({ x, threads: x.threads.map((t) => ({ k: t.k, evs: events(t.tape) })) })))
+    this.#base = this.real ? Math.min(...read.flat().flatMap((x) => x.threads).map((t) => firstTick(t.evs))) : START_MS
     if (!Number.isFinite(this.#base)) this.#base = 0
     const raw: Arrival[] = []
-    for (const [s, lives] of src.servers.entries()) {
+    for (const [s, lives] of read.entries()) {
       this.own[s] = []
-      this.takes[s] = []
-      for (const x of lives) this.#life(s, x.l, x.tape, raw)
-      for (const x of lives) this.#effects(s, x.l, x.views())
+      this.takes[s] = new Map()
+      const of = lives.map(({ x, threads }): LifeOf => ({
+        s, l: x.l,
+        threads: threads.map((t) => t.k),
+        whole: !this.real || threads.every((t) => t.evs.at(-1)?.kind === DIGEST),
+        route: new Map(), sent: [], took: [], parts: new Map(),
+      }))
+      this.#lives.push(...of)
+      for (const [i, { threads }] of lives.entries()) for (const t of threads) this.#life(of[i] as LifeOf, t.k, t.evs, raw)
+      for (const [i, { x }] of lives.entries()) this.#effects(of[i] as LifeOf, x.views())
     }
     for (const [id, name] of this.names) this.ids.set(name, id)
     // Each copy named by its resource's id: a first contact's ask carries its name alone.
@@ -277,41 +379,49 @@ export class Trace {
       a.resource = a.resource !== ZERO ? a.resource : (a.name === null ? undefined : this.ids.get(a.name)) ?? ZERO
       a.id = `${a.resource}/${a.key}`
       push(this.arrivals, a.id, a)
-      if (a.via === 'hand-in' && !a.mark && !own.has(a.id)) {
+      if (a.via !== 'hand-in') continue
+      const [stream, , number] = a.key.split('/') as [string, string, string]
+      const from = BigInt(`0x${stream}`)
+      if ((from & MARK) !== 0n) push(this.#marks, `${a.s}/${Number(from & 0xfffn)}/${BigInt(number) >> 8n}`, a)
+      if (!a.mark && !own.has(a.id)) {
         own.add(a.id)
         this.own[a.s]?.push(a)
       }
     }
+    // A life's threads have no one order of inputs, so its own writes come by ask number, which the
+    // line gives in the order they were made.
+    for (const xs of this.own) xs.sort((a, b) => a.l - b.l || a.link - b.link || a.ask - b.ask)
   }
 
-  /** The time of input `n` of a server life. */
-  at(s: number, l: number, n: number): At {
-    const x = this.#inputs.get(`${s}/${l}`)?.[n - 1]
-    return { s, l, n, e: x?.e ?? -1, t: x?.t ?? -1 }
-  }
+  /** The time of input `n` of a thread. */
+  at(s: number, l: number, k: number, n: number): At { return placeOf(s, l, k, n, this.#inputs.get(`${s}/${l}/${k}`)) }
 
   /**
-   * The latest time a hop can have happened at: in a real run, the time of the first Tick at or
-   * after it on its tape (none, no bound), read by its input, since its own time is the last Tick's
-   * before it; in a world's, its time (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 5).
+   * The latest time a hop can have happened at: in a real run, and in a trace of several kernel
+   * threads a life, the time of the first Tick at or after it on its tape (none, no bound), read by
+   * its input, since its own time is the last Tick's before it; in a world's of one thread a life,
+   * its time (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 5; 2.15, "As built at HT6:
+   * the picks", 5).
    */
   upper(a: At): number {
-    return this.real ? (this.#inputs.get(`${a.s}/${a.l}`)?.[a.n - 1]?.u ?? a.t) : a.t
+    return this.real || this.several ? (this.#inputs.get(`${a.s}/${a.l}/${a.k}`)?.[a.n - 1]?.u ?? a.t) : a.t
   }
 
-  /** One life's tape: its links, arrivals, subs and own asks. */
-  #life(s: number, l: number, tape: Uint8Array, raw: Arrival[]): void {
-    const evs = events(tape)
+  /** One thread's tape: its links, arrivals, subs, own asks and hand-offs taken. */
+  #life(of: LifeOf, k: number, evs: ReturnType<typeof events>, raw: Arrival[]): void {
+    const { s, l } = of
     const first = evs.find((ev) => ev.kind === TICK)
+    const bounded = this.real || this.several
     let t = first === undefined ? 0 : this.#tick(first.body)
-    const inputs: { e: number, t: number, u: number }[] = []
-    this.#inputs.set(`${s}/${l}`, inputs)
+    const inputs: Input[] = []
+    this.#inputs.set(`${s}/${l}/${k}`, inputs)
     const roles = new Map<number, string>()
     for (const [e, ev] of evs.entries()) {
       if (ev.kind === DIGEST) continue
       if (ev.kind === TICK) t = this.#tick(ev.body)
-      inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
-      const at: At = { s, l, n: inputs.length, e, t }
+      inputs.push({ e, t, u: ev.kind === TICK || !bounded ? t : Infinity })
+      if (ev.kind !== LINK_UP && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
+      const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
       try {
         if (ev.kind === LINK_UP) {
@@ -320,17 +430,22 @@ export class Trace {
           roles.set(link, h.role)
           this.roles.set(`${s}/${l}/${link}`, h.role)
           if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
-        } else if (ev.kind === FRAME) {
-          const { link, frame, pointed } = frameEvent(ev.body)
+        } else if (ev.kind === FRAME || ev.kind === PART) {
+          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === PART)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
-          for (const m of messagesOf(frame, pointed)) {
-            if (m.verb === ASK) this.#ask(at, link, via, readAsk(m.flags, m.body), raw)
-            else if (m.verb === SUB) {
+          const asks: { place: number, ask: number, mine: boolean }[] = []
+          for (const m of messagesOf(frame, pointed, list)) {
+            if (m.verb === ASK) {
+              const a = readAsk(m.flags, m.body)
+              asks.push({ place: m.place, ask: a.ask, mine: m.mine })
+              if (m.mine) this.#ask(at, link, via, a, raw)
+            } else if (m.verb === SUB && m.mine) {
               const sb = readSub(m.body)
               const key = sb.key?.[0]
-              this.subs.push({ ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key) })
+              push(this.subs, subKey(at, link, sb.sub), { ...at, link, sub: sb.sub, resource: hex(sb.resource), selector: sb.selector, group: sb.group, slot: key === undefined ? null : slotOfStep(key) })
             }
           }
+          if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks)
         } else if (ev.kind === HAND_IN) {
           while (!r.done()) {
             const link = r.u32()
@@ -339,15 +454,19 @@ export class Trace {
             const body = r.take(r.u32())
             if (verb === ASK) this.#ask(at, link + LOCAL, 'hand-in', readAsk(flags, body), raw)
           }
+        } else {
+          of.took.push({ at, body: ev.body })
+          // A group's open (form 10, its flag 1) names the thread its group is on.
+          if (r.u8() === 10 && r.u8() === 1) of.route.set(`${r.varint()}/${r.u16()}`, k)
         }
       } catch {
         // A frame that does not read, a scripted bad one among them, is passed over (2.10, R7's picks).
       }
     }
-    // A real run's bound: each input's next Tick, read back from the end.
+    // Each input's bound, its next Tick, read back from the end.
     let next = Infinity
-    for (let k = inputs.length - 1; k >= 0; k--) {
-      const x = inputs[k] as { e: number, t: number, u: number }
+    for (let i = inputs.length - 1; i >= 0; i--) {
+      const x = inputs[i] as Input
       if (x.u !== Infinity) next = x.u
       else x.u = next
     }
@@ -360,7 +479,12 @@ export class Trace {
 
   #ask(at: At, link: number, via: Arrival['via'], a: Ask, raw: Arrival[]): void {
     const stream = hex16(a.numbers.stream)
-    if (via === 'client' && !this.sessions.has(`${at.s}/${at.l}/${link}`)) this.sessions.set(`${at.s}/${at.l}/${link}`, stream)
+    if (via === 'client') {
+      const on = `${at.s}/${at.l}/${link}`
+      const streams = this.sessions.get(on)
+      if (streams === undefined) this.sessions.set(on, new Set([stream]))
+      else streams.add(stream)
+    }
     const resource = hex(a.resource)
     const name = a.check?.name ?? null
     if (name !== null && resource !== ZERO) this.names.set(resource, name)
@@ -371,38 +495,51 @@ export class Trace {
     raw.push({ ...at, link, via, ask: a.ask, copy: a.copy, id: '', resource, name, key, mark: a.numbers.mark === true })
   }
 
-  #apply(at: At, group: string, index: number, bytes: Uint8Array | undefined): void {
-    if (bytes === undefined) return
-    const key = Buffer.from(bytes).toString('base64')
-    const gk = `${group}/${index}`
-    const known = this.applies.has(gk) && (this.applies.get(gk) as Batch[]).some((b) => b.key === key)
-    push(this.applies, gk, { ...at, group, key, index })
-    if (known) return
+  /** A batch read, once whichever copies sealed or applied it. */
+  #batch(bytes: Uint8Array): Read {
+    const key = base64(bytes)
+    const had = this.#batches.get(key)
+    if (had !== undefined) return had
     const b = readBatch(bytes)
     const resource = hex(b.head.resource)
+    const writes: { id: string, slot: number, seq: number }[] = []
     for (const rec of b.records) {
       const r = recordId(resource, rec)
-      if (r !== null) push(this.placed, r.id, { group, index, slot: r.slot, epoch: EPOCH, seq: rec.seq, key, resource })
+      if (r !== null) writes.push({ id: r.id, slot: r.slot, seq: rec.seq })
     }
+    const read: Read = { key, resource, term: Number(b.head.term), writes }
+    this.#batches.set(key, read)
+    return read
   }
 
-  /** One life's effects, from its two views: frames and batches handed out, and its takes. */
-  #effects(s: number, l: number, v: ReturnType<LifeIn['views']>): void {
-    if (typeof v === 'string') {
-      this.gaps.push(`server ${s} life ${l}: ${v}`)
-      return
-    }
-    if (typeof v.sent === 'string') this.gaps.push(`server ${s} life ${l}: ${v.sent}`)
-    else this.#sent(s, l, v.sent)
-    if (typeof v.lines === 'string') this.gaps.push(`server ${s} life ${l}: ${v.lines}`)
-    else this.#lines(s, l, v.lines)
+  #apply(at: At, group: string, index: number, bytes: Uint8Array): void {
+    const { key, resource, term, writes } = this.#batch(bytes)
+    const gk = `${group}/${index}`
+    const known = this.applies.get(gk)?.some((b) => b.key === key) === true
+    push(this.applies, gk, { ...at, group, key, term, index })
+    if (known) return
+    for (const w of writes) push(this.placed, w.id, { group, index, slot: w.slot, epoch: EPOCH, seq: w.seq, key, resource })
   }
 
-  #sent(s: number, l: number, v: Uint8Array): void {
+  /** One life's effects: each thread's frames, batches and hand-offs, and the life's takes. */
+  #effects(of: LifeOf, v: Views): void {
+    for (const [i, k] of of.threads.entries()) {
+      const sent = v.sent[i] ?? 'no sent view'
+      if (typeof sent === 'string') this.gaps.push(`${whereOf({ s: of.s, l: of.l, k })}: ${sent}`)
+      else this.#sent(of, k, sent)
+    }
+    if (typeof v.lines === 'string') this.gaps.push(`server ${of.s} life ${of.l}: ${v.lines}`)
+    else this.#lines(of.s, of.l, v.lines)
+    if (v.end !== null) this.ends.push(`server ${of.s} life ${of.l}: ${v.end}`)
+  }
+
+  #sent(of: LifeOf, k: number, v: Uint8Array): void {
+    const { s, l } = of
+    const inputs = this.#inputs.get(`${s}/${l}/${k}`)
     const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
     for (let i = 0; i < v.length;) {
       const kind = v[i] as number
-      const at = this.at(s, l, dv.getUint32(i + 1, true))
+      const at = placeOf(s, l, k, dv.getUint32(i + 1, true), inputs)
       if (kind === SENT_FRAME) {
         const link = dv.getUint32(i + 5, true)
         const len = dv.getUint32(i + 9, true)
@@ -411,82 +548,100 @@ export class Trace {
       } else if (kind === SENT_BATCH) {
         const group = `${hex(v.subarray(i + 5, i + 21))}:${dv.getUint16(i + 21, true)}`
         const len = dv.getUint32(i + 23, true)
-        const bytes = v.subarray(i + 27, i + 27 + len)
-        const key = Buffer.from(bytes).toString('base64')
-        const b = readBatch(bytes)
-        for (const rec of b.records) {
-          const r = recordId(hex(b.head.resource), rec)
-          if (r !== null) push(this.seals, r.id, { ...at, group, key, index: 0 })
-        }
+        const { key, term, writes } = this.#batch(v.subarray(i + 27, i + 27 + len))
+        for (const w of writes) push(this.seals, w.id, { ...at, group, key, term, index: 0 })
         i += 27 + len
       } else if (kind === SENT_APPENDED || kind === SENT_COMMITTED || kind === SENT_APPLY) {
         const group = `${hex(v.subarray(i + 5, i + 21))}:${dv.getUint16(i + 21, true)}`
         const index = Number(dv.getBigUint64(i + 23, true))
-        if (kind === SENT_APPENDED) this.appended.push({ ...at, group, index })
-        else if (kind === SENT_COMMITTED) this.commits.push({ ...at, group, index })
-        if (kind !== SENT_APPLY) {
-          i += 31
+        i += 31
+        if (kind === SENT_APPLY) {
+          const len = dv.getUint32(i, true)
+          this.#apply(at, group, index, v.subarray(i + 4, i + 4 + len))
+          i += 4 + len
           continue
         }
-        const len = dv.getUint32(i + 31, true)
-        this.#apply(at, group, index, v.subarray(i + 35, i + 35 + len))
-        i += 35 + len
+        const f: Fact = { ...at, group, index }
+        if (kind === SENT_APPENDED) {
+          this.appended.push(f)
+          push(this.#appendedAt, `${s}/${l}/${k}/${group}/${index}`, f)
+          continue
+        }
+        this.commits.push(f)
+        const on = `${s}/${l}/${k}/${group}`
+        const raised = this.#raised.get(on)
+        if (raised === undefined) this.#raised.set(on, [f])
+        else if ((raised.at(-1) as Fact).index < index) raised.push(f)
+      } else if (kind === SENT_HAND) {
+        const len = dv.getUint32(i + 16, true)
+        of.sent.push({ at, to: v[i + 5] as number, resource: Number(dv.getBigUint64(i + 6, true)), group: dv.getUint16(i + 14, true), body: v.subarray(i + 20, i + 20 + len) })
+        i += 20 + len
       } else throw new Error(`view: a sent view's record of kind ${kind}`)
     }
+  }
+
+  #answer(a: Answered): void {
+    this.answers.push(a)
+    push(this.#answersTo, joinKey(a), a)
+    const key = `${a.s}/${a.l}/${a.ask}`
+    const links = this.#answered.get(key)
+    if (links === undefined) this.#answered.set(key, new Set([a.link]))
+    else links.add(a.link)
   }
 
   #frame(at: At, link: number, bytes: Uint8Array): void {
     for (const m of messagesOf(bytes)) {
       if (m.verb === ANSWER) {
         const a = readAnswer(m.flags, m.body)
-        this.answers.push(answered(at, link, a))
+        this.#answer(answered(at, link, a))
         // A hint's answer gives the id of the resource its ask named (SHAPES 7.5 field 12).
-        const name = this.#named.get(`${at.s}/${at.l}/${link}/${a.ask}`)
+        const name = a.check === null ? undefined : this.#named.get(`${at.s}/${at.l}/${link}/${a.ask}`)
         if (a.check !== null && name !== undefined) this.names.set(hex(a.check.resource), name)
       } else if (m.verb === DELTA) {
         const d = readDelta(m.body)
         this.heard.push({ at, link, sub: d.sub, verb: 'DELTA' })
-        const sb = this.subOf(at, link, d.sub)
+        const resource = this.subOf(at, link, d.sub)?.resource ?? ZERO
         for (const run of d.runs) {
           for (const rec of run.records) {
-            const r = recordId(sb?.resource ?? ZERO, rec)
+            const r = recordId(resource, rec)
             // The epoch is the one the frame's `touched` names for the slot; a slot it does not name has none.
-            if (r !== null) push(this.carried, r.id, { ...at, link, sub: d.sub, slot: r.slot, epoch: d.touched.find((x) => x.slot === r.slot)?.at.epoch ?? -1, seq: rec.seq, resource: sb?.resource ?? ZERO })
+            if (r !== null) push(this.carried, r.id, { ...at, link, sub: d.sub, slot: r.slot, epoch: d.touched.find((x) => x.slot === r.slot)?.at.epoch ?? -1, seq: rec.seq, resource })
           }
         }
       } else if (m.verb === SNAP) {
         const p = readSnap(m.flags, m.body)
         this.heard.push({ at, link, sub: p.sub, verb: 'SNAP' })
         const resource = this.subOf(at, link, p.sub)?.resource ?? ZERO
-        for (const row of p.rows) this.pictures.push({ ...at, link, sub: p.sub, slot: slotOfStep(row.key[0] as string | number), epoch: row.version.epoch, seq: row.version.seq, resource })
+        const on = subKey(at, link, p.sub)
+        for (const row of p.rows) {
+          const slot = slotOfStep(row.key[0] as string | number)
+          push(this.#pictures, `${on}/${slot}`, { ...at, link, sub: p.sub, slot, epoch: row.version.epoch, seq: row.version.seq, resource })
+        }
       }
     }
   }
 
-  /** The `SUB` a `DELTA` or `SNAP` answers: the last on its link, in its life, with its sub number, before it. */
+  /** The `SUB` a `DELTA` or `SNAP` answers: the last on its link, on its thread, with its sub number, before it. */
   subOf(at: At, link: number, sub: number): Subscription | undefined {
-    let found: Subscription | undefined
-    for (const sb of this.subs) if (sb.s === at.s && sb.l === at.l && sb.link === link && sb.sub === sub && sb.n <= at.n) found = sb
-    return found
+    return this.subs.get(subKey(at, link, sub))?.findLast((sb) => sb.n <= at.n)
   }
 
   /** A `DELTA` or picture part whose `SUB` is not found: one the viewer would otherwise pass over quietly. */
   orphans(): string[] {
-    return this.heard.filter((h) => this.subOf(h.at, h.link, h.sub) === undefined).map((h) => `a ${h.verb} on server ${h.at.s} life ${h.at.l} link ${h.link} to sub ${h.sub} has no SUB before it on that link`)
+    return this.heard.filter((h) => this.subOf(h.at, h.link, h.sub) === undefined).map((h) => `a ${h.verb} on ${whereOf(h.at)} link ${h.link} to sub ${h.sub} has no SUB before it on that link`)
   }
 
   #lines(s: number, l: number, v: Uint8Array): void {
     const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
     for (let i = 0; i < v.length;) {
       const kind = v[i] as number
-      const at = this.at(s, l, dv.getUint32(i + 1, true))
+      const at = this.at(s, l, 0, dv.getUint32(i + 1, true))
       const line = Number(dv.getBigUint64(i + 5, true))
       i += 13
       if (kind !== TAKE && kind !== 13) continue
       const body = v.subarray(i, i + line)
       i += line
       if (kind !== TAKE) continue
-      const keys = new Set<string>()
       const r = new Reader(body)
       while (!r.done()) {
         const item = r.u8()
@@ -496,7 +651,8 @@ export class Trace {
           b.take(18)
           while (!b.done()) {
             const len = new DataView(b.b.buffer, b.b.byteOffset + b.at, 4).getUint32(0, true)
-            keys.add(Buffer.from(b.take(len)).toString('base64'))
+            const key = base64(b.take(len))
+            if (this.takes[s]?.has(key) === false) this.takes[s]?.set(key, at)
           }
         } else if (item === ANSWERS) {
           const link = b.u32() + LOCAL
@@ -504,11 +660,140 @@ export class Trace {
           b.varint()
           b.u8()
           const flags = b.u8()
-          this.answers.push(answered(at, link, readAnswer(flags, b.take(b.u32()))))
+          this.#answer(answered(at, link, readAnswer(flags, b.take(b.u32()))))
         }
       }
-      if (keys.size > 0) this.takes[s]?.push({ at, keys })
     }
+  }
+
+  /** The answers to one copy of an ask. */
+  answersTo(c: Arrival): readonly Answered[] { return this.#answersTo.get(joinKey(c)) ?? [] }
+
+  /** Whether another link of the copy's server life carried an answer to the same ask number (RP10's ground). */
+  shared(c: Arrival): boolean {
+    const links = this.#answered.get(`${c.s}/${c.l}/${c.ask}`)
+    return links !== undefined && links.size > (links.has(c.link) ? 1 : 0)
+  }
+
+  /** The leader's own entry of a batch at `index`: the first on its thread at or after its seal, else the first there. */
+  appendedOf(seal: Batch): Fact | null {
+    const fs = this.#appendedAt.get(`${seal.s}/${seal.l}/${seal.k}/${seal.group}/${seal.index}`) ?? []
+    return fs.find((f) => f.n >= seal.n) ?? fs[0] ?? null
+  }
+
+  /** The commit that covered an entry a copy applied: the first of its thread to reach the entry's index, no later than the apply. */
+  commitOf(a: Batch): Fact | null {
+    const fs = this.#raised.get(`${a.s}/${a.l}/${a.k}/${a.group}`) ?? []
+    let lo = 0, hi = fs.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if ((fs[mid] as Fact).index < a.index) lo = mid + 1
+      else hi = mid
+    }
+    const f = fs[lo]
+    return f !== undefined && f.n <= a.n ? f : null
+  }
+
+  /** A sub's pictures' rows on a slot. */
+  picturesOf(sb: Subscription, slot: number): readonly Carried[] { return this.#pictures.get(`${subKey(sb, sb.link, sb.sub)}/${slot}`) ?? [] }
+
+  /** A deriver's marked writes on server `s` for the record at `p` (`srchi-marks.9`): its source's slot, and its sequence in the number. */
+  marksOf(s: number, p: Placed): readonly Arrival[] { return this.#marks.get(`${s}/${p.slot}/${p.seq}`) ?? [] }
+
+  /** Every `SUB` of a resource, in the order read. */
+  subsOf(resource: string): readonly Subscription[] {
+    if (this.#subsOf === null) {
+      this.#subsOf = new Map()
+      for (const subs of this.subs.values()) for (const sb of subs) push(this.#subsOf, sb.resource, sb)
+    }
+    return this.#subsOf.get(resource) ?? []
+  }
+
+  /** Each client process of the history, with its `SUB`s in state mode by resource: a link's process is the one whose stream the link carried. */
+  processes(): ReadonlyMap<number, ReadonlyMap<string, readonly Subscription[]>> {
+    if (this.#processes !== null) return this.#processes
+    const of = new Map<string, number>()
+    for (const x of this.lines ?? []) if (x.type === 'invoke' && typeof x.stream === 'string') of.set(x.stream, x.process)
+    const out = new Map<number, Map<string, Subscription[]>>()
+    for (const p of of.values()) if (!out.has(p)) out.set(p, new Map())
+    const link = new Map<string, number>()
+    for (const [on, streams] of this.sessions) {
+      const known = [...streams].find((x) => of.has(x))
+      if (known !== undefined) link.set(on, of.get(known) as number)
+    }
+    for (const subs of this.subs.values()) {
+      for (const sb of subs) {
+        const p = link.get(`${sb.s}/${sb.l}/${sb.link}`)
+        if (p !== undefined && sb.selector !== 3) push(out.get(p) as Map<string, Subscription[]>, sb.resource, sb)
+      }
+    }
+    this.#processes = out
+    return out
+  }
+
+  /**
+   * What several kernel threads of a life had between them (spec/SHELL.md 2.15, "As built at HT6:
+   * the picks", 6 and 7). Each ask of a client's or a member's frame taken in part is on exactly one
+   * thread's list. Each hand-off a thread took from another is one that thread sent: the n-th of a
+   * form and body at a thread with the n-th of them sent to it; and none sent to a group's thread
+   * was passed over, never taken with a later one of the same sender's taken there. A tape's end
+   * lost to a hard kill may hold the other side, so such a life's hand-off with no sender, and its
+   * ask on no list, pass.
+   */
+  threads(): Threads {
+    if (this.#threads !== null) return this.#threads
+    let red: string | null = null, hands = 0, parts = 0
+    const found = (what: string): void => { red ??= what }
+    for (const of of this.#lives) {
+      const where = (k: number): string => whereOf({ s: of.s, l: of.l, k })
+      for (const { link, asks, took } of of.parts.values()) {
+        for (let n = 0; n < Math.max(...[...took.values()].map((x) => x.length)); n++) {
+          parts++
+          for (const [place, ask] of asks) {
+            const on = [...took].filter(([, lists]) => lists[n]?.has(place) === true).map(([k]) => k)
+            if (on.length === 0 && of.whole) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on no thread's list`)
+            if (on.length > 1) found(`a frame taken in part: ask ${ask} on link ${link} of server ${of.s} life ${of.l} is on the lists of threads ${on.join(' and ')}`)
+          }
+        }
+      }
+      // Each send at each thread it goes to, by its bytes; and each sender's to a group's thread, in order.
+      const to = new Map<string, { i: number, lane: string | null }[]>()
+      const lanes = new Map<string, { at: At, form: number, taken: boolean }[]>()
+      for (const x of of.sent) {
+        const group = of.route.get(`${x.resource}/${x.group}`)
+        if (x.to === TO_GROUP) {
+          if (group === undefined) continue
+          const lane = `${x.at.k}/${group}`
+          push(lanes, lane, { at: x.at, form: x.body[0] ?? 0, taken: false })
+          push(to, handKey(group, x.body), { i: (lanes.get(lane)?.length ?? 1) - 1, lane })
+        } else if (x.to > TO_GROUP) {
+          const two = [0, 1].map((g) => of.route.get(`${x.resource}/${g}`))
+          for (const k of of.threads) if (!two.includes(k)) push(to, handKey(k, x.body), { i: 0, lane: null })
+        }
+      }
+      const count = new Map<string, number>()
+      for (const { at, body } of of.took) {
+        if (!fromThread(body)) continue
+        const key = handKey(at.k, body)
+        const n = count.get(key) ?? 0
+        count.set(key, n + 1)
+        const x = to.get(key)?.[n]
+        if (x === undefined) {
+          if (of.whole) found(`a hand-off of form ${body[0]}: ${where(at.k)} took it at input ${at.n}, and no thread sent it`)
+          continue
+        }
+        hands++
+        const sent = x.lane === null ? undefined : lanes.get(x.lane)?.[x.i]
+        if (sent !== undefined) sent.taken = true
+      }
+      for (const [lane, sent] of lanes) {
+        const last = sent.findLastIndex((x) => x.taken)
+        const passed = sent.slice(0, Math.max(0, last)).find((x) => !x.taken)
+        if (passed !== undefined) found(`a hand-off of form ${passed.form}: ${where(passed.at.k)} sent it to thread ${lane.split('/')[1]} at input ${passed.at.n}, which never took it and took a later one`)
+      }
+    }
+    this.#threads = { red, hands, parts }
+    return this.#threads
   }
 
   /** The writes: each client's from the history, in order, then each server's own. */
@@ -526,16 +811,17 @@ export class Trace {
       const resource = this.ids.get((x.key ?? '').split('/')[0] ?? '') ?? ZERO
       out.push({ id: `${resource}/${x.stream}/${x.slot}/${x.number}`, stream: BigInt(`0x${x.stream}`), slot: x.slot as number, number: x.number as string, who: `client ${x.process}`, process: x.process, label: `client ${x.process}'s write ${n}, ${x.f} ${x.key} = ${JSON.stringify(x.value)}`, invoked: x.at, told: ends.get(attempt(x)) ?? null })
     }
-    // A real run's client writes: each by the link its first copy came on, in its order there.
+    // A real run's client writes: each by the link its first copy came on, in its order there, which
+    // is its ask number's: a link's ask numbers rise, whichever threads took them.
     if (this.real) {
       const first = new Map<string, Arrival>()
       for (const xs of this.arrivals.values()) {
         // Its first copy: the lowest copy number, then the earliest.
-        const a = xs.filter((x) => x.via === 'client').sort((x, y) => x.copy - y.copy || x.t - y.t || x.s - y.s || x.l - y.l || x.n - y.n)[0]
+        const a = xs.filter((x) => x.via === 'client').sort((x, y) => x.copy - y.copy || x.t - y.t || x.s - y.s || x.l - y.l || x.k - y.k || x.n - y.n)[0]
         if (a !== undefined) first.set(a.id, a)
       }
       const count = new Map<string, number>()
-      for (const a of [...first.values()].sort((x, y) => x.s - y.s || x.l - y.l || x.link - y.link || x.n - y.n || x.e - y.e)) {
+      for (const a of [...first.values()].sort((x, y) => x.s - y.s || x.l - y.l || x.link - y.link || x.ask - y.ask)) {
         const link = `${a.s}/${a.l}/${a.link}`
         const n = (count.get(link) ?? 0) + 1
         count.set(link, n)
@@ -555,12 +841,33 @@ export class Trace {
   }
 }
 
+/** Input `n` of a thread as a place, its event and time read from the thread's inputs. */
+const placeOf = (s: number, l: number, k: number, n: number, inputs: readonly Input[] | undefined): At => {
+  const x = inputs?.[n - 1]
+  return { s, l, k, n, e: x?.e ?? -1, t: x?.t ?? -1 }
+}
+
+/** A hand-off at the thread it goes to: the thread and the hand-off's bytes. */
+const handKey = (k: number, body: Uint8Array): string => `${k}|${Buffer.from(body.buffer, body.byteOffset, body.length).toString('latin1')}`
+
+/**
+ * One thread's part of a frame with asks, kept with the other threads' parts of it. They are one
+ * frame when the head (its length and checksum among it) and the asks are the same: a pointer form
+ * leaves out other batches on each thread, so the rest may differ.
+ */
+const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: readonly { place: number, ask: number, mine: boolean }[]): void => {
+  const key = `${link}|${hex(frame.subarray(0, HEAD))}|${asks.map((a) => a.ask).join()}`
+  let p = of.parts.get(key)
+  if (p === undefined) of.parts.set(key, p = { link, asks: new Map(asks.map((a) => [a.place, a.ask])), took: new Map() })
+  push(p.took, k, new Set(asks.filter((a) => a.mine).map((a) => a.place)))
+}
+
 /** A Tick's wall clock in milliseconds (SHAPES 10.4: the steady clock's nanoseconds, then this). */
 const tickMs = (body: Uint8Array): number => Number(new DataView(body.buffer, body.byteOffset + 8, 8).getBigUint64(0, true))
 
 /** A tape's first Tick's wall clock in milliseconds; none, Infinity. */
-const firstTick = (tape: Uint8Array): number => {
-  const t = events(tape).find((ev) => ev.kind === TICK)
+const firstTick = (evs: ReturnType<typeof events>): number => {
+  const t = evs.find((ev) => ev.kind === TICK)
   return t === undefined ? Infinity : tickMs(t.body)
 }
 
@@ -601,18 +908,18 @@ export const follow = (tr: Trace, w: Write): Path => {
   const applies = p === undefined ? [] : (tr.applies.get(`${p.group}/${p.index}`) ?? [])
   const seals = (tr.seals.get(w.id) ?? []).map((b) => (p !== undefined && b.key === p.key ? { ...b, index: p.index } : b))
   const sealed = seals.find((b) => p !== undefined && b.key === p.key)
-  const appended = sealed === undefined ? null : tr.appended.find((f) => f.s === sealed.s && f.l === sealed.l && f.group === sealed.group && f.index === sealed.index) ?? null
+  const appended = sealed === undefined ? null : tr.appendedOf(sealed)
   const commits: Fact[] = []
   if (p !== undefined) {
     for (const a of applies) {
       if (commits.some((c) => c.s === a.s && c.l === a.l)) continue
       // A commit and its apply come in one input.
-      const c = tr.commits.find((f) => f.s === a.s && f.l === a.l && f.group === p.group && f.index >= p.index && f.n <= a.n)
-      if (c !== undefined) commits.push(c)
+      const c = tr.commitOf(a)
+      if (c !== null) commits.push(c)
     }
   }
-  const answers = latest === null ? [] : tr.answers.filter((x) => joins(x, latest))
-  const forwards = arrivals.filter((a) => a.via === 'member').map((a) => ({ a, answers: tr.answers.filter((x) => joins(x, a)) }))
+  const answers = latest === null ? [] : [...tr.answersTo(latest)]
+  const forwards = arrivals.filter((a) => a.via === 'member').map((a) => ({ a, answers: [...tr.answersTo(a)] }))
   const carried = tr.carried.get(w.id) ?? []
   return { w, arrivals, latest, seals, placed, applies, appended, commits, answers, forwards, carried, second: tr.real ? secondReal(tr, arrivals, p) : second(tr, w, p), deriver: tr.real ? [] : deriver(tr, w, p) }
 }
@@ -620,20 +927,15 @@ export const follow = (tr: Trace, w: Write): Path => {
 /** Hop 8: each client but the writer, its `SUB` on the slot, the `DELTA` or picture that holds the write, its callback. */
 const second = (tr: Trace, w: Write, p: Placed | undefined): Path['second'] => {
   if (tr.lines === null) return []
-  const processes = new Map<string, number>()
-  for (const x of tr.lines) if (x.type === 'invoke' && typeof x.stream === 'string') processes.set(x.stream, x.process)
   const out: Path['second'] = []
-  for (const process of new Set(processes.values())) {
+  for (const [process, resources] of tr.processes()) {
     if (process === w.process) continue
-    const of = (sb: Subscription): boolean => processes.get(tr.sessions.get(`${sb.s}/${sb.l}/${sb.link}`) ?? '') === process && sb.selector !== 3
-    const mine = tr.subs.filter(of)
-    const covers = p === undefined ? [] : mine.filter((sb) => covering(sb, p))
+    const covers = p === undefined ? [] : (resources.get(p.resource) ?? []).filter((sb) => covering(sb, p))
     if (p === undefined || covers.length === 0) {
       out.push({ who: `client ${process}`, why: p === undefined ? 'the write has no record' : 'no SUB of the resource on the slot', sub: null, hit: null, picture: false, callback: null })
       continue
     }
     const found = held(tr, w.id, p, covers)
-    const resources = new Set(mine.map((sb) => sb.resource))
     const callback = resources.size > 1 ? null : tr.lines.find((x) => x.type === 'commit' && x.process === process && (x.positions ?? []).some((q) => q.slot === p.slot && atOrPast(q, p))) ?? null
     out.push({ who: `client ${process}`, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback })
   }
@@ -644,9 +946,9 @@ const second = (tr: Trace, w: Write, p: Placed | undefined): Path['second'] => {
 const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[]): { sub: Subscription, hit: Carried, picture: boolean } | null => {
   let found: { sub: Subscription, hit: Carried, picture: boolean } | null = null
   for (const sb of covers) {
-    const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.link === sb.link && c.sub === sb.sub
+    const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.k === sb.k && c.link === sb.link && c.sub === sb.sub
     const d = firstBy(tr.carried.get(id)?.filter(on) ?? [])
-    const pic = firstBy(tr.pictures.filter((c) => on(c) && c.slot === p.slot && atOrPast(c, p)))
+    const pic = firstBy(tr.picturesOf(sb, p.slot).filter((c) => atOrPast(c, p)))
     const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
     if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
   }
@@ -665,7 +967,7 @@ const secondReal = (tr: Trace, arrivals: readonly Arrival[], p: Placed | undefin
   if (p === undefined) return []
   const mine = new Set(arrivals.filter((a) => a.via === 'client').map((a) => `${a.s}/${a.l}/${a.link}`))
   const links = new Map<string, Subscription[]>()
-  for (const sb of tr.subs) {
+  for (const sb of tr.subsOf(p.resource)) {
     const k = `${sb.s}/${sb.l}/${sb.link}`
     if (sb.selector !== 3 && tr.roles.get(k) === 'client' && !mine.has(k) && covering(sb, p)) push(links, k, sb)
   }
@@ -686,30 +988,22 @@ const deriver = (tr: Trace, w: Write, p: Placed | undefined): string[] | Hop[] =
   if (name !== 'orders') return [`the write is to ${name ?? p.resource}, not the deriver's source`]
   const hops: Hop[] = []
   for (const d of ds) {
-    const take = (tr.takes[d] ?? []).find((x) => x.keys.has(p.key))
-    hops.push(take === undefined ? { t: null, who: `server ${d}`, what: 'the deriver takes it: none', pos: '-' } : { t: take.at.t, who: `server ${d} life ${take.at.l}`, what: `the deriver takes its batch (a kind 1 item, input ${take.at.n})`, pos: pos(p) })
-    const marks = [...tr.arrivals.values()].flat().filter((a) => a.s === d && a.via === 'hand-in' && markOf(a.id, p))
+    const take = tr.takes[d]?.get(p.key)
+    hops.push(take === undefined ? { t: null, who: `server ${d}`, what: 'the deriver takes it: none', pos: '-' } : { t: take.t, who: whereOf(take), what: `the deriver takes its batch (a kind 1 item, input ${take.n})`, pos: pos(p) })
+    const marks = tr.marksOf(d, p)
     const mark = firstBy(marks)
     if (mark === undefined) {
       hops.push({ t: null, who: `server ${d}`, what: 'its marked write: none', pos: '-' })
       continue
     }
-    hops.push({ t: mark.t, who: `server ${d} life ${mark.l}`, what: `its marked write goes down: ask ${mark.ask} copy ${mark.copy}, mark ${mark.id.split('/')[3]} (${marks.length} sends)`, pos: '-' })
+    hops.push({ t: mark.t, who: whereOf(mark), what: `its marked write goes down: ask ${mark.ask} copy ${mark.copy}, mark ${mark.id.split('/')[3]} (${marks.length} sends)`, pos: '-' })
     const rec = tr.placed.get(mark.id)?.[0]
     const applied = rec === undefined ? undefined : firstBy(tr.applies.get(`${rec.group}/${rec.index}`) ?? [])
-    hops.push(rec === undefined || applied === undefined ? { t: null, who: '-', what: 'its record: none', pos: '-' } : { t: applied.t, who: `server ${applied.s} life ${applied.l}`, what: `its record in ${tr.names.get(rec.resource) ?? rec.resource}, group ${rec.group.split(':')[1]} index ${rec.index}, first applied here`, pos: pos(rec) })
-    const answer = firstBy(tr.answers.filter((x) => marks.some((m) => joins(x, m)) && x.code === 0))
-    hops.push(answer === undefined ? { t: null, who: `server ${d}`, what: 'its answer: none done', pos: '-' } : { t: answer.t, who: `server ${d} life ${answer.l}`, what: 'its answer: done (a kind 9 item)', pos: pos(answer.version === null ? null : { slot: rec?.slot ?? 0, seq: answer.version.seq }) })
+    hops.push(rec === undefined || applied === undefined ? { t: null, who: '-', what: 'its record: none', pos: '-' } : { t: applied.t, who: whereOf(applied), what: `its record in ${tr.names.get(rec.resource) ?? rec.resource}, group ${rec.group.split(':')[1]} index ${rec.index}, first applied here`, pos: pos(rec) })
+    const answer = firstBy(marks.flatMap((m) => tr.answersTo(m)).filter((x) => x.code === 0))
+    hops.push(answer === undefined ? { t: null, who: `server ${d}`, what: 'its answer: none done', pos: '-' } : { t: answer.t, who: whereOf(answer), what: 'its answer: done (a kind 9 item)', pos: pos(answer.version === null ? null : { slot: rec?.slot ?? 0, seq: answer.version.seq }) })
   }
   return hops
-}
-
-/** Whether an own ask's id is a deriver's marked write for the record at `p` (`srchi-marks.9`). */
-const markOf = (id: string, p: Placed): boolean => {
-  const [, stream, , number] = id.split('/') as [string, string, string, string]
-  const s = BigInt(`0x${stream}`)
-  const n = BigInt(number)
-  return (s & MARK) !== 0n && Number(s & 0xfffn) === p.slot && n >= BigInt(p.seq) * 256n && n < BigInt(p.seq + 1) * 256n
 }
 
 const versionOf = (x: Line | null): Parts | null => (x === null || x.type !== 'ok' || typeof x.version !== 'string' ? null : readVersionText(x.version))
@@ -719,7 +1013,7 @@ export const hops = (tr: Trace, path: Path): Hop[] => {
   const { w } = path
   const p = path.placed[0]
   const out: Hop[] = []
-  const where = (a: At): string => `server ${a.s} life ${a.l}`
+  const where = whereOf
   // A real run has no call line: it begins at the ask's arrival (RECORDER 2.10).
   if (!tr.real) out.push({ t: w.invoked, who: w.who, what: w.process === null ? 'the call: an own ask in a hand-in' : 'the call (its invoke line)', pos: '-' })
   for (const a of path.arrivals) {
@@ -769,10 +1063,13 @@ export const text = (tr: Trace, path: Path): string[] => {
   const said = tr.run === null ? `a real run of ${tr.servers} servers, from the ask's arrival to the DELTA leaving` : `config ${tr.run.config} seed ${tr.run.seed}`
   const head = [`view ${tr.folder}: ${said}`, `the write: ${w.label}, attempt ${hex16(w.stream)} slot ${w.slot} number ${w.number}`]
   for (const g of tr.gaps) head.push(`gap: ${g}`)
+  for (const e of tr.ends) head.push(`a lost end: ${e}`)
+  // A place on a thread that is not thread 0 is longer to say.
+  const wide = tr.several ? 24 : 16
   return [...head, ...hops(tr, path).map((h) => {
     const t = h.t === null ? '     -' : String(h.t).padStart(6)
     const d = h.t === null ? '    -' : `+${h.t - w.invoked}`.padStart(5)
-    return `${t} ms ${d} ms  ${h.who.padEnd(16)}  ${h.what}  ${h.pos}`
+    return `${t} ms ${d} ms  ${h.who.padEnd(wide)}  ${h.what}  ${h.pos}`
   })]
 }
 
@@ -782,10 +1079,7 @@ export const page = (lines: readonly string[]): string => {
   return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(lines[0] ?? 'view')}</title>\n<style>body{font:14px monospace;margin:2em}pre{white-space:pre}</style></head>\n<body><pre>\n${lines.map(esc).join('\n')}\n</pre></body></html>\n`
 }
 
-/** A batch's term, from its bytes as the trace keys them. */
-export const termOf = (key: string): number => Number(readBatch(new Uint8Array(Buffer.from(key, 'base64'))).head.term)
-
-/** For each group and term, the lives that sealed a batch of it (spec/DEBUGGER.md 4, rule 1). */
+/** For each group and term, the threads that sealed a batch of it, each `<server>/<life>/<thread>` (spec/DEBUGGER.md 4, rule 1). */
 const sealers = new WeakMap<Trace, Map<string, Set<string>>>()
 export const sealersOf = (tr: Trace): Map<string, Set<string>> => {
   let m = sealers.get(tr)
@@ -793,16 +1087,16 @@ export const sealersOf = (tr: Trace): Map<string, Set<string>> => {
   m = new Map()
   for (const bs of tr.seals.values()) {
     for (const b of bs) {
-      const gt = `${b.group}/${termOf(b.key)}`
+      const gt = `${b.group}/${b.term}`
       if (!m.has(gt)) m.set(gt, new Set())
-      m.get(gt)?.add(`${b.s}/${b.l}`)
+      m.get(gt)?.add(`${b.s}/${b.l}/${b.k}`)
     }
   }
   sealers.set(tr, m)
   return m
 }
 
-/** For each life and group, the highest index at which a batch it sealed was committed. */
+/** For each thread and group, the highest index at which a batch it sealed was committed. */
 const tops = new WeakMap<Trace, Map<string, number>>()
 const topsOf = (tr: Trace): Map<string, number> => {
   let m = tops.get(tr)
@@ -813,7 +1107,7 @@ const topsOf = (tr: Trace): Map<string, number> => {
   for (const bs of tr.seals.values()) {
     for (const b of bs) {
       const i = at.get(`${b.group}|${b.key}`)
-      const k = `${b.s}/${b.l}/${b.group}`
+      const k = `${b.s}/${b.l}/${b.k}/${b.group}`
       if (i !== undefined && i > (m.get(k) ?? -1)) m.set(k, i)
     }
   }
@@ -822,26 +1116,26 @@ const topsOf = (tr: Trace): Map<string, number> => {
 }
 
 /** A committed write's seal lost with the end of its term's leader's tape (spec/DEBUGGER.md 4, rule 1). */
-export interface SealLost { readonly s: number, readonly l: number, readonly group: string, readonly term: number }
+export interface SealLost { readonly s: number, readonly l: number, readonly k: number, readonly group: string, readonly term: number }
 
 /**
  * Rule 1: no tape holds the committed batch's seal; one life sealed another batch of its group in
- * its term, so led it; and that life's tape holds no seal of the group committed at a later index,
- * since a leader seals in index order. Else null.
+ * its term, so led it; and the tape of that life's thread, the group's, holds no seal of the group
+ * committed at a later index, since a leader seals in index order. Else null.
  */
 export const sealLost = (tr: Trace, path: Path): SealLost | null => {
   const p = path.placed[0]
   if (p === undefined || path.seals.some((b) => b.key === p.key)) return null
-  const term = termOf(p.key)
+  const term = tr.applies.get(`${p.group}/${p.index}`)?.find((b) => b.key === p.key)?.term
   const led = [...(sealersOf(tr).get(`${p.group}/${term}`) ?? [])]
-  if (led.length !== 1) return null
-  const [s, l] = (led[0] as string).split('/').map(Number) as [number, number]
-  if ((topsOf(tr).get(`${s}/${l}/${p.group}`) ?? -1) > p.index) return null
-  return { s, l, group: p.group, term }
+  if (term === undefined || led.length !== 1) return null
+  const [s, l, k] = (led[0] as string).split('/').map(Number) as [number, number, number]
+  if ((topsOf(tr).get(`${s}/${l}/${k}/${p.group}`) ?? -1) > p.index) return null
+  return { s, l, k, group: p.group, term }
 }
 
 /** What TEST-08's check counts over a trace, so it cannot pass by reading nothing. */
-export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number, lost: number }
+export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number, lost: number, hands: number, parts: number }
 
 /**
  * TEST-08's check on one write answered `done` (2.10, as built at R7): its input, its sealed
@@ -862,19 +1156,21 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (p === undefined) return red('its record: none committed')
   const committed = path.seals.filter((b) => b.key === p.key)
   if (lost === null && committed.length !== 1) return red(`its ask: ${committed.length} of its sealed batches are the one committed`)
-  if (lost !== null && path.appended !== null) return red(`on the leader's disk: an appended fact on server ${path.appended.s} life ${path.appended.l}, but no seal on any tape`)
-  if (lost !== null && path.applies.some((x) => x.s === lost.s && x.l === lost.l)) return red(`its record: applied on server ${lost.s} life ${lost.l}, whose tape lost its seal`)
+  if (lost !== null && path.appended !== null) return red(`on the leader's disk: an appended fact on ${whereOf(path.appended)}, but no seal on any tape`)
+  if (lost !== null && path.applies.some((x) => x.s === lost.s && x.l === lost.l)) return red(`its record: applied on ${whereOf(lost)}, whose tape lost its seal`)
   if (path.placed.length !== 1) return red(`its record: ${path.placed.length} committed, at ${path.placed.map(pos).join(', ')}`)
   if (path.applies.some((b) => b.key !== p.key)) return red(`its record: index ${p.index} of group ${p.group} holds other bytes on another copy`)
   const off = path.carried.find((c) => c.seq !== p.seq || c.epoch !== p.epoch)
-  if (off !== undefined) return red(`its record: a DELTA on server ${off.s} life ${off.l} link ${off.link} carries it at ${pos(off)} epoch ${off.epoch}, not ${pos(p)} epoch ${p.epoch}`)
-  if (path.answers.length !== 1) return red(`its answer: ${path.answers.length} found to ask ${latest.ask} on link ${latest.link} of server ${latest.s} life ${latest.l}`)
+  if (off !== undefined) return red(`its record: a DELTA on ${whereOf(off)} link ${off.link} carries it at ${pos(off)} epoch ${off.epoch}, not ${pos(p)} epoch ${p.epoch}`)
+  if (path.answers.length !== 1) return red(`its answer: ${path.answers.length} found to ask ${latest.ask} on link ${latest.link} of ${whereOf(latest)}`)
   const answer = path.answers[0] as Answered
+  // A copy's ask and its `ANSWER` are one thread's; an own ask's answer is in the main thread's take, thread 0's.
+  if (answer.k !== (latest.link >= LOCAL ? 0 : latest.k)) return red(`its answer: on ${whereOf(answer)}, but its latest copy came to ${whereOf(latest)}`)
   if (answer.code !== 0) return red(`its answer: code ${answer.code}, not done`)
   if (answer.version?.seq !== p.seq || answer.version.epoch !== p.epoch) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
   if (w.process !== null && (told?.seq !== p.seq || told.epoch !== p.epoch)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
-  // In time order: across servers, a real run's hop by the first Tick after it (pick 5).
+  // In time order: a hop by the first Tick after it, in a real run and across threads (`upper`).
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const before = (what: string, a: At, b: At): string | null => order(what, a.t, tr.upper(b))
   const firstArrival = path.arrivals[0] as Arrival
@@ -883,14 +1179,14 @@ export const check = (tr: Trace, path: Path): string | null => {
   const firstApplies = new Map<number, Batch>()
   for (const x of path.applies) if (!firstApplies.has(x.s)) firstApplies.set(x.s, x)
   const checks: (string | null)[] = [
-    tr.real ? null : order('the call before its first arrival', w.invoked, firstArrival.t),
-    seal === undefined ? null : path.arrivals.some((a) => a.s === seal.s && a.l === seal.l && a.n <= seal.n) ? null : red(`out of time order: no copy arrived on server ${seal.s} life ${seal.l} before its seal`),
+    tr.real ? null : order('the call before its first arrival', w.invoked, tr.upper(firstArrival)),
+    seal === undefined ? null : path.arrivals.some((a) => a.s === seal.s && a.l === seal.l && a.k === seal.k && a.n <= seal.n) ? null : red(`out of time order: no copy arrived on ${whereOf(seal)} before its seal`),
     seal === undefined ? null : path.appended === null ? red('on the leader\'s disk: no appended fact for its index on the sealing server') : before('its seal before the leader\'s appended', seal, path.appended),
     ...(seal === undefined ? [] : [...firstApplies.values()].map((x) => before(`its seal before server ${x.s}'s apply`, seal, x))),
     before('its latest copy before its answer', latest, answer),
     seal === undefined ? null : before('its seal before its answer', seal, answer),
     w.told === null ? null : order('its answer before its history line', answer.t, w.told.at),
-    ...path.carried.map((c) => (path.applies.some((x) => x.s === c.s && x.l === c.l && x.n <= c.n) ? null : red(`out of time order: a DELTA on server ${c.s} life ${c.l} before that life applied it`))),
+    ...path.carried.map((c) => (path.applies.some((x) => x.s === c.s && x.l === c.l && x.k === c.k && x.n <= c.n) ? null : red(`out of time order: a DELTA on ${whereOf(c)} before that ${tr.several ? 'thread' : 'life'} applied it`))),
     ...path.second.map((x) => (x.hit === null || x.callback === null ? null : order(`${x.who}'s ${x.picture ? 'picture' : 'DELTA'} before its callback`, x.hit.t, x.callback.at))),
   ]
   return checks.find((c) => c !== null) ?? null
@@ -901,12 +1197,17 @@ export const isDone = (tr: Trace, path: Path): boolean => (path.w.process === nu
 
 /** TEST-08's check over one trace: the first red, and the counts. */
 export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } => {
-  const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0 }
+  const counts: Counts = { done: 0, own: 0, lease: 0, forwards: 0, shared: 0, delta: 0, lost: 0, hands: 0, parts: 0 }
   if (!tr.real && tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
   if (tr.gaps.length > 0) return { red: `view ${tr.folder}: ${tr.gaps[0]}`, counts }
   // A DELTA or picture whose SUB is not found is red, not passed over with resource 0.
   const orphan = tr.orphans()[0]
   if (orphan !== undefined) return { red: `view ${tr.folder}: its DELTA's SUB: ${orphan}`, counts }
+  // What the threads of a life had between them: a hand-off or an ask lost there is red, whatever the writes say.
+  const between = tr.threads()
+  counts.hands = between.hands
+  counts.parts = between.parts
+  if (between.red !== null) return { red: `view ${tr.folder}: ${between.red}`, counts }
   for (const w of tr.writes()) {
     const path = follow(tr, w)
     if (!isDone(tr, path)) continue
@@ -915,7 +1216,7 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     if (w.lease === true) counts.lease++
     if (path.forwards.length > 0) counts.forwards++
     const l = path.latest
-    if (l !== null && tr.answers.some((a) => a.s === l.s && a.l === l.l && a.ask === l.ask && a.link !== l.link)) counts.shared++
+    if (l !== null && tr.shared(l)) counts.shared++
     if (path.second.some((x) => x.hit !== null && !x.picture)) counts.delta++
     const red = check(tr, path)
     if (red !== null) return { red: `view ${tr.folder}: ${red}`, counts }
@@ -959,11 +1260,8 @@ export const pick = (tr: Trace, which: string | null): Write => {
 export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source => {
   const run = trace.run
   if (run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
-  // The viewer follows a write over one tape a life; a life of several kernel threads has one a
-  // thread (spec/SHELL.md 2.15, HT3's pick 17: they are read together at HT6).
-  if (run.threads !== 'one') throw new Error(`view ${folder}: a trace of --threads ${run.threads} holds a tape a kernel thread, which the viewer does not read yet; keep one with --threads one`)
-  const replay = (f: () => Uint8Array | string): Uint8Array | string => {
-    let v: Uint8Array | string
+  const replay = <T>(f: () => T | string): T | string => {
+    let v: T | string
     try {
       v = f()
     } catch (e) {
@@ -975,12 +1273,14 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
     }
     return typeof v === 'string' ? `the replay ${v}` : v
   }
-  const servers = [...trace.entries()].map(([s, st]) => st.tapes.map(oneTape).map((tape, k): LifeIn => ({
-    l: k + 1,
-    tape,
+  const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tapes, i): LifeIn => ({
+    l: i + 1,
+    threads: tapes.map((tape, k) => ({ k, tape })),
     views: () => {
-      const bytes = layout({ tapes: [[tape]], journal: st.journal })
-      return { sent: replay(() => sim.replaySent(run, s, k + 1, 0, bytes)), lines: replay(() => sim.replayLines(run, s, k + 1, bytes)) }
+      const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: st.journal })))
+      if (typeof all !== 'string') return { ...all, end: null }
+      // A thread that does not replay the same leaves the others their views, and the life no line view.
+      return { sent: tapes.map((tape, k) => replay(() => sim.replaySent(run, s, i + 1, k, layout({ tapes: [[tape]], journal: st.journal })))), lines: all, end: null }
     },
   })))
   return { run, history: trace.history, servers }
@@ -990,26 +1290,40 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
 export const readFolder = (sim: Sim, folder: string): Trace => new Trace(folder, worldSource(sim, folder, readTrace(folder).trace))
 
 /**
- * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.9, "TEST-08's viewer
- * on real dirs", pick 1): a folder `s<k>` a server and in it, a life by its epoch, `<E>.tape`,
- * `<E>.sent` and `<E>.lines`, or `<E>.gap` for a life that gave no views.
+ * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.15, "As built at HT6:
+ * the picks", 2): a folder `s<k>` a server; in it, a kernel thread by its life's epoch and its
+ * number, `<E>-<k>.tape` and `<E>-<k>.sent`, or `<E>-<k>.gap` for one that gave no view; and a life
+ * by its epoch, `<E>.lines`, or `<E>.gap`, and `<E>.end` when its line view stops early.
  */
 export const readReal = (folder: string): Trace => {
   const servers: LifeIn[][] = []
   for (const name of readdirSync(folder)) {
     const m = /^s(\d+)$/.exec(name)
-    if (m === null) continue
-    const dir = path.join(folder, name)
-    const epochs = readdirSync(dir).map((f) => /^(\d+)\.tape$/.exec(f)?.[1]).filter((x) => x !== undefined).map(Number).sort((a, b) => a - b)
-    const file = (l: number, ext: string): Uint8Array => new Uint8Array(readFileSync(path.join(dir, `${l}.${ext}`)))
-    servers[Number(m[1])] = epochs.map((l) => ({
-      l,
-      tape: file(l, 'tape'),
-      views: () => (existsSync(path.join(dir, `${l}.gap`)) ? readFileSync(path.join(dir, `${l}.gap`), 'utf8') : { sent: file(l, 'sent'), lines: file(l, 'lines') }),
-    }))
+    if (m !== null) servers[Number(m[1])] = realLives(path.join(folder, name)).map(({ l, ks }) => {
+      const at = (file: string): string => path.join(folder, name, file)
+      const bytes = (file: string): Uint8Array => new Uint8Array(readFileSync(at(file)))
+      const said = (file: string): string | null => (existsSync(at(file)) ? readFileSync(at(file), 'utf8').trim() : null)
+      return {
+        l,
+        threads: ks.map((k) => ({ k, tape: bytes(`${l}-${k}.tape`) })),
+        views: () => ({ sent: ks.map((k) => said(`${l}-${k}.gap`) ?? bytes(`${l}-${k}.sent`)), lines: said(`${l}.gap`) ?? bytes(`${l}.lines`), end: said(`${l}.end`) }),
+      }
+    })
   }
   if (servers.length === 0) throw new Error(`view ${folder}: no server folder (s<k>) in it; make it with io's example trace`)
   return new Trace(folder, { run: null, history: undefined, servers: Array.from(servers, (x) => x ?? []) })
+}
+
+/** The lives in a real run's server folder, by their epochs, each with its threads' numbers. */
+export const realLives = (dir: string): { l: number, ks: number[] }[] => {
+  const of = new Map<number, number[]>()
+  for (const file of readdirSync(dir)) {
+    const m = /^(\d+)(?:-(\d+))?\.tape$/.exec(file)
+    if (m === null) continue
+    if (m[2] === undefined) throw new Error(`view ${dir}: ${file} has no thread's number in its name; make the folder again with io's example trace`)
+    push(of, Number(m[1]), Number(m[2]))
+  }
+  return [...of].sort((a, b) => a[0] - b[0]).map(([l, ks]) => ({ l, ks: ks.sort((a, b) => a - b) }))
 }
 
 export const main = (argv: readonly string[]): number => {
@@ -1031,7 +1345,7 @@ export const main = (argv: readonly string[]): number => {
         console.log(`FAIL ${r.red}`)
         return 1
       }
-      console.log(`view ${f}: ${r.counts.done} writes done (${r.counts.own} own), each found once and in time order; ${r.counts.forwards} forwarded, ${r.counts.shared} with an ask number another link carried, ${r.counts.delta} in another client's DELTA${r.counts.lost === 0 ? '' : `; ${r.counts.lost} sealed on a lost tape end`}`)
+      console.log(`view ${f}: ${r.counts.done} writes done (${r.counts.own} own), each found once and in time order; ${r.counts.forwards} forwarded, ${r.counts.shared} with an ask number another link carried, ${r.counts.delta} in another client's DELTA${r.counts.hands === 0 ? '' : `; ${r.counts.hands} hand-offs paired, ${r.counts.parts} frames taken in part`}${r.counts.lost === 0 ? '' : `; ${r.counts.lost} sealed on a lost tape end`}`)
       writes += r.counts.done
       lost += r.counts.lost
     }

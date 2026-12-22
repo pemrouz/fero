@@ -52,12 +52,6 @@ const TRAP_ROW = 4
  */
 export interface ServerTrace { tapes: Uint8Array[][], journal: Uint8Array }
 
-/** A trace's one tape a life. A life of several kernel threads' tapes throws: only a trace kept under `one` is read so (HT3's pick 17). */
-export const oneTape = (life: readonly Uint8Array[]): Uint8Array => {
-  const [tape] = life
-  if (tape === undefined || life.length !== 1) throw new Error(`a life of ${life.length} tapes, one a kernel thread: this reads a trace of --threads one`)
-  return tape
-}
 /**
  * A seed's trace: one entry a server, in server order, since R5 what its Node was made with, and
  * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10, as built at R7).
